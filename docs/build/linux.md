@@ -144,11 +144,74 @@ older version before starting the upgraded application. If matching files exist
 in both locations, migration stops and preserves both copies for resolution.
 Original photo folders and filenames outside application storage are unchanged.
 
+## .deb, .rpm and Arch packages
+
+`scripts/build-native-packages.sh` repackages a finished AppImage for Ubuntu
+(`.deb`), Fedora (`.rpm`) and Arch (`.pkg.tar.zst`). It compiles nothing: the
+AppImage's own files go into `/opt/pic`, with a `pic-rs` command, menu entry,
+icon, AppStream metadata and license under `/usr`.
+
+Packages are made and attached to releases by hand; no workflow builds them.
+
+### Make the packages
+
+1. Install [nFPM](https://nfpm.goreleaser.com) (tested with 2.49.0) and
+   `binutils`. If nFPM is not in `PATH`, set `PIC_NFPM=/path/to/nfpm`.
+2. Download the AppImage from the GitHub release. Do not use one built on
+   Fedora: its packages need Fedora's newer glibc, and SVG images such as the
+   welcome logo can be missing on other distributions.
+3. Run from the repository root:
+
+```sh
+./scripts/build-native-packages.sh --appimage /path/to/PIC.AppImage --version 1.0.5.1
+```
+
+The packages are written to `dist/`. Use `--format deb`, `--format rpm` or
+`--format archlinux` for only one, and `--dist DIR` for another folder. Only
+x86_64 is supported. The script runs the AppImage to unpack it, so use only an
+AppImage you trust.
+
+### Version numbers
+
+`--version` accepts only numbers and dots, because distributions order letters
+and hyphens differently. PIC `1.0.5-b` is newer than 1.0.5, so it is packaged
+as `1.0.5.1`. Every package must have a higher version than the previous one.
+
+### Dependencies
+
+The minimum glibc version and the host libraries are read from the AppImage.
+If it needs a host library the script does not know, the script stops; add the
+Debian and Arch package names to `HOST_LIBRARIES` in the script.
+
+The GitHub-built 1.0.5 AppImage needs glibc 2.39. Its packages were installed,
+started, used to open a photo and uninstalled in Ubuntu 24.04, Fedora 44 and
+Arch containers with software rendering. Debian 12's glibc is too old.
+
+### Install and uninstall
+
+Adjust the filenames to the version you built:
+
+```sh
+sudo apt install ./pic-rs_1.0.5.1-1_amd64.deb            # Ubuntu
+sudo dnf install ./pic-rs-1.0.5.1-1.x86_64.rpm           # Fedora
+sudo pacman -U ./pic-rs-1.0.5.1-1-x86_64.pkg.tar.zst     # Arch
+
+sudo apt remove pic-rs       # Ubuntu
+sudo dnf remove pic-rs       # Fedora
+sudo pacman -Rs pic-rs       # Arch
+```
+
+Uninstalling removes the program but keeps photos and the library in
+`~/.local/share/pic-rs`. There is no package repository, so updates are
+installed by hand. The packages share PIC's application ID and library with the
+Flatpak: quit a running Flatpak before starting the installed package.
+
 ## Other package tools
 
 From the repository root, run `./scripts/build-deb.sh` or
 `./scripts/build-rpm.sh` for host packages. These tools build with Cargo
-and require the corresponding package builder.
+and require the corresponding package builder. They are superseded by
+`build-native-packages.sh`: their packages lack the themes and images PIC needs.
 
 For Windows, open PowerShell in the folder containing the executable and
 run the script by path:

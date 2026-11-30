@@ -28,7 +28,7 @@
 | `resources/` | `icons.gresource` (bundled icon theme), `icons/`, `custom-icons/`, Flatpak metainfo. |
 | `themes/<id>/` | Runtime-discovered themes, 27 folders (see `docs/THEMES.md`). |
 | `images/` | Bundled art (onboarding, bookshelf row template, album covers). |
-| `scripts/` | GUI test harness (`test-gui.sh`, `test-gui-native.sh`, `test-gui-wayland.sh`), packaging (`PIC-build-linux-one-script.sh`), native/share/theme tests. |
+| `scripts/` | GUI test harness (`test-gui.sh`, `test-gui-native.sh`, `test-gui-wayland.sh`), packaging (`PIC-build-linux-one-script.sh`; `build-native-packages.sh` repackages an AppImage as deb/rpm/Arch, see `docs/build/linux.md`), native/share/theme tests. |
 | `tests/compact_sidebar_x11_drag.py` | Standalone X11 XTest smoke test for the sidebar divider (small GTK repro, not the app). |
 | `.github/workflows/` | 9 path-scoped workflows (see Section 7). |
 | `docs/` | Feature docs (`THEMES.md`, `GALLERY_V2.md`, `metadata-filters.md`, `experimental-live-gpu.md`, `livegpu-recovery-handoff.md`, `guides/`, `development/`, ...). |

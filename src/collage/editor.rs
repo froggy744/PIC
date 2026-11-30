@@ -1894,6 +1894,7 @@ fn choose_export_path(
 
     // Format: JPEG (default) or PNG.
     let jpeg_toggle = gtk::ToggleButton::with_label("JPEG");
+    jpeg_toggle.set_active(true);
     let png_toggle = gtk::ToggleButton::with_label("PNG");
     png_toggle.set_group(Some(&jpeg_toggle));
     let format_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);

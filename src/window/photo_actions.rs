@@ -465,16 +465,11 @@ fn show_photo_context_menu(
     });
 
     // The albums and Smart Albums this photo is in, each opening as its
-    // sidebar row does. The album being viewed is not listed.
+    // sidebar row does.
     if can.albums {
-        let viewed = match context.filter.get() {
-            sidebar::SidebarFilter::Album(id) => Some(id),
-            _ => None,
-        };
         let containing = db::albums_containing_photo(&context.connection.borrow(), photo.id())
             .unwrap_or_default()
             .into_iter()
-            .filter(|album| Some(album.id) != viewed)
             .collect::<Vec<_>>();
         if !containing.is_empty() {
             let heading = gtk::Label::new(Some("In Albums"));
@@ -3404,8 +3399,7 @@ mod photo_actions_tests {
             ..PhotoActionContext::for_tests(&connection)
         };
 
-        // Inside the album the action targets the album being viewed, with no
-        // album list and no "Add to Album"-style chooser.
+        // Inside the album the action targets the album being viewed.
         show_photo_context_menu(
             photo_object.clone(),
             overlay.clone().upcast(),
@@ -3417,6 +3411,10 @@ mod photo_actions_tests {
         assert!(find_action(&open_menu, "Export…").is_some());
         assert!(find_action(&open_menu, "Set as Album Cover").is_some());
         assert!(find_action(&open_menu, "Remove from Album").is_some());
+        assert!(
+            find_action(&open_menu, "Holiday").is_some(),
+            "current album appears in In Albums"
+        );
 
         find_action(&open_menu, "Set as Album Cover")
             .unwrap()

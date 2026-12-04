@@ -1119,13 +1119,14 @@ impl CompareWidgets {
 
     // ---- Photo changes ----
 
-    /// The photo objects Compare shows, so a photo change gives them its new
-    /// values (they may no longer be the gallery's after a rebuild).
+    /// The photo objects Compare browses, shown or not, so a photo change
+    /// gives them its new values (they may no longer be the gallery's after
+    /// a rebuild, and a photo stepped to later must not show stale marks).
     pub(super) fn photo_objects(&self) -> Vec<PhotoObject> {
         if !self.is_open() {
             return Vec::new();
         }
-        PANES.iter().filter_map(|pane| self.photo(*pane)).collect()
+        self.photos.borrow().values().cloned().collect()
     }
 
     /// These photos' pixels changed (recipe, rotation, rescan): the panes
@@ -1443,7 +1444,11 @@ mod tests {
             ["d.jpg".to_string(), "a.jpg".to_string()],
             "neither shown photo was removed"
         );
-        assert_eq!(compare.photo_objects().len(), 2);
+        // Every photo still browsed gets photo changes, shown or not (one
+        // stepped to later must not show stale marks).
+        let mut objects: Vec<i64> = compare.photo_objects().iter().map(PhotoObject::id).collect();
+        objects.sort();
+        assert_eq!(objects, vec![1, 3, 4]);
 
         // Escape: the cover goes and the gallery gets its place back, on the
         // current photo; a gallery Compare opens no viewer.

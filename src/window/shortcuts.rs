@@ -14,6 +14,7 @@
     let edit_space_slot_for_keys = edit_space_slot.clone();
     let edit_escape_slot_for_keys = edit_escape_slot.clone();
     let date_browser_back_for_keys = date_browser_back_slot.clone();
+    let date_browser_forward_for_keys = date_browser_forward_slot.clone();
     let one_to_one_for_keys = info.one_to_one.clone();
     let space_toggle_in_progress_for_keys = space_toggle_in_progress.clone();
     let search_popup_for_keys = search_popup_slot.clone();
@@ -22,7 +23,13 @@
     let immersive_active_for_keys = immersive_active.clone();
     let immersive_toggle_for_keys = immersive_toggle_slot.clone();
     let gallery_keys_for_keys = gallery_keys_slot.clone();
-    window_keys.connect_key_pressed(move |_, key, _, modifiers| {
+    // Keys and the mouse's Back/Forward buttons (issue #275) share this one
+    // dispatcher, so mouse Back closes exactly what Escape closes. `button`
+    // is 0 for a key press.
+    let dispatch = Rc::new(move |key: gtk::gdk::Key,
+                                 modifiers: gtk::gdk::ModifierType,
+                                 button: u32|
+          -> glib::Propagation {
         // Walk the focus chain so both entries (Editable) and the editor's
         // TextView (not Editable) count as typing. An empty search field
         // can keep focus after gallery navigation; Space still opens there.
@@ -67,7 +74,11 @@
             }
         };
         use key_dispatch::KeyCommand as Command;
-        let command = key_dispatch::key_command(key, modifiers, &context);
+        let command = if button == 0 {
+            key_dispatch::key_command(key, modifiers, &context)
+        } else {
+            key_dispatch::mouse_command(button, &context)
+        };
         match command {
             Command::Pass => glib::Propagation::Proceed,
             Command::Consume => glib::Propagation::Stop,
@@ -109,6 +120,12 @@
                     .borrow()
                     .as_ref()
                     .is_some_and(|back| back()),
+            ),
+            Command::DateBrowserForward => handled(
+                date_browser_forward_for_keys
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|forward| forward()),
             ),
             Command::ToggleFullscreen => {
                 if window_for_keys.is_fullscreen() {
@@ -154,5 +171,27 @@
             }
         }
     });
+    window_keys.connect_key_pressed({
+        let dispatch = dispatch.clone();
+        move |_, key, _, modifiers| dispatch(key, modifiers, 0)
+    });
     window.add_controller(window_keys);
+
+    // Capture phase, like the keys: the gallery, viewer or editor under the
+    // pointer never sees a Back/Forward press the window acts on.
+    let mouse_history = gtk::GestureClick::new();
+    mouse_history.set_button(0);
+    mouse_history.set_propagation_phase(gtk::PropagationPhase::Capture);
+    mouse_history.connect_pressed(move |gesture, _, _, _| {
+        let button = gesture.current_button();
+        if !matches!(button, key_dispatch::MOUSE_BACK | key_dispatch::MOUSE_FORWARD) {
+            return;
+        }
+        // Back is Escape (`mouse_command`); the key is what its runners see.
+        let modifiers = gesture.current_event_state();
+        if dispatch(gtk::gdk::Key::Escape, modifiers, button) == glib::Propagation::Stop {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+        }
+    });
+    window.add_controller(mouse_history);
 }

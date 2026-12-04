@@ -30,6 +30,8 @@ pub struct InfoBar {
     trailing: gtk::Box,
     overflow: gtk::MenuButton,
     selection_mode: Rc<Cell<bool>>,
+    /// The labelled selection strip's width (`fit_selection_strip_labels`).
+    selection_labelled_width: Rc<Cell<i32>>,
     selection_thumbnails: gtk::Box,
     selection_rendered_ids: RefCell<Vec<i64>>,
     selection_remove: Rc<RefCell<Option<Rc<dyn Fn(i64)>>>>,
@@ -321,6 +323,7 @@ impl InfoBar {
         selection_actions.set_visible(false);
         layout.set_center_widget(Some(&selection_actions));
         let selection_mode = Rc::new(Cell::new(false));
+        let selection_labelled_width = Rc::new(Cell::new(0));
         let selection_remove: Rc<RefCell<Option<Rc<dyn Fn(i64)>>>> = Rc::new(RefCell::new(None));
         metadata.append(&preview);
 
@@ -866,6 +869,9 @@ impl InfoBar {
         let grid_zoom_for_resize = grid_zoom.clone();
         let group_separators_for_resize = group_separators;
         let selection_mode_for_resize = selection_mode.clone();
+        let layout_for_resize = layout.clone();
+        let selection_actions_for_resize = selection_actions.clone();
+        let labelled_strip_width = selection_labelled_width.clone();
         let actions_for_resize = actions.clone();
         let overflow_for_resize = overflow.clone();
         let action_order_for_resize = action_order.clone();
@@ -888,6 +894,11 @@ impl InfoBar {
                 }
                 utility_row.set_visible(false);
                 visible_action_count.set((usize::MAX, !show_only_menu_for_resize.get()));
+                fit_selection_strip_labels(
+                    &layout_for_resize,
+                    &selection_actions_for_resize,
+                    &labelled_strip_width,
+                );
                 return glib::ControlFlow::Continue;
             }
             // Keep the open drawer stable while interacting with its controls.
@@ -1170,6 +1181,7 @@ impl InfoBar {
             trailing,
             overflow,
             selection_mode,
+            selection_labelled_width,
             selection_thumbnails,
             selection_rendered_ids: RefCell::new(Vec::new()),
             selection_remove,
@@ -1382,6 +1394,7 @@ impl InfoBar {
                 self.rating.clone().upcast(),
                 self.collage.clone().upcast(),
                 self.add_to_album.clone().upcast(),
+                self.export.clone().upcast(),
             ];
             if let Some(screensaver) = self.utilities.first_child() {
                 controls.push(screensaver);
@@ -1407,7 +1420,8 @@ impl InfoBar {
                 (2, "Collage"),
                 (3, "Add to Album"),
                 (1, "Rating"),
-                (4, "Screensaver"),
+                (4, "Export"),
+                (5, "Screensaver"),
             ]
             .into_iter()
             .filter(|(index, _)| *index < controls.len())
@@ -1436,6 +1450,17 @@ impl InfoBar {
                 self.selection_actions.append(&label);
             }
             self.selection_action_parents.replace(parents);
+            // Fit before the first layout, so a narrow bar is never asked for
+            // the labelled width; the tick callback refits on resizes.
+            if let Some(layout) = self.root.first_child().and_downcast::<gtk::CenterBox>() {
+                fit_selection_strip_labels(
+                    &layout,
+                    &self.selection_actions,
+                    &self.selection_labelled_width,
+                );
+            }
+            // Export acts on the whole selection (`anchored_export_jobs`).
+            self.export.set_tooltip_text(Some("Export selected photos"));
             self.actions.remove(&self.overflow);
             self.trailing.append(&self.overflow);
             self.actions.set_visible(false);
@@ -1509,6 +1534,7 @@ impl InfoBar {
             while let Some(label) = self.selection_actions.first_child() {
                 self.selection_actions.remove(&label);
             }
+            self.export.set_tooltip_text(Some("Export photo"));
             self.trailing.remove(&self.overflow);
             self.actions.append(&self.overflow);
             self.actions.set_visible(true);
@@ -1964,6 +1990,45 @@ fn make_photo_action_row_clickable(row: &gtk::Box, control: &gtk::Widget) {
     row.add_controller(click);
 }
 
+/// The multi-selection strip's compact mode: each action keeps its text
+/// label while the labelled strip fits centred between the bar's side
+/// controls, and shows only its icon (with its tooltip) otherwise, so the
+/// strip neither shifts off centre nor runs under the side controls on
+/// narrow windows. Runs from the InfoBar's tick callback before layout.
+/// `labelled_width` remembers the labelled strip's width: hidden labels
+/// measure 0. The strip is rebuilt with visible labels on every entry.
+fn fit_selection_strip_labels(layout: &gtk::CenterBox, strip: &gtk::Box, labelled_width: &Cell<i32>) {
+    let labels = std::iter::successors(strip.first_child(), |child| child.next_sibling())
+        .filter_map(|child| child.downcast::<gtk::Label>().ok())
+        .collect::<Vec<_>>();
+    let width = layout.width();
+    if labels.is_empty() || width <= 0 {
+        return;
+    }
+    let shown = labels.iter().any(|label| label.is_visible());
+    if shown {
+        labelled_width.set(strip.measure(gtk::Orientation::Horizontal, -1).1);
+    }
+    let natural = |widget: Option<gtk::Widget>| {
+        widget
+            .filter(|widget| widget.is_visible())
+            .map_or(0, |widget| widget.measure(gtk::Orientation::Horizontal, -1).1)
+    };
+    let side = natural(layout.start_widget()).max(natural(layout.end_widget()));
+    let labelled = labelled_strip_fits(labelled_width.get(), side, width);
+    if labelled != shown {
+        for label in labels {
+            label.set_visible(labelled);
+        }
+    }
+}
+
+/// Whether a labelled strip `strip` wide stays centred in a bar `bar` wide
+/// whose wider side control is `side` wide (the CenterBox rule).
+fn labelled_strip_fits(strip: i32, side: i32, bar: i32) -> bool {
+    strip + 2 * side <= bar
+}
+
 fn configure_action_button<W: IsA<gtk::Widget>>(button: &W) {
     let widget = button.upcast_ref::<gtk::Widget>();
     widget.set_size_request(34, 34);
@@ -2318,12 +2383,139 @@ mod layout_tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// An InfoBar showing a two-photo selection strip in a window `width`
+    /// wide, after its tick callback has fitted the strip.
+    fn selection_strip_at(width: i32) -> (InfoBar, gtk::Window, gtk::CenterBox, gtk::Box) {
+        gtk::init().unwrap();
+        let info = InfoBar::new();
+        let screensaver = gtk::Button::from_icon_name("media-playback-start-symbolic");
+        screensaver.set_tooltip_text(Some("Photo screensaver"));
+        info.append_utility(&screensaver);
+        // The photo toolbar sizes a window when it opens and the window then
+        // keeps that size, so narrow the bar inside a wide window instead: a
+        // spacer takes the rest once the (narrower) strip is shown.
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        info.root.set_hexpand(true);
+        row.append(&info.root);
+        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        row.append(&spacer);
+        let window = gtk::Window::builder()
+            .default_width(1400)
+            .default_height(100)
+            .child(&row)
+            .build();
+        window.present();
+        while glib::MainContext::default().iteration(false) {}
+        info.show_gallery_selection(2, &[]);
+        let layout = info.root.first_child().and_downcast::<gtk::CenterBox>().unwrap();
+        let group = layout.center_widget().and_downcast::<gtk::Box>().unwrap();
+        settle_strip(&group);
+        resize_strip(&info, &group, width);
+        (info, window, layout, group)
+    }
+
+    /// Make the bar `width` wide inside `selection_strip_at`'s window.
+    fn resize_strip(info: &InfoBar, group: &gtk::Box, width: i32) {
+        let spacer = info.root.next_sibling().unwrap();
+        // Narrow in steps, as a user drags: the labelled strip needs more
+        // than the narrowest bars until it has turned compact.
+        for step in [width.max(800), width] {
+            spacer.set_size_request(1400 - step, -1);
+            settle_strip(group);
+        }
+        assert_eq!(info.root.width(), width, "the bar is {width} px wide");
+    }
+
+    /// Run frames until the strip is allocated and its labels have settled.
+    fn settle_strip(group: &gtk::Box) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while group.width() == 0 && std::time::Instant::now() < deadline {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let settle = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        while std::time::Instant::now() < settle {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn strip_children(group: &gtk::Box) -> Vec<gtk::Widget> {
+        std::iter::successors(group.first_child(), |child| child.next_sibling()).collect()
+    }
+
+    fn strip_labels_shown(group: &gtk::Box) -> Vec<bool> {
+        strip_children(group)
+            .into_iter()
+            .filter_map(|child| child.downcast::<gtk::Label>().ok())
+            .map(|label| label.is_visible())
+            .collect()
+    }
+
+    /// Every strip action is on screen with a tooltip, inside the bar and
+    /// clear of the side controls.
+    fn assert_strip_usable(info: &InfoBar, layout: &gtk::CenterBox, group: &gtk::Box) {
+        let bounds = group.compute_bounds(&info.root).unwrap();
+        let start = layout.start_widget().unwrap().compute_bounds(&info.root).unwrap();
+        let end = layout.end_widget().unwrap().compute_bounds(&info.root).unwrap();
+        assert!(bounds.x() >= start.x() + start.width(), "strip under the start controls");
+        assert!(bounds.x() + bounds.width() <= end.x(), "strip under the end controls");
+        let controls = strip_children(group)
+            .into_iter()
+            .filter(|child| !child.is::<gtk::Label>())
+            .collect::<Vec<_>>();
+        assert_eq!(controls.len(), 6, "Favourite, Rating, Collage, Album, Export, Screensaver");
+        for control in controls {
+            assert!(control.is_mapped(), "{control:?} not shown");
+            assert!(control.tooltip_text().is_some(), "{control:?} has no tooltip");
+            let own = control.compute_bounds(&info.root).unwrap();
+            assert!(own.width() > 0.0, "{control:?} has no width");
+            assert!(own.x() >= 0.0 && own.x() + own.width() <= info.root.width() as f32, "{control:?} clipped");
+        }
+    }
+
+    fn strip_is_centred(info: &InfoBar, group: &gtk::Box) -> bool {
+        let bounds = group.compute_bounds(&info.root).unwrap();
+        (bounds.x() + bounds.width() / 2.0 - info.root.width() as f32 / 2.0).abs() <= 2.0
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn multiselection_strip_keeps_its_labels_on_wide_bars() {
+        let (info, window, layout, group) = selection_strip_at(1000);
+        assert_eq!(strip_labels_shown(&group), [true; 6]);
+        assert!(strip_is_centred(&info, &group));
+        assert_strip_usable(&info, &layout, &group);
+        window.close();
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn multiselection_strip_turns_icon_only_on_narrow_bars() {
+        let (info, window, layout, group) = selection_strip_at(480);
+        assert_eq!(strip_labels_shown(&group), [false; 6]);
+        assert!(strip_is_centred(&info, &group));
+        assert_strip_usable(&info, &layout, &group);
+        // Narrower than icons plus both sides centred: still every action,
+        // clear of the side controls.
+        resize_strip(&info, &group, 360);
+        assert_eq!(strip_labels_shown(&group), [false; 6]);
+        assert_strip_usable(&info, &layout, &group);
+        // Room again: the labels come back, centred.
+        resize_strip(&info, &group, 1000);
+        assert_eq!(strip_labels_shown(&group), [true; 6]);
+        assert!(strip_is_centred(&info, &group));
+        assert_strip_usable(&info, &layout, &group);
+        window.close();
+    }
+
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
     fn multiselection_centers_existing_actions_and_restores_toolbar() {
         gtk::init().unwrap();
         let info = InfoBar::new();
         let screensaver = gtk::Button::from_icon_name("media-playback-start-symbolic");
+        screensaver.set_tooltip_text(Some("Photo screensaver"));
         info.append_utility(&screensaver);
         let overflow = info.actions.last_child().unwrap();
         let window = gtk::Window::builder()
@@ -2355,12 +2547,18 @@ mod layout_tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let bounds = group.compute_bounds(&info.root).unwrap();
+        // 800 px cannot centre the labelled strip, so it shows icons only.
+        settle_strip(&group);
+        assert_eq!(strip_labels_shown(&group), [false; 6]);
+        assert_strip_usable(&info, &layout, &group);
+        let bounds = group.compute_bounds(&info.root).unwrap();
         assert!((bounds.x() + bounds.width() / 2.0 - info.root.width() as f32 / 2.0).abs() <= 2.0);
         for widget in [
             info.favorite.clone().upcast::<gtk::Widget>(),
             info.collage.clone().upcast(),
             info.add_to_album.clone().upcast(),
             info.rating.clone().upcast(),
+            info.export.clone().upcast(),
         ] {
             assert_eq!(widget.parent().as_ref(), Some(group.upcast_ref()));
         }
@@ -2369,6 +2567,7 @@ mod layout_tests {
             (info.collage.clone().upcast(), "Collage"),
             (info.add_to_album.clone().upcast(), "Add to Album"),
             (info.rating.clone().upcast(), "Rating"),
+            (info.export.clone().upcast(), "Export"),
         ] {
             assert_eq!(
                 widget
@@ -2382,6 +2581,7 @@ mod layout_tests {
         info.show_gallery_selection(1, &[]);
         assert!(!group.is_visible());
         assert_ne!(info.favorite.parent().as_ref(), Some(group.upcast_ref()));
+        assert_ne!(info.export.parent().as_ref(), Some(group.upcast_ref()));
         window.close();
     }
 

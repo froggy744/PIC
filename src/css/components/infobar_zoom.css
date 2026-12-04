@@ -1,0 +1,11 @@
+/* Compact zoom handle on the InfoBar in every theme; the scale keeps its
+ * full pointer target. Installed above theme rules (+1/+3/+7) so a theme's
+ * generic `scale slider` size cannot enlarge it; colours and shading stay
+ * with the theme, only the handle size changes. */
+.photo-info-bar scale.infobar-zoom slider {
+  min-width: 12px;
+  min-height: 12px;
+  padding: 0;
+  margin: -4px;
+  border-radius: 9999px;
+}

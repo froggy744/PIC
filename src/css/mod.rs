@@ -124,6 +124,16 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 5,
     );
 
+    // The InfoBar zoom handle keeps one compact size above every theme
+    // layer (scrapbook sits at +7); colours stay with the theme.
+    let infobar_zoom = gtk::CssProvider::new();
+    infobar_zoom.load_from_string(include_str!("components/infobar_zoom.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &infobar_zoom,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
+    );
+
     // Editor panel buttons share one flat neutral style above every theme
     // layer (scrapbook sits at +7); corner radius stays with corner styles.
     let editor_buttons = gtk::CssProvider::new();

@@ -135,15 +135,6 @@ popover.sidebar-section-tooltip-menu button.sidebar-section-tooltip-item:active 
 .photo-actions-menu checkbutton { padding: 2px 4px; }
 .photo-actions-menu separator { margin-top: 2px; margin-bottom: 2px; }
 
-/* Compact zoom handle; the scale retains its full pointer target. */
-.photo-info-bar scale.infobar-zoom slider {
-  min-width: 12px;
-  min-height: 12px;
-  padding: 0;
-  margin: -4px;
-  border-radius: 9999px;
-}
-
 .tour-heading { font-size: 22px; font-weight: 700; }
 .onboarding-welcome-heading { font-size: 20px; font-weight: 600; }
 .onboarding-welcome-tagline {

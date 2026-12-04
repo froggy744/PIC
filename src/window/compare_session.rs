@@ -87,7 +87,7 @@ pub(super) struct GalleryReturn {
     pub(super) selection: Vec<PhotoId>,
     pub(super) anchor: Option<PhotoId>,
     pub(super) scroll: f64,
-    /// Compare was opened from the viewer: go back to it, on the anchor.
+    /// Open the viewer on the anchor (Compare closed by the user).
     pub(super) viewer: bool,
 }
 
@@ -159,6 +159,9 @@ struct Open {
     return_to: GalleryReturn,
     /// Every photo Compare browses, in gallery order.
     photos: Vec<PhotoId>,
+    /// Opened from the viewer: the gallery selects the photo the viewer
+    /// comes back on.
+    from_viewer: bool,
     /// No pane pinned: a step moves both panes to the next pair.
     paired: bool,
     /// Just unpinned: the next pair continues from this, the photo that was
@@ -286,6 +289,7 @@ impl CompareSession {
                 scroll,
                 viewer: false,
             },
+            from_viewer: false,
             photos: Vec::new(),
             paired: true,
             resume_from: None,
@@ -432,7 +436,7 @@ impl CompareSession {
     /// Compare was opened from the viewer: Escape goes back to it.
     pub(super) fn return_to_viewer(&mut self) {
         if let Some(open) = self.open.as_mut() {
-            open.return_to.viewer = true;
+            open.from_viewer = true;
         }
     }
 
@@ -582,17 +586,19 @@ impl CompareSession {
 
     /// Escape: Compare closes and returns where the gallery was. `None` when
     /// it was not open. Every ticket of the session is stale from now on.
-    /// Opened from the viewer, the viewer comes back on the photo last
-    /// selected (active) in Compare, and the gallery selects it.
+    /// The viewer opens on the current (active) photo. A gallery Compare
+    /// leaves the gallery's selection as it was; one opened from the viewer
+    /// selects the photo the viewer comes back on.
     pub(super) fn close(&mut self) -> Option<GalleryReturn> {
         self.open.take().map(|open| {
             let mut return_to = open.return_to.clone();
-            if return_to.viewer {
-                let active = match open.active {
-                    Pane::Reference => open.reference,
-                    Pane::Candidate => open.candidate(),
-                };
-                return_to.anchor = Some(active);
+            let active = match open.active {
+                Pane::Reference => open.reference,
+                Pane::Candidate => open.candidate(),
+            };
+            return_to.anchor = Some(active);
+            return_to.viewer = true;
+            if open.from_viewer {
                 return_to.selection = vec![active];
             }
             return_to
@@ -883,18 +889,20 @@ mod tests {
     }
 
     #[test]
+    /// Escape from a gallery Compare: the gallery keeps its selection and
+    /// scroll, and the viewer opens over it on the current (active) photo.
     fn escape_returns_the_gallery_selection_and_scroll() {
         let mut session = CompareSession::default();
         session.open(&[5, 6, 7], Some(6), 420.0).unwrap();
-        session.promote();
+        session.set_active(Pane::Candidate);
         let ticket = session.ticket(Pane::Candidate).unwrap();
         assert_eq!(
             session.close(),
             Some(GalleryReturn {
                 selection: vec![5, 6, 7],
-                anchor: Some(6),
+                anchor: Some(7),
                 scroll: 420.0,
-                viewer: false,
+                viewer: true,
             })
         );
         assert!(
@@ -980,7 +988,7 @@ mod tests {
                 selection: vec![3],
                 anchor: Some(3),
                 scroll: 80.0,
-                viewer: false,
+                viewer: true,
             })
         );
         // A view of one photo, or a photo not in the view, has nothing to

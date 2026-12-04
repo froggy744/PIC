@@ -4867,6 +4867,9 @@ fn start_photo_export_single(
                 let viewer = front
                     .upgrade()
                     .is_some_and(|front| front.current() == Front::Lightbox);
+                if std::env::var_os("PIC_SCROLL_TRACE").is_some() {
+                    eprintln!("PIC_COMPARE_TRACE open from_viewer={viewer}");
+                }
                 if let Some(lightbox) = lightbox.upgrade().filter(|_| viewer) {
                     let Some(anchor) = lightbox.current_photo().map(|photo| photo.id()) else {
                         return false;

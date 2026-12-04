@@ -334,7 +334,7 @@ impl Gallery {
             frame.add_overlay(&placeholder);
 
             let checkmark = gtk::Image::from_icon_name("object-select-symbolic");
-            checkmark.set_pixel_size(18);
+            checkmark.set_pixel_size(12);
             checkmark.set_halign(gtk::Align::End);
             checkmark.set_valign(gtk::Align::Start);
             checkmark.set_margin_top(8);
@@ -342,26 +342,8 @@ impl Gallery {
             checkmark.add_css_class("selection-badge");
             frame.add_overlay(&checkmark);
 
-            let favorite_badge = gtk::Image::from_icon_name("emote-love-symbolic");
-            favorite_badge.set_pixel_size(18);
-            favorite_badge.set_halign(gtk::Align::End);
-            favorite_badge.set_valign(gtk::Align::End);
-            favorite_badge.set_margin_bottom(8);
-            favorite_badge.set_margin_end(8);
-            favorite_badge.add_css_class("favorite-badge");
-            favorite_badge.set_visible(false);
-            frame.add_overlay(&favorite_badge);
-
-            let edited_badge = gtk::Image::from_icon_name("document-edit-symbolic");
-            edited_badge.set_pixel_size(18);
-            edited_badge.set_halign(gtk::Align::Start);
-            edited_badge.set_valign(gtk::Align::End);
-            edited_badge.set_margin_bottom(8);
-            edited_badge.set_margin_start(8);
-            edited_badge.add_css_class("edited-badge");
-            edited_badge.set_tooltip_text(Some("Edited"));
-            edited_badge.set_visible(false);
-            frame.add_overlay(&edited_badge);
+            // Edited, rating and favourite marks share one status bar that
+            // the tile builds on first use (`refresh_status_bar`).
 
             let unavailable_badge = gtk::Button::with_label("!");
             unavailable_badge.set_halign(gtk::Align::Start);

@@ -1,0 +1,143 @@
+/* Gallery thumbnail marks. One look in every theme, light or dark:
+ * - bottom right: a compact charcoal status bar (edited | star + rating | heart),
+ *   built only when a mark is active (`apply_status_marks` in grid/tile.rs);
+ * - top right: a small rounded-square selection checkbox in the theme accent;
+ * - top left: critical warnings (unavailable original, corrupt file) in amber.
+ * Loaded above every theme layer, so themes cannot restyle these.
+ * Tiles narrower than 140 px carry `thumb-compact` (grid/tile.rs
+ * `sync_badge_scale`): a 16 px bar with 10 px icons, else 20 px with 12 px.
+ * Edge insets (4 / 6 px) are set in code with the Honeycomb band. */
+
+.photo-tile .thumb-status-bar {
+    min-height: 0;
+    padding: 4px 6px;
+    border: none;
+    border-radius: 5px;
+    background-color: rgba(24, 24, 27, 0.68);
+    background-image: none;
+    box-shadow: none;
+    color: rgba(255, 255, 255, 0.94);
+}
+
+.photo-tile .thumb-status-bar image {
+    min-width: 12px;
+    min-height: 12px;
+    color: inherit;
+    -gtk-icon-shadow: none;
+    -gtk-icon-size: 12px;
+}
+
+.photo-tile .thumb-status-bar .thumb-status-value {
+    margin-left: 3px;
+    padding: 0;
+    color: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    font-feature-settings: "tnum";
+    line-height: 1;
+    text-shadow: none;
+}
+
+.photo-tile .thumb-status-bar separator {
+    min-width: 1px;
+    min-height: 0;
+    margin: 1px 6px;
+    background-color: rgba(255, 255, 255, 0.24);
+    background-image: none;
+}
+
+.photo-tile.thumb-compact .thumb-status-bar {
+    padding: 3px 4px;
+    border-radius: 4px;
+}
+
+.photo-tile.thumb-compact .thumb-status-bar image {
+    min-width: 10px;
+    min-height: 10px;
+    -gtk-icon-size: 10px;
+}
+
+.photo-tile.thumb-compact .thumb-status-bar .thumb-status-value {
+    margin-left: 2px;
+    font-size: 9px;
+}
+
+.photo-tile.thumb-compact .thumb-status-bar separator {
+    margin: 1px 4px;
+}
+
+/* Selection: a small rounded square, independent of the status bar. Themes
+ * keep deciding when it shows (opacity); only its shape and size live here. */
+.photo-tile .selection-badge {
+    min-width: 16px;
+    min-height: 16px;
+    padding: 1px;
+    border: none;
+    border-radius: 4px;
+    background-color: @accent_bg_color;
+    background-image: none;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
+    color: white;
+    -gtk-icon-shadow: none;
+}
+
+/* Critical warnings: amber, top left. */
+.photo-tile .offline-badge,
+.photo-tile .offline-badge:hover,
+.photo-tile .offline-badge:active {
+    min-width: 18px;
+    min-height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background-color: #f2b13d;
+    background-image: none;
+    box-shadow: none;
+    color: #2b1d00;
+    font-size: 12px;
+    font-weight: 700;
+    text-shadow: none;
+}
+
+.photo-tile .offline-badge:hover {
+    background-color: #f6c25e;
+}
+
+.photo-tile .corrupt-badge {
+    min-height: 0;
+    padding: 2px 6px;
+    border: none;
+    border-radius: 4px;
+    background-color: #f2b13d;
+    background-image: none;
+    box-shadow: none;
+    color: #2b1d00;
+    font-size: 11px;
+    font-weight: 700;
+    text-shadow: none;
+}
+
+.photo-tile .corrupt-badge label {
+    color: inherit;
+    text-shadow: none;
+}
+
+/* Compact tiles: the amber warning icon replaces the text, the same 16 px
+ * square as the unavailable "!" and the selection checkbox. */
+.photo-tile.thumb-compact .corrupt-badge {
+    padding: 3px;
+}
+
+.photo-tile .corrupt-badge image {
+    color: inherit;
+    -gtk-icon-size: 10px;
+    -gtk-icon-shadow: none;
+}
+
+.photo-tile.thumb-compact .offline-badge,
+.photo-tile.thumb-compact .offline-badge:hover,
+.photo-tile.thumb-compact .offline-badge:active {
+    min-width: 16px;
+    min-height: 16px;
+    font-size: 10px;
+}

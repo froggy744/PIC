@@ -14,8 +14,9 @@
    dialogs. Three surface families: festive ivory browsing pages (#F7EDE4,
    printed-photo tiles #FFF5EB, blush Library panels #E8D6D3, faint golden
    corner snowflakes); burgundy chrome for sidebar, headers, InfoBar and
-   editor controls; neutral dark (#141414-#181818) wherever a photo is
-   viewed: lightbox, fullscreen viewer and the editor canvas.
+   editor controls; a deep cranberry lightbox and fullscreen viewer
+   (#5F1220) with a neutral #181818 PNG matte; neutral charcoal #161616
+   around the image in the editor.
 
    Structure follows docs/theme-template/ and the PIC Pro themes: same
    typography, spacing, icon sizes, sidebar and toolbar geometry. Only colour
@@ -98,7 +99,7 @@
 @define-color pic_photo_surface #F7EDE4;
 @define-color pic_photo_tile #FFF5EB;
 @define-color pic_photo_canvas #161616;
-@define-color pic_viewer_bg #141414;
+@define-color pic_viewer_bg #5F1220;
 @define-color pic_viewer_matte #181818;
 @define-color pic_section_bg #E8D6D3;
 @define-color pic_section_border #D4B9B2;
@@ -1061,8 +1062,21 @@ button.album-card.framed-album-card:hover { opacity: 0.90; }
 .layout-left-column .navigation-sidebar .sidebar-primary-section-heading { color: #f0d28f; }
 .layout-left-column .navigation-sidebar .sidebar-primary-section-heading button { color: alpha(@pic_side_icon, 0.85); }
 .layout-left-column .navigation-sidebar .sidebar-primary-section-heading button:hover { color: @pic_side_text; }
-.layout-left-column .navigation-sidebar separator,
-.layout-left-column separator { background-color: alpha(#e3c27d, 0.13); }
+/* Sidebar dividers: one subtle 1 px champagne-gold line at 25 %.
+   The draggable section dividers (Albums / Folders / Shared) keep their
+   6 px grab area. Shared CSS draws their line as border-top in
+   alpha(currentColor, 0.13) above this theme's priority, so the separator's
+   colour is made transparent and the gold line is a 1 px background layer
+   in the same place. */
+.layout-left-column separator { background-color: alpha(#e3c27d, 0.25); }
+.layout-left-column paned.sidebar-section-paned > separator {
+    color: transparent;
+    background-color: transparent;
+    background-image: linear-gradient(alpha(#e3c27d, 0.25), alpha(#e3c27d, 0.25));
+    background-size: 100% 1px;
+    background-position: left top;
+    background-repeat: no-repeat;
+}
 
 /* ---- Gallery: rose ivory, printed-photo tiles, corner snowflakes ---- */
 /* The scrollers' own backgrounds stay put while photos scroll, so the faint
@@ -1111,9 +1125,9 @@ gridview.section-grid > item:selected .photo-tile {
 .folder-section-separator { background: alpha(#c9a35a, 0.45); }
 .plain-album-cover { border-color: @pic_photo_tile; box-shadow: 0 0 0 1px alpha(#8a5a44, 0.12), 0 3px 9px @pic_print_shadow; }
 
-/* ---- Neutral dark viewing surfaces ----
-   The lightbox (also the fullscreen viewer) and its transparent-PNG matte
-   never take the festive ivory: photos are judged on neutral dark grey. */
+/* ---- Viewing surfaces ----
+   The lightbox (also the fullscreen viewer) sits on deep cranberry; its
+   transparent-PNG matte stays neutral dark grey. Neither takes the ivory. */
 .lightbox-backdrop,
 .lightbox-backdrop.standard-light,
 .lightbox-backdrop.standard-dark { background-color: @pic_viewer_bg; }

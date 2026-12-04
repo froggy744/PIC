@@ -131,7 +131,7 @@ fixed `.pic-gallery-scroller`). Chrome (sidebar, headers, InfoBar, editor
 toolbar and controls) is burgundy velvet with a static fairy-light garland
 (`assets/toolbar-lights.svg`), champagne-gold separators, golden sidebar icons,
 a photographic garland (`assets/sidebar-decoration.png`) and a holly sprig.
-Viewing surfaces stay neutral dark: lightbox and fullscreen viewer `#141414`
+The lightbox and fullscreen viewer sit on deep cranberry `#5F1220`
 (transparent-PNG matte `#181818`) and the editor canvas surround `#161616`.
 The editor root carries `.edit-mode-root`, so a theme can own the surface
 behind the editor toolbar's margins; Cranberry paints it cranberry, keeping the

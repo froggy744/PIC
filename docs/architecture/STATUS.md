@@ -72,6 +72,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 | 35 | Layer placement shared by Text and Overlays (after 32) | Worth exploring | parked by the owner (2026-11-28) | | `src/edit/overlays_ui.rs`, `text_ui.rs`, `model.rs` |
 | 36 | RAW decode plan for the viewer (with 30) | Worth exploring | parked by the owner (2026-11-28) | | `src/thumbnail/viewer.rs`, `src/lightbox/render.rs` |
 | 37 | Photo file operations return a Photo change | Worth exploring | small fix merged (fast-forward of `fix/remove-from-library-photo-change`, `e03f5c50`); the operations module parked | | `src/window/photo_actions.rs`, `src/window/availability.rs` |
+| 38 | Compare Mode (two-pane culling view); Stage 1 extracts `ViewerPane` from `Lightbox` | Strong | in progress (Stage 0 + Stage 1, branch `refactor/compare-viewer-pane`) | | `src/lightbox/pane.rs` (`ViewerPane`), `src/thumbnail/viewer.rs` (per-pane retention), `src/lightbox.rs` (per-pane foreground) |
 
 ## Outstanding work
 
@@ -890,6 +891,29 @@ Context: `layout.rs`, `toolbar.rs`, `immersive.rs` and `shortcuts.rs` are `inclu
 - **27 · Export/Print targets.** Target choice written 3 times with different outside-library rules (`build.rs:4548-4653`, `photo_actions.rs:950-958`); `ExportJob::from_record(path, rotation, …)` 4 times. Suspected: Export does nothing when the anchor is not in the gallery model.
 - **28 · Look choice and layer selection.** Exclusive look rule written 4 times (`controls.rs:74-89`, `editor.rs:2081, 2138, 2196`); overlay/text/drawing selection lives outside `EditSession`, undo and Reset don't revalidate it.
 - **29 · Render from a cached preview.** RAW aspect fix → rotation → `apply_recipe` repeated in 6 callers; the lightbox worker and `render_for_export` repeat `apply_recipe`'s stage order inline. Copies agree today.
+
+### 38 · Compare Mode (started 2026-12-04, branch `refactor/compare-viewer-pane`)
+Proposal: [`compare-mode-proposal.md`](compare-mode-proposal.md). The owner approved it in principle on 2026-12-04 and authorised Stage 0 and Stage 1 only. Stage 1 is a behaviour-neutral refactor with no visible change.
+
+**Decisions (owner, 2026-12-04):**
+- Compare uses only the selected photos. Promoting a candidate swaps it with the reference.
+- V1 has no entry from the open viewer and no editor access from Compare.
+- Two panes only, with sync zoom and pan on by default. Compare is a transient session that is never restored on restart.
+- Both panes share one 320 MiB budget for retained full-size pixels.
+- Compare reuses the existing photo commands (marks, photo change) and the single render chokepoint.
+- Tab keeps normal GTK keyboard accessibility. Compare does not take it for switching panes.
+- Generations: each pane has its own load generation, and the Compare session has its own id. Changing the candidate must not invalidate the reference pane's rendering.
+
+**Decided during Stage 1 (agent, recorded here):**
+- `ViewerPane` (`src/lightbox/pane.rs`, `include!`d like the other lightbox parts) is one photo surface: the picture, its viewport, the RAW spinner, the offline/corrupt badges and notice, zoom/1:1/pan state, the native texture, the zoom-render debounce and lease, its own load generation and decode lease, and a handle to the display texture cache. `ViewerPane::new(host, photos, index, cache)` adds its widgets to the host overlay in the old order and installs the pan drag, the pointer tracker, the grab cursor and the viewport centring anchors. The `Lightbox` owns one pane and keeps the chrome: backdrop, navigation list, keys, wheel, close fade, opening transition, handoff, context menu and resize tick.
+- The decode and render functions stay free functions that take the pane's parts as arguments (no second render path). Only the functions that touch process-wide viewer state take the pane's id (`ViewerPaneId`): `show_photo`, `ensure_zoom_texture` and `start_zoom_texture`.
+- Foreground decode: `VIEWER_FOREGROUND_GENERATION` (one atomic) became a per-pane registry (`viewer_foreground_set` / `viewer_foreground_finish` / `viewer_foreground_pending`). Prefetch waits while **any** pane has a foreground decode outstanding. With one pane this is the old rule exactly.
+- Retained pixels (`VIEWER_RETAIN`): one front entry and one slot per pane. Ownership is still the request id, and ids are never reused, so a request can only publish or take for its own pane. The 320 MiB limit applies to the total across panes. A publish that would exceed it is skipped; another pane's pixels are never evicted. `release_viewer_full_decode(pane)` drops only that pane's pixels. With one pane every path behaves as before.
+- Not counted in the retention budget (unchanged, listed for Compare's memory plan): transient decode buffers on the worker (up to 3 at once, the decode gate), each pane's display-sized GPU textures and its `native_texture` (1:1), and the display texture cache (32 entries / 256 MiB per cache; one cache today, shared by handle).
+
+**Stage 1 checks (2026-12-04):** `cargo check --locked` and `--tests` (no new warnings); `lightbox` unit tests (32 pass), `thumbnail::tests` (12 pass), the retention tests and the new `panes_keep_their_own_pixels_within_one_shared_budget` and `prefetch_waits_while_any_pane_has_a_foreground_decode` (the second written test-first, red then green); display test `lightbox_one_to_one_recipe_refresh_preserves_panned_viewport` (Xvfb) passes; `scripts/check-presentation-owners.sh` shows the same 8 hits as `main` (7 in `window/open_files.rs`, 1 in `window/build.rs:3345`), none in touched files. No benchmark run.
+
+**Still single-viewer after Stage 1 (for Stage 2+):** neighbour prefetch (`PREFETCH_SOURCE`/`PREFETCH_CANCEL` thread-locals in `lightbox/render.rs`), resize tracking (`last_width`/`last_height` and the resize tick on the Lightbox root), the opening transition and close fade, the window's front surface, keys and zoom slider wiring (only the Lightbox), and `crate::window::dismiss_active_photo_context_menu` in the visibility handler.
 
 ### Render pipeline project (started 2026-11-27, branch `refactor/render-pipeline`)
 Owner, 2026-11-27: 22, 25 and 29 are one project, "a proper CPU/GPU edit/export fix", including the lightbox for RAW. Report: [`architecture-review-2026-11-27-render-pipeline.html`](architecture-review-2026-11-27-render-pipeline.html). Nothing changed in code yet.

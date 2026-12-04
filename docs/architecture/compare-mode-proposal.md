@@ -1,6 +1,6 @@
 # Compare Mode — Architecture Review (proposal, not approved)
 
-Status: investigation only, written 2026-12-04 from `main` at `e31f36cf`. No source files changed.
+Status: approved in principle 2026-12-04; decisions and progress are tracked in `STATUS.md` as candidate 38. Written from `main` at `e31f36cf`.
 This review covered the source quickly. Items marked **verify** were not read in full and must be checked before stage 1.
 
 ## 1. What exists and can be reused

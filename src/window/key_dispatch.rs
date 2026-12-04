@@ -61,7 +61,7 @@ pub(super) enum KeyCommand {
     CompareCandidate(i32),
     /// The candidate becomes the reference.
     ComparePromote,
-    /// Turn synchronised zoom and pan on or off.
+    /// The Sync toggle: zoom and pan both panes while browsing pairs.
     CompareToggleSync,
     /// Make the other pane active.
     CompareSwitchPane,

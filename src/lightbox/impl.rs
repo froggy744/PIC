@@ -155,8 +155,11 @@ impl Lightbox {
         let double_click = gtk::GestureClick::new();
         double_click.set_button(1);
         let close_for_double = close_requested.clone();
+        let embedded_for_double = embedded_close.clone();
         double_click.connect_pressed(move |gesture, n_press, _, _| {
-            if n_press == 2 {
+            // An embedded pane's owner (Compare Mode) gives double-clicks
+            // its own meaning (zoom); here they must not also close.
+            if n_press == 2 && embedded_for_double.borrow().is_none() {
                 close_for_double();
                 gesture.set_state(gtk::EventSequenceState::Claimed);
             }
@@ -1153,10 +1156,10 @@ impl Lightbox {
     }
 
     /// Embed the viewer as one pane of a larger view (Compare Mode). User
-    /// close requests (double-click, its own Escape) call `handler` instead
-    /// of closing the viewer, and a click beside the photo no longer closes
-    /// it. The owner shows and hides the pane with [`Lightbox::open`] and
-    /// [`Lightbox::close`].
+    /// close requests (its own Escape) call `handler` instead of closing the
+    /// viewer; a double-click and a click beside the photo no longer close
+    /// it (the owner gives double-clicks their meaning). The owner shows and
+    /// hides the pane with [`Lightbox::open`] and [`Lightbox::close`].
     /// The next user close request runs `instead` rather than closing the
     /// viewer. Used once; a programmatic [`Lightbox::close`] or the next
     /// [`Lightbox::open`] drops it, so set it after opening.

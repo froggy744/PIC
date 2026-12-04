@@ -152,9 +152,11 @@ struct Open {
     candidates: Vec<PhotoId>,
     position: usize,
     active: Pane,
-    sync: bool,
-    /// Per pane (reference, candidate); with sync on both are kept equal.
+    /// Per pane (reference, candidate). Synced (kept equal) while a side is
+    /// pinned or `sync_unpinned` is on; else each pane's own.
     views: [PaneView; 2],
+    /// The Sync toggle: zoom and pan sync while browsing pairs too.
+    sync_unpinned: bool,
     generations: [u64; 2],
     return_to: GalleryReturn,
     /// Every photo Compare browses, in gallery order.
@@ -170,6 +172,10 @@ struct Open {
 }
 
 impl Open {
+    fn synced(&self) -> bool {
+        !self.paired || self.sync_unpinned
+    }
+
     fn candidate(&self) -> PhotoId {
         self.candidates[self.position]
     }
@@ -222,6 +228,8 @@ impl Open {
             return reload;
         }
         self.show(reference, candidate);
+        // A new pair opens at Fit, like a photo in the viewer.
+        self.views = [PaneView::FIT; 2];
         self.bump(reload)
     }
 
@@ -247,7 +255,7 @@ impl CompareSession {
     /// reference is `anchor` when it is selected, else the first photo; the
     /// candidates are the others in gallery order, starting with the first
     /// one after the reference (or the last one before it). Duplicates are
-    /// ignored. Sync is on and both panes start at Fit.
+    /// ignored. It opens unpinned (no sync) with both panes at Fit.
     pub(super) fn open(
         &mut self,
         selection: &[PhotoId],
@@ -280,8 +288,8 @@ impl CompareSession {
             candidates: photos,
             position,
             active: Pane::Reference,
-            sync: true,
             views: [PaneView::FIT; 2],
+            sync_unpinned: false,
             generations: [1, 1],
             return_to: GalleryReturn {
                 selection: selection.to_vec(),
@@ -422,7 +430,8 @@ impl CompareSession {
         true
     }
 
-    /// Pin `pane`: its photo stays while the other pane steps. Pinning the
+    /// Pin `pane`: its photo stays while the other pane steps, and zoom and
+    /// pan sync: both panes take the active pane's view. Pinning the
     /// candidate swaps the roles ([`CompareSession::swap_roles`]); true then.
     pub(super) fn pin(&mut self, pane: Pane) -> bool {
         let Some(open) = self.open.as_mut() else {
@@ -430,7 +439,12 @@ impl CompareSession {
         };
         open.paired = false;
         open.resume_from = None;
-        pane == Pane::Candidate && self.swap_roles()
+        let swapped = pane == Pane::Candidate && self.swap_roles();
+        if let Some(open) = self.open.as_mut() {
+            let view = open.views[open.active.slot()];
+            open.views = [view; 2];
+        }
+        swapped
     }
 
     /// Show `left` (the reference) beside `right` (the candidate), both
@@ -446,6 +460,7 @@ impl CompareSession {
         open.show(left, right);
         open.paired = true;
         open.resume_from = None;
+        open.views = [PaneView::FIT; 2];
         open.bump(Reload::BOTH);
         true
     }
@@ -458,7 +473,8 @@ impl CompareSession {
     }
 
     /// Unpin: steps move both panes to the next pair again, continuing
-    /// from the browsed (candidate) photo. Nothing reloads.
+    /// from the browsed (candidate) photo, and sync ends: each pane keeps
+    /// the view it shows and zooms alone. Nothing reloads.
     pub(super) fn unpin(&mut self) {
         if let Some(open) = self.open.as_mut().filter(|open| !open.paired) {
             open.paired = true;
@@ -496,21 +512,24 @@ impl CompareSession {
         changed
     }
 
+    /// Zoom and pan sync: always while a side is pinned, and while
+    /// browsing pairs when the Sync toggle is on.
+    #[cfg(test)]
     pub(super) fn sync(&self) -> Option<bool> {
-        self.open.as_ref().map(|open| open.sync)
+        self.open.as_ref().map(Open::synced)
     }
 
-    /// Turn sync on or off. Off: each pane keeps the view it shows. On: both
-    /// panes take the active pane's view.
-    pub(super) fn set_sync(&mut self, sync: bool) {
+    /// The Sync toggle, for browsing pairs (a pin syncs anyway). Turning it
+    /// on gives both panes the active pane's view.
+    pub(super) fn set_sync_unpinned(&mut self, on: bool) {
         let Some(open) = self.open.as_mut() else {
             return;
         };
-        if sync && !open.sync {
+        if on && !open.synced() {
             let view = open.views[open.active.slot()];
             open.views = [view; 2];
         }
-        open.sync = sync;
+        open.sync_unpinned = on;
     }
 
     pub(super) fn view(&self, pane: Pane) -> Option<PaneView> {
@@ -524,7 +543,7 @@ impl CompareSession {
         let Some(open) = self.open.as_mut() else {
             return Vec::new();
         };
-        let panes = if open.sync {
+        let panes = if open.synced() {
             vec![Pane::Reference, Pane::Candidate]
         } else {
             vec![pane]
@@ -603,10 +622,10 @@ impl CompareSession {
 
     /// Escape: Compare closes and returns where the gallery was. `None` when
     /// it was not open. Every ticket of the session is stale from now on.
-    /// Compare returns where it started, on the current (active) photo:
-    /// opened from the viewer, the viewer comes back on it; from the
-    /// gallery, the gallery does. A selection of several is kept as it was;
-    /// a one-photo selection moves to the current photo.
+    /// Compare returns to the gallery on the current (active) photo,
+    /// wherever it was opened. A selection of several is kept as it was;
+    /// a one-photo selection (or a Compare opened in the viewer) moves to
+    /// the current photo.
     pub(super) fn close(&mut self) -> Option<GalleryReturn> {
         self.open.take().map(|open| {
             let mut return_to = open.return_to.clone();
@@ -615,7 +634,9 @@ impl CompareSession {
                 Pane::Candidate => open.candidate(),
             };
             return_to.anchor = Some(active);
-            return_to.viewer = open.from_viewer;
+            // Escape always ends in the grid, even from a Compare opened in
+            // the viewer: one Esc gets out (owner, 2026-12-04).
+            return_to.viewer = false;
             if open.from_viewer || return_to.selection.len() <= 1 {
                 return_to.selection = vec![active];
             }
@@ -742,7 +763,6 @@ mod tests {
     fn swapping_roles_pins_the_candidate_without_reloading() {
         let mut session = opened(&[1, 2, 3, 4], None);
         session.step_candidate(1);
-        session.set_sync(false);
         let zoomed = PaneView {
             zoom: Zoom::OneToOne,
             center: (0.2, 0.8),
@@ -762,7 +782,11 @@ mod tests {
             Some(zoomed),
             "the view stays with photo 3"
         );
-        assert_eq!(session.view(Pane::Candidate), Some(PaneView::FIT));
+        assert_eq!(
+            session.view(Pane::Candidate),
+            Some(zoomed),
+            "pinned: both panes show the synced view"
+        );
         assert_eq!(
             session.active(),
             Some(Pane::Reference),
@@ -795,8 +819,11 @@ mod tests {
         assert_eq!(CompareSession::default().active(), None);
     }
 
+    /// Unpinned, each pane zooms alone and a new pair opens at Fit; a pin
+    /// syncs both panes (they take the active pane's view), and unpinning
+    /// lets them go their own way again.
     #[test]
-    fn synced_views_move_together_and_unsynced_views_move_alone() {
+    fn views_sync_only_while_a_side_is_pinned() {
         let one_to_one = PaneView {
             zoom: Zoom::OneToOne,
             center: (0.25, 0.75),
@@ -805,32 +832,57 @@ mod tests {
             zoom: Zoom::Scale(1.5),
             center: (0.5, 0.5),
         };
-        let mut session = opened(&[1, 2, 3], None);
-        assert_eq!(session.sync(), Some(true), "sync is on by default");
-        assert_eq!(session.view(Pane::Candidate), Some(PaneView::FIT));
+        let mut session = CompareSession::default();
+        session.open(&[1, 2, 3, 4, 5], None, 0.0).unwrap();
+        assert_eq!(session.sync(), Some(false), "pairs never sync");
         assert_eq!(
             session.set_view(Pane::Candidate, one_to_one),
-            vec![Pane::Reference, Pane::Candidate]
+            vec![Pane::Candidate]
         );
+        assert_eq!(session.view(Pane::Reference), Some(PaneView::FIT));
+        // The next pair opens at Fit.
+        session.step_candidate(1);
+        assert_eq!(shown(&session), (3, 4));
+        assert_eq!(session.view(Pane::Candidate), Some(PaneView::FIT));
+
+        // Pinned: both take the active pane's view and move together.
+        session.set_view(Pane::Candidate, scaled);
+        session.set_active(Pane::Candidate);
+        session.pin(Pane::Reference);
+        assert_eq!(session.sync(), Some(true));
+        assert_eq!(session.view(Pane::Reference), Some(scaled));
         assert_eq!(
             session.set_view(Pane::Reference, one_to_one),
-            Vec::<Pane>::new()
+            vec![Pane::Reference, Pane::Candidate]
         );
         // A candidate change keeps the inspected spot (culling).
         session.step_candidate(1);
         assert_eq!(session.view(Pane::Candidate), Some(one_to_one));
 
-        session.set_sync(false);
+        // Unpinned again: each keeps its view and moves alone.
+        session.unpin();
+        assert_eq!(session.sync(), Some(false));
         assert_eq!(
             session.set_view(Pane::Candidate, scaled),
             vec![Pane::Candidate]
         );
         assert_eq!(session.view(Pane::Reference), Some(one_to_one));
 
-        // Back on: both take the active pane's view.
+        // The Sync toggle syncs unpinned panes too: both take the active
+        // pane's view and move together; off, they move alone again.
         session.set_active(Pane::Candidate);
-        session.set_sync(true);
+        session.set_sync_unpinned(true);
+        assert_eq!(session.sync(), Some(true));
         assert_eq!(session.view(Pane::Reference), Some(scaled));
+        assert_eq!(
+            session.set_view(Pane::Candidate, one_to_one),
+            vec![Pane::Reference, Pane::Candidate]
+        );
+        session.set_sync_unpinned(false);
+        assert_eq!(
+            session.set_view(Pane::Candidate, scaled),
+            vec![Pane::Candidate]
+        );
     }
 
     #[test]
@@ -844,7 +896,7 @@ mod tests {
                 center: (0.1, 0.1),
             },
         );
-        session.set_sync(false);
+        session.unpin();
         session.set_active(Pane::Candidate);
         assert!(tickets.iter().all(|&ticket| session.is_current(ticket)));
     }
@@ -1023,10 +1075,10 @@ mod tests {
         );
     }
 
-    /// Opened from the viewer: Escape goes back to the viewer, on the
-    /// photo last selected (active) in Compare.
+    /// Opened from the viewer: Escape still goes to the grid (one Esc out),
+    /// which selects the photo last selected (active) in Compare.
     #[test]
-    fn compare_from_the_viewer_returns_to_the_viewer() {
+    fn compare_from_the_viewer_returns_to_the_grid() {
         let mut session = CompareSession::default();
         session.open_on_view(&[1, 2, 3, 4], 2, 0.0).unwrap();
         session.return_to_viewer();
@@ -1039,7 +1091,7 @@ mod tests {
                 selection: vec![4],
                 anchor: Some(4),
                 scroll: 0.0,
-                viewer: true,
+                viewer: false,
             })
         );
     }

@@ -346,6 +346,19 @@ impl Gallery {
     /// focus of the grid. Returning `false` lets startup fall back to the
     /// separately saved viewport when that photo is not in the current view.
     pub fn restore_activated_photo(&self, photo_id: i64) -> bool {
+        self.return_to_photo(photo_id, true)
+    }
+
+    /// Select and focus `photo_id`'s tile with the tile near the middle of
+    /// the view, even when part of it is already on screen (Compare's
+    /// return: the photo browsed to is where the eye goes).
+    pub fn return_to_photo_centered(&self, photo_id: i64) -> bool {
+        self.return_to_photo(photo_id, false)
+    }
+
+    /// `keep_place`: a tile already on screen stays where it is (the
+    /// viewer's return); otherwise the tile is centred.
+    fn return_to_photo(&self, photo_id: i64, keep_place: bool) -> bool {
         let Some(position) = self
             .current_photos
             .borrow()
@@ -371,6 +384,7 @@ impl Gallery {
                 };
                 (adjustment.page_size() > 0.0 && y < bottom && y + height > top).then_some(y - top)
             });
+            let viewport_offset = viewport_offset.filter(|_| keep_place);
             self.selection.select_item(position as u32, true);
             surface.selection_anchor.set(Some(position as u32));
             surface.cancel_scroll_animation();
@@ -891,7 +905,8 @@ impl Gallery {
             .filter(|bounds| {
                 bounds.y() < viewport.height() as f32 && bounds.y() + bounds.height() > 0.0
             })
-            .map(|bounds| f64::from(bounds.y()));
+            .map(|bounds| f64::from(bounds.y()))
+            .filter(|_| keep_place);
         let saved_scroll = viewport_offset.and_then(|_| adjustment.as_ref().map(|a| a.value()));
         self.selection.select_item(position as u32, true);
         let grid_root = self.root.clone();

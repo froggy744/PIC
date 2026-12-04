@@ -3974,18 +3974,21 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 let Some(gallery) = gallery.upgrade() else {
                     return;
                 };
-                gallery.grab_focus();
-                // Nothing touched the gallery: it is still as it was.
-                if gallery.selected_photo_ids(None) == gallery_return.selection {
-                    return;
-                }
-                // A rebuild or removal changed it: scroll back to the anchor,
-                // then reselect (restore_view selects only the anchor, on idle).
-                if let Some(anchor) = gallery_return
+                // Return on the current photo with its tile centred and
+                // focused, whether or not browsing moved away from it. The
+                // scroll saved when Compare opened would leave a photo
+                // browsed to since off screen, and focusing the gallery
+                // container first would make GTK pick its first tile.
+                let scheduled = gallery_return
                     .anchor
                     .filter(|anchor| gallery.contains_photo(*anchor))
-                {
-                    gallery.restore_view(anchor, gallery_return.scroll);
+                    .is_some_and(|anchor| gallery.return_to_photo_centered(anchor));
+                if !scheduled || !gallery.using_virtual_photo_surface() {
+                    gallery.grab_focus();
+                }
+                // A one-photo selection is the anchor, already selected.
+                if gallery_return.selection.len() <= 1 {
+                    return;
                 }
                 let selection = gallery_return.selection.clone();
                 let gallery = Rc::downgrade(&gallery);

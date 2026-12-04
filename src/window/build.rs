@@ -4851,8 +4851,17 @@ fn start_photo_export_single(
                 }
                 let selection = gallery.selected_photos();
                 let anchor = info.current_photo().map(|photo| photo.id());
+                let scroll = gallery.scroll_position();
+                if selection.len() >= 2 {
+                    return compare.open(&selection, anchor, scroll).is_ok();
+                }
+                // One photo: Compare starts on it and browses the whole
+                // view.
+                let Some(anchor) = selection.first().map(|photo| photo.id()).or(anchor) else {
+                    return false;
+                };
                 compare
-                    .open(&selection, anchor, gallery.scroll_position())
+                    .open_on_view(&gallery.photo_objects(), anchor, scroll)
                     .is_ok()
             })
         };

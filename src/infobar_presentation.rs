@@ -182,6 +182,12 @@ impl InfoBarPresentation {
         }
     }
 
+    /// Compare opens from the gallery on a photo: not over the viewer,
+    /// Compare itself or the date overview, and not in Collage.
+    pub(crate) fn compare_enabled(&self) -> bool {
+        self.photo.is_some() && !self.collage && !self.covered()
+    }
+
     fn covered(&self) -> bool {
         self.lightbox || self.overview
     }
@@ -526,6 +532,23 @@ mod tests {
                 metadata(None),
             ),
         ]);
+    }
+
+    #[test]
+    fn compare_needs_a_gallery_photo() {
+        let enabled = |events: &[InfoBarEvent]| {
+            let mut presentation = InfoBarPresentation::new();
+            for event in events {
+                presentation.handle(event.clone());
+            }
+            presentation.compare_enabled()
+        };
+        assert!(!enabled(&[]), "no photo");
+        assert!(enabled(&[GalleryFocus(Some(1))]), "one photo");
+        assert!(enabled(&[GalleryFocus(Some(1)), GallerySelection(sel(2, &[1, 2]))]));
+        assert!(!enabled(&[GalleryFocus(Some(1)), LightboxShown(true)]), "over a photo view");
+        assert!(enabled(&[GalleryFocus(Some(1)), GallerySelection(sel(1, &[1])), LightboxShown(true), LightboxShown(false)]));
+        assert!(!enabled(&[GalleryFocus(Some(1)), Page(InfoBarPage::Collage)]));
     }
 
     #[test]

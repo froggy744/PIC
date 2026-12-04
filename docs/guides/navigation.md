@@ -46,16 +46,21 @@ The number keys **1–5 assign ratings**, and **0 clears a rating**. Use Space o
 
 ## Compare two photos
 
-Select two or more photos, then press **C** or click **Compare** in the bottom bar's selection strip. Compare shows a **reference** (the photo you last clicked, if it is selected) beside one **candidate** from the rest of the selection.
+Press **C** or click **Compare** in the bottom bar.
 
-- **Pin (top right of each photo):** the pinned photo stays put. Pin the other side to keep that photo instead; one side is always pinned.
-- **Mouse wheel or touchpad scroll over the unpinned photo, or Left / Right:** previous or next photo from the selection there. **Ctrl + wheel** still zooms.
-- **P or Promote:** the candidate becomes the reference; the old reference joins the candidates.
+- **Two or more photos selected:** Compare browses only the selected photos.
+- **One photo selected:** Compare starts on it and browses every photo in the current view (folder, album or All Photos, with its filter and order).
+
+Compare opens on two photos side by side, with nothing pinned.
+
+- **Mouse wheel or touchpad scroll over either photo, or Left / Right, while nothing is pinned:** both photos move together to the next pair (photos 1 and 2, then 3 and 4, and so on).
+- **Pin (top right of each photo):** keep that photo. Scrolling over the other photo, or Left / Right, then changes only the other side. Pin the other side to keep that photo instead; click the lit pin again to unpin and move in pairs again. **Ctrl + wheel** still zooms.
+- **P or Promote (while a photo is pinned):** the two photos swap places; the pinned photo moves to the browsing side.
 - **Click a photo, or A:** make that side active. The bottom bar, Properties, ratings and favourites act on the active photo only.
 - **Space, the 1:1 control, the zoom slider or Ctrl + wheel:** zoom the active side. With **Sync** on (the default, **L** toggles it) both photos zoom and pan together, to the same place in each photo.
 - **Esc, Backspace or double-click:** return to the gallery with its selection and scroll position.
 
-Compare uses only the selected photos and is not restored when PIC restarts. Removing a photo (for example moving it to the Trash) drops it from Compare; Compare closes when fewer than two photos are left.
+Compare is not restored when PIC restarts. Removing a photo (for example moving it to the Trash) drops it from Compare; Compare closes when fewer than two photos are left.
 
 ## Search and history
 

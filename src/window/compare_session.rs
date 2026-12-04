@@ -136,7 +136,7 @@ pub(super) enum Removal {
 /// Why Compare did not open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OpenRefused {
-    /// Fewer than two distinct photos selected.
+    /// Fewer than two distinct photos to compare.
     TooFewPhotos,
     /// Compare is already open.
     AlreadyOpen,
@@ -155,11 +155,62 @@ struct Open {
     views: [PaneView; 2],
     generations: [u64; 2],
     return_to: GalleryReturn,
+    /// Every photo Compare browses, in gallery order.
+    photos: Vec<PhotoId>,
+    /// No pane pinned: a step moves both panes to the next pair.
+    paired: bool,
 }
 
 impl Open {
     fn candidate(&self) -> PhotoId {
         self.candidates[self.position]
+    }
+
+    /// Show `reference` and `candidate`; the candidates are every other
+    /// photo in gallery order.
+    fn show(&mut self, reference: PhotoId, candidate: PhotoId) {
+        self.reference = reference;
+        self.candidates = self
+            .photos
+            .iter()
+            .copied()
+            .filter(|&photo| photo != reference)
+            .collect();
+        self.position = self
+            .candidates
+            .iter()
+            .position(|&photo| photo == candidate)
+            .unwrap_or(0);
+    }
+
+    fn index(&self, photo: PhotoId) -> usize {
+        self.photos.iter().position(|&id| id == photo).unwrap_or(0)
+    }
+
+    /// Unpinned step: the pair after the later photo shown, or before the
+    /// earlier one. An odd end shows the last (or first) two.
+    fn step_pair(&mut self, direction: i32) -> Reload {
+        let count = self.photos.len();
+        let shown = [self.index(self.reference), self.index(self.candidate())];
+        let first = if direction > 0 {
+            let later = shown[0].max(shown[1]);
+            (later + 1).min(count - 2)
+        } else if direction < 0 {
+            let earlier = shown[0].min(shown[1]);
+            earlier.saturating_sub(2)
+        } else {
+            return Reload::NONE;
+        };
+        let (reference, candidate) = (self.photos[first], self.photos[first + 1]);
+        let reload = Reload {
+            reference: reference != self.reference,
+            candidate: candidate != self.candidate(),
+        };
+        if reload == Reload::NONE {
+            return reload;
+        }
+        self.show(reference, candidate);
+        self.bump(reload)
     }
 
     fn bump(&mut self, reload: Reload) -> Reload {
@@ -225,7 +276,34 @@ impl CompareSession {
                 anchor,
                 scroll,
             },
+            photos: Vec::new(),
+            paired: true,
         });
+        if let Some(open) = self.open.as_mut() {
+            let mut photos = open.candidates.clone();
+            photos.insert(reference_index, open.reference);
+            open.photos = photos;
+        }
+        Ok(id)
+    }
+
+    /// Open Compare on one photo: `anchor` is the reference and the
+    /// candidates are the rest of the gallery `view` (in gallery order),
+    /// starting with the photo after it. Escape returns the one-photo
+    /// selection.
+    pub(super) fn open_on_view(
+        &mut self,
+        view: &[PhotoId],
+        anchor: PhotoId,
+        scroll: f64,
+    ) -> Result<CompareSessionId, OpenRefused> {
+        if !view.contains(&anchor) {
+            return Err(OpenRefused::TooFewPhotos);
+        }
+        let id = self.open(view, Some(anchor), scroll)?;
+        if let Some(open) = self.open.as_mut() {
+            open.return_to.selection = vec![anchor];
+        }
         Ok(id)
     }
 
@@ -273,11 +351,15 @@ impl CompareSession {
     }
 
     /// Step to the previous (`direction < 0`) or next candidate. Stops at
-    /// the ends like the viewer. Only the candidate pane reloads.
+    /// the ends like the viewer. Only the candidate pane reloads. Unpinned,
+    /// both panes move to the next (or previous) pair.
     pub(super) fn step_candidate(&mut self, direction: i32) -> Reload {
         let Some(open) = self.open.as_mut() else {
             return Reload::NONE;
         };
+        if open.paired {
+            return open.step_pair(direction);
+        }
         let target = if direction < 0 {
             open.position.saturating_sub(1)
         } else if direction > 0 {
@@ -296,7 +378,7 @@ impl CompareSession {
     /// takes its place among the candidates. Views and the active pane stay
     /// with the panes.
     pub(super) fn promote(&mut self) -> Reload {
-        let Some(open) = self.open.as_mut() else {
+        let Some(open) = self.open.as_mut().filter(|open| !open.paired) else {
             return Reload::NONE;
         };
         let position = open.position;
@@ -314,8 +396,8 @@ impl CompareSession {
         let Some(open) = self.open.as_mut() else {
             return false;
         };
-        let position = open.position;
-        std::mem::swap(&mut open.reference, &mut open.candidates[position]);
+        let (reference, candidate) = (open.candidate(), open.reference);
+        open.show(reference, candidate);
         open.views.swap(0, 1);
         open.active = match open.active {
             Pane::Reference => Pane::Candidate,
@@ -323,6 +405,39 @@ impl CompareSession {
         };
         open.bump(Reload::BOTH);
         true
+    }
+
+    /// Pin `pane`: its photo stays while the other pane steps. Pinning the
+    /// candidate swaps the roles ([`CompareSession::swap_roles`]); true then.
+    pub(super) fn pin(&mut self, pane: Pane) -> bool {
+        let Some(open) = self.open.as_mut() else {
+            return false;
+        };
+        open.paired = false;
+        pane == Pane::Candidate && self.swap_roles()
+    }
+
+    /// Unpin: steps move both panes to the next pair again. Nothing reloads.
+    pub(super) fn unpin(&mut self) {
+        if let Some(open) = self.open.as_mut() {
+            open.paired = true;
+        }
+    }
+
+    /// True while no pane is pinned.
+    pub(super) fn is_paired(&self) -> Option<bool> {
+        self.open.as_ref().map(|open| open.paired)
+    }
+
+    /// The reference's and the candidate's places among every photo, and
+    /// their count, e.g. (0, 1, 5) for "1 and 2 of 5".
+    pub(super) fn pair_position(&self) -> Option<(usize, usize, usize)> {
+        let open = self.open.as_ref()?;
+        Some((
+            open.index(open.reference),
+            open.index(open.candidate()),
+            open.photos.len(),
+        ))
     }
 
     pub(super) fn active(&self) -> Option<Pane> {
@@ -404,6 +519,7 @@ impl CompareSession {
             return Removal::Unchanged;
         };
         open.return_to.selection.retain(|&id| id != photo);
+        open.photos.retain(|&id| id != photo);
         if open.return_to.anchor == Some(photo) {
             open.return_to.anchor = None;
         }
@@ -465,9 +581,11 @@ impl CompareSession {
 mod tests {
     use super::*;
 
+    /// Compare open with the reference pinned: steps move the candidate.
     fn opened(selection: &[PhotoId], anchor: Option<PhotoId>) -> CompareSession {
         let mut session = CompareSession::default();
         session.open(selection, anchor, 0.0).unwrap();
+        session.pin(Pane::Reference);
         session
     }
 
@@ -564,20 +682,41 @@ mod tests {
         let mut session = opened(&[1, 2, 3, 4], None);
         session.step_candidate(1);
         session.set_sync(false);
-        let zoomed = PaneView { zoom: Zoom::OneToOne, center: (0.2, 0.8) };
+        let zoomed = PaneView {
+            zoom: Zoom::OneToOne,
+            center: (0.2, 0.8),
+        };
         session.set_view(Pane::Candidate, zoomed);
         session.set_active(Pane::Candidate);
         let candidate = session.ticket(Pane::Candidate).unwrap();
         assert!(session.swap_roles());
         assert_eq!(shown(&session), (3, 1), "3 is pinned, 1 is browsed");
-        assert_eq!(session.candidates(), vec![2, 1, 4]);
-        assert_eq!(session.view(Pane::Reference), Some(zoomed), "the view stays with photo 3");
+        assert_eq!(
+            session.candidates(),
+            vec![1, 2, 4],
+            "the others stay in gallery order"
+        );
+        assert_eq!(
+            session.view(Pane::Reference),
+            Some(zoomed),
+            "the view stays with photo 3"
+        );
         assert_eq!(session.view(Pane::Candidate), Some(PaneView::FIT));
-        assert_eq!(session.active(), Some(Pane::Reference), "still the photo 3 side");
+        assert_eq!(
+            session.active(),
+            Some(Pane::Reference),
+            "still the photo 3 side"
+        );
         assert!(!session.is_current(candidate));
-        // Browsing goes on from the old reference's place.
-        assert_eq!(session.step_candidate(1), Reload { reference: false, candidate: true });
-        assert_eq!(shown(&session), (3, 4));
+        // Browsing goes on in gallery order from the old reference.
+        assert_eq!(
+            session.step_candidate(1),
+            Reload {
+                reference: false,
+                candidate: true
+            }
+        );
+        assert_eq!(shown(&session), (3, 2));
         // Closed: nothing to swap.
         session.close();
         assert!(!session.swap_roles());
@@ -724,6 +863,89 @@ mod tests {
             "a closed session's result shown"
         );
         assert_eq!(session.close(), None);
+    }
+
+    /// Compare opens unpinned: a step moves both panes to the next pair
+    /// (1+2, 3+4, 5+6; an odd end shows the last two). Pinning a pane keeps
+    /// its photo and steps only the other; unpinning steps pairs again from
+    /// the photos shown.
+    #[test]
+    fn unpinned_steps_move_pairs_and_a_pin_keeps_one_photo() {
+        let mut session = CompareSession::default();
+        session.open(&[1, 2, 3, 4, 5], Some(1), 0.0).unwrap();
+        assert_eq!(session.is_paired(), Some(true));
+        assert_eq!(shown(&session), (1, 2));
+        assert_eq!(session.step_candidate(1), Reload::BOTH);
+        assert_eq!(shown(&session), (3, 4));
+        session.step_candidate(1);
+        assert_eq!(shown(&session), (4, 5), "the odd end shows the last two");
+        assert_eq!(session.step_candidate(1), Reload::NONE);
+        session.step_candidate(-1);
+        assert_eq!(shown(&session), (2, 3));
+        session.step_candidate(-1);
+        assert_eq!(shown(&session), (1, 2), "the start shows the first two");
+        assert_eq!(session.pair_position(), Some((0, 1, 5)));
+        // Pin the reference: only the candidate steps, through every photo.
+        session.step_candidate(1);
+        assert!(!session.pin(Pane::Reference), "nothing swaps");
+        assert_eq!(session.is_paired(), Some(false));
+        assert_eq!(shown(&session), (3, 4));
+        assert_eq!(session.step_candidate(1), Reload::CANDIDATE);
+        assert_eq!(shown(&session), (3, 5));
+        session.step_candidate(-1);
+        session.step_candidate(-1);
+        assert_eq!(shown(&session), (3, 2));
+        // Unpin: pairs again, from the photos shown.
+        session.unpin();
+        session.step_candidate(1);
+        assert_eq!(shown(&session), (4, 5));
+        // Pin the candidate: it becomes the reference where it stands.
+        session.step_candidate(-1);
+        assert_eq!(shown(&session), (2, 3));
+        assert!(session.pin(Pane::Candidate), "the roles swap");
+        assert_eq!(shown(&session), (3, 2));
+        session.step_candidate(1);
+        assert_eq!(shown(&session), (3, 4));
+        // Promote means nothing while unpinned.
+        session.unpin();
+        assert_eq!(session.promote(), Reload::NONE);
+    }
+
+    /// One photo selected: it is the pinned reference and the other side
+    /// browses the whole view from the next photo on. Escape returns the
+    /// one-photo selection, not the view.
+    #[test]
+    fn one_photo_browses_the_whole_view_and_returns_its_selection() {
+        let mut session = CompareSession::default();
+        session.open_on_view(&[1, 2, 3, 4, 5], 3, 80.0).unwrap();
+        session.pin(Pane::Reference);
+        assert_eq!(shown(&session), (3, 4));
+        assert_eq!(session.candidate_position(), Some((2, 4)));
+        session.step_candidate(-1);
+        session.step_candidate(-1);
+        assert_eq!(shown(&session), (3, 1));
+        // The last photo has no next one: the previous is shown.
+        let mut last = CompareSession::default();
+        last.open_on_view(&[1, 2, 3], 3, 0.0).unwrap();
+        assert_eq!(shown(&last), (3, 2));
+        assert_eq!(
+            session.close(),
+            Some(GalleryReturn {
+                selection: vec![3],
+                anchor: Some(3),
+                scroll: 80.0,
+            })
+        );
+        // A view of one photo, or a photo not in the view, has nothing to
+        // compare.
+        assert_eq!(
+            session.open_on_view(&[3], 3, 0.0),
+            Err(OpenRefused::TooFewPhotos)
+        );
+        assert_eq!(
+            session.open_on_view(&[1, 2], 3, 0.0),
+            Err(OpenRefused::TooFewPhotos)
+        );
     }
 
     #[test]

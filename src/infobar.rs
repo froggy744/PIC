@@ -48,7 +48,7 @@ pub struct InfoBar {
     pub edit: gtk::Button,
     pub draw: gtk::Button,
     pub collage: gtk::Button,
-    /// Compare Mode, shown in the multi-selection strip only.
+    /// Compare Mode: a photo action, and in the multi-selection strip.
     pub compare: gtk::Button,
     pub view_toggle: gtk::Button,
     photo_layout: Rc<Cell<crate::grid::PhotoLayout>>,
@@ -463,7 +463,9 @@ impl InfoBar {
         collage.set_tooltip_text(Some("Start a new blank collage"));
         let compare = gtk::Button::from_icon_name("view-dual-symbolic");
         configure_action_button(&compare);
-        compare.set_tooltip_text(Some("Compare the selected photos side by side (C)"));
+        compare.set_tooltip_text(Some(
+            "Compare photos side by side (C): the selected ones, or this one with the rest of the view",
+        ));
         let photo_layout = Rc::new(Cell::new(crate::grid::PhotoLayout::Grid));
         let view_toggle = gtk::Button::from_icon_name("collage-smart-mosaic-symbolic");
         view_toggle.set_tooltip_text(Some("Switch to Photo Wall"));
@@ -558,6 +560,7 @@ impl InfoBar {
         actions.append(&draw);
         actions.append(&properties_button);
         actions.append(&collage);
+        actions.append(&compare);
         actions.append(&add_to_album);
         actions.append(&one_to_one);
         actions.append(&rotate);
@@ -624,7 +627,7 @@ impl InfoBar {
         let choice_controls: Rc<RefCell<Vec<gtk::CheckButton>>> = Rc::new(RefCell::new(Vec::new()));
         let syncing = Rc::new(Cell::new(false));
         let mut order_rows: Vec<(gtk::Box, gtk::Button, gtk::Button)> = Vec::new();
-        for (index, label) in ["Zoom", "Favourites", "Rate", "Edit", "Collage", "Add to Album", "100%", "Rotate", "Export", "Import", "Settings", "Print", "Draw"].iter().enumerate() {
+        for (index, label) in ["Zoom", "Favourites", "Rate", "Edit", "Collage", "Add to Album", "100%", "Rotate", "Export", "Import", "Settings", "Print", "Draw", "Compare"].iter().enumerate() {
             let check = gtk::CheckButton::with_label(label);
             check.set_active(preferences.borrow().as_ref().map_or(index != 9, |values| values[index]));
             let prefs = preferences.clone();
@@ -752,6 +755,7 @@ impl InfoBar {
             (more.clone().upcast(), "Settings"),
             (print.clone().upcast(), "Print"),
             (draw.clone().upcast(), "Draw"),
+            (compare.clone().upcast(), "Compare"),
         ]
         .into_iter()
         .map(|(control, title): (gtk::Widget, &str)| {
@@ -793,8 +797,8 @@ impl InfoBar {
             overflow_box.append(&overflow_entries[index].1);
         }
         append_separator(&overflow_box);
-        for index in [5, 4] {
-            // Add to Album, Collage
+        for index in [5, 4, COMPARE_ACTION] {
+            // Add to Album, Collage, Compare
             overflow_box.append(&overflow_entries[index].1);
         }
         append_separator(&overflow_box);
@@ -1079,7 +1083,7 @@ impl InfoBar {
                         [1, 2, 3, DRAW_ACTION]
                             .iter()
                             .any(|&index| overflow_entries[index].1.get_visible()),
-                        [5, 4]
+                        [5, 4, COMPARE_ACTION]
                             .iter()
                             .any(|&index| overflow_entries[index].1.get_visible()),
                         [6, 7, 8]
@@ -1330,6 +1334,8 @@ impl InfoBar {
     /// showing the same object again writes nothing.
     fn apply(&self, provided: Option<&PhotoObject>, rewrite_photo: bool) {
         let target = self.presentation.borrow().target();
+        self.compare
+            .set_sensitive(self.presentation.borrow().compare_enabled());
         let last = self.applied.borrow().clone();
         if last.as_ref().map(|last| last.collage) != Some(target.collage) {
             self.write_collage(&target);
@@ -1401,6 +1407,7 @@ impl InfoBar {
                 self.collage.clone().upcast(),
                 self.add_to_album.clone().upcast(),
                 self.export.clone().upcast(),
+                self.compare.clone().upcast(),
             ];
             if let Some(screensaver) = self.utilities.first_child() {
                 controls.push(screensaver);
@@ -1427,7 +1434,8 @@ impl InfoBar {
                 (3, "Add to Album"),
                 (1, "Rating"),
                 (4, "Export"),
-                (5, "Screensaver"),
+                (6, "Screensaver"),
+                (5, "Compare"),
             ]
             .into_iter()
             .filter(|(index, _)| *index < controls.len())
@@ -1455,21 +1463,6 @@ impl InfoBar {
                 label.add_controller(click);
                 self.selection_actions.append(&label);
             }
-            // Compare lives only in the strip: it needs two photos. It has
-            // no home to return to; leaving the strip removes it with the
-            // labels.
-            self.selection_actions.append(&self.compare);
-            let compare_label = gtk::Label::new(Some("Compare"));
-            compare_label.set_cursor_from_name(Some("pointer"));
-            let click = gtk::GestureClick::new();
-            let compare = self.compare.downgrade();
-            click.connect_released(move |_, _, _, _| {
-                if let Some(compare) = compare.upgrade() {
-                    compare.emit_clicked();
-                }
-            });
-            compare_label.add_controller(click);
-            self.selection_actions.append(&compare_label);
             self.selection_action_parents.replace(parents);
             // Fit before the first layout, so a narrow bar is never asked for
             // the labelled width; the tick callback refits on resizes.
@@ -1766,35 +1759,52 @@ impl InfoBar {
 type SqueezeHomes = Rc<RefCell<Vec<(gtk::Widget, gtk::Box, Rc<Cell<bool>>)>>>;
 
 /// The photo actions the user can show, hide and order in the bar. Entry
-/// indices are stable: Draw was added last, after the original twelve.
-const ACTION_COUNT: usize = 13;
+/// indices are stable: Draw was added after the original twelve, then
+/// Compare.
+const ACTION_COUNT: usize = 14;
 const EDIT_ACTION: usize = 3;
+const COLLAGE_ACTION: usize = 4;
 const DRAW_ACTION: usize = 12;
+const COMPARE_ACTION: usize = 13;
 
-/// The bar order for a fresh profile: entry order, with Draw beside Edit.
+/// The bar order for a fresh profile: entry order, with Draw beside Edit
+/// and Compare beside Collage.
 fn default_action_order() -> Vec<usize> {
     let mut order: Vec<usize> = (0..DRAW_ACTION).collect();
     order.insert(EDIT_ACTION + 1, DRAW_ACTION);
+    let collage = order.iter().position(|&entry| entry == COLLAGE_ACTION).unwrap_or(0);
+    order.insert(collage + 1, COMPARE_ACTION);
     order
 }
 
-/// Saved "Show in InfoBar" choices. Ones saved before Draw existed have
-/// twelve entries; Draw is shown for them, like on a fresh profile.
+/// Saved "Show in InfoBar" choices. Ones saved before Draw or Compare
+/// existed are shorter; the new actions are shown, like on a fresh profile.
 fn migrate_visible_actions(mut values: Vec<bool>) -> Option<Vec<bool>> {
     if values.len() == DRAW_ACTION {
+        values.push(true);
+    }
+    if values.len() == COMPARE_ACTION {
         values.push(true);
     }
     (values.len() == ACTION_COUNT).then_some(values)
 }
 
 /// A saved bar order. One saved before Draw existed gets Draw placed right
-/// after Edit, wherever the user moved Edit.
+/// after Edit, and one saved before Compare gets Compare right after
+/// Collage, wherever the user moved them.
 fn migrate_action_order(mut order: Vec<usize>) -> Option<Vec<usize>> {
-    let mut sorted = order.clone();
-    sorted.sort_unstable();
-    if sorted == (0..DRAW_ACTION).collect::<Vec<_>>() {
+    let names = |order: &[usize], count: usize| {
+        let mut sorted = order.to_vec();
+        sorted.sort_unstable();
+        sorted == (0..count).collect::<Vec<_>>()
+    };
+    if names(&order, DRAW_ACTION) {
         let edit = order.iter().position(|&entry| entry == EDIT_ACTION)?;
         order.insert(edit + 1, DRAW_ACTION);
+    }
+    if names(&order, COMPARE_ACTION) {
+        let collage = order.iter().position(|&entry| entry == COLLAGE_ACTION)?;
+        order.insert(collage + 1, COMPARE_ACTION);
     }
     is_action_order(&order).then_some(order)
 }
@@ -1884,8 +1894,33 @@ mod tests {
     use super::{
         default_action_order, format_aperture, format_date, is_action_order,
         migrate_action_order, migrate_visible_actions, move_in_order, rating_label,
-        ACTION_COUNT, DRAW_ACTION, EDIT_ACTION,
+        ACTION_COUNT, COLLAGE_ACTION, COMPARE_ACTION, DRAW_ACTION, EDIT_ACTION,
     };
+
+    #[test]
+    fn compare_defaults_beside_collage_and_migrates_into_saved_preferences() {
+        let order = default_action_order();
+        let collage = order.iter().position(|&entry| entry == COLLAGE_ACTION).unwrap();
+        assert_eq!(order[collage + 1], COMPARE_ACTION);
+
+        // An order saved with Draw but before Compare: Compare follows
+        // Collage, wherever the user moved it.
+        let saved = vec![12, 11, 4, 3, 10, 9, 8, 7, 6, 5, 2, 1, 0];
+        let migrated = migrate_action_order(saved).unwrap();
+        assert_eq!(&migrated[..4], &[12, 11, COLLAGE_ACTION, COMPARE_ACTION]);
+        assert!(is_action_order(&migrated));
+        // A pre-Draw order gets both.
+        let migrated = migrate_action_order((0..12).collect()).unwrap();
+        assert!(is_action_order(&migrated));
+
+        // Visibility choices saved before Compare keep theirs; Compare shows.
+        let mut hidden = vec![true; 13];
+        hidden[DRAW_ACTION] = false;
+        let visible = migrate_visible_actions(hidden).unwrap();
+        assert_eq!(visible.len(), ACTION_COUNT);
+        assert!(!visible[DRAW_ACTION] && visible[COMPARE_ACTION]);
+        assert!(migrate_visible_actions(vec![true; 12]).unwrap()[COMPARE_ACTION]);
+    }
 
     #[test]
     fn action_order_moves_one_place_and_stops_at_the_ends() {
@@ -1927,7 +1962,7 @@ mod tests {
 
     #[test]
     fn saved_action_order_must_name_every_action_once() {
-        assert!(is_action_order(&[12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]));
+        assert!(is_action_order(&[13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]));
         assert!(!is_action_order(&[0, 1, 2]));
         assert!(!is_action_order(&[0, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]));
         assert!(!is_action_order(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12]));

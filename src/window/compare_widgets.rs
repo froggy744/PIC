@@ -150,9 +150,7 @@ impl CompareWidgets {
             pin.set_icon_name("view-pin-symbolic");
             pin.add_css_class("flat");
             pin.add_css_class("compare-pin");
-            pin.set_tooltip_text(Some(
-                "Pin this photo; scroll over the other side to browse the selection",
-            ));
+            pin.set_tooltip_text(Some("Pin this photo; scroll over the other side to browse"));
             header.append(&role);
             header.append(&title);
             header.append(&pin);
@@ -342,15 +340,17 @@ impl CompareWidgets {
         &self.panes[self.index(pane)]
     }
 
-    /// A pin button changed. Pinning the browsed side makes its photo the
-    /// reference where it stands (no reload); unpinning is refused, so one
-    /// side is always pinned.
+    /// A pin button changed. Pinning keeps that side's photo while the other
+    /// side browses; pinning the browsed side makes its photo the reference
+    /// where it stands (no reload). Unpinning browses both sides in pairs.
     fn pin_toggled(&self, index: usize, pinned: bool) {
         if self.pin_syncing.get() {
             return;
         }
-        if pinned && self.pane_at(index) == Pane::Candidate {
-            let swapped = self.session.borrow_mut().swap_roles();
+        if !pinned {
+            self.session.borrow_mut().unpin();
+        } else {
+            let swapped = self.session.borrow_mut().pin(self.pane_at(index));
             if swapped {
                 self.flipped.set(!self.flipped.get());
                 // The swap made both sides' tickets stale.
@@ -363,12 +363,28 @@ impl CompareWidgets {
         self.write_headers();
     }
 
-    /// Scroll over side `index`: over the browsed side, one step per wheel
-    /// notch (or about 60 px of touchpad travel), down or right for the next
-    /// photo. Over the pinned side it does nothing and passes on.
+    /// Step the browsed side, or both sides to the next pair while nothing
+    /// is pinned. A pair always starts on the left.
+    fn step(&self, direction: i32) {
+        let paired = self.session.borrow().is_paired() == Some(true);
+        let mut reload = self.session.borrow_mut().step_candidate(direction);
+        if paired && reload != Reload::default() && self.flipped.replace(false) {
+            reload = Reload {
+                reference: true,
+                candidate: true,
+            };
+        }
+        self.reload(reload);
+    }
+
+    /// Scroll over side `index`: one step per wheel notch (or about 60 px of
+    /// touchpad travel), down or right for the next photo. Unpinned, either
+    /// side steps both; pinned, only the browsed side steps and scroll over
+    /// the pinned side passes on.
     fn wheel_scrolled(&self, index: usize, delta: f64, pixels: bool) -> glib::Propagation {
         let trace = std::env::var_os("PIC_SCROLL_TRACE").is_some();
-        if !self.is_open() || self.pane_at(index) != Pane::Candidate {
+        let paired = self.session.borrow().is_paired() == Some(true);
+        if !self.is_open() || (!paired && self.pane_at(index) != Pane::Candidate) {
             if trace {
                 eprintln!(
                     "PIC_COMPARE_TRACE wheel side={index} ignored open={} pane={:?}",
@@ -390,15 +406,13 @@ impl CompareWidgets {
         if total.abs() >= step {
             wheel.set(0.0);
             let direction = if total > 0.0 { 1 } else { -1 };
-            let reload = self.session.borrow_mut().step_candidate(direction);
+            self.step(direction);
             if trace {
                 eprintln!(
-                    "PIC_COMPARE_TRACE wheel side={index} step={direction} moved={} position={:?}",
-                    reload.candidate,
-                    self.session.borrow().candidate_position(),
+                    "PIC_COMPARE_TRACE wheel side={index} step={direction} paired={paired} shown={:?}",
+                    self.session.borrow().pair_position(),
                 );
             }
-            self.reload(reload);
         } else {
             if trace {
                 eprintln!(
@@ -439,6 +453,29 @@ impl CompareWidgets {
     ) -> Result<(), OpenRefused> {
         let ids: Vec<PhotoId> = selection.iter().map(PhotoObject::id).collect();
         self.session.borrow_mut().open(&ids, anchor, scroll)?;
+        self.show(selection);
+        Ok(())
+    }
+
+    /// Open Compare on one photo, `anchor`, pinned; the other side browses
+    /// the whole gallery `view`.
+    pub(super) fn open_on_view(
+        &self,
+        view: &[PhotoObject],
+        anchor: PhotoId,
+        scroll: f64,
+    ) -> Result<(), OpenRefused> {
+        let ids: Vec<PhotoId> = view.iter().map(PhotoObject::id).collect();
+        self.session
+            .borrow_mut()
+            .open_on_view(&ids, anchor, scroll)?;
+        self.show(view);
+        Ok(())
+    }
+
+    /// Show the session just opened on `photos`.
+    fn show(&self, photos: &[PhotoObject]) {
+        let selection = photos;
         self.photos.replace(
             selection
                 .iter()
@@ -460,7 +497,6 @@ impl CompareWidgets {
         });
         self.show_active();
         self.root.grab_focus();
-        Ok(())
     }
 
     /// Escape: leave Compare and put the gallery back.
@@ -498,10 +534,7 @@ impl CompareWidgets {
         }
         match command {
             KeyCommand::CloseCompare => self.close(),
-            KeyCommand::CompareCandidate(direction) => {
-                let reload = self.session.borrow_mut().step_candidate(direction);
-                self.reload(reload);
-            }
+            KeyCommand::CompareCandidate(direction) => self.step(direction),
             KeyCommand::ComparePromote => self.promote(),
             KeyCommand::CompareToggleSync => {
                 // The button's toggled handler does the rest.
@@ -647,21 +680,32 @@ impl CompareWidgets {
     }
 
     fn write_headers(&self) {
-        let position = self.session.borrow().candidate_position();
-        if let Some((index, count)) = position {
+        let paired = self.session.borrow().is_paired() == Some(true);
+        if paired {
+            if let Some((reference, candidate, count)) = self.session.borrow().pair_position() {
+                let (first, second) = (reference.min(candidate), reference.max(candidate));
+                self.position.set_text(&format!(
+                    "Photos {} and {} of {}",
+                    first + 1,
+                    second + 1,
+                    count
+                ));
+            }
+        } else if let Some((index, count)) = self.session.borrow().candidate_position() {
             self.position
                 .set_text(&format!("Candidate {} of {}", index + 1, count));
         }
         self.pin_syncing.set(true);
         for pane in PANES {
             let widgets = self.widgets(pane);
-            widgets.pin.set_active(pane == Pane::Reference);
+            widgets.pin.set_active(!paired && pane == Pane::Reference);
             let text = self
                 .photo(pane)
                 .map(|photo| header_text(&photo.filename(), photo.rating(), photo.favorite()))
                 .unwrap_or_default();
             widgets.title.set_text(&text);
             widgets.role.set_text(match pane {
+                _ if paired => "",
                 Pane::Reference => "Reference",
                 Pane::Candidate => "Candidate",
             });
@@ -963,17 +1007,16 @@ mod tests {
             "a refused open shows nothing"
         );
 
-        // The anchor (2) is the reference; the candidates follow it.
+        // Compare opens unpinned on the anchor (2) and the photo after it.
         compare.open(&photos, Some(2), 120.0).unwrap();
         assert_eq!(front.current(), Front::Compare);
         assert!(front.gallery_covered());
-        assert_eq!(last_shown(), 2, "the reference is active and in front");
+        assert_eq!(last_shown(), 2, "the left photo is active and in front");
         assert_eq!(titles(), ["b.jpg".to_string(), "c.jpg".to_string()]);
-        assert_eq!(
-            compare.position.text(),
-            "Candidate 2 of 3",
-            "candidates 1, 3, 4: 3 follows 2"
-        );
+        assert_eq!(compare.position.text(), "Photos 2 and 3 of 4");
+        let roles = || [0, 1].map(|index| compare.panes[index].role.text().to_string());
+        let pins = || [0, 1].map(|index| compare.panes[index].pin.is_active());
+        assert_eq!(pins(), [false, false], "nothing starts pinned");
         // Both panes report ready (here: offline photos, no file to decode),
         // which is when a pane takes the session's view.
         settle(|| compare.loading.iter().all(|ticket| ticket.get().is_none()));
@@ -988,7 +1031,24 @@ mod tests {
             "each pane holds its one photo",
         );
 
-        // Right steps the candidate only; the reference keeps its photo.
+        // Unpinned, Right and the wheel over either side move both photos
+        // to the next pair; an odd end shows the last two.
+        assert!(compare.run_key(KeyCommand::CompareCandidate(1)));
+        assert_eq!(titles(), ["c.jpg".to_string(), "d.jpg".to_string()]);
+        assert_eq!(compare.position.text(), "Photos 3 and 4 of 4");
+        assert_eq!(
+            compare.wheel_scrolled(1, -1.0, false),
+            glib::Propagation::Stop
+        );
+        assert_eq!(titles(), ["a.jpg".to_string(), "b.jpg".to_string()]);
+
+        // Pin the left photo: only the right side steps now.
+        compare.panes[0].pin.set_active(true);
+        assert_eq!(pins(), [true, false]);
+        assert_eq!(roles(), ["Reference".to_string(), "Candidate".to_string()]);
+        assert_eq!(compare.position.text(), "Candidate 1 of 3");
+        assert!(compare.run_key(KeyCommand::CompareCandidate(1)));
+        assert_eq!(titles(), ["a.jpg".to_string(), "c.jpg".to_string()]);
         assert!(compare.run_key(KeyCommand::CompareCandidate(1)));
         assert_eq!(titles()[1], "d.jpg");
         assert_eq!(compare.position.text(), "Candidate 3 of 3");
@@ -1004,10 +1064,10 @@ mod tests {
         assert!(compare.panes[1].column.has_css_class("compare-pane-active"));
         assert!(!compare.panes[0].column.has_css_class("compare-pane-active"));
         assert!(compare.run_key(KeyCommand::ComparePromote));
-        assert_eq!(titles(), ["d.jpg".to_string(), "b.jpg".to_string()]);
+        assert_eq!(titles(), ["d.jpg".to_string(), "a.jpg".to_string()]);
         assert_eq!(
             last_shown(),
-            2,
+            1,
             "the active (candidate) pane now shows the old reference"
         );
 
@@ -1017,53 +1077,50 @@ mod tests {
         assert!(!compare.sync_button.is_active());
         assert_eq!(compare.session.borrow().sync(), Some(false));
 
-        // Pin the right side: its photo (2) becomes the reference where it
+        // Pin the right side: its photo (1) becomes the reference where it
         // stands, nothing moves, and the left side is now the browsed one.
-        let roles = || [0, 1].map(|index| compare.panes[index].role.text().to_string());
-        let pins = || [0, 1].map(|index| compare.panes[index].pin.is_active());
-        assert_eq!(
-            pins(),
-            [true, false],
-            "the reference starts pinned on the left"
-        );
         compare.panes[1].pin.set_active(true);
         assert_eq!(
             titles(),
-            ["d.jpg".to_string(), "b.jpg".to_string()],
+            ["d.jpg".to_string(), "a.jpg".to_string()],
             "no photo moved"
         );
         assert_eq!(roles(), ["Candidate".to_string(), "Reference".to_string()]);
         assert_eq!(pins(), [false, true]);
-        assert_eq!(last_shown(), 2, "the active photo is still 2");
+        assert_eq!(last_shown(), 1, "the active photo is still 1");
         // The wheel over the pinned side does nothing; over the other it
         // browses, one notch or about 60 px of touchpad travel per step.
         assert_eq!(
             compare.wheel_scrolled(1, 1.0, false),
             glib::Propagation::Proceed
         );
-        assert_eq!(titles()[1], "b.jpg");
+        assert_eq!(titles()[1], "a.jpg");
         assert_eq!(
             compare.wheel_scrolled(0, -1.0, false),
             glib::Propagation::Stop
         );
-        assert_eq!(titles(), ["c.jpg".to_string(), "b.jpg".to_string()]);
+        assert_eq!(titles(), ["c.jpg".to_string(), "a.jpg".to_string()]);
         compare.wheel_scrolled(0, 30.0, true);
         assert_eq!(titles()[0], "c.jpg", "half a step is not a step");
         compare.wheel_scrolled(0, 30.0, true);
         assert_eq!(titles()[0], "d.jpg");
-        // A pinned side cannot be unpinned; pinning the left swaps back.
+        // Unpinning browses in pairs again; pinning the left swaps back.
         compare.panes[1].pin.set_active(false);
-        assert_eq!(pins(), [false, true], "one side is always pinned");
+        assert_eq!(pins(), [false, false]);
+        assert_eq!(roles(), [String::new(), String::new()]);
         compare.panes[0].pin.set_active(true);
         assert_eq!(pins(), [true, false]);
-        assert_eq!(titles(), ["d.jpg".to_string(), "b.jpg".to_string()]);
+        assert_eq!(titles(), ["d.jpg".to_string(), "a.jpg".to_string()]);
         assert_eq!(roles(), ["Reference".to_string(), "Candidate".to_string()]);
 
         // A removed candidate gives way; the selection to return loses it.
         compare.photos_removed(&[2]);
         assert!(compare.is_open());
-        assert_eq!(titles()[0], "d.jpg", "the reference stays");
-        assert_ne!(titles()[1], "b.jpg");
+        assert_eq!(
+            titles(),
+            ["d.jpg".to_string(), "a.jpg".to_string()],
+            "neither shown photo was removed"
+        );
         assert_eq!(compare.photo_objects().len(), 2);
 
         // Escape: the cover goes and the gallery gets its place back.

@@ -695,6 +695,8 @@ impl CompareWidgets {
 
     /// Another library opened: leave without restoring anything.
     pub(super) fn end(&self) {
+        // The last pair's ids name other photos in the next library.
+        self.last_pair.set(None);
         if self.session.borrow_mut().library_switched() {
             self.teardown();
         }
@@ -1512,6 +1514,13 @@ mod tests {
         assert_eq!(last_shown(), 4, "the photo it opened on is current");
         assert!(compare.run_key(KeyCommand::CloseCompare));
         assert_eq!(restored.borrow().last().unwrap().anchor, Some(4));
+
+        // A library switch forgets that pair, even while Compare is closed:
+        // the same ids name other photos in the next library.
+        compare.end();
+        compare.open_from_viewer(&photos, 4, 0.0).unwrap();
+        assert_ne!(titles(), ["c.jpg".to_string(), "d.jpg".to_string()]);
+        assert!(compare.run_key(KeyCommand::CloseCompare));
         let restores = restored.borrow().len();
 
         // A library switch ends Compare without a return.

@@ -4006,6 +4006,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let gallery = Rc::downgrade(&gallery);
         let lightbox = Rc::downgrade(&lightbox);
         let compare = Rc::downgrade(&compare);
+        let front_for_source = front.clone();
         let edit_editor = edit_editor.clone();
         zoom_slider.connect(
             &front,
@@ -4014,8 +4015,13 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     gallery.upgrade().map_or(DEFAULT_GRID_THUMBNAIL_SIZE, |gallery| gallery.current_zoom_width())
                 }),
                 photo_zoom: Box::new(move || {
-                    if let Some(compare) = compare.upgrade().filter(|compare| compare.is_open()) {
-                        return compare.current_zoom();
+                    // The photo surface in front decides, as for the slider's
+                    // own writes (both are shown while one hands over to the
+                    // other).
+                    if front_for_source.current() == Front::Compare {
+                        if let Some(compare) = compare.upgrade() {
+                            return compare.current_zoom();
+                        }
                     }
                     lightbox.upgrade().map_or((0.0, 1.0), |lightbox| {
                         (lightbox.current_manual_zoom_scale(), lightbox.current_fit_scale())
@@ -4078,6 +4084,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let gallery_for_zoom_reset = gallery.clone();
     let date_browser_for_zoom_reset = date_browser_slot.clone();
     let lightbox_for_zoom_reset = lightbox.clone();
+    let compare_for_zoom_reset = compare.clone();
     let edit_editor_for_zoom_reset = edit_editor.clone();
     let front_for_zoom_reset = front.clone();
     let grid_zoom_for_reset = info.grid_zoom.clone();
@@ -4098,6 +4105,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             let front = front_for_zoom_reset.current();
             if front == Front::Lightbox {
                 lightbox_for_zoom_reset.set_manual_zoom_scale(1.0);
+            } else if front == Front::Compare {
+                // The slider is in Photo mode over Compare: its centre is
+                // 100% for the active pane (and, with sync, the other), not
+                // the hidden gallery's thumbnail size.
+                compare_for_zoom_reset.request_slider_zoom(1.0);
             } else if front == Front::Editor {
                 if let Some(editor) = edit_editor_for_zoom_reset.borrow().as_ref() {
                     editor.fit();

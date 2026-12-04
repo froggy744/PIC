@@ -67,6 +67,9 @@ pub(super) struct CompareHooks {
     pub(super) one_to_one_changed: Box<dyn Fn(bool)>,
     /// Compare closed: put the gallery back as it was.
     pub(super) restore: Box<dyn Fn(&GalleryReturn)>,
+    /// Compare opened from the viewer closed: open the viewer on
+    /// `photos[index]`, the list Compare browsed.
+    pub(super) reopen_viewer: Box<dyn Fn(Vec<PhotoObject>, usize)>,
 }
 
 /// One side of Compare. The left side is index 0. Which pane (reference or
@@ -97,6 +100,8 @@ pub(super) struct CompareWidgets {
     pin_syncing: Cell<bool>,
     /// Each side's wheel and touchpad scroll not yet turned into a step.
     wheel: [Cell<f64>; 2],
+    /// The photos Compare browses, in order: the viewer comes back on them.
+    order: RefCell<Vec<PhotoObject>>,
     /// When (event time, ms) the wheel last stepped.
     last_wheel_step: Cell<Option<u32>>,
     syncing: Rc<Cell<bool>>,
@@ -188,6 +193,7 @@ impl CompareWidgets {
             pin_syncing: Cell::new(false),
             wheel: [Cell::new(0.0), Cell::new(0.0)],
             last_wheel_step: Cell::new(None),
+            order: RefCell::new(Vec::new()),
             syncing: Rc::new(Cell::new(false)),
             hooks: RefCell::new(None),
         });
@@ -433,6 +439,9 @@ impl CompareWidgets {
             self.last_wheel_step.set(Some(time));
             let direction = if total > 0.0 { 1 } else { -1 };
             self.step(direction);
+            // The side scrolled is the photo being looked at: it becomes
+            // the current (active) photo.
+            self.set_active(self.pane_at(index));
             if trace {
                 eprintln!(
                     "PIC_COMPARE_TRACE wheel side={index} step={direction} paired={paired} shown={:?}",
@@ -518,6 +527,7 @@ impl CompareWidgets {
 
     /// Show the session just opened on `photos`.
     fn show(&self, photos: &[PhotoObject]) {
+        self.order.replace(photos.to_vec());
         let selection = photos;
         self.photos.replace(
             selection
@@ -547,9 +557,41 @@ impl CompareWidgets {
         let Some(gallery) = self.session.borrow_mut().close() else {
             return;
         };
+        self.leave(&gallery, None);
+    }
+
+    /// Compare has closed (`gallery`, without `removed`): put the gallery
+    /// back and, when Compare came from the viewer, reopen the viewer on the
+    /// current photo with the photos Compare browsed.
+    fn leave(&self, gallery: &GalleryReturn, removed: Option<PhotoId>) {
+        let browsed: Vec<PhotoObject> = {
+            let present = self.photos.borrow();
+            self.order
+                .take()
+                .into_iter()
+                .filter(|photo| present.contains_key(&photo.id()) && Some(photo.id()) != removed)
+                .collect()
+        };
         self.teardown();
-        if let Some(hooks) = self.hooks() {
-            (hooks.restore)(&gallery);
+        let Some(hooks) = self.hooks() else {
+            return;
+        };
+        (hooks.restore)(gallery);
+        if !gallery.viewer {
+            return;
+        }
+        let index = gallery
+            .anchor
+            .and_then(|anchor| browsed.iter().position(|photo| photo.id() == anchor));
+        if std::env::var_os("PIC_SCROLL_TRACE").is_some() {
+            eprintln!(
+                "PIC_COMPARE_TRACE close viewer=true anchor={:?} index={index:?} photos={}",
+                gallery.anchor,
+                browsed.len()
+            );
+        }
+        if let Some(index) = index {
+            (hooks.reopen_viewer)(browsed, index);
         }
     }
 
@@ -936,10 +978,7 @@ impl CompareWidgets {
                     self.reload(reload);
                 }
                 Removal::Closed(gallery) => {
-                    self.teardown();
-                    if let Some(hooks) = self.hooks() {
-                        (hooks.restore)(&gallery);
-                    }
+                    self.leave(&gallery, Some(*id));
                     return;
                 }
             }
@@ -1025,6 +1064,7 @@ mod tests {
 
         let shown: Rc<RefCell<Vec<i64>>> = Rc::default();
         let restored: Rc<RefCell<Vec<GalleryReturn>>> = Rc::default();
+        let reopened: Rc<RefCell<Vec<(Vec<i64>, usize)>>> = Rc::default();
         compare.connect(CompareHooks {
             show_photo: Box::new({
                 let shown = shown.clone();
@@ -1035,6 +1075,14 @@ mod tests {
             restore: Box::new({
                 let restored = restored.clone();
                 move |gallery| restored.borrow_mut().push(gallery.clone())
+            }),
+            reopen_viewer: Box::new({
+                let reopened = reopened.clone();
+                move |photos, index| {
+                    reopened
+                        .borrow_mut()
+                        .push((photos.iter().map(PhotoObject::id).collect(), index))
+                }
             }),
         });
         let last_shown = || *shown.borrow().last().unwrap();
@@ -1112,6 +1160,9 @@ mod tests {
         );
         assert_eq!(titles()[1], "d.jpg", "navigation stops at the end");
 
+        // The wheel over the right side made it active; back to the left.
+        assert!(compare.panes[1].column.has_css_class("compare-pane-active"));
+        compare.set_active(Pane::Reference);
         // Switching panes reports the candidate; promoting swaps the photos.
         assert!(compare.run_key(KeyCommand::CompareSwitchPane));
         assert_eq!(last_shown(), 4);
@@ -1202,11 +1253,23 @@ mod tests {
         assert_eq!(front.current(), Front::Gallery);
         assert_eq!(restored.borrow().len(), 2);
 
+        // Opened from the viewer: the side scrolled last is the current
+        // photo, and the viewer comes back on it with the list Compare
+        // browsed (not the gallery's).
+        compare.open_from_viewer(&photos, 1, 0.0).unwrap();
+        compare.wheel_scrolled(1, 1.0, false, 9000);
+        assert_eq!(titles(), ["c.jpg".to_string(), "d.jpg".to_string()]);
+        assert_eq!(last_shown(), 4, "the scrolled side is active");
+        assert!(compare.run_key(KeyCommand::CloseCompare));
+        assert_eq!(reopened.borrow().as_slice(), &[(vec![1, 2, 3, 4], 3)]);
+        assert_eq!(restored.borrow().last().unwrap().anchor, Some(4));
+        let restores = restored.borrow().len();
+
         // A library switch ends Compare without a return.
         compare.open(&photos, None, 0.0).unwrap();
         compare.end();
         assert!(!compare.is_open());
-        assert_eq!(restored.borrow().len(), 2);
+        assert_eq!(restored.borrow().len(), restores);
         window.close();
     }
 

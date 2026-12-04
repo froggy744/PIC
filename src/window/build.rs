@@ -3975,17 +3975,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     return;
                 };
                 gallery.grab_focus();
-                // Opened from the viewer: back to the viewer, on the photo
-                // Compare started on.
-                if gallery_return.viewer {
-                    let photos = gallery.photo_objects();
-                    let index = gallery_return
-                        .anchor
-                        .and_then(|anchor| photos.iter().position(|photo| photo.id() == anchor));
-                    if let (Some(lightbox), Some(index)) = (lightbox.upgrade(), index) {
-                        lightbox.open(photos, index);
-                    }
-                }
                 // Nothing touched the gallery: it is still as it was.
                 if gallery.selected_photo_ids(None) == gallery_return.selection {
                     return;
@@ -4005,6 +3994,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                         gallery.set_selected_photo_ids(&selection);
                     }
                 });
+            }),
+            reopen_viewer: Box::new(move |photos, index| {
+                if let Some(lightbox) = lightbox.upgrade() {
+                    lightbox.open(photos, index);
+                }
             }),
         });
     }

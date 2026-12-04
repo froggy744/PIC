@@ -559,6 +559,7 @@ mod square_tile {
                     for class in [
                         "offline-badge",
                         "corrupt-badge",
+                        "missing-badge",
                         "selection-badge",
                         super::STATUS_BAR_CLASS,
                     ] {
@@ -1030,8 +1031,10 @@ impl SquareTile {
         } else {
             frame.remove_css_class(COMPACT_CLASS);
         }
-        if let Some(badge) = find_overlay_child(&frame, "corrupt-badge") {
-            show_corrupt_form(&badge, compact);
+        for class in ["corrupt-badge", "missing-badge"] {
+            if let Some(badge) = find_overlay_child(&frame, class) {
+                show_warning_form(&badge, compact);
+            }
         }
     }
 
@@ -1686,7 +1689,9 @@ impl SquareTile {
                         image.set_visible(false);
                     }
                 }
-                if current.has_css_class(STATUS_BAR_CLASS) {
+                if current.has_css_class(STATUS_BAR_CLASS)
+                    || current.has_css_class("thumb-text-warning")
+                {
                     current.set_visible(false);
                 }
                 if let Some(button) = current.downcast_ref::<gtk::Button>() {
@@ -2101,13 +2106,14 @@ impl SquareTile {
         }
     }
 
-    /// Show at most one warning in the top-left corner. An unavailable
-    /// original wins: a file that cannot be reached cannot be judged corrupt.
-    /// Every path that shows a warning goes through here, so the unavailable
-    /// "!" and "Corrupt" never sit on top of each other.
+    /// Show at most one warning in the top-left corner: an unreachable
+    /// original ("!"), else a missing original file, else a corrupt file.
+    /// Every path that shows a warning goes through here, so two warnings
+    /// never sit on top of each other.
     fn refresh_warning_badges(&self, frame: &gtk::Overlay, photo: &PhotoObject) {
         let unavailable = !photo.original_available();
-        let corrupt = photo.corrupt() && !unavailable;
+        let missing = !unavailable && photo.original_missing();
+        let corrupt = !unavailable && !missing && photo.corrupt();
         if unavailable {
             let badge = self.ensure_offline_badge(frame);
             if !badge.get_visible() {
@@ -2118,15 +2124,32 @@ impl SquareTile {
                 child.set_visible(false);
             }
         }
-        if corrupt {
-            let badge = ensure_corrupt_badge(frame);
-            if !badge.get_visible() {
-                badge.set_visible(true);
+        for (class, shown) in [("missing-badge", missing), ("corrupt-badge", corrupt)] {
+            if shown {
+                let badge = ensure_text_warning(frame, class);
+                if !badge.get_visible() {
+                    badge.set_visible(true);
+                }
+            } else if let Some(child) = find_overlay_child(frame, class) {
+                if child.get_visible() {
+                    child.set_visible(false);
+                }
             }
-        } else if let Some(child) = find_overlay_child(frame, "corrupt-badge") {
-            if child.get_visible() {
-                child.set_visible(false);
-            }
+        }
+        // Only a reachable original can be missing; an offline drive or
+        // share keeps its "!" and is never probed.
+        if !unavailable {
+            request_missing_check(self, photo);
+        }
+    }
+
+    /// Re-show this tile's warnings from its photo's current state.
+    fn refresh_warnings(&self) {
+        let Some(photo) = self.imp().photo.borrow().clone() else {
+            return;
+        };
+        if let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() {
+            self.refresh_warning_badges(&frame, &photo);
         }
     }
 
@@ -2296,34 +2319,328 @@ fn ensure_status_bar(frame: &gtk::Overlay) -> gtk::Widget {
     bar.upcast()
 }
 
-fn ensure_corrupt_badge(frame: &gtk::Overlay) -> gtk::Widget {
-    if let Some(existing) = find_overlay_child(frame, "corrupt-badge") {
+/// A top-left warning with text on normal tiles and an amber icon on
+/// compact ones: `corrupt-badge` or `missing-badge`.
+fn ensure_text_warning(frame: &gtk::Overlay, class: &str) -> gtk::Widget {
+    if let Some(existing) = find_overlay_child(frame, class) {
         return existing;
     }
-    // Text on normal tiles, an amber warning icon on compact ones.
+    let (icon, text, tooltip) = if class == "missing-badge" {
+        (
+            "image-missing-symbolic",
+            "Missing",
+            "Original file missing: it was moved or deleted",
+        )
+    } else {
+        (
+            "dialog-warning-symbolic",
+            "Corrupt",
+            "Corrupt file: the original cannot be decoded",
+        )
+    };
     let badge = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    badge.add_css_class("corrupt-badge");
-    badge.append(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
-    badge.append(&gtk::Label::new(Some("Corrupt")));
+    badge.add_css_class(class);
+    badge.add_css_class("thumb-text-warning");
+    badge.append(&gtk::Image::from_icon_name(icon));
+    badge.append(&gtk::Label::new(Some(text)));
     badge.set_halign(gtk::Align::Start);
     badge.set_valign(gtk::Align::Start);
     badge.set_margin_top(badge_edge_inset(frame));
     badge.set_margin_start(badge_edge_inset(frame));
-    badge.set_tooltip_text(Some("Corrupt file: the original cannot be decoded"));
+    badge.set_tooltip_text(Some(tooltip));
     badge.set_visible(false);
     let badge = badge.upcast::<gtk::Widget>();
-    show_corrupt_form(&badge, frame.has_css_class(COMPACT_CLASS));
+    show_warning_form(&badge, frame.has_css_class(COMPACT_CLASS));
     frame.add_overlay(&badge);
     badge
 }
 
-/// Show the corrupt badge's icon (compact tiles) or its text.
-fn show_corrupt_form(badge: &gtk::Widget, compact: bool) {
+/// Show a text warning's icon (compact tiles) or its text.
+fn show_warning_form(badge: &gtk::Widget, compact: bool) {
     if let Some(icon) = badge.first_child() {
         icon.set_visible(compact);
     }
     if let Some(text) = badge.last_child() {
         text.set_visible(!compact);
+    }
+}
+
+/// How long a file check for the Missing badge stays valid. Checks are
+/// event driven (a tile shown, rebound or refreshed for availability); there
+/// is no timer, so an idle gallery does no file I/O and a restored file loses
+/// its badge at the next such event after this.
+const MISSING_RECHECK: std::time::Duration = std::time::Duration::from_secs(30);
+/// Files checked per worker run; one run per lane at a time.
+const MISSING_PROBE_BATCH: usize = 32;
+/// A run that has not answered by then is set aside, so a hung share
+/// cannot hold up the photos queued behind it.
+const MISSING_PROBE_STALL: std::time::Duration = std::time::Duration::from_secs(2);
+/// A folder whose check hung is not checked again for this long.
+const MISSING_STALLED_FOLDER: std::time::Duration = std::time::Duration::from_secs(60);
+/// Set-aside runs whose thread is still blocked; at the cap a lane waits
+/// for one to return, so a dead share cannot use up threads.
+const MISSING_MAX_STUCK: usize = 4;
+
+/// Local files and network shares (`nfs://`, `smb://`) are checked in
+/// separate lanes, so a slow share never delays local photos.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProbeLane {
+    Local,
+    Network,
+}
+
+impl ProbeLane {
+    fn of(path: &str) -> Self {
+        if path.contains("://") {
+            Self::Network
+        } else {
+            Self::Local
+        }
+    }
+}
+
+#[derive(Default)]
+struct LaneState {
+    /// Newest request last; it runs first.
+    queue: Vec<i64>,
+    running: bool,
+    stuck: usize,
+}
+
+/// A photo waiting for a file check, with the tiles that asked for it.
+struct MissingRequest {
+    photo: PhotoObject,
+    path: String,
+    folder_id: i64,
+    tiles: Vec<glib::WeakRef<SquareTile>>,
+}
+
+/// Photos waiting for a file check. Photos no tile shows any more are
+/// dropped before they are checked, so fast scrolling cannot build a backlog.
+#[derive(Default)]
+struct MissingProbe {
+    waiting: std::collections::HashMap<i64, MissingRequest>,
+    local: LaneState,
+    network: LaneState,
+    stalled_folders: std::collections::HashMap<i64, std::time::Instant>,
+}
+
+impl MissingProbe {
+    fn lane(&mut self, lane: ProbeLane) -> &mut LaneState {
+        match lane {
+            ProbeLane::Local => &mut self.local,
+            ProbeLane::Network => &mut self.network,
+        }
+    }
+}
+
+thread_local! {
+    static MISSING_PROBE: RefCell<MissingProbe> = RefCell::default();
+}
+
+/// Whether `tile` still shows the photo a check was made for. The path is
+/// compared too: after a library switch another photo can reuse the id.
+fn tile_shows_photo(tile: &SquareTile, id: i64, path: &str) -> bool {
+    tile.imp()
+        .photo
+        .borrow()
+        .as_ref()
+        .is_some_and(|photo| photo.id() == id && photo.path() == path)
+}
+
+/// Ask a worker whether `photo`'s original file still exists, unless it was
+/// checked within `MISSING_RECHECK`. Never touches the disk on the GTK thread.
+fn request_missing_check(tile: &SquareTile, photo: &PhotoObject) {
+    if photo
+        .missing_checked_at()
+        .is_some_and(|checked| checked.elapsed() < MISSING_RECHECK)
+    {
+        return;
+    }
+    let path = photo.path();
+    if path.is_empty() {
+        return;
+    }
+    let id = photo.id();
+    let folder_id = photo.folder_id();
+    let lane = ProbeLane::of(&path);
+    let queued = MISSING_PROBE.with(|probe| {
+        let mut probe = probe.borrow_mut();
+        if probe
+            .stalled_folders
+            .get(&folder_id)
+            .is_some_and(|since| since.elapsed() < MISSING_STALLED_FOLDER)
+        {
+            return false;
+        }
+        match probe.waiting.get_mut(&id) {
+            Some(request) if request.path == path => {
+                if !request.tiles.iter().any(|weak| weak.upgrade().as_ref() == Some(tile)) {
+                    request.tiles.push(tile.downgrade());
+                }
+                false
+            }
+            _ => {
+                probe.waiting.insert(
+                    id,
+                    MissingRequest {
+                        photo: photo.clone(),
+                        path,
+                        folder_id,
+                        tiles: vec![tile.downgrade()],
+                    },
+                );
+                probe.lane(lane).queue.push(id);
+                true
+            }
+        }
+    });
+    if queued {
+        run_missing_probe(lane);
+    }
+}
+
+/// Start the next run in `lane` if it is idle and under the stuck cap.
+fn run_missing_probe(lane: ProbeLane) {
+    let batch: Vec<(i64, String)> = MISSING_PROBE.with(|probe| {
+        let mut probe = probe.borrow_mut();
+        let state = probe.lane(lane);
+        if state.running || state.stuck >= MISSING_MAX_STUCK {
+            return Vec::new();
+        }
+        let mut batch = Vec::new();
+        while batch.len() < MISSING_PROBE_BATCH {
+            let Some(id) = probe.lane(lane).queue.pop() else {
+                break;
+            };
+            let stalled = &probe.stalled_folders;
+            let shown = probe.waiting.get(&id).is_some_and(|request| {
+                ProbeLane::of(&request.path) == lane
+                    // A folder whose check just hung is skipped as a whole.
+                    && !stalled
+                        .get(&request.folder_id)
+                        .is_some_and(|since| since.elapsed() < MISSING_STALLED_FOLDER)
+                    && request.tiles.iter().any(|weak| {
+                        weak.upgrade()
+                            .is_some_and(|tile| tile_shows_photo(&tile, id, &request.path))
+                    })
+            });
+            if shown {
+                batch.push((id, probe.waiting[&id].path.clone()));
+            } else if probe
+                .waiting
+                .get(&id)
+                .is_some_and(|request| ProbeLane::of(&request.path) == lane)
+            {
+                probe.waiting.remove(&id);
+            }
+        }
+        probe.lane(lane).running = !batch.is_empty();
+        batch
+    });
+    if batch.is_empty() {
+        return;
+    }
+
+    // The worker records each answer as it goes, so a run set aside by the
+    // watchdog still delivers what it finished and names the file it hung on.
+    let answers = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(i64, bool)>::new()));
+    let ids: Vec<i64> = batch.iter().map(|(id, _)| *id).collect();
+    let settled = Rc::new(Cell::new(false));
+
+    let watchdog = {
+        let answers = answers.clone();
+        let ids = ids.clone();
+        let settled = settled.clone();
+        glib::timeout_add_local_once(MISSING_PROBE_STALL, move || {
+            if settled.replace(true) {
+                return;
+            }
+            let answered = std::mem::take(&mut *answers.lock().unwrap());
+            let hung = ids.get(answered.len()).copied();
+            let unchecked: Vec<i64> = ids.iter().skip(answered.len() + 1).copied().collect();
+            MISSING_PROBE.with(|probe| {
+                let mut probe = probe.borrow_mut();
+                if let Some(request) = hung.and_then(|id| probe.waiting.remove(&id)) {
+                    probe
+                        .stalled_folders
+                        .insert(request.folder_id, std::time::Instant::now());
+                }
+                let state = probe.lane(lane);
+                state.running = false;
+                state.stuck += 1;
+                // Unchecked photos go back to the front of the line.
+                state.queue.extend(unchecked.iter().rev());
+            });
+            apply_missing_answers(answered);
+            run_missing_probe(lane);
+        })
+    };
+
+    glib::MainContext::default().spawn_local(async move {
+        let worker_answers = answers.clone();
+        let finished = gtk::gio::spawn_blocking(move || {
+            for (id, path) in batch {
+                let exists = crate::source::file_available(&path);
+                worker_answers.lock().unwrap().push((id, exists));
+            }
+        })
+        .await
+        .is_ok();
+        if settled.replace(true) {
+            // The watchdog already moved on; this thread is free again.
+            MISSING_PROBE.with(|probe| {
+                let mut probe = probe.borrow_mut();
+                let state = probe.lane(lane);
+                state.stuck = state.stuck.saturating_sub(1);
+            });
+            run_missing_probe(lane);
+            return;
+        }
+        watchdog.remove();
+        let answered = std::mem::take(&mut *answers.lock().unwrap());
+        MISSING_PROBE.with(|probe| {
+            let mut probe = probe.borrow_mut();
+            probe.lane(lane).running = false;
+            if !finished {
+                // A failed run releases its photos for a later request.
+                for id in &ids {
+                    probe.waiting.remove(id);
+                }
+            }
+        });
+        apply_missing_answers(answered);
+        run_missing_probe(lane);
+    });
+}
+
+/// Store each answer on the photo and redraw the tiles that still show it.
+fn apply_missing_answers(answers: Vec<(i64, bool)>) {
+    let now = std::time::Instant::now();
+    let finished: Vec<(MissingRequest, bool)> = MISSING_PROBE.with(|probe| {
+        let mut probe = probe.borrow_mut();
+        answers
+            .into_iter()
+            .filter_map(|(id, exists)| probe.waiting.remove(&id).map(|request| (request, exists)))
+            .collect()
+    });
+    for (request, exists) in finished {
+        let id = request.photo.id();
+        request.photo.set_missing_checked_at(Some(now));
+        request.photo.set_original_missing(!exists);
+        for tile in request.tiles.iter().filter_map(|weak| weak.upgrade()) {
+            if !tile_shows_photo(&tile, id, &request.path) {
+                continue;
+            }
+            // A rebuilt model can show the same photo as a new object, and
+            // several tiles can share one object (Photo Wall keeps a
+            // measuring tile), so redraw each instead of comparing.
+            if let Some(shown) = tile.imp().photo.borrow().as_ref() {
+                shown.set_missing_checked_at(Some(now));
+                shown.set_original_missing(!exists);
+            }
+            tile.refresh_warnings();
+        }
     }
 }
 

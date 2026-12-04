@@ -997,12 +997,17 @@ impl CompareWidgets {
         }
         viewer.set_viewport_center(view.center);
         self.syncing.set(false);
-        // A zoom lays out the picture first; centre again once it has.
+        // A zoom lays out the picture first; centre again once it has, unless
+        // the pane has moved on to another photo meanwhile.
         if current.zoom != view.zoom {
             let weak_viewer = Rc::downgrade(&viewer);
             let syncing = self.syncing.clone();
+            let photo = viewer.current_photo().map(|photo| photo.id());
             viewer.root.add_tick_callback(move |_, _| {
-                if let Some(viewer) = weak_viewer.upgrade() {
+                if let Some(viewer) = weak_viewer
+                    .upgrade()
+                    .filter(|viewer| viewer.current_photo().map(|photo| photo.id()) == photo)
+                {
                     syncing.set(true);
                     viewer.set_viewport_center(view.center);
                     syncing.set(false);

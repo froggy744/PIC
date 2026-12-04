@@ -39,7 +39,8 @@ impl FrontMirrors {
         let now = front.state();
         self.properties
             .set_page_allowed(super::page_allows_gallery_properties(now.page.stack_name()));
-        self.metadata_panel.set_lightbox_open(now.lightbox_shown);
+        self.metadata_panel
+            .set_lightbox_open(now.photo_view_shown());
         self.metadata_panel
             .set_navigation_view(now.page.stack_name().unwrap_or(""), self.filter.get());
         self.follow_filter(front);
@@ -79,14 +80,18 @@ impl FrontMirrors {
 
     fn apply(&self, change: &FrontChange) {
         let after = change.after;
-        if change.viewer_changed() {
-            self.properties.set_lightbox_shown(after.lightbox_shown);
-            if !after.lightbox_shown {
-                // The selection may have changed while the viewer was open.
+        // The viewer and Compare are one photo view to the mirrors: the
+        // InfoBar and the viewer's Properties panel show the one photo in
+        // front (Compare's active pane), and the metadata panel steps aside.
+        if change.photo_view_changed() {
+            let shown = after.photo_view_shown();
+            self.properties.set_lightbox_shown(shown);
+            if !shown {
+                // The selection may have changed while the view was open.
                 self.refresh_selection();
             }
-            self.info.set_lightbox_shown(after.lightbox_shown);
-            self.metadata_panel.set_lightbox_open(after.lightbox_shown);
+            self.info.set_lightbox_shown(shown);
+            self.metadata_panel.set_lightbox_open(shown);
         }
         if change.page_changed() {
             self.page_changed(after);

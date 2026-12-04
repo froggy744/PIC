@@ -44,6 +44,18 @@ A cached preview can appear first, followed by a higher-quality decode. Native i
 
 The number keys **1–5 assign ratings**, and **0 clears a rating**. Use Space or the 1:1 control for magnification. Shortcuts avoid text fields so typing does not rate or open photos.
 
+## Compare two photos
+
+Select two or more photos, then press **C** or click **Compare** in the bottom bar's selection strip. Compare shows a **reference** (the photo you last clicked, if it is selected) beside one **candidate** from the rest of the selection.
+
+- **Left / Right:** previous or next candidate. The reference stays.
+- **P or Promote:** the candidate becomes the reference; the old reference joins the candidates.
+- **Click a photo, or A:** make that side active. The bottom bar, Properties, ratings and favourites act on the active photo only.
+- **Space, the 1:1 control, the zoom slider or Ctrl + wheel:** zoom the active side. With **Sync** on (the default, **L** toggles it) both photos zoom and pan together, to the same place in each photo.
+- **Esc, Backspace or double-click:** return to the gallery with its selection and scroll position.
+
+Compare uses only the selected photos and is not restored when PIC restarts. Removing a photo (for example moving it to the Trash) drops it from Compare; Compare closes when fewer than two photos are left.
+
 ## Search and history
 
 Search photo and folder names from the top bar. Use the suggestion list to choose a folder and **Enter** to open it; PIC clears the search and navigates to that folder. **Esc** clears search text. History collects recently edited photos and recorded editing operations.

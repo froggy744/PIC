@@ -142,10 +142,10 @@ pub(crate) fn viewer_after_edit(
 }
 
 /// Whether files dropped on the window open while `front` is in front.
-/// The editor and the collage keep their work: a drop there would cover
-/// (and, for an outside photo, silently end) the session in progress.
+/// The editor, the collage and Compare keep their work: a drop there would
+/// cover (and, for an outside photo, silently end) the session in progress.
 pub(super) fn accepts_drop(front: Front) -> bool {
-    !matches!(front, Front::Editor | Front::Collage)
+    !matches!(front, Front::Editor | Front::Collage | Front::Compare)
 }
 
 /// Install the window's `open-paths` action and its file drop target.
@@ -361,6 +361,7 @@ mod tests {
         }
         assert!(!accepts_drop(Front::Editor));
         assert!(!accepts_drop(Front::Collage));
+        assert!(!accepts_drop(Front::Compare));
     }
 
     #[test]

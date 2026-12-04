@@ -58,7 +58,10 @@ impl Lightbox {
         let close_in_progress = Rc::new(Cell::new(false));
         let handoff_in_progress = Rc::new(Cell::new(false));
         let handoff_companions: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
+        let embedded_close: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+        let photo_ready: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let close_requested: Rc<dyn Fn()> = {
+            let embedded_close = embedded_close.clone();
             let weak_root = root.downgrade();
             let started = close_started.clone();
             let prepare = close_prepare.clone();
@@ -69,6 +72,13 @@ impl Lightbox {
             let decode_cancel = decode_cancel.clone();
             let zoom_render_lease = zoom_render_lease.clone();
             Rc::new(move || {
+                // An embedded pane (Compare Mode) does not close itself: its
+                // owner decides what a close request means.
+                let embedded = embedded_close.borrow().clone();
+                if let Some(close) = embedded {
+                    close();
+                    return;
+                }
                 let Some(root) = weak_root.upgrade() else {
                     return;
                 };
@@ -204,6 +214,7 @@ impl Lightbox {
 
         let root_for_outside = root.clone();
         let close_for_outside = close_requested.clone();
+        let embedded_for_outside = embedded_close.clone();
         let picture_for_outside = picture.clone();
         let viewport_for_outside = picture_viewport.clone();
 
@@ -269,7 +280,9 @@ impl Lightbox {
                 crate::window::dismiss_active_photo_context_menu();
             }
 
-            if !inside_picture && !inside_context_menu {
+            // An embedded pane shares the screen: a click beside its photo
+            // is a click on the pane, not a request to leave.
+            if !inside_picture && !inside_context_menu && embedded_for_outside.borrow().is_none() {
                 close_for_outside();
                 gesture.set_state(gtk::EventSequenceState::Claimed);
             }
@@ -1092,6 +1105,8 @@ impl Lightbox {
             close_in_progress,
             handoff_in_progress,
             handoff_companions,
+            embedded_close,
+            photo_ready,
         }
     }
 
@@ -1125,6 +1140,54 @@ impl Lightbox {
 
     pub fn set_zoom_sync_handler(&self, handler: impl Fn(f64) + 'static) {
         self.zoom_sync.replace(Some(Box::new(handler)));
+    }
+
+    /// Embed the viewer as one pane of a larger view (Compare Mode). User
+    /// close requests (double-click, its own Escape) call `handler` instead
+    /// of closing the viewer, and a click beside the photo no longer closes
+    /// it. The owner shows and hides the pane with [`Lightbox::open`] and
+    /// [`Lightbox::close`].
+    pub fn set_embedded_close_handler(&self, handler: impl Fn() + 'static) {
+        self.embedded_close.replace(Some(Rc::new(handler)));
+    }
+
+    /// Called once per [`Lightbox::open`] (without a shared-element source),
+    /// after the photo's first display decode is shown or failed, so the
+    /// caller can apply a zoom and pan that need the photo's geometry. Not
+    /// called for an open a newer open or a close superseded.
+    pub fn set_photo_ready_handler(&self, handler: impl Fn() + 'static) {
+        self.photo_ready.replace(Some(Rc::new(handler)));
+    }
+
+    /// The image point at the viewport centre, 0..1 on each axis (0.5 when
+    /// the image fits on that axis).
+    pub fn viewport_center(&self) -> (f64, f64) {
+        let viewport = &self.pane.picture_viewport;
+        (
+            normalised_viewport_center(&viewport.hadjustment()),
+            normalised_viewport_center(&viewport.vadjustment()),
+        )
+    }
+
+    /// Pan so the image point `center` (0..1 on each axis) is at the
+    /// viewport centre, as far as the image overflows the viewport.
+    pub fn set_viewport_center(&self, center: (f64, f64)) {
+        let viewport = &self.pane.picture_viewport;
+        set_normalised_viewport_center(&viewport.hadjustment(), center.0);
+        set_normalised_viewport_center(&viewport.vadjustment(), center.1);
+    }
+
+    /// Called whenever the viewport pans, whoever moved it (a drag, a zoom
+    /// anchor, a resize or [`Lightbox::set_viewport_center`]).
+    pub fn set_pan_handler(&self, handler: impl Fn() + 'static) {
+        let handler: Rc<dyn Fn()> = Rc::new(handler);
+        for adjustment in [
+            self.pane.picture_viewport.hadjustment(),
+            self.pane.picture_viewport.vadjustment(),
+        ] {
+            let handler = handler.clone();
+            adjustment.connect_value_changed(move |_| handler());
+        }
     }
 
     /// Reset the viewer's zoom to a fit-relative value and invalidate the record
@@ -1327,6 +1390,11 @@ impl Lightbox {
             intrinsic_height,
             surface_scale(&self.pane.picture),
         )
+    }
+
+    /// Whether native-pixel (1:1) presentation is on.
+    pub fn is_one_to_one(&self) -> bool {
+        self.pane.one_to_one_active.get()
     }
 
     pub fn current_manual_zoom_scale(&self) -> f64 {
@@ -1543,6 +1611,18 @@ impl Lightbox {
         });
     }
 
+    /// Take `other`'s backdrop style (the theme engine styles the main
+    /// viewer; Compare's panes follow it when they open).
+    pub fn use_backdrop_of(&self, other: &Lightbox) {
+        for class in ["standard-light", "standard-dark"] {
+            if other.backdrop.has_css_class(class) {
+                self.backdrop.add_css_class(class);
+            } else {
+                self.backdrop.remove_css_class(class);
+            }
+        }
+    }
+
     pub fn open(&self, photos: Vec<PhotoObject>, selected: usize) {
         self.open_internal(photos, selected, None);
     }
@@ -1686,6 +1766,7 @@ impl Lightbox {
         let source_for_transition = Rc::new(RefCell::new(source));
         let source_for_first_frame = source_for_transition.clone();
         let pane_id = self.pane.id;
+        let photo_ready_for_open = self.photo_ready.clone();
         self.root.add_tick_callback(move |root, _| {
             if !root.is_visible() || current_generation.get() != generation {
                 lightbox_open_trace(format!(
@@ -2139,6 +2220,24 @@ impl Lightbox {
             } else {
                 picture.set_opacity(1.0);
                 backdrop_for_transition.set_opacity(1.0);
+                let ready = photo_ready_for_open.borrow().clone();
+                if let Some(ready) = ready {
+                    let generation_cell = current_generation.clone();
+                    let callback: Rc<dyn Fn()> = Rc::new(move || {
+                        let ready = ready.clone();
+                        let generation_cell = generation_cell.clone();
+                        // The decode result can precede show_photo's final fit.
+                        glib::idle_add_local_once(move || {
+                            if generation_cell.get() == generation {
+                                ready();
+                            }
+                        });
+                    });
+                    opening_decode_ready.replace(Some(callback.clone()));
+                    if opening_decode_result.get().is_some() {
+                        callback();
+                    }
+                }
             }
             glib::ControlFlow::Break
         });

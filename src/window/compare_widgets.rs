@@ -1,0 +1,906 @@
+//! **Compare Mode's GTK adapter** (candidate 38, Stage 4): the one owner of
+//! the [`CompareSession`] and the only writer of Compare's widgets.
+//!
+//! Compare is a cover over the Photos gallery, like the viewer: the gallery
+//! stays underneath with its selection and scroll, and the front surface
+//! reads the cover's visibility (`FrontSurface::attach_compare`). Each pane
+//! is an embedded [`Lightbox`], so decoding, edit recipes, RAW policy, zoom,
+//! 1:1 and pan are the viewer's own paths; there is no second render path.
+//! A pane always holds exactly one photo; the session decides which.
+//!
+//! The interface is small: [`CompareWidgets::open`] on a gallery selection,
+//! [`CompareWidgets::run_key`] for Compare's key commands, the zoom entry
+//! points the InfoBar's slider and 1:1 button use while Compare is in front,
+//! and the photo change entry points (`photo_objects`, `pixels_changed`,
+//! `marks_changed`, `photos_removed`). Everything else (sync, the active
+//! pane, stale results, the return to the gallery) happens inside.
+//!
+//! Sync: only the active pane's zoom and pan are propagated. A pane becomes
+//! active when it is clicked or zoomed. While the adapter itself moves a
+//! pane, `syncing` is set so the pane's own reports are not echoed back.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+
+use gtk::glib;
+use gtk::prelude::*;
+use gtk4 as gtk;
+
+use super::compare_session::{
+    CompareSession, GalleryReturn, OpenRefused, Pane, PaneTicket, PaneView, PhotoId, Reload,
+    Removal, Zoom,
+};
+use super::key_dispatch::KeyCommand;
+use crate::lightbox::Lightbox;
+use crate::photo_object::PhotoObject;
+
+const PANES: [Pane; 2] = [Pane::Reference, Pane::Candidate];
+
+fn slot(pane: Pane) -> usize {
+    match pane {
+        Pane::Reference => 0,
+        Pane::Candidate => 1,
+    }
+}
+
+fn other(pane: Pane) -> Pane {
+    match pane {
+        Pane::Reference => Pane::Candidate,
+        Pane::Candidate => Pane::Reference,
+    }
+}
+
+/// What Compare tells the rest of the window. All of them describe the
+/// active pane only.
+pub(super) struct CompareHooks {
+    /// The active pane shows `photo`: it is the one photo in front (the
+    /// InfoBar and the viewer's Properties panel).
+    pub(super) show_photo: Box<dyn Fn(&PhotoObject)>,
+    /// The active pane's zoom: native scale (0 is Fit) and its fit scale.
+    pub(super) zoom_changed: Box<dyn Fn(f64, f64)>,
+    /// The active pane entered or left 1:1.
+    pub(super) one_to_one_changed: Box<dyn Fn(bool)>,
+    /// Compare closed: put the gallery back as it was.
+    pub(super) restore: Box<dyn Fn(&GalleryReturn)>,
+}
+
+struct PaneWidgets {
+    column: gtk::Box,
+    role: gtk::Label,
+    title: gtk::Label,
+    viewer: Rc<Lightbox>,
+}
+
+pub(super) struct CompareWidgets {
+    root: gtk::Box,
+    position: gtk::Label,
+    sync_button: gtk::ToggleButton,
+    panes: [PaneWidgets; 2],
+    main_viewer: Weak<Lightbox>,
+    session: RefCell<CompareSession>,
+    photos: RefCell<HashMap<PhotoId, PhotoObject>>,
+    /// The ticket each pane's load was started with; its photo-ready report
+    /// applies the session's view only while that ticket is current.
+    loading: [Cell<Option<PaneTicket>>; 2],
+    syncing: Rc<Cell<bool>>,
+    hooks: RefCell<Option<Rc<CompareHooks>>>,
+}
+
+impl CompareWidgets {
+    /// Build Compare's cover, hidden. `main_viewer` lends its backdrop style.
+    pub(super) fn new(main_viewer: &Rc<Lightbox>) -> Rc<Self> {
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.add_css_class("compare-view");
+        root.set_hexpand(true);
+        root.set_vexpand(true);
+        root.set_focusable(true);
+        root.set_visible(false);
+
+        let bar = gtk::CenterBox::new();
+        bar.add_css_class("compare-bar");
+        bar.add_css_class("toolbar");
+        let position = gtk::Label::new(None);
+        position.add_css_class("compare-position");
+        bar.set_start_widget(Some(&position));
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let promote = gtk::Button::with_label("Promote");
+        promote.set_tooltip_text(Some("Make the candidate the reference (P)"));
+        let sync_button = gtk::ToggleButton::with_label("Sync");
+        sync_button.set_tooltip_text(Some("Zoom and pan both photos together (L)"));
+        sync_button.set_active(true);
+        actions.append(&promote);
+        actions.append(&sync_button);
+        bar.set_center_widget(Some(&actions));
+        let done = gtk::Button::with_label("Done");
+        done.set_tooltip_text(Some("Back to the gallery (Esc)"));
+        bar.set_end_widget(Some(&done));
+        root.append(&bar);
+
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        row.set_homogeneous(true);
+        row.set_vexpand(true);
+        row.add_css_class("compare-panes");
+        root.append(&row);
+
+        let make_pane = |role_text: &str| {
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            column.add_css_class("compare-pane");
+            column.set_hexpand(true);
+            column.set_vexpand(true);
+            let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            header.add_css_class("compare-pane-header");
+            let role = gtk::Label::new(Some(role_text));
+            role.add_css_class("compare-pane-role");
+            let title = gtk::Label::new(None);
+            title.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            title.set_hexpand(true);
+            title.set_xalign(0.0);
+            header.append(&role);
+            header.append(&title);
+            column.append(&header);
+            let viewer = Rc::new(Lightbox::new());
+            viewer.root.set_vexpand(true);
+            column.append(&viewer.root);
+            row.append(&column);
+            PaneWidgets {
+                column,
+                role,
+                title,
+                viewer,
+            }
+        };
+        let panes = [make_pane("Reference"), make_pane("Candidate")];
+
+        let compare = Rc::new(Self {
+            root,
+            position,
+            sync_button,
+            panes,
+            main_viewer: Rc::downgrade(main_viewer),
+            session: RefCell::new(CompareSession::default()),
+            photos: RefCell::new(HashMap::new()),
+            loading: [Cell::new(None), Cell::new(None)],
+            syncing: Rc::new(Cell::new(false)),
+            hooks: RefCell::new(None),
+        });
+        compare.install(&promote, &done);
+        compare
+    }
+
+    fn install(self: &Rc<Self>, promote: &gtk::Button, done: &gtk::Button) {
+        let weak = Rc::downgrade(self);
+        promote.connect_clicked({
+            let weak = weak.clone();
+            move |_| {
+                if let Some(compare) = weak.upgrade() {
+                    compare.promote();
+                }
+            }
+        });
+        done.connect_clicked({
+            let weak = weak.clone();
+            move |_| {
+                if let Some(compare) = weak.upgrade() {
+                    compare.close();
+                }
+            }
+        });
+        self.sync_button.connect_toggled({
+            let weak = weak.clone();
+            move |button| {
+                if let Some(compare) = weak.upgrade() {
+                    compare.set_sync(button.is_active());
+                }
+            }
+        });
+        for pane in PANES {
+            let widgets = &self.panes[slot(pane)];
+            let viewer = &widgets.viewer;
+            viewer.set_embedded_close_handler({
+                let weak = weak.clone();
+                move || {
+                    // Double-click: leave Compare, like closing the viewer.
+                    if let Some(compare) = weak.upgrade() {
+                        glib::idle_add_local_once(move || compare.close());
+                    }
+                }
+            });
+            viewer.set_photo_ready_handler({
+                let weak = weak.clone();
+                move || {
+                    if let Some(compare) = weak.upgrade() {
+                        compare.pane_ready(pane);
+                    }
+                }
+            });
+            viewer.set_zoom_sync_handler({
+                let weak = weak.clone();
+                move |_| {
+                    if let Some(compare) = weak.upgrade() {
+                        compare.pane_zoomed(pane);
+                    }
+                }
+            });
+            viewer.set_one_to_one_sync_handler({
+                let weak = weak.clone();
+                move |_| {
+                    if let Some(compare) = weak.upgrade() {
+                        compare.pane_zoomed(pane);
+                    }
+                }
+            });
+            viewer.set_pan_handler({
+                let weak = weak.clone();
+                move || {
+                    if let Some(compare) = weak.upgrade() {
+                        compare.pane_panned(pane);
+                    }
+                }
+            });
+            // A press anywhere in a pane makes it active, before the pane's
+            // own gestures (pan, double-click) see it.
+            let press = gtk::GestureClick::new();
+            press.set_button(0);
+            press.set_propagation_phase(gtk::PropagationPhase::Capture);
+            press.connect_pressed({
+                let weak = weak.clone();
+                move |_, _, _, _| {
+                    if let Some(compare) = weak.upgrade() {
+                        compare.set_active(pane);
+                    }
+                }
+            });
+            widgets.column.add_controller(press);
+        }
+    }
+
+    /// Tell Compare what to update outside itself.
+    pub(super) fn connect(&self, hooks: CompareHooks) {
+        self.hooks.replace(Some(Rc::new(hooks)));
+    }
+
+    fn hooks(&self) -> Option<Rc<CompareHooks>> {
+        self.hooks.borrow().clone()
+    }
+
+    pub(super) fn root(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.session.borrow().is_open()
+    }
+
+    /// Open Compare on `selection` (the gallery's selected photos in gallery
+    /// order). `anchor` is the photo the gallery shows (it becomes the
+    /// reference when selected) and `scroll` the gallery's scroll value,
+    /// both restored on Escape.
+    pub(super) fn open(
+        &self,
+        selection: &[PhotoObject],
+        anchor: Option<PhotoId>,
+        scroll: f64,
+    ) -> Result<(), OpenRefused> {
+        let ids: Vec<PhotoId> = selection.iter().map(PhotoObject::id).collect();
+        self.session.borrow_mut().open(&ids, anchor, scroll)?;
+        self.photos.replace(
+            selection
+                .iter()
+                .map(|photo| (photo.id(), photo.clone()))
+                .collect(),
+        );
+        if let Some(main) = self.main_viewer.upgrade() {
+            for pane in &self.panes {
+                pane.viewer.use_backdrop_of(&main);
+            }
+        }
+        self.sync_button.set_active(true);
+        self.root.set_visible(true);
+        self.reload(Reload {
+            reference: true,
+            candidate: true,
+        });
+        self.show_active();
+        self.root.grab_focus();
+        Ok(())
+    }
+
+    /// Escape: leave Compare and put the gallery back.
+    pub(super) fn close(&self) {
+        let Some(gallery) = self.session.borrow_mut().close() else {
+            return;
+        };
+        self.teardown();
+        if let Some(hooks) = self.hooks() {
+            (hooks.restore)(&gallery);
+        }
+    }
+
+    /// Another library opened: leave without restoring anything.
+    pub(super) fn end(&self) {
+        if self.session.borrow_mut().library_switched() {
+            self.teardown();
+        }
+    }
+
+    fn teardown(&self) {
+        for (index, pane) in self.panes.iter().enumerate() {
+            self.loading[index].set(None);
+            pane.viewer.close();
+        }
+        self.root.set_visible(false);
+        self.photos.borrow_mut().clear();
+    }
+
+    /// Carry out one of Compare's key commands (and `OpenCompare`, which the
+    /// window handles before calling here). True when it was handled.
+    pub(super) fn run_key(&self, command: KeyCommand) -> bool {
+        if !self.is_open() {
+            return false;
+        }
+        match command {
+            KeyCommand::CloseCompare => self.close(),
+            KeyCommand::CompareCandidate(direction) => {
+                let reload = self.session.borrow_mut().step_candidate(direction);
+                self.reload(reload);
+            }
+            KeyCommand::ComparePromote => self.promote(),
+            KeyCommand::CompareToggleSync => {
+                // The button's toggled handler does the rest.
+                self.sync_button.set_active(!self.sync_button.is_active());
+            }
+            KeyCommand::CompareSwitchPane => {
+                let active = self.session.borrow().active();
+                if let Some(active) = active {
+                    self.set_active(other(active));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn promote(&self) {
+        let reload = self.session.borrow_mut().promote();
+        self.reload(reload);
+    }
+
+    fn set_sync(&self, sync: bool) {
+        let (was, active) = {
+            let session = self.session.borrow();
+            (session.sync(), session.active())
+        };
+        let (Some(was), Some(active)) = (was, active) else {
+            return;
+        };
+        if was == sync {
+            return;
+        }
+        self.session.borrow_mut().set_sync(sync);
+        if sync {
+            // Both panes take the active pane's view.
+            let view = self.session.borrow().view(other(active));
+            if let Some(view) = view {
+                self.apply_view(other(active), view);
+            }
+        }
+    }
+
+    fn set_active(&self, pane: Pane) {
+        let changed = self.session.borrow_mut().set_active(pane);
+        if changed {
+            self.show_active();
+        }
+    }
+
+    /// Style the active pane and report its photo and zoom.
+    fn show_active(&self) {
+        let Some(active) = self.session.borrow().active() else {
+            return;
+        };
+        for pane in PANES {
+            let column = &self.panes[slot(pane)].column;
+            if pane == active {
+                column.add_css_class("compare-pane-active");
+            } else {
+                column.remove_css_class("compare-pane-active");
+            }
+        }
+        let Some(hooks) = self.hooks() else {
+            return;
+        };
+        if let Some(photo) = self.photo(active) {
+            (hooks.show_photo)(&photo);
+        }
+        self.report_zoom(active);
+    }
+
+    fn report_zoom(&self, pane: Pane) {
+        let Some(hooks) = self.hooks() else {
+            return;
+        };
+        let viewer = &self.panes[slot(pane)].viewer;
+        (hooks.one_to_one_changed)(viewer.is_one_to_one());
+        (hooks.zoom_changed)(
+            viewer.current_manual_zoom_scale(),
+            viewer.current_fit_scale(),
+        );
+    }
+
+    fn photo(&self, pane: Pane) -> Option<PhotoObject> {
+        let id = self.session.borrow().photo(pane)?;
+        self.photos.borrow().get(&id).cloned()
+    }
+
+    /// Load the panes `reload` names; the others keep their pixels.
+    fn reload(&self, reload: Reload) {
+        for (pane, wanted) in [
+            (Pane::Reference, reload.reference),
+            (Pane::Candidate, reload.candidate),
+        ] {
+            if wanted {
+                self.load(pane);
+            }
+        }
+        self.write_headers();
+        let active = self.session.borrow().active();
+        if let Some(active) = active {
+            let active_reloaded = match active {
+                Pane::Reference => reload.reference,
+                Pane::Candidate => reload.candidate,
+            };
+            if active_reloaded {
+                self.show_active();
+            }
+        }
+    }
+
+    fn load(&self, pane: Pane) {
+        let Some(photo) = self.photo(pane) else {
+            return;
+        };
+        let ticket = self.session.borrow().ticket(pane);
+        self.loading[slot(pane)].set(ticket);
+        // A new photo opens at Fit; its view is applied once it is ready.
+        self.syncing.set(true);
+        self.panes[slot(pane)].viewer.open(vec![photo], 0);
+        self.syncing.set(false);
+    }
+
+    /// The pane's first decode is on screen: give it the session's view
+    /// (a candidate change keeps the place being inspected).
+    fn pane_ready(&self, pane: Pane) {
+        let Some(ticket) = self.loading[slot(pane)].take() else {
+            return;
+        };
+        let view = {
+            let session = self.session.borrow();
+            if !session.is_current(ticket) {
+                return;
+            }
+            session.view(pane)
+        };
+        if let Some(view) = view.filter(|view| *view != PaneView::FIT) {
+            self.apply_view(pane, view);
+        }
+        if self.session.borrow().active() == Some(pane) {
+            self.report_zoom(pane);
+        }
+    }
+
+    fn write_headers(&self) {
+        let position = self.session.borrow().candidate_position();
+        if let Some((index, count)) = position {
+            self.position
+                .set_text(&format!("Candidate {} of {}", index + 1, count));
+        }
+        for pane in PANES {
+            let widgets = &self.panes[slot(pane)];
+            let text = self
+                .photo(pane)
+                .map(|photo| header_text(&photo.filename(), photo.rating(), photo.favorite()))
+                .unwrap_or_default();
+            widgets.title.set_text(&text);
+            widgets.role.set_text(match pane {
+                Pane::Reference => "Reference",
+                Pane::Candidate => "Candidate",
+            });
+        }
+    }
+
+    /// A new photo is loading in `pane`: its Fit layout is not a view the
+    /// user chose, so its zoom and pan reports are ignored until it is ready.
+    fn loading(&self, pane: Pane) -> bool {
+        self.loading[slot(pane)].get().is_some()
+    }
+
+    /// What `pane` shows now.
+    fn current_view(&self, pane: Pane) -> PaneView {
+        let viewer = &self.panes[slot(pane)].viewer;
+        let zoom = if viewer.is_one_to_one() {
+            Zoom::OneToOne
+        } else {
+            let scale = viewer.current_manual_zoom_scale();
+            if scale <= 0.0 {
+                Zoom::Fit
+            } else {
+                Zoom::Scale(scale)
+            }
+        };
+        PaneView {
+            zoom,
+            center: viewer.viewport_center(),
+        }
+    }
+
+    /// The user zoomed `pane` (Ctrl+wheel, keys, 1:1): it becomes active,
+    /// and with sync on the other pane follows.
+    fn pane_zoomed(&self, pane: Pane) {
+        if self.syncing.get() || !self.is_open() || self.loading(pane) {
+            return;
+        }
+        self.set_active(pane);
+        self.view_changed(pane);
+        self.report_zoom(pane);
+    }
+
+    /// The active pane panned: with sync on the other pane follows.
+    fn pane_panned(&self, pane: Pane) {
+        if self.syncing.get() || self.loading(pane) || self.session.borrow().active() != Some(pane)
+        {
+            return;
+        }
+        self.view_changed(pane);
+    }
+
+    fn view_changed(&self, pane: Pane) {
+        let view = self.current_view(pane);
+        let changed = self.session.borrow_mut().set_view(pane, view);
+        for target in changed.into_iter().filter(|target| *target != pane) {
+            self.apply_view(target, view);
+        }
+    }
+
+    /// Move `pane` to `view` without reporting it back.
+    fn apply_view(&self, pane: Pane, view: PaneView) {
+        let viewer = self.panes[slot(pane)].viewer.clone();
+        let current = self.current_view(pane);
+        self.syncing.set(true);
+        if current.zoom != view.zoom {
+            match view.zoom {
+                Zoom::Fit => {
+                    viewer.set_one_to_one(false);
+                    viewer.set_manual_zoom_scale(0.0);
+                }
+                Zoom::OneToOne => viewer.set_one_to_one(true),
+                Zoom::Scale(scale) => {
+                    viewer.set_one_to_one(false);
+                    viewer.set_manual_zoom_scale(scale);
+                }
+            }
+        }
+        viewer.set_viewport_center(view.center);
+        self.syncing.set(false);
+        // A zoom lays out the picture first; centre again once it has.
+        if current.zoom != view.zoom {
+            let weak_viewer = Rc::downgrade(&viewer);
+            let syncing = self.syncing.clone();
+            viewer.root.add_tick_callback(move |_, _| {
+                if let Some(viewer) = weak_viewer.upgrade() {
+                    syncing.set(true);
+                    viewer.set_viewport_center(view.center);
+                    syncing.set(false);
+                }
+                glib::ControlFlow::Break
+            });
+        }
+    }
+
+    // ---- The InfoBar's controls while Compare is in front ----
+
+    /// The 1:1 button: the active pane (and with sync, the other).
+    pub(super) fn set_one_to_one(&self, enabled: bool) {
+        let Some(active) = self.session.borrow().active() else {
+            return;
+        };
+        // The user's command wins over a view still waiting for the load.
+        self.loading[slot(active)].set(None);
+        let viewer = self.panes[slot(active)].viewer.clone();
+        viewer.set_one_to_one(enabled);
+        // The pane reports through its 1:1 handler when it changed; a photo
+        // that already fits stays at Fit and the button follows it.
+        self.report_zoom(active);
+    }
+
+    /// The zoom slider, as a native scale.
+    pub(super) fn request_slider_zoom(&self, native_scale: f64) {
+        let Some(active) = self.session.borrow().active() else {
+            return;
+        };
+        self.loading[slot(active)].set(None);
+        self.panes[slot(active)]
+            .viewer
+            .request_slider_zoom(native_scale);
+        // The slider path does not report back (it already shows the value).
+        if !self.syncing.get() {
+            self.view_changed(active);
+        }
+    }
+
+    /// The active pane's native zoom and fit scale, for the slider.
+    pub(super) fn current_zoom(&self) -> (f64, f64) {
+        let Some(active) = self.session.borrow().active() else {
+            return (0.0, 1.0);
+        };
+        let viewer = &self.panes[slot(active)].viewer;
+        (
+            viewer.current_manual_zoom_scale(),
+            viewer.current_fit_scale(),
+        )
+    }
+
+    /// The active pane's fit scale (the slider converts with it).
+    pub(super) fn current_fit_scale(&self) -> f64 {
+        self.current_zoom().1
+    }
+
+    // ---- Photo changes ----
+
+    /// The photo objects Compare shows, so a photo change gives them its new
+    /// values (they may no longer be the gallery's after a rebuild).
+    pub(super) fn photo_objects(&self) -> Vec<PhotoObject> {
+        if !self.is_open() {
+            return Vec::new();
+        }
+        PANES.iter().filter_map(|pane| self.photo(*pane)).collect()
+    }
+
+    /// These photos' pixels changed (recipe, rotation, rescan): the panes
+    /// showing them load again; the other pane keeps its pixels.
+    pub(super) fn pixels_changed(&self, ids: &[PhotoId]) {
+        let mut reload = Reload::default();
+        for id in ids {
+            let changed = self.session.borrow_mut().photo_changed(*id);
+            reload.reference |= changed.reference;
+            reload.candidate |= changed.candidate;
+        }
+        if reload != Reload::default() {
+            self.reload(reload);
+        }
+    }
+
+    /// Marks or a name changed: rewrite the pane headers.
+    pub(super) fn marks_changed(&self) {
+        if self.is_open() {
+            self.write_headers();
+        }
+    }
+
+    /// These photos left the library or went to the Trash. Compare goes on
+    /// with the rest, or closes back to the gallery with fewer than two.
+    pub(super) fn photos_removed(&self, ids: &[PhotoId]) {
+        for id in ids {
+            let removal = self.session.borrow_mut().photo_removed(*id);
+            match removal {
+                Removal::Unchanged => {}
+                Removal::Reload(reload) => {
+                    self.photos.borrow_mut().remove(id);
+                    self.reload(reload);
+                }
+                Removal::Closed(gallery) => {
+                    self.teardown();
+                    if let Some(hooks) = self.hooks() {
+                        (hooks.restore)(&gallery);
+                    }
+                    return;
+                }
+            }
+        }
+        // A trashed photo clears the InfoBar and Properties: show the active
+        // pane's photo there again, whichever pane changed.
+        if self.is_open() {
+            self.show_active();
+        }
+    }
+}
+
+/// A pane header: the file name, then its stars and favourite heart.
+fn header_text(filename: &str, rating: i32, favorite: bool) -> String {
+    let stars = rating.clamp(0, 5) as usize;
+    let mut text = filename.to_string();
+    if stars > 0 {
+        text.push_str("   ");
+        text.push_str(&"★".repeat(stars));
+    }
+    if favorite {
+        text.push_str("   ♥");
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+    use crate::window::front_surface::{Front, FrontSurface};
+
+    fn settle(until: impl Fn() -> bool) {
+        let main = glib::MainContext::default();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !until() && std::time::Instant::now() < deadline {
+            main.iteration(false);
+        }
+    }
+
+    /// The real adapter in a window: Compare is a cover the front surface
+    /// sees, its keys step, promote and switch panes, the active pane is
+    /// reported out, removals keep Compare going until fewer than two photos
+    /// are left, and Escape hands back where the gallery was.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn compare_opens_steps_promotes_and_returns_to_the_gallery() {
+        gtk::init().unwrap();
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection.execute_batch(db::SCHEMA).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO folders(id,path,name) VALUES (1,'/compare','compare');
+                 INSERT INTO photos(id,path,folder_id) VALUES
+                    (1,'/compare/a.jpg',1),(2,'/compare/b.jpg',1),
+                    (3,'/compare/c.jpg',1),(4,'/compare/d.jpg',1);",
+            )
+            .unwrap();
+        let photo = |id| PhotoObject::from_photo(&db::photo(&connection, id).unwrap().unwrap());
+        let photos: Vec<PhotoObject> = (1..=4).map(photo).collect();
+
+        let stack = gtk::Stack::new();
+        let gallery = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        stack.add_named(&gallery, Some("photos"));
+        stack.set_visible_child_name("photos");
+        let surface = gtk::Overlay::new();
+        surface.set_child(Some(&stack));
+        let lightbox = Rc::new(Lightbox::new());
+        surface.add_overlay(&lightbox.root);
+        let front = FrontSurface::new(
+            &stack,
+            &lightbox,
+            Rc::new(Cell::new(false)),
+            Rc::new(RefCell::new(None)),
+        );
+        let compare = CompareWidgets::new(&lightbox);
+        surface.add_overlay(compare.root());
+        front.attach_compare(compare.root());
+        let window = gtk::Window::new();
+        window.set_default_size(1200, 700);
+        window.set_child(Some(&surface));
+        window.present();
+
+        let shown: Rc<RefCell<Vec<i64>>> = Rc::default();
+        let restored: Rc<RefCell<Vec<GalleryReturn>>> = Rc::default();
+        compare.connect(CompareHooks {
+            show_photo: Box::new({
+                let shown = shown.clone();
+                move |photo| shown.borrow_mut().push(photo.id())
+            }),
+            zoom_changed: Box::new(|_, _| {}),
+            one_to_one_changed: Box::new(|_| {}),
+            restore: Box::new({
+                let restored = restored.clone();
+                move |gallery| restored.borrow_mut().push(gallery.clone())
+            }),
+        });
+        let last_shown = || *shown.borrow().last().unwrap();
+        let titles = || [0, 1].map(|index| compare.panes[index].title.text().to_string());
+
+        assert_eq!(
+            compare.open(&photos[..1], Some(1), 0.0),
+            Err(OpenRefused::TooFewPhotos)
+        );
+        assert_eq!(
+            front.current(),
+            Front::Gallery,
+            "a refused open shows nothing"
+        );
+
+        // The anchor (2) is the reference; the candidates follow it.
+        compare.open(&photos, Some(2), 120.0).unwrap();
+        assert_eq!(front.current(), Front::Compare);
+        assert!(front.gallery_covered());
+        assert_eq!(last_shown(), 2, "the reference is active and in front");
+        assert_eq!(titles(), ["b.jpg".to_string(), "c.jpg".to_string()]);
+        assert_eq!(
+            compare.position.text(),
+            "Candidate 2 of 3",
+            "candidates 1, 3, 4: 3 follows 2"
+        );
+        // Both panes report ready (here: offline photos, no file to decode),
+        // which is when a pane takes the session's view.
+        settle(|| compare.loading.iter().all(|ticket| ticket.get().is_none()));
+        assert!(!compare.loading(Pane::Reference) && !compare.loading(Pane::Candidate));
+        assert_eq!(
+            compare
+                .panes
+                .iter()
+                .map(|pane| pane.viewer.current_photo().map(|photo| photo.id()))
+                .collect::<Vec<_>>(),
+            vec![Some(2), Some(3)],
+            "each pane holds its one photo",
+        );
+
+        // Right steps the candidate only; the reference keeps its photo.
+        assert!(compare.run_key(KeyCommand::CompareCandidate(1)));
+        assert_eq!(titles()[1], "d.jpg");
+        assert_eq!(compare.position.text(), "Candidate 3 of 3");
+        assert!(
+            compare.run_key(KeyCommand::CompareCandidate(1)),
+            "the end is still handled"
+        );
+        assert_eq!(titles()[1], "d.jpg", "navigation stops at the end");
+
+        // Switching panes reports the candidate; promoting swaps the photos.
+        assert!(compare.run_key(KeyCommand::CompareSwitchPane));
+        assert_eq!(last_shown(), 4);
+        assert!(compare.panes[1].column.has_css_class("compare-pane-active"));
+        assert!(!compare.panes[0].column.has_css_class("compare-pane-active"));
+        assert!(compare.run_key(KeyCommand::ComparePromote));
+        assert_eq!(titles(), ["d.jpg".to_string(), "b.jpg".to_string()]);
+        assert_eq!(
+            last_shown(),
+            2,
+            "the active (candidate) pane now shows the old reference"
+        );
+
+        // Sync toggles through its button.
+        assert!(compare.sync_button.is_active());
+        assert!(compare.run_key(KeyCommand::CompareToggleSync));
+        assert!(!compare.sync_button.is_active());
+        assert_eq!(compare.session.borrow().sync(), Some(false));
+
+        // A removed candidate gives way; the selection to return loses it.
+        compare.photos_removed(&[2]);
+        assert!(compare.is_open());
+        assert_eq!(titles()[0], "d.jpg", "the reference stays");
+        assert_ne!(titles()[1], "b.jpg");
+        assert_eq!(compare.photo_objects().len(), 2);
+
+        // Escape: the cover goes and the gallery gets its place back.
+        assert!(compare.run_key(KeyCommand::CloseCompare));
+        assert_eq!(front.current(), Front::Gallery);
+        assert!(!compare.is_open());
+        assert_eq!(
+            restored.borrow().as_slice(),
+            &[GalleryReturn {
+                selection: vec![1, 3, 4],
+                anchor: None,
+                scroll: 120.0
+            }],
+        );
+        assert!(
+            !compare.run_key(KeyCommand::CloseCompare),
+            "nothing open, nothing handled"
+        );
+
+        // Removing down to one photo closes Compare by itself.
+        compare.open(&photos[..2], None, 0.0).unwrap();
+        compare.photos_removed(&[1]);
+        assert!(!compare.is_open());
+        assert_eq!(front.current(), Front::Gallery);
+        assert_eq!(restored.borrow().len(), 2);
+
+        // A library switch ends Compare without a return.
+        compare.open(&photos, None, 0.0).unwrap();
+        compare.end();
+        assert!(!compare.is_open());
+        assert_eq!(restored.borrow().len(), 2);
+        window.close();
+    }
+
+    #[test]
+    fn pane_headers_name_the_photo_and_its_marks() {
+        assert_eq!(header_text("a.jpg", 0, false), "a.jpg");
+        assert_eq!(header_text("a.jpg", 3, false), "a.jpg   ★★★");
+        assert_eq!(header_text("a.jpg", 0, true), "a.jpg   ♥");
+        assert_eq!(header_text("a.jpg", 9, true), "a.jpg   ★★★★★   ♥");
+    }
+}

@@ -144,6 +144,16 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
     );
 
+    // Compare Mode's structure: the active pane's outline and the pane
+    // headers. Colours stay with the theme (named colours only).
+    let compare = gtk::CssProvider::new();
+    compare.load_from_string(include_str!("components/compare.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &compare,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
+    );
+
     let platform = gtk::CssProvider::new();
     platform.load_from_string(PLATFORM);
     gtk::style_context_add_provider_for_display(

@@ -1721,6 +1721,66 @@ fn reset_viewport(viewport: &gtk::ScrolledWindow) {
 /// With no carried state there is nothing to accumulate, so the only error
 /// left is the snap of the scroll origin to an integer logical pixel, at most
 /// half a pixel, at any magnification.
+/// The content point at the centre of `adjustment`'s page, 0..1 of its
+/// range; 0.5 when the content fits.
+fn normalised_viewport_center(adjustment: &gtk::Adjustment) -> f64 {
+    normalised_center(
+        adjustment.value(),
+        adjustment.page_size(),
+        adjustment.lower(),
+        adjustment.upper(),
+    )
+}
+
+fn normalised_center(value: f64, page_size: f64, lower: f64, upper: f64) -> f64 {
+    let range = upper - lower;
+    if range <= page_size + 1.0 || range <= 0.0 {
+        return 0.5;
+    }
+    ((value - lower + page_size / 2.0) / range).clamp(0.0, 1.0)
+}
+
+/// The scroll value that puts content point `center` (0..1) at the centre
+/// of the page, clamped to the scrollable range.
+fn value_for_normalised_center(center: f64, page_size: f64, lower: f64, upper: f64) -> f64 {
+    let max = (upper - page_size).max(lower);
+    (lower + center.clamp(0.0, 1.0) * (upper - lower) - page_size / 2.0).clamp(lower, max)
+}
+
+fn set_normalised_viewport_center(adjustment: &gtk::Adjustment, center: f64) {
+    let value = value_for_normalised_center(
+        center,
+        adjustment.page_size(),
+        adjustment.lower(),
+        adjustment.upper(),
+    );
+    if (adjustment.value() - value).abs() > 0.5 {
+        adjustment.set_value(value);
+    }
+}
+
+#[cfg(test)]
+mod normalised_center_tests {
+    use super::*;
+
+    #[test]
+    fn viewport_centres_are_normalised_and_round_trip() {
+        // Content 4000 wide, page 1000: the middle is 0.5 at value 1500.
+        assert_eq!(normalised_center(1500.0, 1000.0, 0.0, 4000.0), 0.5);
+        assert_eq!(normalised_center(0.0, 1000.0, 0.0, 4000.0), 0.125);
+        assert_eq!(normalised_center(3000.0, 1000.0, 0.0, 4000.0), 0.875);
+        // Fitting content has no pan: always the middle.
+        assert_eq!(normalised_center(0.0, 1000.0, 0.0, 800.0), 0.5);
+        assert_eq!(value_for_normalised_center(0.5, 1000.0, 0.0, 4000.0), 1500.0);
+        // Clamped to the scrollable range at both ends.
+        assert_eq!(value_for_normalised_center(0.0, 1000.0, 0.0, 4000.0), 0.0);
+        assert_eq!(value_for_normalised_center(1.0, 1000.0, 0.0, 4000.0), 3000.0);
+        // The same normalised point in a photo of another size.
+        let center = normalised_center(500.0, 1000.0, 0.0, 4000.0);
+        assert_eq!(value_for_normalised_center(center, 1000.0, 0.0, 8000.0), 1500.0);
+    }
+}
+
 fn centered_scroll_value(upper: f64, page_size: f64, lower: f64) -> f64 {
     let max_scroll = upper - page_size;
     if max_scroll <= lower {

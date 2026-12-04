@@ -163,6 +163,10 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         date_browser_active.clone(),
         date_browser_slot.clone(),
     );
+    // Compare Mode (candidate 38): a cover over the gallery like the viewer.
+    // Wired to the gallery, InfoBar and slider below, once they exist.
+    let compare = CompareWidgets::new(&lightbox);
+    front.attach_compare(compare.root());
     let properties_for_lightbox = properties.clone();
     let info_for_lightbox = info.clone();
     let last_activated_for_lightbox = last_activated_photo_id.clone();
@@ -227,6 +231,9 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let immersive_hide_search_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> =
         Rc::new(RefCell::new(None));
     let gallery_keys_slot: Rc<RefCell<Option<key_dispatch::GalleryKeys>>> =
+        Rc::new(RefCell::new(None));
+    // Compare Mode's key commands, filled once its adapter exists.
+    let compare_keys_slot: Rc<RefCell<Option<Rc<dyn Fn(key_dispatch::KeyCommand) -> bool>>>> =
         Rc::new(RefCell::new(None));
 
     let search_entry_slot: Rc<RefCell<Option<gtk::SearchEntry>>> = Rc::new(RefCell::new(None));
@@ -572,6 +579,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         rating_filter: rating_filter.clone(),
         info: info.clone(),
         lightbox: Rc::downgrade(&lightbox),
+        compare: Rc::downgrade(&compare),
         front: Rc::downgrade(&front),
         sidebar: sidebar_for_unavailable.clone(),
         create_album: create_album.clone(),
@@ -3113,12 +3121,17 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let search_text = search_text.clone();
         let workspace = workspace.clone();
         let lightbox = lightbox.clone();
+        let compare = compare.clone();
         main_stack.connect_visible_child_notify(move |stack| {
             // A viewer handing off to the editor fades out over it on its own.
             if !matches!(stack.visible_child_name().as_deref(), Some("photos" | "library"))
                 && !lightbox.is_handing_off()
             {
                 lightbox.close();
+            }
+            // Compare belongs to the gallery it was opened from.
+            if !matches!(stack.visible_child_name().as_deref(), Some("photos" | "library")) {
+                compare.end();
             }
             if filter.get() == sidebar::SidebarFilter::Library
                 && search_text.borrow().is_empty()
@@ -3612,6 +3625,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         });
     }
     let edit_editor_for_one_to_one = edit_editor.clone();
+    let compare_for_one_to_one = compare.clone();
     let front_for_one_to_one = front.clone();
     let space_toggle_in_progress_for_toggle = space_toggle_in_progress.clone();
     let space_open_slot_for_one_to_one = space_open_slot.clone();
@@ -3624,6 +3638,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 }
             }
             Front::Lightbox => lightbox_for_one_to_one.set_one_to_one(enabled),
+            Front::Compare => compare_for_one_to_one.set_one_to_one(enabled),
             _ => {
                 if enabled {
                     // The grid toolbar 1:1 control follows Space: first open the
@@ -3823,6 +3838,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let lightbox_slider_applied_for_change = lightbox_slider_applied.clone();
     let lightbox_slider_tick_running_for_change = lightbox_slider_tick_running.clone();
 
+    let compare_for_zoom_slider = compare.clone();
     info.grid_zoom.connect_value_changed(move |scale| {
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!(
@@ -3892,6 +3908,13 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     glib::ControlFlow::Continue
                 });
             }
+        } else if front == Front::Compare {
+            // The active pane (and, with sync, the other) follows at once.
+            let compare = &compare_for_zoom_slider;
+            compare.request_slider_zoom(zoom_slider::photo_scale(
+                scale.value(),
+                compare.current_fit_scale(),
+            ));
         } else if front == Front::Editor {
             if let Some(editor) = edit_editor_for_zoom_slider.borrow().as_ref() {
                 let fit_scale = editor.current_fit_scale();
@@ -3925,11 +3948,61 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         });
     }
 
+    // Compare reports its active pane like the viewer reports its photo:
+    // the InfoBar, the viewer's Properties panel, the slider and 1:1.
+    {
+        let info = info.clone();
+        let info_for_one_to_one = info.clone();
+        let properties = properties.clone();
+        let zoom_slider = zoom_slider.clone();
+        let gallery = Rc::downgrade(&gallery);
+        compare.connect(CompareHooks {
+            show_photo: Box::new(move |photo| {
+                info.show_lightbox_photo(photo);
+                properties.show_photo(PropertiesSurface::Lightbox, Some(photo));
+            }),
+            zoom_changed: Box::new(move |native_scale, fit_scale| {
+                zoom_slider.show_photo_zoom(native_scale, fit_scale);
+            }),
+            one_to_one_changed: Box::new(move |enabled| {
+                if info_for_one_to_one.one_to_one.is_active() != enabled {
+                    info_for_one_to_one.one_to_one.set_active(enabled);
+                }
+            }),
+            restore: Box::new(move |gallery_return| {
+                let Some(gallery) = gallery.upgrade() else {
+                    return;
+                };
+                gallery.grab_focus();
+                // Nothing touched the gallery: it is still as it was.
+                if gallery.selected_photo_ids(None) == gallery_return.selection {
+                    return;
+                }
+                // A rebuild or removal changed it: scroll back to the anchor,
+                // then reselect (restore_view selects only the anchor, on idle).
+                if let Some(anchor) = gallery_return
+                    .anchor
+                    .filter(|anchor| gallery.contains_photo(*anchor))
+                {
+                    gallery.restore_view(anchor, gallery_return.scroll);
+                }
+                let selection = gallery_return.selection.clone();
+                let gallery = Rc::downgrade(&gallery);
+                glib::idle_add_local_once(move || {
+                    if let Some(gallery) = gallery.upgrade() {
+                        gallery.set_selected_photo_ids(&selection);
+                    }
+                });
+            }),
+        });
+    }
+
     // The slider follows the front surface: thumbnail sizes over the
     // gallery, photo zoom over the viewer, edit zoom in the editor.
     {
         let gallery = Rc::downgrade(&gallery);
         let lightbox = Rc::downgrade(&lightbox);
+        let compare = Rc::downgrade(&compare);
         let edit_editor = edit_editor.clone();
         zoom_slider.connect(
             &front,
@@ -3938,6 +4011,9 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     gallery.upgrade().map_or(DEFAULT_GRID_THUMBNAIL_SIZE, |gallery| gallery.current_zoom_width())
                 }),
                 photo_zoom: Box::new(move || {
+                    if let Some(compare) = compare.upgrade().filter(|compare| compare.is_open()) {
+                        return compare.current_zoom();
+                    }
                     lightbox.upgrade().map_or((0.0, 1.0), |lightbox| {
                         (lightbox.current_manual_zoom_scale(), lightbox.current_fit_scale())
                     })
@@ -4759,6 +4835,45 @@ fn start_photo_export_single(
         gallery_keys_slot.replace(Some(key_dispatch::GalleryKeys { focus_in_gallery, run }));
     }
 
+    // Compare opens on the gallery selection (C, or the selection strip's
+    // Compare button) and takes its own keys while in front.
+    {
+        let open_compare: Rc<dyn Fn() -> bool> = {
+            let gallery = Rc::downgrade(&gallery);
+            let compare = compare.clone();
+            let info = info.clone();
+            Rc::new(move || {
+                let Some(gallery) = gallery.upgrade() else {
+                    return false;
+                };
+                if gallery.collage_selection_mode() {
+                    return false;
+                }
+                let selection = gallery.selected_photos();
+                let anchor = info.current_photo().map(|photo| photo.id());
+                compare
+                    .open(&selection, anchor, gallery.scroll_position())
+                    .is_ok()
+            })
+        };
+        {
+            let open_compare = open_compare.clone();
+            info.compare.connect_clicked(move |_| {
+                open_compare();
+            });
+        }
+        let compare = compare.clone();
+        compare_keys_slot.replace(Some(Rc::new(move |command| match command {
+            key_dispatch::KeyCommand::OpenCompare => open_compare(),
+            command => compare.run_key(command),
+        })));
+    }
+    // A sidebar destination is another gallery: Compare ends there.
+    {
+        let compare = compare.clone();
+        filter.connect_changed(move |_| compare.end());
+    }
+
     // Appearance button: opens Settings → Themes, where the theme list is
     // built from the theme folders on disk. toolbar.rs appends the
     // `settings` button to the infobar utilities.
@@ -4815,6 +4930,9 @@ fn start_photo_export_single(
     gallery_stack.append(&metadata_panel.root);
     gallery_stack.append(&content);
     gallery_surface.set_child(Some(&gallery_stack));
+    // Compare sits under the viewer and its Properties panel, which serve it
+    // too (the panel shows Compare's active photo).
+    gallery_surface.add_overlay(compare.root());
     gallery_surface.add_overlay(&lightbox.root);
     // Keep the viewer's Properties panel above the lightbox itself. The
     // shared InfoBar routes toggles here while the lightbox is active.
@@ -5613,6 +5731,7 @@ fn start_photo_export_single(
         let connection = connection.clone();
         let scan_job = scan_job.clone();
         let lightbox = lightbox.clone();
+        let compare_for_switch = compare.clone();
         let info = info.clone();
         let folder_cache = folder_cache.clone();
         let gallery = gallery.clone();
@@ -5684,6 +5803,7 @@ fn start_photo_export_single(
             refresh_status_box.set_visible(false);
             stop_scan.set_visible(false);
             lightbox.close();
+            compare_for_switch.end();
 
             let (library, new_connection) = db::select_library(id)
                 .map_err(|error| format!("{error:#}"))?;

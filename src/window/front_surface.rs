@@ -74,6 +74,8 @@ pub(super) enum DateBrowser {
 pub(super) enum Front {
     /// The photo viewer, over Photos or Library.
     Lightbox,
+    /// Compare Mode's two panes, over Photos or Library (candidate 38).
+    Compare,
     Editor,
     Collage,
     /// The date browser's overview, over the Photos gallery.
@@ -88,10 +90,16 @@ pub(super) enum Front {
 }
 
 /// The precedence. The page decides first: Editor, Collage, Albums and
-/// Folders overview are in front whatever else is shown. The viewer counts
-/// only over Photos or Library (leaving those pages closes it). Then the
-/// date overview, then the gallery or the Library home.
-pub(super) fn front(page: Page, lightbox_shown: bool, date_browser: DateBrowser) -> Front {
+/// Folders overview are in front whatever else is shown. The viewer and
+/// Compare count only over Photos or Library (leaving those pages closes
+/// them); the viewer is drawn above Compare, so it wins. Then the date
+/// overview, then the gallery or the Library home.
+pub(super) fn front(
+    page: Page,
+    lightbox_shown: bool,
+    compare_shown: bool,
+    date_browser: DateBrowser,
+) -> Front {
     match page {
         Page::Edit => Front::Editor,
         Page::Collage => Front::Collage,
@@ -99,36 +107,56 @@ pub(super) fn front(page: Page, lightbox_shown: bool, date_browser: DateBrowser)
         Page::FoldersOverview => Front::FoldersOverview,
         Page::Unknown => Front::None,
         Page::Photos | Page::Library if lightbox_shown => Front::Lightbox,
+        Page::Photos | Page::Library if compare_shown => Front::Compare,
         Page::Photos if date_browser == DateBrowser::Overview => Front::DateOverview,
         Page::Photos => Front::Gallery,
         Page::Library => Front::LibraryHome,
     }
 }
 
-/// Whether the viewer or the date overview hides the Photos gallery,
-/// whatever page is on top. Unlike [`front`], this ignores the page: the
-/// date overview stays up under Collage when Collage opens from it, and a
-/// gallery refresh there must still not replace the photo it covers.
-pub(super) fn gallery_covered(lightbox_shown: bool, date_browser: DateBrowser) -> bool {
-    lightbox_shown || date_browser == DateBrowser::Overview
+/// Whether the viewer, Compare or the date overview hides the Photos
+/// gallery, whatever page is on top. Unlike [`front`], this ignores the
+/// page: the date overview stays up under Collage when Collage opens from
+/// it, and a gallery refresh there must still not replace the photo it
+/// covers.
+pub(super) fn gallery_covered(
+    lightbox_shown: bool,
+    compare_shown: bool,
+    date_browser: DateBrowser,
+) -> bool {
+    lightbox_shown || compare_shown || date_browser == DateBrowser::Overview
 }
 
-/// The three inputs of the front, as last seen. Listeners of
+/// The inputs of the front, as last seen. Listeners of
 /// [`FrontSurface::connect_changed`] receive a before/after pair of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct FrontState {
     pub(super) page: Page,
     pub(super) lightbox_shown: bool,
+    /// Compare Mode's cover is shown (candidate 38).
+    pub(super) compare_shown: bool,
     pub(super) date_browser: DateBrowser,
 }
 
 impl FrontState {
     pub(super) fn front(&self) -> Front {
-        front(self.page, self.lightbox_shown, self.date_browser)
+        front(
+            self.page,
+            self.lightbox_shown,
+            self.compare_shown,
+            self.date_browser,
+        )
     }
 
     pub(super) fn gallery_covered(&self) -> bool {
-        gallery_covered(self.lightbox_shown, self.date_browser)
+        gallery_covered(self.lightbox_shown, self.compare_shown, self.date_browser)
+    }
+
+    /// A photo surface covers the gallery: the viewer or Compare. The
+    /// InfoBar, Properties and the metadata panel treat both alike: they
+    /// show the one photo in front (Compare's active pane).
+    pub(super) fn photo_view_shown(&self) -> bool {
+        self.lightbox_shown || self.compare_shown
     }
 }
 
@@ -140,8 +168,10 @@ pub(super) struct FrontChange {
 }
 
 impl FrontChange {
-    pub(super) fn viewer_changed(&self) -> bool {
-        self.before.lightbox_shown != self.after.lightbox_shown
+    /// The viewer or Compare appeared or went (see
+    /// [`FrontState::photo_view_shown`]).
+    pub(super) fn photo_view_changed(&self) -> bool {
+        self.before.photo_view_shown() != self.after.photo_view_shown()
     }
 
     pub(super) fn page_changed(&self) -> bool {
@@ -209,6 +239,8 @@ impl FrontEvents {
 pub(super) struct FrontSurface {
     main_stack: gtk::Stack,
     lightbox_root: gtk::Overlay,
+    /// Compare Mode's cover, once attached (see [`FrontSurface::attach_compare`]).
+    compare_root: RefCell<Option<gtk::Widget>>,
     date_browser_active: Rc<Cell<bool>>,
     date_browser: Rc<RefCell<Option<super::date_browser::DateBrowser>>>,
     events: FrontEvents,
@@ -238,11 +270,13 @@ impl FrontSurface {
             Self {
                 main_stack: main_stack.clone(),
                 lightbox_root: lightbox.root.clone(),
+                compare_root: RefCell::new(None),
                 date_browser_active,
                 date_browser,
                 events: FrontEvents::new(FrontState {
                     page: Page::Unknown,
                     lightbox_shown: false,
+                    compare_shown: false,
                     date_browser: DateBrowser::Off,
                 }),
             }
@@ -250,6 +284,20 @@ impl FrontSurface {
         // The starting state is not a change.
         surface.events.last.set(surface.state());
         surface
+    }
+
+    /// Read Compare Mode's cover too: its visibility is the `compare_shown`
+    /// input. Compare is built after the front surface, so it attaches.
+    pub(super) fn attach_compare(self: &Rc<Self>, root: &impl IsA<gtk::Widget>) {
+        let root = root.as_ref().clone();
+        let surface = Rc::downgrade(self);
+        root.connect_visible_notify(move |_| {
+            if let Some(surface) = surface.upgrade() {
+                surface.inputs_changed();
+            }
+        });
+        self.compare_root.replace(Some(root));
+        self.inputs_changed();
     }
 
     pub(super) fn current(&self) -> Front {
@@ -261,6 +309,11 @@ impl FrontSurface {
         FrontState {
             page: Page::from_stack_name(self.main_stack.visible_child_name().as_deref()),
             lightbox_shown: self.lightbox_root.is_visible(),
+            compare_shown: self
+                .compare_root
+                .borrow()
+                .as_ref()
+                .is_some_and(|root| root.is_visible()),
             date_browser: self.date_browser(),
         }
     }
@@ -387,15 +440,50 @@ mod tests {
         }
         for &(page, shown, browser, expected) in rows {
             assert_eq!(
-                front(page, shown, browser),
+                front(page, shown, false, browser),
                 expected,
                 "page={page:?} lightbox_shown={shown} date_browser={browser:?}",
             );
         }
     }
 
+    /// Compare over every page, with and without the viewer and the date
+    /// browser: over Photos and Library it is in front unless the viewer
+    /// (drawn above it) is shown; every other page wins as before.
+    #[test]
+    fn compare_is_in_front_over_photos_and_library_below_the_viewer() {
+        use Front as F;
+        #[rustfmt::skip]
+        let rows: &[(Page, bool, Front)] = &[
+            (Page::Photos,          false, F::Compare),
+            (Page::Photos,          true,  F::Lightbox),
+            (Page::Library,         false, F::Compare),
+            (Page::Library,         true,  F::Lightbox),
+            (Page::Edit,            false, F::Editor),
+            (Page::Edit,            true,  F::Editor),
+            (Page::Collage,         false, F::Collage),
+            (Page::Collage,         true,  F::Collage),
+            (Page::Albums,          false, F::Albums),
+            (Page::Albums,          true,  F::Albums),
+            (Page::FoldersOverview, false, F::FoldersOverview),
+            (Page::FoldersOverview, true,  F::FoldersOverview),
+            (Page::Unknown,         false, F::None),
+            (Page::Unknown,         true,  F::None),
+        ];
+        assert_eq!(rows.len(), PAGES.len() * 2, "table must be complete");
+        for &(page, lightbox, expected) in rows {
+            for browser in BROWSER {
+                assert_eq!(
+                    front(page, lightbox, true, browser),
+                    expected,
+                    "page={page:?} lightbox_shown={lightbox} date_browser={browser:?}",
+                );
+            }
+        }
+    }
+
     fn state(page: Page, lightbox_shown: bool, date_browser: DateBrowser) -> FrontState {
-        FrontState { page, lightbox_shown, date_browser }
+        FrontState { page, lightbox_shown, compare_shown: false, date_browser }
     }
 
     #[test]
@@ -419,7 +507,7 @@ mod tests {
             if let Some(result) = result {
                 assert_eq!(result, FrontChange { before, after });
                 assert_eq!(
-                    (result.viewer_changed(), result.page_changed(), result.date_overview_changed()),
+                    (result.photo_view_changed(), result.page_changed(), result.date_overview_changed()),
                     (viewer, page, overview),
                     "{before:?} -> {after:?}",
                 );
@@ -525,7 +613,12 @@ mod tests {
             move |change: &FrontChange| log.borrow_mut().push((name, change.after))
         };
         front.connect_changed(listen("a"));
-        let s = |page, lightbox_shown, date_browser| FrontState { page, lightbox_shown, date_browser };
+        let s = |page, lightbox_shown, date_browser| FrontState {
+            page,
+            lightbox_shown,
+            compare_shown: false,
+            date_browser,
+        };
         let take = || std::mem::take(&mut *log.borrow_mut());
 
         lightbox.root.set_visible(true);
@@ -604,10 +697,11 @@ mod tests {
         ];
         for (shown, browser, covered) in rows {
             assert_eq!(
-                gallery_covered(shown, browser),
+                gallery_covered(shown, false, browser),
                 covered,
                 "lightbox_shown={shown} date_browser={browser:?}",
             );
+            assert!(gallery_covered(shown, true, browser), "Compare covers the gallery");
         }
     }
 

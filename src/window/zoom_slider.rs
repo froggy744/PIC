@@ -27,7 +27,7 @@ pub(super) enum SliderMode {
 /// The mode for the surface in front.
 pub(super) fn mode_for(front: Front) -> SliderMode {
     match front {
-        Front::Lightbox => SliderMode::Photo,
+        Front::Lightbox | Front::Compare => SliderMode::Photo,
         Front::Editor => SliderMode::Edit,
         _ => SliderMode::Thumbnails,
     }
@@ -141,6 +141,7 @@ mod tests {
     fn the_front_picks_the_mode() {
         let rows = [
             (Front::Lightbox, SliderMode::Photo),
+            (Front::Compare, SliderMode::Photo),
             (Front::Editor, SliderMode::Edit),
             (Front::Gallery, SliderMode::Thumbnails),
             (Front::DateOverview, SliderMode::Thumbnails),

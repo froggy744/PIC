@@ -44,11 +44,8 @@ pub(super) fn preview(
     plan_for(context, intent, anchor).map(|(plan, _)| plan.change)
 }
 
-fn lightbox_shown(context: &PhotoActionContext) -> bool {
-    context
-        .front
-        .upgrade()
-        .is_some_and(|front| front.current() == Front::Lightbox)
+fn front(context: &PhotoActionContext) -> Option<Front> {
+    context.front.upgrade().map(|front| front.current())
 }
 
 /// Read the live front, selection and view, and ask the plan.
@@ -58,8 +55,10 @@ fn plan_for(
     anchor: &PhotoObject,
 ) -> Option<(MarkPlan, MarkFront)> {
     let gallery = context.gallery.borrow().upgrade();
-    let front = if lightbox_shown(context) {
+    let front = if front(context) == Some(Front::Lightbox) {
         MarkFront::Lightbox
+    } else if front(context) == Some(Front::Compare) {
+        MarkFront::Compare
     } else if gallery
         .as_ref()
         .is_some_and(|gallery| gallery.collage_selection_mode())

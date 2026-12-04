@@ -80,6 +80,15 @@ fn lightbox_shown(context: &PhotoActionContext) -> bool {
         .is_some_and(|front| front.current() == Front::Lightbox)
 }
 
+/// The viewer or Compare is in front: the viewer's Properties panel is the
+/// one shown, for the one photo in front.
+fn photo_view_shown(context: &PhotoActionContext) -> bool {
+    context
+        .front
+        .upgrade()
+        .is_some_and(|front| matches!(front.current(), Front::Lightbox | Front::Compare))
+}
+
 /// Show `change` everywhere: the photo objects first, then what
 /// [`photo_change::plan`] asks for.
 pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
@@ -98,7 +107,7 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
         photo_change::plan(
             kind,
             &ChangeView {
-                lightbox_shown,
+                lightbox_shown: photo_view_shown(context),
                 shown_changed: shown
                     .as_ref()
                     .is_some_and(|photo| wanted.contains(&photo.id())),
@@ -174,6 +183,19 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
         }
     }
 
+    // Compare keeps its own photos: they stay when a rebuild drops them
+    // from the gallery, and go only when they leave the library.
+    if let Some(compare) = context.compare.upgrade() {
+        match change {
+            PhotoChange::Recipes { .. } | PhotoChange::Rotated(_) => compare.pixels_changed(&ids),
+            PhotoChange::Trashed(_) | PhotoChange::Removed(_) => compare.photos_removed(&ids),
+            PhotoChange::Marks { .. }
+            | PhotoChange::Renamed(_)
+            | PhotoChange::Tagged(_)
+            | PhotoChange::Indexed(_) => compare.marks_changed(),
+        }
+    }
+
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
             "UI TRACE photo_change kind={kind:?} ids={} lightbox_shown={lightbox_shown} fan_out={fan_out:?}",
@@ -200,6 +222,14 @@ fn other_objects(
                     .into_iter()
                     .filter(|photo| wanted.contains(&photo.id())),
             );
+        }
+    }
+    // Compare's photos, even when a rebuild has replaced the gallery's.
+    if let Some(compare) = context.compare.upgrade() {
+        for photo in compare.photo_objects() {
+            if wanted.contains(&photo.id()) && !objects.contains(&photo) {
+                objects.push(photo);
+            }
         }
     }
     for photo in extra.iter().flatten() {

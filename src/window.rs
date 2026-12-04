@@ -19,9 +19,10 @@ mod key_dispatch;
 mod metadata_panel_presentation;
 mod navigation_filter;
 use navigation_filter::NavigationFilter;
-// Compare Mode Stage 2: the pure session; its GTK adapter comes in Stage 4.
-#[cfg_attr(not(test), allow(dead_code))]
+// Compare Mode (candidate 38): the pure session and its GTK adapter.
 mod compare_session;
+mod compare_widgets;
+use compare_widgets::{CompareHooks, CompareWidgets};
 mod workspace_session;
 mod workspace_session_widgets;
 use workspace_session::ReturnRoute;
@@ -518,6 +519,8 @@ struct PhotoActionContext {
     /// Owns the current photo (`InfoBar::current_photo`).
     info: Rc<InfoBar>,
     lightbox: Weak<Lightbox>,
+    /// Compare Mode's adapter, for photo changes.
+    compare: Weak<CompareWidgets>,
     /// Which surface is in front (`FrontSurface::current`).
     front: Weak<FrontSurface>,
     sidebar: Rc<RefCell<Option<gtk::ScrolledWindow>>>,
@@ -561,6 +564,7 @@ impl PhotoActionContext {
             rating_filter: Rc::new(Cell::new(RatingFilter::All)),
             info: Rc::new(InfoBar::new()),
             lightbox: Weak::new(),
+            compare: Weak::new(),
             front: Weak::new(),
             sidebar: Rc::new(RefCell::new(None)),
             create_album: Rc::new(|| {}),

@@ -463,6 +463,11 @@ pub struct Lightbox {
     handoff_in_progress: Rc<Cell<bool>>,
     // Overlays above the viewer that fade with it during a handoff.
     handoff_companions: Rc<RefCell<Vec<gtk::Widget>>>,
+    // Set when the viewer is a pane of a larger view (Compare Mode): user
+    // close requests go here instead of closing the viewer.
+    embedded_close: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+    // See `Lightbox::set_photo_ready_handler`.
+    photo_ready: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 /// Duration of the viewer's close fade when the user closes it.

@@ -48,6 +48,8 @@ pub struct InfoBar {
     pub edit: gtk::Button,
     pub draw: gtk::Button,
     pub collage: gtk::Button,
+    /// Compare Mode, shown in the multi-selection strip only.
+    pub compare: gtk::Button,
     pub view_toggle: gtk::Button,
     photo_layout: Rc<Cell<crate::grid::PhotoLayout>>,
     clear_saved_views: gio::SimpleAction,
@@ -459,6 +461,9 @@ impl InfoBar {
         let collage = gtk::Button::from_icon_name("view-grid-symbolic");
         configure_action_button(&collage);
         collage.set_tooltip_text(Some("Start a new blank collage"));
+        let compare = gtk::Button::from_icon_name("view-dual-symbolic");
+        configure_action_button(&compare);
+        compare.set_tooltip_text(Some("Compare the selected photos side by side (C)"));
         let photo_layout = Rc::new(Cell::new(crate::grid::PhotoLayout::Grid));
         let view_toggle = gtk::Button::from_icon_name("collage-smart-mosaic-symbolic");
         view_toggle.set_tooltip_text(Some("Switch to Photo Wall"));
@@ -1198,6 +1203,7 @@ impl InfoBar {
             edit,
             draw,
             collage,
+            compare,
             view_toggle,
             photo_layout,
             clear_saved_views,
@@ -1449,6 +1455,21 @@ impl InfoBar {
                 label.add_controller(click);
                 self.selection_actions.append(&label);
             }
+            // Compare lives only in the strip: it needs two photos. It has
+            // no home to return to; leaving the strip removes it with the
+            // labels.
+            self.selection_actions.append(&self.compare);
+            let compare_label = gtk::Label::new(Some("Compare"));
+            compare_label.set_cursor_from_name(Some("pointer"));
+            let click = gtk::GestureClick::new();
+            let compare = self.compare.downgrade();
+            click.connect_released(move |_, _, _, _| {
+                if let Some(compare) = compare.upgrade() {
+                    compare.emit_clicked();
+                }
+            });
+            compare_label.add_controller(click);
+            self.selection_actions.append(&compare_label);
             self.selection_action_parents.replace(parents);
             // Fit before the first layout, so a narrow bar is never asked for
             // the labelled width; the tick callback refits on resizes.

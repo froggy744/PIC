@@ -13,7 +13,8 @@
 //! invalidates the reference, and nothing from a closed or earlier session
 //! is ever shown.
 //!
-//! The GTK adapter (Stage 4) is the only owner of a `CompareSession`.
+//! The GTK adapter (`compare_widgets.rs`) is the only owner of a
+//! `CompareSession`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -109,6 +110,7 @@ impl Reload {
         candidate: true,
     };
 
+    #[cfg(test)]
     fn pane(pane: Pane) -> Self {
         match pane {
             Pane::Reference => Self {
@@ -231,6 +233,7 @@ impl CompareSession {
         self.open.is_some()
     }
 
+    #[cfg(test)]
     pub(super) fn id(&self) -> Option<CompareSessionId> {
         self.open.as_ref().map(|open| open.id)
     }

@@ -23,6 +23,7 @@
     let immersive_active_for_keys = immersive_active.clone();
     let immersive_toggle_for_keys = immersive_toggle_slot.clone();
     let gallery_keys_for_keys = gallery_keys_slot.clone();
+    let compare_keys_for_keys = compare_keys_slot.clone();
     // Keys and the mouse's Back/Forward buttons (issue #275) share this one
     // dispatcher, so mouse Back closes exactly what Escape closes. `button`
     // is 0 for a key press.
@@ -100,6 +101,16 @@
             Command::CloseViewer => {
                 lightbox_for_keys.request_close();
                 glib::Propagation::Stop
+            }
+            Command::OpenCompare
+            | Command::CloseCompare
+            | Command::CompareCandidate(_)
+            | Command::ComparePromote
+            | Command::CompareToggleSync
+            | Command::CompareSwitchPane => {
+                // Compare's adapter carries these out; it fills the slot.
+                let run = compare_keys_for_keys.borrow().clone();
+                handled(run.is_some_and(|run| run(command)))
             }
             Command::ClearSearch => {
                 // The entry's own stop-search: closes the suggestions and

@@ -39,6 +39,8 @@ pub(super) enum MarkFront {
     Gallery,
     /// The lightbox: only the photo on screen.
     Lightbox,
+    /// Compare Mode: only the active pane's photo.
+    Compare,
     /// Picking photos for a collage: the ticked photos, even none.
     Collage,
 }
@@ -158,7 +160,7 @@ fn membership(change: MarkChange, view: &MarkView) -> Membership {
 fn targets<'a>(request: &'a MarkRequest) -> &'a [PhotoMarks] {
     let anchor = std::slice::from_ref(&request.anchor);
     match request.front {
-        MarkFront::Lightbox => anchor,
+        MarkFront::Lightbox | MarkFront::Compare => anchor,
         MarkFront::Collage => request.selection,
         MarkFront::Gallery => {
             if request
@@ -267,7 +269,7 @@ mod tests {
         let anchor = marks(1, false, 0);
         let other = marks(2, false, 0);
         let outside = marks(3, false, 0);
-        let cases: [(&str, MarkFront, &[PhotoMarks], Option<Vec<i64>>); 6] = [
+        let cases: [(&str, MarkFront, &[PhotoMarks], Option<Vec<i64>>); 7] = [
             (
                 "gallery selection holding the anchor",
                 MarkFront::Gallery,
@@ -289,6 +291,12 @@ mod tests {
             (
                 "lightbox ignores the gallery selection",
                 MarkFront::Lightbox,
+                &[anchor, other],
+                Some(vec![1]),
+            ),
+            (
+                "compare marks only the active pane's photo",
+                MarkFront::Compare,
                 &[anchor, other],
                 Some(vec![1]),
             ),

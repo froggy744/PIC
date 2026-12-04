@@ -109,6 +109,7 @@ ALBUM_LIST_OWNER='src/window/album_list_widgets.rs'
 METADATA_PANEL_OWNER='src/window/metadata_panel.rs'
 WORKSPACE_OWNER='src/window/workspace_session_widgets.rs'
 SHORTCUTS_OWNER='src/window/shortcuts.rs'
+COMPARE_OWNER='src/window/compare_widgets.rs src/window/compare_session.rs'
 TRASH_OWNER='src/window/photo_actions.rs src/window/availability.rs src/db/settings.rs src/db/tests.rs'
 CAPABILITIES_OWNER='src/photo_capabilities.rs src/photo_object.rs src/window/open_files.rs'
 # Widgets with their own key maps (not window shortcuts).
@@ -137,6 +138,7 @@ RULES=(
   "collection-navigation~$COLLECTION_NAV_OWNER~\.set_collection_navigation_handler\(~the viewer's Up/Down collection handler (CollectionNavigation)"
   "album-list~$ALBUM_LIST_OWNER~(albums_view::refresh|sidebar::refresh_album_rows)\(~the sidebar album rows or the Albums home (say AlbumList::changed)"
   "metadata-panel~$METADATA_PANEL_OWNER~(metadata_root$ID*|metadata_panel$ID*\.root)\.(set_visible|connect_visible_notify)\(~metadata filter panel visibility (MetadataPanel::set_immersive / set_lightbox_open / set_navigation_view)"
+  "compare-session~$COMPARE_OWNER~(^|[^[:alnum:]_])CompareSession::|compare$ID*\.root\(\)\.(set_visible|is_visible)\(~Compare Mode's session and cover (ask CompareWidgets; read the front from FrontSurface)"
   "workspace-session~$WORKSPACE_OWNER~(^|[^[:alnum:]_])collage_(add_mode|editing)([^[:alnum:]_]|$)|edit_(space|escape)$ID*\.(borrow_mut\(\)\.take|replace)\(|set_setting\(.*DRAFT_SETTING_KEY~Collage/editor session state, the editor's key handlers or the collage draft (ask Workspace)"
   "window-keys~$SHORTCUTS_OWNER $WIDGET_KEY_MAPS~^[^/]*EventControllerKey::new\(\)~a second window key controller (add the key to window::key_dispatch)"
   "outside-capabilities~$CAPABILITIES_OWNER~\.is_outside_library\(\)~what an outside photo may do (ask PhotoKind::capabilities)"
@@ -316,6 +318,11 @@ RS
   cat >"$root/src/window/scan_view_widgets.rs" <<'RS'
             sidebar::update_library_counts(&parts.sidebar, counts);
 RS
+  cat >"$root/src/window/compare_widgets.rs" <<'RS'
+            session: RefCell::new(CompareSession::default()),
+        self.root.set_visible(true);
+        assert!(compare.root().is_visible());
+RS
   cat >"$root/$COLLECTION_NAV_OWNER" <<'RS'
         lightbox.set_collection_navigation_handler(move |direction| self.navigate(direction));
 RS
@@ -401,6 +408,9 @@ self_test() {
     "photos page check in build.rs|src/window/build.rs|let photos_page = stack.visible_child_name().as_deref() != Some(\"photos\");|front-surface"
     "overview read in toolbar.rs|src/window/toolbar.rs|if browser.is_overview_visible() {|front-surface"
     "overview cell back in build.rs|src/window/build.rs|let date_browser_overview_visible = Rc::new(Cell::new(false));|front-surface"
+    "Compare shown in build.rs|src/window/build.rs|compare.root().set_visible(true);|compare-session"
+    "Compare read in shortcuts.rs|src/window/shortcuts.rs|if compare_for_keys.root().is_visible() {|compare-session"
+    "second Compare session in build.rs|src/window/build.rs|let session = RefCell::new(CompareSession::default());|compare-session"
     "slider range set in build.rs|src/window/build.rs|info.grid_zoom.set_range(0.0, 100.0);|zoom-slider"
     "slider value set in layout.rs|src/window/layout.rs|info.grid_zoom.set_value(value);|zoom-slider"
     "slider tooltip set by an alias|src/window/build.rs|grid_zoom_for_visibility.set_tooltip_text(Some(tip));|zoom-slider"

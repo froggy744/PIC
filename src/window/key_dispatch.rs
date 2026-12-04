@@ -4,8 +4,9 @@
 //!
 //! The rules, in order: the editor's Escape, then a photo context menu's;
 //! typing in a text field keeps every other key except Escape, F11 and (in
-//! an empty search field) Space; then the viewer, Immersive Mode and the
-//! date browser; then the gallery's browse, selection and rating keys.
+//! an empty search field) Space; then the viewer or Compare, Immersive Mode
+//! and the date browser; then the gallery's browse, selection and rating
+//! keys.
 //! A shortcut held with Ctrl, Alt, Super or Meta is a different shortcut:
 //! only Escape, F11 and the gallery's Ctrl keys accept modifiers.
 
@@ -52,6 +53,18 @@ pub(super) enum KeyCommand {
     EditorEscape,
     DismissContextMenu,
     CloseViewer,
+    /// Open Compare Mode on the gallery selection.
+    OpenCompare,
+    /// Leave Compare Mode, back to the gallery as it was.
+    CloseCompare,
+    /// -1 previous candidate, +1 next.
+    CompareCandidate(i32),
+    /// The candidate becomes the reference.
+    ComparePromote,
+    /// Turn synchronised zoom and pan on or off.
+    CompareToggleSync,
+    /// Make the other pane active.
+    CompareSwitchPane,
     /// Clear the search field, wherever focus is (issue #268).
     ClearSearch,
     LeaveImmersive,
@@ -130,6 +143,7 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
     // Shift alone does not make a different shortcut (I and i are the same).
     let plain = !control && !other;
     let viewer = context.front == Front::Lightbox;
+    let compare = context.front == Front::Compare;
     let gallery = matches!(context.front, Front::Gallery | Front::DateOverview);
 
     // The editor may leave focus in the InfoBar, outside its own key
@@ -154,6 +168,9 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
     let back = key == Key::Escape || (key == Key::BackSpace && plain);
     if back && viewer {
         return CloseViewer;
+    }
+    if back && compare {
+        return CloseCompare;
     }
     // An active search is the next layer: after a click on a result tile
     // focus has left the search field, whose own Escape no longer applies.
@@ -194,13 +211,22 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
         }
     }
 
+    if compare && matches!(key, Key::Left | Key::Right | Key::Up | Key::Down) {
+        if !plain || matches!(key, Key::Up | Key::Down) {
+            // Compare never changes collection, and a modified arrow is a
+            // different shortcut; neither may reach the panes' own keys.
+            return Consume;
+        }
+        return CompareCandidate(if key == Key::Left { -1 } else { 1 });
+    }
+
     if key == Key::space {
         if !plain {
             return Pass;
         }
         return if context.editor_open && context.front == Front::Editor {
             EditorSpace
-        } else if viewer {
+        } else if viewer || compare {
             ViewerToggleOneToOne
         } else {
             OpenSelected
@@ -225,6 +251,19 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
         }
     }
 
+    if compare && plain {
+        match key {
+            Key::p | Key::P => return ComparePromote,
+            Key::l | Key::L => return CompareToggleSync,
+            Key::a | Key::A => return CompareSwitchPane,
+            _ => {}
+        }
+    }
+
+    if context.front == Front::Gallery && plain && matches!(key, Key::c | Key::C) {
+        return OpenCompare;
+    }
+
     if control && !other && matches!(key, Key::a | Key::A) {
         return if gallery { SelectAll } else { Pass };
     }
@@ -237,7 +276,7 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
     // nothing.
     if plain {
         if let Some(digit) = key.to_unicode().and_then(|c| c.to_digit(10)) {
-            return if digit <= 5 && (gallery || viewer) {
+            return if digit <= 5 && (gallery || viewer || compare) {
                 SetRating(digit as u8)
             } else {
                 Consume
@@ -331,6 +370,79 @@ mod tests {
         for button in [1, 2, 3] {
             assert_eq!(mouse_command(button, &on(Front::Gallery)), Pass, "button {button}");
         }
+    }
+
+    /// Compare Mode (candidate 38): Escape and Backspace close it after the
+    /// editor and a context menu, like the viewer; Left/Right step the
+    /// candidate, Up/Down do nothing (Compare never changes collection);
+    /// Space is the 1:1 toggle and digits rate the active pane's photo, as
+    /// in the viewer. P promotes, L toggles sync, A switches the active pane.
+    /// Tab is left to GTK's focus navigation.
+    #[test]
+    fn compare_keys() {
+        let compare = on(Front::Compare);
+        let menu = KeyContext {
+            context_menu_open: true,
+            ..compare
+        };
+        let typing = KeyContext {
+            typing: Typing::Text,
+            ..compare
+        };
+        let searching = KeyContext {
+            search_active: true,
+            ..compare
+        };
+        check(&[
+            ("Escape closes Compare", Key::Escape, NONE, compare, CloseCompare),
+            ("before a search", Key::Escape, NONE, searching, CloseCompare),
+            ("Backspace too", Key::BackSpace, NONE, compare, CloseCompare),
+            ("a context menu first", Key::Escape, NONE, menu, DismissContextMenu),
+            ("Left: previous candidate", Key::Left, NONE, compare, CompareCandidate(-1)),
+            ("Right: next candidate", Key::Right, NONE, compare, CompareCandidate(1)),
+            ("Up does not change collection", Key::Up, NONE, compare, Consume),
+            ("Down neither", Key::Down, NONE, compare, Consume),
+            ("Ctrl+Right is consumed", Key::Right, CTRL, compare, Consume),
+            ("Space toggles 1:1", Key::space, NONE, compare, ViewerToggleOneToOne),
+            ("digits rate", Key::_3, NONE, compare, SetRating(3)),
+            ("0 clears", Key::_0, NONE, compare, SetRating(0)),
+            ("P promotes", Key::p, NONE, compare, ComparePromote),
+            ("Shift+P too", Key::P, SHIFT, compare, ComparePromote),
+            ("L toggles sync", Key::l, NONE, compare, CompareToggleSync),
+            ("A switches pane", Key::a, NONE, compare, CompareSwitchPane),
+            ("Ctrl+A is not select all", Key::a, CTRL, compare, Pass),
+            ("Tab stays GTK focus", Key::Tab, NONE, compare, Pass),
+            ("typing keeps P", Key::p, NONE, typing, Pass),
+            ("typing keeps Left", Key::Left, NONE, typing, Pass),
+            ("a text field does not keep Escape", Key::Escape, NONE, typing, CloseCompare),
+            ("I toggles Immersive Mode", Key::i, NONE, compare, ToggleImmersive),
+        ]);
+        assert_eq!(mouse_command(MOUSE_BACK, &compare), CloseCompare);
+        assert_eq!(mouse_command(MOUSE_FORWARD, &compare), Pass);
+        // The gallery's own keys never reach the gallery under Compare.
+        check(&[
+            ("no gallery browse", Key::Page_Down, NONE, compare, Pass),
+            ("no select all", Key::a, CTRL, compare, Pass),
+            ("no clear selection", Key::d, CTRL, compare, Pass),
+            ("P in the gallery is not promote", Key::p, NONE, on(Front::Gallery), Pass),
+        ]);
+        // C opens Compare from the gallery's selection, not while typing,
+        // not over the date overview (no selection on screen) or the viewer.
+        check(&[
+            ("C in the gallery", Key::c, NONE, on(Front::Gallery), OpenCompare),
+            ("Shift+C too", Key::C, SHIFT, on(Front::Gallery), OpenCompare),
+            ("Ctrl+C is not Compare", Key::c, CTRL, on(Front::Gallery), Pass),
+            (
+                "typing keeps C",
+                Key::c,
+                NONE,
+                KeyContext { typing: Typing::EmptySearch, ..on(Front::Gallery) },
+                Pass,
+            ),
+            ("not over the date overview", Key::c, NONE, on(Front::DateOverview), Pass),
+            ("not over the viewer", Key::c, NONE, on(Front::Lightbox), Pass),
+            ("not in Compare", Key::c, NONE, compare, Pass),
+        ]);
     }
 
     fn check(cases: &[(&str, Key, ModifierType, KeyContext, KeyCommand)]) {

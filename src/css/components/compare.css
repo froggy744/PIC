@@ -1,0 +1,37 @@
+/* Compare Mode (candidate 38): structure only. Colours come from the
+ * theme's own named colours, so every theme styles Compare without a rule
+ * of its own. Installed below the platform layer (+10) and above theme
+ * rules (+1/+3/+7) so a theme's generic box or label rules cannot hide the
+ * active pane's outline. */
+.compare-view {
+  background-color: @window_bg_color;
+}
+
+.compare-bar {
+  padding: 4px 8px;
+}
+
+.compare-position {
+  font-weight: bold;
+}
+
+.compare-pane-header {
+  padding: 4px 10px;
+  min-height: 24px;
+}
+
+.compare-pane-role {
+  font-weight: bold;
+  opacity: 0.75;
+}
+
+.compare-pane {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+}
+
+/* GTK draws the outline after the pane's children, so it stays visible
+ * over the photo backdrop. */
+.compare-pane.compare-pane-active {
+  outline-color: @accent_bg_color;
+}

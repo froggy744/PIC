@@ -260,9 +260,10 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
         }
     }
 
-    // C opens Compare from the gallery or on the viewer's photo, and closes
-    // it again.
-    if plain && matches!(key, Key::c | Key::C) {
+    // Shift+C opens Compare from the gallery or on the viewer's photo, and
+    // closes it again. Plain C is left alone: it clashed with typing a
+    // search.
+    if plain && shift && matches!(key, Key::c | Key::C) {
         match context.front {
             Front::Gallery | Front::Lightbox => return OpenCompare,
             Front::Compare => return CloseCompare,
@@ -435,19 +436,22 @@ mod tests {
         // C opens Compare from the gallery's selection, not while typing,
         // not over the date overview (no selection on screen) or the viewer.
         check(&[
-            ("C in the gallery", Key::c, NONE, on(Front::Gallery), OpenCompare),
-            ("Shift+C too", Key::C, SHIFT, on(Front::Gallery), OpenCompare),
+            ("Shift+C in the gallery", Key::C, SHIFT, on(Front::Gallery), OpenCompare),
+            ("plain C is not Compare (search typing)", Key::c, NONE, on(Front::Gallery), Pass),
+            ("Ctrl+Shift+C is not Compare", Key::C, CTRL | SHIFT, on(Front::Gallery), Pass),
             ("Ctrl+C is not Compare", Key::c, CTRL, on(Front::Gallery), Pass),
             (
-                "typing keeps C",
-                Key::c,
-                NONE,
+                "typing keeps Shift+C",
+                Key::C,
+                SHIFT,
                 KeyContext { typing: Typing::EmptySearch, ..on(Front::Gallery) },
                 Pass,
             ),
-            ("not over the date overview", Key::c, NONE, on(Front::DateOverview), Pass),
-            ("over the viewer, on its photo", Key::c, NONE, on(Front::Lightbox), OpenCompare),
-            ("C again closes Compare", Key::c, NONE, compare, CloseCompare),
+            ("not over the date overview", Key::C, SHIFT, on(Front::DateOverview), Pass),
+            ("over the viewer, on its photo", Key::C, SHIFT, on(Front::Lightbox), OpenCompare),
+            ("plain C over the viewer", Key::c, NONE, on(Front::Lightbox), Pass),
+            ("Shift+C again closes Compare", Key::C, SHIFT, compare, CloseCompare),
+            ("plain C in Compare", Key::c, NONE, compare, Pass),
             ("Ctrl+C in Compare is not Compare", Key::c, CTRL, compare, Pass),
         ]);
     }

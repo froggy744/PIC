@@ -102,6 +102,9 @@ pub(super) struct CompareWidgets {
     wheel: [Cell<f64>; 2],
     /// The photos Compare browses, in order: the viewer comes back on them.
     order: RefCell<Vec<PhotoObject>>,
+    /// The (left, right) photos when Compare last closed: reopened on one
+    /// of them, Compare shows that pair on the same sides.
+    last_pair: Cell<Option<(PhotoId, PhotoId)>>,
     /// When (event time, ms) the wheel last stepped.
     last_wheel_step: Cell<Option<u32>>,
     syncing: Rc<Cell<bool>>,
@@ -194,6 +197,7 @@ impl CompareWidgets {
             wheel: [Cell::new(0.0), Cell::new(0.0)],
             last_wheel_step: Cell::new(None),
             order: RefCell::new(Vec::new()),
+            last_pair: Cell::new(None),
             syncing: Rc::new(Cell::new(false)),
             hooks: RefCell::new(None),
         });
@@ -488,6 +492,9 @@ impl CompareWidgets {
     ) -> Result<(), OpenRefused> {
         let ids: Vec<PhotoId> = selection.iter().map(PhotoObject::id).collect();
         self.session.borrow_mut().open(&ids, anchor, scroll)?;
+        if let Some(anchor) = anchor {
+            self.resume_pair(anchor);
+        }
         self.show(selection);
         Ok(())
     }
@@ -504,6 +511,7 @@ impl CompareWidgets {
         self.session
             .borrow_mut()
             .open_on_view(&ids, anchor, scroll)?;
+        self.resume_pair(anchor);
         self.show(view);
         Ok(())
     }
@@ -521,8 +529,28 @@ impl CompareWidgets {
         session.open_on_view(&ids, anchor, scroll)?;
         session.return_to_viewer();
         drop(session);
+        self.resume_pair(anchor);
         self.show(photos);
         Ok(())
+    }
+
+    /// Opened on `anchor`, one of the last pair shown: show that pair on the
+    /// same sides again, with `anchor` current.
+    fn resume_pair(&self, anchor: PhotoId) {
+        let Some((left, right)) = self.last_pair.get() else {
+            return;
+        };
+        if anchor != left && anchor != right {
+            return;
+        }
+        let mut session = self.session.borrow_mut();
+        if session.show_pair(left, right) {
+            session.set_active(if anchor == right {
+                Pane::Candidate
+            } else {
+                Pane::Reference
+            });
+        }
     }
 
     /// Show the session just opened on `photos`.
@@ -554,9 +582,16 @@ impl CompareWidgets {
 
     /// Escape: leave Compare and put the gallery back.
     pub(super) fn close(&self) {
+        let sides = {
+            let session = self.session.borrow();
+            session
+                .photo(self.pane_at(0))
+                .zip(session.photo(self.pane_at(1)))
+        };
         let Some(gallery) = self.session.borrow_mut().close() else {
             return;
         };
+        self.last_pair.set(sides);
         self.leave(&gallery, None);
     }
 
@@ -1265,6 +1300,12 @@ mod tests {
         assert_eq!(last_shown(), 4, "the scrolled side is active");
         assert!(compare.run_key(KeyCommand::CloseCompare));
         assert_eq!(reopened.borrow().as_slice(), &[(vec![1, 2, 3, 4], 3)]);
+        // Reopened on that photo (4, last on the right), Compare shows the
+        // same pair on the same sides.
+        compare.open_from_viewer(&photos, 4, 0.0).unwrap();
+        assert_eq!(titles(), ["c.jpg".to_string(), "d.jpg".to_string()]);
+        assert_eq!(last_shown(), 4, "the photo it opened on is current");
+        assert!(compare.run_key(KeyCommand::CloseCompare));
         assert_eq!(restored.borrow().last().unwrap().anchor, Some(4));
         let restores = restored.borrow().len();
 

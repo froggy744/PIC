@@ -46,7 +46,7 @@ The number keys **1–5 assign ratings**, and **0 clears a rating**. Use Space o
 
 ## Compare two photos
 
-Press **C** or click **Compare** in the bottom bar, in the gallery or in the photo viewer. Press **C** or click **Compare** again to close it.
+Press **Shift+C** or click **Compare** in the bottom bar, in the gallery or in the photo viewer. Press **Shift+C** or click **Compare** again to close it. (Plain **C** is left for typing a search.)
 
 - **Two or more photos selected:** Compare browses only the selected photos.
 - **One photo selected:** Compare starts on it and browses every photo in the current view (folder, album or All Photos, with its filter and order).
@@ -59,7 +59,8 @@ Compare opens on two photos side by side, with nothing pinned.
 - **P or Promote (while a photo is pinned):** the two photos swap places; the pinned photo moves to the browsing side.
 - **Click a photo, or A:** make that side active. The bottom bar, Properties, ratings and favourites act on the active photo only.
 - **Space, the 1:1 control, the zoom slider or Ctrl + wheel:** zoom the active side. With **Sync** on (the default, **L** toggles it) both photos zoom and pan together, to the same place in each photo.
-- **Esc, C, Backspace or double-click:** close Compare and go back where it started, on the current photo (the side you last scrolled or clicked): to the photo viewer if Compare opened there, else to the gallery. With several photos selected, the gallery keeps that selection.
+- **Esc, Shift+C, Backspace or double-click:** close Compare and go back where it started, on the current photo (the side you last scrolled or clicked): to the photo viewer if Compare opened there, else to the gallery. With several photos selected, the gallery keeps that selection.
+- **Reopening on the same photo** (for example Esc, then Shift+C): Compare shows the same two photos on the same sides again.
 
 Compare is not restored when PIC restarts. Removing a photo (for example moving it to the Trash) drops it from Compare; Compare closes when fewer than two photos are left.
 

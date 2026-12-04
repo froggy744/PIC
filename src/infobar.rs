@@ -464,7 +464,7 @@ impl InfoBar {
         let compare = gtk::Button::from_icon_name("view-dual-symbolic");
         configure_action_button(&compare);
         compare.set_tooltip_text(Some(
-            "Compare photos side by side (C): the selected ones, or this one with the rest of the view",
+            "Compare photos side by side (Shift+C): the selected ones, or this one with the rest of the view",
         ));
         let photo_layout = Rc::new(Cell::new(crate::grid::PhotoLayout::Grid));
         let view_toggle = gtk::Button::from_icon_name("collage-smart-mosaic-symbolic");

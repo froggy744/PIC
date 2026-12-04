@@ -433,6 +433,23 @@ impl CompareSession {
         pane == Pane::Candidate && self.swap_roles()
     }
 
+    /// Show `left` (the reference) beside `right` (the candidate), both
+    /// among the browsed photos, unpinned. False (nothing changes) when
+    /// either is missing or they are the same photo.
+    pub(super) fn show_pair(&mut self, left: PhotoId, right: PhotoId) -> bool {
+        let Some(open) = self.open.as_mut() else {
+            return false;
+        };
+        if left == right || !open.photos.contains(&left) || !open.photos.contains(&right) {
+            return false;
+        }
+        open.show(left, right);
+        open.paired = true;
+        open.resume_from = None;
+        open.bump(Reload::BOTH);
+        true
+    }
+
     /// Compare was opened from the viewer: Escape goes back to it.
     pub(super) fn return_to_viewer(&mut self) {
         if let Some(open) = self.open.as_mut() {

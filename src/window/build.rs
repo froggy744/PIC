@@ -4841,7 +4841,7 @@ fn start_photo_export_single(
         gallery_keys_slot.replace(Some(key_dispatch::GalleryKeys { focus_in_gallery, run }));
     }
 
-    // Compare opens on the gallery selection (C, or the selection strip's
+    // Compare opens on the gallery selection (Shift+C, or the selection strip's
     // Compare button) and takes its own keys while in front.
     {
         let open_compare: Rc<dyn Fn() -> bool> = {

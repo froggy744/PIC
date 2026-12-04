@@ -114,6 +114,10 @@
 @define-color window_bg_color @pic_panel;
 @define-color window_fg_color @pic_text;
 @define-color view_bg_color @pic_photo_surface;
+/* Surface PIC paints behind an outgoing Library or Albums page during a
+   sidebar crossfade (and Albums coverflow): the browsing surface, not the
+   chrome, so switching pages never flashes the panel colour. */
+@define-color theme_bg_color @pic_photo_surface;
 @define-color view_fg_color @pic_text;
 @define-color card_bg_color @pic_panel_surface;
 @define-color card_fg_color @pic_text;

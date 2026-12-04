@@ -1,95 +1,111 @@
 /* picasa-theme
    version: 1
    name: Christmas Frost
-   dark: false
+   dark: true
    color-scheme: theme
    mode: overlay
    window-controls: native
    corner-style: user
 */
 
-/* Christmas Frost: midnight-blue to muted icy-blue sidebar, pale silver
-   and icy-blue toolbars, icy-blue accent. Gallery, viewer and editor preview
-   surfaces stay strictly neutral light grey.
+/* Christmas Frost: premium winter packaging. Midnight-blue velvet chrome
+   (#2B4C7E to #0F1F38) with a static garland of cool white lights, frosted
+   silver (#CFE0F2) separators, icons and selection, midnight panels, menus
+   and dialogs. Three surface families: frosted white browsing pages
+   (#F2F5F9, printed-photo tiles #FFFFFF, icy Library panels #DDE6F0, faint
+   silver corner snowflakes); midnight chrome for sidebar, headers, InfoBar
+   and editor controls; a deep midnight lightbox and fullscreen viewer
+   (#14274A) with a neutral #181818 PNG matte; neutral charcoal #161616
+   around the image in the editor.
 
    Structure follows docs/theme-template/ and the PIC Pro themes: same
    typography, spacing, icon sizes, sidebar and toolbar geometry. Only colour
    and depth change. Generated palette names are prefixed pic_. */
 
 /* ---- Palette ---- */
-@define-color pic_bar_top #f6f9fc;
-@define-color pic_bar_color #e9eff5;
-@define-color pic_bar_bottom #dde6ee;
-@define-color pic_bar_text #1d2b3a;
-@define-color pic_bar_muted #5b6c7d;
-@define-color pic_bar_hover_bg alpha(#1d2b3a, 0.07);
-@define-color pic_bar_active_bg alpha(#1d2b3a, 0.13);
-@define-color pic_bar_edge alpha(#0f1e33, 0.16);
-@define-color pic_bar_sheen alpha(white, 0.80);
-@define-color pic_bar_inset #ffffff;
-@define-color pic_bar_inset_shadow alpha(#0f1e33, 0.10);
-@define-color pic_bar_inset_edge alpha(#0f1e33, 0.16);
-@define-color pic_bar_trough alpha(#1d2b3a, 0.16);
-@define-color pic_bar_highlight #3a78b0;
-@define-color pic_side_bg #2a3d5a;
-@define-color pic_side_top #14213a;
-@define-color pic_side_bottom #46607c;
-@define-color pic_side_text #eef4fa;
-@define-color pic_side_muted #c3d2e1;
-@define-color pic_side_hover_bg alpha(white, 0.08);
-@define-color pic_side_edge alpha(#0a1426, 0.50);
-@define-color pic_side_marker #bfe0ff;
-@define-color pic_accent #3a78b0;
-@define-color pic_accent_top #4a89c2;
-@define-color pic_accent_bottom #316aa0;
-@define-color pic_accent_hover_top #5a97cd;
-@define-color pic_accent_hover_bottom #3a78b0;
-@define-color pic_accent_active #2a5d8d;
-@define-color pic_accent_fg #ffffff;
-@define-color pic_accent_text #2f6aa0;
-@define-color pic_sel_top #4f8cc4;
-@define-color pic_sel_bottom #3b74a9;
-@define-color pic_sel_solid #4580b7;
-@define-color pic_sel_fg #ffffff;
-@define-color pic_sel_hover_top #5a97cd;
-@define-color pic_sel_hover_bottom #4580b7;
-@define-color pic_focus #6aa3e8;
-@define-color pic_menu_hover #3a78b0;
-@define-color pic_menu_hover_fg #ffffff;
-@define-color pic_panel #eef2f6;
-@define-color pic_panel_surface #f8fafc;
-@define-color pic_control #e4eaf0;
-@define-color pic_control_hover #d9e2ea;
-@define-color pic_border #c9d4de;
-@define-color pic_text #1d2733;
-@define-color pic_text_muted #5a6876;
-@define-color pic_ctl_top #fafcfd;
-@define-color pic_ctl_bottom #e5ebf0;
-@define-color pic_ctl_hover_top #ffffff;
-@define-color pic_ctl_hover_bottom #ebf0f4;
-@define-color pic_ctl_active #d3dce4;
-@define-color pic_ctl_edge alpha(#0f1e33, 0.15);
-@define-color pic_ctl_sheen alpha(white, 0.85);
-@define-color pic_entry_bg #ffffff;
-@define-color pic_danger_top #cf5560;
-@define-color pic_danger_bottom #b43d49;
-@define-color pic_danger_hover_top #d96670;
-@define-color pic_danger_hover_bottom #bf4854;
-@define-color pic_danger_active #a2343f;
-@define-color pic_favorite #d23f52;
-@define-color pic_tooltip_bg #14213a;
-@define-color pic_tooltip_fg #eef4fa;
-@define-color pic_shadow alpha(#0f1e33, 0.28);
-@define-color pic_shadow_soft alpha(#0f1e33, 0.16);
-@define-color pic_hairline alpha(#0f1e33, 0.14);
-@define-color pic_window_bg #dde6ee;
-@define-color pic_photo_surface #f3f3f3;
-@define-color pic_photo_tile #e4e4e4;
-@define-color pic_photo_canvas #e8e8e8;
-@define-color pic_photo_text #222222;
-@define-color pic_photo_muted #666666;
-@define-color pic_photo_border #d0d0d0;
-@define-color pic_photo_hover #e6e6e6;
+@define-color pic_bar_top #2b4c7e;
+@define-color pic_bar_color #1f3a63;
+@define-color pic_bar_bottom #162b4b;
+@define-color pic_bar_text #f2f7fd;
+@define-color pic_bar_muted #bccde2;
+@define-color pic_bar_hover_bg alpha(#5a86c0, 0.40);
+@define-color pic_bar_active_bg alpha(#08142a, 0.70);
+@define-color pic_bar_edge alpha(#cfe0f2, 0.62);
+@define-color pic_bar_sheen alpha(#dbeaff, 0.12);
+@define-color pic_bar_inset #0e1d36;
+@define-color pic_bar_inset_shadow alpha(black, 0.50);
+@define-color pic_bar_inset_edge alpha(#cfe0f2, 0.22);
+@define-color pic_bar_trough alpha(white, 0.18);
+@define-color pic_bar_highlight #cfe0f2;
+@define-color pic_side_bg #1a3256;
+@define-color pic_side_top #24426e;
+@define-color pic_side_bottom #0f1f38;
+@define-color pic_side_text #f2f7fd;
+@define-color pic_side_muted #b8c9de;
+@define-color pic_side_hover_bg alpha(#5a86c0, 0.32);
+@define-color pic_side_edge alpha(#cfe0f2, 0.50);
+@define-color pic_side_marker #8fd3c8;
+@define-color pic_side_icon #cfe0f2;
+@define-color pic_gold #cfe0f2;
+@define-color pic_gold_line alpha(#cfe0f2, 0.62);
+@define-color pic_accent #a9cbee;
+@define-color pic_accent_top #c4dcf5;
+@define-color pic_accent_bottom #93bbe6;
+@define-color pic_accent_hover_top #d3e5f8;
+@define-color pic_accent_hover_bottom #a2c6ee;
+@define-color pic_accent_active #7fa9d6;
+@define-color pic_accent_fg #0d1f36;
+@define-color pic_accent_text #cfe0f2;
+@define-color pic_sel_top #c9def5;
+@define-color pic_sel_bottom #98bfe8;
+@define-color pic_sel_solid #b2d0f0;
+@define-color pic_sel_fg #0d1f36;
+@define-color pic_sel_hover_top #d6e7f9;
+@define-color pic_sel_hover_bottom #a6c9ef;
+@define-color pic_focus #cfe3f8;
+@define-color pic_menu_hover #b2d0f0;
+@define-color pic_menu_hover_fg #0d1f36;
+@define-color pic_panel #13223a;
+@define-color pic_panel_surface #1a2c48;
+@define-color pic_control #223858;
+@define-color pic_control_hover #2a4266;
+@define-color pic_border alpha(#cfe0f2, 0.24);
+@define-color pic_text #eef4fb;
+@define-color pic_text_muted #b4c4d8;
+@define-color pic_ctl_top #263e60;
+@define-color pic_ctl_bottom #1f3453;
+@define-color pic_ctl_hover_top #2e4970;
+@define-color pic_ctl_hover_bottom #263e60;
+@define-color pic_ctl_active #14233c;
+@define-color pic_ctl_edge alpha(#cfe0f2, 0.18);
+@define-color pic_ctl_sheen alpha(#dbeaff, 0.07);
+@define-color pic_entry_bg #0b1628;
+@define-color pic_danger_top #dd4b4b;
+@define-color pic_danger_bottom #bf3434;
+@define-color pic_danger_hover_top #e65e5e;
+@define-color pic_danger_hover_bottom #ca4040;
+@define-color pic_danger_active #a02a2a;
+@define-color pic_favorite #e8435a;
+@define-color pic_tooltip_bg #0b1628;
+@define-color pic_tooltip_fg #f2f7fd;
+@define-color pic_shadow alpha(black, 0.55);
+@define-color pic_shadow_soft alpha(black, 0.35);
+@define-color pic_hairline alpha(#cfe0f2, 0.28);
+@define-color pic_window_bg #1c3660;
+@define-color pic_photo_surface #F2F5F9;
+@define-color pic_photo_tile #FFFFFF;
+@define-color pic_photo_canvas #161616;
+@define-color pic_viewer_bg #14274A;
+@define-color pic_viewer_matte #181818;
+@define-color pic_section_bg #DDE6F0;
+@define-color pic_section_border #B8C8DA;
+@define-color pic_photo_text #1B3557;
+@define-color pic_photo_muted #5A6E86;
+@define-color pic_photo_border #B8C8DA;
+@define-color pic_photo_hover #e6edf5;
+@define-color pic_print_shadow alpha(#1b3557, 0.12);
+@define-color pic_print_shadow_deep alpha(#1b3557, 0.20);
+
 
 /* ---- GTK/libadwaita semantic colours ---- */
 @define-color accent_bg_color @pic_accent;
@@ -951,14 +967,284 @@ button.album-card.framed-album-card:hover { opacity: 0.90; }
 }
 
 /* ---- Sidebar decoration ----
-   Static transparent artwork: frosted pine branches, subtle snowflakes and a small winter lantern (assets/sidebar-decoration.svg). PIC
-   loads this theme from its own folder so the relative url() resolves. The
-   art is a background inside reserved bottom padding of the sidebar's outer
-   scroller, so it never covers text, rows, scrolling or pointer input. */
+   Static transparent artwork: a frosted, snow-dusted Christmas tree with cool
+   white lights, silver baubles, a star, winter sparkle and a frosty glow
+   (assets/sidebar-tree.png, drawn at 2x for HiDPI). PIC loads this theme
+   from its own folder so the relative url() resolves. The art is a
+   background of the sidebar's outer scroller: its base sits in the same
+   124 px reserved bottom padding as the other Christmas themes, and the
+   tapering crown rises into the empty space below the last section. Being a
+   background, it never takes pointer input or scrolling, and the sidebar's
+   sections keep exactly their previous height. */
 .layout-left-column > scrolledwindow.navigation-sidebar {
-    padding-bottom: 112px;
-    background-image: url("assets/sidebar-decoration.svg");
+    padding-bottom: 124px;
+    background-image: url("assets/sidebar-tree.png");
     background-repeat: no-repeat;
     background-position: center bottom;
-    background-size: 240px 112px;
+    background-size: 183px 250px;
+}
+
+/* ================= Frost: premium winter packaging ================= */
+
+/* ---- Velvet chrome ----
+   Each bar layers a soft warm light falling from above over the velvet
+   gradient; the toolbar adds a static fairy-light garland and faint silveren
+   snowflakes (assets/toolbar-lights.svg). The garland tile is anchored to the
+   sidebar edge from both sides, so its swags meet across the two headers. */
+.layout-right-header {
+    background-image:
+        url("assets/toolbar-lights.svg"),
+        radial-gradient(ellipse at 50% 0%, alpha(#a8d0ff, 0.16), alpha(#a8d0ff, 0) 70%),
+        linear-gradient(to bottom, @pic_bar_top, @pic_bar_color 55%, @pic_bar_bottom);
+    background-repeat: repeat-x, no-repeat, no-repeat;
+    background-position: left top, 0 0, 0 0;
+    background-size: 320px 56px, auto, auto;
+    box-shadow: inset 0 1px 0 @pic_bar_sheen, inset 0 -1px 0 @pic_gold_line;
+}
+/* The left header carries the same garland. Background layers only, so no
+   widget moves or resizes. */
+.layout-left-header {
+    background-image:
+        url("assets/toolbar-lights.svg"),
+        radial-gradient(ellipse at 50% 0%, alpha(#a8d0ff, 0.16), alpha(#a8d0ff, 0) 70%),
+        linear-gradient(to bottom, @pic_bar_top, @pic_bar_color 55%, @pic_bar_bottom);
+    background-position: right top, 0 0, 0 0;
+    background-size: 320px 56px, auto, auto;
+    background-repeat: repeat-x, no-repeat, no-repeat;
+    box-shadow: inset 0 1px 0 @pic_bar_sheen, inset 0 -1px 0 @pic_gold_line, inset -1px 0 0 @pic_gold_line;
+}
+.app-title { color: #f2f7fd; }
+
+/* Sidebar: deep velvet with a warm glow at its crown. */
+.layout-left-column,
+.compact-sidebar-dock.navigation-sidebar {
+    background-image:
+        radial-gradient(ellipse at 35% 0%, alpha(#8fc0ff, 0.13), alpha(#8fc0ff, 0) 60%),
+        linear-gradient(to bottom, @pic_side_top, @pic_side_bg 45%, @pic_side_bottom);
+}
+/* Thin frosted-silver line between the sidebar and the gallery. */
+.layout-left-column { box-shadow: inset -1px 0 0 @pic_gold_line; }
+.compact-sidebar-dock.navigation-sidebar { box-shadow: inset -1px 0 0 @pic_gold_line; }
+.sidebar-resize-handle { border-right: 1px solid transparent; }
+
+/* InfoBar: velvet rising to a frosted-silver rule at its top edge. */
+/* The silver rule is a 1 px gradient stop, so the bar keeps its size. */
+.photo-info-bar {
+    background-image:
+        linear-gradient(to bottom, @pic_gold_line, @pic_gold_line 1px, alpha(black, 0.22) 1px, alpha(black, 0) 3px),
+        radial-gradient(ellipse at 50% 100%, alpha(#a8d0ff, 0.10), alpha(#a8d0ff, 0) 70%),
+        linear-gradient(to bottom, @pic_bar_bottom, @pic_bar_color 60%, @pic_bar_top);
+    box-shadow: none;
+}
+.info-preview { box-shadow: 0 0 0 1px alpha(#cfe0f2, 0.45), 0 1px 3px @pic_shadow_soft; }
+
+/* Editor toolbar: same velvet, silver rule below; the canvas stays neutral. */
+.edit-mode-toolbar {
+    background-image: linear-gradient(to bottom, @pic_bar_top, @pic_bar_color 55%, @pic_bar_bottom);
+    box-shadow: inset 0 1px 0 @pic_bar_sheen, 0 1px 0 @pic_gold_line;
+}
+
+/* ---- Frosted silver sidebar icons and headings ---- */
+.layout-left-column .navigation-sidebar row image,
+.compact-sidebar-dock row image,
+.compact-sidebar-dock .compact-sidebar-button image,
+.compact-sidebar-dock .compact-sidebar-option image,
+.layout-left-column .compact-sidebar-button image,
+.layout-left-column .compact-sidebar-option image { color: @pic_side_icon; }
+.layout-left-column .navigation-sidebar row:selected image,
+.compact-sidebar-dock row:selected image { color: @pic_sel_fg; }
+.layout-left-column .navigation-sidebar .sidebar-section-heading-title,
+.layout-left-column .navigation-sidebar .heading,
+.compact-sidebar-dock .heading { color: @pic_gold; }
+/* Shared CSS makes the title inherit its heading row's colour at 0.65
+   opacity, so the silver goes on the row; its buttons take a softer silver. */
+.layout-left-column .navigation-sidebar .sidebar-primary-section-heading { color: #dbe8f6; }
+.layout-left-column .navigation-sidebar .sidebar-primary-section-heading button { color: alpha(@pic_side_icon, 0.85); }
+.layout-left-column .navigation-sidebar .sidebar-primary-section-heading button:hover { color: @pic_side_text; }
+/* Sidebar dividers: one subtle 1 px frosted-silver line at 25 %.
+   The draggable section dividers (Albums / Folders / Shared) keep their
+   6 px grab area. Shared CSS draws their line as border-top in
+   alpha(currentColor, 0.13) above this theme's priority, so the separator's
+   colour is made transparent and the silver line is a 1 px background layer
+   in the same place. */
+.layout-left-column separator { background-color: alpha(#cfe0f2, 0.25); }
+.layout-left-column paned.sidebar-section-paned > separator {
+    color: transparent;
+    background-color: transparent;
+    background-image: linear-gradient(alpha(#cfe0f2, 0.25), alpha(#cfe0f2, 0.25));
+    background-size: 100% 1px;
+    background-position: left top;
+    background-repeat: no-repeat;
+}
+
+/* ---- Gallery: rose ivory, printed-photo tiles, corner snowflakes ---- */
+/* The scrollers' own backgrounds stay put while photos scroll, so the faint
+   silver snowflakes sit in the four corners behind the photographs. The
+   scrolling grids inside are transparent to reveal them; Wall, Masonry and
+   Honeycomb draw onto the same scroller. */
+scrolledwindow.pic-gallery-scroller {
+    background-color: @pic_photo_surface;
+    background-image:
+        url("assets/gallery-snow-tl.svg"), url("assets/gallery-snow-tr.svg"),
+        url("assets/gallery-snow-bl.svg"), url("assets/gallery-snow-br.svg");
+    background-position: left top, right top, left bottom, right bottom;
+    background-repeat: no-repeat, no-repeat, no-repeat, no-repeat;
+    background-size: 230px 230px, 230px 230px, 230px 230px, 230px 230px;
+}
+scrolledwindow.pic-gallery-scroller > gridview.photo-grid,
+scrolledwindow.pic-gallery-scroller > listview.photo-grid { background: transparent; }
+
+.photo-tile {
+    border: 2px solid @pic_photo_tile;
+    border-radius: 4px;
+    background: @pic_photo_tile;
+    box-shadow:
+        0 0 0 1px alpha(#4a5f7a, 0.12),
+        0 1px 2px @pic_print_shadow,
+        0 4px 10px @pic_print_shadow;
+}
+.thumbnail { border-radius: 1px; }
+.photo-tile:hover {
+    border-color: #f4f8fc;
+    box-shadow:
+        0 0 0 1px alpha(#8fb3d9, 0.55),
+        0 2px 4px @pic_print_shadow,
+        0 7px 16px @pic_print_shadow_deep;
+}
+.folder-photo-selected.photo-tile,
+gridview.section-grid > child:selected .photo-tile,
+gridview.section-grid > item:selected .photo-tile {
+    border-color: @pic_accent;
+    box-shadow:
+        0 0 0 1px alpha(#3f5f85, 0.35),
+        0 2px 4px @pic_print_shadow,
+        0 4px 14px alpha(@pic_accent, 0.45);
+}
+.section-heading, .folder-section-title, .albums-index-title { color: @pic_photo_text; }
+.folder-section-separator { background: alpha(#8fb3d9, 0.45); }
+.plain-album-cover { border-color: @pic_photo_tile; box-shadow: 0 0 0 1px alpha(#4a5f7a, 0.12), 0 3px 9px @pic_print_shadow; }
+
+/* ---- Viewing surfaces ----
+   The lightbox (also the fullscreen viewer) sits on deep midnight; its
+   transparent-PNG matte stays neutral dark grey. Neither takes the ivory. */
+.lightbox-backdrop,
+.lightbox-backdrop.standard-light,
+.lightbox-backdrop.standard-dark { background-color: @pic_viewer_bg; }
+picture.lightbox-picture.photo-grid,
+#lightbox-open-transition.photo-grid { background-color: @pic_viewer_matte; }
+
+/* Editor: the editor root owns the midnight surface behind the toolbar's
+   margins (otherwise the ivory browsing surface shows through), the controls
+   panel stays midnight and everything around the image is neutral charcoal.
+   The toolbar keeps its own rounded velvet styling from the rule above. */
+.edit-mode-root { background-color: @pic_panel; }
+.edit-body-paned { background-color: @pic_photo_canvas; }
+.edit-panel-pages { background-color: @pic_panel; }
+
+/* ---- Library home and overview pages ----
+   Bright and clean: icy panels on frosted white, deep midnight headings,
+   warm taupe secondary text, thumbnails as light printed photos. Only colour
+   changes; the widget's own CSS keeps every size, radius and padding. */
+/* The Library page loads its own panel CSS at a higher priority than this
+   theme (background: alpha(@card_bg_color, 0.65), which here is a muddy
+   midnight wash). It does not set box-shadow, so the panel colour and its
+   border are painted as inset shadows over that wash instead. */
+.home-section,
+.home-summary {
+    box-shadow:
+        inset 0 0 0 1px @pic_section_border,
+        inset 0 0 0 2000px @pic_section_bg,
+        0 1px 2px alpha(#1b3557, 0.06);
+}
+.home-main-header .title-1,
+.home-section .title-2,
+.home-summary-value,
+.home-card-caption,
+.albums-index-title { color: @pic_photo_text; }
+.home-subtitle,
+.home-summary-label,
+.home-card-caption-secondary,
+.home-section .dim-label,
+.home-main-header .dim-label,
+.albums-index-content .dim-label,
+.albums-home-count { color: @pic_photo_muted; opacity: 1; }
+.home-summary image { color: @pic_photo_text; }
+.home-section button.flat:not(.home-card),
+button.home-section-pan { color: @pic_photo_text; }
+.home-section button.flat:not(.home-card):hover,
+button.home-section-pan:hover { background: alpha(@pic_photo_text, 0.08); color: @pic_photo_text; }
+button.home-section-pan:disabled { color: alpha(@pic_photo_text, 0.35); }
+button.home-card:hover { background: alpha(@pic_photo_text, 0.06); }
+button.home-card.home-selected { background: alpha(@pic_accent, 0.28); }
+.home-thumb {
+    background: @pic_photo_tile;
+    box-shadow: 0 0 0 1px alpha(#4a5f7a, 0.14), 0 2px 6px @pic_print_shadow;
+}
+
+/* ---- Settings, Properties, menus, popovers and dialogs ---- */
+popover > contents,
+.photo-context-menu,
+.album-context-menu > contents,
+.pic-folder-context-menu > contents,
+.sidebar-section-tooltip-menu > contents,
+.photo-actions-popover > contents {
+    box-shadow: 0 10px 28px @pic_shadow, 0 0 0 1px @pic_hairline, inset 0 1px 0 alpha(#dbeaff, 0.06);
+}
+popover > arrow { background: @pic_panel_surface; border: 1px solid @pic_hairline; }
+.photo-context-separator, popover separator { background: alpha(#cfe0f2, 0.22); }
+.settings-window headerbar,
+.screensaver-settings-window headerbar {
+    background-image: linear-gradient(to bottom, @pic_bar_top, @pic_bar_color 55%, @pic_bar_bottom);
+    box-shadow: inset 0 1px 0 @pic_bar_sheen, inset 0 -1px 0 @pic_gold_line;
+}
+.settings-window .heading, .settings-window .title-4,
+.scrapbook-inspector-page .properties-section-heading,
+.scrapbook-inspector-page .scrapbook-inspector-paper-title,
+.edit-section-label { color: #cfe0f2; }
+.navigation-sidebar { background: #0e1a2e; }
+.settings-window .navigation-sidebar, .settings-page .navigation-sidebar { box-shadow: inset -1px 0 0 @pic_hairline; }
+.settings-window .boxed-list, .settings-window list.boxed-list,
+dialog .boxed-list, .scrapbook-inspector-page .boxed-list {
+    background: @pic_panel_surface;
+    box-shadow: 0 0 0 1px @pic_hairline, 0 1px 3px alpha(black, 0.25);
+}
+.scrapbook-inspector-page { box-shadow: inset 1px 0 0 @pic_gold_line; }
+.scrapbook-inspector-page .scrapbook-inspector-preview,
+.scrapbook-inspector-page .properties-preview { background: @pic_photo_tile; }
+.metadata-filter-panel { background-color: @pic_panel; box-shadow: inset 0 -1px 0 @pic_gold_line; }
+
+/* Frosted white slider knobs with a silver rim. */
+scale slider {
+    background-color: #f7faff;
+    background-image: linear-gradient(to bottom, #ffffff, #dfe8f2);
+    box-shadow: 0 0 0 1px alpha(#3f5f85, 0.45), 0 1px 3px alpha(black, 0.35);
+}
+scale slider:hover { background-image: linear-gradient(to bottom, #ffffff, #e8eff7); }
+scale slider:active { background-image: linear-gradient(to bottom, #d5e0ec, #c5d3e3); }
+switch slider { background: #f8fbff; }
+
+/* Refined focus: a 1 px silver outline, no glow. */
+.search-field:focus-within {
+    box-shadow: inset 0 1px 3px @pic_bar_inset_shadow, inset 0 0 0 1px alpha(#cfe0f2, 0.85);
+}
+.edit-panel-pages entry:focus-within, .collage-editor-paned entry:focus-within,
+.settings-window entry:focus-within, dialog entry:focus-within, spinbutton:focus-within {
+    box-shadow: inset 0 0 0 1px alpha(#cfe0f2, 0.85);
+}
+
+/* Alert dialogs: the shared stylesheet paints secondary responses with the
+   view colour, which is this theme's light gallery ivory. Keep them on the
+   midnight controls so their labels stay readable. */
+dialog.alert .response-area button.text-button:not(.destructive-action):not(.suggested-action) {
+    color: @pic_text;
+    background-color: @pic_control;
+    background-image: linear-gradient(to bottom, @pic_ctl_top, @pic_ctl_bottom);
+    box-shadow: inset 0 0 0 1px @pic_ctl_edge, inset 0 1px 0 @pic_ctl_sheen;
+}
+dialog.alert .response-area button.text-button:not(.destructive-action):not(.suggested-action):hover {
+    background-image: linear-gradient(to bottom, @pic_ctl_hover_top, @pic_ctl_hover_bottom);
+}
+dialog.alert .response-area button.text-button:not(.destructive-action):not(.suggested-action):active {
+    background-image: none;
+    background-color: @pic_ctl_active;
 }

@@ -37,6 +37,10 @@ use crate::photo_object::PhotoObject;
 
 const PANES: [Pane; 2] = [Pane::Reference, Pane::Candidate];
 
+/// Wheel steps closer together than this are one flick: the later ones are
+/// swallowed.
+const WHEEL_PAUSE_MS: u32 = 120;
+
 fn slot(pane: Pane) -> usize {
     match pane {
         Pane::Reference => 0,
@@ -93,6 +97,8 @@ pub(super) struct CompareWidgets {
     pin_syncing: Cell<bool>,
     /// Each side's wheel and touchpad scroll not yet turned into a step.
     wheel: [Cell<f64>; 2],
+    /// When (event time, ms) the wheel last stepped.
+    last_wheel_step: Cell<Option<u32>>,
     syncing: Rc<Cell<bool>>,
     hooks: RefCell<Option<Rc<CompareHooks>>>,
 }
@@ -181,6 +187,7 @@ impl CompareWidgets {
             flipped: Cell::new(false),
             pin_syncing: Cell::new(false),
             wheel: [Cell::new(0.0), Cell::new(0.0)],
+            last_wheel_step: Cell::new(None),
             syncing: Rc::new(Cell::new(false)),
             hooks: RefCell::new(None),
         });
@@ -307,7 +314,7 @@ impl CompareWidgets {
                         return glib::Propagation::Proceed;
                     }
                     let pixels = controller.unit() == gtk::gdk::ScrollUnit::Surface;
-                    compare.wheel_scrolled(index, dx + dy, pixels)
+                    compare.wheel_scrolled(index, dx + dy, pixels, controller.current_event_time())
                 }
             });
             scroll.connect_scroll_end({
@@ -377,11 +384,19 @@ impl CompareWidgets {
         self.reload(reload);
     }
 
-    /// Scroll over side `index`: one step per wheel notch (or about 60 px of
-    /// touchpad travel), down or right for the next photo. Unpinned, either
-    /// side steps both; pinned, only the browsed side steps and scroll over
-    /// the pinned side passes on.
-    fn wheel_scrolled(&self, index: usize, delta: f64, pixels: bool) -> glib::Propagation {
+    /// Scroll over side `index` at event time `time` (ms): one step per wheel
+    /// notch (or about 60 px of touchpad travel), down or right for the next
+    /// photo. Unpinned, either side steps both; pinned, only the browsed side
+    /// steps and scroll over the pinned side passes on. A step within
+    /// `WHEEL_PAUSE_MS` of the last one is swallowed: one flick of the wheel
+    /// sends notches milliseconds apart, which passed photos unseen.
+    fn wheel_scrolled(
+        &self,
+        index: usize,
+        delta: f64,
+        pixels: bool,
+        time: u32,
+    ) -> glib::Propagation {
         let trace = std::env::var_os("PIC_SCROLL_TRACE").is_some();
         let paired = self.session.borrow().is_paired() == Some(true);
         if !self.is_open() || (!paired && self.pane_at(index) != Pane::Candidate) {
@@ -405,6 +420,17 @@ impl CompareWidgets {
         };
         if total.abs() >= step {
             wheel.set(0.0);
+            let recent = self
+                .last_wheel_step
+                .get()
+                .is_some_and(|last| time.wrapping_sub(last) < WHEEL_PAUSE_MS);
+            if recent {
+                if trace {
+                    eprintln!("PIC_COMPARE_TRACE wheel side={index} swallowed (within {WHEEL_PAUSE_MS} ms)");
+                }
+                return glib::Propagation::Stop;
+            }
+            self.last_wheel_step.set(Some(time));
             let direction = if total > 0.0 { 1 } else { -1 };
             self.step(direction);
             if trace {
@@ -1054,9 +1080,20 @@ mod tests {
         assert_eq!(titles(), ["c.jpg".to_string(), "d.jpg".to_string()]);
         assert_eq!(compare.position.text(), "Photos 3 and 4 of 4");
         assert_eq!(
-            compare.wheel_scrolled(1, -1.0, false),
+            compare.wheel_scrolled(1, -1.0, false, 1000),
             glib::Propagation::Stop
         );
+        assert_eq!(titles(), ["a.jpg".to_string(), "b.jpg".to_string()]);
+        // A second notch 8 ms later (one flick) is swallowed, so no pair
+        // is passed unseen; a later notch steps again.
+        assert_eq!(
+            compare.wheel_scrolled(1, 1.0, false, 1008),
+            glib::Propagation::Stop
+        );
+        assert_eq!(titles(), ["a.jpg".to_string(), "b.jpg".to_string()]);
+        compare.wheel_scrolled(1, 1.0, false, 1200);
+        assert_eq!(titles(), ["c.jpg".to_string(), "d.jpg".to_string()]);
+        compare.wheel_scrolled(1, -1.0, false, 1400);
         assert_eq!(titles(), ["a.jpg".to_string(), "b.jpg".to_string()]);
 
         // Pin the left photo: only the right side steps now.
@@ -1108,18 +1145,18 @@ mod tests {
         // The wheel over the pinned side does nothing; over the other it
         // browses, one notch or about 60 px of touchpad travel per step.
         assert_eq!(
-            compare.wheel_scrolled(1, 1.0, false),
+            compare.wheel_scrolled(1, 1.0, false, 2000),
             glib::Propagation::Proceed
         );
         assert_eq!(titles()[1], "a.jpg");
         assert_eq!(
-            compare.wheel_scrolled(0, -1.0, false),
+            compare.wheel_scrolled(0, -1.0, false, 3000),
             glib::Propagation::Stop
         );
         assert_eq!(titles(), ["c.jpg".to_string(), "a.jpg".to_string()]);
-        compare.wheel_scrolled(0, 30.0, true);
+        compare.wheel_scrolled(0, 30.0, true, 4000);
         assert_eq!(titles()[0], "c.jpg", "half a step is not a step");
-        compare.wheel_scrolled(0, 30.0, true);
+        compare.wheel_scrolled(0, 30.0, true, 4200);
         assert_eq!(titles()[0], "d.jpg");
         // Unpinning browses in pairs again; pinning the left swaps back.
         compare.panes[1].pin.set_active(false);

@@ -582,8 +582,21 @@ impl CompareSession {
 
     /// Escape: Compare closes and returns where the gallery was. `None` when
     /// it was not open. Every ticket of the session is stale from now on.
+    /// Opened from the viewer, the viewer comes back on the photo last
+    /// selected (active) in Compare, and the gallery selects it.
     pub(super) fn close(&mut self) -> Option<GalleryReturn> {
-        self.open.take().map(|open| open.return_to)
+        self.open.take().map(|open| {
+            let mut return_to = open.return_to.clone();
+            if return_to.viewer {
+                let active = match open.active {
+                    Pane::Reference => open.reference,
+                    Pane::Candidate => open.candidate(),
+                };
+                return_to.anchor = Some(active);
+                return_to.selection = vec![active];
+            }
+            return_to
+        })
     }
 
     /// Another library opened: Compare ends without restoring a selection
@@ -983,18 +996,20 @@ mod tests {
     }
 
     /// Opened from the viewer: Escape goes back to the viewer, on the
-    /// photo Compare started on.
+    /// photo last selected (active) in Compare.
     #[test]
     fn compare_from_the_viewer_returns_to_the_viewer() {
         let mut session = CompareSession::default();
-        session.open_on_view(&[1, 2, 3], 2, 0.0).unwrap();
+        session.open_on_view(&[1, 2, 3, 4], 2, 0.0).unwrap();
         session.return_to_viewer();
         session.step_candidate(1);
+        assert_eq!(shown(&session), (3, 4));
+        session.set_active(Pane::Candidate);
         assert_eq!(
             session.close(),
             Some(GalleryReturn {
-                selection: vec![2],
-                anchor: Some(2),
+                selection: vec![4],
+                anchor: Some(4),
                 scroll: 0.0,
                 viewer: true,
             })

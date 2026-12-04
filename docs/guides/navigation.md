@@ -50,7 +50,7 @@ Press **C** or click **Compare** in the bottom bar, in the gallery or in the pho
 
 - **Two or more photos selected:** Compare browses only the selected photos.
 - **One photo selected:** Compare starts on it and browses every photo in the current view (folder, album or All Photos, with its filter and order).
-- **In the photo viewer:** Compare starts on the photo shown and browses the viewer's photos. **Esc** goes back to the viewer.
+- **In the photo viewer:** Compare starts on the photo shown and browses the viewer's photos. **Esc** goes back to the viewer, on the photo you last clicked in Compare.
 
 Compare opens on two photos side by side, with nothing pinned.
 

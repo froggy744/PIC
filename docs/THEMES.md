@@ -107,6 +107,36 @@ Theme folder names are stable saved ids. The current shipped folders are
 `RetroPC`, `aurora`, `frappe`, `grey`, `lars`, `latte`, `macchiato`, `nord`,
 `tokyo night` and `ww`. The picker reads their display names from metadata.
 
+### Christmas collection
+
+Settings → Themes lists these in their own **Christmas Collection** section,
+directly below the Main section, in the order Evergreen, Cranberry, Frost.
+
+Three seasonal themes share one structure (the template's selector coverage
+with the PIC Pro typography, spacing and geometry) and differ only in palette:
+
+| Folder | Name | Chrome | Accent |
+|--------|------|--------|--------|
+| `christmas-evergreen` | Christmas Evergreen | Forest-green sidebar, toolbar and header (dark) | Champagne gold; cranberry folder marker and favourites |
+| `christmas-cranberry` | Christmas Cranberry | Burgundy `#350D15` / `#50151F` / `#70202D` (dark) | Champagne gold `#E0B85C`; evergreen folder marker |
+| `christmas-frost` | Christmas Frost | Midnight-blue to icy-blue sidebar, pale silver toolbars (light) | Icy blue |
+
+The editor preview stays neutral grey in all three. Evergreen and Frost also
+keep a neutral grey gallery; Cranberry deliberately uses a warm cream
+(`#F5EFE3`) grid and lightbox backdrop, with a photographic garland
+(`assets/sidebar-decoration.png`) and a holly sprig beside the wordmark. Destructive buttons
+stay red and window controls stay native.
+
+Each folder also ships a static, transparent sidebar decoration in
+`assets/sidebar-decoration.svg` (a lit tree, pine with ribbon and ornaments,
+frosted pine with a lantern). Like Scrapbook, these themes are loaded from
+their stylesheet's path so relative `url("assets/...")` paths resolve; the
+list lives in `loads_theme_assets_from_folder` (`src/window/theme.rs`), and a
+unit test fails if a shipped theme uses `assets/` without being on it. The art
+sits in 112 px of reserved padding at the bottom of the sidebar, below the
+rows, so it never covers text, scrolling or controls. The compact rail and
+immersive overlay have no decoration.
+
 ## Authoring tips
 
 - **Start from the community template: `docs/theme-template/`** — a complete,

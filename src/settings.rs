@@ -1763,6 +1763,17 @@ fn set_album_view_style(connection: &Connection, style: AlbumViewStyle) -> anyho
     )
 }
 
+/// Position of a Christmas collection theme in its own picker section, or
+/// `None` for every other theme folder.
+fn christmas_theme_rank(id: &str) -> Option<u8> {
+    match id {
+        "christmas-evergreen" => Some(0),
+        "christmas-cranberry" => Some(1),
+        "christmas-frost" => Some(2),
+        _ => None,
+    }
+}
+
 fn themes_page(
     theme_engine: Rc<crate::window::theme::ThemeEngine>,
     connection: Rc<RefCell<Connection>>,
@@ -1833,11 +1844,15 @@ fn themes_page(
             section.append(&heading);
 
             let mut main_themes = Vec::new();
+            let mut christmas_themes = Vec::new();
             let mut light_themes = Vec::new();
             let mut dark_themes = Vec::new();
             for theme in engine.themes() {
                 match theme.id.as_str() {
-                    "standard" | "PIC-Default" | "PIC-Dark" | "scrapbook" => main_themes.push(theme),
+                    "standard" | "PIC-Default" | "PIC-Dark" | "scrapbook" => {
+                        main_themes.push(theme)
+                    }
+                    id if christmas_theme_rank(id).is_some() => christmas_themes.push(theme),
                     _ if theme.dark => dark_themes.push(theme),
                     _ => light_themes.push(theme),
                 }
@@ -1849,10 +1864,12 @@ fn themes_page(
                 "scrapbook" => 3,
                 _ => 4,
             });
+            christmas_themes.sort_by_key(|theme| christmas_theme_rank(&theme.id));
             light_themes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
             dark_themes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
             let groups = [
                 ("Main", main_themes),
+                ("Christmas Collection", christmas_themes),
                 ("Light", light_themes),
                 ("Dark", dark_themes),
             ];
@@ -2935,5 +2952,34 @@ mod tests {
         set_album_layout(&connection, AlbumLayout::CoverFlow).unwrap();
         assert_eq!(album_layout(&connection), AlbumLayout::CoverFlow);
         assert!(album_appearance(&connection).bookshelf_enabled);
+    }
+
+    #[test]
+    fn christmas_themes_form_their_own_ordered_picker_group() {
+        use super::christmas_theme_rank;
+        let mut ids = vec![
+            "christmas-frost",
+            "christmas-evergreen",
+            "christmas-cranberry",
+        ];
+        ids.sort_by_key(|id| christmas_theme_rank(id));
+        assert_eq!(
+            ids,
+            [
+                "christmas-evergreen",
+                "christmas-cranberry",
+                "christmas-frost"
+            ]
+        );
+        for other in [
+            "standard",
+            "PIC-Default",
+            "PIC-Dark",
+            "scrapbook",
+            "aurora",
+            "christmas",
+        ] {
+            assert_eq!(christmas_theme_rank(other), None, "{other}");
+        }
     }
 }

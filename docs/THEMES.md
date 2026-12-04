@@ -107,6 +107,65 @@ Theme folder names are stable saved ids. The current shipped folders are
 `RetroPC`, `aurora`, `frappe`, `grey`, `lars`, `latte`, `macchiato`, `nord`,
 `tokyo night` and `ww`. The picker reads their display names from metadata.
 
+### Christmas collection
+
+Settings → Themes lists these in their own **Christmas Collection** section,
+directly below the Main section, in the order Evergreen, Cranberry, Frost.
+
+Three seasonal themes share one structure (the template's selector coverage
+with the PIC Pro typography, spacing and geometry) and differ only in palette
+and decoration:
+
+| Folder | Name | Chrome | Accent |
+|--------|------|--------|--------|
+| `christmas-evergreen` | Christmas Evergreen | Pine velvet `#2A6A46` to `#0F2D1D`, deep pine panels and dialogs (dark) | Champagne gold `#E3C27D`; cranberry folder marker and favourites |
+| `christmas-cranberry` | Christmas Cranberry | Red velvet `#8E1F31` to `#3A0913`, cranberry panels and dialogs (dark) | Champagne gold `#E3C27D`; evergreen folder marker |
+| `christmas-frost` | Christmas Frost | Midnight-blue velvet `#2B4C7E` to `#0F1F38`, midnight panels and dialogs (dark) | Frosted silver `#CFE0F2`; icy-blue selection |
+
+All three are styled as premium Christmas packaging with three surface
+families, and Evergreen and Frost are generated from the Cranberry stylesheet
+with their own palettes, so their rules match it one for one:
+
+| Theme | Browsing pages / tiles | Library panels / border | Headings / secondary | Lightbox |
+|-------|------------------------|-------------------------|----------------------|----------|
+| Evergreen | `#F6F1E6` / `#FFFBF2` | `#DFE6DA` / `#BCCBB9` | `#1E4A32` / `#5F7564` | `#123A26` |
+| Cranberry | `#F7EDE4` / `#FFF5EB` | `#E8D6D3` / `#D4B9B2` | `#5A1822` / `#7B5A57` | `#5F1220` |
+| Frost | `#F2F5F9` / `#FFFFFF` | `#DDE6F0` / `#B8C8DA` | `#1B3557` / `#5A6E86` | `#14274A` |
+
+- Browsing pages (grid, folders, Albums, Library home) are light, with
+  printed-photo tiles and faint corner snowflakes (`assets/gallery-snow-*.svg`
+  on the fixed `.pic-gallery-scroller`): gold in Evergreen and Cranberry,
+  silver in Frost.
+- Chrome (sidebar, headers, InfoBar, editor toolbar and controls) is velvet
+  with a static light garland (`assets/toolbar-lights.svg`: warm in Evergreen
+  and Cranberry, cool white in Frost), 1 px accent separators and accent
+  sidebar icons. Cranberry adds a photographic garland
+  (`assets/sidebar-decoration.png`) and a holly sprig beside the wordmark.
+- The lightbox and fullscreen viewer sit on a deep chrome tone (table above),
+  the transparent-PNG matte is neutral `#181818` and the editor canvas
+  surround is `#161616`.
+
+The editor root carries `.edit-mode-root`, so a theme can own the surface
+behind the editor toolbar's margins; these themes paint it with their panel
+colour, keeping the toolbar's rounded corners. The Library page installs its
+panel CSS above these themes' priority, so the panel colour is painted with
+inset box-shadows. Destructive buttons stay red and window controls stay
+native.
+
+Each folder also ships a static, transparent sidebar decoration. Evergreen
+and Frost use a signature tree, `assets/sidebar-tree.png` (380 x 520, shown at
+183 x 250 px): a layered pine tree with warm gold lights and baubles, and a
+snow-frosted tree with cool white lights and winter sparkle. Its base sits in
+the same 124 px reserved bottom padding as Cranberry's garland
+(`assets/sidebar-decoration.png`), and the crown rises into the empty space
+under the last section, so the sidebar sections keep their height. Like Scrapbook, these themes are loaded from
+their stylesheet's path so relative `url("assets/...")` paths resolve; the
+list lives in `loads_theme_assets_from_folder` (`src/window/theme.rs`), and a
+unit test fails if a shipped theme uses `assets/` without being on it. The art
+sits in 112 px of reserved padding at the bottom of the sidebar, below the
+rows, so it never covers text, scrolling or controls. The compact rail and
+immersive overlay have no decoration.
+
 ## Authoring tips
 
 - **Start from the community template: `docs/theme-template/`** — a complete,

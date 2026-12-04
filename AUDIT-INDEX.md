@@ -26,7 +26,7 @@
 | `.cargo/config.toml` | Forces clang + mold linker. |
 | `native/private_smb.c`, `native/private_nfs.c` | C shims for userspace SMB/NFS, statically linked (symbols hidden). |
 | `resources/` | `icons.gresource` (bundled icon theme), `icons/`, `custom-icons/`, Flatpak metainfo. |
-| `themes/<id>/` | Runtime-discovered themes, 27 folders (see `docs/THEMES.md`). |
+| `themes/<id>/` | Runtime-discovered themes, 30 folders (see `docs/THEMES.md`). |
 | `images/` | Bundled art (onboarding, bookshelf row template, album covers). |
 | `scripts/` | GUI test harness (`test-gui.sh`, `test-gui-native.sh`, `test-gui-wayland.sh`), packaging (`PIC-build-linux-one-script.sh`; `build-native-packages.sh` repackages an AppImage as deb/rpm/Arch, see `docs/build/linux.md`), native/share/theme tests. |
 | `tests/compact_sidebar_x11_drag.py` | Standalone X11 XTest smoke test for the sidebar divider (small GTK repro, not the app). |

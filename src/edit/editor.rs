@@ -229,6 +229,9 @@ pub fn build(
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.set_hexpand(true);
     root.set_vexpand(true);
+    // Lets a theme own the surface behind the toolbar's margins; without a
+    // background here they show whatever page surface lies underneath.
+    root.add_css_class("edit-mode-root");
 
     // Height and side padding come from the theme CSS (.edit-mode-toolbar),
     // so the bar stays one compact row in every theme.

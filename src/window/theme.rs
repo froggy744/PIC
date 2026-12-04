@@ -25,6 +25,15 @@ pub(crate) fn scrapbook_is_active() -> bool {
     SCRAPBOOK_ACTIVE.load(Ordering::Relaxed)
 }
 
+/// Themes whose stylesheet references files in its own folder
+/// (`url("assets/...")`) and so must be loaded from its path, not a string.
+fn loads_theme_assets_from_folder(id: &str) -> bool {
+    matches!(
+        id,
+        "scrapbook" | "christmas-evergreen" | "christmas-cranberry" | "christmas-frost"
+    )
+}
+
 use gtk::gdk;
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -235,10 +244,10 @@ impl ThemeEngine {
         let selects_base = self.base_id.borrow().as_deref() == Some(theme.id.as_str());
         if !selects_base || theme.id == "iDark" {
             let provider = gtk::CssProvider::new();
-            // Scrapbook uses original external SVG paper assets. Loading from
-            // the CSS file gives relative url("assets/...") a stable base.
-            // All previous themes retain the string-based loader unchanged.
-            if theme.id == "scrapbook" {
+            // Scrapbook and the Christmas collection use external SVG assets.
+            // Loading from the CSS file gives relative url("assets/...") a
+            // stable base. All other themes keep the string-based loader.
+            if loads_theme_assets_from_folder(&theme.id) {
                 let css_path = crate::css::resolve_runtime_dir(&self.themes_dir.borrow())
                     .join(&theme.id)
                     .join("theme.css");
@@ -353,6 +362,39 @@ pub(crate) fn appearance_button() -> gtk::Button {
 mod tests {
     use super::*;
     use std::cell::Cell as StdCell;
+
+    #[test]
+    fn shipped_themes_with_folder_assets_load_from_their_path() {
+        let themes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("themes");
+        let mut with_assets = Vec::new();
+        for entry in std::fs::read_dir(&themes).unwrap() {
+            let dir = entry.unwrap().path();
+            let Ok(css) = std::fs::read_to_string(dir.join("theme.css")) else {
+                continue;
+            };
+            // Commented-out rules do not count; strip /* ... */ blocks.
+            let mut live = String::new();
+            let mut rest = css.as_str();
+            while let Some(start) = rest.find("/*") {
+                live.push_str(&rest[..start]);
+                rest = rest[start..]
+                    .find("*/")
+                    .map_or("", |end| &rest[start + end + 2..]);
+            }
+            live.push_str(rest);
+            if live.contains("url(\"assets/") {
+                with_assets.push(dir.file_name().unwrap().to_string_lossy().into_owned());
+            }
+        }
+        assert!(with_assets.iter().any(|id| id == "christmas-frost"));
+        for id in &with_assets {
+            assert!(
+                loads_theme_assets_from_folder(id),
+                "{id} uses assets/ but loads from a string"
+            );
+        }
+        assert!(!loads_theme_assets_from_folder("PIC-Dark"));
+    }
 
     fn unique_temp_dir(label: &str) -> PathBuf {
         std::env::temp_dir().join(format!(

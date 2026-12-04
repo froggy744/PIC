@@ -60,8 +60,10 @@ impl Lightbox {
         let handoff_companions: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
         let embedded_close: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let photo_ready: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+        let close_intercept: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let close_requested: Rc<dyn Fn()> = {
             let embedded_close = embedded_close.clone();
+            let intercept = close_intercept.clone();
             let weak_root = root.downgrade();
             let started = close_started.clone();
             let prepare = close_prepare.clone();
@@ -77,6 +79,13 @@ impl Lightbox {
                 let embedded = embedded_close.borrow().clone();
                 if let Some(close) = embedded {
                     close();
+                    return;
+                }
+                // One close request taken over (Compare Mode: back to
+                // Compare instead of the grid).
+                let taken = intercept.borrow_mut().take();
+                if let Some(instead) = taken {
+                    instead();
                     return;
                 }
                 let Some(root) = weak_root.upgrade() else {
@@ -1107,6 +1116,7 @@ impl Lightbox {
             handoff_companions,
             embedded_close,
             photo_ready,
+            close_intercept,
         }
     }
 
@@ -1147,6 +1157,13 @@ impl Lightbox {
     /// of closing the viewer, and a click beside the photo no longer closes
     /// it. The owner shows and hides the pane with [`Lightbox::open`] and
     /// [`Lightbox::close`].
+    /// The next user close request runs `instead` rather than closing the
+    /// viewer. Used once; a programmatic [`Lightbox::close`] or the next
+    /// [`Lightbox::open`] drops it, so set it after opening.
+    pub fn intercept_next_close(&self, instead: impl Fn() + 'static) {
+        self.close_intercept.replace(Some(Rc::new(instead)));
+    }
+
     pub fn set_embedded_close_handler(&self, handler: impl Fn() + 'static) {
         self.embedded_close.replace(Some(Rc::new(handler)));
     }
@@ -1651,6 +1668,9 @@ impl Lightbox {
         selected: usize,
         source: Option<(gtk::Widget, gtk::gdk::Paintable)>,
     ) {
+        // A fresh viewer session: a close taken over for an earlier one
+        // (left without `close`, e.g. into the editor) must not linger.
+        self.close_intercept.borrow_mut().take();
         let honeycomb_source = source
             .as_ref()
             .is_some_and(|(widget, _)| widget.has_css_class("honeycomb-tile"));
@@ -2418,6 +2438,7 @@ impl Lightbox {
     }
 
     pub fn close(&self) {
+        self.close_intercept.borrow_mut().take();
         // Programmatic closes remain immediate (navigation, edits, tests).
         self.close_generation
             .set(self.close_generation.get().wrapping_add(1));

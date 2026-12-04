@@ -105,6 +105,8 @@ pub(super) struct CompareWidgets {
     /// The (left, right) photos when Compare last closed: reopened on one
     /// of them, Compare shows that pair on the same sides.
     last_pair: Cell<Option<(PhotoId, PhotoId)>>,
+    /// This Compare, for handlers that outlive a call.
+    me: RefCell<Weak<CompareWidgets>>,
     /// When (event time, ms) the wheel last stepped.
     last_wheel_step: Cell<Option<u32>>,
     syncing: Rc<Cell<bool>>,
@@ -198,6 +200,7 @@ impl CompareWidgets {
             last_wheel_step: Cell::new(None),
             order: RefCell::new(Vec::new()),
             last_pair: Cell::new(None),
+            me: RefCell::new(Weak::new()),
             syncing: Rc::new(Cell::new(false)),
             hooks: RefCell::new(None),
         });
@@ -207,6 +210,7 @@ impl CompareWidgets {
 
     fn install(self: &Rc<Self>, promote: &gtk::Button, done: &gtk::Button) {
         let weak = Rc::downgrade(self);
+        self.me.replace(weak.clone());
         promote.connect_clicked({
             let weak = weak.clone();
             move |_| {
@@ -534,6 +538,35 @@ impl CompareWidgets {
         Ok(())
     }
 
+    /// The viewer Compare just handed over to: its next Esc comes back to
+    /// Compare on the photo it shows, once. That Compare returns to the
+    /// grid, so Esc alone always gets out.
+    fn back_to_compare_once(&self, scroll: f64) {
+        let (Some(main), Some(me)) = (self.main_viewer.upgrade(), self.me.borrow().upgrade())
+        else {
+            return;
+        };
+        let me = Rc::downgrade(&me);
+        let viewer = Rc::downgrade(&main);
+        main.intercept_next_close(move || {
+            let (Some(compare), Some(viewer)) = (me.upgrade(), viewer.upgrade()) else {
+                return;
+            };
+            let Some(photo) = viewer.current_photo() else {
+                viewer.close();
+                return;
+            };
+            if compare
+                .open_on_view(&viewer.photos(), photo.id(), scroll)
+                .is_ok()
+            {
+                viewer.close();
+            } else {
+                viewer.request_close();
+            }
+        });
+    }
+
     /// Opened on `anchor`, one of the last pair shown: show that pair on the
     /// same sides again, with `anchor` current.
     fn resume_pair(&self, anchor: PhotoId) {
@@ -627,6 +660,7 @@ impl CompareWidgets {
         }
         if let Some(index) = index {
             (hooks.reopen_viewer)(browsed, index);
+            self.back_to_compare_once(gallery.scroll);
         }
     }
 
@@ -1113,10 +1147,12 @@ mod tests {
             }),
             reopen_viewer: Box::new({
                 let reopened = reopened.clone();
+                let lightbox = lightbox.clone();
                 move |photos, index| {
                     reopened
                         .borrow_mut()
-                        .push((photos.iter().map(PhotoObject::id).collect(), index))
+                        .push((photos.iter().map(PhotoObject::id).collect(), index));
+                    lightbox.open(photos, index);
                 }
             }),
         });
@@ -1300,6 +1336,18 @@ mod tests {
         assert_eq!(last_shown(), 4, "the scrolled side is active");
         assert!(compare.run_key(KeyCommand::CloseCompare));
         assert_eq!(reopened.borrow().as_slice(), &[(vec![1, 2, 3, 4], 3)]);
+        // Esc in that viewer goes back to Compare once, on the same pair;
+        // Esc in Compare then ends in the grid, not the viewer again.
+        assert_eq!(lightbox.current_photo().map(|photo| photo.id()), Some(4));
+        lightbox.request_close();
+        assert!(compare.is_open(), "the viewer's Esc went back to Compare");
+        assert_eq!(titles(), ["c.jpg".to_string(), "d.jpg".to_string()]);
+        assert_eq!(last_shown(), 4);
+        assert!(compare.run_key(KeyCommand::CloseCompare));
+        assert_eq!(reopened.borrow().len(), 1, "no viewer the second time");
+        assert!(!restored.borrow().last().unwrap().viewer);
+        lightbox.close();
+
         // Reopened on that photo (4, last on the right), Compare shows the
         // same pair on the same sides.
         compare.open_from_viewer(&photos, 4, 0.0).unwrap();

@@ -61,6 +61,7 @@ Compare opens on two photos side by side, with nothing pinned.
 - **Space, the 1:1 control, the zoom slider or Ctrl + wheel:** zoom the active side. With **Sync** on (the default, **L** toggles it) both photos zoom and pan together, to the same place in each photo.
 - **Esc, Shift+C, Backspace or double-click:** close Compare and go back where it started, on the current photo (the side you last scrolled or clicked): to the photo viewer if Compare opened there, else to the gallery. With several photos selected, the gallery keeps that selection.
 - **Reopening on the same photo** (for example Esc, then Shift+C): Compare shows the same two photos on the same sides again.
+- **Back from the viewer:** when Compare opened in the viewer and Esc took you back there (for example to look at 1:1), the next **Esc** in the viewer returns to Compare on the same pair. Esc in that Compare then goes to the grid.
 
 Compare is not restored when PIC restarts. Removing a photo (for example moving it to the Trash) drops it from Compare; Compare closes when fewer than two photos are left.
 

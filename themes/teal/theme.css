@@ -17,7 +17,7 @@
 @define-color view_bg_color #f5fafa;
 @define-color headerbar_bg_color #e8efef;
 @define-color theme_fg_color #1a3a3a;
-@define-color theme_bg_color #f0f7f7;
+@define-color theme_bg_color @view_bg_color; /* photo page surface: sidebar crossfade cover (#277) */
 
 window, .layout-left-column, .navigation-sidebar { background: @window_bg_color; color: @theme_fg_color; }
     .layout-left-column { border-right: 1px solid alpha(@theme_fg_color, 0.12); }

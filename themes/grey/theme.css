@@ -9,6 +9,8 @@
 @define-color headerbar_bg_color #232323;
 @define-color accent_bg_color #5B9BD5;
 @define-color accent_fg_color #FFFFFF;
+/* Sidebar crossfade cover (and Albums coverflow): the photo page surface (#277). */
+@define-color theme_bg_color #181818;
 
 /* Photo-management appearance: neutral charcoal grays throughout so the
    chrome recedes and photo color/exposure stays the thing your eye judges.

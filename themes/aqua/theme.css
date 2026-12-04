@@ -26,6 +26,8 @@
 
 @define-color window_bg_color #EEF0F6;       /* sidebar / panels             */
 @define-color view_bg_color #F5F6FA;         /* photo grid                   */
+/* Sidebar crossfade cover (and Albums coverflow): the photo page surface (#277). */
+@define-color theme_bg_color @view_bg_color;
 @define-color headerbar_bg_color #E4E5E9;    /* toolbars                     */
 @define-color card_bg_color #FFFFFF;
 @define-color dialog_bg_color #F0F2F7;

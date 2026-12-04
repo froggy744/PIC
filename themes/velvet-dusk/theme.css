@@ -24,6 +24,8 @@
 
 @define-color window_bg_color #131020;      /* window + sidebar: deep aubergine     */
 @define-color view_bg_color #161226;        /* photo grid background                */
+/* Sidebar crossfade cover (and Albums coverflow): the photo page surface (#277). */
+@define-color theme_bg_color @view_bg_color;
 @define-color headerbar_bg_color #1A152B;   /* toolbars, menus, popovers            */
 @define-color theme_fg_color #E8E2F7;       /* primary text: pale lavender-white    */
 

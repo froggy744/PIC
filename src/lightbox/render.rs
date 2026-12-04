@@ -4,6 +4,7 @@
 const ZOOM_RENDER_DEBOUNCE_MS: u64 = 60;
 
 fn ensure_zoom_texture(
+    pane_id: crate::thumbnail::ViewerPaneId,
     picture: &gtk::Picture,
     root: &gtk::Overlay,
     photos: Rc<RefCell<Vec<PhotoObject>>>,
@@ -137,6 +138,7 @@ fn ensure_zoom_texture(
                 return;
             }
             start_zoom_texture(
+                pane_id,
                 &picture,
                 &root,
                 photos_for_timer,
@@ -154,6 +156,7 @@ fn ensure_zoom_texture(
 }
 
 fn start_zoom_texture(
+    pane_id: crate::thumbnail::ViewerPaneId,
     picture: &gtk::Picture,
     root: &gtk::Overlay,
     photos: Rc<RefCell<Vec<PhotoObject>>>,
@@ -236,7 +239,7 @@ fn start_zoom_texture(
     };
     let (request, lease, claim) = claim_viewer_request(&key, true);
     // The newest render of the photo in front may refill its retained pixels.
-    set_viewer_retain_front(&path, photo.mtime(), photo.size_bytes(), Some(request.id));
+    set_viewer_retain_front(pane_id, &path, photo.mtime(), photo.size_bytes(), Some(request.id));
     viewer_trace(format!(
         "request lane=zoom-render action={} uri={} variant={}x{}",
         match claim {
@@ -297,6 +300,7 @@ fn start_zoom_texture(
                 let current_photo = photos.borrow().get(index.get()).cloned();
                 if let Some(current_photo) = current_photo {
                     ensure_zoom_texture(
+                        pane_id,
                         &picture,
                         &root,
                         photos.clone(),
@@ -389,6 +393,7 @@ fn start_zoom_texture(
                 if let Some(current_photo) = current_photo {
                     lease.release();
                     start_zoom_texture(
+                        pane_id,
                         &picture,
                         &root,
                         photos.clone(),
@@ -418,6 +423,7 @@ fn notify_photo_changed(handler: &PhotoChangedHandler, photos: &[PhotoObject], i
 }
 
 fn show_photo(
+    pane_id: crate::thumbnail::ViewerPaneId,
     picture: &gtk::Picture,
     photos: &[PhotoObject],
     index: usize,
@@ -468,7 +474,7 @@ fn show_photo(
     }
     // Before any early return (cache hit, offline, corrupt): pixels retained
     // for the previous photo must not outlive the navigation.
-    set_viewer_retain_front(&path, photo.mtime(), photo.size_bytes(), None);
+    set_viewer_retain_front(pane_id, &path, photo.mtime(), photo.size_bytes(), None);
     offline.track(photo);
     offline.retry_requested.set(false);
     if photo.original_available() && photo.corrupt() {
@@ -476,7 +482,7 @@ fn show_photo(
         picture.set_filename(Option::<&str>::None);
         picture.set_size_request(1, 1);
         cancel_lightbox_prefetch_except(None);
-        VIEWER_FOREGROUND_GENERATION.store(0, Ordering::Release);
+        viewer_foreground_set(pane_id, 0);
         offline.corrupt();
         set_opening_decode_result(&opening_decode_result, &opening_decode_ready, false);
         if let Some(navigation_ready) = navigation_ready {
@@ -500,7 +506,7 @@ fn show_photo(
         offline.cached(!cache_hit);
         if !cache_hit {
             cancel_lightbox_prefetch_except(None);
-            VIEWER_FOREGROUND_GENERATION.store(0, Ordering::Release);
+            viewer_foreground_set(pane_id, 0);
             show_offline_preview(
                 picture, photo.clone(), root, zoom, generation,
                 expected_generation, offline, true, navigation_ready, navigation_settled,
@@ -521,7 +527,7 @@ fn show_photo(
         ));
         cancel_lightbox_prefetch_except(None);
         set_opening_decode_result(&opening_decode_result, &opening_decode_ready, true);
-        VIEWER_FOREGROUND_GENERATION.store(0, Ordering::Release);
+        viewer_foreground_set(pane_id, 0);
         if let Some(navigation_ready) = navigation_ready {
             navigation_ready.set(true);
         }
@@ -548,10 +554,10 @@ fn show_photo(
     // Other speculative requests lose their leases before they can occupy a
     // decode slot ahead of the selected image.
     cancel_lightbox_prefetch_except(Some(&key));
-    VIEWER_FOREGROUND_GENERATION.store(expected_generation, Ordering::Release);
+    viewer_foreground_set(pane_id, expected_generation);
     let (request, lease, claim) = claim_viewer_request(&key, true);
     // A promoted prefetch keeps its id, so it may publish once it finishes.
-    set_viewer_retain_front(&path, photo.mtime(), photo.size_bytes(), Some(request.id));
+    set_viewer_retain_front(pane_id, &path, photo.mtime(), photo.size_bytes(), Some(request.id));
     viewer_trace(format!(
         "request lane=foreground action={} uri={} variant={}x{}",
         match claim {
@@ -605,12 +611,7 @@ fn show_photo(
                 viewer_trace_uri(&cache_path),
             ));
             lease.release();
-            let _ = VIEWER_FOREGROUND_GENERATION.compare_exchange(
-                expected_generation,
-                0,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            );
+            viewer_foreground_finish(pane_id, expected_generation);
             if viewer_generation_current(generation.get(), expected_generation) {
                 if let Some(navigation_ready) = navigation_ready_for_result {
                     navigation_ready.set(true);
@@ -621,12 +622,7 @@ fn show_photo(
             }
             return;
         }
-        let _ = VIEWER_FOREGROUND_GENERATION.compare_exchange(
-            expected_generation,
-            0,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
+        viewer_foreground_finish(pane_id, expected_generation);
 
         match result {
             Ok(result) => {
@@ -964,7 +960,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                 return;
             };
             if !request_for_worker.has_consumers()
-                || (VIEWER_FOREGROUND_GENERATION.load(Ordering::Acquire) != 0
+                || (viewer_foreground_pending()
                     && !request_for_worker.foreground.load(Ordering::Acquire))
             {
                 finish_viewer_request(
@@ -1242,6 +1238,8 @@ pub(super) fn restore_fit_texture(
 thread_local! {
     // Only one lightbox exists, so the pending prefetch timer and cancel token
     // live in thread-local state rather than on every navigation closure.
+    // Neighbour prefetch belongs to the lightbox's navigation, not to a
+    // `ViewerPane`.
     static PREFETCH_SOURCE: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
     static PREFETCH_CANCEL: RefCell<Vec<Arc<ViewerRequestLease>>> = const { RefCell::new(Vec::new()) };
 }
@@ -1316,7 +1314,7 @@ fn schedule_lightbox_prefetch(
         // Do not launch either neighbor until the requested photo has
         // completed its foreground decode. This timer is NOT a navigation
         // delay: show_photo() started the selected decode immediately.
-        if VIEWER_FOREGROUND_GENERATION.load(Ordering::Acquire) != 0 {
+        if viewer_foreground_pending() {
             return glib::ControlFlow::Continue;
         }
         PREFETCH_SOURCE.with(|slot| {

@@ -33,7 +33,7 @@ fn photo(path: &str, id: i64, available: bool) -> PhotoObject {
 
 fn texture(lightbox: &Lightbox) -> gtk::gdk::Texture {
     lightbox
-        .picture
+        .pane.picture
         .paintable()
         .expect("offline preview should be visible")
         .downcast::<gtk::gdk::Texture>()
@@ -64,11 +64,11 @@ fn offline_lightbox_shows_cached_thumbnail_instead_of_blank() {
         (80, 60)
     );
     assert!(
-        lightbox.picture.width() > 80,
+        lightbox.pane.picture.width() > 80,
         "preview should fit the lightbox"
     );
     assert!(
-        lightbox.display_texture_cache.borrow().is_empty(),
+        lightbox.pane.display_texture_cache.borrow().is_empty(),
         "thumbnail must not pollute full-quality cache"
     );
     lightbox.close();
@@ -110,27 +110,27 @@ fn offline_navigation_clears_previous_photo_when_cache_is_missing() {
     lightbox.set_unavailable_handler(move |photo, _| clicked_for_handler.set(photo.id()));
     lightbox.open(vec![photo(&source, 1, false), photo(&missing, 2, false)], 0);
     settle();
-    assert!(lightbox.offline.badge.is_visible());
-    assert!(lightbox.offline.notice.label().contains("Cached thumbnail"));
-    lightbox.offline.badge.emit_clicked();
+    assert!(lightbox.pane.offline.badge.is_visible());
+    assert!(lightbox.pane.offline.notice.label().contains("Cached thumbnail"));
+    lightbox.pane.offline.badge.emit_clicked();
     assert_eq!(clicked.get(), 1);
     lightbox.navigate_photo(1);
     settle();
-    assert!(lightbox.picture.paintable().is_none());
+    assert!(lightbox.pane.picture.paintable().is_none());
     assert_eq!(
-        lightbox.offline.notice.label(),
+        lightbox.pane.offline.notice.label(),
         "Original unavailable — no cached preview"
     );
     assert!(lightbox.key_navigation_ready.get());
-    lightbox.offline.badge.emit_clicked();
+    lightbox.pane.offline.badge.emit_clicked();
     assert_eq!(clicked.get(), 2, "badge must refer to the current photo");
     assert_eq!(crate::source::original_read_count(), reads);
     lightbox.navigate_photo(-1);
     settle();
     assert_eq!(texture(&lightbox).width(), 80);
     lightbox.close();
-    assert!(!lightbox.offline.badge.is_visible());
-    assert!(lightbox.offline.tracked_photo.borrow().is_none());
+    assert!(!lightbox.pane.offline.badge.is_visible());
+    assert!(lightbox.pane.offline.tracked_photo.borrow().is_none());
     window.close();
     let _ = std::fs::remove_file(cache);
 }
@@ -159,9 +159,9 @@ fn offline_preview_uses_selected_thumbnail_cache_and_applies_rotation() {
     std::fs::write(&cache, b"not an image").unwrap();
     lightbox.refresh_current();
     settle();
-    assert!(lightbox.picture.paintable().is_none());
+    assert!(lightbox.pane.picture.paintable().is_none());
     assert_eq!(
-        lightbox.offline.notice.label(),
+        lightbox.pane.offline.notice.label(),
         "Original unavailable — no cached preview"
     );
     image::RgbImage::from_pixel(80, 60, image::Rgb([20, 90, 180]))
@@ -193,19 +193,19 @@ fn offline_preview_stale_completion_cannot_replace_a_new_photo() {
     lightbox.root.set_visible(true);
     settle();
     show_offline_preview(
-        &lightbox.picture,
+        &lightbox.pane.picture,
         photo(&source, 1, false),
         &lightbox.root,
-        lightbox.zoom.clone(),
-        lightbox.load_generation.clone(),
+        lightbox.pane.zoom.clone(),
+        lightbox.pane.load_generation.clone(),
         0,
-        lightbox.offline.clone(),
+        lightbox.pane.offline.clone(),
         true,
         None,
         None,
     );
     // Invalidate before the worker can publish its result on GTK's context.
-    lightbox.load_generation.set(1);
+    lightbox.pane.load_generation.set(1);
     let sentinel = gtk::gdk::MemoryTexture::new(
         10,
         10,
@@ -213,11 +213,11 @@ fn offline_preview_stale_completion_cannot_replace_a_new_photo() {
         &glib::Bytes::from_owned(vec![255; 400]),
         40,
     );
-    lightbox.picture.set_paintable(Some(&sentinel));
-    lightbox.offline.online();
+    lightbox.pane.picture.set_paintable(Some(&sentinel));
+    lightbox.pane.offline.online();
     settle();
     assert_eq!(texture(&lightbox).width(), 10);
-    assert!(!lightbox.offline.badge.is_visible());
+    assert!(!lightbox.pane.offline.badge.is_visible());
     lightbox.close();
     window.close();
     let _ = std::fs::remove_file(cache);
@@ -242,9 +242,9 @@ fn offline_lightbox_reloads_original_when_source_reconnects() {
     selected.set_original_available(true);
     settle();
     assert!(texture(&lightbox).width() > 80);
-    assert!(!lightbox.offline.badge.is_visible());
-    assert!(!lightbox.offline.notice.is_visible());
-    assert!(!lightbox.display_texture_cache.borrow().is_empty());
+    assert!(!lightbox.pane.offline.badge.is_visible());
+    assert!(!lightbox.pane.offline.notice.is_visible());
+    assert!(!lightbox.pane.display_texture_cache.borrow().is_empty());
     lightbox.close();
     window.close();
     let _ = std::fs::remove_file(cache);
@@ -269,7 +269,7 @@ fn offline_lightbox_retry_checks_a_restored_individual_file() {
     lightbox.retry_current_original();
     settle();
     assert!(selected.original_available());
-    assert!(!lightbox.offline.badge.is_visible());
+    assert!(!lightbox.pane.offline.badge.is_visible());
     assert!(texture(&lightbox).width() > 80);
     lightbox.close();
     window.close();
@@ -290,14 +290,14 @@ fn offline_preview_handles_disconnect_during_open_but_not_corrupt_originals() {
     lightbox.open(vec![selected.clone()], 0);
     settle();
     assert_eq!(texture(&lightbox).width(), 80);
-    assert!(lightbox.offline.badge.is_visible());
+    assert!(lightbox.pane.offline.badge.is_visible());
     assert!(!selected.original_available());
     // Existing, readable files with invalid image data are not offline.
     std::fs::write(&absent, b"not an image").unwrap();
     selected.set_original_available(true);
     settle();
-    assert!(lightbox.picture.paintable().is_none());
-    assert!(!lightbox.offline.badge.is_visible());
+    assert!(lightbox.pane.picture.paintable().is_none());
+    assert!(!lightbox.pane.offline.badge.is_visible());
     assert!(selected.original_available());
     lightbox.close();
     window.close();
@@ -324,21 +324,21 @@ fn online_offline_online_navigation_never_retains_another_photos_thumbnail() {
     );
     settle();
     assert!(texture(&lightbox).width() > 80);
-    assert!(!lightbox.offline.badge.is_visible());
+    assert!(!lightbox.pane.offline.badge.is_visible());
     lightbox.navigate_photo(1);
     settle();
     assert_eq!(texture(&lightbox).width(), 80);
-    assert!(lightbox.offline.badge.is_visible());
+    assert!(lightbox.pane.offline.badge.is_visible());
     // Force an online cache miss to exercise the pending original load.
-    lightbox.display_texture_cache.borrow_mut().clear();
+    lightbox.pane.display_texture_cache.borrow_mut().clear();
     lightbox.navigate_photo(-1);
     assert!(
-        lightbox.picture.paintable().is_none(),
+        lightbox.pane.picture.paintable().is_none(),
         "previous offline thumbnail leaked into online load"
     );
     settle();
     assert!(texture(&lightbox).width() > 80);
-    assert!(!lightbox.offline.badge.is_visible());
+    assert!(!lightbox.pane.offline.badge.is_visible());
     lightbox.close();
     window.close();
     let _ = std::fs::remove_file(cache);
@@ -359,7 +359,7 @@ fn reconnect_before_cached_completion_does_not_restore_offline_state() {
     let lightbox = Lightbox::new();
     let window = window(&lightbox);
     lightbox.photos.replace(vec![selected.clone()]);
-    lightbox.offline.track(&selected);
+    lightbox.pane.offline.track(&selected);
     lightbox.root.set_visible(true);
     settle();
     let request = crate::thumbnail_display::request_for(
@@ -374,14 +374,14 @@ fn reconnect_before_cached_completion_does_not_restore_offline_state() {
         true,
     );
     let pending_preview = load_cached_lightbox_preview(&request).unwrap();
-    let expected_revision = lightbox.offline.availability_revision.get();
+    let expected_revision = lightbox.pane.offline.availability_revision.get();
     selected.set_original_available(true);
     apply_offline_preview_result(
-        &lightbox.picture,
+        &lightbox.pane.picture,
         &selected,
         &lightbox.root,
         0.0,
-        &lightbox.offline,
+        &lightbox.pane.offline,
         true,
         expected_revision,
         Some(Some(pending_preview)),
@@ -391,7 +391,7 @@ fn reconnect_before_cached_completion_does_not_restore_offline_state() {
         "cached completion reverted reconnection"
     );
     settle();
-    assert!(!lightbox.offline.badge.is_visible());
+    assert!(!lightbox.pane.offline.badge.is_visible());
     assert!(texture(&lightbox).width() > 80);
     lightbox.close();
     window.close();
@@ -414,7 +414,7 @@ fn decode_failure_fallback_cannot_undo_a_later_reconnection() {
     let lightbox = Lightbox::new();
     let window = window(&lightbox);
     lightbox.photos.replace(vec![selected.clone()]);
-    lightbox.offline.track(&selected);
+    lightbox.pane.offline.track(&selected);
     lightbox.root.set_visible(true);
     settle();
     let request = crate::thumbnail_display::request_for(
@@ -429,17 +429,17 @@ fn decode_failure_fallback_cannot_undo_a_later_reconnection() {
         true,
     );
     let pending_preview = load_cached_lightbox_preview(&request).unwrap();
-    let expected_revision = lightbox.offline.availability_revision.get();
+    let expected_revision = lightbox.pane.offline.availability_revision.get();
     // Source probe completed offline; availability then changed before GTK
     // could publish the worker's cached result.
     selected.set_original_available(false);
     selected.set_original_available(true);
     apply_offline_preview_result(
-        &lightbox.picture,
+        &lightbox.pane.picture,
         &selected,
         &lightbox.root,
         0.0,
-        &lightbox.offline,
+        &lightbox.pane.offline,
         false,
         expected_revision,
         Some(Some(pending_preview)),
@@ -449,7 +449,7 @@ fn decode_failure_fallback_cannot_undo_a_later_reconnection() {
         "decode-failure fallback reverted reconnection"
     );
     settle();
-    assert!(!lightbox.offline.badge.is_visible());
+    assert!(!lightbox.pane.offline.badge.is_visible());
     assert!(texture(&lightbox).width() > 80);
     lightbox.close();
     window.close();
@@ -490,16 +490,16 @@ fn lightbox_one_to_one_recipe_refresh_preserves_panned_viewport() {
     settle();
     lightbox.set_one_to_one(true);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline && lightbox.native_texture.borrow().is_none() {
+    while Instant::now() < deadline && lightbox.pane.native_texture.borrow().is_none() {
         settle();
     }
     assert!(
-        lightbox.native_texture.borrow().is_some(),
+        lightbox.pane.native_texture.borrow().is_some(),
         "native texture should load"
     );
     settle();
-    let hadj = lightbox.picture_viewport.hadjustment();
-    let vadj = lightbox.picture_viewport.vadjustment();
+    let hadj = lightbox.pane.picture_viewport.hadjustment();
+    let vadj = lightbox.pane.picture_viewport.vadjustment();
     assert!(hadj.upper() > hadj.page_size());
     assert!(vadj.upper() > vadj.page_size());
     hadj.set_value(185.0);
@@ -512,20 +512,20 @@ fn lightbox_one_to_one_recipe_refresh_preserves_panned_viewport() {
     recipe.fill_light = 0.45;
     selected.set_edit_recipe(recipe.encode());
     lightbox.refresh_current_after_edit();
-    let generation = lightbox.load_generation.get();
+    let generation = lightbox.pane.load_generation.get();
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline
         && lightbox
-            .native_texture
+            .pane.native_texture
             .borrow()
             .as_ref()
             .is_none_or(|cache| cache.edit_recipe != recipe.encode())
     {
         settle();
     }
-    assert_eq!(lightbox.load_generation.get(), generation);
+    assert_eq!(lightbox.pane.load_generation.get(), generation);
     assert!(lightbox
-        .native_texture
+        .pane.native_texture
         .borrow()
         .as_ref()
         .is_some_and(|cache| cache.edit_recipe == recipe.encode()));

@@ -64,7 +64,7 @@ fn pump(duration: Duration) {
 
 fn shown(lightbox: &Lightbox) -> Option<gtk::gdk::Texture> {
     lightbox
-        .picture
+        .pane.picture
         .paintable()
         .and_then(|paintable| paintable.downcast::<gtk::gdk::Texture>().ok())
 }
@@ -112,7 +112,7 @@ fn wait_present(
     shown_at: Instant,
 ) -> u128 {
     let context = glib::MainContext::default();
-    lightbox.picture.queue_draw();
+    lightbox.pane.picture.queue_draw();
     loop {
         while context.pending() {
             context.iteration(false);
@@ -149,7 +149,7 @@ fn navigate_step(
         if display.is_none() && shown(lightbox) != before {
             display = Some(started.elapsed().as_millis());
             shown_at = Some(Instant::now());
-            lightbox.picture.queue_draw();
+            lightbox.pane.picture.queue_draw();
         } else if let (Some(shown_at), None) = (shown_at, present) {
             if let Some(at) = painted.get().filter(|at| *at > shown_at) {
                 present = Some(at.duration_since(started).as_millis());
@@ -340,7 +340,7 @@ fn bench_lightbox_large_images() {
             }
             // The foreground generation returns to 0 once the last photo shows.
             let context = glib::MainContext::default();
-            while VIEWER_FOREGROUND_GENERATION.load(Ordering::Acquire) != 0 {
+            while viewer_foreground_pending() {
                 while context.pending() {
                     context.iteration(false);
                 }

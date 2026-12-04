@@ -45,7 +45,7 @@ mod viewer_presentation_tests {
         window.present();
         let context = glib::MainContext::default();
         let deadline = Instant::now() + Duration::from_secs(3);
-        while lightbox.picture_viewport.width() == 0 && Instant::now() < deadline {
+        while lightbox.pane.picture_viewport.width() == 0 && Instant::now() < deadline {
             context.iteration(false);
         }
         let photo: PhotoObject = glib::Object::builder()
@@ -64,8 +64,8 @@ mod viewer_presentation_tests {
         let fit = gtk::gdk::MemoryTexture::new(
             1, 1, gtk::gdk::MemoryFormat::R8g8b8a8, &bytes, 4,
         );
-        lightbox.picture.set_paintable(Some(&fit));
-        *lightbox.native_texture.borrow_mut() = Some(NativeTextureCache {
+        lightbox.pane.picture.set_paintable(Some(&fit));
+        *lightbox.pane.native_texture.borrow_mut() = Some(NativeTextureCache {
             path: "/test/native-changed.jpg".into(),
             mtime: 1,
             size_bytes: 2,
@@ -74,8 +74,8 @@ mod viewer_presentation_tests {
             texture: old,
         });
         lightbox.set_one_to_one(true);
-        assert!(lightbox.one_to_one_active.get());
-        assert_eq!(picture_intrinsic_dimensions(&lightbox.picture), (1, 1));
+        assert!(lightbox.pane.one_to_one_active.get());
+        assert_eq!(picture_intrinsic_dimensions(&lightbox.pane.picture), (1, 1));
         window.close();
     }
 
@@ -121,7 +121,7 @@ mod viewer_presentation_tests {
         }
         let clock = window.frame_clock().expect("mapped window has frame clock");
         assert!(
-            lightbox.picture.is_mapped(),
+            lightbox.pane.picture.is_mapped(),
             "viewer picture must be mapped"
         );
         let photo = |id: i64| -> PhotoObject {
@@ -166,7 +166,7 @@ mod viewer_presentation_tests {
                 viewer_decode_target(&lightbox.root, 0, false);
             for (photo, texture) in [(&first, &first_texture), (&second, &second_texture)] {
                 display_texture_cache_insert(
-                    &lightbox.display_texture_cache,
+                    &lightbox.pane.display_texture_cache,
                     photo.path(),
                     1,
                     2,
@@ -180,7 +180,7 @@ mod viewer_presentation_tests {
             let started = Instant::now();
             let measured = Rc::new(Cell::new(None::<Duration>));
             let measured_for_frame = measured.clone();
-            let picture = lightbox.picture.clone();
+            let picture = lightbox.pane.picture.clone();
             let handler = Rc::new(RefCell::new(None));
             let handler_for_frame = handler.clone();
             let clock_for_frame = clock.clone();
@@ -621,12 +621,12 @@ mod one_to_one_layout_regression {
         // Mount only the image viewport here. Wayland may choose a larger
         // initial window than requested, so use a native image larger than
         // the mapped viewport instead of assuming a 200x120 allocation.
-        lightbox.root.remove_overlay(&lightbox.picture_viewport);
-        lightbox.picture_viewport.set_size_request(200, 120);
+        lightbox.root.remove_overlay(&lightbox.pane.picture_viewport);
+        lightbox.pane.picture_viewport.set_size_request(200, 120);
         let window = gtk::Window::builder()
             .default_width(200)
             .default_height(120)
-            .child(&lightbox.picture_viewport)
+            .child(&lightbox.pane.picture_viewport)
             .build();
         window.present();
         settle();
@@ -644,10 +644,10 @@ mod one_to_one_layout_regression {
             &preview_bytes,
             200 * 4,
         );
-        lightbox.picture.set_paintable(Some(&preview));
-        lightbox.picture.set_can_shrink(true);
+        lightbox.pane.picture.set_paintable(Some(&preview));
+        lightbox.pane.picture.set_can_shrink(true);
         fit_picture(
-            &lightbox.picture,
+            &lightbox.pane.picture,
             std::slice::from_ref(&photo),
             0,
             200,
@@ -665,35 +665,35 @@ mod one_to_one_layout_regression {
             &native_bytes,
             1200 * 4,
         );
-        lightbox.picture.set_paintable(Some(&native));
-        lightbox.picture.set_can_shrink(true);
+        lightbox.pane.picture.set_paintable(Some(&native));
+        lightbox.pane.picture.set_can_shrink(true);
         fit_centered_picture(
-            &lightbox.picture,
-            &lightbox.picture_viewport,
+            &lightbox.pane.picture,
+            &lightbox.pane.picture_viewport,
             std::slice::from_ref(&photo),
             0,
-            lightbox.picture_viewport.width(),
-            lightbox.picture_viewport.height(),
+            lightbox.pane.picture_viewport.width(),
+            lightbox.pane.picture_viewport.height(),
             -1.0,
             "test-one-to-one",
         );
         settle();
 
         let bounds = lightbox
-            .picture
-            .compute_bounds(&lightbox.picture_viewport)
+            .pane.picture
+            .compute_bounds(&lightbox.pane.picture_viewport)
             .unwrap();
-        let h = lightbox.picture_viewport.hadjustment();
-        let v = lightbox.picture_viewport.vadjustment();
+        let h = lightbox.pane.picture_viewport.hadjustment();
+        let v = lightbox.pane.picture_viewport.vadjustment();
         eprintln!(
             "1:1 regression geometry: root={:?} scroll={:?} picture={:?} bounds={bounds:?} request={:?} h={}/{}/{}/{} v={}/{}/{}/{}",
             (lightbox.root.width(), lightbox.root.height()),
             (
-                lightbox.picture_viewport.width(),
-                lightbox.picture_viewport.height()
+                lightbox.pane.picture_viewport.width(),
+                lightbox.pane.picture_viewport.height()
             ),
-            (lightbox.picture.width(), lightbox.picture.height()),
-            lightbox.picture.size_request(),
+            (lightbox.pane.picture.width(), lightbox.pane.picture.height()),
+            lightbox.pane.picture.size_request(),
             h.value(), h.lower(), h.upper(), h.page_size(),
             v.value(), v.lower(), v.upper(), v.page_size(),
         );
@@ -701,8 +701,8 @@ mod one_to_one_layout_regression {
         assert!((bounds.y() + v.value() as f32).abs() < 1.0);
         // The window manager and window decorations determine the actual
         // content allocation; set_default_size does not guarantee 200×120.
-        let (native_width, native_height) = lightbox.picture.size_request();
-        let scale = surface_scale(&lightbox.picture);
+        let (native_width, native_height) = lightbox.pane.picture.size_request();
+        let scale = surface_scale(&lightbox.pane.picture);
         assert!(h.page_size() < f64::from(native_width), "test must overflow horizontally");
         assert!(v.page_size() < f64::from(native_height), "test must overflow vertically");
         assert!((f64::from(native_width) * scale - 1200.0).abs() <= scale);
@@ -715,26 +715,26 @@ mod one_to_one_layout_regression {
         // Ctrl+wheel uses positive fit-relative zoom factors. Each step must
         // position the newly sized picture before the next pointer event,
         // including consecutive zoom-in, zoom-out, and return-to-Fit steps.
-        lightbox.picture.set_can_shrink(true);
+        lightbox.pane.picture.set_can_shrink(true);
         for zoom in [0.0, 3.0, 4.0, 5.0, 4.0, 3.0, 0.0] {
             fit_centered_picture(
-                &lightbox.picture,
-                &lightbox.picture_viewport,
+                &lightbox.pane.picture,
+                &lightbox.pane.picture_viewport,
                 std::slice::from_ref(&photo),
                 0,
-                lightbox.picture_viewport.width(),
-                lightbox.picture_viewport.height(),
+                lightbox.pane.picture_viewport.width(),
+                lightbox.pane.picture_viewport.height(),
                 zoom,
                 "ctrl-wheel",
             );
             settle();
             let bounds = lightbox
-                .picture
-                .compute_bounds(&lightbox.picture_viewport)
+                .pane.picture
+                .compute_bounds(&lightbox.pane.picture_viewport)
                 .unwrap();
-            let expected_h = ((f64::from(lightbox.picture.width()) - h.page_size())
+            let expected_h = ((f64::from(lightbox.pane.picture.width()) - h.page_size())
                 .max(0.0) / 2.0).round_ties_even();
-            let expected_v = ((f64::from(lightbox.picture.height()) - v.page_size())
+            let expected_v = ((f64::from(lightbox.pane.picture.height()) - v.page_size())
                 .max(0.0) / 2.0).round_ties_even();
             assert!((h.value() - expected_h).abs() < 1.0, "zoom={zoom}, h={h:?}");
             assert!((v.value() - expected_v).abs() < 1.0, "zoom={zoom}, v={v:?}");
@@ -833,27 +833,27 @@ mod one_to_one_quality_regression {
         window.set_child(Some(&lightbox.root));
         window.present();
         lightbox.open(vec![photo], 0);
-        let scale = surface_scale(&lightbox.picture);
+        let scale = surface_scale(&lightbox.pane.picture);
         let expected_fit_size = (
             (640.0 / scale).round() as i32,
             (426.0 / scale).round() as i32,
         );
         let context = glib::MainContext::default();
         let deadline = Instant::now() + Duration::from_secs(5);
-        while (picture_intrinsic_dimensions(&lightbox.picture) != (640, 426)
-            || lightbox.picture.size_request() != expected_fit_size)
+        while (picture_intrinsic_dimensions(&lightbox.pane.picture) != (640, 426)
+            || lightbox.pane.picture.size_request() != expected_fit_size)
             && Instant::now() < deadline {
             while context.pending() { context.iteration(false); }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(picture_intrinsic_dimensions(&lightbox.picture), (640, 426));
-        assert_eq!(lightbox.picture.size_request(), expected_fit_size,
+        assert_eq!(picture_intrinsic_dimensions(&lightbox.pane.picture), (640, 426));
+        assert_eq!(lightbox.pane.picture.size_request(), expected_fit_size,
             "Fit must not enlarge the recovered preview to fill the lightbox");
         lightbox.set_one_to_one(true);
-        assert!(!lightbox.one_to_one_active.get(),
+        assert!(!lightbox.pane.one_to_one_active.get(),
             "1:1 should remain off when the whole photo already fits");
-        assert_eq!(picture_intrinsic_dimensions(&lightbox.picture), (640, 426));
-        assert_eq!(lightbox.zoom.get(), 0.0);
+        assert_eq!(picture_intrinsic_dimensions(&lightbox.pane.picture), (640, 426));
+        assert_eq!(lightbox.pane.zoom.get(), 0.0);
         window.close();
         std::fs::remove_file(path).unwrap();
     }
@@ -882,38 +882,38 @@ mod one_to_one_quality_regression {
         lightbox.open(vec![photo], 0);
         let context = glib::MainContext::default();
         let deadline = Instant::now() + Duration::from_secs(5);
-        while (lightbox.picture.paintable().is_none()
-            || picture_intrinsic_dimensions(&lightbox.picture).0 >= 800)
+        while (lightbox.pane.picture.paintable().is_none()
+            || picture_intrinsic_dimensions(&lightbox.pane.picture).0 >= 800)
             && Instant::now() < deadline {
             while context.pending() { context.iteration(false); }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(lightbox.picture.paintable().is_some());
-        assert!(picture_intrinsic_dimensions(&lightbox.picture).0 < 800);
-        let fit_size = lightbox.picture.size_request();
-        lightbox.zoom_pointer.set(Some((58.0, 47.0)));
+        assert!(lightbox.pane.picture.paintable().is_some());
+        assert!(picture_intrinsic_dimensions(&lightbox.pane.picture).0 < 800);
+        let fit_size = lightbox.pane.picture.size_request();
+        lightbox.pane.zoom_pointer.set(Some((58.0, 47.0)));
         let anchor = capture_viewport_zoom_anchor(
-            &lightbox.picture,
-            &lightbox.picture_viewport,
-            lightbox.zoom_pointer.get(),
+            &lightbox.pane.picture,
+            &lightbox.pane.picture_viewport,
+            lightbox.pane.zoom_pointer.get(),
         );
         lightbox.set_one_to_one(true);
-        assert!(lightbox.one_to_one_active.get());
-        assert!(lightbox.picture.paintable().is_some(),
+        assert!(lightbox.pane.one_to_one_active.get());
+        assert!(lightbox.pane.picture.paintable().is_some(),
             "the Fit preview must remain visible until native pixels are ready");
-        assert_eq!(lightbox.picture.size_request(), fit_size,
+        assert_eq!(lightbox.pane.picture.size_request(), fit_size,
             "1:1 must not resize the fitted preview before native decode");
-        assert!(lightbox.picture.can_shrink(),
+        assert!(lightbox.pane.picture.can_shrink(),
             "the preview must stay fitted until native pixels arrive");
         let deadline = Instant::now() + Duration::from_secs(5);
-        while picture_intrinsic_dimensions(&lightbox.picture) != (800, 600)
+        while picture_intrinsic_dimensions(&lightbox.pane.picture) != (800, 600)
             && Instant::now() < deadline {
             while context.pending() { context.iteration(false); }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(picture_intrinsic_dimensions(&lightbox.picture), (800, 600));
-        let display_scale = surface_scale(&lightbox.picture);
-        let (logical_width, logical_height) = lightbox.picture.size_request();
+        assert_eq!(picture_intrinsic_dimensions(&lightbox.pane.picture), (800, 600));
+        let display_scale = surface_scale(&lightbox.pane.picture);
+        let (logical_width, logical_height) = lightbox.pane.picture.size_request();
         assert!(
             (f64::from(logical_width) * display_scale - 800.0).abs() <= display_scale,
             "1:1 width must map to native source pixels at surface scale {display_scale}: request={logical_width}"
@@ -924,39 +924,39 @@ mod one_to_one_quality_regression {
         );
         let expected_h = zoom_axis_value_at_pointer(
             f64::from(anchor.old_width),
-            f64::from(lightbox.picture.size_request().0),
+            f64::from(lightbox.pane.picture.size_request().0),
             anchor.old_h_value,
             anchor.old_h_lower,
             anchor.old_h_page,
-            lightbox.picture_viewport.hadjustment().lower(),
-            lightbox.picture_viewport.hadjustment().page_size(),
+            lightbox.pane.picture_viewport.hadjustment().lower(),
+            lightbox.pane.picture_viewport.hadjustment().page_size(),
             anchor.pointer_x,
         );
         let expected_v = zoom_axis_value_at_pointer(
             f64::from(anchor.old_height),
-            f64::from(lightbox.picture.size_request().1),
+            f64::from(lightbox.pane.picture.size_request().1),
             anchor.old_v_value,
             anchor.old_v_lower,
             anchor.old_v_page,
-            lightbox.picture_viewport.vadjustment().lower(),
-            lightbox.picture_viewport.vadjustment().page_size(),
+            lightbox.pane.picture_viewport.vadjustment().lower(),
+            lightbox.pane.picture_viewport.vadjustment().page_size(),
             anchor.pointer_y,
         );
-        assert!((lightbox.picture_viewport.hadjustment().value() - expected_h).abs() < 1.0);
-        assert!((lightbox.picture_viewport.vadjustment().value() - expected_v).abs() < 1.0);
-        assert!(lightbox.picture.can_shrink(),
+        assert!((lightbox.pane.picture_viewport.hadjustment().value() - expected_h).abs() < 1.0);
+        assert!((lightbox.pane.picture_viewport.vadjustment().value() - expected_v).abs() < 1.0);
+        assert!(lightbox.pane.picture.can_shrink(),
             "native texture must scale into the logical allocation used for physical 1:1");
         lightbox.set_one_to_one(false);
-        assert!(picture_intrinsic_dimensions(&lightbox.picture).0 < 800,
+        assert!(picture_intrinsic_dimensions(&lightbox.pane.picture).0 < 800,
             "returning to fit must restore the fit-sized processed preview");
-        assert!(lightbox.picture.can_shrink(),
+        assert!(lightbox.pane.picture.can_shrink(),
             "fit preview must be shrinkable after leaving 1:1 mode");
-        assert_eq!(lightbox.picture.halign(), gtk::Align::Center,
+        assert_eq!(lightbox.pane.picture.halign(), gtk::Align::Center,
             "fit preview must be horizontally centered after leaving 1:1 mode");
-        assert_eq!(lightbox.picture.valign(), gtk::Align::Center,
+        assert_eq!(lightbox.pane.picture.valign(), gtk::Align::Center,
             "fit preview must be vertically centered after leaving 1:1 mode");
         lightbox.set_one_to_one(true);
-        assert!(lightbox.picture.paintable().is_some(),
+        assert!(lightbox.pane.picture.paintable().is_some(),
             "the second 1:1 activation must reuse the native texture without blanking");
         window.close();
         std::fs::remove_file(path).unwrap();
@@ -1014,58 +1014,58 @@ mod wheel_quality_regression {
             assert!(condition(), "timed out waiting for {label}");
         };
         settle_until("initial preview", &|| {
-            lightbox.key_navigation_ready.get() && lightbox.picture.paintable().is_some()
+            lightbox.key_navigation_ready.get() && lightbox.pane.picture.paintable().is_some()
         });
-        let fit_dimensions = picture_intrinsic_dimensions(&lightbox.picture);
+        let fit_dimensions = picture_intrinsic_dimensions(&lightbox.pane.picture);
         assert!(
             fit_dimensions.0 < 800,
             "test must start with a reduced fit preview"
         );
-        lightbox.zoom_pointer.set(Some((42.0, 54.0)));
+        lightbox.pane.zoom_pointer.set(Some((42.0, 54.0)));
         let anchor = capture_viewport_zoom_anchor(
-            &lightbox.picture,
-            &lightbox.picture_viewport,
-            lightbox.zoom_pointer.get(),
+            &lightbox.pane.picture,
+            &lightbox.pane.picture_viewport,
+            lightbox.pane.zoom_pointer.get(),
         );
         // This public scale request shares the zoom render path used by both
         // Ctrl+wheel and the InfoBar slider.
         let zoom_scale = lightbox.current_fit_scale() * 1.12;
         lightbox.request_slider_zoom(zoom_scale);
-        settle_until("zoom request", &|| lightbox.zoom.get() > 0.0);
-        assert!(!lightbox.one_to_one_active.get());
+        settle_until("zoom request", &|| lightbox.pane.zoom.get() > 0.0);
+        assert!(!lightbox.pane.one_to_one_active.get());
         settle_until("zoom-sized edited pixels", &|| {
-            let dimensions = picture_intrinsic_dimensions(&lightbox.picture);
+            let dimensions = picture_intrinsic_dimensions(&lightbox.pane.picture);
             dimensions.0 > fit_dimensions.0 && dimensions.0 < 800
         });
         let expected_h = zoom_axis_value_at_pointer(
             f64::from(anchor.old_width),
-            f64::from(lightbox.picture.size_request().0),
+            f64::from(lightbox.pane.picture.size_request().0),
             anchor.old_h_value,
             anchor.old_h_lower,
             anchor.old_h_page,
-            lightbox.picture_viewport.hadjustment().lower(),
-            lightbox.picture_viewport.hadjustment().page_size(),
+            lightbox.pane.picture_viewport.hadjustment().lower(),
+            lightbox.pane.picture_viewport.hadjustment().page_size(),
             anchor.pointer_x,
         );
         let expected_v = zoom_axis_value_at_pointer(
             f64::from(anchor.old_height),
-            f64::from(lightbox.picture.size_request().1),
+            f64::from(lightbox.pane.picture.size_request().1),
             anchor.old_v_value,
             anchor.old_v_lower,
             anchor.old_v_page,
-            lightbox.picture_viewport.vadjustment().lower(),
-            lightbox.picture_viewport.vadjustment().page_size(),
+            lightbox.pane.picture_viewport.vadjustment().lower(),
+            lightbox.pane.picture_viewport.vadjustment().page_size(),
             anchor.pointer_y,
         );
-        assert!((lightbox.picture_viewport.hadjustment().value() - expected_h).abs() < 1.0);
-        assert!((lightbox.picture_viewport.vadjustment().value() - expected_v).abs() < 1.0);
-        assert!(lightbox.native_texture.borrow().is_none(),
+        assert!((lightbox.pane.picture_viewport.hadjustment().value() - expected_h).abs() < 1.0);
+        assert!((lightbox.pane.picture_viewport.vadjustment().value() - expected_v).abs() < 1.0);
+        assert!(lightbox.pane.native_texture.borrow().is_none(),
             "wheel zoom below 1:1 should keep the native-resolution cache reserved for 1:1"
         );
         assert_eq!(recipe.encode(), photo.edit_recipe());
         lightbox.request_slider_zoom(lightbox.current_fit_scale());
         settle_until("fit preview restored after zoom", &|| {
-            picture_intrinsic_dimensions(&lightbox.picture) == fit_dimensions
+            picture_intrinsic_dimensions(&lightbox.pane.picture) == fit_dimensions
         });
         window.close();
         std::fs::remove_file(path).unwrap();
@@ -1149,19 +1149,19 @@ mod opening_transition_regression {
             });
             let (frame_width, frame_height) =
                 transition(&lightbox.root).unwrap().requested_frame_size();
-            assert!(frame_width <= lightbox.picture.width_request());
-            assert!(frame_height <= lightbox.picture.height_request());
+            assert!(frame_width <= lightbox.pane.picture.width_request());
+            assert!(frame_height <= lightbox.pane.picture.height_request());
             spin_until("animation finished", || {
-                !has_transition(&lightbox.root) && lightbox.picture.opacity() >= 0.999
+                !has_transition(&lightbox.root) && lightbox.pane.picture.opacity() >= 0.999
             });
-            assert!(lightbox.picture.paintable().is_some());
+            assert!(lightbox.pane.picture.paintable().is_some());
             let settings = window.settings();
             let animations = settings.is_gtk_enable_animations();
             settings.set_gtk_enable_animations(false);
             lightbox.open_from_source(vec![photo], 0, Some((source.upcast(), texture.upcast())));
-            spin_until("instant opening", || lightbox.picture.paintable().is_some());
+            spin_until("instant opening", || lightbox.pane.picture.paintable().is_some());
             assert!(!has_transition(&lightbox.root));
-            assert_eq!(lightbox.picture.opacity(), 1.0);
+            assert_eq!(lightbox.pane.picture.opacity(), 1.0);
             settings.set_gtk_enable_animations(animations);
             window.close();
             std::fs::remove_file(path).unwrap();
@@ -1264,18 +1264,18 @@ mod opening_transition_regression {
             );
 
             spin_until("opening transition overlay", || has_transition(&lightbox.root));
-            assert_eq!(lightbox.picture.opacity(), 0.0);
+            assert_eq!(lightbox.pane.picture.opacity(), 0.0);
             assert!(has_transition(&lightbox.root));
-            spin_until("decoded viewer texture", || lightbox.picture.paintable().is_some());
+            spin_until("decoded viewer texture", || lightbox.pane.picture.paintable().is_some());
             if let Some(transition) = transition(&lightbox.root) {
                 let (frame_width, frame_height) = transition.requested_frame_size();
                 assert!(frame_width > 0 && frame_height > 0);
                 assert!(transition.snapshot_count() > 0);
-                assert_eq!(lightbox.picture.opacity(), 0.0);
+                assert_eq!(lightbox.pane.picture.opacity(), 0.0);
             }
             spin_until("decoded picture and completed handoff", || {
-                lightbox.picture.paintable().is_some()
-                    && lightbox.picture.opacity() >= 0.999
+                lightbox.pane.picture.paintable().is_some()
+                    && lightbox.pane.picture.opacity() >= 0.999
                     && !has_transition(&lightbox.root)
             });
             assert!(lightbox.root.is_visible());
@@ -1298,8 +1298,8 @@ mod opening_transition_regression {
             );
             spin_until("reopened cached transition", || has_transition(&lightbox.root));
             spin_until("cached image handoff completion", || {
-                lightbox.picture.paintable().is_some()
-                    && lightbox.picture.opacity() >= 0.999
+                lightbox.pane.picture.paintable().is_some()
+                    && lightbox.pane.picture.opacity() >= 0.999
                     && !has_transition(&lightbox.root)
             });
             assert!(lightbox.root.is_visible());

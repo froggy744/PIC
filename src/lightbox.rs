@@ -4,7 +4,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Condvar, Mutex, OnceLock,
 };
 use std::task::{Context, Poll, Waker};
@@ -105,9 +105,35 @@ fn set_zoom_state(zoom: &Cell<f64>, applied_native_scale: &Cell<f64>, value: f64
     });
 }
 static VIEWER_DECODE_GATE: OnceLock<DecodeSemaphore> = OnceLock::new();
-// Nonzero while the selected photo has a foreground decode outstanding.
-// Prefetch must not use decode slots while the user is waiting for a photo.
-static VIEWER_FOREGROUND_GENERATION: AtomicU64 = AtomicU64::new(0);
+// Per viewer pane: the load generation of its foreground decode while one is
+// outstanding. Prefetch must not use decode slots while the user is waiting
+// for a photo in any pane. Generations are only compared within one pane.
+static VIEWER_FOREGROUND: Mutex<Vec<(crate::thumbnail::ViewerPaneId, u64)>> =
+    Mutex::new(Vec::new());
+
+/// `pane` now waits for the foreground decode of `generation`; 0 means it
+/// waits for none.
+fn viewer_foreground_set(pane: crate::thumbnail::ViewerPaneId, generation: u64) {
+    let mut panes = VIEWER_FOREGROUND.lock().unwrap();
+    panes.retain(|(owner, _)| *owner != pane);
+    if generation != 0 {
+        panes.push((pane, generation));
+    }
+}
+
+/// The foreground decode of `generation` finished in `pane`; a newer one the
+/// pane started since stays outstanding.
+fn viewer_foreground_finish(pane: crate::thumbnail::ViewerPaneId, generation: u64) {
+    VIEWER_FOREGROUND
+        .lock()
+        .unwrap()
+        .retain(|entry| *entry != (pane, generation));
+}
+
+/// True while any pane waits for a foreground decode.
+fn viewer_foreground_pending() -> bool {
+    !VIEWER_FOREGROUND.lock().unwrap().is_empty()
+}
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct ViewerRequestKey {
@@ -199,10 +225,17 @@ impl ViewerRequest {
     }
 }
 
-/// Tell the decoder which photo is in front and which request owns its
-/// retained full-size pixels (`None` when it is shown from a cache).
-fn set_viewer_retain_front(key_path: &str, mtime: i64, size_bytes: i64, owner: Option<u64>) {
+/// Tell the decoder which photo is in front of `pane` and which request owns
+/// its retained full-size pixels (`None` when it is shown from a cache).
+fn set_viewer_retain_front(
+    pane: crate::thumbnail::ViewerPaneId,
+    key_path: &str,
+    mtime: i64,
+    size_bytes: i64,
+    owner: Option<u64>,
+) {
     crate::thumbnail::viewer_retain_front(
+        pane,
         key_path,
         crate::source::ViewerSourceFingerprint { mtime, size_bytes },
         owner,
@@ -400,39 +433,13 @@ fn navigation_step(current: usize, direction: i32, len: usize) -> usize {
 
 pub struct Lightbox {
     pub root: gtk::Overlay,
-    offline: Rc<OfflinePresentation>,
+    pane: ViewerPane,
     backdrop: gtk::Box,
-    picture: gtk::Picture,
-    picture_viewport: gtk::ScrolledWindow,
-    raw_loading_spinner: gtk::Spinner,
-    zoom_pointer: Rc<Cell<Option<(f64, f64)>>>,
-    pending_one_to_one_anchor: Rc<Cell<Option<ViewportZoomAnchor>>>,
     photos: Rc<RefCell<Vec<PhotoObject>>>,
     index: Rc<Cell<usize>>,
     last_width: Rc<Cell<i32>>,
     last_height: Rc<Cell<i32>>,
     opening_fit_pending: Rc<Cell<bool>>,
-    zoom: Rc<Cell<f64>>,
-    zoom_before_one_to_one: Rc<Cell<f64>>,
-    // Last native-image scale written by the manual zoom path, so a control
-    // that reports the same value again can be dropped before any geometry,
-    // metadata or layout work happens. Only `apply_manual_zoom_scale` knows the
-    // real value; every other writer goes through `set_zoom_state`, which
-    // invalidates it.
-    applied_native_scale: Rc<Cell<f64>>,
-    one_to_one_active: Rc<Cell<bool>>,
-    native_texture: Rc<RefCell<Option<NativeTextureCache>>>,
-    // A normal viewer decode is only viewport-sized. The first manual zoom
-    // starts one native-quality decode and shares it with every subsequent
-    // slider event instead of spawning duplicate full-resolution work.
-    native_quality_pending: Rc<Cell<bool>>,
-    // Invalidate zoom-render timers as the requested size changes so only
-    // the most recent size starts an expensive render after input settles.
-    zoom_render_debounce: Rc<Cell<u64>>,
-    zoom_render_lease: Rc<RefCell<Option<Arc<ViewerRequestLease>>>>,
-    display_texture_cache: DisplayTextureCache,
-    load_generation: Rc<Cell<u64>>,
-    decode_cancel: Rc<RefCell<Option<Arc<ViewerRequestLease>>>>,
     key_navigation_ready: Rc<Cell<bool>>,
     wheel_navigation: Rc<RefCell<WheelNavigationState>>,
     photo_changed: PhotoChangedHandler,
@@ -508,10 +515,39 @@ pub(super) struct ViewportZoomAnchor {
 }
 
 // Structural split only: included files remain in this module scope.
+include!("lightbox/pane.rs");
 include!("lightbox/impl.rs");
 include!("lightbox/render.rs");
 include!("lightbox/offline.rs");
 include!("lightbox/tests.rs");
+
+#[cfg(test)]
+mod foreground_tests {
+    use super::*;
+    use crate::thumbnail::ViewerPaneId;
+
+    #[test]
+    fn prefetch_waits_while_any_pane_has_a_foreground_decode() {
+        let a = ViewerPaneId::next();
+        let b = ViewerPaneId::next();
+        assert!(!viewer_foreground_pending());
+        viewer_foreground_set(a, 5);
+        viewer_foreground_set(b, 9);
+        assert!(viewer_foreground_pending());
+        // A finish for an older generation leaves the newer one pending.
+        viewer_foreground_finish(a, 4);
+        viewer_foreground_finish(b, 9);
+        assert!(viewer_foreground_pending(), "pane a still decoding");
+        viewer_foreground_finish(a, 5);
+        assert!(!viewer_foreground_pending());
+        // Generations are per pane: the same number in another pane is not it.
+        viewer_foreground_set(a, 7);
+        viewer_foreground_finish(b, 7);
+        assert!(viewer_foreground_pending(), "pane b finished pane a's decode");
+        viewer_foreground_set(a, 0);
+        assert!(!viewer_foreground_pending());
+    }
+}
 
 #[cfg(test)]
 #[path = "lightbox/offline_tests.rs"]

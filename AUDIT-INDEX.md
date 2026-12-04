@@ -193,12 +193,13 @@
 
 ### `src/lightbox/` - full-screen viewer (root `lightbox.rs` + `include!`)
 
-`src/lightbox.rs` (474) holds the `Lightbox` struct, the decode counting semaphore/permits, viewer request queue + leases (each `ViewerRequest` has a never-reused `id`), zoom state. It `include!`s `lightbox/impl.rs`, `render.rs`, `offline.rs`, `tests.rs`; `mod opening_transition;`, `mod offline_tests;` and `mod bench_tests;`.
+`src/lightbox.rs` (557) holds the `Lightbox` struct (chrome, navigation list, close/handoff state, one `ViewerPane`), the decode counting semaphore/permits, the per-pane foreground decode registry (`viewer_foreground_set` / `_finish` / `_pending`, test `prefetch_waits_while_any_pane_has_a_foreground_decode`), viewer request queue + leases (each `ViewerRequest` has a never-reused `id`). It `include!`s `lightbox/pane.rs`, `impl.rs`, `render.rs`, `offline.rs`, `tests.rs`; `mod opening_transition;`, `mod offline_tests;` and `mod bench_tests;`.
 
 | File | Lines | What it does |
 |---|---|---|
-| `impl.rs` | 2936 | Lightbox implementation: navigation, gestures, opening transition glue. |
-| `render.rs` | 2209 | Viewer decode/render: zoom textures, `show_photo`, opening decode results. `show_photo` and the zoom render name the photo in front for retained full-size pixels (`set_viewer_retain_front`). |
+| `pane.rs` | 337 | **`ViewerPane`** (candidate 38, Compare Mode Stage 1): one photo surface — picture, pannable viewport, RAW spinner, offline badges, zoom/1:1/pan state, native texture, zoom-render lease, its own load generation and decode lease, a `ViewerPaneId`. `ViewerPane::new(host, photos, index, cache)` adds its widgets to the host overlay and installs the pan drag, pointer tracker, grab cursor and viewport anchors. The Lightbox owns one. |
+| `impl.rs` | 2843 | Lightbox implementation: navigation, keys, wheel, close fade, opening transition glue; reaches pane state through `self.pane`. |
+| `render.rs` | 2221 | Viewer decode/render: zoom textures, `show_photo`, opening decode results. `show_photo` and the zoom render take the pane's `ViewerPaneId` and name the photo in front of that pane for retained full-size pixels (`set_viewer_retain_front`) and the foreground decode. Neighbour prefetch (thread-locals) is the Lightbox's, not a pane's. |
 | `tests.rs` | 1313 | Viewer tests. |
 | `offline_tests.rs` | 541 | Offline-mode tests. |
 | `bench_tests.rs` | 368 | Ignored large-image benchmark (`bench_lightbox_large_images`, `PIC_BENCH_LIGHTBOX_*`); runner `scripts/bench-lightbox-large-images.sh`. Results: `docs/lightbox-large-image-performance-2026-11-26.md`. |
@@ -211,7 +212,7 @@
 
 | File | Lines | What it does |
 |---|---|---|
-| `viewer.rs` | 1945 | Decode entry points per format (JPEG/HEIC/RAW/SVG dispatch). `decode_for_viewer_retaining`: one-slot retained full-size decode (`VIEWER_RETAIN`, ≤ 320 MiB) owned by the lightbox request in front, taken by its 1:1 decode; opaque RGBA resize skips alpha premultiply. Tests `retention_*`, `native_decode_takes_retained_pixels_without_changing_them`. |
+| `viewer.rs` | 1945 | Decode entry points per format (JPEG/HEIC/RAW/SVG dispatch). `decode_for_viewer_retaining`: retained full-size decode (`VIEWER_RETAIN`), one slot per `ViewerPaneId`, ≤ 320 MiB across all panes (a publish over budget is skipped, never evicts another pane), owned by the pane's request in front, taken by its 1:1 decode; `release_viewer_full_decode(pane)`; opaque RGBA resize skips alpha premultiply. Tests `retention_*`, `native_decode_takes_retained_pixels_without_changing_them`, `panes_keep_their_own_pixels_within_one_shared_budget`. |
 | `color.rs` | 655 | Embedded ICC validation + RGB->sRGB conversion (liblcms). |
 | `nef.rs` | 604 | NEF embedded/uncompressed thumbnail extraction. |
 | `raw_quality.rs` | 588 | RAW decode quality options. |

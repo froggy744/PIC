@@ -33,9 +33,10 @@ struct ViewerNefSourceCacheEntry {
 /// that owns it (`viewer_retain_front`). Only that request, while it still has
 /// consumers, may publish pixels, and only the native (1:1) request of that
 /// owner takes them back out, so a stale or cancelled worker can neither
-/// publish nor remove a newer request's pixels. One slot, at most
-/// `VIEWER_RETAIN_LIMIT_BYTES` of decoded buffer, dropped on navigation to
-/// another photo and when the viewer closes.
+/// publish nor remove a newer request's pixels. One slot per viewer pane, at
+/// most `VIEWER_RETAIN_LIMIT_BYTES` of decoded buffer across all panes, a
+/// pane's slot dropped when that pane moves to another photo or closes.
+/// Transient decode buffers and GPU textures are not counted here.
 pub const VIEWER_RETAIN_LIMIT_BYTES: usize = 320 * 1024 * 1024;
 
 #[cfg(test)]
@@ -52,6 +53,20 @@ fn viewer_retain_limit() -> usize {
     VIEWER_RETAIN_LIMIT_BYTES
 }
 
+/// One viewer pane (the lightbox's picture today; Compare Mode will have
+/// two). Retention and the foreground decode are tracked per pane, so one
+/// pane's navigation never drops or blocks another pane's pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ViewerPaneId(u64);
+
+impl ViewerPaneId {
+    /// A new id, never reused.
+    pub fn next() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ViewerRetainPhoto {
     reference: String,
@@ -64,14 +79,37 @@ struct ViewerRetainedDecode {
 }
 
 struct ViewerRetainState {
-    /// The photo in front of the viewer and the request allowed to publish.
-    front: Option<(ViewerRetainPhoto, Option<u64>)>,
-    slot: Option<ViewerRetainedDecode>,
+    /// Per pane: the photo in front and the request allowed to publish.
+    fronts: Vec<(ViewerPaneId, ViewerRetainPhoto, Option<u64>)>,
+    /// Per pane: the retained full-size decode, at most one each.
+    slots: Vec<(ViewerPaneId, ViewerRetainedDecode)>,
+}
+
+impl ViewerRetainState {
+    fn take_slot_if(
+        &mut self,
+        pane: ViewerPaneId,
+        drop: impl Fn(&ViewerRetainedDecode) -> bool,
+    ) -> Option<ViewerRetainedDecode> {
+        let position = self
+            .slots
+            .iter()
+            .position(|(owner, slot)| *owner == pane && drop(slot))?;
+        Some(self.slots.swap_remove(position).1)
+    }
+
+    fn retained_bytes_except(&self, pane: ViewerPaneId) -> usize {
+        self.slots
+            .iter()
+            .filter(|(owner, _)| *owner != pane)
+            .map(|(_, slot)| slot.image.as_bytes().len())
+            .sum()
+    }
 }
 
 static VIEWER_RETAIN: Mutex<ViewerRetainState> = Mutex::new(ViewerRetainState {
-    front: None,
-    slot: None,
+    fronts: Vec::new(),
+    slots: Vec::new(),
 });
 
 /// The decode request asking to publish or take retained pixels.
@@ -101,9 +139,11 @@ fn viewer_retain_trace(action: &str, bytes: usize, reference: &str) {
     }
 }
 
-/// Name the photo now in front of the viewer (GTK thread). Drops pixels kept
-/// for any other photo; `owner` is the request that may publish for this one.
+/// Name the photo now in front of `pane` (GTK thread). Drops pixels the pane
+/// kept for any other photo; `owner` is the request that may publish for this
+/// one. Other panes' pixels are left alone.
 pub fn viewer_retain_front(
+    pane: ViewerPaneId,
     reference: &str,
     fingerprint: crate::source::ViewerSourceFingerprint,
     owner: Option<u64>,
@@ -114,8 +154,9 @@ pub fn viewer_retain_front(
     };
     let dropped = {
         let mut state = VIEWER_RETAIN.lock().unwrap();
-        let dropped = state.slot.take_if(|slot| slot.photo != photo);
-        state.front = Some((photo, owner));
+        let dropped = state.take_slot_if(pane, |slot| slot.photo != photo);
+        state.fronts.retain(|(front_pane, _, _)| *front_pane != pane);
+        state.fronts.push((pane, photo, owner));
         dropped
     };
     if let Some(slot) = dropped {
@@ -123,50 +164,55 @@ pub fn viewer_retain_front(
     }
 }
 
-/// Drop the retained full-size decode and forget the photo in front. Called
-/// when the viewer closes.
-pub fn release_viewer_full_decode() {
+/// Drop `pane`'s retained full-size decode and forget its photo in front.
+/// Called when the pane's viewer closes.
+pub fn release_viewer_full_decode(pane: ViewerPaneId) {
     let dropped = {
         let mut state = VIEWER_RETAIN.lock().unwrap();
-        state.front = None;
-        state.slot.take()
+        state.fronts.retain(|(front_pane, _, _)| *front_pane != pane);
+        state.take_slot_if(pane, |_| true)
     };
     if let Some(slot) = dropped {
         viewer_retain_drop_later(slot, "release_close");
     }
 }
 
-/// Bytes currently retained (tests).
+/// Bytes currently retained across all panes (tests).
 #[cfg(test)]
 fn viewer_retained_bytes() -> usize {
     VIEWER_RETAIN
         .lock()
         .unwrap()
-        .slot
-        .as_ref()
-        .map_or(0, |slot| slot.image.as_bytes().len())
+        .slots
+        .iter()
+        .map(|(_, slot)| slot.image.as_bytes().len())
+        .sum()
 }
 
 fn viewer_retain_lookup(photo: &ViewerRetainPhoto) -> Option<Arc<DynamicImage>> {
     VIEWER_RETAIN
         .lock()
         .unwrap()
-        .slot
-        .as_ref()
-        .filter(|slot| slot.photo == *photo)
-        .map(|slot| slot.image.clone())
+        .slots
+        .iter()
+        .find(|(_, slot)| slot.photo == *photo)
+        .map(|(_, slot)| slot.image.clone())
 }
 
-fn viewer_retain_owns(
+/// The pane whose photo in front is `photo` and whose publishing request is
+/// `retention`'s, while that request is still active. Request ids are never
+/// reused, so at most one pane matches.
+fn viewer_retain_owner_pane(
     state: &ViewerRetainState,
     photo: &ViewerRetainPhoto,
     retention: &ViewerRetention<'_>,
-) -> bool {
-    state
-        .front
-        .as_ref()
-        .is_some_and(|(front, owner)| front == photo && *owner == Some(retention.owner))
-        && (retention.active)()
+) -> Option<ViewerPaneId> {
+    let pane = state
+        .fronts
+        .iter()
+        .find(|(_, front, owner)| front == photo && *owner == Some(retention.owner))
+        .map(|(pane, _, _)| *pane)?;
+    (retention.active)().then_some(pane)
 }
 
 /// Keep `image` for the photo in front. The ownership check and the store
@@ -179,16 +225,26 @@ fn viewer_retain_publish(
 ) -> &'static str {
     let bytes = image.as_bytes().len();
     let mut state = VIEWER_RETAIN.lock().unwrap();
-    if !viewer_retain_owns(&state, photo, retention) {
+    let Some(pane) = viewer_retain_owner_pane(&state, photo, retention) else {
         return "skip_not_owner";
-    }
-    if bytes > viewer_retain_limit() {
+    };
+    // One budget for all panes. Another pane's pixels are never evicted to
+    // make room; this pane's own older slot is replaced below.
+    if bytes.saturating_add(state.retained_bytes_except(pane)) > viewer_retain_limit() {
         return "skip_limit";
     }
-    state.slot = Some(ViewerRetainedDecode {
-        photo: photo.clone(),
-        image: image.clone(),
-    });
+    let replaced = state.take_slot_if(pane, |_| true);
+    state.slots.push((
+        pane,
+        ViewerRetainedDecode {
+            photo: photo.clone(),
+            image: image.clone(),
+        },
+    ));
+    drop(state);
+    // The pane's previous slot is for this photo (navigation already dropped
+    // any other), so this only frees a superseded copy, off the lock.
+    drop(replaced);
     "publish"
 }
 
@@ -200,12 +256,11 @@ fn viewer_retain_take(
     image: &Arc<DynamicImage>,
 ) -> bool {
     let mut state = VIEWER_RETAIN.lock().unwrap();
-    if !viewer_retain_owns(&state, photo, retention) {
+    let Some(pane) = viewer_retain_owner_pane(&state, photo, retention) else {
         return false;
-    }
+    };
     state
-        .slot
-        .take_if(|slot| Arc::ptr_eq(&slot.image, image))
+        .take_slot_if(pane, |slot| Arc::ptr_eq(&slot.image, image))
         .is_some()
 }
 
@@ -2045,7 +2100,11 @@ mod tests {
         }
 
         fn front(&self, owner: Option<u64>) {
-            viewer_retain_front(self.reference(), self.fingerprint, owner);
+            self.front_in(TEST_PANE, owner);
+        }
+
+        fn front_in(&self, pane: ViewerPaneId, owner: Option<u64>) {
+            viewer_retain_front(pane, self.reference(), self.fingerprint, owner);
         }
 
         fn decode_with(
@@ -2117,8 +2176,18 @@ mod tests {
         )
     }
 
+    /// The pane the single-viewer retention tests run in.
+    const TEST_PANE: ViewerPaneId = ViewerPaneId(u64::MAX);
+    /// A second pane, as Compare Mode will have.
+    const OTHER_TEST_PANE: ViewerPaneId = ViewerPaneId(u64::MAX - 1);
+
     fn reset_retention() {
-        release_viewer_full_decode();
+        let dropped = {
+            let mut state = VIEWER_RETAIN.lock().unwrap();
+            state.fronts.clear();
+            std::mem::take(&mut state.slots)
+        };
+        drop(dropped);
         VIEWER_RETAIN_LIMIT_OVERRIDE.store(0, Ordering::Relaxed);
     }
 
@@ -2167,7 +2236,7 @@ mod tests {
         assert_eq!(viewer_retained_bytes(), 0, "cancelled request published");
         // The viewer closes while the worker is decoding.
         a.front(Some(1));
-        a.decode_with(64, 64, 1, true, release_viewer_full_decode);
+        a.decode_with(64, 64, 1, true, || release_viewer_full_decode(TEST_PANE));
         assert_eq!(viewer_retained_bytes(), 0, "late worker refilled a closed viewer");
         reset_retention();
     }
@@ -2222,6 +2291,49 @@ mod tests {
         a.fit(1);
         assert_eq!(viewer_retained_bytes(), decoded);
         assert_eq!(VIEWER_RETAIN_LIMIT_BYTES, 320 * 1024 * 1024);
+        reset_retention();
+    }
+
+    #[test]
+    fn panes_keep_their_own_pixels_within_one_shared_budget() {
+        let _guard = retention_guard();
+        let a = retain_rgb("pane-a");
+        let b = retain_rgb("pane-b");
+        let c = retain_rgb("pane-c");
+        let decoded = 320 * 200 * 3;
+        a.front_in(TEST_PANE, Some(1));
+        a.fit(1);
+        b.front_in(OTHER_TEST_PANE, Some(2));
+        b.fit(2);
+        assert_eq!(viewer_retained_bytes(), 2 * decoded, "both panes retain");
+
+        // One pane moving to another photo leaves the other pane's pixels.
+        c.front_in(OTHER_TEST_PANE, None);
+        assert_eq!(viewer_retained_bytes(), decoded, "navigation dropped another pane");
+        assert!(viewer_retain_lookup(&ViewerRetainPhoto {
+            reference: a.reference().to_owned(),
+            fingerprint: a.fingerprint,
+        })
+        .is_some());
+
+        // The limit is for all panes together; the other pane is not evicted.
+        VIEWER_RETAIN_LIMIT_OVERRIDE.store(2 * decoded - 1, Ordering::Relaxed);
+        b.front_in(OTHER_TEST_PANE, Some(3));
+        b.fit(3);
+        assert_eq!(viewer_retained_bytes(), decoded, "shared budget exceeded");
+
+        // A pane's own 1:1 decode takes only its own pixels.
+        a.native(1);
+        assert_eq!(viewer_retained_bytes(), 0);
+
+        // Closing one pane keeps the other's.
+        VIEWER_RETAIN_LIMIT_OVERRIDE.store(0, Ordering::Relaxed);
+        a.front_in(TEST_PANE, Some(4));
+        a.fit(4);
+        b.fit(3);
+        assert_eq!(viewer_retained_bytes(), 2 * decoded);
+        release_viewer_full_decode(OTHER_TEST_PANE);
+        assert_eq!(viewer_retained_bytes(), decoded, "closing a pane dropped the other");
         reset_retention();
     }
 

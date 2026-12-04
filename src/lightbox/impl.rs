@@ -16,240 +16,36 @@ impl Lightbox {
         backdrop.add_css_class("lightbox-backdrop");
         root.set_child(Some(&backdrop));
 
-        let picture = gtk::Picture::new();
-        picture.set_can_shrink(true);
-        picture.set_content_fit(gtk::ContentFit::Contain);
-        picture.set_hexpand(false);
-        picture.set_vexpand(false);
-        picture.set_halign(gtk::Align::Center);
-        picture.set_valign(gtk::Align::Center);
-        picture.set_can_target(true);
-        picture.set_overflow(gtk::Overflow::Visible);
-        picture.set_widget_name("lightbox-zoom-picture");
-        picture.add_css_class("lightbox-picture");
-
-        // Keep the image in a viewport so native-size presentation can be
-        // larger than the window and remain pannable instead of being forced
-        // back into the overlay's allocation.
-        let picture_viewport = gtk::ScrolledWindow::new();
-        picture_viewport.set_hexpand(true);
-        picture_viewport.set_vexpand(true);
-        picture_viewport.set_halign(gtk::Align::Fill);
-        picture_viewport.set_valign(gtk::Align::Fill);
-        picture_viewport.set_can_target(true);
-        // Keep scrollbars hidden while keeping the viewport constrained to
-        // the lightbox allocation. External gives us real scroll ranges
-        // without drawing normal scrollbar UI.
-        picture_viewport.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
-        picture_viewport.set_child(Some(&picture));
-        root.add_overlay(&picture_viewport);
-
-        let raw_loading_spinner = gtk::Spinner::new();
-        raw_loading_spinner.set_widget_name("lightbox-raw-loading-spinner");
-        raw_loading_spinner.set_halign(gtk::Align::Center);
-        raw_loading_spinner.set_valign(gtk::Align::Center);
-        raw_loading_spinner.set_can_target(false);
-        raw_loading_spinner.set_visible(false);
-        root.add_overlay(&raw_loading_spinner);
-
-        // Keep the last point inside the image viewport. The 1:1 control is
-        // outside the picture, so its click event cannot itself supply the
-        // image point that should remain under the cursor after enlargement.
-        let zoom_pointer = Rc::new(Cell::new(None));
-        let motion = gtk::EventControllerMotion::new();
-        motion.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let zoom_pointer_for_motion = zoom_pointer.clone();
-        motion.connect_motion(move |_, x, y| {
-            zoom_pointer_for_motion.set(Some((x, y)));
-        });
-        picture_viewport.add_controller(motion);
-        let pending_one_to_one_anchor = Rc::new(Cell::new(None));
-
-        let one_to_one_active = Rc::new(Cell::new(false));
-        let native_texture: Rc<RefCell<Option<NativeTextureCache>>> = Rc::new(RefCell::new(None));
-        let native_quality_pending = Rc::new(Cell::new(false));
-        let zoom_render_debounce = Rc::new(Cell::new(0));
-        let zoom_render_lease: Rc<RefCell<Option<Arc<ViewerRequestLease>>>> =
-            Rc::new(RefCell::new(None));
         let display_texture_cache: DisplayTextureCache = Rc::new(RefCell::new(VecDeque::new()));
-
-        // Native-size 1:1 panning. Keep the drag gesture on the picture itself:
-        // that is the widget under the pointer, while the ScrolledWindow owns
-        // the adjustments that actually move the visible region.
-        //
-        // Do not manually claim the sequence here. The drag gesture is grouped
-        // with the existing double-click gesture below, so a double-click can
-        // still close the lightbox while a genuine drag pans the native image.
-        let drag_start_h = Rc::new(Cell::new(0.0));
-        let drag_start_v = Rc::new(Cell::new(0.0));
-        // True for the duration of a pan so drag_update ignores stale events
-        // after the gesture was denied.
-        let pan_active = Rc::new(Cell::new(false));
-        let trace_updates = Rc::new(Cell::new(0u32));
-        let pan_drag = gtk::GestureDrag::new();
-        pan_drag.set_button(1);
-        pan_drag.set_propagation_phase(gtk::PropagationPhase::Capture);
-        pan_drag.set_exclusive(true);
-
-        let pan_active_for_drag_begin = pan_active.clone();
-        let viewport_for_drag_begin = picture_viewport.clone();
-        let drag_start_h_begin = drag_start_h.clone();
-        let drag_start_v_begin = drag_start_v.clone();
-        let root_for_drag_begin = root.clone();
-        let picture_for_drag_begin = picture.clone();
-        let trace_updates_begin = trace_updates.clone();
-        pan_drag.connect_drag_begin(move |gesture, x, y| {
-            trace_updates_begin.set(0);
-            trace_lightbox_geometry(
-                &root_for_drag_begin,
-                &picture_for_drag_begin,
-                &viewport_for_drag_begin,
-                "drag_begin",
-                Some((x, y)),
-            );
-            // Pan whenever the image overflows the viewport: zoomed in via
-            // Ctrl+wheel as well as 1:1, not 1:1 only.
-            let hadj = viewport_for_drag_begin.hadjustment();
-            let vadj = viewport_for_drag_begin.vadjustment();
-            let scrollable =
-                hadj.upper() - hadj.page_size() > 1.0 || vadj.upper() - vadj.page_size() > 1.0;
-            if !scrollable {
-                gesture.set_state(gtk::EventSequenceState::Denied);
-                return;
-            }
-
-            // The controller is attached to the stationary image viewport,
-            // so the gesture coordinates are already local to that viewport.
-            let inside_viewport = x >= 0.0
-                && y >= 0.0
-                && x < viewport_for_drag_begin.width() as f64
-                && y < viewport_for_drag_begin.height() as f64;
-
-            if !inside_viewport {
-                gesture.set_state(gtk::EventSequenceState::Denied);
-                return;
-            }
-
-            pan_active_for_drag_begin.set(true);
-            drag_start_h_begin.set(hadj.value());
-            drag_start_v_begin.set(vadj.value());
-            viewport_for_drag_begin.set_cursor_from_name(Some("grabbing"));
-        });
-
-        let pan_active_for_drag_update = pan_active.clone();
-        let viewport_for_drag_update = picture_viewport.clone();
-        let drag_start_h_update = drag_start_h.clone();
-        let drag_start_v_update = drag_start_v.clone();
-        let root_for_drag_update = root.clone();
-        let picture_for_drag_update = picture.clone();
-        let trace_updates_update = trace_updates.clone();
-        pan_drag.connect_drag_update(move |gesture, offset_x, offset_y| {
-            if !pan_active_for_drag_update.get() {
-                return;
-            }
-
-            let hadj = viewport_for_drag_update.hadjustment();
-            let vadj = viewport_for_drag_update.vadjustment();
-            let max_h = (hadj.upper() - hadj.page_size()).max(hadj.lower());
-            let max_v = (vadj.upper() - vadj.page_size()).max(vadj.lower());
-
-            let new_h = (drag_start_h_update.get() - offset_x).clamp(hadj.lower(), max_h);
-            let new_v = (drag_start_v_update.get() - offset_y).clamp(vadj.lower(), max_v);
-            let sample =
-                std::env::var_os("PICASA_TRACE").is_some() && trace_updates_update.get() < 2;
-            let first_update = trace_updates_update.get() == 0;
-            let pointer = sample
-                .then(|| gesture.start_point())
-                .flatten()
-                .map(|(x, y)| (x + offset_x, y + offset_y));
-            if sample {
-                trace_lightbox_geometry(
-                    &root_for_drag_update,
-                    &picture_for_drag_update,
-                    &viewport_for_drag_update,
-                    if first_update {
-                        "drag_first_update_before"
-                    } else {
-                        "drag_update_before"
-                    },
-                    pointer,
-                );
-            }
-            hadj.set_value(new_h);
-            vadj.set_value(new_v);
-            if sample {
-                trace_updates_update.set(trace_updates_update.get() + 1);
-                trace_lightbox_geometry(
-                    &root_for_drag_update,
-                    &picture_for_drag_update,
-                    &viewport_for_drag_update,
-                    if first_update {
-                        "drag_first_update_after"
-                    } else {
-                        "drag_update_after"
-                    },
-                    pointer,
-                );
-                trace_lightbox_after_paint(
-                    &root_for_drag_update,
-                    &picture_for_drag_update,
-                    &viewport_for_drag_update,
-                    if first_update {
-                        "drag_first_update_painted"
-                    } else {
-                        "drag_update_painted"
-                    },
-                    pointer,
-                );
-            }
-        });
-
-        let pan_active_for_drag_end = pan_active.clone();
-        let viewport_for_drag_end = picture_viewport.clone();
-        let root_for_drag_end = root.clone();
-        let picture_for_drag_end = picture.clone();
-        pan_drag.connect_drag_end(move |gesture, dx, dy| {
-            let pointer = gesture.start_point().map(|(x, y)| (x + dx, y + dy));
-            trace_lightbox_geometry(
-                &root_for_drag_end,
-                &picture_for_drag_end,
-                &viewport_for_drag_end,
-                "drag_end",
-                pointer,
-            );
-            trace_lightbox_after_paint(
-                &root_for_drag_end,
-                &picture_for_drag_end,
-                &viewport_for_drag_end,
-                "drag_end_painted",
-                pointer,
-            );
-            pan_active_for_drag_end.set(false);
-            let hadj = viewport_for_drag_end.hadjustment();
-            let vadj = viewport_for_drag_end.vadjustment();
-            let scrollable =
-                hadj.upper() - hadj.page_size() > 1.0 || vadj.upper() - vadj.page_size() > 1.0;
-            viewport_for_drag_end.set_cursor_from_name(if scrollable {
-                Some("grab")
-            } else {
-                None
-            });
-        });
         let photos = Rc::new(RefCell::new(Vec::<PhotoObject>::new()));
         let index = Rc::new(Cell::new(0usize));
+        let pane = ViewerPane::new(
+            &root,
+            photos.clone(),
+            index.clone(),
+            display_texture_cache.clone(),
+        );
+        let pane_id = pane.id;
+        let picture = pane.picture.clone();
+        let picture_viewport = pane.picture_viewport.clone();
+        let zoom_pointer = pane.zoom_pointer.clone();
+        let pending_one_to_one_anchor = pane.pending_one_to_one_anchor.clone();
+        let one_to_one_active = pane.one_to_one_active.clone();
+        let native_texture = pane.native_texture.clone();
+        let native_quality_pending = pane.native_quality_pending.clone();
+        let zoom_render_debounce = pane.zoom_render_debounce.clone();
+        let zoom_render_lease = pane.zoom_render_lease.clone();
+        let zoom = pane.zoom.clone();
+        let applied_native_scale = pane.applied_native_scale.clone();
+        let load_generation = pane.load_generation.clone();
+        let decode_cancel = pane.decode_cancel.clone();
+        let offline = pane.offline.clone();
         let last_width = Rc::new(Cell::new(0i32));
         let last_height = Rc::new(Cell::new(0i32));
         let last_surface_scale = Rc::new(Cell::new(0.0));
         let opening_fit_pending = Rc::new(Cell::new(false));
-        let zoom = Rc::new(Cell::new(0.0)); // 0 means fit-to-window
-        let zoom_before_one_to_one = Rc::new(Cell::new(0.0));
-        let applied_native_scale = Rc::new(Cell::new(APPLIED_SCALE_UNKNOWN));
-        let load_generation = Rc::new(Cell::new(0u64));
-        let decode_cancel: Rc<RefCell<Option<Arc<ViewerRequestLease>>>> =
-            Rc::new(RefCell::new(None));
         let key_navigation_ready = Rc::new(Cell::new(true));
         let wheel_navigation = Rc::new(RefCell::new(WheelNavigationState::default()));
-        let offline = OfflinePresentation::new(&root, photos.clone(), index.clone());
         let photo_changed: PhotoChangedHandler = Rc::new(RefCell::new(None));
         let one_to_one_sync: OneToOneSyncHandler = Rc::new(RefCell::new(None));
         let zoom_sync: ZoomSyncHandler = Rc::new(RefCell::new(None));
@@ -284,7 +80,7 @@ impl Lightbox {
                 }
                 // A closing viewer must not apply a late decode or prefetch.
                 cancel_lightbox_prefetch();
-        crate::thumbnail::release_viewer_full_decode();
+        crate::thumbnail::release_viewer_full_decode(pane_id);
                 load_generation.set(load_generation.get().wrapping_add(1));
                 if let Some(active) = decode_cancel.borrow_mut().take() {
                     active.cancel();
@@ -350,40 +146,7 @@ impl Lightbox {
         // the stationary viewport so its coordinates do not move while the
         // ScrolledWindow adjustments pan the image.
         picture.add_controller(double_click);
-        picture_viewport.add_controller(pan_drag);
 
-        // Keep the pan cursor in sync with viewport overflow: zoomed in via
-        // Ctrl+wheel and 1:1 both show the grab cursor, fit shows none.
-        {
-            let viewport_for_cursor = picture_viewport.clone();
-            let update_cursor: Rc<dyn Fn()> = Rc::new(move || {
-                let hadj = viewport_for_cursor.hadjustment();
-                let vadj = viewport_for_cursor.vadjustment();
-                let scrollable =
-                    hadj.upper() - hadj.page_size() > 1.0 || vadj.upper() - vadj.page_size() > 1.0;
-                viewport_for_cursor.set_cursor_from_name(if scrollable {
-                    Some("grab")
-                } else {
-                    None
-                });
-            });
-            let update_for_v = update_cursor.clone();
-            picture_viewport
-                .vadjustment()
-                .connect_changed(move |_| update_for_v());
-            let update_for_h = update_cursor.clone();
-            picture_viewport
-                .hadjustment()
-                .connect_changed(move |_| update_for_h());
-        }
-
-        // The adjustment range remains the sole centering owner. GTK emits an
-        // implicit GtkViewport's changed signal after placing its child during
-        // allocation, so paths that resize the picture must prime the range
-        // before that allocation. The handler still centres range changes such
-        // as viewport resizes.
-        install_viewport_anchor(&picture_viewport.hadjustment());
-        install_viewport_anchor(&picture_viewport.vadjustment());
 
         // Some close paths intentionally hide the overlay directly (outside
         // click and double-click). Reset the internal presentation state for
@@ -797,6 +560,7 @@ impl Lightbox {
                 let expected_generation = generation.get().wrapping_add(1);
                 generation.set(expected_generation);
                 show_photo(
+                    pane_id,
                     &picture,
                     &photos.borrow(),
                     next,
@@ -930,6 +694,7 @@ impl Lightbox {
                 );
                 if zoom_for_scroll.get() > 0.0 {
                     ensure_zoom_texture(
+                        pane_id,
                         &picture_for_scroll,
                         &root_for_scroll,
                         photos_for_scroll.clone(),
@@ -1212,6 +977,7 @@ impl Lightbox {
                     let generation = generation_for_key.get().wrapping_add(1);
                     generation_for_key.set(generation);
                     show_photo(
+                        pane_id,
                         &picture_for_key,
                         &photos_for_key.borrow(),
                         next,
@@ -1277,6 +1043,7 @@ impl Lightbox {
                     let next = generation.get().wrapping_add(1);
                     generation.set(next);
                     show_photo(
+                        pane_id,
                         &picture,
                         &photos.borrow(),
                         index.get(),
@@ -1302,30 +1069,14 @@ impl Lightbox {
             });
         }
         Self {
-            offline,
+            pane,
             root,
             backdrop,
-            picture,
-            picture_viewport,
-            raw_loading_spinner,
-            zoom_pointer,
-            pending_one_to_one_anchor,
             photos,
             index,
             last_width,
             last_height,
             opening_fit_pending,
-            zoom,
-            zoom_before_one_to_one,
-            applied_native_scale,
-            one_to_one_active,
-            native_texture,
-            native_quality_pending,
-            zoom_render_debounce,
-            zoom_render_lease,
-            display_texture_cache,
-            load_generation,
-            decode_cancel,
             key_navigation_ready,
             wheel_navigation,
             photo_changed,
@@ -1361,7 +1112,7 @@ impl Lightbox {
     }
 
     pub fn set_unavailable_handler(&self, handler: impl Fn(PhotoObject, gtk::Widget) + 'static) {
-        self.offline.unavailable.replace(Some(Box::new(handler)));
+        self.pane.offline.unavailable.replace(Some(Box::new(handler)));
     }
 
     pub fn set_photo_changed_handler(&self, handler: impl Fn(PhotoObject) + 'static) {
@@ -1379,7 +1130,7 @@ impl Lightbox {
     /// Reset the viewer's zoom to a fit-relative value and invalidate the record
     /// of the last applied native scale. See `set_zoom_state`.
     fn set_zoom(&self, value: f64) {
-        set_zoom_state(&self.zoom, &self.applied_native_scale, value);
+        set_zoom_state(&self.pane.zoom, &self.pane.applied_native_scale, value);
     }
 
     /// Set the lightbox by native-image scale. 0.0 is Fit; 1.0 is true
@@ -1398,26 +1149,26 @@ impl Lightbox {
     pub fn request_slider_zoom(&self, native_scale: f64) {
         zoom_trace(format!(
             "request_slider native_req={native_scale:.6} applied_native={:.6} zoom={:.6} root={}x{} picture_req={:?} picture_alloc={}x{} hadj={:.1}/{:.1}/{:.1} vadj={:.1}/{:.1}/{:.1}",
-            self.applied_native_scale.get(),
-            self.zoom.get(),
+            self.pane.applied_native_scale.get(),
+            self.pane.zoom.get(),
             self.root.width(),
             self.root.height(),
-            self.picture.size_request(),
-            self.picture.width(),
-            self.picture.height(),
-            self.picture_viewport.hadjustment().value(),
-            self.picture_viewport.hadjustment().upper(),
-            self.picture_viewport.hadjustment().page_size(),
-            self.picture_viewport.vadjustment().value(),
-            self.picture_viewport.vadjustment().upper(),
-            self.picture_viewport.vadjustment().page_size(),
+            self.pane.picture.size_request(),
+            self.pane.picture.width(),
+            self.pane.picture.height(),
+            self.pane.picture_viewport.hadjustment().value(),
+            self.pane.picture_viewport.hadjustment().upper(),
+            self.pane.picture_viewport.hadjustment().page_size(),
+            self.pane.picture_viewport.vadjustment().value(),
+            self.pane.picture_viewport.vadjustment().upper(),
+            self.pane.picture_viewport.vadjustment().page_size(),
         ));
         // A GtkScale keeps reporting its value while the pointer is held still
         // on the trough, and each report would otherwise redo the metadata
         // lookup, the fit maths and the size write for a scale that is already
         // on screen. Dropping the repeat here also keeps a held slider from
         // re-queuing work between frames.
-        let previous = self.applied_native_scale.get();
+        let previous = self.pane.applied_native_scale.get();
         if (previous - native_scale).abs() <= f64::EPSILON {
             return;
         }
@@ -1428,16 +1179,17 @@ impl Lightbox {
 
     fn ensure_zoom_texture(&self, photo: &PhotoObject) {
         ensure_zoom_texture(
-            &self.picture,
+            self.pane.id,
+            &self.pane.picture,
             &self.root,
             self.photos.clone(),
             self.index.clone(),
-            self.zoom.clone(),
-            self.one_to_one_active.clone(),
-            self.display_texture_cache.clone(),
-            self.native_quality_pending.clone(),
-            self.zoom_render_debounce.clone(),
-            self.zoom_render_lease.clone(),
+            self.pane.zoom.clone(),
+            self.pane.one_to_one_active.clone(),
+            self.pane.display_texture_cache.clone(),
+            self.pane.native_quality_pending.clone(),
+            self.pane.zoom_render_debounce.clone(),
+            self.pane.zoom_render_lease.clone(),
             photo,
         );
     }
@@ -1448,17 +1200,17 @@ impl Lightbox {
         }
         let commit_started = std::time::Instant::now();
         let anchor = capture_viewport_zoom_anchor(
-            &self.picture,
-            &self.picture_viewport,
-            self.zoom_pointer.get(),
+            &self.pane.picture,
+            &self.pane.picture_viewport,
+            self.pane.zoom_pointer.get(),
         );
 
         // Do not enter the expensive special 1:1/native-texture mode merely
         // because a continuous slider crosses 100%. The geometry is still
         // exactly native-size at scale 1.0; the explicit 1:1 button keeps its
         // existing dedicated decode path.
-        if self.one_to_one_active.replace(false) {
-            self.picture.set_can_shrink(true);
+        if self.pane.one_to_one_active.replace(false) {
+            self.pane.picture.set_can_shrink(true);
             if let Some(handler) = self.one_to_one_sync.borrow().as_ref() {
                 handler(false);
             }
@@ -1467,14 +1219,14 @@ impl Lightbox {
         let Some(photo) = self.photos.borrow().get(self.index.get()).cloned() else {
             return;
         };
-        let (intrinsic_width, intrinsic_height) = picture_intrinsic_dimensions(&self.picture);
+        let (intrinsic_width, intrinsic_height) = picture_intrinsic_dimensions(&self.pane.picture);
         let fit_scale = presentation_fit_scale(
             &photo,
             self.root.width(),
             self.root.height(),
             intrinsic_width,
             intrinsic_height,
-            surface_scale(&self.picture),
+            surface_scale(&self.pane.picture),
         );
         zoom_trace(format!(
             "apply_manual source={source} native_req={native_scale:.6} fit={fit_scale:.6} intrinsic={}x{} root={}x{} current_zoom={:.6} applied_native={:.6}",
@@ -1482,23 +1234,23 @@ impl Lightbox {
             intrinsic_height,
             self.root.width(),
             self.root.height(),
-            self.zoom.get(),
-            self.applied_native_scale.get(),
+            self.pane.zoom.get(),
+            self.pane.applied_native_scale.get(),
         ));
 
         if native_scale <= 0.0 || native_scale <= fit_scale * 1.001 {
             self.set_zoom(0.0);
-            if let Some(active) = self.zoom_render_lease.borrow_mut().take() {
+            if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
                 active.cancel();
             }
             restore_fit_texture(
-                &self.picture,
+                &self.pane.picture,
                 &photo,
                 &self.root,
-                &self.display_texture_cache,
+                &self.pane.display_texture_cache,
             );
             fit_picture(
-                &self.picture,
+                &self.pane.picture,
                 &self.photos.borrow(),
                 self.index.get(),
                 self.root.width(),
@@ -1519,18 +1271,18 @@ impl Lightbox {
         }
 
         let native_scale = native_scale.clamp(fit_scale, LIGHTBOX_MAX_ZOOM_FACTOR);
-        self.zoom.set(native_scale / fit_scale.max(f64::EPSILON));
+        self.pane.zoom.set(native_scale / fit_scale.max(f64::EPSILON));
         // This path knows the native scale it landed on, so the record stays
         // exact: only `set_zoom` (fit and 1:1) has to invalidate it.
-        self.applied_native_scale.set(native_scale);
+        self.pane.applied_native_scale.set(native_scale);
 
         fit_picture(
-            &self.picture,
+            &self.pane.picture,
             &self.photos.borrow(),
             self.index.get(),
             self.root.width(),
             self.root.height(),
-            self.zoom.get(),
+            self.pane.zoom.get(),
             source,
         );
 
@@ -1540,19 +1292,19 @@ impl Lightbox {
         // picture allocation. Ctrl+wheel primes ranges through
         // fit_centered_picture in its controller callback.
         if source == "slider" {
-            let (picture_width, picture_height) = self.picture.size_request();
+            let (picture_width, picture_height) = self.pane.picture.size_request();
             prime_viewport_for_picture_size(
-                &self.picture_viewport,
+                &self.pane.picture_viewport,
                 picture_width,
                 picture_height,
             );
         }
-        apply_viewport_zoom_anchor(&self.picture, &self.picture_viewport, anchor);
+        apply_viewport_zoom_anchor(&self.pane.picture, &self.pane.picture_viewport, anchor);
 
         self.ensure_zoom_texture(&photo);
         zoom_trace(format!(
             "slider_geometry source={source} native={native_scale:.5} fit={fit_scale:.5} zoom={:.5} commit_us={}",
-            self.zoom.get(),
+            self.pane.zoom.get(),
             commit_started.elapsed().as_micros(),
         ));
         if notify_zoom_sync {
@@ -1566,36 +1318,36 @@ impl Lightbox {
         let Some(photo) = self.photos.borrow().get(self.index.get()).cloned() else {
             return 1.0;
         };
-        let (intrinsic_width, intrinsic_height) = picture_intrinsic_dimensions(&self.picture);
+        let (intrinsic_width, intrinsic_height) = picture_intrinsic_dimensions(&self.pane.picture);
         presentation_fit_scale(
             &photo,
             self.root.width(),
             self.root.height(),
             intrinsic_width,
             intrinsic_height,
-            surface_scale(&self.picture),
+            surface_scale(&self.pane.picture),
         )
     }
 
     pub fn current_manual_zoom_scale(&self) -> f64 {
-        if self.one_to_one_active.get() {
+        if self.pane.one_to_one_active.get() {
             return 1.0;
         }
-        if self.zoom.get() <= 0.0 {
+        if self.pane.zoom.get() <= 0.0 {
             return 0.0;
         }
         let Some(photo) = self.photos.borrow().get(self.index.get()).cloned() else {
             return 0.0;
         };
-        let (intrinsic_width, intrinsic_height) = picture_intrinsic_dimensions(&self.picture);
+        let (intrinsic_width, intrinsic_height) = picture_intrinsic_dimensions(&self.pane.picture);
         presentation_fit_scale(
             &photo,
             self.root.width(),
             self.root.height(),
             intrinsic_width,
             intrinsic_height,
-            surface_scale(&self.picture),
-        ) * self.zoom.get()
+            surface_scale(&self.pane.picture),
+        ) * self.pane.zoom.get()
     }
 
     pub fn set_context_menu_handler(
@@ -1616,12 +1368,12 @@ impl Lightbox {
         if self.handoff_in_progress.get() {
             return;
         }
-        if self.one_to_one_active.get() == enabled {
+        if self.pane.one_to_one_active.get() == enabled {
             return;
         }
         if !enabled {
-            self.raw_loading_spinner.set_spinning(false);
-            self.raw_loading_spinner.set_visible(false);
+            self.pane.raw_loading_spinner.set_spinning(false);
+            self.pane.raw_loading_spinner.set_visible(false);
         }
         if enabled {
             let photo_fits = self
@@ -1631,10 +1383,10 @@ impl Lightbox {
                 .is_some_and(|photo| {
                     photo_fits_lightbox(
                         photo,
-                        &self.picture,
-                        self.picture_viewport.width(),
-                        self.picture_viewport.height(),
-                        surface_scale(&self.picture_viewport),
+                        &self.pane.picture,
+                        self.pane.picture_viewport.width(),
+                        self.pane.picture_viewport.height(),
+                        surface_scale(&self.pane.picture_viewport),
                     )
                 });
             if photo_fits {
@@ -1647,16 +1399,16 @@ impl Lightbox {
 
         let anchor = enabled.then(|| {
             capture_viewport_zoom_anchor(
-                &self.picture,
-                &self.picture_viewport,
-                self.zoom_pointer.get(),
+                &self.pane.picture,
+                &self.pane.picture_viewport,
+                self.pane.zoom_pointer.get(),
             )
         });
-        self.pending_one_to_one_anchor.set(anchor);
+        self.pane.pending_one_to_one_anchor.set(anchor);
 
-        self.one_to_one_active.set(enabled);
+        self.pane.one_to_one_active.set(enabled);
         if enabled {
-            if let Some(active) = self.zoom_render_lease.borrow_mut().take() {
+            if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
                 active.cancel();
             }
         }
@@ -1669,20 +1421,20 @@ impl Lightbox {
         // Keep the Fit preview at its existing size while native pixels load.
         // The native texture can be smaller than its pixel dimensions in GTK
         // logical units on HiDPI surfaces while still mapping 1:1 physically.
-        self.picture.set_can_shrink(true);
-        self.picture_viewport
+        self.pane.picture.set_can_shrink(true);
+        self.pane.picture_viewport
             .set_cursor_from_name(if enabled { Some("grab") } else { None });
 
         if enabled {
-            if self.zoom.get() != -1.0 {
-                self.zoom_before_one_to_one.set(self.zoom.get());
+            if self.pane.zoom.get() != -1.0 {
+                self.pane.zoom_before_one_to_one.set(self.pane.zoom.get());
                 self.set_zoom(-1.0);
             }
 
             // Reuse the already decoded native texture when possible. This
             // makes repeated 1:1 toggles instantaneous instead of decoding
             // the same source again every time.
-            let cached = self.native_texture.borrow().clone();
+            let cached = self.pane.native_texture.borrow().clone();
             let current = self
                 .photos
                 .borrow()
@@ -1696,13 +1448,13 @@ impl Lightbox {
                     && cache.rotation == rotation
                     && cache.edit_recipe == edit_recipe
                 {
-                    self.raw_loading_spinner.set_spinning(false);
-                    self.raw_loading_spinner.set_visible(false);
-                    self.picture.set_can_shrink(true);
-                    self.picture.set_paintable(Some(&cache.texture));
+                    self.pane.raw_loading_spinner.set_spinning(false);
+                    self.pane.raw_loading_spinner.set_visible(false);
+                    self.pane.picture.set_can_shrink(true);
+                    self.pane.picture.set_paintable(Some(&cache.texture));
                     fit_centered_picture(
-                        &self.picture,
-                        &self.picture_viewport,
+                        &self.pane.picture,
+                        &self.pane.picture_viewport,
                         &self.photos.borrow(),
                         self.index.get(),
                         self.root.width(),
@@ -1712,18 +1464,18 @@ impl Lightbox {
                     );
                     if let Some(anchor) = anchor {
                         apply_viewport_zoom_anchor(
-                            &self.picture,
-                            &self.picture_viewport,
+                            &self.pane.picture,
+                            &self.pane.picture_viewport,
                             anchor,
                         );
-                        self.pending_one_to_one_anchor.set(None);
+                        self.pane.pending_one_to_one_anchor.set(None);
                     }
-                    self.picture.queue_resize();
-                    self.picture_viewport.queue_resize();
+                    self.pane.picture.queue_resize();
+                    self.pane.picture_viewport.queue_resize();
                     trace_lightbox_after_paint(
                         &self.root,
-                        &self.picture,
-                        &self.picture_viewport,
+                        &self.pane.picture,
+                        &self.pane.picture_viewport,
                         "one_to_one_settled_cached",
                         None,
                     );
@@ -1735,19 +1487,19 @@ impl Lightbox {
             // the same main-thread completion, avoiding a blank intermediate frame.
         } else {
             // 1:1 off always returns to fit-to-window.
-            self.pending_one_to_one_anchor.set(None);
+            self.pane.pending_one_to_one_anchor.set(None);
             self.set_zoom(0.0);
             let photo = self.photos.borrow().get(self.index.get()).cloned();
             let restored_fit = photo.as_ref().is_some_and(|photo| {
                 restore_fit_texture(
-                    &self.picture,
+                    &self.pane.picture,
                     photo,
                     &self.root,
-                    &self.display_texture_cache,
+                    &self.pane.display_texture_cache,
                 )
             });
             fit_picture(
-                &self.picture,
+                &self.pane.picture,
                 &self.photos.borrow(),
                 self.index.get(),
                 self.root.width(),
@@ -1759,9 +1511,9 @@ impl Lightbox {
                     "one-to-one-off"
                 },
             );
-            self.picture.queue_resize();
-            self.picture_viewport.queue_resize();
-            reset_viewport(&self.picture_viewport);
+            self.pane.picture.queue_resize();
+            self.pane.picture_viewport.queue_resize();
+            reset_viewport(&self.pane.picture_viewport);
             if !restored_fit && self.root.is_visible() {
                 self.refresh_current();
             }
@@ -1843,26 +1595,26 @@ impl Lightbox {
         }
 
         self.index.set(selected.min(len - 1));
-        if let Some(active) = self.zoom_render_lease.borrow_mut().take() {
+        if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
             active.cancel();
         }
         self.set_zoom(0.0);
-        self.zoom_before_one_to_one.set(0.0);
-        self.one_to_one_active.set(false);
+        self.pane.zoom_before_one_to_one.set(0.0);
+        self.pane.one_to_one_active.set(false);
         if let Some(handler) = self.zoom_sync.borrow().as_ref() {
             handler(0.0);
         }
         self.key_navigation_ready.set(true);
         self.wheel_navigation.borrow_mut().cancel();
-        self.native_texture.borrow_mut().take();
-        self.native_quality_pending.set(false);
-        reset_viewport(&self.picture_viewport);
+        self.pane.native_texture.borrow_mut().take();
+        self.pane.native_quality_pending.set(false);
+        reset_viewport(&self.pane.picture_viewport);
         notify_photo_changed(&self.photo_changed, &self.photos.borrow(), self.index.get());
         self.last_width.set(0);
         self.last_height.set(0);
         self.opening_fit_pending.set(true);
-        let generation = self.load_generation.get().wrapping_add(1);
-        self.load_generation.set(generation);
+        let generation = self.pane.load_generation.get().wrapping_add(1);
+        self.pane.load_generation.set(generation);
         lightbox_open_trace(format!(
             "request generation={generation} selected={} photos={} source_available={} source_dims={:?}",
             self.index.get(),
@@ -1877,10 +1629,10 @@ impl Lightbox {
         // Instant opens keep the established presentation unchanged.
         if source.is_some() || honeycomb_open {
             self.backdrop.set_opacity(0.0);
-            self.picture.set_opacity(0.0);
+            self.pane.picture.set_opacity(0.0);
         } else {
             self.backdrop.set_opacity(1.0);
-            self.picture.set_opacity(1.0);
+            self.pane.picture.set_opacity(1.0);
         }
 
         // Make the overlay allocatable before selecting a decode target. On
@@ -1905,24 +1657,24 @@ impl Lightbox {
         // Clear it so the first image loads against the neutral viewer
         // background instead of flashing a low-resolution cached thumbnail
         // or briefly showing the prior photo.
-        self.picture.set_paintable(gtk::gdk::Paintable::NONE);
-        self.picture.set_filename(Option::<&str>::None);
+        self.pane.picture.set_paintable(gtk::gdk::Paintable::NONE);
+        self.pane.picture.set_filename(Option::<&str>::None);
 
         // GTK does not allocate an overlay synchronously when it becomes
         // visible. Start the first full decode on its first allocated frame,
         // otherwise viewer_decode_target sees 0x0 and permanently uses the
         // fallback target until the user navigates.
-        let offline = self.offline.clone();
-        let picture = self.picture.clone();
+        let offline = self.pane.offline.clone();
+        let picture = self.pane.picture.clone();
         let photos = self.photos.clone();
         let index = self.index.clone();
-        let zoom = self.zoom.clone();
-        let current_generation = self.load_generation.clone();
-        let decode_cancel = self.decode_cancel.clone();
-        let picture_viewport = self.picture_viewport.clone();
-        let pending_one_to_one_anchor = self.pending_one_to_one_anchor.clone();
-        let native_texture = self.native_texture.clone();
-        let display_texture_cache = self.display_texture_cache.clone();
+        let zoom = self.pane.zoom.clone();
+        let current_generation = self.pane.load_generation.clone();
+        let decode_cancel = self.pane.decode_cancel.clone();
+        let picture_viewport = self.pane.picture_viewport.clone();
+        let pending_one_to_one_anchor = self.pane.pending_one_to_one_anchor.clone();
+        let native_texture = self.pane.native_texture.clone();
+        let display_texture_cache = self.pane.display_texture_cache.clone();
         let backdrop_for_transition = self.backdrop.clone();
         let last_width_for_open = self.last_width.clone();
         let last_height_for_open = self.last_height.clone();
@@ -1933,6 +1685,7 @@ impl Lightbox {
         let opening_decode_ready_for_open = opening_decode_ready.clone();
         let source_for_transition = Rc::new(RefCell::new(source));
         let source_for_first_frame = source_for_transition.clone();
+        let pane_id = self.pane.id;
         self.root.add_tick_callback(move |root, _| {
             if !root.is_visible() || current_generation.get() != generation {
                 lightbox_open_trace(format!(
@@ -1963,6 +1716,7 @@ impl Lightbox {
                 &display_texture_cache,
             );
             show_photo(
+                pane_id,
                 &picture,
                 &photos.borrow(),
                 index.get(),
@@ -2393,9 +2147,9 @@ impl Lightbox {
             self.index.get(),
             1,
             self.root.clone(),
-            self.zoom.clone(),
-            self.display_texture_cache.clone(),
-            self.load_generation.clone(),
+            self.pane.zoom.clone(),
+            self.pane.display_texture_cache.clone(),
+            self.pane.load_generation.clone(),
         );
     }
 
@@ -2417,56 +2171,57 @@ impl Lightbox {
 
         self.key_navigation_ready.set(false);
         self.index.set(next);
-        if let Some(active) = self.zoom_render_lease.borrow_mut().take() {
+        if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
             active.cancel();
         }
         self.set_zoom(0.0);
-        self.one_to_one_active.set(false);
-        self.native_texture.borrow_mut().take();
-        self.native_quality_pending.set(false);
-        reset_viewport(&self.picture_viewport);
+        self.pane.one_to_one_active.set(false);
+        self.pane.native_texture.borrow_mut().take();
+        self.pane.native_quality_pending.set(false);
+        reset_viewport(&self.pane.picture_viewport);
 
         let (fit_geometry_fixed, cache_hit) = prepare_navigation_photo(
-            &self.picture,
+            &self.pane.picture,
             self.photos.borrow().get(next),
             &self.root,
-            self.zoom.get(),
-            &self.display_texture_cache,
+            self.pane.zoom.get(),
+            &self.pane.display_texture_cache,
         );
 
         notify_photo_changed(&self.photo_changed, &self.photos.borrow(), next);
 
-        let generation = self.load_generation.get().wrapping_add(1);
-        self.load_generation.set(generation);
+        let generation = self.pane.load_generation.get().wrapping_add(1);
+        self.pane.load_generation.set(generation);
         show_photo(
-            &self.picture,
+            self.pane.id,
+            &self.pane.picture,
             &self.photos.borrow(),
             next,
             &self.root,
-            self.zoom.clone(),
-            self.load_generation.clone(),
+            self.pane.zoom.clone(),
+            self.pane.load_generation.clone(),
             generation,
-            self.decode_cancel.clone(),
-            &self.picture_viewport,
-            self.pending_one_to_one_anchor.clone(),
-            self.native_texture.clone(),
-            self.display_texture_cache.clone(),
+            self.pane.decode_cancel.clone(),
+            &self.pane.picture_viewport,
+            self.pane.pending_one_to_one_anchor.clone(),
+            self.pane.native_texture.clone(),
+            self.pane.display_texture_cache.clone(),
             fit_geometry_fixed,
             cache_hit,
             Some(self.key_navigation_ready.clone()),
             None,
             None,
             None,
-            self.offline.clone(),
+            self.pane.offline.clone(),
         );
         schedule_lightbox_prefetch(
             self.photos.clone(),
             next,
             direction,
             self.root.clone(),
-            self.zoom.clone(),
-            self.display_texture_cache.clone(),
-            self.load_generation.clone(),
+            self.pane.zoom.clone(),
+            self.pane.display_texture_cache.clone(),
+            self.pane.load_generation.clone(),
         );
     }
 
@@ -2509,46 +2264,47 @@ impl Lightbox {
         }
 
         self.set_zoom(0.0);
-        self.zoom_before_one_to_one.set(0.0);
-        self.one_to_one_active.set(false);
-        self.picture.set_can_shrink(true);
-        self.picture_viewport.set_cursor_from_name(None);
-        self.native_texture.borrow_mut().take();
-        self.native_quality_pending.set(false);
-        reset_viewport(&self.picture_viewport);
+        self.pane.zoom_before_one_to_one.set(0.0);
+        self.pane.one_to_one_active.set(false);
+        self.pane.picture.set_can_shrink(true);
+        self.pane.picture_viewport.set_cursor_from_name(None);
+        self.pane.native_texture.borrow_mut().take();
+        self.pane.native_quality_pending.set(false);
+        reset_viewport(&self.pane.picture_viewport);
 
         let (fit_geometry_fixed, cache_hit) = prepare_navigation_photo(
-            &self.picture,
+            &self.pane.picture,
             self.photos.borrow().get(next),
             &self.root,
-            self.zoom.get(),
-            &self.display_texture_cache,
+            self.pane.zoom.get(),
+            &self.pane.display_texture_cache,
         );
 
         notify_photo_changed(&self.photo_changed, &self.photos.borrow(), next);
 
-        let generation = self.load_generation.get().wrapping_add(1);
-        self.load_generation.set(generation);
+        let generation = self.pane.load_generation.get().wrapping_add(1);
+        self.pane.load_generation.set(generation);
         show_photo(
-            &self.picture,
+            self.pane.id,
+            &self.pane.picture,
             &self.photos.borrow(),
             next,
             &self.root,
-            self.zoom.clone(),
-            self.load_generation.clone(),
+            self.pane.zoom.clone(),
+            self.pane.load_generation.clone(),
             generation,
-            self.decode_cancel.clone(),
-            &self.picture_viewport,
-            self.pending_one_to_one_anchor.clone(),
-            self.native_texture.clone(),
-            self.display_texture_cache.clone(),
+            self.pane.decode_cancel.clone(),
+            &self.pane.picture_viewport,
+            self.pane.pending_one_to_one_anchor.clone(),
+            self.pane.native_texture.clone(),
+            self.pane.display_texture_cache.clone(),
             fit_geometry_fixed,
             cache_hit,
             None,
             None,
             None,
             None,
-            self.offline.clone(),
+            self.pane.offline.clone(),
         );
         self.root.grab_focus();
     }
@@ -2568,23 +2324,23 @@ impl Lightbox {
             .set(self.close_generation.get().wrapping_add(1));
         self.close_in_progress.set(false);
         cancel_lightbox_prefetch();
-        crate::thumbnail::release_viewer_full_decode();
+        crate::thumbnail::release_viewer_full_decode(self.pane.id);
         // Invalidate an in-flight full-resolution decode as well as hiding
         // the viewer. A late worker result must not repopulate a closed view.
-        self.load_generation
-            .set(self.load_generation.get().wrapping_add(1));
-        if let Some(active) = self.decode_cancel.borrow_mut().take() {
+        self.pane.load_generation
+            .set(self.pane.load_generation.get().wrapping_add(1));
+        if let Some(active) = self.pane.decode_cancel.borrow_mut().take() {
             active.cancel();
         }
-        if let Some(active) = self.zoom_render_lease.borrow_mut().take() {
+        if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
             active.cancel();
         }
-        self.one_to_one_active.set(false);
-        self.native_quality_pending.set(false);
+        self.pane.one_to_one_active.set(false);
+        self.pane.native_quality_pending.set(false);
         self.key_navigation_ready.set(true);
         self.wheel_navigation.borrow_mut().cancel();
         self.set_zoom(0.0);
-        reset_viewport(&self.picture_viewport);
+        reset_viewport(&self.pane.picture_viewport);
         self.root.set_visible(false);
         // After hiding: the hidden-viewer listeners have already hidden the
         // companions, so restoring their opacity cannot show a half frame.
@@ -2618,14 +2374,14 @@ impl Lightbox {
         self.close_in_progress.set(true);
         self.handoff_in_progress.set(true);
         cancel_lightbox_prefetch();
-        crate::thumbnail::release_viewer_full_decode();
+        crate::thumbnail::release_viewer_full_decode(self.pane.id);
         // A late decode must not change the frame that is being handed off.
-        self.load_generation
-            .set(self.load_generation.get().wrapping_add(1));
-        if let Some(active) = self.decode_cancel.borrow_mut().take() {
+        self.pane.load_generation
+            .set(self.pane.load_generation.get().wrapping_add(1));
+        if let Some(active) = self.pane.decode_cancel.borrow_mut().take() {
             active.cancel();
         }
-        if let Some(active) = self.zoom_render_lease.borrow_mut().take() {
+        if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
             active.cancel();
         }
         self.wheel_navigation.borrow_mut().cancel();
@@ -2700,7 +2456,7 @@ impl Lightbox {
         if !self.root.is_visible() || self.current_photo()?.id() != photo_id {
             return None;
         }
-        self.picture.paintable()
+        self.pane.picture.paintable()
     }
 
     /// Whether the viewer is fading out over a page opened underneath it.
@@ -2748,8 +2504,8 @@ impl Lightbox {
         let Some(photo) = self.photos.borrow().get(self.index.get()).cloned() else {
             return;
         };
-        let expected_generation = self.load_generation.get();
-        let generation = self.load_generation.clone();
+        let expected_generation = self.pane.load_generation.get();
+        let generation = self.pane.load_generation.clone();
         let root = self.root.clone();
         let path = photo.path();
         glib::MainContext::default().spawn_local(async move {
@@ -2771,12 +2527,12 @@ impl Lightbox {
     /// preserve the current pan when the edited native dimensions match
     /// the displayed canvas; applying a filter must not jump to the centre.
     pub fn refresh_current_after_edit(&self) {
-        let preserve = self.zoom.get() < 0.0 && self.photos.borrow()
+        let preserve = self.pane.zoom.get() < 0.0 && self.photos.borrow()
             .get(self.index.get()).is_some_and(|photo| {
                 // Compare the last actually displayed native recipe, not the
                 // catalog dimensions: embedded RAW previews can be smaller
                 // than their sensor metadata even at "1:1".
-                self.native_texture.borrow().as_ref().is_some_and(|cached| {
+                self.pane.native_texture.borrow().as_ref().is_some_and(|cached| {
                     if cached.path != photo.path() || cached.mtime != photo.mtime()
                         || cached.size_bytes != photo.size_bytes() || cached.rotation != photo.rotation() {
                         return false;
@@ -2794,28 +2550,29 @@ impl Lightbox {
         if !self.root.is_visible() || self.photos.borrow().is_empty() {
             return;
         }
-        let generation = self.load_generation.get().wrapping_add(1);
-        self.load_generation.set(generation);
+        let generation = self.pane.load_generation.get().wrapping_add(1);
+        self.pane.load_generation.set(generation);
         show_photo(
-            &self.picture,
+            self.pane.id,
+            &self.pane.picture,
             &self.photos.borrow(),
             self.index.get(),
             &self.root,
-            self.zoom.clone(),
-            self.load_generation.clone(),
+            self.pane.zoom.clone(),
+            self.pane.load_generation.clone(),
             generation,
-            self.decode_cancel.clone(),
-            &self.picture_viewport,
-            self.pending_one_to_one_anchor.clone(),
-            self.native_texture.clone(),
-            self.display_texture_cache.clone(),
+            self.pane.decode_cancel.clone(),
+            &self.pane.picture_viewport,
+            self.pane.pending_one_to_one_anchor.clone(),
+            self.pane.native_texture.clone(),
+            self.pane.display_texture_cache.clone(),
             preserve_geometry,
             false,
             None,
             None,
             None,
             None,
-            self.offline.clone(),
+            self.pane.offline.clone(),
         );
     }
 }

@@ -260,8 +260,14 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
         }
     }
 
-    if context.front == Front::Gallery && plain && matches!(key, Key::c | Key::C) {
-        return OpenCompare;
+    // C opens Compare from the gallery or on the viewer's photo, and closes
+    // it again.
+    if plain && matches!(key, Key::c | Key::C) {
+        match context.front {
+            Front::Gallery | Front::Lightbox => return OpenCompare,
+            Front::Compare => return CloseCompare,
+            _ => {}
+        }
     }
 
     if control && !other && matches!(key, Key::a | Key::A) {
@@ -440,8 +446,9 @@ mod tests {
                 Pass,
             ),
             ("not over the date overview", Key::c, NONE, on(Front::DateOverview), Pass),
-            ("not over the viewer", Key::c, NONE, on(Front::Lightbox), Pass),
-            ("not in Compare", Key::c, NONE, compare, Pass),
+            ("over the viewer, on its photo", Key::c, NONE, on(Front::Lightbox), OpenCompare),
+            ("C again closes Compare", Key::c, NONE, compare, CloseCompare),
+            ("Ctrl+C in Compare is not Compare", Key::c, CTRL, compare, Pass),
         ]);
     }
 

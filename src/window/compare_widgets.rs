@@ -473,6 +473,23 @@ impl CompareWidgets {
         Ok(())
     }
 
+    /// Open Compare from the viewer on its photo, `anchor`, browsing the
+    /// viewer's `photos`; Escape goes back to the viewer.
+    pub(super) fn open_from_viewer(
+        &self,
+        photos: &[PhotoObject],
+        anchor: PhotoId,
+        scroll: f64,
+    ) -> Result<(), OpenRefused> {
+        let ids: Vec<PhotoId> = photos.iter().map(PhotoObject::id).collect();
+        let mut session = self.session.borrow_mut();
+        session.open_on_view(&ids, anchor, scroll)?;
+        session.return_to_viewer();
+        drop(session);
+        self.show(photos);
+        Ok(())
+    }
+
     /// Show the session just opened on `photos`.
     fn show(&self, photos: &[PhotoObject]) {
         let selection = photos;
@@ -1132,7 +1149,8 @@ mod tests {
             &[GalleryReturn {
                 selection: vec![1, 3, 4],
                 anchor: None,
-                scroll: 120.0
+                scroll: 120.0,
+                viewer: false,
             }],
         );
         assert!(

@@ -182,10 +182,10 @@ impl InfoBarPresentation {
         }
     }
 
-    /// Compare opens from the gallery on a photo: not over the viewer,
-    /// Compare itself or the date overview, and not in Collage.
+    /// Compare opens on a photo from the gallery or the viewer (and the
+    /// button closes it again); not over the date overview or in Collage.
     pub(crate) fn compare_enabled(&self) -> bool {
-        self.photo.is_some() && !self.collage && !self.covered()
+        self.photo.is_some() && !self.collage && !self.overview
     }
 
     fn covered(&self) -> bool {
@@ -546,7 +546,8 @@ mod tests {
         assert!(!enabled(&[]), "no photo");
         assert!(enabled(&[GalleryFocus(Some(1))]), "one photo");
         assert!(enabled(&[GalleryFocus(Some(1)), GallerySelection(sel(2, &[1, 2]))]));
-        assert!(!enabled(&[GalleryFocus(Some(1)), LightboxShown(true)]), "over a photo view");
+        assert!(enabled(&[GalleryFocus(Some(1)), LightboxShown(true)]), "over the viewer or Compare");
+        assert!(!enabled(&[GalleryFocus(Some(1)), DateOverviewShown(true)]));
         assert!(enabled(&[GalleryFocus(Some(1)), GallerySelection(sel(1, &[1])), LightboxShown(true), LightboxShown(false)]));
         assert!(!enabled(&[GalleryFocus(Some(1)), Page(InfoBarPage::Collage)]));
     }

@@ -3956,6 +3956,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let properties = properties.clone();
         let zoom_slider = zoom_slider.clone();
         let gallery = Rc::downgrade(&gallery);
+        let lightbox = Rc::downgrade(&lightbox);
         compare.connect(CompareHooks {
             show_photo: Box::new(move |photo| {
                 info.show_lightbox_photo(photo);
@@ -3974,6 +3975,17 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     return;
                 };
                 gallery.grab_focus();
+                // Opened from the viewer: back to the viewer, on the photo
+                // Compare started on.
+                if gallery_return.viewer {
+                    let photos = gallery.photo_objects();
+                    let index = gallery_return
+                        .anchor
+                        .and_then(|anchor| photos.iter().position(|photo| photo.id() == anchor));
+                    if let (Some(lightbox), Some(index)) = (lightbox.upgrade(), index) {
+                        lightbox.open(photos, index);
+                    }
+                }
                 // Nothing touched the gallery: it is still as it was.
                 if gallery.selected_photo_ids(None) == gallery_return.selection {
                     return;
@@ -4842,12 +4854,36 @@ fn start_photo_export_single(
             let gallery = Rc::downgrade(&gallery);
             let compare = compare.clone();
             let info = info.clone();
+            let lightbox = Rc::downgrade(&lightbox);
+            let front = Rc::downgrade(&front);
             Rc::new(move || {
+                // The button and C close Compare again.
+                if compare.is_open() {
+                    compare.close();
+                    return true;
+                }
                 let Some(gallery) = gallery.upgrade() else {
                     return false;
                 };
                 if gallery.collage_selection_mode() {
                     return false;
+                }
+                // Over the viewer: Compare starts on its photo, browses its
+                // photos, and Escape comes back to it.
+                let viewer = front
+                    .upgrade()
+                    .is_some_and(|front| front.current() == Front::Lightbox);
+                if let Some(lightbox) = lightbox.upgrade().filter(|_| viewer) {
+                    let Some(anchor) = lightbox.current_photo().map(|photo| photo.id()) else {
+                        return false;
+                    };
+                    let opened = compare
+                        .open_from_viewer(&lightbox.photos(), anchor, gallery.scroll_position())
+                        .is_ok();
+                    if opened {
+                        lightbox.close();
+                    }
+                    return opened;
                 }
                 let selection = gallery.selected_photos();
                 let anchor = info.current_photo().map(|photo| photo.id());

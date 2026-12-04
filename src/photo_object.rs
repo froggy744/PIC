@@ -64,6 +64,11 @@ mod imp {
         // property; used to re-probe on rebind after a TTL so a drive that goes
         // offline without a mount event still gets its offline badge.
         pub original_checked_at: Cell<Option<std::time::Instant>>,
+        // The original file itself is gone (moved or deleted) while its
+        // folder is reachable. Set by the gallery's background file check
+        // (`grid/tile.rs` `request_missing_check`), with when it last ran.
+        pub original_missing: Cell<bool>,
+        pub missing_checked_at: Cell<Option<std::time::Instant>>,
         #[property(get, set)]
         pub cached_thumbnail_path: RefCell<Option<String>>,
         #[property(get, set)]
@@ -203,6 +208,25 @@ impl PhotoObject {
         self.imp().original_checked_at.set(value);
     }
 
+    /// Whether the last file check found the original gone while its folder
+    /// was reachable.
+    pub fn original_missing(&self) -> bool {
+        self.imp().original_missing.get()
+    }
+
+    pub fn set_original_missing(&self, missing: bool) {
+        self.imp().original_missing.set(missing);
+    }
+
+    /// When the original file was last checked for the Missing badge.
+    pub fn missing_checked_at(&self) -> Option<std::time::Instant> {
+        self.imp().missing_checked_at.get()
+    }
+
+    pub fn set_missing_checked_at(&self, value: Option<std::time::Instant>) {
+        self.imp().missing_checked_at.set(value);
+    }
+
     /// Reconcile a reused gallery object with the current imported-folder state.
     pub fn refresh_folder_availability(&self) {
         let folder_id = self.folder_id();
@@ -292,6 +316,8 @@ impl PhotoObject {
         // The visible tile performs this inexpensive cache check lazily.
         imp.thumbnail_available.set(false);
         imp.original_checked_at.set(None);
+        imp.original_missing.set(false);
+        imp.missing_checked_at.set(None);
     }
 }
 

@@ -214,6 +214,16 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 15,
     );
 
+    // Gallery thumbnail marks (status bar, selection checkbox, warnings)
+    // look the same in every theme, so they sit above every theme layer.
+    let thumbnail_status = gtk::CssProvider::new();
+    thumbnail_status.load_from_string(include_str!("components/thumbnail_status.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &thumbnail_status,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 16,
+    );
+
     // Legacy square-tile rules remain active when Corner style is Square,
     // preserving the Photo Wall/Masonry behaviour and older UI tests.
     let square_corners = gtk::CssProvider::new();

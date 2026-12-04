@@ -1287,7 +1287,6 @@ mod tests {
             AlbumAppearance {
                 bookshelf_enabled: true,
                 covers_enabled: true,
-                background_index: 0,
                 cover_index: 0,
             },
         );
@@ -1296,7 +1295,6 @@ mod tests {
             AlbumAppearance {
                 bookshelf_enabled: false,
                 covers_enabled: true,
-                background_index: 0,
                 cover_index: 0,
             },
         );
@@ -1328,7 +1326,6 @@ mod tests {
         let bookshelf = AlbumAppearance {
             bookshelf_enabled: true,
             covers_enabled: true,
-            background_index: 0,
             cover_index: 0,
         };
         assert_eq!(
@@ -1342,7 +1339,6 @@ mod tests {
         let plain_covers = AlbumAppearance {
             bookshelf_enabled: false,
             covers_enabled: true,
-            background_index: 1,
             cover_index: 0,
         };
         assert_eq!(
@@ -1356,7 +1352,6 @@ mod tests {
         let disabled = AlbumAppearance {
             bookshelf_enabled: true,
             covers_enabled: false,
-            background_index: 0,
             cover_index: 0,
         };
         assert!(album_frame_paths_for_appearance(&directory, disabled).is_empty());
@@ -1587,7 +1582,6 @@ mod tests {
         let items = album_context_menu_items(AlbumAppearance {
             bookshelf_enabled: true,
             covers_enabled: false,
-            background_index: 1,
             cover_index: 0,
         });
 
@@ -1689,7 +1683,6 @@ mod tests {
             AlbumAppearance {
                 bookshelf_enabled: true,
                 covers_enabled: false,
-                background_index: 1,
                 cover_index: 0,
             }
         );
@@ -1701,7 +1694,6 @@ mod tests {
             AlbumAppearance {
                 bookshelf_enabled: true,
                 covers_enabled: true,
-                background_index: 1,
                 cover_index: 1,
             }
         );

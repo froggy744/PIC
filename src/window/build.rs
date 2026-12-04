@@ -208,6 +208,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let date_browser_exit_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let date_browser_discard_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let date_browser_back_slot: Rc<RefCell<Option<Rc<dyn Fn() -> bool>>>> = Rc::new(RefCell::new(None));
+    let date_browser_forward_slot: Rc<RefCell<Option<Rc<dyn Fn() -> bool>>>> = Rc::new(RefCell::new(None));
     let date_browser_resume_slot: Rc<RefCell<Option<Rc<dyn Fn(Option<(i32, u32)>, Option<i64>)>>>> = Rc::new(RefCell::new(None));
     let search_popup_slot: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
     let space_toggle_in_progress = Rc::new(Cell::new(false));
@@ -2316,6 +2317,17 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 return false;
             }
             browser.back()
+        })));
+    }
+    {
+        let browser = browser.clone();
+        let active = date_browser_active.clone();
+        let front = front.clone();
+        date_browser_forward_slot.replace(Some(Rc::new(move || {
+            if !active.get() || !matches!(front.current(), Front::Gallery | Front::DateOverview) {
+                return false;
+            }
+            browser.forward()
         })));
     }
     main_stack.add_named(&albums_home, Some("albums"));

@@ -550,23 +550,29 @@ mod square_tile {
                 // Keep status/action badges in the central band of the polygon.
                 // Reset the original offsets when this pooled tile changes layout.
                 if let Some(frame) = child.downcast_ref::<gtk::Overlay>() {
-                    let inset = if self.honeycomb.get() {
-                        height / 4 + 4
-                    } else {
-                        8
-                    };
+                    // Rectangular tiles keep every mark the same distance from
+                    // the edges: closer on compact tiles (`set_tile_size`).
+                    let honeycomb = self.honeycomb.get();
+                    let edge = super::badge_edge_inset(frame);
+                    let inset = if honeycomb { height / 4 + 4 } else { edge };
+                    let side = if honeycomb { 8 } else { edge };
                     for class in [
                         "offline-badge",
                         "corrupt-badge",
-                        "favorite-badge",
-                        "rating-badge",
-                        "edited-badge",
+                        "missing-badge",
+                        "selection-badge",
+                        super::STATUS_BAR_CLASS,
                     ] {
                         if let Some(badge) = super::find_overlay_child(frame, class) {
                             if badge.valign() == gtk::Align::Start {
                                 badge.set_margin_top(inset);
                             } else {
                                 badge.set_margin_bottom(inset);
+                            }
+                            if badge.halign() == gtk::Align::Start {
+                                badge.set_margin_start(side);
+                            } else {
+                                badge.set_margin_end(side);
                             }
                         }
                     }
@@ -825,6 +831,7 @@ impl SquareTile {
         tile.imp().filename_visible.set(false);
         tile.imp().favorite_indicators_visible.set(true);
         child.as_ref().set_parent(&tile);
+        tile.sync_badge_scale();
         register_focus_tile(&tile);
         // Focus mode lights the tile the pointer enters. GTK sets PRELIGHT on
         // every ancestor of the hovered widget, and Honeycomb's `contains`
@@ -1003,7 +1010,32 @@ impl SquareTile {
         self.clear_honeycomb_mask_cached();
         self.imp().width.set(width);
         self.imp().height.set(height);
+        self.sync_badge_scale();
         self.queue_resize();
+    }
+
+    /// Mark the frame `thumb-compact` while the tile is narrower than
+    /// `COMPACT_BADGE_WIDTH`; `thumbnail_status.css` sizes the marks from it.
+    /// Writes only when the tile crosses the threshold, so zooming restyles
+    /// each tile at most once.
+    fn sync_badge_scale(&self) {
+        let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() else {
+            return;
+        };
+        let compact = self.imp().width.get() < COMPACT_BADGE_WIDTH;
+        if frame.has_css_class(COMPACT_CLASS) == compact {
+            return;
+        }
+        if compact {
+            frame.add_css_class(COMPACT_CLASS);
+        } else {
+            frame.remove_css_class(COMPACT_CLASS);
+        }
+        for class in ["corrupt-badge", "missing-badge"] {
+            if let Some(badge) = find_overlay_child(&frame, class) {
+                show_warning_form(&badge, compact);
+            }
+        }
     }
 
     /// Show a single-line filename in its own row below the square thumbnail.
@@ -1072,8 +1104,8 @@ impl SquareTile {
         let badge = gtk::Button::with_label("!");
         badge.set_halign(gtk::Align::Start);
         badge.set_valign(gtk::Align::Start);
-        badge.set_margin_top(8);
-        badge.set_margin_start(8);
+        badge.set_margin_top(badge_edge_inset(frame));
+        badge.set_margin_start(badge_edge_inset(frame));
         badge.add_css_class("offline-badge");
         badge.set_tooltip_text(Some("Original photo unavailable"));
         badge.set_visible(false);
@@ -1099,45 +1131,29 @@ impl SquareTile {
     }
 
     fn refresh_favorite_indicator(&self) {
-        let Some(photo) = self.imp().photo.borrow().clone() else {
-            return;
-        };
-        let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() else {
-            return;
-        };
-        let visible = self.imp().favorite_indicators_visible.get() && photo.favorite();
-        if visible {
-            ensure_favorite_badge(&frame).set_visible(true);
-        } else if let Some(child) = find_overlay_child(&frame, "favorite-badge") {
-            child.set_visible(false);
-        }
-        self.refresh_rating_indicator();
+        self.refresh_status_bar();
     }
 
     fn refresh_rating_indicator(&self) {
+        self.refresh_status_bar();
+    }
+
+    /// Show the photo's edited, rating and favourite marks in the one
+    /// bottom-right status bar. The bar is built the first time a photo needs
+    /// it and hidden when no mark is active.
+    fn refresh_status_bar(&self) {
         let Some(photo) = self.imp().photo.borrow().clone() else {
             return;
         };
         let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() else {
             return;
         };
-        let rating = photo.rating().clamp(0, 5);
-        if rating == 0 {
-            if let Some(child) = find_overlay_child(&frame, "rating-badge") {
-                child.set_visible(false);
-            }
-            return;
-        }
-
-        let favorite_visible = self.imp().favorite_indicators_visible.get() && photo.favorite();
-        let badge = ensure_rating_badge(&frame);
-        badge.set_text(&format!("★ {rating}"));
-        badge.set_tooltip_text(Some(&format!("Rating: {rating} of 5")));
-        // With no Favourite heart the rating owns the normal bottom-right
-        // position. When both are present, leave the heart at the far right
-        // and shift the rating just far enough left to sit beside it.
-        badge.set_margin_end(if favorite_visible { 32 } else { 8 });
-        badge.set_visible(true);
+        let marks = StatusMarks {
+            edited: !crate::edit::EditRecipe::decode(&photo.edit_recipe()).is_default(),
+            rating: photo.rating().clamp(0, 5),
+            favorite: self.imp().favorite_indicators_visible.get() && photo.favorite(),
+        };
+        apply_status_marks(&frame, marks);
     }
 
     fn set_photo_deferred(&self, photo: &PhotoObject) {
@@ -1335,37 +1351,8 @@ impl SquareTile {
             label.set_visible(false);
         }
 
-        let unavailable = !photo.original_available();
-        if unavailable {
-            let badge = self.ensure_offline_badge(&frame);
-            if !badge.is_visible() {
-                badge.set_visible(true);
-            }
-        } else if let Some(child) = find_overlay_child(&frame, "offline-badge") {
-            if child.is_visible() {
-                child.set_visible(false);
-            }
-        }
-        if photo.corrupt() && !unavailable {
-            ensure_corrupt_badge(&frame).set_visible(true);
-        } else if let Some(child) = find_overlay_child(&frame, "corrupt-badge") {
-            child.set_visible(false);
-        }
-
-        let favorite = self.imp().favorite_indicators_visible.get() && photo.favorite();
-        if favorite {
-            ensure_favorite_badge(&frame).set_visible(true);
-        } else if let Some(child) = find_overlay_child(&frame, "favorite-badge") {
-            child.set_visible(false);
-        }
-        self.refresh_rating_indicator();
-
-        let edited = !crate::edit::EditRecipe::decode(&photo.edit_recipe()).is_default();
-        if edited {
-            ensure_edited_badge(&frame).set_visible(true);
-        } else if let Some(child) = find_overlay_child(&frame, "edited-badge") {
-            child.set_visible(false);
-        }
+        self.refresh_warning_badges(&frame, &photo);
+        self.refresh_status_bar();
     }
 
     /// Build the display request for this tile.
@@ -1595,37 +1582,8 @@ impl SquareTile {
             }
         }
 
-        let unavailable = !bound.original_available();
-        if unavailable {
-            let badge = self.ensure_offline_badge(&frame);
-            if !badge.is_visible() {
-                badge.set_visible(true);
-            }
-            if badge.tooltip_text().as_deref() != Some("Original photo unavailable") {
-                badge.set_tooltip_text(Some("Original photo unavailable"));
-            }
-        } else if let Some(child) = find_overlay_child(&frame, "offline-badge") {
-            if child.is_visible() {
-                child.set_visible(false);
-            }
-        }
-        let favorite = self.imp().favorite_indicators_visible.get() && bound.favorite();
-        if favorite {
-            ensure_favorite_badge(&frame).set_visible(true);
-        } else if let Some(child) = find_overlay_child(&frame, "favorite-badge") {
-            child.set_visible(false);
-        }
-        self.refresh_rating_indicator();
-        let edited = !crate::edit::EditRecipe::decode(&bound.edit_recipe()).is_default();
-        if edited {
-            let badge = ensure_edited_badge(&frame);
-            badge.set_visible(true);
-            if badge.tooltip_text().as_deref() != Some("Edited") {
-                badge.set_tooltip_text(Some("Edited"));
-            }
-        } else if let Some(child) = find_overlay_child(&frame, "edited-badge") {
-            child.set_visible(false);
-        }
+        self.refresh_warning_badges(&frame, &bound);
+        self.refresh_status_bar();
         if let Some(placeholder) = picture.next_sibling().and_downcast::<gtk::Image>() {
             // Only show the empty template when there is genuinely no paintable
             // to keep on screen. A recycled tile with an old paintable stays
@@ -1727,14 +1685,13 @@ impl SquareTile {
             let mut child = frame.first_child();
             while let Some(current) = child {
                 if let Some(image) = current.downcast_ref::<gtk::Image>() {
-                    if image.has_css_class("favorite-badge")
-                        || image.has_css_class("edited-badge")
-                        || image.has_css_class("selection-badge")
-                    {
+                    if image.has_css_class("selection-badge") {
                         image.set_visible(false);
                     }
                 }
-                if current.has_css_class("rating-badge") {
+                if current.has_css_class(STATUS_BAR_CLASS)
+                    || current.has_css_class("thumb-text-warning")
+                {
                     current.set_visible(false);
                 }
                 if let Some(button) = current.downcast_ref::<gtk::Button>() {
@@ -2142,16 +2099,57 @@ impl SquareTile {
         let Some(photo) = self.imp().photo.borrow().clone() else {
             return;
         };
-        // Read the value the async probe or the availability worker already
+        // Use the value the async probe or the availability worker already
         // stored; never stat the original on the GTK thread here.
-        let available = photo.original_available();
-
         if let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() {
-            if !available {
-                self.ensure_offline_badge(&frame).set_visible(true);
-            } else if let Some(child) = find_overlay_child(&frame, "offline-badge") {
+            self.refresh_warning_badges(&frame, &photo);
+        }
+    }
+
+    /// Show at most one warning in the top-left corner: an unreachable
+    /// original ("!"), else a missing original file, else a corrupt file.
+    /// Every path that shows a warning goes through here, so two warnings
+    /// never sit on top of each other.
+    fn refresh_warning_badges(&self, frame: &gtk::Overlay, photo: &PhotoObject) {
+        let unavailable = !photo.original_available();
+        let missing = !unavailable && photo.original_missing();
+        let corrupt = !unavailable && !missing && photo.corrupt();
+        if unavailable {
+            let badge = self.ensure_offline_badge(frame);
+            if !badge.get_visible() {
+                badge.set_visible(true);
+            }
+        } else if let Some(child) = find_overlay_child(frame, "offline-badge") {
+            if child.get_visible() {
                 child.set_visible(false);
             }
+        }
+        for (class, shown) in [("missing-badge", missing), ("corrupt-badge", corrupt)] {
+            if shown {
+                let badge = ensure_text_warning(frame, class);
+                if !badge.get_visible() {
+                    badge.set_visible(true);
+                }
+            } else if let Some(child) = find_overlay_child(frame, class) {
+                if child.get_visible() {
+                    child.set_visible(false);
+                }
+            }
+        }
+        // Only a reachable original can be missing; an offline drive or
+        // share keeps its "!" and is never probed.
+        if !unavailable {
+            request_missing_check(self, photo);
+        }
+    }
+
+    /// Re-show this tile's warnings from its photo's current state.
+    fn refresh_warnings(&self) {
+        let Some(photo) = self.imp().photo.borrow().clone() else {
+            return;
+        };
+        if let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() {
+            self.refresh_warning_badges(&frame, &photo);
         }
     }
 
@@ -2182,84 +2180,468 @@ fn find_overlay_child(frame: &gtk::Overlay, css_class: &str) -> Option<gtk::Widg
 }
 
 /// Folder tiles are built without badges; almost no photo needs one, and
-/// creating four extra widgets per tile was the dominant cost of rebuilding the
+/// creating extra widgets per tile was the dominant cost of rebuilding the
 /// Folder rows (~250-520 ms per column change). These helpers create a badge the
 /// first time it is actually needed.
-fn ensure_favorite_badge(frame: &gtk::Overlay) -> gtk::Image {
-    if let Some(existing) = find_overlay_child(frame, "favorite-badge") {
-        if let Ok(image) = existing.downcast::<gtk::Image>() {
-            return image;
-        }
+const STATUS_BAR_CLASS: &str = "thumb-status-bar";
+const STATUS_ICON_SIZE: i32 = 12;
+/// Tiles narrower than this get the compact marks (`thumb-compact`).
+const COMPACT_BADGE_WIDTH: i32 = 140;
+const COMPACT_CLASS: &str = "thumb-compact";
+
+/// Distance of the marks from a rectangular tile's edges.
+fn badge_edge_inset(frame: &gtk::Overlay) -> i32 {
+    if frame.has_css_class(COMPACT_CLASS) {
+        4
+    } else {
+        6
     }
-    let badge = gtk::Image::from_icon_name("emote-love-symbolic");
-    badge.set_pixel_size(18);
-    badge.set_halign(gtk::Align::End);
-    badge.set_valign(gtk::Align::End);
-    badge.set_margin_bottom(8);
-    badge.set_margin_end(8);
-    badge.add_css_class("favorite-badge");
-    badge.set_visible(false);
-    frame.add_overlay(&badge);
-    badge
 }
 
-fn ensure_rating_badge(frame: &gtk::Overlay) -> gtk::Label {
-    if let Some(existing) = find_overlay_child(frame, "rating-badge") {
-        if let Ok(label) = existing.downcast::<gtk::Label>() {
-            return label;
-        }
-    }
-    let badge = gtk::Label::new(None);
-    badge.set_halign(gtk::Align::End);
-    badge.set_valign(gtk::Align::End);
-    badge.set_margin_bottom(8);
-    badge.set_margin_end(8);
-    badge.add_css_class("rating-badge");
-    badge.add_css_class("osd");
-    badge.add_css_class("caption");
-    badge.set_can_target(false);
-    badge.set_visible(false);
-    frame.add_overlay(&badge);
-    badge
+/// The marks shown in a thumbnail's status bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StatusMarks {
+    edited: bool,
+    /// 0 (unrated) to 5.
+    rating: i32,
+    favorite: bool,
 }
 
-fn ensure_edited_badge(frame: &gtk::Overlay) -> gtk::Image {
-    if let Some(existing) = find_overlay_child(frame, "edited-badge") {
-        if let Ok(image) = existing.downcast::<gtk::Image>() {
-            return image;
-        }
+impl StatusMarks {
+    fn any(self) -> bool {
+        self.edited || self.rating > 0 || self.favorite
     }
-    let badge = gtk::Image::from_icon_name("document-edit-symbolic");
-    badge.set_pixel_size(18);
-    badge.set_halign(gtk::Align::Start);
-    badge.set_valign(gtk::Align::End);
-    badge.set_margin_bottom(8);
-    badge.set_margin_start(8);
-    badge.add_css_class("edited-badge");
-    badge.set_tooltip_text(Some("Edited"));
-    badge.set_visible(false);
-    frame.add_overlay(&badge);
-    badge
+
+    /// Which separators show: one between each pair of visible neighbours.
+    fn separators(self) -> (bool, bool) {
+        let rated = self.rating > 0;
+        (self.edited && (rated || self.favorite), rated && self.favorite)
+    }
+
+    fn tooltip(self) -> String {
+        let mut parts = Vec::new();
+        if self.edited {
+            parts.push("Edited".to_owned());
+        }
+        if self.rating > 0 {
+            parts.push(format!("Rating: {} of 5", self.rating));
+        }
+        if self.favorite {
+            parts.push("Favourite".to_owned());
+        }
+        parts.join(" \u{b7} ")
+    }
 }
 
-fn ensure_corrupt_badge(frame: &gtk::Overlay) -> gtk::Label {
-    if let Some(existing) = find_overlay_child(frame, "corrupt-badge") {
-        if let Ok(label) = existing.downcast::<gtk::Label>() {
-            return label;
+/// Show `marks` in the frame's status bar, building the bar on first use.
+/// Writes only what changed, so rebinding a recycled tile stays cheap.
+fn apply_status_marks(frame: &gtk::Overlay, marks: StatusMarks) {
+    if !marks.any() {
+        if let Some(bar) = find_overlay_child(frame, STATUS_BAR_CLASS) {
+            if bar.get_visible() {
+                bar.set_visible(false);
+            }
         }
+        return;
     }
-    let badge = gtk::Label::new(Some("Corrupt"));
-    badge.add_css_class("corrupt-badge");
-    badge.add_css_class("osd");
+    let bar = ensure_status_bar(frame);
+    let (edited_sep, rating_sep) = marks.separators();
+    let mut child = bar.first_child();
+    while let Some(current) = child {
+        let visible = if current.has_css_class("thumb-status-edited") {
+            marks.edited
+        } else if current.has_css_class("thumb-status-sep-edited") {
+            edited_sep
+        } else if current.has_css_class("thumb-status-rating") {
+            if marks.rating > 0 {
+                if let Some(value) = current.last_child().and_downcast::<gtk::Label>() {
+                    let text = marks.rating.to_string();
+                    if value.text() != text {
+                        value.set_text(&text);
+                    }
+                }
+            }
+            marks.rating > 0
+        } else if current.has_css_class("thumb-status-sep-rating") {
+            rating_sep
+        } else {
+            marks.favorite
+        };
+        if current.get_visible() != visible {
+            current.set_visible(visible);
+        }
+        child = current.next_sibling();
+    }
+    let tooltip = marks.tooltip();
+    if bar.tooltip_text().as_deref() != Some(tooltip.as_str()) {
+        bar.set_tooltip_text(Some(&tooltip));
+    }
+    if !bar.get_visible() {
+        bar.set_visible(true);
+    }
+}
+
+fn ensure_status_bar(frame: &gtk::Overlay) -> gtk::Widget {
+    if let Some(existing) = find_overlay_child(frame, STATUS_BAR_CLASS) {
+        return existing;
+    }
+    let icon = |name: &str, class: &str| {
+        let image = gtk::Image::from_icon_name(name);
+        image.add_css_class(class);
+        image
+    };
+    let separator = |class: &str| {
+        let separator = gtk::Separator::new(gtk::Orientation::Vertical);
+        separator.add_css_class(class);
+        separator
+    };
+
+    let rating = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    rating.add_css_class("thumb-status-rating");
+    rating.append(&icon("starred-symbolic", "thumb-status-star"));
+    let value = gtk::Label::new(None);
+    value.add_css_class("thumb-status-value");
+    rating.append(&value);
+
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    bar.add_css_class(STATUS_BAR_CLASS);
+    bar.set_halign(gtk::Align::End);
+    bar.set_valign(gtk::Align::End);
+    bar.set_margin_bottom(badge_edge_inset(frame));
+    bar.set_margin_end(badge_edge_inset(frame));
+    bar.append(&icon("document-edit-symbolic", "thumb-status-edited"));
+    bar.append(&separator("thumb-status-sep-edited"));
+    bar.append(&rating);
+    bar.append(&separator("thumb-status-sep-rating"));
+    bar.append(&icon("emote-love-symbolic", "thumb-status-favorite"));
+    bar.set_visible(false);
+    frame.add_overlay(&bar);
+    bar.upcast()
+}
+
+/// A top-left warning with text on normal tiles and an amber icon on
+/// compact ones: `corrupt-badge` or `missing-badge`.
+fn ensure_text_warning(frame: &gtk::Overlay, class: &str) -> gtk::Widget {
+    if let Some(existing) = find_overlay_child(frame, class) {
+        return existing;
+    }
+    let (icon, text, tooltip) = if class == "missing-badge" {
+        (
+            "image-missing-symbolic",
+            "Missing",
+            "Original file missing: it was moved or deleted",
+        )
+    } else {
+        (
+            "dialog-warning-symbolic",
+            "Corrupt",
+            "Corrupt file: the original cannot be decoded",
+        )
+    };
+    let badge = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    badge.add_css_class(class);
+    badge.add_css_class("thumb-text-warning");
+    badge.append(&gtk::Image::from_icon_name(icon));
+    badge.append(&gtk::Label::new(Some(text)));
     badge.set_halign(gtk::Align::Start);
     badge.set_valign(gtk::Align::Start);
-    badge.set_margin_top(8);
-    badge.set_margin_start(8);
-    badge.set_tooltip_text(Some("The original file cannot be decoded"));
-    badge.set_can_target(false);
+    badge.set_margin_top(badge_edge_inset(frame));
+    badge.set_margin_start(badge_edge_inset(frame));
+    badge.set_tooltip_text(Some(tooltip));
     badge.set_visible(false);
+    let badge = badge.upcast::<gtk::Widget>();
+    show_warning_form(&badge, frame.has_css_class(COMPACT_CLASS));
     frame.add_overlay(&badge);
     badge
+}
+
+/// Show a text warning's icon (compact tiles) or its text.
+fn show_warning_form(badge: &gtk::Widget, compact: bool) {
+    if let Some(icon) = badge.first_child() {
+        icon.set_visible(compact);
+    }
+    if let Some(text) = badge.last_child() {
+        text.set_visible(!compact);
+    }
+}
+
+/// How long a file check for the Missing badge stays valid. Checks are
+/// event driven (a tile shown, rebound or refreshed for availability); there
+/// is no timer, so an idle gallery does no file I/O and a restored file loses
+/// its badge at the next such event after this.
+const MISSING_RECHECK: std::time::Duration = std::time::Duration::from_secs(30);
+/// Files checked per worker run; one run per lane at a time.
+const MISSING_PROBE_BATCH: usize = 32;
+/// A run that has not answered by then is set aside, so a hung share
+/// cannot hold up the photos queued behind it.
+const MISSING_PROBE_STALL: std::time::Duration = std::time::Duration::from_secs(2);
+/// A folder whose check hung is not checked again for this long.
+const MISSING_STALLED_FOLDER: std::time::Duration = std::time::Duration::from_secs(60);
+/// Set-aside runs whose thread is still blocked; at the cap a lane waits
+/// for one to return, so a dead share cannot use up threads.
+const MISSING_MAX_STUCK: usize = 4;
+
+/// Local files and network shares (`nfs://`, `smb://`) are checked in
+/// separate lanes, so a slow share never delays local photos.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProbeLane {
+    Local,
+    Network,
+}
+
+impl ProbeLane {
+    fn of(path: &str) -> Self {
+        if path.contains("://") {
+            Self::Network
+        } else {
+            Self::Local
+        }
+    }
+}
+
+#[derive(Default)]
+struct LaneState {
+    /// Newest request last; it runs first.
+    queue: Vec<i64>,
+    running: bool,
+    stuck: usize,
+}
+
+/// A photo waiting for a file check, with the tiles that asked for it.
+struct MissingRequest {
+    photo: PhotoObject,
+    path: String,
+    folder_id: i64,
+    tiles: Vec<glib::WeakRef<SquareTile>>,
+}
+
+/// Photos waiting for a file check. Photos no tile shows any more are
+/// dropped before they are checked, so fast scrolling cannot build a backlog.
+#[derive(Default)]
+struct MissingProbe {
+    waiting: std::collections::HashMap<i64, MissingRequest>,
+    local: LaneState,
+    network: LaneState,
+    stalled_folders: std::collections::HashMap<i64, std::time::Instant>,
+}
+
+impl MissingProbe {
+    fn lane(&mut self, lane: ProbeLane) -> &mut LaneState {
+        match lane {
+            ProbeLane::Local => &mut self.local,
+            ProbeLane::Network => &mut self.network,
+        }
+    }
+}
+
+thread_local! {
+    static MISSING_PROBE: RefCell<MissingProbe> = RefCell::default();
+}
+
+/// Whether `tile` still shows the photo a check was made for. The path is
+/// compared too: after a library switch another photo can reuse the id.
+fn tile_shows_photo(tile: &SquareTile, id: i64, path: &str) -> bool {
+    tile.imp()
+        .photo
+        .borrow()
+        .as_ref()
+        .is_some_and(|photo| photo.id() == id && photo.path() == path)
+}
+
+/// Ask a worker whether `photo`'s original file still exists, unless it was
+/// checked within `MISSING_RECHECK`. Never touches the disk on the GTK thread.
+fn request_missing_check(tile: &SquareTile, photo: &PhotoObject) {
+    if photo
+        .missing_checked_at()
+        .is_some_and(|checked| checked.elapsed() < MISSING_RECHECK)
+    {
+        return;
+    }
+    let path = photo.path();
+    if path.is_empty() {
+        return;
+    }
+    let id = photo.id();
+    let folder_id = photo.folder_id();
+    let lane = ProbeLane::of(&path);
+    let queued = MISSING_PROBE.with(|probe| {
+        let mut probe = probe.borrow_mut();
+        if probe
+            .stalled_folders
+            .get(&folder_id)
+            .is_some_and(|since| since.elapsed() < MISSING_STALLED_FOLDER)
+        {
+            return false;
+        }
+        match probe.waiting.get_mut(&id) {
+            Some(request) if request.path == path => {
+                if !request.tiles.iter().any(|weak| weak.upgrade().as_ref() == Some(tile)) {
+                    request.tiles.push(tile.downgrade());
+                }
+                false
+            }
+            _ => {
+                probe.waiting.insert(
+                    id,
+                    MissingRequest {
+                        photo: photo.clone(),
+                        path,
+                        folder_id,
+                        tiles: vec![tile.downgrade()],
+                    },
+                );
+                probe.lane(lane).queue.push(id);
+                true
+            }
+        }
+    });
+    if queued {
+        run_missing_probe(lane);
+    }
+}
+
+/// Start the next run in `lane` if it is idle and under the stuck cap.
+fn run_missing_probe(lane: ProbeLane) {
+    let batch: Vec<(i64, String)> = MISSING_PROBE.with(|probe| {
+        let mut probe = probe.borrow_mut();
+        let state = probe.lane(lane);
+        if state.running || state.stuck >= MISSING_MAX_STUCK {
+            return Vec::new();
+        }
+        let mut batch = Vec::new();
+        while batch.len() < MISSING_PROBE_BATCH {
+            let Some(id) = probe.lane(lane).queue.pop() else {
+                break;
+            };
+            let stalled = &probe.stalled_folders;
+            let shown = probe.waiting.get(&id).is_some_and(|request| {
+                ProbeLane::of(&request.path) == lane
+                    // A folder whose check just hung is skipped as a whole.
+                    && !stalled
+                        .get(&request.folder_id)
+                        .is_some_and(|since| since.elapsed() < MISSING_STALLED_FOLDER)
+                    && request.tiles.iter().any(|weak| {
+                        weak.upgrade()
+                            .is_some_and(|tile| tile_shows_photo(&tile, id, &request.path))
+                    })
+            });
+            if shown {
+                batch.push((id, probe.waiting[&id].path.clone()));
+            } else if probe
+                .waiting
+                .get(&id)
+                .is_some_and(|request| ProbeLane::of(&request.path) == lane)
+            {
+                probe.waiting.remove(&id);
+            }
+        }
+        probe.lane(lane).running = !batch.is_empty();
+        batch
+    });
+    if batch.is_empty() {
+        return;
+    }
+
+    // The worker records each answer as it goes, so a run set aside by the
+    // watchdog still delivers what it finished and names the file it hung on.
+    let answers = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(i64, bool)>::new()));
+    let ids: Vec<i64> = batch.iter().map(|(id, _)| *id).collect();
+    let settled = Rc::new(Cell::new(false));
+
+    let watchdog = {
+        let answers = answers.clone();
+        let ids = ids.clone();
+        let settled = settled.clone();
+        glib::timeout_add_local_once(MISSING_PROBE_STALL, move || {
+            if settled.replace(true) {
+                return;
+            }
+            let answered = std::mem::take(&mut *answers.lock().unwrap());
+            let hung = ids.get(answered.len()).copied();
+            let unchecked: Vec<i64> = ids.iter().skip(answered.len() + 1).copied().collect();
+            MISSING_PROBE.with(|probe| {
+                let mut probe = probe.borrow_mut();
+                if let Some(request) = hung.and_then(|id| probe.waiting.remove(&id)) {
+                    probe
+                        .stalled_folders
+                        .insert(request.folder_id, std::time::Instant::now());
+                }
+                let state = probe.lane(lane);
+                state.running = false;
+                state.stuck += 1;
+                // Unchecked photos go back to the front of the line.
+                state.queue.extend(unchecked.iter().rev());
+            });
+            apply_missing_answers(answered);
+            run_missing_probe(lane);
+        })
+    };
+
+    glib::MainContext::default().spawn_local(async move {
+        let worker_answers = answers.clone();
+        let finished = gtk::gio::spawn_blocking(move || {
+            for (id, path) in batch {
+                let exists = crate::source::file_available(&path);
+                worker_answers.lock().unwrap().push((id, exists));
+            }
+        })
+        .await
+        .is_ok();
+        if settled.replace(true) {
+            // The watchdog already moved on; this thread is free again.
+            MISSING_PROBE.with(|probe| {
+                let mut probe = probe.borrow_mut();
+                let state = probe.lane(lane);
+                state.stuck = state.stuck.saturating_sub(1);
+            });
+            run_missing_probe(lane);
+            return;
+        }
+        watchdog.remove();
+        let answered = std::mem::take(&mut *answers.lock().unwrap());
+        MISSING_PROBE.with(|probe| {
+            let mut probe = probe.borrow_mut();
+            probe.lane(lane).running = false;
+            if !finished {
+                // A failed run releases its photos for a later request.
+                for id in &ids {
+                    probe.waiting.remove(id);
+                }
+            }
+        });
+        apply_missing_answers(answered);
+        run_missing_probe(lane);
+    });
+}
+
+/// Store each answer on the photo and redraw the tiles that still show it.
+fn apply_missing_answers(answers: Vec<(i64, bool)>) {
+    let now = std::time::Instant::now();
+    let finished: Vec<(MissingRequest, bool)> = MISSING_PROBE.with(|probe| {
+        let mut probe = probe.borrow_mut();
+        answers
+            .into_iter()
+            .filter_map(|(id, exists)| probe.waiting.remove(&id).map(|request| (request, exists)))
+            .collect()
+    });
+    for (request, exists) in finished {
+        let id = request.photo.id();
+        request.photo.set_missing_checked_at(Some(now));
+        request.photo.set_original_missing(!exists);
+        for tile in request.tiles.iter().filter_map(|weak| weak.upgrade()) {
+            if !tile_shows_photo(&tile, id, &request.path) {
+                continue;
+            }
+            // A rebuilt model can show the same photo as a new object, and
+            // several tiles can share one object (Photo Wall keeps a
+            // measuring tile), so redraw each instead of comparing.
+            if let Some(shown) = tile.imp().photo.borrow().as_ref() {
+                shown.set_missing_checked_at(Some(now));
+                shown.set_original_missing(!exists);
+            }
+            tile.refresh_warnings();
+        }
+    }
 }
 
 fn ensure_selection_badge(frame: &gtk::Overlay) -> gtk::Image {
@@ -2269,11 +2651,11 @@ fn ensure_selection_badge(frame: &gtk::Overlay) -> gtk::Image {
         }
     }
     let badge = gtk::Image::from_icon_name("object-select-symbolic");
-    badge.set_pixel_size(18);
+    badge.set_pixel_size(STATUS_ICON_SIZE);
     badge.set_halign(gtk::Align::End);
     badge.set_valign(gtk::Align::Start);
-    badge.set_margin_top(8);
-    badge.set_margin_end(8);
+    badge.set_margin_top(badge_edge_inset(frame));
+    badge.set_margin_end(badge_edge_inset(frame));
     badge.add_css_class("selection-badge");
     badge.set_visible(false);
     frame.add_overlay(&badge);

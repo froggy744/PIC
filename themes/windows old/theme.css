@@ -634,6 +634,8 @@ button.album-card:active {
    ========================================================================== */
 
 @define-color retro_workspace_green #008080;
+/* Sidebar crossfade cover (and Albums coverflow): the photo page surface (#277). */
+@define-color theme_bg_color @retro_workspace_green;
 
 .photo-grid,
 .layout-right-column,

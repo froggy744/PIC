@@ -191,6 +191,13 @@ immersive overlay have no decoration.
   transform, filter values other than blur(), flex/grid, …) produce parser
   warnings and are silently dropped. Use min-width/min-height, and build
   hover "lifts" from box-shadow instead of transforms.
+- **Define `theme_bg_color` as your photo page colour** (the `.photo-grid` /
+  `.gallery-content-surface` background) whenever it differs from
+  `window_bg_color`. A sidebar switch away from Library or Albums covers the
+  page with `theme_bg_color` (falling back to `window_bg_color`) until the new
+  page fades in, so a mismatch flashes on every switch (#277). The same colour
+  backs the Albums coverflow and the screensaver "Theme" background. Do not
+  define it in the base theme (iDark): it would leak into every overlay theme.
 - The metadata block must be the **first comment in the file**; only that
   block is parsed.
 - Themes only style widgets; layout and behaviour live in the app. After

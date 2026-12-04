@@ -379,7 +379,7 @@ fn show_context_menu(
                 ),
                 AlbumAppearanceAction::NextBackground => settings::next_bookshelf_background(
                     &connection.borrow(),
-                    bookshelf_background_count(),
+                    &bookshelf_background_ids(),
                 )
                 .map(|_| ()),
                 AlbumAppearanceAction::ToggleCovers => settings::set_covers_enabled(

@@ -52,6 +52,9 @@ struct BrowserInner {
     photos: RefCell<Vec<PhotoObject>>,
     groups: RefCell<BTreeMap<Option<(i32, u32)>, Vec<usize>>>,
     level: Cell<BrowserLevel>,
+    /// Levels left with `back`, newest last, for `forward` (mouse Forward).
+    /// Any other navigation starts a new history.
+    forward: RefCell<Vec<BrowserLevel>>,
     descending: Cell<bool>,
     sort_field: Cell<super::SortField>,
     tile_width: Cell<i32>,
@@ -91,7 +94,7 @@ impl DateBrowser {
         let scroll = gtk::ScrolledWindow::builder().vexpand(true).child(&tiles).build();
         root.append(&breadcrumbs);
         root.append(&scroll);
-        Self(Rc::new(BrowserInner { root, breadcrumbs, scroll, tiles, photos: RefCell::new(Vec::new()), groups: RefCell::new(BTreeMap::new()), level: Cell::new(BrowserLevel::Years), descending: Cell::new(true), sort_field: Cell::new(super::SortField::DateTaken), tile_width: Cell::new(180), on_month, on_overview, on_exit }))
+        Self(Rc::new(BrowserInner { root, breadcrumbs, scroll, tiles, photos: RefCell::new(Vec::new()), groups: RefCell::new(BTreeMap::new()), level: Cell::new(BrowserLevel::Years), forward: RefCell::new(Vec::new()), descending: Cell::new(true), sort_field: Cell::new(super::SortField::DateTaken), tile_width: Cell::new(180), on_month, on_overview, on_exit }))
     }
 
     pub(super) fn root(&self) -> &gtk::Box { &self.0.root }
@@ -102,6 +105,8 @@ impl DateBrowser {
     }
 
     pub(super) fn set_photos(&self, photos: &[PhotoObject]) {
+        // Entering or resuming the browser starts a new history.
+        self.0.forward.borrow_mut().clear();
         let dates = photos.iter().map(PhotoObject::taken_at).collect::<Vec<_>>();
         self.0.groups.replace(buckets(dates.iter().map(|date| date.as_deref())));
         self.0.photos.replace(photos.to_vec());
@@ -191,6 +196,7 @@ impl DateBrowser {
             self.add_tile(&label, cover, count, move || {
                 if let Some(inner) = weak.upgrade() {
                     let browser = DateBrowser(inner);
+                    browser.0.forward.borrow_mut().clear();
                     if let Some(year) = year { browser.show_months(year); }
                     else { browser.open_month(None); }
                 }
@@ -219,7 +225,10 @@ impl DateBrowser {
             let Some(&cover) = indices.first() else { continue; };
             let weak = Rc::downgrade(&self.0);
             self.add_tile(month_name(month), cover, indices.len(), move || {
-                if let Some(inner) = weak.upgrade() { DateBrowser(inner).open_month(Some((year, month))); }
+                if let Some(inner) = weak.upgrade() {
+                    inner.forward.borrow_mut().clear();
+                    DateBrowser(inner).open_month(Some((year, month)));
+                }
             });
         }
     }
@@ -231,11 +240,31 @@ impl DateBrowser {
         self.breadcrumbs(bucket.map(|(year, _)| year), Some(bucket));
     }
 
+    /// Up one level (Escape, Backspace, mouse Back); from the years, leave
+    /// the browser. The level left is remembered for `forward`.
     pub(super) fn back(&self) -> bool {
-        match self.0.level.get() {
-            BrowserLevel::Years => (self.0.on_exit)(),
+        let level = self.0.level.get();
+        match level {
+            BrowserLevel::Years => {
+                self.0.forward.borrow_mut().clear();
+                (self.0.on_exit)();
+                return true;
+            }
             BrowserLevel::Months(_) | BrowserLevel::Photos(None) => self.show_years(),
             BrowserLevel::Photos(Some((year, _))) => self.show_months(year),
+        }
+        self.0.forward.borrow_mut().push(level);
+        true
+    }
+
+    /// Return to the level `back` last left (mouse Forward). `false` when
+    /// there is none.
+    pub(super) fn forward(&self) -> bool {
+        let Some(level) = self.0.forward.borrow_mut().pop() else { return false; };
+        match level {
+            BrowserLevel::Years => self.show_years(),
+            BrowserLevel::Months(year) => self.show_months(year),
+            BrowserLevel::Photos(bucket) => self.open_month(bucket),
         }
         true
     }
@@ -254,14 +283,24 @@ impl DateBrowser {
         let all = gtk::Button::with_label("All Photos");
         all.add_css_class("flat");
         let weak = Rc::downgrade(&self.0);
-        all.connect_clicked(move |_| { if let Some(inner) = weak.upgrade() { DateBrowser(inner).show_years(); } });
+        all.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                inner.forward.borrow_mut().clear();
+                DateBrowser(inner).show_years();
+            }
+        });
         self.0.breadcrumbs.append(&all);
         if let Some(year) = year {
             self.0.breadcrumbs.append(&gtk::Label::new(Some("›")));
             let button = gtk::Button::with_label(&year.to_string());
             button.add_css_class("flat");
             let weak = Rc::downgrade(&self.0);
-            button.connect_clicked(move |_| { if let Some(inner) = weak.upgrade() { DateBrowser(inner).show_months(year); } });
+            button.connect_clicked(move |_| {
+                if let Some(inner) = weak.upgrade() {
+                    inner.forward.borrow_mut().clear();
+                    DateBrowser(inner).show_months(year);
+                }
+            });
             self.0.breadcrumbs.append(&button);
         }
         if let Some(month) = month {
@@ -399,12 +438,94 @@ mod tests {
         browser.back();
         assert_eq!(browser.0.level.get(), BrowserLevel::Months(2026));
         browser.back();
+        assert_eq!(browser.0.level.get(), BrowserLevel::Years);
+        // Forward retraces year -> month -> photos, then has nowhere to go.
+        assert!(browser.forward());
+        assert_eq!(browser.0.level.get(), BrowserLevel::Months(2026));
+        assert!(browser.forward());
+        assert_eq!(browser.0.level.get(), BrowserLevel::Photos(Some((2026, 3))));
+        assert!(!browser.forward());
+        assert_eq!(&*chosen.borrow(), &[Some((2026, 3)), Some((2026, 3))]);
+        browser.back();
+        browser.back();
         browser.open_month(None);
         assert_eq!(browser.indices(None), [1]);
-        assert_eq!(&*chosen.borrow(), &[Some((2026, 3)), None]);
+        assert_eq!(&*chosen.borrow(), &[Some((2026, 3)), Some((2026, 3)), None]);
         browser.back();
         assert_eq!(browser.0.level.get(), BrowserLevel::Years);
         browser.back();
         assert_eq!(exits.get(), 1);
+    }
+
+    /// The first tile or breadcrumb button the browser shows.
+    fn first_tile(browser: &DateBrowser) -> gtk::Button {
+        browser.0.tiles.first_child().and_then(|child| child.first_child()).and_downcast().unwrap()
+    }
+
+    fn breadcrumb(browser: &DateBrowser, label: &str) -> gtk::Button {
+        std::iter::successors(browser.0.breadcrumbs.first_child(), |child| child.next_sibling())
+            .filter_map(|child| child.downcast::<gtk::Button>().ok())
+            .find(|button| button.label().as_deref() == Some(label))
+            .unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn forward_history_ends_with_any_other_navigation() {
+        gtk::init().unwrap();
+        let exits = Rc::new(Cell::new(0));
+        let exit_count = exits.clone();
+        let browser = DateBrowser::new(Rc::new(|_| {}), Rc::new(|| {}), Rc::new(move || exit_count.set(exit_count.get() + 1)));
+        let photos = [
+            glib::Object::builder::<PhotoObject>().property("id", 1_i64).property("taken-at", "2026-03-01 12:00:00").build(),
+            glib::Object::builder::<PhotoObject>().property("id", 2_i64).property("taken-at", "2025-07-01 12:00:00").build(),
+        ];
+        let at_photos = |browser: &DateBrowser| {
+            browser.show_years();
+            browser.show_months(2026);
+            browser.open_month(Some((2026, 3)));
+            browser.back();
+            assert_eq!(browser.0.level.get(), BrowserLevel::Months(2026));
+        };
+        browser.set_photos(&photos);
+
+        // A tile click: the month tile opens March, nothing to go forward to.
+        at_photos(&browser);
+        first_tile(&browser).emit_clicked();
+        assert_eq!(browser.0.level.get(), BrowserLevel::Photos(Some((2026, 3))));
+        assert!(!browser.forward());
+
+        // A breadcrumb click (All Photos) after Back.
+        at_photos(&browser);
+        breadcrumb(&browser, "All Photos").emit_clicked();
+        assert_eq!(browser.0.level.get(), BrowserLevel::Years);
+        assert!(!browser.forward());
+
+        // A year tile after Back from the months.
+        at_photos(&browser);
+        browser.back();
+        assert_eq!(browser.0.level.get(), BrowserLevel::Years);
+        first_tile(&browser).emit_clicked();
+        assert_eq!(browser.0.level.get(), BrowserLevel::Months(2026));
+        assert!(!browser.forward());
+
+        // Entering the browser again.
+        at_photos(&browser);
+        browser.set_photos(&photos);
+        assert!(!browser.forward());
+
+        // Back from the years leaves the browser and forgets the way back in.
+        at_photos(&browser);
+        browser.back();
+        browser.back();
+        assert_eq!(exits.get(), 1);
+        assert!(!browser.forward());
+
+        // Sort and zoom changes redraw the level but keep the history.
+        at_photos(&browser);
+        browser.set_descending(false);
+        browser.set_tile_width(200);
+        assert!(browser.forward());
+        assert_eq!(browser.0.level.get(), BrowserLevel::Photos(Some((2026, 3))));
     }
 }

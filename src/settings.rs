@@ -1022,7 +1022,7 @@ fn append_album_appearance(
         next_background.connect_clicked(move |_| {
             if let Err(error) = next_bookshelf_background(
                 &connection.borrow(),
-                crate::albums_view::bookshelf_background_count(),
+                &crate::albums_view::bookshelf_background_ids(),
             ) {
                 eprintln!("Could not save bookshelf background: {error}");
                 return;
@@ -1509,7 +1509,6 @@ pub(crate) const ALBUM_BOOKSHELF_COVER_FRAME_SETTING_KEY: &str = "albums-bookshe
 pub(crate) struct AlbumAppearance {
     pub bookshelf_enabled: bool,
     pub covers_enabled: bool,
-    pub background_index: usize,
     /// Shifts the design every album without its own frame is drawn with in
     /// Grid; Bookshelf keeps a separate cover index.
     pub cover_index: usize,
@@ -1627,11 +1626,6 @@ pub(crate) fn album_appearance(connection: &Connection) -> AlbumAppearance {
             .unwrap_or(legacy_style == AlbumViewStyle::Bookshelf),
         covers_enabled: saved_bool(connection, ALBUM_COVERS_ENABLED_SETTING_KEY)
             .unwrap_or(legacy_style != AlbumViewStyle::Default),
-        background_index: crate::db::setting(connection, ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY)
-            .ok()
-            .flatten()
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0),
         cover_index: crate::db::setting(connection, ALBUM_COVER_FRAME_SETTING_KEY)
             .ok()
             .flatten()
@@ -1664,24 +1658,22 @@ pub(crate) fn set_covers_enabled(connection: &Connection, enabled: bool) -> anyh
     )
 }
 
+/// Saves the background after the current one in `ids` (the folder ids in
+/// display order) and returns its id. The setting stores the id, not a list
+/// position, so new folders never change a user's shelf.
 pub(crate) fn next_bookshelf_background(
     connection: &Connection,
-    background_count: usize,
-) -> anyhow::Result<usize> {
-    if background_count == 0 {
+    ids: &[String],
+) -> anyhow::Result<String> {
+    if ids.is_empty() {
         anyhow::bail!("no bookshelf backgrounds are available");
     }
-    let current = crate::db::setting(connection, ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY)
+    let saved = crate::db::setting(connection, ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY)
         .ok()
-        .flatten()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or_else(crate::albums_view::default_bookshelf_background_index);
-    let next = (current + 1) % background_count;
-    crate::db::set_setting(
-        connection,
-        ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY,
-        &next.to_string(),
-    )?;
+        .flatten();
+    let current = crate::albums_view::bookshelf_background_position(ids, saved.as_deref());
+    let next = ids[(current + 1) % ids.len()].clone();
+    crate::db::set_setting(connection, ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY, &next)?;
     Ok(next)
 }
 
@@ -1720,12 +1712,12 @@ pub(crate) fn disable_all_album_themes(connection: &Connection) -> anyhow::Resul
 }
 
 pub(crate) fn reset_bookshelf_theme(connection: &Connection) -> anyhow::Result<()> {
-    let default = crate::albums_view::default_bookshelf_background_index();
-    crate::db::set_setting(
-        connection,
-        ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY,
-        &default.to_string(),
-    )?;
+    match crate::albums_view::default_bookshelf_background_id() {
+        Some(default) => {
+            crate::db::set_setting(connection, ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY, &default)?
+        }
+        None => crate::db::delete_setting(connection, ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY)?,
+    }
     let default_cover = crate::albums_view::default_bookshelf_cover_index();
     crate::db::set_setting(
         connection,
@@ -2522,7 +2514,6 @@ mod tests {
             AlbumAppearance {
                 bookshelf_enabled: true,
                 covers_enabled: true,
-                background_index: 0,
                 cover_index: 0,
             }
         );
@@ -2533,7 +2524,6 @@ mod tests {
             AlbumAppearance {
                 bookshelf_enabled: false,
                 covers_enabled: true,
-                background_index: 0,
                 cover_index: 0,
             }
         );
@@ -2555,7 +2545,6 @@ mod tests {
             AlbumAppearance {
                 bookshelf_enabled: true,
                 covers_enabled: false,
-                background_index: 0,
                 cover_index: 0,
             }
         );
@@ -2567,10 +2556,13 @@ mod tests {
             AlbumAppearance {
                 bookshelf_enabled: false,
                 covers_enabled: true,
-                background_index: 0,
                 cover_index: 0,
             }
         );
+    }
+
+    fn test_background_ids() -> Vec<String> {
+        ["a", "b", "c", "darkwood"].map(String::from).to_vec()
     }
 
     #[test]
@@ -2582,17 +2574,18 @@ mod tests {
             .execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             .unwrap();
 
-        crate::db::set_setting(&connection, ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY, "0").unwrap();
+        let ids = test_background_ids();
+        crate::db::set_setting(&connection, ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY, "a").unwrap();
         set_bookshelf_enabled(&connection, false).unwrap();
         set_covers_enabled(&connection, true).unwrap();
 
-        assert_eq!(next_bookshelf_background(&connection, 4).unwrap(), 1);
+        assert_eq!(next_bookshelf_background(&connection, &ids).unwrap(), "b");
         let appearance = album_appearance(&connection);
         assert!(!appearance.bookshelf_enabled);
         assert!(appearance.covers_enabled);
-        assert_eq!(next_bookshelf_background(&connection, 4).unwrap(), 2);
-        assert_eq!(next_bookshelf_background(&connection, 4).unwrap(), 3);
-        assert_eq!(next_bookshelf_background(&connection, 4).unwrap(), 0);
+        assert_eq!(next_bookshelf_background(&connection, &ids).unwrap(), "c");
+        assert_eq!(next_bookshelf_background(&connection, &ids).unwrap(), "darkwood");
+        assert_eq!(next_bookshelf_background(&connection, &ids).unwrap(), "a");
     }
 
     #[test]
@@ -2611,10 +2604,9 @@ mod tests {
 
         reset_bookshelf_theme(&connection).unwrap();
 
-        let default = crate::albums_view::default_bookshelf_background_index();
         assert_eq!(
             crate::db::setting(&connection, ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY).unwrap(),
-            Some(default.to_string())
+            crate::albums_view::default_bookshelf_background_id()
         );
         let appearance = album_appearance(&connection);
         assert!(!appearance.bookshelf_enabled);
@@ -2624,10 +2616,10 @@ mod tests {
             bookshelf_cover_index(&connection),
             crate::albums_view::default_bookshelf_cover_index()
         );
-        assert_eq!(
-            next_bookshelf_background(&connection, 4).unwrap(),
-            (default + 1) % 4
-        );
+        let ids = test_background_ids();
+        crate::db::set_setting(&connection, ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY, "darkwood")
+            .unwrap();
+        assert_eq!(next_bookshelf_background(&connection, &ids).unwrap(), "a");
     }
 
     #[test]
@@ -2683,7 +2675,8 @@ mod tests {
 
         set_bookshelf_enabled(&connection, true).unwrap();
         set_covers_enabled(&connection, true).unwrap();
-        let selected_background = next_bookshelf_background(&connection, 4).unwrap();
+        let selected_background =
+            next_bookshelf_background(&connection, &test_background_ids()).unwrap();
         next_album_covers(&connection, 4).unwrap();
         disable_all_album_themes(&connection).unwrap();
 
@@ -2692,9 +2685,12 @@ mod tests {
             AlbumAppearance {
                 bookshelf_enabled: false,
                 covers_enabled: false,
-                background_index: selected_background,
                 cover_index: 1,
             }
+        );
+        assert_eq!(
+            crate::db::setting(&connection, ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY).unwrap(),
+            Some(selected_background)
         );
     }
 
@@ -2720,7 +2716,7 @@ mod tests {
 
         set_bookshelf_enabled(&connection, true).unwrap();
         set_covers_enabled(&connection, true).unwrap();
-        next_bookshelf_background(&connection, 4).unwrap();
+        next_bookshelf_background(&connection, &test_background_ids()).unwrap();
         next_album_covers(&connection, 4).unwrap();
         set_album_view_style(&connection, AlbumViewStyle::Bookshelf).unwrap();
         crate::db::set_setting(&connection, BOOKSHELF_SETTING_KEY, "true").unwrap();
@@ -2855,7 +2851,6 @@ mod tests {
             AlbumAppearance {
                 bookshelf_enabled: true,
                 covers_enabled: true,
-                background_index: 1,
                 cover_index: 0,
             }
         );
@@ -2866,7 +2861,6 @@ mod tests {
             AlbumAppearance {
                 bookshelf_enabled: true,
                 covers_enabled: true,
-                background_index: 1,
                 cover_index: 1,
             }
         );

@@ -15,6 +15,8 @@
 @define-color theme_fg_color #241F18;
 @define-color headerbar_bg_color #E9E2D1;
 @define-color view_bg_color #FBF9F3;
+/* Sidebar crossfade cover (and Albums coverflow): the photo page surface (#277). */
+@define-color theme_bg_color @view_bg_color;
 @define-color accent_bg_color #B3402E;
 @define-color accent_fg_color #FBF9F3;
 

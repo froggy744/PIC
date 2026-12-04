@@ -57,6 +57,9 @@ pub(super) enum KeyCommand {
     LeaveImmersive,
     /// Step the date browser back; passes the key on when it cannot.
     DateBrowserBack,
+    /// Return the date browser to the level its Back left (mouse Forward);
+    /// passes the button on when there is none.
+    DateBrowserForward,
     ToggleImmersive,
     ToggleFullscreen,
     /// -1 previous photo, +1 next.
@@ -95,6 +98,30 @@ fn held(mods: ModifierType) -> (bool, bool, bool) {
         .intersects(ModifierType::ALT_MASK | ModifierType::SUPER_MASK | ModifierType::META_MASK);
     let shift = mods.contains(ModifierType::SHIFT_MASK);
     (control, other, shift)
+}
+
+/// The mouse's Back button (X1, GDK button 8).
+pub(super) const MOUSE_BACK: u32 = 8;
+/// The mouse's Forward button (X2, GDK button 9).
+pub(super) const MOUSE_FORWARD: u32 = 9;
+
+/// What a mouse button press means to the window (issue #275). Back is
+/// Escape everywhere: one press closes one layer (editor, context menu,
+/// viewer, search, Immersive Mode, then the date browser's levels), so the
+/// two can never disagree. Forward retraces the date browser's Back over
+/// the gallery or the date overview; nothing else has a forward step.
+pub(super) fn mouse_command(button: u32, context: &KeyContext) -> KeyCommand {
+    match button {
+        MOUSE_BACK => key_command(Key::Escape, ModifierType::empty(), context),
+        MOUSE_FORWARD
+            if !context.editor_open
+                && !context.context_menu_open
+                && matches!(context.front, Front::Gallery | Front::DateOverview) =>
+        {
+            KeyCommand::DateBrowserForward
+        }
+        _ => KeyCommand::Pass,
+    }
 }
 
 pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) -> KeyCommand {
@@ -241,6 +268,68 @@ mod tests {
             search_suggestions_shown: false,
             search_active: false,
             focus_in_gallery: false,
+        }
+    }
+
+    #[test]
+    fn mouse_back_is_escape_and_forward_only_steps_the_date_browser() {
+        let editor = KeyContext {
+            editor_open: true,
+            ..on(Front::Editor)
+        };
+        let menu = KeyContext {
+            context_menu_open: true,
+            ..on(Front::Gallery)
+        };
+        let searching = KeyContext {
+            search_active: true,
+            ..on(Front::Gallery)
+        };
+        let immersive = KeyContext {
+            immersive: true,
+            ..on(Front::Gallery)
+        };
+        let typing = KeyContext {
+            typing: Typing::Text,
+            ..on(Front::Gallery)
+        };
+        // Back: every layer, in Escape's order.
+        for (case, context) in [
+            ("editor", editor),
+            ("context menu", menu),
+            ("viewer", on(Front::Lightbox)),
+            ("search", searching),
+            ("Immersive Mode", immersive),
+            ("date overview", on(Front::DateOverview)),
+            ("gallery", on(Front::Gallery)),
+            ("typing", typing),
+            ("Albums", on(Front::Albums)),
+            ("Collage", on(Front::Collage)),
+            ("Library", on(Front::LibraryHome)),
+        ] {
+            assert_eq!(
+                mouse_command(MOUSE_BACK, &context),
+                key_command(Key::Escape, NONE, &context),
+                "Back is Escape over the {case}"
+            );
+        }
+        assert_eq!(mouse_command(MOUSE_BACK, &editor), EditorEscape);
+        assert_eq!(mouse_command(MOUSE_BACK, &on(Front::Lightbox)), CloseViewer);
+        assert_eq!(mouse_command(MOUSE_BACK, &on(Front::DateOverview)), DateBrowserBack);
+        // Forward: only the date browser has a forward step.
+        for (case, context, command) in [
+            ("gallery", on(Front::Gallery), DateBrowserForward),
+            ("date overview", on(Front::DateOverview), DateBrowserForward),
+            ("viewer", on(Front::Lightbox), Pass),
+            ("editor", editor, Pass),
+            ("context menu", menu, Pass),
+            ("Albums", on(Front::Albums), Pass),
+            ("Collage", on(Front::Collage), Pass),
+        ] {
+            assert_eq!(mouse_command(MOUSE_FORWARD, &context), command, "Forward over the {case}");
+        }
+        for button in [1, 2, 3] {
+            assert_eq!(mouse_command(button, &on(Front::Gallery)), Pass, "button {button}");
         }
     }
 

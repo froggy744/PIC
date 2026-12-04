@@ -316,26 +316,60 @@ fn bookshelf_themes_in(directory: &Path) -> Vec<BookshelfTheme> {
     themes
 }
 
-fn bookshelf_background_index(themes: &[BookshelfTheme], saved_index: Option<usize>) -> usize {
-    let fallback = themes
-        .iter()
-        .position(|theme| theme.id == "darkwood")
-        .unwrap_or(0);
-    saved_index.unwrap_or(fallback) % themes.len().max(1)
+/// The position of the saved background among `ids` (sorted as
+/// `bookshelf_themes_in` sorts them). The setting stores the folder id, so
+/// adding or removing a folder never changes a user's shelf. A plain number is
+/// a list position saved by older versions and is read as one until it is
+/// migrated. Anything else, or nothing saved, falls back to `darkwood`.
+pub(crate) fn bookshelf_background_position(ids: &[String], saved: Option<&str>) -> usize {
+    if let Some(position) = saved.and_then(|saved| ids.iter().position(|id| id == saved)) {
+        return position;
+    }
+    if let Some(index) = saved.and_then(|saved| saved.parse::<usize>().ok()) {
+        return index % ids.len().max(1);
+    }
+    ids.iter().position(|id| id == "darkwood").unwrap_or(0)
 }
 
-pub(crate) fn default_bookshelf_background_index() -> usize {
-    let themes = bookshelf_themes_in(
-        &crate::css::resolve_runtime_dir(Path::new(BOOKSHELF_THEME_DIRECTORY)),
-    );
-    bookshelf_background_index(&themes, None)
+fn bookshelf_background_index(themes: &[BookshelfTheme], saved: Option<&str>) -> usize {
+    let ids: Vec<String> = themes.iter().map(|theme| theme.id.clone()).collect();
+    bookshelf_background_position(&ids, saved)
 }
 
-fn saved_bookshelf_background_index(connection: &Connection) -> Option<usize> {
-    crate::db::setting(connection, crate::settings::ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY)
-        .ok()
-        .flatten()
-        .and_then(|value| value.parse().ok())
+pub(crate) fn bookshelf_background_ids() -> Vec<String> {
+    bookshelf_themes_in(&crate::css::resolve_runtime_dir(Path::new(BOOKSHELF_THEME_DIRECTORY)))
+        .into_iter()
+        .map(|theme| theme.id)
+        .collect()
+}
+
+pub(crate) fn default_bookshelf_background_id() -> Option<String> {
+    let ids = bookshelf_background_ids();
+    (!ids.is_empty()).then(|| ids[bookshelf_background_position(&ids, None)].clone())
+}
+
+/// The saved background id. A list position saved by an older version is
+/// replaced once by the id it points at today.
+fn saved_bookshelf_background(
+    connection: &Connection,
+    themes: &[BookshelfTheme],
+) -> Option<String> {
+    let saved =
+        crate::db::setting(connection, crate::settings::ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY)
+            .ok()
+            .flatten()?;
+    if themes.is_empty() || saved.parse::<usize>().is_err() {
+        return Some(saved);
+    }
+    let id = themes[bookshelf_background_index(themes, Some(&saved))].id.clone();
+    if let Err(error) = crate::db::set_setting(
+        connection,
+        crate::settings::ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY,
+        &id,
+    ) {
+        eprintln!("Could not migrate bookshelf background setting: {error}");
+    }
+    Some(id)
 }
 
 fn bookshelf_theme(connection: &Connection) -> Option<BookshelfTheme> {
@@ -343,8 +377,8 @@ fn bookshelf_theme(connection: &Connection) -> Option<BookshelfTheme> {
         &crate::css::resolve_runtime_dir(Path::new(BOOKSHELF_THEME_DIRECTORY)),
     );
     (!themes.is_empty()).then(|| {
-        themes[bookshelf_background_index(&themes, saved_bookshelf_background_index(connection))]
-            .clone()
+        let saved = saved_bookshelf_background(connection, &themes);
+        themes[bookshelf_background_index(&themes, saved.as_deref())].clone()
     })
 }
 
@@ -363,7 +397,30 @@ mod bookshelf_theme_defaults_tests {
         let themes = bookshelf_themes_in(Path::new(BOOKSHELF_THEME_DIRECTORY));
         let default = bookshelf_background_index(&themes, None);
         assert_eq!(themes[default].id, "darkwood");
-        assert_eq!(bookshelf_background_index(&themes, Some(0)), 0);
+        assert_eq!(bookshelf_background_index(&themes, Some("0")), 0);
+    }
+
+    #[test]
+    fn saved_background_id_survives_new_folders_and_old_positions_migrate() {
+        let ids = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        let before = ids(&["single", "darkwood", "marble"]);
+        let after = ids(&["single", "aaa-new", "darkwood", "marble"]);
+        assert_eq!(before[bookshelf_background_position(&before, Some("marble"))], "marble");
+        assert_eq!(after[bookshelf_background_position(&after, Some("marble"))], "marble");
+        assert_eq!(after[bookshelf_background_position(&after, Some("gone"))], "darkwood");
+        assert_eq!(after[bookshelf_background_position(&after, None)], "darkwood");
+        assert_eq!(bookshelf_background_position(&before, Some("5")), 2);
+
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .unwrap();
+        let themes = bookshelf_themes_in(Path::new(BOOKSHELF_THEME_DIRECTORY));
+        let marble = themes.iter().position(|theme| theme.id == "marble").unwrap();
+        let key = crate::settings::ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY;
+        crate::db::set_setting(&connection, key, &marble.to_string()).unwrap();
+        assert_eq!(saved_bookshelf_background(&connection, &themes).as_deref(), Some("marble"));
+        assert_eq!(crate::db::setting(&connection, key).unwrap().as_deref(), Some("marble"));
     }
 }
 
@@ -397,7 +454,8 @@ fn bookshelf_background_css_class(connection: &Connection) -> Option<String> {
     if themes.is_empty() {
         return None;
     }
-    let index = bookshelf_background_index(&themes, saved_bookshelf_background_index(connection));
+    let saved = saved_bookshelf_background(connection, &themes);
+    let index = bookshelf_background_index(&themes, saved.as_deref());
     Some(format!("albums-bookshelf-{index}"))
 }
 

@@ -681,6 +681,11 @@ impl CompareSession {
             return Removal::Unchanged;
         };
         open.return_to.selection.retain(|&id| id != photo);
+        // Browsing pairs, a shown photo's pair keeps its place among the
+        // remaining photos: where the earlier of the two was.
+        let shown_candidate = open.candidate();
+        let pair_start = (open.paired && (photo == open.reference || photo == shown_candidate))
+            .then(|| open.index(open.reference).min(open.index(shown_candidate)));
         open.photos.retain(|&id| id != photo);
         if open.resume_from == Some(photo) {
             open.resume_from = None;
@@ -688,7 +693,33 @@ impl CompareSession {
         if open.return_to.anchor == Some(photo) {
             open.return_to.anchor = None;
         }
-        let shown_candidate = open.candidate();
+        if let Some(start) = pair_start {
+            if open.photos.len() < 2 {
+                return self.closed_after_removal();
+            }
+            let first = start.min(open.photos.len() - 2);
+            let (reference, candidate) = (open.photos[first], open.photos[first + 1]);
+            let reload = Reload {
+                reference: reference != open.reference,
+                candidate: candidate != shown_candidate,
+            };
+            open.show(reference, candidate);
+            open.views = [PaneView::FIT; 2];
+            // One pane shown alone loads now; the hidden one on the way back.
+            let reload = match open.solo {
+                Some(solo) => {
+                    let (shown, hidden) = match solo {
+                        Pane::Reference => (reload.reference, reload.candidate),
+                        Pane::Candidate => (reload.candidate, reload.reference),
+                    };
+                    open.bump(reload);
+                    open.hidden_stale |= hidden;
+                    return Removal::Reload(if shown { Reload::pane(solo) } else { Reload::NONE });
+                }
+                None => reload,
+            };
+            return Removal::Reload(open.bump(reload));
+        }
         let reload = if open.reference == photo {
             if open.candidates.len() < 2 {
                 return self.closed_after_removal();
@@ -1228,6 +1259,25 @@ mod tests {
         assert_eq!(session.toggle_solo(Pane::Reference), Reload::NONE);
         assert_eq!(shown(&session), (1, 2));
         assert_eq!(session.is_paired(), Some(false));
+    }
+
+    /// Browsing pairs, removing a shown photo re-pairs in place: the pair
+    /// keeps its position among the remaining photos, in gallery order
+    /// (owner, 2026-12-04).
+    #[test]
+    fn removing_a_shown_photo_while_pairing_repairs_in_place() {
+        let mut session = CompareSession::default();
+        session.open(&[1, 2, 3, 4, 5, 6], None, 0.0).unwrap();
+        session.step_candidate(1);
+        assert_eq!(shown(&session), (3, 4));
+        assert_eq!(session.photo_removed(4), Removal::Reload(Reload::CANDIDATE));
+        assert_eq!(shown(&session), (3, 5));
+        assert_eq!(session.photo_removed(3), Removal::Reload(Reload::BOTH));
+        assert_eq!(shown(&session), (5, 6));
+        // At the end the last two stay paired, still in gallery order.
+        assert_eq!(session.photo_removed(6), Removal::Reload(Reload::BOTH));
+        assert_eq!(shown(&session), (2, 5));
+        assert_eq!(session.is_paired(), Some(true));
     }
 
     #[test]

@@ -1153,15 +1153,31 @@ impl CompareWidgets {
     /// These photos left the library or went to the Trash. Compare goes on
     /// with the rest, or closes back to the gallery with fewer than two.
     pub(super) fn photos_removed(&self, ids: &[PhotoId]) {
-        for id in ids {
+        for (index, id) in ids.iter().enumerate() {
+            let paired = self.session.borrow().is_paired() == Some(true);
+            let solo = self.session.borrow().solo().is_some();
             let removal = self.session.borrow_mut().photo_removed(*id);
             match removal {
                 Removal::Unchanged => {}
-                Removal::Reload(reload) => {
+                Removal::Reload(mut reload) => {
                     self.photos.borrow_mut().remove(id);
+                    // A new pair shows in gallery order, as a step does.
+                    if paired && !solo && reload != Reload::default() && self.flipped.replace(false) {
+                        reload = Reload {
+                            reference: true,
+                            candidate: true,
+                        };
+                    }
                     self.reload(reload);
                 }
-                Removal::Closed(gallery) => {
+                Removal::Closed(mut gallery) => {
+                    // The photos removed with this one leave the gallery too:
+                    // the return must not select or anchor on them.
+                    let rest = &ids[index + 1..];
+                    gallery.selection.retain(|id| !rest.contains(id));
+                    if gallery.anchor.is_some_and(|anchor| rest.contains(&anchor)) {
+                        gallery.anchor = None;
+                    }
                     self.leave(&gallery);
                     return;
                 }

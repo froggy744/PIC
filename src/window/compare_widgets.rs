@@ -1228,8 +1228,8 @@ mod tests {
         );
         assert_eq!(compare.photo_objects().len(), 2);
 
-        // Escape: the cover goes, the gallery gets its place back, and the
-        // viewer opens on the current photo (from the photos Compare kept).
+        // Escape: the cover goes and the gallery gets its place back, on the
+        // current photo; a gallery Compare opens no viewer.
         let current = last_shown();
         assert!(compare.run_key(KeyCommand::CloseCompare));
         assert_eq!(front.current(), Front::Gallery);
@@ -1240,12 +1240,10 @@ mod tests {
                 selection: vec![1, 3, 4],
                 anchor: Some(current),
                 scroll: 120.0,
-                viewer: true,
+                viewer: false,
             }],
         );
-        let kept = vec![1, 3, 4];
-        let index = kept.iter().position(|&id| id == current).unwrap();
-        assert_eq!(reopened.borrow().as_slice(), &[(kept, index)]);
+        assert!(reopened.borrow().is_empty());
         assert!(
             !compare.run_key(KeyCommand::CloseCompare),
             "nothing open, nothing handled"
@@ -1266,7 +1264,7 @@ mod tests {
         assert_eq!(titles(), ["c.jpg".to_string(), "d.jpg".to_string()]);
         assert_eq!(last_shown(), 4, "the scrolled side is active");
         assert!(compare.run_key(KeyCommand::CloseCompare));
-        assert_eq!(reopened.borrow().last(), Some(&(vec![1, 2, 3, 4], 3)));
+        assert_eq!(reopened.borrow().as_slice(), &[(vec![1, 2, 3, 4], 3)]);
         assert_eq!(restored.borrow().last().unwrap().anchor, Some(4));
         let restores = restored.borrow().len();
 

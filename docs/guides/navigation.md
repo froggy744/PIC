@@ -59,7 +59,7 @@ Compare opens on two photos side by side, with nothing pinned.
 - **P or Promote (while a photo is pinned):** the two photos swap places; the pinned photo moves to the browsing side.
 - **Click a photo, or A:** make that side active. The bottom bar, Properties, ratings and favourites act on the active photo only.
 - **Space, the 1:1 control, the zoom slider or Ctrl + wheel:** zoom the active side. With **Sync** on (the default, **L** toggles it) both photos zoom and pan together, to the same place in each photo.
-- **Esc, C, Backspace or double-click:** close Compare and open the photo viewer on the current photo (the side you last scrolled or clicked). The gallery behind it keeps its selection and scroll position.
+- **Esc, C, Backspace or double-click:** close Compare and go back where it started, on the current photo (the side you last scrolled or clicked): to the photo viewer if Compare opened there, else to the gallery. With several photos selected, the gallery keeps that selection.
 
 Compare is not restored when PIC restarts. Removing a photo (for example moving it to the Trash) drops it from Compare; Compare closes when fewer than two photos are left.
 

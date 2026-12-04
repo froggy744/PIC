@@ -87,7 +87,7 @@ pub(super) struct GalleryReturn {
     pub(super) selection: Vec<PhotoId>,
     pub(super) anchor: Option<PhotoId>,
     pub(super) scroll: f64,
-    /// Open the viewer on the anchor (Compare closed by the user).
+    /// Compare was opened from the viewer: open it again on the anchor.
     pub(super) viewer: bool,
 }
 
@@ -586,9 +586,10 @@ impl CompareSession {
 
     /// Escape: Compare closes and returns where the gallery was. `None` when
     /// it was not open. Every ticket of the session is stale from now on.
-    /// The viewer opens on the current (active) photo. A gallery Compare
-    /// leaves the gallery's selection as it was; one opened from the viewer
-    /// selects the photo the viewer comes back on.
+    /// Compare returns where it started, on the current (active) photo:
+    /// opened from the viewer, the viewer comes back on it; from the
+    /// gallery, the gallery does. A selection of several is kept as it was;
+    /// a one-photo selection moves to the current photo.
     pub(super) fn close(&mut self) -> Option<GalleryReturn> {
         self.open.take().map(|open| {
             let mut return_to = open.return_to.clone();
@@ -597,8 +598,8 @@ impl CompareSession {
                 Pane::Candidate => open.candidate(),
             };
             return_to.anchor = Some(active);
-            return_to.viewer = true;
-            if open.from_viewer {
+            return_to.viewer = open.from_viewer;
+            if open.from_viewer || return_to.selection.len() <= 1 {
                 return_to.selection = vec![active];
             }
             return_to
@@ -889,8 +890,9 @@ mod tests {
     }
 
     #[test]
-    /// Escape from a gallery Compare: the gallery keeps its selection and
-    /// scroll, and the viewer opens over it on the current (active) photo.
+    /// Escape from a gallery Compare returns to the gallery: a selection of
+    /// several keeps its selection and scroll; the current photo is the
+    /// anchor. No viewer.
     fn escape_returns_the_gallery_selection_and_scroll() {
         let mut session = CompareSession::default();
         session.open(&[5, 6, 7], Some(6), 420.0).unwrap();
@@ -902,7 +904,7 @@ mod tests {
                 selection: vec![5, 6, 7],
                 anchor: Some(7),
                 scroll: 420.0,
-                viewer: true,
+                viewer: false,
             })
         );
         assert!(
@@ -973,6 +975,7 @@ mod tests {
         let mut session = CompareSession::default();
         session.open_on_view(&[1, 2, 3, 4, 5], 3, 80.0).unwrap();
         session.pin(Pane::Reference);
+        session.set_active(Pane::Candidate);
         assert_eq!(shown(&session), (3, 4));
         assert_eq!(session.candidate_position(), Some((2, 4)));
         session.step_candidate(-1);
@@ -985,10 +988,10 @@ mod tests {
         assert_eq!(
             session.close(),
             Some(GalleryReturn {
-                selection: vec![3],
-                anchor: Some(3),
+                selection: vec![1],
+                anchor: Some(1),
                 scroll: 80.0,
-                viewer: true,
+                viewer: false,
             })
         );
         // A view of one photo, or a photo not in the view, has nothing to

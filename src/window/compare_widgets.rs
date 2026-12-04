@@ -65,10 +65,14 @@ pub(super) struct CompareHooks {
     pub(super) restore: Box<dyn Fn(&GalleryReturn)>,
 }
 
+/// One side of Compare. The left side is index 0. Which pane (reference or
+/// candidate) a side shows depends on which side is pinned.
 struct PaneWidgets {
     column: gtk::Box,
     role: gtk::Label,
     title: gtk::Label,
+    /// Pinned: this side keeps its photo while the other side is browsed.
+    pin: gtk::ToggleButton,
     viewer: Rc<Lightbox>,
 }
 
@@ -80,9 +84,15 @@ pub(super) struct CompareWidgets {
     main_viewer: Weak<Lightbox>,
     session: RefCell<CompareSession>,
     photos: RefCell<HashMap<PhotoId, PhotoObject>>,
-    /// The ticket each pane's load was started with; its photo-ready report
+    /// The ticket each side's load was started with; its photo-ready report
     /// applies the session's view only while that ticket is current.
     loading: [Cell<Option<PaneTicket>>; 2],
+    /// The reference (pinned) photo is on the right side.
+    flipped: Cell<bool>,
+    /// Set while the adapter writes the pin buttons.
+    pin_syncing: Cell<bool>,
+    /// Each side's wheel and touchpad scroll not yet turned into a step.
+    wheel: [Cell<f64>; 2],
     syncing: Rc<Cell<bool>>,
     hooks: RefCell<Option<Rc<CompareHooks>>>,
 }
@@ -136,8 +146,16 @@ impl CompareWidgets {
             title.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             title.set_hexpand(true);
             title.set_xalign(0.0);
+            let pin = gtk::ToggleButton::new();
+            pin.set_icon_name("view-pin-symbolic");
+            pin.add_css_class("flat");
+            pin.add_css_class("compare-pin");
+            pin.set_tooltip_text(Some(
+                "Pin this photo; scroll over the other side to browse the selection",
+            ));
             header.append(&role);
             header.append(&title);
+            header.append(&pin);
             column.append(&header);
             let viewer = Rc::new(Lightbox::new());
             viewer.root.set_vexpand(true);
@@ -147,6 +165,7 @@ impl CompareWidgets {
                 column,
                 role,
                 title,
+                pin,
                 viewer,
             }
         };
@@ -161,6 +180,9 @@ impl CompareWidgets {
             session: RefCell::new(CompareSession::default()),
             photos: RefCell::new(HashMap::new()),
             loading: [Cell::new(None), Cell::new(None)],
+            flipped: Cell::new(false),
+            pin_syncing: Cell::new(false),
+            wheel: [Cell::new(0.0), Cell::new(0.0)],
             syncing: Rc::new(Cell::new(false)),
             hooks: RefCell::new(None),
         });
@@ -194,8 +216,7 @@ impl CompareWidgets {
                 }
             }
         });
-        for pane in PANES {
-            let widgets = &self.panes[slot(pane)];
+        for (index, widgets) in self.panes.iter().enumerate() {
             let viewer = &widgets.viewer;
             viewer.set_embedded_close_handler({
                 let weak = weak.clone();
@@ -210,7 +231,7 @@ impl CompareWidgets {
                 let weak = weak.clone();
                 move || {
                     if let Some(compare) = weak.upgrade() {
-                        compare.pane_ready(pane);
+                        compare.pane_ready(compare.pane_at(index));
                     }
                 }
             });
@@ -218,7 +239,7 @@ impl CompareWidgets {
                 let weak = weak.clone();
                 move |_| {
                     if let Some(compare) = weak.upgrade() {
-                        compare.pane_zoomed(pane);
+                        compare.pane_zoomed(compare.pane_at(index));
                     }
                 }
             });
@@ -226,7 +247,7 @@ impl CompareWidgets {
                 let weak = weak.clone();
                 move |_| {
                     if let Some(compare) = weak.upgrade() {
-                        compare.pane_zoomed(pane);
+                        compare.pane_zoomed(compare.pane_at(index));
                     }
                 }
             });
@@ -234,7 +255,7 @@ impl CompareWidgets {
                 let weak = weak.clone();
                 move || {
                     if let Some(compare) = weak.upgrade() {
-                        compare.pane_panned(pane);
+                        compare.pane_panned(compare.pane_at(index));
                     }
                 }
             });
@@ -247,12 +268,116 @@ impl CompareWidgets {
                 let weak = weak.clone();
                 move |_, _, _, _| {
                     if let Some(compare) = weak.upgrade() {
-                        compare.set_active(pane);
+                        compare.set_active(compare.pane_at(index));
                     }
                 }
             });
             widgets.column.add_controller(press);
+            // Pinning the other side swaps the roles; a pinned side stays
+            // pinned (one side is always pinned).
+            widgets.pin.connect_toggled({
+                let weak = weak.clone();
+                move |pin| {
+                    if let Some(compare) = weak.upgrade() {
+                        compare.pin_toggled(index, pin.is_active());
+                    }
+                }
+            });
+            // Plain wheel and touchpad scroll over the browsed side step
+            // through the selection; Ctrl+wheel still zooms (the pane's own).
+            let scroll =
+                gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+            scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
+            scroll.connect_scroll({
+                let weak = weak.clone();
+                move |controller, dx, dy| {
+                    let Some(compare) = weak.upgrade() else {
+                        return glib::Propagation::Proceed;
+                    };
+                    let modifiers = controller.current_event_state();
+                    if modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
+                        return glib::Propagation::Proceed;
+                    }
+                    let pixels = controller.unit() == gtk::gdk::ScrollUnit::Surface;
+                    compare.wheel_scrolled(index, dx + dy, pixels)
+                }
+            });
+            scroll.connect_scroll_end({
+                let weak = weak.clone();
+                move |_| {
+                    if let Some(compare) = weak.upgrade() {
+                        compare.wheel[index].set(0.0);
+                    }
+                }
+            });
+            widgets.column.add_controller(scroll);
         }
+    }
+
+    /// The side showing `pane`.
+    fn index(&self, pane: Pane) -> usize {
+        slot(pane) ^ usize::from(self.flipped.get())
+    }
+
+    /// The pane side `index` shows.
+    fn pane_at(&self, index: usize) -> Pane {
+        if index ^ usize::from(self.flipped.get()) == 0 {
+            Pane::Reference
+        } else {
+            Pane::Candidate
+        }
+    }
+
+    fn widgets(&self, pane: Pane) -> &PaneWidgets {
+        &self.panes[self.index(pane)]
+    }
+
+    /// A pin button changed. Pinning the browsed side makes its photo the
+    /// reference where it stands (no reload); unpinning is refused, so one
+    /// side is always pinned.
+    fn pin_toggled(&self, index: usize, pinned: bool) {
+        if self.pin_syncing.get() {
+            return;
+        }
+        if pinned && self.pane_at(index) == Pane::Candidate {
+            let swapped = self.session.borrow_mut().swap_roles();
+            if swapped {
+                self.flipped.set(!self.flipped.get());
+                // The swap made both sides' tickets stale.
+                for loading in &self.loading {
+                    loading.set(None);
+                }
+                self.show_active();
+            }
+        }
+        self.write_headers();
+    }
+
+    /// Scroll over side `index`: over the browsed side, one step per wheel
+    /// notch (or about 60 px of touchpad travel), down or right for the next
+    /// photo. Over the pinned side it does nothing and passes on.
+    fn wheel_scrolled(&self, index: usize, delta: f64, pixels: bool) -> glib::Propagation {
+        if !self.is_open() || self.pane_at(index) != Pane::Candidate {
+            return glib::Propagation::Proceed;
+        }
+        let step = if pixels { 60.0 } else { 1.0 };
+        let wheel = &self.wheel[index];
+        let previous = wheel.get();
+        // A change of direction starts over.
+        let total = if previous * delta < 0.0 {
+            delta
+        } else {
+            previous + delta
+        };
+        if total.abs() >= step {
+            wheel.set(0.0);
+            let direction = if total > 0.0 { 1 } else { -1 };
+            let reload = self.session.borrow_mut().step_candidate(direction);
+            self.reload(reload);
+        } else {
+            wheel.set(total);
+        }
+        glib::Propagation::Stop
     }
 
     /// Tell Compare what to update outside itself.
@@ -296,6 +421,8 @@ impl CompareWidgets {
             }
         }
         self.sync_button.set_active(true);
+        // The reference starts on the left, pinned.
+        self.flipped.set(false);
         self.root.set_visible(true);
         self.reload(Reload {
             reference: true,
@@ -400,7 +527,7 @@ impl CompareWidgets {
             return;
         };
         for pane in PANES {
-            let column = &self.panes[slot(pane)].column;
+            let column = &self.widgets(pane).column;
             if pane == active {
                 column.add_css_class("compare-pane-active");
             } else {
@@ -420,7 +547,7 @@ impl CompareWidgets {
         let Some(hooks) = self.hooks() else {
             return;
         };
-        let viewer = &self.panes[slot(pane)].viewer;
+        let viewer = &self.widgets(pane).viewer;
         (hooks.one_to_one_changed)(viewer.is_one_to_one());
         (hooks.zoom_changed)(
             viewer.current_manual_zoom_scale(),
@@ -461,17 +588,17 @@ impl CompareWidgets {
             return;
         };
         let ticket = self.session.borrow().ticket(pane);
-        self.loading[slot(pane)].set(ticket);
+        self.loading[self.index(pane)].set(ticket);
         // A new photo opens at Fit; its view is applied once it is ready.
         self.syncing.set(true);
-        self.panes[slot(pane)].viewer.open(vec![photo], 0);
+        self.widgets(pane).viewer.open(vec![photo], 0);
         self.syncing.set(false);
     }
 
     /// The pane's first decode is on screen: give it the session's view
     /// (a candidate change keeps the place being inspected).
     fn pane_ready(&self, pane: Pane) {
-        let Some(ticket) = self.loading[slot(pane)].take() else {
+        let Some(ticket) = self.loading[self.index(pane)].take() else {
             return;
         };
         let view = {
@@ -495,8 +622,10 @@ impl CompareWidgets {
             self.position
                 .set_text(&format!("Candidate {} of {}", index + 1, count));
         }
+        self.pin_syncing.set(true);
         for pane in PANES {
-            let widgets = &self.panes[slot(pane)];
+            let widgets = self.widgets(pane);
+            widgets.pin.set_active(pane == Pane::Reference);
             let text = self
                 .photo(pane)
                 .map(|photo| header_text(&photo.filename(), photo.rating(), photo.favorite()))
@@ -507,17 +636,18 @@ impl CompareWidgets {
                 Pane::Candidate => "Candidate",
             });
         }
+        self.pin_syncing.set(false);
     }
 
     /// A new photo is loading in `pane`: its Fit layout is not a view the
     /// user chose, so its zoom and pan reports are ignored until it is ready.
     fn loading(&self, pane: Pane) -> bool {
-        self.loading[slot(pane)].get().is_some()
+        self.loading[self.index(pane)].get().is_some()
     }
 
     /// What `pane` shows now.
     fn current_view(&self, pane: Pane) -> PaneView {
-        let viewer = &self.panes[slot(pane)].viewer;
+        let viewer = &self.widgets(pane).viewer;
         let zoom = if viewer.is_one_to_one() {
             Zoom::OneToOne
         } else {
@@ -564,7 +694,7 @@ impl CompareWidgets {
 
     /// Move `pane` to `view` without reporting it back.
     fn apply_view(&self, pane: Pane, view: PaneView) {
-        let viewer = self.panes[slot(pane)].viewer.clone();
+        let viewer = self.widgets(pane).viewer.clone();
         let current = self.current_view(pane);
         self.syncing.set(true);
         if current.zoom != view.zoom {
@@ -605,8 +735,8 @@ impl CompareWidgets {
             return;
         };
         // The user's command wins over a view still waiting for the load.
-        self.loading[slot(active)].set(None);
-        let viewer = self.panes[slot(active)].viewer.clone();
+        self.loading[self.index(active)].set(None);
+        let viewer = self.widgets(active).viewer.clone();
         viewer.set_one_to_one(enabled);
         // The pane reports through its 1:1 handler when it changed; a photo
         // that already fits stays at Fit and the button follows it.
@@ -618,8 +748,8 @@ impl CompareWidgets {
         let Some(active) = self.session.borrow().active() else {
             return;
         };
-        self.loading[slot(active)].set(None);
-        self.panes[slot(active)]
+        self.loading[self.index(active)].set(None);
+        self.widgets(active)
             .viewer
             .request_slider_zoom(native_scale);
         // The slider path does not report back (it already shows the value).
@@ -633,7 +763,7 @@ impl CompareWidgets {
         let Some(active) = self.session.borrow().active() else {
             return (0.0, 1.0);
         };
-        let viewer = &self.panes[slot(active)].viewer;
+        let viewer = &self.widgets(active).viewer;
         (
             viewer.current_manual_zoom_scale(),
             viewer.current_fit_scale(),
@@ -856,6 +986,48 @@ mod tests {
         assert!(compare.run_key(KeyCommand::CompareToggleSync));
         assert!(!compare.sync_button.is_active());
         assert_eq!(compare.session.borrow().sync(), Some(false));
+
+        // Pin the right side: its photo (2) becomes the reference where it
+        // stands, nothing moves, and the left side is now the browsed one.
+        let roles = || [0, 1].map(|index| compare.panes[index].role.text().to_string());
+        let pins = || [0, 1].map(|index| compare.panes[index].pin.is_active());
+        assert_eq!(
+            pins(),
+            [true, false],
+            "the reference starts pinned on the left"
+        );
+        compare.panes[1].pin.set_active(true);
+        assert_eq!(
+            titles(),
+            ["d.jpg".to_string(), "b.jpg".to_string()],
+            "no photo moved"
+        );
+        assert_eq!(roles(), ["Candidate".to_string(), "Reference".to_string()]);
+        assert_eq!(pins(), [false, true]);
+        assert_eq!(last_shown(), 2, "the active photo is still 2");
+        // The wheel over the pinned side does nothing; over the other it
+        // browses, one notch or about 60 px of touchpad travel per step.
+        assert_eq!(
+            compare.wheel_scrolled(1, 1.0, false),
+            glib::Propagation::Proceed
+        );
+        assert_eq!(titles()[1], "b.jpg");
+        assert_eq!(
+            compare.wheel_scrolled(0, -1.0, false),
+            glib::Propagation::Stop
+        );
+        assert_eq!(titles(), ["c.jpg".to_string(), "b.jpg".to_string()]);
+        compare.wheel_scrolled(0, 30.0, true);
+        assert_eq!(titles()[0], "c.jpg", "half a step is not a step");
+        compare.wheel_scrolled(0, 30.0, true);
+        assert_eq!(titles()[0], "d.jpg");
+        // A pinned side cannot be unpinned; pinning the left swaps back.
+        compare.panes[1].pin.set_active(false);
+        assert_eq!(pins(), [false, true], "one side is always pinned");
+        compare.panes[0].pin.set_active(true);
+        assert_eq!(pins(), [true, false]);
+        assert_eq!(titles(), ["d.jpg".to_string(), "b.jpg".to_string()]);
+        assert_eq!(roles(), ["Reference".to_string(), "Candidate".to_string()]);
 
         // A removed candidate gives way; the selection to return loses it.
         compare.photos_removed(&[2]);

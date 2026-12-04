@@ -304,6 +304,27 @@ impl CompareSession {
         open.bump(Reload::BOTH)
     }
 
+    /// Pin the candidate's side: the candidate becomes the reference and the
+    /// old reference takes its place among the candidates, like
+    /// [`CompareSession::promote`], but the photos stay on their sides, so
+    /// nothing reloads: the panes swap roles. Views and the active pane
+    /// follow their photos. Both generations move, so every earlier ticket
+    /// is stale. False when Compare is not open.
+    pub(super) fn swap_roles(&mut self) -> bool {
+        let Some(open) = self.open.as_mut() else {
+            return false;
+        };
+        let position = open.position;
+        std::mem::swap(&mut open.reference, &mut open.candidates[position]);
+        open.views.swap(0, 1);
+        open.active = match open.active {
+            Pane::Reference => Pane::Candidate,
+            Pane::Candidate => Pane::Reference,
+        };
+        open.bump(Reload::BOTH);
+        true
+    }
+
     pub(super) fn active(&self) -> Option<Pane> {
         self.open.as_ref().map(|open| open.active)
     }
@@ -532,6 +553,34 @@ mod tests {
         session.step_candidate(-1);
         session.promote();
         assert_eq!(shown(&session), (1, 3));
+    }
+
+    /// Pinning the browsed side: its photo becomes the reference where it
+    /// is, the old reference becomes the browsed candidate, and nothing
+    /// reloads. Views and the active pane follow the photos (they swap
+    /// roles), and every earlier ticket is stale.
+    #[test]
+    fn swapping_roles_pins_the_candidate_without_reloading() {
+        let mut session = opened(&[1, 2, 3, 4], None);
+        session.step_candidate(1);
+        session.set_sync(false);
+        let zoomed = PaneView { zoom: Zoom::OneToOne, center: (0.2, 0.8) };
+        session.set_view(Pane::Candidate, zoomed);
+        session.set_active(Pane::Candidate);
+        let candidate = session.ticket(Pane::Candidate).unwrap();
+        assert!(session.swap_roles());
+        assert_eq!(shown(&session), (3, 1), "3 is pinned, 1 is browsed");
+        assert_eq!(session.candidates(), vec![2, 1, 4]);
+        assert_eq!(session.view(Pane::Reference), Some(zoomed), "the view stays with photo 3");
+        assert_eq!(session.view(Pane::Candidate), Some(PaneView::FIT));
+        assert_eq!(session.active(), Some(Pane::Reference), "still the photo 3 side");
+        assert!(!session.is_current(candidate));
+        // Browsing goes on from the old reference's place.
+        assert_eq!(session.step_candidate(1), Reload { reference: false, candidate: true });
+        assert_eq!(shown(&session), (3, 4));
+        // Closed: nothing to swap.
+        session.close();
+        assert!(!session.swap_roles());
     }
 
     #[test]

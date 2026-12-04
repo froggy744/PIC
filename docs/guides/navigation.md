@@ -48,7 +48,8 @@ The number keys **1–5 assign ratings**, and **0 clears a rating**. Use Space o
 
 Select two or more photos, then press **C** or click **Compare** in the bottom bar's selection strip. Compare shows a **reference** (the photo you last clicked, if it is selected) beside one **candidate** from the rest of the selection.
 
-- **Left / Right:** previous or next candidate. The reference stays.
+- **Pin (top right of each photo):** the pinned photo stays put. Pin the other side to keep that photo instead; one side is always pinned.
+- **Mouse wheel or touchpad scroll over the unpinned photo, or Left / Right:** previous or next photo from the selection there. **Ctrl + wheel** still zooms.
 - **P or Promote:** the candidate becomes the reference; the old reference joins the candidates.
 - **Click a photo, or A:** make that side active. The bottom bar, Properties, ratings and favourites act on the active photo only.
 - **Space, the 1:1 control, the zoom slider or Ctrl + wheel:** zoom the active side. With **Sync** on (the default, **L** toggles it) both photos zoom and pan together, to the same place in each photo.

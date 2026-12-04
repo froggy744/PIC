@@ -1412,6 +1412,18 @@ impl Lightbox {
         )
     }
 
+    /// Where the pointer last was over the photo (viewport coordinates);
+    /// zooms anchor there.
+    pub fn zoom_pointer(&self) -> Option<(f64, f64)> {
+        self.pane.zoom_pointer.get()
+    }
+
+    /// Anchor the next zoom at `pointer` (Compare Mode: a synced pane zooms
+    /// around the same place as the pane the user zoomed).
+    pub fn set_zoom_pointer(&self, pointer: Option<(f64, f64)>) {
+        self.pane.zoom_pointer.set(pointer);
+    }
+
     /// Whether native-pixel (1:1) presentation is on.
     pub fn is_one_to_one(&self) -> bool {
         self.pane.one_to_one_active.get()

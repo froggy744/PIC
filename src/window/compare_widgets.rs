@@ -37,6 +37,21 @@ use crate::photo_object::PhotoObject;
 
 const PANES: [Pane; 2] = [Pane::Reference, Pane::Candidate];
 
+/// Put `viewer` at `zoom` (callers guard against its own reports).
+fn apply_zoom(viewer: &Lightbox, zoom: Zoom) {
+    match zoom {
+        Zoom::Fit => {
+            viewer.set_one_to_one(false);
+            viewer.set_manual_zoom_scale(0.0);
+        }
+        Zoom::OneToOne => viewer.set_one_to_one(true),
+        Zoom::Scale(scale) => {
+            viewer.set_one_to_one(false);
+            viewer.set_manual_zoom_scale(scale);
+        }
+    }
+}
+
 /// Wheel steps closer together than this are one flick: the later ones are
 /// swallowed.
 const WHEEL_PAUSE_MS: u32 = 120;
@@ -88,6 +103,9 @@ pub(super) struct CompareWidgets {
     position: gtk::Label,
     /// Sync while browsing pairs; greyed out while pinned (a pin syncs).
     sync_button: gtk::ToggleButton,
+    /// Pins the current (active) side, or unpins; shows whether a side is
+    /// pinned.
+    compare_button: gtk::ToggleButton,
     panes: [PaneWidgets; 2],
     main_viewer: Weak<Lightbox>,
     session: RefCell<CompareSession>,
@@ -137,7 +155,12 @@ impl CompareWidgets {
         sync_button.set_tooltip_text(Some(
             "Zoom and pan both photos together while browsing pairs (L)",
         ));
+        let compare_button = gtk::ToggleButton::with_label("Compare");
+        compare_button.set_tooltip_text(Some(
+            "Lock the current photo as the reference; zoom and pan follow it",
+        ));
         actions.append(&promote);
+        actions.append(&compare_button);
         actions.append(&sync_button);
         bar.set_center_widget(Some(&actions));
         let done = gtk::Button::with_label("Done");
@@ -191,6 +214,7 @@ impl CompareWidgets {
             root,
             position,
             sync_button,
+            compare_button,
             panes,
             main_viewer: Rc::downgrade(main_viewer),
             session: RefCell::new(CompareSession::default()),
@@ -226,6 +250,26 @@ impl CompareWidgets {
             move |_| {
                 if let Some(compare) = weak.upgrade() {
                     compare.close();
+                }
+            }
+        });
+        self.compare_button.connect_toggled({
+            let weak = weak.clone();
+            move |button| {
+                let Some(compare) = weak.upgrade() else {
+                    return;
+                };
+                if compare.pin_syncing.get() {
+                    return;
+                }
+                // Through the side's pin, so the pin's own rules apply.
+                let pane = if button.is_active() {
+                    compare.session.borrow().active()
+                } else {
+                    Some(Pane::Reference)
+                };
+                if let Some(pane) = pane {
+                    compare.widgets(pane).pin.set_active(button.is_active());
                 }
             }
         });
@@ -425,8 +469,9 @@ impl CompareWidgets {
     /// is pinned. A pair always starts on the left.
     fn step(&self, direction: i32) {
         let paired = self.session.borrow().is_paired() == Some(true);
+        let solo = self.session.borrow().solo().is_some();
         let mut reload = self.session.borrow_mut().step_candidate(direction);
-        if paired && reload != Reload::default() && self.flipped.replace(false) {
+        if paired && !solo && reload != Reload::default() && self.flipped.replace(false) {
             reload = Reload {
                 reference: true,
                 candidate: true,
@@ -454,7 +499,13 @@ impl CompareWidgets {
     ) -> glib::Propagation {
         let trace = std::env::var_os("PIC_SCROLL_TRACE").is_some();
         let paired = self.session.borrow().is_paired() == Some(true);
-        if !self.is_open() || (!paired && self.pane_at(index) != Pane::Candidate) {
+        // One pane alone steps itself; else pairs step from either side,
+        // and pinned only the browsed side steps.
+        let steps = match self.session.borrow().solo() {
+            Some(solo) => solo == self.pane_at(index),
+            None => paired || self.pane_at(index) == Pane::Candidate,
+        };
+        if !self.is_open() || !steps {
             if trace {
                 eprintln!(
                     "PIC_COMPARE_TRACE wheel side={index} ignored open={} pane={:?}",
@@ -740,7 +791,8 @@ impl CompareWidgets {
             }
             KeyCommand::CompareSwitchPane => {
                 let active = self.session.borrow().active();
-                if let Some(active) = active {
+                let solo = self.session.borrow().solo().is_some();
+                if let Some(active) = active.filter(|_| !solo) {
                     self.set_active(other(active));
                 }
             }
@@ -874,9 +926,25 @@ impl CompareWidgets {
             self.position
                 .set_text(&format!("Candidate {} of {}", index + 1, count));
         }
+        let solo = self.session.borrow().solo();
+        if let (Some(solo), Some((reference, candidate, count))) =
+            (solo, self.session.borrow().pair_position())
+        {
+            let index = match solo {
+                Pane::Reference => reference,
+                Pane::Candidate => candidate,
+            };
+            self.position
+                .set_text(&format!("Photo {} of {}", index + 1, count));
+        }
         self.pin_syncing.set(true);
+        self.compare_button.set_active(!paired);
         for pane in PANES {
             let widgets = self.widgets(pane);
+            // One pane shown alone fills Compare.
+            widgets
+                .column
+                .set_visible(solo.is_none_or(|solo| solo == pane));
             widgets.pin.set_active(!paired && pane == Pane::Reference);
             let text = self
                 .photo(pane)
@@ -920,8 +988,26 @@ impl CompareWidgets {
     /// The user zoomed `pane` (Ctrl+wheel, keys, 1:1): it becomes active,
     /// and with sync on the other pane follows.
     fn pane_zoomed(&self, pane: Pane) {
-        if self.syncing.get() || !self.is_open() || self.loading(pane) {
+        if self.syncing.get() || !self.is_open() {
             return;
+        }
+        let view = self.current_view(pane);
+        if std::env::var_os("PIC_SCROLL_TRACE").is_some() {
+            eprintln!(
+                "PIC_COMPARE_TRACE zoom pane={pane:?} view={:?} loading={} sync={:?}",
+                view.zoom,
+                self.loading(pane),
+                self.session.borrow().sync(),
+            );
+        }
+        if self.loading(pane) {
+            // A load's own Fit layout is not a view the user chose; any
+            // other zoom is the user's, and wins over the view waiting for
+            // the load.
+            if view.zoom == Zoom::Fit {
+                return;
+            }
+            self.loading[self.index(pane)].set(None);
         }
         self.set_active(pane);
         self.view_changed(pane);
@@ -939,9 +1025,27 @@ impl CompareWidgets {
 
     fn view_changed(&self, pane: Pane) {
         let view = self.current_view(pane);
+        let zoomed = self
+            .session
+            .borrow()
+            .view(pane)
+            .is_some_and(|before| before.zoom != view.zoom);
         let changed = self.session.borrow_mut().set_view(pane, view);
+        let pointer = self.widgets(pane).viewer.zoom_pointer();
         for target in changed.into_iter().filter(|target| *target != pane) {
-            self.apply_view(target, view);
+            if zoomed {
+                // The zoomed pane anchors at the pointer once its picture is
+                // laid out, after this report, so its centre here is still
+                // the old one. The other pane zooms around the same place on
+                // screen instead, and the panes show the same spot.
+                let viewer = self.widgets(target).viewer.clone();
+                viewer.set_zoom_pointer(pointer);
+                self.syncing.set(true);
+                apply_zoom(&viewer, view.zoom);
+                self.syncing.set(false);
+            } else {
+                self.apply_view(target, view);
+            }
         }
     }
 
@@ -951,17 +1055,7 @@ impl CompareWidgets {
         let current = self.current_view(pane);
         self.syncing.set(true);
         if current.zoom != view.zoom {
-            match view.zoom {
-                Zoom::Fit => {
-                    viewer.set_one_to_one(false);
-                    viewer.set_manual_zoom_scale(0.0);
-                }
-                Zoom::OneToOne => viewer.set_one_to_one(true),
-                Zoom::Scale(scale) => {
-                    viewer.set_one_to_one(false);
-                    viewer.set_manual_zoom_scale(scale);
-                }
-            }
+            apply_zoom(&viewer, view.zoom);
         }
         viewer.set_viewport_center(view.center);
         self.syncing.set(false);
@@ -997,19 +1091,62 @@ impl CompareWidgets {
     }
 
     /// A double-click on the photo shown at `index` (0 left, 1 right): that
-    /// pane becomes active and goes from Fit to 1:1, or from any zoom back
-    /// to Fit; with sync on the other pane follows. Compare stays open.
+    /// photo alone fills Compare (steps then move it one photo at a time),
+    /// or, shown alone, side by side comes back on the pair with the photo
+    /// browsed to. Compare stays open.
     fn double_clicked(&self, index: usize) {
         let pane = self.pane_at(index);
-        self.set_active(pane);
-        if self.current_view(pane).zoom == Zoom::Fit {
-            self.set_one_to_one(true);
-            return;
+        let mut reload = self.session.borrow_mut().toggle_solo(pane);
+        let (back, paired) = {
+            let session = self.session.borrow();
+            (
+                session.solo().is_none(),
+                session.is_paired() == Some(true),
+            )
+        };
+        // Pairs start on the left again.
+        if back && paired && self.flipped.replace(false) {
+            reload = Reload {
+                reference: true,
+                candidate: true,
+            };
         }
-        self.loading[index].set(None);
-        self.apply_view(pane, PaneView::FIT);
-        self.view_changed(pane);
-        self.report_zoom(pane);
+        self.reload(reload);
+        self.write_headers();
+        self.show_active();
+        // Shown alone the pane is about twice as wide: decode its photo
+        // again at that size, or the half-width picture is stretched.
+        if let Some(solo) = self.session.borrow().solo() {
+            self.refresh_once_resized(solo);
+        }
+    }
+
+    /// Once `pane` has its new width (after a layout change), decode its
+    /// photo again for that size; at 1:1 or a manual zoom the native path
+    /// already renders at full quality.
+    fn refresh_once_resized(&self, pane: Pane) {
+        let viewer = Rc::downgrade(&self.widgets(pane).viewer);
+        let start = self.widgets(pane).viewer.root.width();
+        let frames = Cell::new(0_u8);
+        self.widgets(pane)
+            .viewer
+            .root
+            .add_tick_callback(move |root, _| {
+                frames.set(frames.get().saturating_add(1));
+                if root.width() == start {
+                    return if frames.get() < 30 {
+                        glib::ControlFlow::Continue
+                    } else {
+                        glib::ControlFlow::Break
+                    };
+                }
+                if let Some(viewer) = viewer.upgrade() {
+                    if !viewer.is_one_to_one() && viewer.current_manual_zoom_scale() <= 0.0 {
+                        viewer.refresh_current();
+                    }
+                }
+                glib::ControlFlow::Break
+            });
     }
 
     /// The zoom slider, as a native scale.
@@ -1327,31 +1464,51 @@ mod tests {
         assert_eq!(titles(), ["d.jpg".to_string(), "a.jpg".to_string()]);
         assert_eq!(roles(), ["Reference".to_string(), "Candidate".to_string()]);
 
-        // A double-click zooms the pane it lands on to 1:1 and back to Fit;
-        // it never closes Compare. Pinned, the other pane follows (sync).
-        compare.double_clicked(1);
-        assert!(compare.is_open(), "a double-click keeps Compare open");
+        // Zoom (1:1 on the active pane): pinned, the other pane follows.
+        let zoom = |index: usize, on: bool| {
+            compare.set_active(compare.pane_at(index));
+            compare.set_one_to_one(on);
+        };
         let one_to_one = || [0, 1].map(|index| compare.panes[index].viewer.is_one_to_one());
+        zoom(1, true);
         assert_eq!(one_to_one(), [true, true], "pinned panes zoom together");
-        compare.double_clicked(1);
-        assert!(compare.is_open());
+        zoom(1, false);
         assert_eq!(one_to_one(), [false, false], "both back to Fit");
-        // Unpinned, each pane zooms alone.
+        // Unpinned, each pane zooms alone; the Compare toggle shows the pin.
         compare.panes[0].pin.set_active(false);
-        compare.double_clicked(1);
+        assert!(!compare.compare_button.is_active());
+        zoom(1, true);
         assert_eq!(one_to_one(), [false, true], "unpinned panes zoom alone");
-        compare.double_clicked(1);
-        assert_eq!(one_to_one(), [false, false]);
+        zoom(1, false);
         // Unpinned with Sync on (L), both zoom together again.
         assert!(compare.run_key(KeyCommand::CompareToggleSync));
         assert!(compare.sync_button.is_active());
-        compare.double_clicked(1);
+        zoom(1, true);
         assert_eq!(one_to_one(), [true, true], "Sync on: both zoom");
-        compare.double_clicked(1);
+        zoom(1, false);
+        // A zoom made in the pane itself (Ctrl+wheel, keys) syncs too, also
+        // while its photo is still loading: the user's zoom wins.
+        let ticket = compare.session.borrow().ticket(compare.pane_at(0));
+        compare.loading[0].set(ticket);
+        assert!(compare.loading(compare.pane_at(0)), "left still loading");
+        compare.panes[0].viewer.set_one_to_one(true);
+        assert_eq!(one_to_one(), [true, true], "the pane's own zoom syncs");
+        compare.panes[0].viewer.set_one_to_one(false);
         assert_eq!(one_to_one(), [false, false]);
         assert!(compare.run_key(KeyCommand::CompareToggleSync));
-        compare.panes[0].pin.set_active(true);
+        // The Compare toggle pins the current side.
+        compare.set_active(compare.pane_at(0));
+        compare.compare_button.set_active(true);
+        assert_eq!(pins(), [true, false]);
         assert!(!compare.sync_button.is_sensitive(), "a pin syncs anyway");
+        // A double-click shows that photo alone; the next one brings side by
+        // side back. Compare stays open.
+        let visible = || [0, 1].map(|index| compare.panes[index].column.is_visible());
+        compare.double_clicked(1);
+        assert!(compare.is_open(), "a double-click keeps Compare open");
+        assert_eq!(visible(), [false, true]);
+        compare.double_clicked(1);
+        assert_eq!(visible(), [true, true]);
 
         // A removed candidate gives way; the selection to return loses it.
         compare.photos_removed(&[2]);

@@ -112,7 +112,6 @@ impl Reload {
         candidate: true,
     };
 
-    #[cfg(test)]
     fn pane(pane: Pane) -> Self {
         match pane {
             Pane::Reference => Self {
@@ -157,6 +156,12 @@ struct Open {
     views: [PaneView; 2],
     /// The Sync toggle: zoom and pan sync while browsing pairs too.
     sync_unpinned: bool,
+    /// One pane shown alone (double-click); steps move it one photo at a
+    /// time.
+    solo: Option<Pane>,
+    /// The hidden pane's photo changed while one pane was shown alone: it
+    /// loads when side by side comes back.
+    hidden_stale: bool,
     generations: [u64; 2],
     return_to: GalleryReturn,
     /// Every photo Compare browses, in gallery order.
@@ -233,6 +238,65 @@ impl Open {
         self.bump(reload)
     }
 
+    /// One pane shown alone: step its photo to the next (or previous) one
+    /// among all browsed photos. Pinned, the other side's locked photo is
+    /// skipped and kept; unpinned, the hidden pane gets a neighbour so the
+    /// pair is ready on the way back. Only `pane` reloads now.
+    fn step_solo(&mut self, pane: Pane, direction: i32) -> Reload {
+        if direction == 0 {
+            return Reload::NONE;
+        }
+        let current = match pane {
+            Pane::Reference => self.reference,
+            Pane::Candidate => self.candidate(),
+        };
+        let locked = (!self.paired).then(|| match pane {
+            Pane::Reference => self.candidate(),
+            Pane::Candidate => self.reference,
+        });
+        let count = self.photos.len();
+        let mut target = self.index(current);
+        loop {
+            target = match direction.signum() {
+                1 if target + 1 < count => target + 1,
+                -1 if target > 0 => target - 1,
+                _ => return Reload::NONE,
+            };
+            if Some(self.photos[target]) != locked {
+                break;
+            }
+        }
+        let photo = self.photos[target];
+        let (reference, candidate) = match (pane, locked) {
+            (Pane::Reference, Some(other)) => (photo, other),
+            (Pane::Candidate, Some(other)) => (other, photo),
+            (Pane::Reference, None) => {
+                let next = if target + 1 < count { target + 1 } else { target - 1 };
+                (photo, self.photos[next])
+            }
+            (Pane::Candidate, None) => {
+                let previous = if target > 0 { target - 1 } else { target + 1 };
+                (self.photos[previous], photo)
+            }
+        };
+        let changed = Reload {
+            reference: reference != self.reference,
+            candidate: candidate != self.candidate(),
+        };
+        self.show(reference, candidate);
+        self.resume_from = None;
+        if self.paired {
+            self.views = [PaneView::FIT; 2];
+        }
+        self.bump(changed);
+        let hidden_changed = match pane {
+            Pane::Reference => changed.candidate,
+            Pane::Candidate => changed.reference,
+        };
+        self.hidden_stale |= hidden_changed;
+        Reload::pane(pane)
+    }
+
     fn bump(&mut self, reload: Reload) -> Reload {
         if reload.reference {
             self.generations[0] = self.generations[0].wrapping_add(1);
@@ -290,6 +354,8 @@ impl CompareSession {
             active: Pane::Reference,
             views: [PaneView::FIT; 2],
             sync_unpinned: false,
+            solo: None,
+            hidden_stale: false,
             generations: [1, 1],
             return_to: GalleryReturn {
                 selection: selection.to_vec(),
@@ -380,6 +446,9 @@ impl CompareSession {
         let Some(open) = self.open.as_mut() else {
             return Reload::NONE;
         };
+        if let Some(pane) = open.solo {
+            return open.step_solo(pane, direction);
+        }
         if open.paired {
             return open.step_pair(direction);
         }
@@ -422,10 +491,13 @@ impl CompareSession {
         let (reference, candidate) = (open.candidate(), open.reference);
         open.show(reference, candidate);
         open.views.swap(0, 1);
-        open.active = match open.active {
+        let swap = |pane| match pane {
             Pane::Reference => Pane::Candidate,
             Pane::Candidate => Pane::Reference,
         };
+        open.active = swap(open.active);
+        // A pane shown alone keeps showing its photo, now in the other role.
+        open.solo = open.solo.map(swap);
         open.bump(Reload::BOTH);
         true
     }
@@ -512,9 +584,40 @@ impl CompareSession {
         changed
     }
 
+    /// The pane shown alone, if any.
+    pub(super) fn solo(&self) -> Option<Pane> {
+        self.open.as_ref().and_then(|open| open.solo)
+    }
+
+    /// Double-click on `pane`: show it alone (it becomes active), or, when
+    /// one pane is shown alone, go back to side by side. Returns the hidden
+    /// pane to load when its photo changed meanwhile.
+    pub(super) fn toggle_solo(&mut self, pane: Pane) -> Reload {
+        let Some(open) = self.open.as_mut() else {
+            return Reload::NONE;
+        };
+        match open.solo.take() {
+            None => {
+                open.solo = Some(pane);
+                open.active = pane;
+                Reload::NONE
+            }
+            Some(shown) => {
+                open.active = shown;
+                if std::mem::take(&mut open.hidden_stale) {
+                    Reload::pane(match shown {
+                        Pane::Reference => Pane::Candidate,
+                        Pane::Candidate => Pane::Reference,
+                    })
+                } else {
+                    Reload::NONE
+                }
+            }
+        }
+    }
+
     /// Zoom and pan sync: always while a side is pinned, and while
     /// browsing pairs when the Sync toggle is on.
-    #[cfg(test)]
     pub(super) fn sync(&self) -> Option<bool> {
         self.open.as_ref().map(Open::synced)
     }
@@ -1094,6 +1197,46 @@ mod tests {
                 viewer: false,
             })
         );
+    }
+
+    /// A double-click shows one pane alone: steps then move that pane one
+    /// photo at a time (pinned, past the other side's locked photo), only
+    /// the shown pane loads, and the next double-click goes back to side by
+    /// side on the pair with the photo browsed to; the hidden pane loads
+    /// then, if its photo changed.
+    #[test]
+    fn a_solo_pane_steps_one_photo_at_a_time_and_returns_to_its_pair() {
+        let mut session = CompareSession::default();
+        session.open(&[1, 2, 3, 4, 5], None, 0.0).unwrap();
+        assert_eq!(shown(&session), (1, 2));
+        assert_eq!(session.toggle_solo(Pane::Candidate), Reload::NONE);
+        assert_eq!(session.solo(), Some(Pane::Candidate));
+        assert_eq!(session.active(), Some(Pane::Candidate));
+        assert_eq!(session.step_candidate(1), Reload::CANDIDATE);
+        assert_eq!(session.photo(Pane::Candidate), Some(3));
+        assert_eq!(session.step_candidate(1), Reload::CANDIDATE);
+        assert_eq!(session.photo(Pane::Candidate), Some(4));
+        assert_eq!(
+            session.toggle_solo(Pane::Candidate),
+            Reload::pane(Pane::Reference),
+            "the hidden pane loads on the way back"
+        );
+        assert_eq!(session.solo(), None);
+        assert_eq!(shown(&session), (3, 4));
+        assert_eq!(session.is_paired(), Some(true));
+
+        // Pinned: the solo reference steps past the candidate, stays pinned,
+        // and the hidden candidate did not change.
+        let mut session = opened(&[1, 2, 3, 4], None);
+        assert_eq!(shown(&session), (1, 2));
+        session.toggle_solo(Pane::Reference);
+        assert_eq!(session.step_candidate(1), Reload::pane(Pane::Reference));
+        assert_eq!(session.photo(Pane::Reference), Some(3), "2 is locked");
+        assert_eq!(session.step_candidate(-1), Reload::pane(Pane::Reference));
+        assert_eq!(session.step_candidate(-1), Reload::NONE, "1 is the first");
+        assert_eq!(session.toggle_solo(Pane::Reference), Reload::NONE);
+        assert_eq!(shown(&session), (1, 2));
+        assert_eq!(session.is_paired(), Some(false));
     }
 
     #[test]

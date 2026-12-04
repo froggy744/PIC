@@ -339,11 +339,12 @@ impl CompareWidgets {
                         return;
                     };
                     compare.set_active(compare.pane_at(index));
-                    let on_photo = column
-                        .pick(x, y, gtk::PickFlags::DEFAULT)
-                        .is_some_and(|picked| {
-                            picked == viewer_root || picked.is_ancestor(&viewer_root)
-                        });
+                    let on_photo =
+                        column
+                            .pick(x, y, gtk::PickFlags::DEFAULT)
+                            .is_some_and(|picked| {
+                                picked == viewer_root || picked.is_ancestor(&viewer_root)
+                            });
                     if n_press == 2 && gesture.current_button() == 1 && on_photo {
                         gesture.set_state(gtk::EventSequenceState::Claimed);
                         compare.double_clicked(index);
@@ -1042,10 +1043,7 @@ impl CompareWidgets {
         let mut reload = self.session.borrow_mut().toggle_solo(pane);
         let (back, paired) = {
             let session = self.session.borrow();
-            (
-                session.solo().is_none(),
-                session.is_paired() == Some(true),
-            )
+            (session.solo().is_none(), session.is_paired() == Some(true))
         };
         // Pairs start on the left again.
         if back && paired && self.flipped.replace(false) {
@@ -1169,7 +1167,8 @@ impl CompareWidgets {
                 Removal::Reload(mut reload) => {
                     self.photos.borrow_mut().remove(id);
                     // A new pair shows in gallery order, as a step does.
-                    if paired && !solo && reload != Reload::default() && self.flipped.replace(false) {
+                    if paired && !solo && reload != Reload::default() && self.flipped.replace(false)
+                    {
                         reload = Reload {
                             reference: true,
                             candidate: true,
@@ -1469,7 +1468,11 @@ mod tests {
         );
         // Every photo still browsed gets photo changes, shown or not (one
         // stepped to later must not show stale marks).
-        let mut objects: Vec<i64> = compare.photo_objects().iter().map(PhotoObject::id).collect();
+        let mut objects: Vec<i64> = compare
+            .photo_objects()
+            .iter()
+            .map(PhotoObject::id)
+            .collect();
         objects.sort();
         assert_eq!(objects, vec![1, 3, 4]);
 

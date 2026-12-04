@@ -269,7 +269,11 @@ impl Open {
             (Pane::Reference, Some(other)) => (photo, other),
             (Pane::Candidate, Some(other)) => (other, photo),
             (Pane::Reference, None) => {
-                let next = if target + 1 < count { target + 1 } else { target - 1 };
+                let next = if target + 1 < count {
+                    target + 1
+                } else {
+                    target - 1
+                };
                 (photo, self.photos[next])
             }
             (Pane::Candidate, None) => {
@@ -714,7 +718,11 @@ impl CompareSession {
                     };
                     open.bump(reload);
                     open.hidden_stale |= hidden;
-                    return Removal::Reload(if shown { Reload::pane(solo) } else { Reload::NONE });
+                    return Removal::Reload(if shown {
+                        Reload::pane(solo)
+                    } else {
+                        Reload::NONE
+                    });
                 }
                 None => reload,
             };

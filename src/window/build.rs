@@ -3956,7 +3956,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let properties = properties.clone();
         let zoom_slider = zoom_slider.clone();
         let gallery = Rc::downgrade(&gallery);
-        let lightbox = Rc::downgrade(&lightbox);
         compare.connect(CompareHooks {
             show_photo: Box::new(move |photo| {
                 info.show_lightbox_photo(photo);
@@ -3997,11 +3996,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                         gallery.set_selected_photo_ids(&selection);
                     }
                 });
-            }),
-            reopen_viewer: Box::new(move |photos, index| {
-                if let Some(lightbox) = lightbox.upgrade() {
-                    lightbox.open(photos, index);
-                }
             }),
         });
     }

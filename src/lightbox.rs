@@ -468,8 +468,6 @@ pub struct Lightbox {
     embedded_close: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     // See `Lightbox::set_photo_ready_handler`.
     photo_ready: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
-    // See `Lightbox::intercept_next_close`.
-    close_intercept: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 /// Duration of the viewer's close fade when the user closes it.

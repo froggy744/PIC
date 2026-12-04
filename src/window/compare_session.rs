@@ -87,8 +87,6 @@ pub(super) struct GalleryReturn {
     pub(super) selection: Vec<PhotoId>,
     pub(super) anchor: Option<PhotoId>,
     pub(super) scroll: f64,
-    /// Compare was opened from the viewer: open it again on the anchor.
-    pub(super) viewer: bool,
 }
 
 /// Which panes must load their photo again.
@@ -361,7 +359,6 @@ impl CompareSession {
                 selection: selection.to_vec(),
                 anchor,
                 scroll,
-                viewer: false,
             },
             from_viewer: false,
             photos: Vec::new(),
@@ -537,8 +534,9 @@ impl CompareSession {
         true
     }
 
-    /// Compare was opened from the viewer: Escape goes back to it.
-    pub(super) fn return_to_viewer(&mut self) {
+    /// Compare was opened from the viewer: closing selects the current
+    /// photo in the grid (the viewer's photo is no longer the selection).
+    pub(super) fn opened_from_viewer(&mut self) {
         if let Some(open) = self.open.as_mut() {
             open.from_viewer = true;
         }
@@ -737,9 +735,6 @@ impl CompareSession {
                 Pane::Candidate => open.candidate(),
             };
             return_to.anchor = Some(active);
-            // Escape always ends in the grid, even from a Compare opened in
-            // the viewer: one Esc gets out (owner, 2026-12-04).
-            return_to.viewer = false;
             if open.from_viewer || return_to.selection.len() <= 1 {
                 return_to.selection = vec![active];
             }
@@ -1047,7 +1042,6 @@ mod tests {
                 selection: vec![4],
                 anchor: None,
                 scroll: 0.0,
-                viewer: false,
             })
         );
         assert!(!session.is_open());
@@ -1076,7 +1070,6 @@ mod tests {
                 selection: vec![5, 6, 7],
                 anchor: Some(7),
                 scroll: 420.0,
-                viewer: false,
             })
         );
         assert!(
@@ -1163,7 +1156,6 @@ mod tests {
                 selection: vec![1],
                 anchor: Some(1),
                 scroll: 80.0,
-                viewer: false,
             })
         );
         // A view of one photo, or a photo not in the view, has nothing to
@@ -1184,7 +1176,7 @@ mod tests {
     fn compare_from_the_viewer_returns_to_the_grid() {
         let mut session = CompareSession::default();
         session.open_on_view(&[1, 2, 3, 4], 2, 0.0).unwrap();
-        session.return_to_viewer();
+        session.opened_from_viewer();
         session.step_candidate(1);
         assert_eq!(shown(&session), (3, 4));
         session.set_active(Pane::Candidate);
@@ -1194,7 +1186,6 @@ mod tests {
                 selection: vec![4],
                 anchor: Some(4),
                 scroll: 0.0,
-                viewer: false,
             })
         );
     }

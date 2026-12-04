@@ -1,0 +1,703 @@
+//! **Compare session** (candidate 38, Compare Mode Stage 2): pure, no GTK.
+//!
+//! Two panes side by side: a pinned **reference** and the current
+//! **candidate**, picked from the gallery selection. The session decides
+//! which photo each pane shows, which pane is active (Properties, InfoBar and
+//! marks follow it), whether zoom and pan are synchronised, and when an
+//! asynchronous result is stale.
+//!
+//! Staleness: every open gets a new [`CompareSessionId`], and each pane has
+//! its own generation that moves only when that pane's photo (or its pixels)
+//! changes. A result carries a [`PaneTicket`] and is shown only while
+//! [`CompareSession::is_current`] says so, so changing the candidate never
+//! invalidates the reference, and nothing from a closed or earlier session
+//! is ever shown.
+//!
+//! The GTK adapter (Stage 4) is the only owner of a `CompareSession`.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// A photo's catalog id.
+pub(super) type PhotoId = i64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pane {
+    Reference,
+    Candidate,
+}
+
+impl Pane {
+    fn slot(self) -> usize {
+        match self {
+            Pane::Reference => 0,
+            Pane::Candidate => 1,
+        }
+    }
+}
+
+/// One open of Compare; never reused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CompareSessionId(u64);
+
+impl CompareSessionId {
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// Names the pane content an asynchronous request was started for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PaneTicket {
+    session: CompareSessionId,
+    pane: Pane,
+    generation: u64,
+}
+
+/// The zoom of a pane, in native-image terms like the viewer's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Zoom {
+    Fit,
+    OneToOne,
+    /// Native-image scale (1.0 is 100%), from the slider or Ctrl+wheel.
+    Scale(f64),
+}
+
+/// What a pane shows of its photo: the zoom and the image point at the
+/// viewport centre, normalised to 0..1 on each axis so it means the same
+/// place in two photos of different sizes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PaneView {
+    pub(super) zoom: Zoom,
+    pub(super) center: (f64, f64),
+}
+
+impl PaneView {
+    pub(super) const FIT: Self = Self {
+        zoom: Zoom::Fit,
+        center: (0.5, 0.5),
+    };
+}
+
+/// Where Escape returns to: the gallery selection and scroll as they were
+/// when Compare opened. Plain values; the adapter reads and restores them.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct GalleryReturn {
+    pub(super) selection: Vec<PhotoId>,
+    pub(super) anchor: Option<PhotoId>,
+    pub(super) scroll: f64,
+}
+
+/// Which panes must load their photo again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Reload {
+    pub(super) reference: bool,
+    pub(super) candidate: bool,
+}
+
+impl Reload {
+    const NONE: Self = Self {
+        reference: false,
+        candidate: false,
+    };
+    const BOTH: Self = Self {
+        reference: true,
+        candidate: true,
+    };
+    const CANDIDATE: Self = Self {
+        reference: false,
+        candidate: true,
+    };
+
+    fn pane(pane: Pane) -> Self {
+        match pane {
+            Pane::Reference => Self {
+                reference: true,
+                candidate: false,
+            },
+            Pane::Candidate => Self::CANDIDATE,
+        }
+    }
+}
+
+/// What a photo removal did to the session.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Removal {
+    /// The photo was not in Compare.
+    Unchanged,
+    Reload(Reload),
+    /// Fewer than two photos are left: Compare closed. Return to the gallery
+    /// (the removed photo is no longer in the selection).
+    Closed(GalleryReturn),
+}
+
+/// Why Compare did not open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OpenRefused {
+    /// Fewer than two distinct photos selected.
+    TooFewPhotos,
+    /// Compare is already open.
+    AlreadyOpen,
+}
+
+#[derive(Debug)]
+struct Open {
+    id: CompareSessionId,
+    reference: PhotoId,
+    /// The other selected photos, in gallery order.
+    candidates: Vec<PhotoId>,
+    position: usize,
+    active: Pane,
+    sync: bool,
+    /// Per pane (reference, candidate); with sync on both are kept equal.
+    views: [PaneView; 2],
+    generations: [u64; 2],
+    return_to: GalleryReturn,
+}
+
+impl Open {
+    fn candidate(&self) -> PhotoId {
+        self.candidates[self.position]
+    }
+
+    fn bump(&mut self, reload: Reload) -> Reload {
+        if reload.reference {
+            self.generations[0] = self.generations[0].wrapping_add(1);
+        }
+        if reload.candidate {
+            self.generations[1] = self.generations[1].wrapping_add(1);
+        }
+        reload
+    }
+}
+
+/// The one owner of Compare's state. Closed by default.
+#[derive(Debug, Default)]
+pub(super) struct CompareSession {
+    open: Option<Open>,
+}
+
+impl CompareSession {
+    /// Open Compare on the gallery `selection` (in gallery order). The
+    /// reference is `anchor` when it is selected, else the first photo; the
+    /// candidates are the others in gallery order, starting with the first
+    /// one after the reference (or the last one before it). Duplicates are
+    /// ignored. Sync is on and both panes start at Fit.
+    pub(super) fn open(
+        &mut self,
+        selection: &[PhotoId],
+        anchor: Option<PhotoId>,
+        scroll: f64,
+    ) -> Result<CompareSessionId, OpenRefused> {
+        if self.open.is_some() {
+            return Err(OpenRefused::AlreadyOpen);
+        }
+        let mut photos: Vec<PhotoId> = Vec::with_capacity(selection.len());
+        for &photo in selection {
+            if !photos.contains(&photo) {
+                photos.push(photo);
+            }
+        }
+        if photos.len() < 2 {
+            return Err(OpenRefused::TooFewPhotos);
+        }
+        let reference_index = anchor
+            .and_then(|anchor| photos.iter().position(|&photo| photo == anchor))
+            .unwrap_or(0);
+        let reference = photos.remove(reference_index);
+        // `photos` now holds the candidates; the one that followed the
+        // reference sits at the reference's old index.
+        let position = reference_index.min(photos.len() - 1);
+        let id = CompareSessionId::next();
+        self.open = Some(Open {
+            id,
+            reference,
+            candidates: photos,
+            position,
+            active: Pane::Reference,
+            sync: true,
+            views: [PaneView::FIT; 2],
+            generations: [1, 1],
+            return_to: GalleryReturn {
+                selection: selection.to_vec(),
+                anchor,
+                scroll,
+            },
+        });
+        Ok(id)
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    pub(super) fn id(&self) -> Option<CompareSessionId> {
+        self.open.as_ref().map(|open| open.id)
+    }
+
+    /// The photo `pane` shows.
+    pub(super) fn photo(&self, pane: Pane) -> Option<PhotoId> {
+        let open = self.open.as_ref()?;
+        Some(match pane {
+            Pane::Reference => open.reference,
+            Pane::Candidate => open.candidate(),
+        })
+    }
+
+    /// The current candidate's place among the candidates and their count,
+    /// e.g. (0, 3) for "1 of 3".
+    pub(super) fn candidate_position(&self) -> Option<(usize, usize)> {
+        let open = self.open.as_ref()?;
+        Some((open.position, open.candidates.len()))
+    }
+
+    /// The ticket for a request started now for `pane`'s photo.
+    pub(super) fn ticket(&self, pane: Pane) -> Option<PaneTicket> {
+        let open = self.open.as_ref()?;
+        Some(PaneTicket {
+            session: open.id,
+            pane,
+            generation: open.generations[pane.slot()],
+        })
+    }
+
+    /// True while a result for `ticket` may still be shown: same session,
+    /// and that pane has not changed photo since.
+    pub(super) fn is_current(&self, ticket: PaneTicket) -> bool {
+        self.open.as_ref().is_some_and(|open| {
+            open.id == ticket.session && open.generations[ticket.pane.slot()] == ticket.generation
+        })
+    }
+
+    /// Step to the previous (`direction < 0`) or next candidate. Stops at
+    /// the ends like the viewer. Only the candidate pane reloads.
+    pub(super) fn step_candidate(&mut self, direction: i32) -> Reload {
+        let Some(open) = self.open.as_mut() else {
+            return Reload::NONE;
+        };
+        let target = if direction < 0 {
+            open.position.saturating_sub(1)
+        } else if direction > 0 {
+            (open.position + 1).min(open.candidates.len() - 1)
+        } else {
+            open.position
+        };
+        if target == open.position {
+            return Reload::NONE;
+        }
+        open.position = target;
+        open.bump(Reload::CANDIDATE)
+    }
+
+    /// Promote the candidate: it becomes the reference and the old reference
+    /// takes its place among the candidates. Views and the active pane stay
+    /// with the panes.
+    pub(super) fn promote(&mut self) -> Reload {
+        let Some(open) = self.open.as_mut() else {
+            return Reload::NONE;
+        };
+        let position = open.position;
+        std::mem::swap(&mut open.reference, &mut open.candidates[position]);
+        open.bump(Reload::BOTH)
+    }
+
+    pub(super) fn active(&self) -> Option<Pane> {
+        self.open.as_ref().map(|open| open.active)
+    }
+
+    /// Make `pane` active. True when it changed.
+    pub(super) fn set_active(&mut self, pane: Pane) -> bool {
+        let Some(open) = self.open.as_mut() else {
+            return false;
+        };
+        let changed = open.active != pane;
+        open.active = pane;
+        changed
+    }
+
+    pub(super) fn sync(&self) -> Option<bool> {
+        self.open.as_ref().map(|open| open.sync)
+    }
+
+    /// Turn sync on or off. Off: each pane keeps the view it shows. On: both
+    /// panes take the active pane's view.
+    pub(super) fn set_sync(&mut self, sync: bool) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        if sync && !open.sync {
+            let view = open.views[open.active.slot()];
+            open.views = [view; 2];
+        }
+        open.sync = sync;
+    }
+
+    pub(super) fn view(&self, pane: Pane) -> Option<PaneView> {
+        self.open.as_ref().map(|open| open.views[pane.slot()])
+    }
+
+    /// The user zoomed or panned `pane`. Returns the panes whose view
+    /// changed: both with sync on, else only `pane`. Views are not pixels,
+    /// so no generation moves.
+    pub(super) fn set_view(&mut self, pane: Pane, view: PaneView) -> Vec<Pane> {
+        let Some(open) = self.open.as_mut() else {
+            return Vec::new();
+        };
+        let panes = if open.sync {
+            vec![Pane::Reference, Pane::Candidate]
+        } else {
+            vec![pane]
+        };
+        let changed: Vec<Pane> = panes
+            .into_iter()
+            .filter(|pane| open.views[pane.slot()] != view)
+            .collect();
+        for pane in &changed {
+            open.views[pane.slot()] = view;
+        }
+        changed
+    }
+
+    /// A photo's pixels changed (recipe, rotation, file replaced): the panes
+    /// showing it reload; the other pane's results stay current.
+    pub(super) fn photo_changed(&mut self, photo: PhotoId) -> Reload {
+        let Some(open) = self.open.as_mut() else {
+            return Reload::NONE;
+        };
+        let reload = Reload {
+            reference: open.reference == photo,
+            candidate: open.candidate() == photo,
+        };
+        open.bump(reload)
+    }
+
+    /// A photo left the library or was trashed. A removed candidate is
+    /// dropped (the next one takes its place, or the previous at the end); a
+    /// removed reference is replaced by the current candidate. Fewer than
+    /// two photos left closes Compare.
+    pub(super) fn photo_removed(&mut self, photo: PhotoId) -> Removal {
+        let Some(open) = self.open.as_mut() else {
+            return Removal::Unchanged;
+        };
+        open.return_to.selection.retain(|&id| id != photo);
+        if open.return_to.anchor == Some(photo) {
+            open.return_to.anchor = None;
+        }
+        let shown_candidate = open.candidate();
+        let reload = if open.reference == photo {
+            if open.candidates.len() < 2 {
+                return self.closed_after_removal();
+            }
+            open.reference = open.candidates.remove(open.position);
+            open.position = open.position.min(open.candidates.len() - 1);
+            Reload::BOTH
+        } else if let Some(index) = open.candidates.iter().position(|&id| id == photo) {
+            if open.candidates.len() < 2 {
+                return self.closed_after_removal();
+            }
+            open.candidates.remove(index);
+            if index < open.position {
+                open.position -= 1;
+            }
+            open.position = open.position.min(open.candidates.len() - 1);
+            if open.candidate() == shown_candidate {
+                Reload::NONE
+            } else {
+                Reload::CANDIDATE
+            }
+        } else {
+            return Removal::Unchanged;
+        };
+        Removal::Reload(open.bump(reload))
+    }
+
+    fn closed_after_removal(&mut self) -> Removal {
+        let open = self.open.take().expect("open");
+        Removal::Closed(open.return_to)
+    }
+
+    /// Escape: Compare closes and returns where the gallery was. `None` when
+    /// it was not open. Every ticket of the session is stale from now on.
+    pub(super) fn close(&mut self) -> Option<GalleryReturn> {
+        self.open.take().map(|open| open.return_to)
+    }
+
+    /// Another library opened: Compare ends without restoring a selection
+    /// that belongs to the old library. True when it was open.
+    pub(super) fn library_switched(&mut self) -> bool {
+        self.open.take().is_some()
+    }
+
+    #[cfg(test)]
+    fn candidates(&self) -> Vec<PhotoId> {
+        self.open
+            .as_ref()
+            .map(|open| open.candidates.clone())
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opened(selection: &[PhotoId], anchor: Option<PhotoId>) -> CompareSession {
+        let mut session = CompareSession::default();
+        session.open(selection, anchor, 0.0).unwrap();
+        session
+    }
+
+    fn shown(session: &CompareSession) -> (PhotoId, PhotoId) {
+        (
+            session.photo(Pane::Reference).unwrap(),
+            session.photo(Pane::Candidate).unwrap(),
+        )
+    }
+
+    #[test]
+    fn open_orders_the_selection_from_the_anchor() {
+        // (selection in gallery order, anchor, reference, candidates, first candidate)
+        let cases: &[(&[PhotoId], Option<PhotoId>, PhotoId, &[PhotoId], PhotoId)] = &[
+            (&[1, 2, 3], None, 1, &[2, 3], 2),
+            (&[1, 2, 3], Some(2), 2, &[1, 3], 3),
+            (&[1, 2, 3], Some(3), 3, &[1, 2], 2),
+            (&[1, 2, 3], Some(9), 1, &[2, 3], 2),
+            (&[4, 4, 5, 4], Some(5), 5, &[4], 4),
+        ];
+        for &(selection, anchor, reference, candidates, first) in cases {
+            let session = opened(selection, anchor);
+            assert_eq!(
+                (shown(&session), session.candidates()),
+                ((reference, first), candidates.to_vec()),
+                "selection {selection:?} anchor {anchor:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn open_needs_two_distinct_photos_and_one_session_at_a_time() {
+        let mut session = CompareSession::default();
+        assert_eq!(session.open(&[], None, 0.0), Err(OpenRefused::TooFewPhotos));
+        assert_eq!(
+            session.open(&[7, 7], None, 0.0),
+            Err(OpenRefused::TooFewPhotos)
+        );
+        assert!(!session.is_open());
+        session.open(&[1, 2], None, 0.0).unwrap();
+        assert_eq!(
+            session.open(&[3, 4], None, 0.0),
+            Err(OpenRefused::AlreadyOpen)
+        );
+        assert_eq!(shown(&session), (1, 2));
+    }
+
+    #[test]
+    fn candidate_navigation_stops_at_the_ends_and_reloads_only_the_candidate() {
+        let mut session = opened(&[1, 2, 3, 4], None);
+        let reference = session.ticket(Pane::Reference).unwrap();
+        let candidate = session.ticket(Pane::Candidate).unwrap();
+        assert_eq!(session.step_candidate(-1), Reload::NONE, "already first");
+        assert!(session.is_current(candidate));
+        assert_eq!(session.step_candidate(1), Reload::CANDIDATE);
+        assert_eq!(shown(&session), (1, 3));
+        assert!(!session.is_current(candidate), "old candidate result shown");
+        assert!(
+            session.is_current(reference),
+            "candidate change made the reference stale"
+        );
+        session.step_candidate(1);
+        assert_eq!(session.step_candidate(1), Reload::NONE, "already last");
+        assert_eq!(
+            (shown(&session), session.candidate_position()),
+            ((1, 4), Some((2, 3)))
+        );
+    }
+
+    #[test]
+    fn promote_swaps_reference_and_candidate_in_place() {
+        let mut session = opened(&[1, 2, 3, 4], None);
+        session.step_candidate(1);
+        let reference = session.ticket(Pane::Reference).unwrap();
+        assert_eq!(session.promote(), Reload::BOTH);
+        assert_eq!(shown(&session), (3, 1));
+        assert_eq!(session.candidates(), vec![2, 1, 4]);
+        assert!(!session.is_current(reference));
+        // Navigation continues from the same place.
+        session.step_candidate(1);
+        assert_eq!(shown(&session), (3, 4));
+        // Promoting back restores the reference.
+        session.step_candidate(-1);
+        session.promote();
+        assert_eq!(shown(&session), (1, 3));
+    }
+
+    #[test]
+    fn active_pane_starts_on_the_reference_and_survives_navigation() {
+        let mut session = opened(&[1, 2, 3], None);
+        assert_eq!(session.active(), Some(Pane::Reference));
+        assert!(session.set_active(Pane::Candidate));
+        assert!(!session.set_active(Pane::Candidate));
+        session.step_candidate(1);
+        session.promote();
+        assert_eq!(session.active(), Some(Pane::Candidate));
+        assert_eq!(CompareSession::default().active(), None);
+    }
+
+    #[test]
+    fn synced_views_move_together_and_unsynced_views_move_alone() {
+        let one_to_one = PaneView {
+            zoom: Zoom::OneToOne,
+            center: (0.25, 0.75),
+        };
+        let scaled = PaneView {
+            zoom: Zoom::Scale(1.5),
+            center: (0.5, 0.5),
+        };
+        let mut session = opened(&[1, 2, 3], None);
+        assert_eq!(session.sync(), Some(true), "sync is on by default");
+        assert_eq!(session.view(Pane::Candidate), Some(PaneView::FIT));
+        assert_eq!(
+            session.set_view(Pane::Candidate, one_to_one),
+            vec![Pane::Reference, Pane::Candidate]
+        );
+        assert_eq!(
+            session.set_view(Pane::Reference, one_to_one),
+            Vec::<Pane>::new()
+        );
+        // A candidate change keeps the inspected spot (culling).
+        session.step_candidate(1);
+        assert_eq!(session.view(Pane::Candidate), Some(one_to_one));
+
+        session.set_sync(false);
+        assert_eq!(
+            session.set_view(Pane::Candidate, scaled),
+            vec![Pane::Candidate]
+        );
+        assert_eq!(session.view(Pane::Reference), Some(one_to_one));
+
+        // Back on: both take the active pane's view.
+        session.set_active(Pane::Candidate);
+        session.set_sync(true);
+        assert_eq!(session.view(Pane::Reference), Some(scaled));
+    }
+
+    #[test]
+    fn view_changes_never_make_pixels_stale() {
+        let mut session = opened(&[1, 2], None);
+        let tickets = [Pane::Reference, Pane::Candidate].map(|pane| session.ticket(pane).unwrap());
+        session.set_view(
+            Pane::Reference,
+            PaneView {
+                zoom: Zoom::OneToOne,
+                center: (0.1, 0.1),
+            },
+        );
+        session.set_sync(false);
+        session.set_active(Pane::Candidate);
+        assert!(tickets.iter().all(|&ticket| session.is_current(ticket)));
+    }
+
+    #[test]
+    fn a_changed_photo_reloads_only_its_pane() {
+        let mut session = opened(&[1, 2, 3], None);
+        let reference = session.ticket(Pane::Reference).unwrap();
+        let candidate = session.ticket(Pane::Candidate).unwrap();
+        assert_eq!(session.photo_changed(2), Reload::CANDIDATE);
+        assert!(session.is_current(reference));
+        assert!(!session.is_current(candidate));
+        assert_eq!(session.photo_changed(3), Reload::NONE, "not shown");
+        assert_eq!(session.photo_changed(1), Reload::pane(Pane::Reference));
+        assert!(!session.is_current(reference));
+    }
+
+    #[test]
+    fn removing_photos_keeps_compare_going_until_two_are_left() {
+        // Selection 1..=5, reference 1, candidate 3 (position 1).
+        let mut session = opened(&[1, 2, 3, 4, 5], Some(1));
+        session.step_candidate(1);
+        assert_eq!(shown(&session), (1, 3));
+
+        assert_eq!(session.photo_removed(9), Removal::Unchanged);
+        // A candidate before the shown one: the shown one stays.
+        assert_eq!(session.photo_removed(2), Removal::Reload(Reload::NONE));
+        assert_eq!(
+            (shown(&session), session.candidates()),
+            ((1, 3), vec![3, 4, 5])
+        );
+        // The shown candidate: the next one takes its place.
+        let reference = session.ticket(Pane::Reference).unwrap();
+        assert_eq!(session.photo_removed(3), Removal::Reload(Reload::CANDIDATE));
+        assert_eq!(shown(&session), (1, 4));
+        assert!(session.is_current(reference));
+        // The reference: the shown candidate becomes the reference.
+        assert_eq!(session.photo_removed(1), Removal::Reload(Reload::BOTH));
+        assert_eq!((shown(&session), session.candidates()), ((4, 5), vec![5]));
+        // Down to one photo: Compare closes, the removed photos are no longer
+        // selected and the removed anchor is dropped.
+        assert_eq!(
+            session.photo_removed(5),
+            Removal::Closed(GalleryReturn {
+                selection: vec![4],
+                anchor: None,
+                scroll: 0.0,
+            })
+        );
+        assert!(!session.is_open());
+    }
+
+    #[test]
+    fn removing_the_last_candidate_shows_the_previous_one() {
+        let mut session = opened(&[1, 2, 3], None);
+        session.step_candidate(1);
+        assert_eq!(session.photo_removed(3), Removal::Reload(Reload::CANDIDATE));
+        assert_eq!(shown(&session), (1, 2));
+    }
+
+    #[test]
+    fn escape_returns_the_gallery_selection_and_scroll() {
+        let mut session = CompareSession::default();
+        session.open(&[5, 6, 7], Some(6), 420.0).unwrap();
+        session.promote();
+        let ticket = session.ticket(Pane::Candidate).unwrap();
+        assert_eq!(
+            session.close(),
+            Some(GalleryReturn {
+                selection: vec![5, 6, 7],
+                anchor: Some(6),
+                scroll: 420.0,
+            })
+        );
+        assert!(
+            !session.is_current(ticket),
+            "a closed session's result shown"
+        );
+        assert_eq!(session.close(), None);
+    }
+
+    #[test]
+    fn a_library_switch_ends_compare_without_a_return() {
+        let mut session = opened(&[1, 2], None);
+        let ticket = session.ticket(Pane::Reference).unwrap();
+        assert!(session.library_switched());
+        assert!(!session.is_open());
+        assert!(!session.is_current(ticket));
+        assert!(!session.library_switched());
+        assert_eq!(session.step_candidate(1), Reload::NONE);
+    }
+
+    #[test]
+    fn a_reopened_session_never_accepts_the_previous_sessions_results() {
+        let mut session = opened(&[1, 2], None);
+        let first = session.id();
+        let old = session.ticket(Pane::Reference).unwrap();
+        session.close();
+        session.open(&[1, 2], None, 0.0).unwrap();
+        assert_ne!(session.id(), first);
+        // Same photos, same pane, same generation number: still stale.
+        assert_eq!(
+            session.ticket(Pane::Reference).unwrap().generation,
+            old.generation
+        );
+        assert!(!session.is_current(old));
+    }
+}

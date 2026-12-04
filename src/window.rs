@@ -19,6 +19,9 @@ mod key_dispatch;
 mod metadata_panel_presentation;
 mod navigation_filter;
 use navigation_filter::NavigationFilter;
+// Compare Mode Stage 2: the pure session; its GTK adapter comes in Stage 4.
+#[cfg_attr(not(test), allow(dead_code))]
+mod compare_session;
 mod workspace_session;
 mod workspace_session_widgets;
 use workspace_session::ReturnRoute;

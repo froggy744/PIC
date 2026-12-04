@@ -57,7 +57,7 @@ Opt-in environment variables read at runtime. Never remove them. `PICASA_TRACE` 
 
 - Before editing: `git status --short --branch`, then read the relevant code. Fix root causes, not symptoms. Stay strictly within the requested scope; no unrelated refactoring, cleanup, or new dependencies.
 - Many source files have CRLF or mixed per-line endings. Edit in a way that keeps each line's ending (the Edit tool does; a plain Python read/write converts the whole file to LF).
-- **NEVER run GitHub Actions**: do not trigger, dispatch, re-run or watch workflow runs (`gh workflow run`, `gh run rerun`, `gh run watch`, `workflow_dispatch`, `act`, etc.). Run the equivalent `cargo` checks locally instead.
+- **NEVER run or trigger GitHub Actions**: do not dispatch, re-run or watch workflow runs (`gh workflow run`, `gh run rerun`, `gh run watch`, `workflow_dispatch`, `act`, etc.). A push also triggers workflows, so every commit you push (including merge commits; the pushed head commit decides) must contain `[skip ci]` in its message. Run the equivalent `cargo` checks locally instead.
 - Never modify, revert, or discard another agent's uncommitted changes without explicit approval. Do not switch branches, commit, merge, push, rebase, or reset without explicit authorisation.
 - Prefer `cargo check` for compile verification. Run targeted tests only; run the full suite at most once per task and only when justified. Never run test loops or benchmarks without approval. Report pre-existing failures/warnings instead of investigating them.
 - Do not run `cargo build`/`--release`, packaging scripts, or clean rebuilds unless explicitly requested. Do not launch multiple PIC instances.

@@ -118,14 +118,27 @@ with the PIC Pro typography, spacing and geometry) and differ only in palette:
 | Folder | Name | Chrome | Accent |
 |--------|------|--------|--------|
 | `christmas-evergreen` | Christmas Evergreen | Forest-green sidebar, toolbar and header (dark) | Champagne gold; cranberry folder marker and favourites |
-| `christmas-cranberry` | Christmas Cranberry | Burgundy `#350D15` / `#50151F` / `#70202D` (dark) | Champagne gold `#E0B85C`; evergreen folder marker |
+| `christmas-cranberry` | Christmas Cranberry | Red velvet `#8E1F31` to `#3A0913`, cranberry panels and dialogs (dark) | Champagne gold `#E3C27D`; evergreen folder marker |
 | `christmas-frost` | Christmas Frost | Midnight-blue to icy-blue sidebar, pale silver toolbars (light) | Icy blue |
 
 The editor preview stays neutral grey in all three. Evergreen and Frost also
-keep a neutral grey gallery; Cranberry deliberately uses a warm cream
-(`#F5EFE3`) grid and lightbox backdrop, with a photographic garland
-(`assets/sidebar-decoration.png`) and a holly sprig beside the wordmark. Destructive buttons
-stay red and window controls stay native.
+keep a neutral grey gallery. Cranberry is styled as premium Christmas packaging
+with three surface families. Browsing pages (grid, folders, Albums, Library
+home) are festive ivory `#F7EDE4` with printed-photo tiles `#FFF5EB`, blush
+Library panels `#E8D6D3` / `#D4B9B2`, headings `#5A1822`, secondary text
+`#7B5A57` and faint golden corner snowflakes (`assets/gallery-snow-*.svg` on the
+fixed `.pic-gallery-scroller`). Chrome (sidebar, headers, InfoBar, editor
+toolbar and controls) is burgundy velvet with a static fairy-light garland
+(`assets/toolbar-lights.svg`), champagne-gold separators, golden sidebar icons,
+a photographic garland (`assets/sidebar-decoration.png`) and a holly sprig.
+Viewing surfaces stay neutral dark: lightbox and fullscreen viewer `#141414`
+(transparent-PNG matte `#181818`) and the editor canvas surround `#161616`.
+The editor root carries `.edit-mode-root`, so a theme can own the surface
+behind the editor toolbar's margins; Cranberry paints it cranberry, keeping the
+toolbar's rounded corners.
+The Library page installs its panel CSS above this theme's priority, so the
+panel colour is painted with inset box-shadows. Destructive buttons stay red
+and window controls stay native.
 
 Each folder also ships a static, transparent sidebar decoration in
 `assets/sidebar-decoration.svg` (a lit tree, pine with ribbon and ornaments,

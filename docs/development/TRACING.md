@@ -10,7 +10,7 @@ A passing display test swallows `stderr`, so add `-- --nocapture` when a trace i
 | `PICASA_TRACE_WALL_ROWS` | `grid/photo_wall_layout.rs` | Photo Wall row layout. |
 | `PICASA_TRACE_SCROLL_STACKS` | `grid/sectioned_folder.rs` | Folder view scroll stacks. |
 | `PIC_STARTUP_TRACE` | `startup_trace.rs`, `window/build.rs`, `grid.rs`, `db/photos.rs`, `window/availability.rs` | Startup stages (`PIC_STARTUP stage=...`). |
-| `PIC_SCROLL_TRACE` | `scroll_trace.rs` | Gallery scrolling. |
+| `PIC_SCROLL_TRACE` | `scroll_trace.rs` | Gallery scrolling, and Compare wheel browsing (`PIC_COMPARE_TRACE` lines: which side, step, new position). |
 | `PIC_SCROLL_FRAME_TRACE` | `window/build.rs` | Per-frame scroll trace, with window size and scroll position. |
 | `PIC_WHEEL_GLIDE_TRACE` | `window/navigation.rs` | Wheel glide (smooth wheel scrolling). |
 | `PIC_GALLERY_RESTORE_TRACE` | `grid/sectioned_folder.rs`, `grid/selection.rs` | Gallery position restore. |

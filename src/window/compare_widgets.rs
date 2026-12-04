@@ -291,6 +291,16 @@ impl CompareWidgets {
             scroll.connect_scroll({
                 let weak = weak.clone();
                 move |controller, dx, dy| {
+                    crate::scroll_trace::log_scroll_input(
+                        if index == 0 {
+                            "compare_left"
+                        } else {
+                            "compare_right"
+                        },
+                        controller,
+                        dx,
+                        dy,
+                    );
                     let Some(compare) = weak.upgrade() else {
                         return glib::Propagation::Proceed;
                     };
@@ -357,7 +367,15 @@ impl CompareWidgets {
     /// notch (or about 60 px of touchpad travel), down or right for the next
     /// photo. Over the pinned side it does nothing and passes on.
     fn wheel_scrolled(&self, index: usize, delta: f64, pixels: bool) -> glib::Propagation {
+        let trace = std::env::var_os("PIC_SCROLL_TRACE").is_some();
         if !self.is_open() || self.pane_at(index) != Pane::Candidate {
+            if trace {
+                eprintln!(
+                    "PIC_COMPARE_TRACE wheel side={index} ignored open={} pane={:?}",
+                    self.is_open(),
+                    self.pane_at(index),
+                );
+            }
             return glib::Propagation::Proceed;
         }
         let step = if pixels { 60.0 } else { 1.0 };
@@ -373,8 +391,20 @@ impl CompareWidgets {
             wheel.set(0.0);
             let direction = if total > 0.0 { 1 } else { -1 };
             let reload = self.session.borrow_mut().step_candidate(direction);
+            if trace {
+                eprintln!(
+                    "PIC_COMPARE_TRACE wheel side={index} step={direction} moved={} position={:?}",
+                    reload.candidate,
+                    self.session.borrow().candidate_position(),
+                );
+            }
             self.reload(reload);
         } else {
+            if trace {
+                eprintln!(
+                    "PIC_COMPARE_TRACE wheel side={index} pending={total:.3} pixels={pixels}"
+                );
+            }
             wheel.set(total);
         }
         glib::Propagation::Stop

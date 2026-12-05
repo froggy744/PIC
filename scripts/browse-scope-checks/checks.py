@@ -79,8 +79,8 @@ def prepare(xdg):
         {"id": "aaaaaaaaaaaaaaaa", "name": "First", "description": "", "path": str(a)},
         {"id": "bbbbbbbbbbbbbbbb", "name": "Second", "description": "", "path": str(b)},
     ]}
-    (xdg / "config/pic-rs").mkdir(parents=True, exist_ok=True)
-    (xdg / "config/pic-rs/libraries.json").write_text(json.dumps(registry))
+    (xdg / "data/pic-rs").mkdir(parents=True, exist_ok=True)
+    (xdg / "data/pic-rs/libraries.json").write_text(json.dumps(registry))
 
 
 def grid_count(since, timeout=15):

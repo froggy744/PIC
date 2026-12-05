@@ -130,8 +130,12 @@ built on a newer distribution can require a newer GLIBC than the target system.
 
 ### Storage migration
 
-PIC stores libraries and backups under `~/.local/share/pic-rs`, the library
-registry under `~/.config/pic-rs`, and thumbnails under `~/.cache/pic-rs/thumbs`.
+PIC stores libraries, backups and the library registry (`libraries.json`) under
+`~/.local/share/pic-rs`, and thumbnails under `~/.cache/pic-rs/thumbs`. The
+AppImage and the Flatpak share this registry. Earlier versions kept a separate
+registry for each package under `~/.config/pic-rs` and
+`~/.var/app/io.github.froggy744.PIC/config/pic-rs`; on first startup PIC merges
+both into the shared registry by database path and leaves the old files in place.
 Imported overlay images live in `~/.cache/pic-rs/thumbs/overlay`; retain this
 folder when clearing caches manually, since photo edits reference these assets.
 The application's thumbnail cleanup preserves overlays.

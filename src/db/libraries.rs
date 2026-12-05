@@ -52,8 +52,8 @@ pub fn initialize_library_manager() -> Result<LibraryEntry> {
         &dirs::config_dir().context("could not determine configuration directory")?,
         &dirs::cache_dir().context("could not determine cache directory")?,
     )?;
-    let _guard = registry_lock();
-    let registry_already_existed = registry_path()?.is_file();
+    let _guard = registry_lock()?;
+    let registry_already_existed = registry_path()?.is_file() || legacy_registry_exists();
     let mut registry = load_or_create_registry()?;
     let selected = registry
         .libraries
@@ -92,7 +92,7 @@ pub fn active_library() -> Result<LibraryEntry> {
 }
 
 pub fn known_libraries() -> Result<Vec<LibraryEntry>> {
-    let _guard = registry_lock();
+    let _guard = registry_lock()?;
     Ok(load_or_create_registry()?.libraries)
 }
 
@@ -100,7 +100,7 @@ pub fn known_libraries() -> Result<Vec<LibraryEntry>> {
 /// files remain on disk and can be registered again with Open Existing.
 pub fn remove_old_libraries_from_registry() -> Result<Vec<LibraryEntry>> {
     let active_path = active_database_path()?;
-    let _guard = registry_lock();
+    let _guard = registry_lock()?;
     let mut registry = load_or_create_registry()?;
     let active_id = registry
         .libraries
@@ -149,7 +149,7 @@ pub fn add_existing_library(path: &Path, name: &str, description: &str) -> Resul
 }
 
 fn register_library(path: PathBuf, name: String, description: String) -> Result<LibraryEntry> {
-    let _guard = registry_lock();
+    let _guard = registry_lock()?;
     let mut registry = load_or_create_registry()?;
     if registry
         .libraries
@@ -173,7 +173,7 @@ fn register_library(path: PathBuf, name: String, description: String) -> Result<
 
 pub fn update_library_details(id: &str, name: &str, description: &str) -> Result<LibraryEntry> {
     let name = validate_library_name(name)?;
-    let _guard = registry_lock();
+    let _guard = registry_lock()?;
     let mut registry = load_or_create_registry()?;
     let library = registry
         .libraries
@@ -191,7 +191,7 @@ pub fn update_library_details(id: &str, name: &str, description: &str) -> Result
 /// Workers launched after this call capture the new path; existing workers
 /// retain their explicit old path and cannot cross catalog boundaries.
 pub fn select_library(id: &str) -> Result<(LibraryEntry, Connection)> {
-    let _guard = registry_lock();
+    let _guard = registry_lock()?;
     let mut registry = load_or_create_registry()?;
     let selected = registry
         .libraries
@@ -416,7 +416,7 @@ fn record_automatic_backup(
     timestamp: chrono::DateTime<chrono::Utc>,
     signature: Option<String>,
 ) -> Result<()> {
-    let _guard = registry_lock();
+    let _guard = registry_lock()?;
     let mut registry = load_or_create_registry()?;
     let library = registry
         .libraries
@@ -467,23 +467,62 @@ fn prune_automatic_backups(directory: &Path) -> Result<()> {
     Ok(())
 }
 
+fn read_registry(path: &Path) -> Result<LibraryRegistry> {
+    let bytes = std::fs::read(path)?;
+    let mut registry: LibraryRegistry = serde_json::from_slice(&bytes)
+        .with_context(|| format!("could not read library registry {}", path.display()))?;
+    if registry.version != LIBRARY_REGISTRY_VERSION {
+        anyhow::bail!("unsupported library registry version {}", registry.version);
+    }
+    if let Some(data) = dirs::data_dir() {
+        for library in &mut registry.libraries {
+            library.path = crate::app_paths::storage_path(
+                &library.path,
+                &data,
+                &dirs::config_dir().context("could not determine configuration directory")?,
+                "data",
+            );
+        }
+    }
+    Ok(registry)
+}
+
+/// Seed the shared registry from the per-package registries used before
+/// issue #257. The former files are only read, never changed or removed. A
+/// registry this package cannot read stops startup as before; the other
+/// package's unreadable registry is reported and skipped.
+fn merge_legacy_registries() -> Result<Option<LibraryRegistry>> {
+    let mut sources = Vec::new();
+    for (index, path) in legacy_registry_paths().into_iter().enumerate() {
+        if !path.is_file() {
+            continue;
+        }
+        match read_registry(&path) {
+            Ok(registry) => sources.push(registry),
+            Err(error) if index == 0 => return Err(error),
+            Err(error) => eprintln!(
+                "PIC: skipped library registry {}: {error:#}",
+                path.display()
+            ),
+        }
+    }
+    Ok(merge_registries(sources))
+}
+
+fn legacy_registry_exists() -> bool {
+    legacy_registry_paths().iter().any(|path| path.is_file())
+}
+
 fn load_or_create_registry() -> Result<LibraryRegistry> {
     let path = registry_path()?;
     if path.is_file() {
-        let bytes = std::fs::read(&path)?;
-        let mut registry: LibraryRegistry = serde_json::from_slice(&bytes)
-            .with_context(|| format!("could not read library registry {}", path.display()))?;
-        if registry.version != LIBRARY_REGISTRY_VERSION {
-            anyhow::bail!("unsupported library registry version {}", registry.version);
-        }
-        if let Some(data) = dirs::data_dir() {
-            for library in &mut registry.libraries {
-                library.path = crate::app_paths::storage_path(&library.path, &data, &dirs::config_dir().context("could not determine configuration directory")?, "data");
-            }
-        }
+        let registry = read_registry(&path)?;
         if !registry.libraries.is_empty() {
             return Ok(registry);
         }
+    } else if let Some(registry) = merge_legacy_registries()? {
+        save_registry(&registry)?;
+        return Ok(registry);
     }
     let legacy = database_path()?;
     let entry = LibraryEntry {
@@ -513,18 +552,128 @@ fn save_registry(registry: &LibraryRegistry) -> Result<()> {
     Ok(())
 }
 
+/// The registry lives beside the databases in the data directory. The AppImage
+/// and the Flatpak share that directory (the Flatpak launcher points
+/// `XDG_DATA_HOME` at the host), so both packages see one list (issue #257).
 fn registry_path() -> Result<PathBuf> {
-    Ok(dirs::config_dir()
-        .context("could not determine the user's configuration directory")?
+    Ok(dirs::data_dir()
+        .context("could not determine the user's data directory")?
         .join(crate::app_paths::APP_DIRECTORY)
         .join("libraries.json"))
 }
 
-fn registry_lock() -> std::sync::MutexGuard<'static, ()> {
-    REGISTRY_LOCK
+/// Former per-package registries, read once to seed the shared registry. The
+/// running package's own configuration directory comes first so that its
+/// current library stays selected after the merge.
+fn legacy_registry_paths() -> Vec<PathBuf> {
+    let mut configs = Vec::new();
+    configs.extend(dirs::config_dir());
+    if let Some(home) = dirs::home_dir() {
+        configs.push(home.join(".config"));
+        configs.push(
+            home.join(".var/app")
+                .join(crate::app_paths::CURRENT_FLATPAK_ID)
+                .join("config"),
+        );
+    }
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for config in configs {
+        let path = config
+            .join(crate::app_paths::APP_DIRECTORY)
+            .join("libraries.json");
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// Combine former registries without losing a registration: entries are
+/// deduplicated by database path, the first source wins a name clash, and the
+/// current library is the first source's current one that is still listed.
+fn merge_registries(sources: Vec<LibraryRegistry>) -> Option<LibraryRegistry> {
+    let mut libraries: Vec<LibraryEntry> = Vec::new();
+    let mut current = None;
+    for registry in sources {
+        let current_path = registry
+            .libraries
+            .iter()
+            .find(|library| library.id == registry.current)
+            .map(|library| library.path.clone());
+        for library in registry.libraries {
+            if let Some(existing) = libraries
+                .iter_mut()
+                .find(|existing| existing.path == library.path)
+            {
+                if library.last_automatic_backup > existing.last_automatic_backup {
+                    existing.last_automatic_backup = library.last_automatic_backup;
+                    existing.last_backup_signature = library.last_backup_signature;
+                }
+            } else if libraries.iter().any(|existing| existing.id == library.id) {
+                libraries.push(LibraryEntry {
+                    id: library_id(&library.path),
+                    ..library
+                });
+            } else {
+                libraries.push(library);
+            }
+        }
+        if current.is_none() {
+            current = current_path.and_then(|path| {
+                libraries
+                    .iter()
+                    .find(|library| library.path == path)
+                    .map(|library| library.id.clone())
+            });
+        }
+    }
+    let first = libraries.first()?.id.clone();
+    Some(LibraryRegistry {
+        version: LIBRARY_REGISTRY_VERSION,
+        current: current.unwrap_or(first),
+        libraries,
+    })
+}
+
+/// Holds the in-process mutex and an exclusive `flock` on a lock file beside
+/// the registry, so an AppImage and a Flatpak running at the same time cannot
+/// lose each other's read-modify-write updates.
+struct RegistryGuard {
+    _file: std::fs::File,
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+fn registry_lock() -> Result<RegistryGuard> {
+    use std::os::fd::AsRawFd;
+    let guard = REGISTRY_LOCK
         .get_or_init(|| std::sync::Mutex::new(()))
         .lock()
-        .expect("library registry lock poisoned")
+        .map_err(|_| anyhow::anyhow!("library registry lock poisoned"))?;
+    let path = registry_path()?.with_extension("json.lock");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("could not open library registry lock {}", path.display()))?;
+    loop {
+        // SAFETY: the descriptor belongs to `file`, which outlives the lock.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            break;
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error)
+                .with_context(|| format!("could not lock library registry {}", path.display()));
+        }
+    }
+    Ok(RegistryGuard {
+        _file: file,
+        _guard: guard,
+    })
 }
 
 fn set_active_database_path(path: PathBuf) {
@@ -585,6 +734,164 @@ mod library_tests {
         let directory = std::env::temp_dir().join(format!("pic-{label}-{nonce}"));
         std::fs::create_dir_all(&directory).unwrap();
         directory
+    }
+
+    fn entry(path: &str, name: &str, description: &str) -> LibraryEntry {
+        LibraryEntry {
+            id: library_id(Path::new(path)),
+            name: name.to_owned(),
+            description: description.to_owned(),
+            path: PathBuf::from(path),
+            last_automatic_backup: None,
+            last_backup_signature: None,
+        }
+    }
+
+    fn registry(current: &LibraryEntry, libraries: Vec<LibraryEntry>) -> LibraryRegistry {
+        LibraryRegistry {
+            version: LIBRARY_REGISTRY_VERSION,
+            current: current.id.clone(),
+            libraries,
+        }
+    }
+
+    #[test]
+    fn package_registries_merge_by_path_and_keep_every_library() {
+        let shared = entry("/photos/family.db", "Family", "host description");
+        let host_only = entry("/photos/work.db", "Work", "");
+        let mut flatpak_shared = entry("/photos/family.db", "Family (Flatpak)", "other");
+        // A path rewritten by a storage migration keeps its former id.
+        flatpak_shared.id = "stale-id".to_owned();
+        let mut flatpak_only = entry("/photos/travel.db", "Travel", "trips");
+        let backup = chrono::Utc::now();
+        flatpak_shared.last_automatic_backup = Some(backup);
+        flatpak_shared.last_backup_signature = Some("signature".to_owned());
+        flatpak_only.id = host_only.id.clone();
+
+        let merged = merge_registries(vec![
+            registry(&host_only, vec![shared.clone(), host_only.clone()]),
+            registry(
+                &flatpak_shared,
+                vec![flatpak_shared.clone(), flatpak_only.clone()],
+            ),
+        ])
+        .unwrap();
+
+        let names = merged
+            .libraries
+            .iter()
+            .map(|library| (library.name.as_str(), library.description.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                ("Family", "host description"),
+                ("Work", ""),
+                ("Travel", "trips")
+            ]
+        );
+        assert_eq!(
+            merged.current, host_only.id,
+            "the first package's current library wins"
+        );
+        assert_eq!(merged.libraries[0].last_automatic_backup, Some(backup));
+        assert_eq!(
+            merged.libraries[0].last_backup_signature.as_deref(),
+            Some("signature")
+        );
+        let mut ids = merged
+            .libraries
+            .iter()
+            .map(|library| library.id.clone())
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 3, "library ids stay unique after a merge");
+    }
+
+    #[test]
+    fn package_registry_merge_resolves_current_by_path() {
+        let mut stale = entry("/photos/family.db", "Family", "");
+        stale.id = "stale-id".to_owned();
+        let other = entry("/photos/work.db", "Work", "");
+        let merged = merge_registries(vec![
+            registry(
+                &other,
+                vec![entry("/photos/family.db", "Family", ""), other.clone()],
+            ),
+            registry(&stale, vec![stale.clone()]),
+        ])
+        .unwrap();
+        assert_eq!(merged.current, other.id);
+
+        let merged = merge_registries(vec![registry(&stale, vec![stale.clone()])]).unwrap();
+        assert_eq!(merged.current, "stale-id");
+        assert!(merge_registries(Vec::new()).is_none());
+    }
+
+    #[test]
+    fn appimage_and_flatpak_registries_seed_one_shared_registry() {
+        let base = temporary_directory("shared-registry");
+        let home = base.join("home");
+        let saved =
+            ["HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"].map(|key| (key, std::env::var_os(key)));
+        std::env::set_var("HOME", &home);
+        std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));
+        std::env::set_var("XDG_CONFIG_HOME", home.join(".config"));
+
+        let host = entry("/photos/family.db", "Family", "");
+        let flatpak = entry("/photos/travel.db", "Travel", "trips");
+        let host_file = home.join(".config/pic-rs/libraries.json");
+        let flatpak_file = home
+            .join(".var/app")
+            .join(crate::app_paths::CURRENT_FLATPAK_ID)
+            .join("config/pic-rs/libraries.json");
+        for (file, registry) in [
+            (&host_file, registry(&host, vec![host.clone()])),
+            (&flatpak_file, registry(&flatpak, vec![flatpak.clone()])),
+        ] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, serde_json::to_vec_pretty(&registry).unwrap()).unwrap();
+        }
+        let host_before = std::fs::read(&host_file).unwrap();
+
+        let result = (|| -> Result<_> {
+            let _guard = registry_lock()?;
+            let first = load_or_create_registry()?;
+            let mut changed = first.clone();
+            changed.libraries[1].name = "Renamed".to_owned();
+            save_registry(&changed)?;
+            Ok((first, load_or_create_registry()?))
+        })();
+        for (key, value) in saved {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+        let (first, reloaded) = result.unwrap();
+
+        assert_eq!(
+            first
+                .libraries
+                .iter()
+                .map(|library| library.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Family", "Travel"]
+        );
+        assert_eq!(first.current, host.id);
+        assert!(home.join(".local/share/pic-rs/libraries.json").is_file());
+        assert_eq!(
+            reloaded.libraries[1].name, "Renamed",
+            "the shared file wins once it exists"
+        );
+        assert_eq!(
+            std::fs::read(&host_file).unwrap(),
+            host_before,
+            "former registries are left untouched"
+        );
+        assert!(flatpak_file.is_file());
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

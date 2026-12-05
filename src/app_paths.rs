@@ -8,7 +8,7 @@ use std::{
 pub const APP_DIRECTORY: &str = "pic-rs";
 const LEGACY_DIRECTORY: &str = "picasa-rs";
 
-const CURRENT_FLATPAK_ID: &str = "io.github.froggy744.PIC";
+pub const CURRENT_FLATPAK_ID: &str = "io.github.froggy744.PIC";
 const LEGACY_FLATPAK_IDS: [&str; 2] = ["io.github.you.PicRs", "io.github.you.PicasaRs"];
 
 /// Former Flatpak sandbox roots, when this root belongs to the renamed app ID.

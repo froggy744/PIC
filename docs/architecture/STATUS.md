@@ -898,6 +898,11 @@ Context: `layout.rs`, `toolbar.rs`, `immersive.rs` and `shortcuts.rs` are `inclu
 - **28 · Look choice and layer selection.** Exclusive look rule written 4 times (`controls.rs:74-89`, `editor.rs:2081, 2138, 2196`); overlay/text/drawing selection lives outside `EditSession`, undo and Reset don't revalidate it.
 - **29 · Render from a cached preview.** RAW aspect fix → rotation → `apply_recipe` repeated in 6 callers; the lightbox worker and `render_for_export` repeat `apply_recipe`'s stage order inline. Copies agree today.
 
+### Compare Mode UI refinement (2026-12-05, branch `feature/compare-mode`)
+Owner's brief: a targeted visual pass on the existing chrome, no layout, sync or render change. Done: the active pane's full accent outline is gone; its header gets a light accent tint and a 2 px accent underline (theme named colours only). File names keep their place but are smaller, normal weight and muted, middle-ellipsised, with the full name as a tooltip. Promote, Compare, Sync and Done are flat (`.flat`) buttons; the first three carry `adw::ButtonContent` icons (`object-flip-horizontal-symbolic`, `view-dual-symbolic`, and a new Lucide link icon `compare-sync-symbolic` in `resources/custom-icons/` and `icons/`, since Adwaita's `insert-link-symbolic` is not a link) and tooltips that say what each does. A pressed toggle is tinted with the accent. Promote is insensitive while browsing pairs (it did nothing there); Sync stays insensitive while a reference is locked; nothing is hidden, so the bar never shifts. Labels kept as the owner's mockup (Promote, Compare, Sync). The pin is unchanged.
+
+*Checks:* `cargo check` clean; Compare unit tests 34 pass; display test `compare_opens_steps_promotes_and_returns_to_the_gallery` passes; owner script: the same 8 pre-existing hits. Before/after screenshots (default theme and PIC-Dark, paired and pinned) from the live app on a private Xvfb display with the GUI-harness library: `reports/compare-ui-shots/before-after.png` (gitignored). Seen but pre-existing, not touched: a stray mark after the position text ("Candidate 1 of 1") in the before shots too.
+
 ### 40 · Compare view sync (started 2026-12-05, branch `feature/compare-mode`)
 Owner: approved in principle as a change separate from 39; test seams agreed 2026-12-05: `view_reported` and the `pane_ready` ticket (pure session), no new display test.
 

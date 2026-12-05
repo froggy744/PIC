@@ -26,6 +26,7 @@ use std::rc::{Rc, Weak};
 use gtk::glib;
 use gtk::prelude::*;
 use gtk4 as gtk;
+use libadwaita as adw;
 
 use super::compare_session::{
     CompareLayout, CompareSession, GalleryReturn, OpenRefused, Pane, PaneTicket, PaneView, PhotoId,
@@ -91,6 +92,8 @@ struct PaneWidgets {
 pub(super) struct CompareWidgets {
     root: gtk::Box,
     position: gtk::Label,
+    /// Means something only while a reference is locked.
+    promote: gtk::Button,
     /// Sync while browsing pairs; greyed out while pinned (a pin syncs).
     sync_button: gtk::ToggleButton,
     /// Pins the current (active) side, or unpins; shows whether a side is
@@ -129,22 +132,53 @@ impl CompareWidgets {
         position.add_css_class("compare-position");
         bar.set_start_widget(Some(&position));
         let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let promote = gtk::Button::with_label("Promote");
-        promote.set_tooltip_text(Some("Make the candidate the reference (P)"));
-        let sync_button = gtk::ToggleButton::with_label("Sync");
-        sync_button.set_tooltip_text(Some(
-            "Zoom and pan both photos together while browsing pairs (L)",
-        ));
-        let compare_button = gtk::ToggleButton::with_label("Compare");
-        compare_button.set_tooltip_text(Some(
-            "Lock the current photo as the reference; zoom and pan follow it",
-        ));
+        // Light, flat controls with a symbolic icon and a label; a pressed
+        // toggle is styled by compare.css from the theme's accent.
+        let content = |icon: &str, label: &str| {
+            adw::ButtonContent::builder()
+                .icon_name(icon)
+                .label(label)
+                .build()
+        };
+        let promote = gtk::Button::builder()
+            .child(&content("object-flip-horizontal-symbolic", "Promote"))
+            .tooltip_text(
+                "Promote the candidate: it becomes the reference and the two \
+                 photos swap sides (P). Available while a reference is locked",
+            )
+            .build();
+        let compare_button = gtk::ToggleButton::builder()
+            .child(&content("view-dual-symbolic", "Compare"))
+            .tooltip_text(
+                "Lock the current photo as the reference and browse the other \
+                 side against it; zoom and pan follow together. Off: browse \
+                 in pairs",
+            )
+            .build();
+        let sync_button = gtk::ToggleButton::builder()
+            .child(&content("compare-sync-symbolic", "Sync"))
+            .tooltip_text(
+                "Zoom and pan both photos together while browsing in pairs (L). \
+                 Always on while a reference is locked",
+            )
+            .build();
+        let done = gtk::Button::builder()
+            .label("Done")
+            .tooltip_text("Back to the gallery (Esc)")
+            .build();
+        for button in [
+            promote.upcast_ref::<gtk::Widget>(),
+            compare_button.upcast_ref(),
+            sync_button.upcast_ref(),
+            done.upcast_ref(),
+        ] {
+            button.add_css_class("flat");
+            button.add_css_class("compare-action");
+        }
         actions.append(&promote);
         actions.append(&compare_button);
         actions.append(&sync_button);
         bar.set_center_widget(Some(&actions));
-        let done = gtk::Button::with_label("Done");
-        done.set_tooltip_text(Some("Back to the gallery (Esc)"));
         bar.set_end_widget(Some(&done));
         root.append(&bar);
 
@@ -164,6 +198,7 @@ impl CompareWidgets {
             let role = gtk::Label::new(Some(role_text));
             role.add_css_class("compare-pane-role");
             let title = gtk::Label::new(None);
+            title.add_css_class("compare-pane-title");
             title.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             title.set_hexpand(true);
             title.set_xalign(0.0);
@@ -193,6 +228,7 @@ impl CompareWidgets {
         let compare = Rc::new(Self {
             root,
             position,
+            promote: promote.clone(),
             sync_button,
             compare_button,
             panes,
@@ -785,19 +821,23 @@ impl CompareWidgets {
 
     fn render(&self, layout: &CompareLayout) {
         self.sync_button.set_sensitive(layout.sync_enabled);
+        // Insensitive, not hidden, so the bar never shifts.
+        self.promote.set_sensitive(layout.pinned);
         self.position.set_text(&layout.position);
         self.pin_syncing.set(true);
         self.compare_button.set_active(layout.pinned);
         for (widgets, side) in self.panes.iter().zip(&layout.sides) {
             widgets.column.set_visible(side.visible);
             widgets.pin.set_active(side.pinned);
-            let text = self
-                .photos
-                .borrow()
-                .get(&side.photo)
+            let photo = self.photos.borrow().get(&side.photo).cloned();
+            let text = photo
+                .as_ref()
                 .map(|photo| header_text(&photo.filename(), photo.rating(), photo.favorite()))
                 .unwrap_or_default();
             widgets.title.set_text(&text);
+            // The full name, for when the header ellipsises it.
+            let name = photo.map(|photo| photo.filename());
+            widgets.title.set_tooltip_text(name.as_deref());
             widgets.role.set_text(side.role);
         }
         self.pin_syncing.set(false);

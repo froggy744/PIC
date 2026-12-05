@@ -181,6 +181,7 @@
     <file compressed="true" preprocess="xml-stripblanks">icons/checkbox-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/color-select-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/colorimeter-colorhug-symbolic.svg</file>
+    <file compressed="true" preprocess="xml-stripblanks">icons/compare-sync-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/computer-apple-ipad-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/computer-fail-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/computer-symbolic.svg</file>

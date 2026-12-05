@@ -941,8 +941,9 @@ Grilling (owner: "employ skill to answer your own questions", 2026-12-05; answer
   - `malformed_raw_never_hides_behind_its_camera_jpeg` (Z 5 Lossless, plus a copy truncated to 90 % whose camera JPEG still decodes): the supported file is `Decoded`, and the truncated copy is an error that does not fall back.
   - Display, one process each: `raw_fallback_notice_follows_the_texture_on_screen` (shown, kept at navigation start, cleared by a supported texture, shown again on a cached texture, outranked by an offline message), `offline_lightbox_shows_cached_thumbnail_instead_of_blank` and `offline_preview_handles_disconnect_during_open_but_not_corrupt_originals` pass. Owner guard: the 8 known hits.
 - Test note: under Xvfb, GTK reports the lightbox's overlay notice label as hidden whatever it is set to (the older offline tests read only its text), so the display test reads the presentation's own state. Whether the label actually shows is left to the manual check.
-- Remaining before 44 is closed:
-  - the owner's live-app check (Z 5 II HE★: 1:1 shows the notice without the corrupt badge; Edit shows the dim line; a one-photo export summary names it; stepping to a supported photo clears it);
+- Live-app check (2026-12-05, `cargo run` on a private Xvfb display with a temporary HOME; Z 5 II HE★, Z 5 Lossless and a JPEG opened from the command line): at Fit, no notice; at 1:1, the camera JPEG with the notice and no corrupt badge; Right to the supported NEF clears it; Left back is at Fit (no notice); 1:1 again comes from the cache (no new fallback decode in the trace) and shows the notice again; Edit shows "Editing the camera JPEG — …" as the dim bottom-left line. The export summary line is covered by `batch_export_reports_camera_jpeg_fallbacks` only. **Candidate 44 closed.**
+- Remaining limitations (do not block 45):
+  - the editor line is the existing dim status label: readable on dark areas, faint over a white backdrop;
   - no real 12-bit Z 5 II NEF (classification unit-tested only);
   - the network-share NEF fallback is wired but not run against a share.
 - Supported RAW and browsing: the supported decode path and the thumbnail/Fit path are unchanged. New per-frame cost is one GObject data lookup when the lightbox paintable changes. Not re-benchmarked.

@@ -233,7 +233,10 @@
 | File | Lines | Owns |
 |---|---|---|
 | `develop/legacy.rs` | 502 | **Legacy1**: the pre-45 Nikon scene renderer (formerly `thumbnail/nef_scene.rs`): dual-illuminant as-shot calibration, PPG/superpixel demosaic, post-WB highlight cap, automatic exposure, luminance tone, chroma gain; returns float `DisplayImage`. Must stay byte-identical (A1). |
-| `develop/profile.rs` | 570 | **Camera profiles**: `CameraProfile` holds every calibration of the file (illuminant, XYZ→camera, DNG forward-matrix slot), `ProfileId` for cache keys; Legacy1's exact matrix (`legacy1_xyz_to_camera`, `sensor_to_scene_matrix`); Scene2's `scene2_camera_to_working` (WB in camera space first, mired interpolation, Bradford to D65, linear Rec.2020); `neutral_from_wb`. |
+| `develop/profile.rs` | 583 | **Camera profiles**: `CameraProfile` holds every calibration of the file (illuminant, XYZ→camera, DNG forward-matrix slot), `ProfileId` for cache keys; Legacy1's exact matrix (`legacy1_xyz_to_camera`, `sensor_to_scene_matrix`); Scene2's `scene2_camera_to_working` (WB in camera space first, mired interpolation, Bradford to D65, linear Rec.2020); `neutral_from_wb`. |
+| `develop/sensor.rs` | 282 | **Scene2 sensor stages**: `develop_camera(RawImage, DevelopSize, cancelled) -> CameraImage` (normalise → highlight reconstruction → demosaic → crop; Bayer PPG/superpixel, X-Trans demosaic + 2×2 average at half size; other layouts are an error); cancellation between stages (`cancelled at develop_<stage>`). |
+| `develop/highlights.rs` | 328 | **Sensor highlight reconstruction** in the CFA domain (active area only, reference D65 WB, colour ratio from the clip border, any CFA layout). Not the user's Highlights slider. |
+| `develop/cache.rs` | 266 | **Developed-frame cache**: `DevelopKey` (file path/mtime/length, decoder version, sensor-stage version, size, optional profile), 384 MiB LRU byte budget, failed/cancelled develops never cached; `get_or_develop`. |
 | `develop/frame.rs` | 36 | `DisplayImage` (f32 sRGB-encoded, before quantisation). |
 | `develop/adapter.rs` | 38 | **The one 8-bit boundary** (`to_u16`, `legacy_rgba8`); removed in candidate 47. |
 

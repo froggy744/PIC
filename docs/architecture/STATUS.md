@@ -989,6 +989,32 @@ Facts found for it (2026-12-05):
   - `cargo check --locked` and `--tests`: no warnings.
 - The Scene2 items are marked allowed-unused until their 45.3/45.4 callers exist.
 
+**45.3 Sensor stages, cache, cancellation (2026-12-05).**
+- `develop/sensor.rs`: `develop_camera` normalises (rawler `apply_scaling`, white = 1.0), reconstructs clipped photosites, demosaics and crops, giving demosaiced camera RGB (not white-balanced, values may exceed 1.0) plus the as-shot neutral and the `CameraProfile`.
+  - Layouts are checked, not assumed: RGB Bayer (PPG; 2×2 superpixel at half size) and X-Trans (rawler's X-Trans demosaic; half size averages 2×2). Anything else is an error, never rawler's `todo!()` panic.
+  - It takes the decoded RAW by value, so the photosites are not copied.
+- `develop/highlights.rs`: sensor highlight reconstruction in the CFA domain, separate from the user's Highlights slider (45.4, scene-linear).
+  - A clipped photosite (≥ 0.98 of white) is estimated from the unclipped other colours in a 5×5 window, times each colour's ratio measured along the clip border.
+  - Comparisons use the profile's *reference D65* white balance, so a user WB change never reruns it.
+  - Unclipped photosites are bit-unchanged; a rebuilt one is never darker; a fully clipped area becomes neutral with headroom above 1.0. Any CFA layout works through `color_at`.
+  - It runs on the active area only. The first version also "rebuilt" 218,624 Panasonic margin photosites; it now rebuilds none there (Canon 6D: 18 fewer).
+- `develop/cache.rs`: the developed-frame cache.
+  - Key: path, mtime, file length, decoder version (`rawler-0.8.0+pic1`), sensor-stage version, `DevelopSize`, and `Option<ProfileId>` (`None` = the file's own calibration, already covered by the fingerprint; `Some` is for a future chosen profile, a refinement of the design's "+ ProfileId").
+  - 384 MiB LRU byte budget; a frame larger than the budget is returned but not kept; failed or cancelled develops are never inserted.
+  - Entry point: `develop::camera_image(path, size, cancelled)`.
+- Callers: none yet in the app (Legacy1 still renders); the pixel stages (45.4) use this.
+- *Tests:*
+  - synthetic Bayer + X-Trans: unclipped unchanged; neutral fully clipped area; red/green continues within 2% where a plain clip is ≥ 3× worse; margins untouched;
+  - cache: budget/LRU; every key component misses (A11); failed/cancelled not cached (A10);
+  - real files (ignored, `PIC_RAW_FIXTURES`): all 8 fixtures develop at full and half size (Nikon, Canon CR2/CR3, Sony, Fujifilm X-Trans, DNG, Panasonic);
+  - cancellation at each of the first four stage checks ends as `Cancelled`, never falling back (A10);
+  - a second request is the same `Arc` without running the sensor stages (no demosaic on reuse).
+- *Measurements (debug build, test process):*
+  - Z 5 full develop 540 ms, half 385 ms; X-T3 full 680 ms (half 690 ms, as it demosaics at full size first);
+  - peak RSS of a full Z 5 develop 690 MB, within A9's limit of 792 + 292 MB.
+  - Reconstructed photosites: DSC_1255 76, DSC_1284 91, Canon 6D 34,983, Sony 119,523, Canon RP 4,758.
+- *Checks:* gate A1 54/54 byte-identical; 43 targeted tests pass; `cargo check --locked` and `--tests` give no warnings.
+
 ### 44 · RAW source module (started 2026-12-05, branch `feature/raw-pipeline-282`, issue #282)
 Owner, 2026-12-05: approved 44 → 45 → 46 → 47 with independent validation gates. Non-negotiable: 47 is part of the final architecture (the 8-bit adapter is temporary); JPEG editing, embedded-JPEG browsing speed and existing RAW recipes preserved, no silent change to edited photos; one rendering architecture with CPU and GPU backends; scene-linear float without premature clipping or quantisation; no mandatory proprietary decoder, HE/HE★ must not block the rest; public RAW fixtures where needed, no ColorChecker required; all work under #282 (reference old issues, do not reopen); baselines, acceptance, decisions and limitations recorded here; verify with real Z 5, Z 5 II and other brands; RAW editing not called complete until high precision, consistency, GPU/CPU parity and export quality are validated. Small reversible commits on this branch; no merge without approval. Owner, 2026-12-05: "if jpg editing can benefit from this it's a plus and can be added or supersede the editing code" → the float renderer of 45/47 is meant to become the renderer for JPEG too, behind a parity gate (existing JPEG edits within ±1/255 or the change is versioned, never silent).
 

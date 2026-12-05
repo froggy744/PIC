@@ -394,6 +394,19 @@ impl CameraProfile {
         Ok((xy, matrix))
     }
 
+    /// The camera's response to a D65 white (green = 1): the reference
+    /// white balance for sensor highlight reconstruction, which must not
+    /// depend on the user's white balance.
+    pub(super) fn reference_neutral(&self) -> Option<[f32; 3]> {
+        let placed = self.placed();
+        if placed.is_empty() {
+            return None;
+        }
+        let m = Self::xyz_to_camera_at(&placed, 6504.0);
+        let n = apply64(&m, xy_to_xyz(D65_XY));
+        (n.iter().all(|v| v.is_finite() && *v > 0.0)).then(|| [n[0] / n[1], 1.0, n[2] / n[1]].map(|v| v as f32))
+    }
+
     /// Matrix from white-balanced camera RGB (the camera neutral scaled to
     /// 1,1,1) to scene-linear Rec.2020 with D65 white: white balance happens
     /// in camera space *before* this matrix. The neutral maps to Rec.2020

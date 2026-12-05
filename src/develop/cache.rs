@@ -1,0 +1,266 @@
+//! The developed camera-RGB cache (candidate 45 §5, #282): owns the
+//! sensor-stage output ([`CameraImage`]) so slider changes, re-renders and
+//! Compare reuse it instead of demosaicing again.
+//!
+//! Recipe values are not in the key (every slider applies after this cache).
+//! The key changes when the file, the decoder, the sensor-stage arithmetic,
+//! the develop size or the colour profile changes. Bytes are budgeted (LRU);
+//! a frame larger than the whole budget is returned but not kept, and a
+//! failed or cancelled develop is never inserted.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+use anyhow::{Context, Result};
+
+use super::profile::ProfileId;
+use super::sensor::CameraImage;
+use super::DevelopSize;
+
+/// The cache's byte budget: one full-size 24 MP frame (6048×4032×12 B ≈
+/// 293 MB) plus a half-size one or two (≈ 73 MB each).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) const BUDGET_BYTES: usize = 384 * 1024 * 1024;
+
+/// Version of the decoder: rawler's crate version and PIC's patch revision
+/// (`third-party/rawler/PIC-PATCH.md`). Bump the revision when the patch
+/// changes.
+const DECODER_VERSION: &str = "rawler-0.8.0+pic1";
+/// Version of the sensor-stage arithmetic (normalise, highlight
+/// reconstruction, demosaic, crop). Bump on any change to their output.
+const SENSOR_STAGES_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct DevelopKey {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    file_len: u64,
+    decoder: &'static str,
+    sensor_stages: u32,
+    size: DevelopSize,
+    /// `None`: the file's own calibration (covered by the file fingerprint).
+    /// `Some`: an explicit profile chosen instead of it.
+    profile: Option<ProfileId>,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl DevelopKey {
+    pub(super) fn for_file(
+        path: &Path,
+        size: DevelopSize,
+        profile: Option<ProfileId>,
+    ) -> Result<Self> {
+        let metadata =
+            std::fs::metadata(path).with_context(|| format!("RAW file {}", path.display()))?;
+        Ok(Self {
+            path: path.to_owned(),
+            modified: metadata.modified().ok(),
+            file_len: metadata.len(),
+            decoder: DECODER_VERSION,
+            sensor_stages: SENSOR_STAGES_VERSION,
+            size,
+            profile,
+        })
+    }
+}
+
+struct Entry {
+    key: DevelopKey,
+    image: Arc<CameraImage>,
+}
+
+/// Byte-budgeted LRU of developed frames (most recently used last).
+pub(super) struct DevelopCache {
+    budget: usize,
+    entries: Vec<Entry>,
+}
+
+impl DevelopCache {
+    pub(super) const fn new(budget: usize) -> Self {
+        Self {
+            budget,
+            entries: Vec::new(),
+        }
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        self.entries.iter().map(|e| e.image.bytes()).sum()
+    }
+
+    fn get(&mut self, key: &DevelopKey) -> Option<Arc<CameraImage>> {
+        let index = self.entries.iter().position(|e| &e.key == key)?;
+        let entry = self.entries.remove(index);
+        let image = Arc::clone(&entry.image);
+        self.entries.push(entry);
+        Some(image)
+    }
+
+    fn insert(&mut self, key: DevelopKey, image: Arc<CameraImage>) {
+        self.entries.retain(|e| e.key != key);
+        if image.bytes() > self.budget {
+            return;
+        }
+        while self.bytes() + image.bytes() > self.budget {
+            self.entries.remove(0);
+        }
+        self.entries.push(Entry { key, image });
+    }
+}
+
+/// The process-wide cache.
+#[cfg_attr(not(test), allow(dead_code))]
+static CACHE: Mutex<DevelopCache> = Mutex::new(DevelopCache::new(BUDGET_BYTES));
+
+/// The cached frame for `key`, or develop it with `develop` (outside the
+/// lock, so other photos stay available meanwhile) and keep it.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn get_or_develop(
+    key: DevelopKey,
+    develop: impl FnOnce() -> Result<CameraImage>,
+) -> Result<Arc<CameraImage>> {
+    get_or_develop_in(&CACHE, key, develop)
+}
+
+fn get_or_develop_in(
+    cache: &Mutex<DevelopCache>,
+    key: DevelopKey,
+    develop: impl FnOnce() -> Result<CameraImage>,
+) -> Result<Arc<CameraImage>> {
+    if let Some(image) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        if std::env::var_os("PICASA_TRACE").is_some() {
+            eprintln!(
+                "PIC_DECODE stage=develop_cache_hit size={:?} bytes={}",
+                key.size,
+                image.bytes()
+            );
+        }
+        return Ok(image);
+    }
+    let image = Arc::new(develop()?);
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, Arc::clone(&image));
+    Ok(image)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::profile::CameraProfile;
+    use super::*;
+
+    fn frame(pixels: usize) -> CameraImage {
+        CameraImage {
+            width: pixels as u32,
+            height: 1,
+            pixels: vec![[0.5; 3]; pixels],
+            as_shot_neutral: [1.0; 3],
+            profile: CameraProfile::new(Vec::new()),
+            reconstructed: 0,
+        }
+    }
+
+    fn key(name: &str) -> DevelopKey {
+        DevelopKey {
+            path: PathBuf::from(name),
+            modified: None,
+            file_len: 1,
+            decoder: DECODER_VERSION,
+            sensor_stages: SENSOR_STAGES_VERSION,
+            size: DevelopSize::Full,
+            profile: None,
+        }
+    }
+
+    #[test]
+    fn the_byte_budget_is_enforced_least_recently_used_first() {
+        // Frames of 120 bytes (10 pixels × 12 B); room for three.
+        let cache = Mutex::new(DevelopCache::new(400));
+        let develops = std::cell::Cell::new(0);
+        let develop = || {
+            develops.set(develops.get() + 1);
+            Ok(frame(10))
+        };
+        for name in ["a", "b", "c"] {
+            get_or_develop_in(&cache, key(name), develop).unwrap();
+        }
+        get_or_develop_in(&cache, key("a"), develop).unwrap(); // a is now newest
+        get_or_develop_in(&cache, key("d"), develop).unwrap(); // evicts b
+        assert_eq!(develops.get(), 4);
+        assert!(cache.lock().unwrap().bytes() <= 400);
+        get_or_develop_in(&cache, key("a"), develop).unwrap();
+        get_or_develop_in(&cache, key("c"), develop).unwrap();
+        assert_eq!(develops.get(), 4, "a and c stayed");
+        get_or_develop_in(&cache, key("b"), develop).unwrap();
+        assert_eq!(develops.get(), 5, "b was evicted");
+        // Larger than the whole budget: returned, not kept, nothing evicted.
+        let big = get_or_develop_in(&cache, key("big"), || Ok(frame(40))).unwrap();
+        assert_eq!(big.pixels.len(), 40);
+        assert_eq!(cache.lock().unwrap().entries.len(), 3);
+    }
+
+    #[test]
+    fn decoder_process_size_and_profile_changes_miss_the_cache() {
+        let cache = Mutex::new(DevelopCache::new(10_000));
+        let develops = std::cell::Cell::new(0);
+        let develop = || {
+            develops.set(develops.get() + 1);
+            Ok(frame(1))
+        };
+        let base = key("photo.nef");
+        let mut variants = vec![base.clone()];
+        variants.push(DevelopKey {
+            decoder: "rawler-0.9.0+pic1",
+            ..base.clone()
+        });
+        variants.push(DevelopKey {
+            sensor_stages: SENSOR_STAGES_VERSION + 1,
+            ..base.clone()
+        });
+        variants.push(DevelopKey {
+            size: DevelopSize::Half,
+            ..base.clone()
+        });
+        variants.push(DevelopKey {
+            profile: Some(CameraProfile::new(Vec::new()).id()),
+            ..base.clone()
+        });
+        variants.push(DevelopKey {
+            file_len: 2,
+            ..base.clone()
+        });
+        variants.push(DevelopKey {
+            modified: Some(SystemTime::UNIX_EPOCH),
+            ..base.clone()
+        });
+        for variant in &variants {
+            get_or_develop_in(&cache, variant.clone(), develop).unwrap();
+        }
+        assert_eq!(develops.get(), variants.len(), "every change is a miss");
+        get_or_develop_in(&cache, base, develop).unwrap();
+        assert_eq!(develops.get(), variants.len(), "the same key hits");
+    }
+
+    #[test]
+    fn a_failed_or_cancelled_develop_is_not_cached() {
+        let cache = Mutex::new(DevelopCache::new(10_000));
+        let error = get_or_develop_in(&cache, key("x"), || {
+            anyhow::bail!("cancelled at develop_demosaic")
+        })
+        .err()
+        .unwrap();
+        assert_eq!(
+            crate::thumbnail::RawFailure::classify(&error),
+            crate::thumbnail::RawFailure::Cancelled
+        );
+        assert!(cache.lock().unwrap().entries.is_empty());
+        let developed = std::cell::Cell::new(false);
+        get_or_develop_in(&cache, key("x"), || {
+            developed.set(true);
+            Ok(frame(1))
+        })
+        .unwrap();
+        assert!(developed.get(), "the next request develops again");
+    }
+}

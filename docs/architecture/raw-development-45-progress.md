@@ -4,7 +4,7 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
 
 ## Where things stand
 
-- Branch `feature/raw-pipeline-282`, pushed to `origin/feature/raw-pipeline-282` on 2026-12-05 (owner's request) up to `f6be0693`; later commits are local until the next push. Every commit has `[skip ci]`. No PR, no merge.
+- Branch `feature/raw-pipeline-282`, pushed to `origin/feature/raw-pipeline-282` on 2026-12-05 (owner's request) up to `f6be0693`; later commits (45.1 onward) are local until the next push. Every commit has `[skip ci]`. No PR, no merge.
 - Owner's `Cargo.toml`/`Cargo.lock` version bump (`1.0.6-b`): uncommitted, separate, do not commit with this work.
 - Candidate 44: closed (live check passed, `cf9e9ca1`).
 - Candidate 45: approved with Q1-Q4 as recommended, plus the owner's extra requirements (listed in STATUS).
@@ -14,8 +14,9 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
 | 45.0 Baselines | **done** (`73327dbc`) |
 | 45.1 Engine skeleton + adapter | **done** (see STATUS; A1 byte-identical) |
 | 45.2 Camera profile | **done** (A1 byte-identical; WB/colour order tests) |
-| 45.3 Sensor stages, cache, cancellation | **next** |
-| 45.4-45.8 | not started |
+| 45.3 Sensor stages, cache, cancellation | **done** (A1 byte-identical; A9-A11) |
+| 45.4 Scene2 pixel stages | **next** |
+| 45.5-45.8 | not started |
 
 ## How to resume
 

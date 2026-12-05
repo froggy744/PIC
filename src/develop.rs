@@ -3,22 +3,27 @@
 //!
 //! Turns decoded sensor data into display pixels. Callers use only this
 //! file's interface. Today it runs Legacy1, the pre-45 Nikon renderer, byte
-//! for byte; Scene2 and the camera-profile, sensor and cache modules arrive
-//! in later stages. Engine stages stay in floating point; `adapter` is the
+//! for byte. Scene2's camera profile (`profile`), sensor stages (`sensor`,
+//! `highlights`) and developed-frame cache (`cache`) exist; its pixel stages
+//! arrive in 45.4 and take over in 45.7. Engine stages stay in floating point; `adapter` is the
 //! only place pixels become integers. The RAW source module
 //! (`thumbnail/raw_source.rs`) decides whether the sensor is developed at all.
 
 mod adapter;
+mod cache;
 mod frame;
+mod highlights;
 mod legacy;
 mod profile;
+mod sensor;
 
 /// How much of the sensor to develop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DevelopSize {
     /// Every photosite (full demosaic).
     Full,
-    /// Each 2×2 Bayer block becomes one pixel; Bayer sensors only.
+    /// Half the width and height: each 2×2 Bayer block becomes one pixel;
+    /// other layouts average 2×2 after demosaic. (Legacy1: Bayer only.)
     Half,
 }
 
@@ -40,8 +45,28 @@ pub fn develop_rgba8(
     adapter::legacy_rgba8(frame)
 }
 
+/// The developed sensor frame of a RAW file (Scene2 sensor stages), from
+/// the cache when the file, decoder, stages and size are unchanged. Slider
+/// changes reuse it: they never demosaic again.
+#[cfg_attr(not(test), allow(dead_code))]
+fn camera_image(
+    path: &std::path::Path,
+    size: DevelopSize,
+    cancelled: &dyn Fn() -> bool,
+) -> anyhow::Result<std::sync::Arc<sensor::CameraImage>> {
+    let key = cache::DevelopKey::for_file(path, size, None)?;
+    cache::get_or_develop(key, || {
+        let source = rawler::rawsource::RawSource::new(path)?;
+        let decoder = rawler::get_decoder(&source)?;
+        let raw = decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false)?;
+        sensor::develop_camera(raw, size, cancelled)
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     /// Gate A4: inside the engine, only `adapter.rs` turns pixels into
     /// integers. Test code is exempt.
     #[test]
@@ -51,6 +76,9 @@ mod tests {
             ("develop/frame.rs", include_str!("develop/frame.rs")),
             ("develop/legacy.rs", include_str!("develop/legacy.rs")),
             ("develop/profile.rs", include_str!("develop/profile.rs")),
+            ("develop/highlights.rs", include_str!("develop/highlights.rs")),
+            ("develop/sensor.rs", include_str!("develop/sensor.rs")),
+            ("develop/cache.rs", include_str!("develop/cache.rs")),
         ];
         let forbidden = [
             "as u8",
@@ -75,5 +103,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The second request for the same photo and size is served from the
+    /// cache: no decode, no demosaic (what a slider change relies on).
+    #[test]
+    #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
+    fn a_developed_frame_is_reused_not_demosaiced_again() {
+        let fixtures = std::path::PathBuf::from(std::env::var("PIC_RAW_FIXTURES").unwrap());
+        let path = fixtures.join("private/DSC_1255.NEF");
+        let first = camera_image(&path, DevelopSize::Half, &|| false).unwrap();
+        let second = camera_image(&path, DevelopSize::Half, &|| -> bool {
+            panic!("a cached frame never runs the sensor stages")
+        })
+        .unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+        let full = camera_image(&path, DevelopSize::Full, &|| false).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&first, &full), "another size is another frame");
     }
 }

@@ -192,9 +192,9 @@ Ubuntu 24.04 ceiling the GitHub build enforces; an AppImage built on Fedora
 does. Pass `--allow-new-glibc` to package it anyway for a local test, but do
 not publish those packages.
 
-The GitHub-built 1.0.5 AppImage needs glibc 2.39. Its packages were installed,
-started, used to open a photo and uninstalled in Ubuntu 24.04, Fedora 44 and
-Arch containers with software rendering. Debian 12's glibc is too old.
+The GitHub-built 1.0.5 and 1.0.6 AppImages need glibc 2.39. Their packages
+pass the container test below in Ubuntu 24.04, Fedora 44 and Arch. Debian 12's
+glibc is too old.
 
 ### Install and uninstall
 
@@ -214,6 +214,32 @@ Uninstalling removes the program but keeps photos and the library in
 `~/.local/share/pic-rs`. There is no package repository, so updates are
 installed by hand. The packages share PIC's application ID and library with the
 Flatpak: quit a running Flatpak before starting the installed package.
+
+### Test the packages
+
+Before uploading, test all three packages in throwaway containers. It needs
+rootless `podman` and no sudo:
+
+```sh
+./scripts/test-native-packages.sh --packages dist/v1.0.6-packages
+```
+
+For each of Ubuntu 24.04, Fedora 44 and Arch it installs the package with its
+dependencies, opens a photo on a private Xvfb screen with a temporary home
+folder and D-Bus session, checks that the PIC window appears and the log has no
+panic or critical error, then uninstalls and checks that nothing is left in
+`/usr/bin/pic-rs` or `/opt/pic`. It ends with `All packages passed`, or names
+the distros that failed and exits with an error. Your own library and desktop
+are never used.
+
+Screenshots and logs go to `reports/package-tests/`; look at the screenshots
+for the welcome logo, which shows the SVG loader works. Use `--distro "ubuntu
+arch"` to test only some. The first run downloads the three base images; remove
+them later with `podman rmi ubuntu:24.04 fedora:44 archlinux`.
+
+The log may show an accessibility-bus warning (no such bus in the test) and,
+on Fedora, `libpcre2 ... no version information`: the launcher's own `grep`
+loads the bundled library. Both are harmless.
 
 ## Other package tools
 

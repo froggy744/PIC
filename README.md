@@ -50,7 +50,7 @@ Import from folders and supported cameras or SD cards, and browse supported SMB/
 </p>
 
 <p align="center">
-  <img src="screenshots/v1.06/christmas-evergreen.jpg" alt="PIC v1.0.6 Christmas Evergreen theme" width="100%">
+  <img src="screenshots/v1.06/christmas-cranberry.jpg" alt="PIC v1.0.6 Christmas Cranberry theme" width="100%">
 </p>
 
 **New in v1.0.5:** Smart Albums, Focus mode, a redesigned Properties panel and photo editor, quick library switching and much more. Read the [v1.0.5 release notes](docs/releases/v1.0.5.md).

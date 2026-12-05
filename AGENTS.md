@@ -52,6 +52,7 @@ Opt-in environment variables read at runtime. Never remove them. `PICASA_TRACE` 
 - Export runs on plain `std::thread`s, so `render_for_export` intentionally accepts only plain Rust values and rejects GTK objects (`PhotoObject` is neither `Send` nor `Sync`).
 - Runtime themes are discovered folders under `themes/<id>/` (docs: `docs/THEMES.md`); platform typography lives outside the theme folders.
 - Packaging entry point: `./scripts/PIC-build-linux-one-script.sh local` (add `--appimage-only` or `--flatpak-only`). Only run when packaging is actually the task.
+- `.deb`/`.rpm`/Arch packages: `scripts/build-native-packages.sh` repackages the **GitHub-built** AppImage with nFPM (it refuses a Fedora-built one: glibc > 2.39), then `scripts/test-native-packages.sh --packages DIR` installs, starts and uninstalls each in throwaway podman containers; upload only after it ends `All packages passed`. Steps: `docs/build/linux.md`.
 
 ## Working rules
 

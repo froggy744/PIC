@@ -547,7 +547,8 @@ fn develop_nef_scene_frame(
                 unpack_started.elapsed().as_secs_f64() * 1000.0,
             );
         }
-        nef_scene::develop(&mut pixels)
+        crate::develop::develop_rgba8(&mut pixels, crate::develop::DevelopSize::Full)
+            .map(DynamicImage::ImageRgba8)
     })?;
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
@@ -1035,14 +1036,15 @@ fn develop_nef_half_for_export(
         // Check against a dummy decode (headers, crop and CFA, no sensor
         // decompression) so an ineligible export does not unpack twice.
         let header = decoder.raw_image(&raw_source, &params, true)?;
-        let covers = nef_scene::half_size_long_edge(&header)
+        let covers = crate::develop::half_size_long_edge(&header)
             .is_some_and(|long_edge| long_edge as f32 * output_fraction >= max_edge as f32 * 1.5);
         drop(header);
         if !covers {
             return Ok(None);
         }
         let mut pixels = decoder.raw_image(&raw_source, &params, false)?;
-        nef_scene::develop_half(&mut pixels).map(Some)
+        crate::develop::develop_rgba8(&mut pixels, crate::develop::DevelopSize::Half)
+            .map(|image| Some(DynamicImage::ImageRgba8(image)))
     })?;
     let Some(image) = image else {
         return Ok(None);
@@ -2742,9 +2744,9 @@ mod embedded_nef_color_profile_tests {
         let params = rawler::decoders::RawDecodeParams::default();
         let header = decoder.raw_image(&raw_source, &params, true).unwrap();
         let unpacked = decoder.raw_image(&raw_source, &params, false).unwrap();
-        let half_edge = nef_scene::half_size_long_edge(&header)
+        let half_edge = crate::develop::half_size_long_edge(&header)
             .expect("dummy decode should expose a Bayer CFA");
-        assert_eq!(Some(half_edge), nef_scene::half_size_long_edge(&unpacked),
+        assert_eq!(Some(half_edge), crate::develop::half_size_long_edge(&unpacked),
             "header-only geometry must match the unpacked image");
         drop(unpacked);
 

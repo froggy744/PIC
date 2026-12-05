@@ -223,11 +223,18 @@
 | `cache.rs` | 583 | Disk cache paths, sharding, generation guard. |
 | `maintenance.rs` | 550 | Cache stats/cleanup vs DB. |
 | `decoders.rs` | 546 | TurboJPEG target-size decoders + generic decode. |
-| `nef_scene.rs` | 480 | NEF as-shot calibration (camera matrices, illuminant). |
 | `dng.rs` | 477 | DNG embedded preview extraction. |
 | `texture.rs` | 239 | **Orphan file** (decoded-texture LRU, `PIC_THUMB_TEXTURE_CACHE_MB`) - tracked but referenced by nothing; not compiled. |
 | `batch.rs` | 195 | Bulk cancellable thumbnail creation. |
 | `recovery.rs` | 165 | Missing-cached-preview recovery. |
+
+`src/develop.rs` (77): **RAW development engine** (candidate 45, #282; `docs/architecture/raw-development-45.md`). Interface: `DevelopSize::{Full, Half}`, `half_size_long_edge`, `develop_rgba8` (develop + the one quantisation). Guard test `only_the_adapter_quantises`. Callers: `thumbnail/viewer.rs` (`develop_nef_scene_frame`, `develop_nef_half_for_export`). Gate A1 `edit/raw_golden_tests.rs` with `scripts/raw-fixtures/`.
+
+| File | Lines | Owns |
+|---|---|---|
+| `develop/legacy.rs` | 657 | **Legacy1**: the pre-45 Nikon scene renderer (formerly `thumbnail/nef_scene.rs`): dual-illuminant as-shot calibration, PPG/superpixel demosaic, post-WB highlight cap, automatic exposure, luminance tone, chroma gain; returns float `DisplayImage`. Must stay byte-identical (A1). |
+| `develop/frame.rs` | 36 | `DisplayImage` (f32 sRGB-encoded, before quantisation). |
+| `develop/adapter.rs` | 38 | **The one 8-bit boundary** (`to_u16`, `legacy_rgba8`); removed in candidate 47. |
 
 ### `src/db/` - SQLite (root `db.rs` + `include!`)
 
@@ -415,7 +422,7 @@ After a Folder scroll settles, a 16 ms timer prefetches ahead, capped by `Galler
   - `screensaver-check.yml`: `src/screensaver.rs`, `src/screensaver/**`, `src/main.rs`, `src/window/toolbar.rs` - `screensaver::`.
   - `selection-infobar-check.yml`: `src/infobar.rs`, `src/grid/selection.rs`, `src/window/build.rs`, `src/css/base.css` - full suite + ignored InfoBar test under xvfb.
   - `compact-sidebar-check.yml`: `src/window/layout.rs`, `src/window/build.rs`, `src/settings.rs`, `src/css/base.css`, `src/css/components/sidebar_resize.css`, `tests/compact_sidebar_x11_drag.py` - static regression guards + drag repro.
-  - `nef-quality-harness.yml`: `src/thumbnail.rs`, `src/thumbnail/viewer.rs`, `src/thumbnail/raw_quality.rs`, `src/thumbnail/nef_scene.rs` - `raw_quality::tests`, `nef_scene::tests`, NEF cache tests.
+  - `nef-quality-harness.yml`: `src/thumbnail.rs`, `src/thumbnail/viewer.rs`, `src/thumbnail/raw_quality.rs`, `src/develop.rs`, `src/develop/**` - `raw_quality::tests`, `develop::` tests, NEF cache tests.
   - `scrapbook-skin-check.yml`: `themes/scrapbook/**`, `src/css/theme_discovery.rs`, `src/window/theme.rs`, `src/library_home.rs`, `src/library_home/**`, `src/db/filters.rs`, `src/window/metadata_panel.rs`, `src/library_home_tests.rs`, `src/db.rs`, `src/db/scrapbook.rs`, `src/window/layout.rs`, `src/db/library_home.rs`, `src/main.rs`, `src/albums/card.rs`, `src/css/base.css`.
   - `gpu-packaging-validation.yml`: `workflow_dispatch` only (expensive AppImage GPU validation).
   - `appimage-release.yml`: on GitHub release / packaging script paths.

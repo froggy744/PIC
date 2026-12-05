@@ -957,6 +957,19 @@ Facts found for it (2026-12-05):
   These are the reference numbers for A3/A5/A9. A5 is restated in the design (the editor works at native size).
 - *Not done in 45.0 (deliberately):* darktable-cli/rawtherapee-cli reference renders (diagnostic only; run in 45.4 against Scene2); repeated benchmarks.
 
+**45.1 Engine skeleton and adapter (2026-12-05).** Zero pixel change, done by structure only.
+- New module `develop` (`src/develop.rs` + `develop/`). `thumbnail/nef_scene.rs` moved (git rename) to `develop/legacy.rs` as **Legacy1**, its arithmetic untouched: `render_pixel`/`encode_srgb` now return the encoded f32, and the tone runs in place on the linear buffer (no second full float frame).
+- `develop/adapter.rs` is the only quantisation (`to_u16` = the former `(v*65535).round().clamp()`, then the image crate's 16→8-bit conversion that the viewer and export did before). `develop/frame.rs` holds `DisplayImage`.
+- Interface: `develop_rgba8(raw, DevelopSize::{Full, Half})`, `half_size_long_edge`. `viewer.rs` calls it for the 1:1/Edit/Export develop and the half-size export, so the viewer's NEF cache now holds RGBA8 (97 MB instead of 145 MB for 24 MP).
+- *Why it is byte-safe:* the viewer converted the Rgb16 output with `to_rgba8` at full size before any resize, and the half-size export with `into_rgba8`.
+- *Also done:* the fixture manifest, `fetch.py` and gate A1's inputs and hashes moved into the repository (`scripts/raw-fixtures/`, keyed by file name; hash values copied unchanged; no photo committed) so both development computers can run the gate. `nef-quality-harness.yml` path filter and test name follow the move (edited only, not run).
+- *Checks:*
+  - gate A1: all 54 outputs byte-identical;
+  - the 11 moved Legacy1 tests (incl. the real-file crop test on DSC_1255) and `only_the_adapter_quantises` pass;
+  - `cargo check --locked` and `--tests`: no new warnings;
+  - the uncached half-size export takes the same time (489/554 ms vs 497/532 ms).
+- *Housekeeping:* running `rustfmt` on `develop.rs` reformatted the moved file too; that was reverted, so its diff is only the type change (39+/43-).
+
 ### 44 · RAW source module (started 2026-12-05, branch `feature/raw-pipeline-282`, issue #282)
 Owner, 2026-12-05: approved 44 → 45 → 46 → 47 with independent validation gates. Non-negotiable: 47 is part of the final architecture (the 8-bit adapter is temporary); JPEG editing, embedded-JPEG browsing speed and existing RAW recipes preserved, no silent change to edited photos; one rendering architecture with CPU and GPU backends; scene-linear float without premature clipping or quantisation; no mandatory proprietary decoder, HE/HE★ must not block the rest; public RAW fixtures where needed, no ColorChecker required; all work under #282 (reference old issues, do not reopen); baselines, acceptance, decisions and limitations recorded here; verify with real Z 5, Z 5 II and other brands; RAW editing not called complete until high precision, consistency, GPU/CPU parity and export quality are validated. Small reversible commits on this branch; no merge without approval. Owner, 2026-12-05: "if jpg editing can benefit from this it's a plus and can be added or supersede the editing code" → the float renderer of 45/47 is meant to become the renderer for JPEG too, behind a parity gate (existing JPEG edits within ±1/255 or the change is versioned, never silent).
 

@@ -4,6 +4,7 @@ mod collage;
 mod coverflow;
 mod css;
 mod db;
+mod develop;
 mod diagnostics;
 mod edit;
 mod grid;

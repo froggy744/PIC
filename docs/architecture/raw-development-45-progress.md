@@ -12,8 +12,9 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
 | Stage | State |
 |---|---|
 | 45.0 Baselines | **done** (`73327dbc`) |
-| 45.1 Engine skeleton + adapter | **in progress**, no code written yet (plan below) |
-| 45.2-45.8 | not started |
+| 45.1 Engine skeleton + adapter | **done** (see STATUS; A1 byte-identical) |
+| 45.2 Camera profile | **next** |
+| 45.3-45.8 | not started |
 
 ## How to resume
 
@@ -25,7 +26,7 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
    ```
    It takes about 13 s and covers 9 inputs × 6 surfaces. Inputs and hashes are committed in `scripts/raw-fixtures/` (`golden-inputs.txt`, `golden.tsv`), keyed by file name. They were recorded at `73327dbc`; on 2026-12-05 the path column was rewritten to file names with every hash copied unchanged, and the gate still passes. **Never re-record to make a failure pass.**
 
-## 45.1 plan (next)
+## 45.1 plan (done, kept for reference)
 
 Facts that make it byte-safe:
 - The viewer converts `nef_scene`'s Rgb16 to RGBA8 with `to_rgba8` at full size *before* any resize (`viewer.rs`, the `_ =>` arm near "rgba_conversion source=full").

@@ -1,18 +1,19 @@
-//! PIC-owned experimental scene-linear Nikon rendering.
+//! Legacy1: PIC's Nikon scene renderer as it was before candidate 45
+//! (formerly `thumbnail/nef_scene.rs`, "V2", renderer mode 2).
 //!
-//! Deliberately isolated from the production JPEG matching and other RAW
-//! formats. `RawDevelop` provides only sensor demosaicing and crops for
-//! this opt-in path. PIC independently applies the file's camera colour
-//! matrix, WB, scene tone and sRGB encoding in float before quantizing
-//! to 16 bits. The embedded JPEG is never read here.
+//! Recipes saved before candidate 45 render through this code, so its
+//! output must stay byte-identical (gate A1, `scripts/raw-fixtures/`). Do not
+//! change its arithmetic. It applies the file's camera colour matrix, WB,
+//! scene tone and sRGB encoding in float; [`super::adapter`] quantises.
+//! The embedded JPEG is never read here.
 //!
-//! Enable only for controlled development with PIC_NEF_SCENE_RENDER=1.
 //! No third-party rendering algorithm, LUT, profile, or asset is copied.
 
 use anyhow::{Context, Result};
-use image::{DynamicImage, ImageBuffer, Rgb};
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
 use rayon::prelude::*;
+
+use super::frame::DisplayImage;
 
 use rawler::imgop::chromatic_adaption::adapt_bradford;
 use rawler::imgop::xyz::{Illuminant, CIE_1931_TRISTIMULUS_A, CIE_1931_TRISTIMULUS_D65};
@@ -326,30 +327,31 @@ fn tone_luminance(x: f32) -> f32 {
 }
 
 /// IEC 61966-2-1 display transfer function; encoded only once after all
-/// linear tone operations and before writing 16-bit RGB pixels.
+/// linear tone operations. Returns the encoded value before quantisation;
+/// [`super::adapter`] turns it into 16 and then 8 bits.
 #[inline]
-fn encode_srgb(linear: f32) -> u16 {
+fn encode_srgb(linear: f32) -> f32 {
     let v = linear.clamp(0.0, 1.0);
     let encoded = if v <= 0.0031308 {
         v * 12.92
     } else {
         1.055 * v.powf(1.0 / 2.4) - 0.055
     };
-    (encoded * 65535.0).round().clamp(0.0, 65535.0) as u16
+    encoded
 }
 
 /// Tone-map the pixel by luminance, not separately per channel. Scaling all
 /// channels equally prevents a channel-specific curve from generating an
 /// artificial red/green shift in unclipped skin tones. An additional shared
 /// gamut scale prevents one overbright channel from clipping independently.
-fn render_pixel(linear: [f32; 3], exposure: f32) -> [u16; 3] {
+fn render_pixel(linear: [f32; 3], exposure: f32) -> [f32; 3] {
     if linear.iter().any(|v| !v.is_finite()) {
-        return [0; 3];
+        return [0.0; 3];
     }
     let source = linear.map(|v| v.max(0.0) * exposure);
     let y = luminance(source);
     if y <= 0.0 {
-        return [0; 3];
+        return [0.0; 3];
     }
     let tone_scale = tone_luminance(y) / y;
     let mapped = source.map(|v| v * tone_scale);
@@ -368,11 +370,8 @@ fn render_pixel(linear: [f32; 3], exposure: f32) -> [u16; 3] {
     vivid.map(|v| encode_srgb(v * gamut_scale))
 }
 
-/// Develop sensor pixels to a true full-resolution, high-precision displayed
-/// raster. The existing GTK editor still consumes RGBA8 afterwards; that
-/// downstream quantization must be fixed separately before claiming a
-/// complete 16-bit non-destructive editing pipeline.
-pub(super) fn develop(raw: &mut rawler::RawImage) -> Result<DynamicImage> {
+/// Develop sensor pixels to full-resolution display pixels, still in float.
+pub(super) fn develop(raw: &mut rawler::RawImage) -> Result<DisplayImage> {
     develop_sized(raw, false)
 }
 
@@ -387,7 +386,7 @@ pub(super) fn half_size_long_edge(raw: &rawler::RawImage) -> Option<usize> {
 
 /// [`develop`] at half size: each 2×2 Bayer block becomes one pixel (no
 /// interpolation), for exports that need no more than half the sensor.
-pub(super) fn develop_half(raw: &mut rawler::RawImage) -> Result<DynamicImage> {
+pub(super) fn develop_half(raw: &mut rawler::RawImage) -> Result<DisplayImage> {
     develop_sized(raw, true)
 }
 
@@ -402,7 +401,7 @@ fn bayer_config(raw: &rawler::RawImage) -> Option<&rawler::rawimage::CFAConfig> 
     }
 }
 
-fn develop_sized(raw: &mut rawler::RawImage, half: bool) -> Result<DynamicImage> {
+fn develop_sized(raw: &mut rawler::RawImage, half: bool) -> Result<DisplayImage> {
     let a_fraction = select_as_shot_calibration(raw);
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
@@ -418,18 +417,12 @@ fn develop_sized(raw: &mut rawler::RawImage, half: bool) -> Result<DynamicImage>
     let height = u32::try_from(linear.height).context("RAW image height exceeds u32")?;
     let gain = scene_exposure_gain(&linear.data);
 
-    let elements = linear
-        .data
-        .len()
-        .checked_mul(3)
-        .context("RAW pixel count overflow")?;
-    let mut output = vec![0u16; elements];
-    output
-        .par_chunks_exact_mut(3)
-        .zip(linear.data.par_iter())
-        .for_each(|(target, source)| {
-            target.copy_from_slice(&render_pixel(*source, gain));
-        });
+    // Tone in place: the linear buffer becomes the display buffer, so no
+    // second full-size float frame is allocated.
+    let mut pixels = linear.data;
+    pixels.par_iter_mut().for_each(|pixel| {
+        *pixel = render_pixel(*pixel, gain);
+    });
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
             "PIC_DECODE stage=nef_scene_render source=linear_sensor exposure_stops={:.3} output={}x{} bits=16 jpeg_reference=false",
@@ -438,14 +431,17 @@ fn develop_sized(raw: &mut rawler::RawImage, half: bool) -> Result<DynamicImage>
             height,
         );
     }
-    let image: ImageBuffer<Rgb<u16>, Vec<u16>> = ImageBuffer::from_raw(width, height, output)
-        .context("RAW scene renderer returned an invalid pixel buffer")?;
-    Ok(DynamicImage::ImageRgb16(image))
+    DisplayImage::new(width, height, pixels)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The former u16 output: the same pixel, quantised by the adapter.
+    fn render_pixel16(linear: [f32; 3], exposure: f32) -> [u16; 3] {
+        render_pixel(linear, exposure).map(super::super::adapter::to_u16)
+    }
 
     #[test]
     fn owned_rgb_crop_reuses_storage_and_matches_allocating_crop() {
@@ -608,7 +604,7 @@ mod tests {
     #[test]
     fn neutral_pixels_do_not_acquire_a_colour_cast() {
         for level in [0.0, 0.03, 0.18, 0.7, 1.0, 3.0] {
-            let rgb = render_pixel([level; 3], 2.0);
+            let rgb = render_pixel16([level; 3], 2.0);
             assert_eq!(rgb[0], rgb[1]);
             assert_eq!(rgb[1], rgb[2]);
         }
@@ -617,7 +613,7 @@ mod tests {
     #[test]
     fn coloured_midtones_preserve_channel_order_and_increase_chroma() {
         let source = [0.16, 0.10, 0.06];
-        let rgb16 = render_pixel(source, 1.0);
+        let rgb16 = render_pixel16(source, 1.0);
         assert!(rgb16[0] > rgb16[1] && rgb16[1] > rgb16[2]);
         let inverse = |v: u16| {
             let v = f32::from(v) / 65535.0;
@@ -651,11 +647,11 @@ mod tests {
 
     #[test]
     fn highlights_remain_ordered_without_rgb_overflow() {
-        let low = render_pixel([0.35; 3], 1.0)[0];
-        let mid = render_pixel([0.70; 3], 1.0)[0];
-        let high = render_pixel([1.6; 3], 1.0)[0];
+        let low = render_pixel16([0.35; 3], 1.0)[0];
+        let mid = render_pixel16([0.70; 3], 1.0)[0];
+        let high = render_pixel16([1.6; 3], 1.0)[0];
         assert!(low < mid && mid < high, "{low} < {mid} < {high}");
-        assert_eq!(render_pixel([f32::NAN, 0.2, 0.1], 1.0), [0; 3]);
-        assert_eq!(render_pixel([-5.0, 0.0, 0.0], 1.0), [0; 3]);
+        assert_eq!(render_pixel16([f32::NAN, 0.2, 0.1], 1.0), [0; 3]);
+        assert_eq!(render_pixel16([-5.0, 0.0, 0.0], 1.0), [0; 3]);
     }
 }

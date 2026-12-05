@@ -9,7 +9,8 @@ on:
       - 'src/thumbnail.rs'
       - 'src/thumbnail/viewer.rs'
       - 'src/thumbnail/raw_quality.rs'
-      - 'src/thumbnail/nef_scene.rs'
+      - 'src/develop.rs'
+      - 'src/develop/**'
       - '.github/workflows/nef-quality-harness.yml'
 
 permissions:
@@ -34,7 +35,7 @@ jobs:
       - name: Check original diagnostic invariants
         run: cargo test --locked raw_quality::tests -- --test-threads=1
       - name: Test scene-linear Nikon rendering invariants
-        run: cargo test --locked nef_scene::tests -- --test-threads=1
+        run: cargo test --locked develop:: -- --test-threads=1
       - name: Verify RGB16 cache, default route and Nikon Fit separation
         run: cargo test --locked nef_high_precision_cache_tests -- --test-threads=1
       - name: Verify editor preview consistency

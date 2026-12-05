@@ -129,6 +129,30 @@ impl PaneView {
     };
 }
 
+/// What a pane reported about its own view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ViewReport {
+    /// Its zoom or 1:1 changed (Ctrl+wheel, keys, double-click, a load).
+    Zoomed,
+    /// It panned.
+    Panned,
+}
+
+/// What the adapter must do to another pane after a view change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ViewCommand {
+    /// Zoom `pane` to `zoom` around the pointer position on screen the
+    /// reporting pane zoomed at, so both show the same spot.
+    ZoomAtPointer { pane: Pane, zoom: Zoom },
+    /// Move `pane` to `view`. A zoom lays the picture out first: centre it
+    /// again once it has, while `ticket` is still current.
+    Apply {
+        pane: Pane,
+        view: PaneView,
+        ticket: PaneTicket,
+    },
+}
+
 /// Where Escape returns to: the gallery selection and scroll as they were
 /// when Compare opened. Plain values; the adapter reads and restores them.
 #[derive(Clone, Debug, PartialEq)]
@@ -210,6 +234,9 @@ struct Open {
     /// loads when side by side comes back.
     hidden_stale: bool,
     generations: [u64; 2],
+    /// Per pane: the load started for its photo whose first decode is not
+    /// on screen yet. The session's view for the pane waits for it.
+    loading: [Option<u64>; 2],
     return_to: GalleryReturn,
     /// Every photo Compare browses, in gallery order.
     photos: Vec<PhotoId>,
@@ -453,6 +480,7 @@ impl CompareSession {
             solo: None,
             hidden_stale: false,
             generations: [1, 1],
+            loading: [None; 2],
             return_to: GalleryReturn {
                 selection: selection.to_vec(),
                 anchor,
@@ -610,6 +638,95 @@ impl CompareSession {
             pane,
             generation: open.generations[pane.slot()],
         })
+    }
+
+    /// A load of `pane`'s photo started: until its first decode is on screen
+    /// ([`CompareSession::pane_ready`]) the pane shows the load's own Fit
+    /// layout, not the view the session holds for it.
+    pub(super) fn load_started(&mut self, pane: Pane) -> Option<PaneTicket> {
+        let ticket = self.ticket(pane)?;
+        if let Some(open) = self.open.as_mut() {
+            open.loading[pane.slot()] = Some(ticket.generation);
+        }
+        Some(ticket)
+    }
+
+    /// True while `pane`'s current photo is loading.
+    pub(super) fn is_loading(&self, pane: Pane) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|open| open.loading[pane.slot()] == Some(open.generations[pane.slot()]))
+    }
+
+    /// `pane` reported its view. `None` when the report is not the user's:
+    /// a loading pane's Fit layout or pan, or a pan of a pane that is not
+    /// active. Else the view is the pane's (a zoom of a loading pane wins over
+    /// the view waiting for it) and the commands move the panes that follow
+    /// it (with sync on).
+    pub(super) fn view_reported(
+        &mut self,
+        pane: Pane,
+        view: PaneView,
+        report: ViewReport,
+    ) -> Option<Vec<ViewCommand>> {
+        let active = self.active()?;
+        let loading = self.is_loading(pane);
+        match report {
+            ViewReport::Zoomed if loading && view.zoom == Zoom::Fit => return None,
+            ViewReport::Zoomed => self.take_over(pane),
+            ViewReport::Panned if loading || active != pane => return None,
+            ViewReport::Panned => {}
+        }
+        Some(self.view_changed(pane, view))
+    }
+
+    /// `pane` now shows `view`: the commands for the panes that follow.
+    pub(super) fn view_changed(&mut self, pane: Pane, view: PaneView) -> Vec<ViewCommand> {
+        let zoomed = self
+            .view(pane)
+            .is_some_and(|before| before.zoom != view.zoom);
+        let followers: Vec<Pane> = self
+            .set_view(pane, view)
+            .into_iter()
+            .filter(|target| *target != pane)
+            .collect();
+        followers
+            .into_iter()
+            .filter_map(|target| {
+                Some(if zoomed {
+                    ViewCommand::ZoomAtPointer {
+                        pane: target,
+                        zoom: view.zoom,
+                    }
+                } else {
+                    ViewCommand::Apply {
+                        pane: target,
+                        view,
+                        ticket: self.ticket(target)?,
+                    }
+                })
+            })
+            .collect()
+    }
+
+    /// The user's own command on `pane` (the slider, 1:1, a zoom of their
+    /// own) wins over the view waiting for its load.
+    pub(super) fn take_over(&mut self, pane: Pane) {
+        if let Some(open) = self.open.as_mut() {
+            open.loading[pane.slot()] = None;
+        }
+    }
+
+    /// `pane`'s first decode is on screen: the view waiting for it, once,
+    /// unless it is Fit (the load already shows Fit). `None` when the pane
+    /// was not loading its current photo.
+    pub(super) fn pane_ready(&mut self, pane: Pane) -> Option<PaneView> {
+        if !self.is_loading(pane) {
+            return None;
+        }
+        let open = self.open.as_mut()?;
+        open.loading[pane.slot()] = None;
+        Some(open.views[pane.slot()]).filter(|view| *view != PaneView::FIT)
     }
 
     /// True while a result for `ticket` may still be shown: same session,
@@ -1650,5 +1767,134 @@ mod tests {
         session.library_switched();
         session.open_on_view(&[1, 2, 3, 4], 4, 0.0).unwrap();
         assert_eq!(sides(&session), (4, 3), "not the pair (3, 4) shown before");
+    }
+
+    const INSPECTED: PaneView = PaneView {
+        zoom: Zoom::OneToOne,
+        center: (0.25, 0.75),
+    };
+
+    /// Pinned on 1 with the inspected view synced, stepped to candidate 3:
+    /// the candidate pane is loading and the view waits for it.
+    fn inspecting_while_the_candidate_loads() -> CompareSession {
+        let mut session = opened(&[1, 2, 3], None);
+        session.set_view(Pane::Reference, INSPECTED);
+        session.step_candidate(1);
+        session.load_started(Pane::Candidate);
+        session
+    }
+
+    #[test]
+    fn a_ready_pane_takes_the_view_waiting_for_it_once() {
+        let mut session = inspecting_while_the_candidate_loads();
+        assert!(session.is_loading(Pane::Candidate));
+        assert_eq!(session.pane_ready(Pane::Candidate), Some(INSPECTED));
+        assert!(!session.is_loading(Pane::Candidate));
+        assert_eq!(session.pane_ready(Pane::Candidate), None, "only once");
+        // A pane that is not loading has nothing waiting.
+        assert_eq!(session.pane_ready(Pane::Reference), None);
+        // A new photo at Fit needs nothing: its load already shows Fit.
+        let mut session = opened(&[1, 2, 3], None);
+        session.load_started(Pane::Candidate);
+        assert_eq!(session.pane_ready(Pane::Candidate), None);
+    }
+
+    #[test]
+    fn a_waiting_view_never_lands_on_a_pane_that_moved_on() {
+        // The candidate steps again before its load is ready.
+        let mut session = inspecting_while_the_candidate_loads();
+        session.step_candidate(-1);
+        assert!(!session.is_loading(Pane::Candidate));
+        assert_eq!(session.pane_ready(Pane::Candidate), None);
+        // Pinning the loading side swaps the roles: neither pane's load is
+        // the one that was waiting.
+        let mut session = inspecting_while_the_candidate_loads();
+        session.pin(Pane::Candidate);
+        assert_eq!(session.pane_ready(Pane::Candidate), None);
+        assert_eq!(session.pane_ready(Pane::Reference), None);
+        // The user's own command (slider, 1:1) wins over the waiting view.
+        let mut session = inspecting_while_the_candidate_loads();
+        session.take_over(Pane::Candidate);
+        assert!(!session.is_loading(Pane::Candidate));
+        assert_eq!(session.pane_ready(Pane::Candidate), None);
+    }
+
+    #[test]
+    fn only_the_users_own_zoom_and_pan_count() {
+        let fit_at = |center| PaneView {
+            zoom: Zoom::Fit,
+            center,
+        };
+        let mut session = inspecting_while_the_candidate_loads();
+        session.set_active(Pane::Candidate);
+        // The load lays its photo out at Fit: not a view the user chose.
+        let report = session.view_reported(Pane::Candidate, fit_at((0.5, 0.5)), ViewReport::Zoomed);
+        assert_eq!(report, None);
+        assert!(session.is_loading(Pane::Candidate), "the view still waits");
+        // Nor is a loading pane's pan.
+        let report = session.view_reported(Pane::Candidate, fit_at((0.4, 0.5)), ViewReport::Panned);
+        assert_eq!(report, None);
+        // Any other zoom is the user's and wins over the waiting view.
+        let zoomed = PaneView {
+            zoom: Zoom::Scale(2.0),
+            center: (0.5, 0.5),
+        };
+        assert!(session
+            .view_reported(Pane::Candidate, zoomed, ViewReport::Zoomed)
+            .is_some());
+        assert!(!session.is_loading(Pane::Candidate));
+        assert_eq!(session.view(Pane::Candidate), Some(zoomed));
+        // Only the active pane's pan counts.
+        let panned = PaneView {
+            center: (0.1, 0.1),
+            ..INSPECTED
+        };
+        assert_eq!(
+            session.view_reported(Pane::Reference, panned, ViewReport::Panned),
+            None
+        );
+        assert_eq!(session.view(Pane::Candidate), Some(zoomed));
+    }
+
+    #[test]
+    fn a_synced_pane_follows_a_zoom_at_the_pointer_and_a_pan_by_its_view() {
+        let scaled = PaneView {
+            zoom: Zoom::Scale(2.0),
+            center: (0.5, 0.5),
+        };
+        let panned = PaneView {
+            center: (0.3, 0.6),
+            ..scaled
+        };
+        // Pinned: the other pane follows.
+        let mut session = opened(&[1, 2, 3], None);
+        session.set_active(Pane::Candidate);
+        assert_eq!(
+            session.view_reported(Pane::Candidate, scaled, ViewReport::Zoomed),
+            Some(vec![ViewCommand::ZoomAtPointer {
+                pane: Pane::Reference,
+                zoom: Zoom::Scale(2.0),
+            }])
+        );
+        let commands = session
+            .view_reported(Pane::Candidate, panned, ViewReport::Panned)
+            .unwrap();
+        let [ViewCommand::Apply { pane, view, ticket }] = commands[..] else {
+            panic!("one Apply expected, got {commands:?}");
+        };
+        assert_eq!((pane, view), (Pane::Reference, panned));
+        assert!(session.is_current(ticket));
+        // The queued re-centre is dropped once that pane shows another
+        // photo (or its pixels change).
+        session.photo_changed(1);
+        assert!(!session.is_current(ticket));
+        // Browsing pairs with Sync off, each pane zooms alone.
+        let mut session = CompareSession::default();
+        session.open(&[1, 2, 3], None, 0.0).unwrap();
+        assert_eq!(
+            session.view_reported(Pane::Reference, scaled, ViewReport::Zoomed),
+            Some(vec![])
+        );
+        assert_eq!(session.view(Pane::Candidate), Some(PaneView::FIT));
     }
 }

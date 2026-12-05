@@ -29,7 +29,7 @@ use gtk4 as gtk;
 
 use super::compare_session::{
     CompareLayout, CompareSession, GalleryReturn, OpenRefused, Pane, PaneTicket, PaneView, PhotoId,
-    Reload, Removal, Side, Zoom,
+    Reload, Removal, Side, ViewCommand, ViewReport, Zoom,
 };
 use super::key_dispatch::KeyCommand;
 use crate::lightbox::Lightbox;
@@ -100,9 +100,6 @@ pub(super) struct CompareWidgets {
     main_viewer: Weak<Lightbox>,
     session: RefCell<CompareSession>,
     photos: RefCell<HashMap<PhotoId, PhotoObject>>,
-    /// The ticket each side's load was started with; its photo-ready report
-    /// applies the session's view only while that ticket is current.
-    loading: [Cell<Option<PaneTicket>>; 2],
     /// Set while the adapter writes the pin buttons.
     pin_syncing: Cell<bool>,
     /// Each side's wheel and touchpad scroll not yet turned into a step.
@@ -202,7 +199,6 @@ impl CompareWidgets {
             main_viewer: Rc::downgrade(main_viewer),
             session: RefCell::new(CompareSession::default()),
             photos: RefCell::new(HashMap::new()),
-            loading: [Cell::new(None), Cell::new(None)],
             pin_syncing: Cell::new(false),
             wheel: [Cell::new(0.0), Cell::new(0.0)],
             last_wheel_step: Cell::new(None),
@@ -417,10 +413,8 @@ impl CompareWidgets {
             let pane = self.pane_at(index);
             let swapped = self.session.borrow_mut().pin(pane);
             if swapped {
-                // The swap made both sides' tickets stale.
-                for loading in &self.loading {
-                    loading.set(None);
-                }
+                // The swap made both panes' loads stale (the session's
+                // generations moved), so no waiting view lands on them.
                 self.show_active();
             }
             // Pinned means synced: both panes take the active pane's view.
@@ -433,7 +427,7 @@ impl CompareWidgets {
     /// for it (a loading pane takes it when it is ready).
     fn show_session_views(&self) {
         for pane in PANES {
-            if self.loading(pane) {
+            if self.session.borrow().is_loading(pane) {
                 continue;
             }
             let view = self.session.borrow().view(pane);
@@ -645,8 +639,7 @@ impl CompareWidgets {
     }
 
     fn teardown(&self) {
-        for (index, pane) in self.panes.iter().enumerate() {
-            self.loading[index].set(None);
+        for pane in &self.panes {
             pane.viewer.close();
         }
         self.root.set_visible(false);
@@ -759,9 +752,8 @@ impl CompareWidgets {
         let Some(photo) = self.photo(pane) else {
             return;
         };
-        let ticket = self.session.borrow().ticket(pane);
-        self.loading[self.index(pane)].set(ticket);
         // A new photo opens at Fit; its view is applied once it is ready.
+        self.session.borrow_mut().load_started(pane);
         self.syncing.set(true);
         self.widgets(pane).viewer.open(vec![photo], 0);
         self.syncing.set(false);
@@ -770,17 +762,11 @@ impl CompareWidgets {
     /// The pane's first decode is on screen: give it the session's view
     /// (a candidate change keeps the place being inspected).
     fn pane_ready(&self, pane: Pane) {
-        let Some(ticket) = self.loading[self.index(pane)].take() else {
+        if !self.session.borrow().is_loading(pane) {
             return;
-        };
-        let view = {
-            let session = self.session.borrow();
-            if !session.is_current(ticket) {
-                return;
-            }
-            session.view(pane)
-        };
-        if let Some(view) = view.filter(|view| *view != PaneView::FIT) {
+        }
+        let view = self.session.borrow_mut().pane_ready(pane);
+        if let Some(view) = view {
             self.apply_view(pane, view);
         }
         if self.session.borrow().active() == Some(pane) {
@@ -817,12 +803,6 @@ impl CompareWidgets {
         self.pin_syncing.set(false);
     }
 
-    /// A new photo is loading in `pane`: its Fit layout is not a view the
-    /// user chose, so its zoom and pan reports are ignored until it is ready.
-    fn loading(&self, pane: Pane) -> bool {
-        self.loading[self.index(pane)].get().is_some()
-    }
-
     /// What `pane` shows now.
     fn current_view(&self, pane: Pane) -> PaneView {
         let viewer = &self.widgets(pane).viewer;
@@ -853,61 +833,74 @@ impl CompareWidgets {
             eprintln!(
                 "PIC_COMPARE_TRACE zoom pane={pane:?} view={:?} loading={} sync={:?}",
                 view.zoom,
-                self.loading(pane),
+                self.session.borrow().is_loading(pane),
                 self.session.borrow().sync(),
             );
         }
-        if self.loading(pane) {
-            // A load's own Fit layout is not a view the user chose; any
-            // other zoom is the user's, and wins over the view waiting for
-            // the load.
-            if view.zoom == Zoom::Fit {
-                return;
-            }
-            self.loading[self.index(pane)].set(None);
-        }
+        // The session decides whether the report is the user's (not a
+        // load's own Fit layout) and which panes follow.
+        let report = self
+            .session
+            .borrow_mut()
+            .view_reported(pane, view, ViewReport::Zoomed);
+        let Some(commands) = report else {
+            return;
+        };
         self.set_active(pane);
-        self.view_changed(pane);
+        self.follow(pane, commands);
         self.report_zoom(pane);
     }
 
-    /// The active pane panned: with sync on the other pane follows.
+    /// `pane` panned: with sync on the other pane follows.
     fn pane_panned(&self, pane: Pane) {
-        if self.syncing.get() || self.loading(pane) || self.session.borrow().active() != Some(pane)
-        {
+        if self.syncing.get() {
             return;
         }
-        self.view_changed(pane);
+        let view = self.current_view(pane);
+        let report = self
+            .session
+            .borrow_mut()
+            .view_reported(pane, view, ViewReport::Panned);
+        if let Some(commands) = report {
+            self.follow(pane, commands);
+        }
     }
 
-    fn view_changed(&self, pane: Pane) {
-        let view = self.current_view(pane);
-        let zoomed = self
-            .session
-            .borrow()
-            .view(pane)
-            .is_some_and(|before| before.zoom != view.zoom);
-        let changed = self.session.borrow_mut().set_view(pane, view);
-        let pointer = self.widgets(pane).viewer.zoom_pointer();
-        for target in changed.into_iter().filter(|target| *target != pane) {
-            if zoomed {
-                // The zoomed pane anchors at the pointer once its picture is
-                // laid out, after this report, so its centre here is still
-                // the old one. The other pane zooms around the same place on
-                // screen instead, and the panes show the same spot.
-                let viewer = self.widgets(target).viewer.clone();
-                viewer.set_zoom_pointer(pointer);
-                self.syncing.set(true);
-                apply_zoom(&viewer, view.zoom);
-                self.syncing.set(false);
-            } else {
-                self.apply_view(target, view);
+    /// Carry out the session's commands for the panes following `source`.
+    fn follow(&self, source: Pane, commands: Vec<ViewCommand>) {
+        let pointer = self.widgets(source).viewer.zoom_pointer();
+        for command in commands {
+            match command {
+                ViewCommand::ZoomAtPointer { pane, zoom } => {
+                    // The zoomed pane anchors at the pointer once its picture
+                    // is laid out, after this report, so its centre here is
+                    // still the old one. The other pane zooms around the same
+                    // place on screen instead, and the panes show the same
+                    // spot.
+                    let viewer = self.widgets(pane).viewer.clone();
+                    viewer.set_zoom_pointer(pointer);
+                    self.syncing.set(true);
+                    apply_zoom(&viewer, zoom);
+                    self.syncing.set(false);
+                }
+                ViewCommand::Apply { pane, view, ticket } => {
+                    self.apply_view_for(pane, view, ticket)
+                }
             }
         }
     }
 
     /// Move `pane` to `view` without reporting it back.
     fn apply_view(&self, pane: Pane, view: PaneView) {
+        let ticket = self.session.borrow().ticket(pane);
+        if let Some(ticket) = ticket {
+            self.apply_view_for(pane, view, ticket);
+        }
+    }
+
+    /// Move `pane` to `view`; a re-centre queued after a zoom applies only
+    /// while `ticket` is current (the pane still shows that photo's pixels).
+    fn apply_view_for(&self, pane: Pane, view: PaneView, ticket: PaneTicket) {
         let viewer = self.widgets(pane).viewer.clone();
         let current = self.current_view(pane);
         self.syncing.set(true);
@@ -917,16 +910,16 @@ impl CompareWidgets {
         viewer.set_viewport_center(view.center);
         self.syncing.set(false);
         // A zoom lays out the picture first; centre again once it has, unless
-        // the pane has moved on to another photo meanwhile.
+        // the pane has moved on meanwhile (the session says).
         if current.zoom != view.zoom {
             let weak_viewer = Rc::downgrade(&viewer);
             let syncing = self.syncing.clone();
-            let photo = viewer.current_photo().map(|photo| photo.id());
+            let compare = self.me.borrow().clone();
             viewer.root.add_tick_callback(move |_, _| {
-                if let Some(viewer) = weak_viewer
+                let current = compare
                     .upgrade()
-                    .filter(|viewer| viewer.current_photo().map(|photo| photo.id()) == photo)
-                {
+                    .is_some_and(|compare| compare.session.borrow().is_current(ticket));
+                if let Some(viewer) = weak_viewer.upgrade().filter(|_| current) {
                     syncing.set(true);
                     viewer.set_viewport_center(view.center);
                     syncing.set(false);
@@ -944,7 +937,7 @@ impl CompareWidgets {
             return;
         };
         // The user's command wins over a view still waiting for the load.
-        self.loading[self.index(active)].set(None);
+        self.session.borrow_mut().take_over(active);
         let viewer = self.widgets(active).viewer.clone();
         viewer.set_one_to_one(enabled);
         // The pane reports through its 1:1 handler when it changed; a photo
@@ -1002,13 +995,15 @@ impl CompareWidgets {
         let Some(active) = self.session.borrow().active() else {
             return;
         };
-        self.loading[self.index(active)].set(None);
+        self.session.borrow_mut().take_over(active);
         self.widgets(active)
             .viewer
             .request_slider_zoom(native_scale);
         // The slider path does not report back (it already shows the value).
         if !self.syncing.get() {
-            self.view_changed(active);
+            let view = self.current_view(active);
+            let commands = self.session.borrow_mut().view_changed(active, view);
+            self.follow(active, commands);
         }
     }
 
@@ -1204,8 +1199,9 @@ mod tests {
         assert_eq!(pins(), [false, false], "nothing starts pinned");
         // Both panes report ready (here: offline photos, no file to decode),
         // which is when a pane takes the session's view.
-        settle(|| compare.loading.iter().all(|ticket| ticket.get().is_none()));
-        assert!(!compare.loading(Pane::Reference) && !compare.loading(Pane::Candidate));
+        let loading = |pane| compare.session.borrow().is_loading(pane);
+        settle(|| PANES.iter().all(|pane| !loading(*pane)));
+        assert!(!loading(Pane::Reference) && !loading(Pane::Candidate));
         assert_eq!(
             compare
                 .panes
@@ -1333,9 +1329,12 @@ mod tests {
         zoom(1, false);
         // A zoom made in the pane itself (Ctrl+wheel, keys) syncs too, also
         // while its photo is still loading: the user's zoom wins.
-        let ticket = compare.session.borrow().ticket(compare.pane_at(0));
-        compare.loading[0].set(ticket);
-        assert!(compare.loading(compare.pane_at(0)), "left still loading");
+        let left = compare.pane_at(0);
+        compare.session.borrow_mut().load_started(left);
+        assert!(
+            compare.session.borrow().is_loading(left),
+            "left still loading"
+        );
         compare.panes[0].viewer.set_one_to_one(true);
         assert_eq!(one_to_one(), [true, true], "the pane's own zoom syncs");
         compare.panes[0].viewer.set_one_to_one(false);

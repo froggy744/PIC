@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PIC — RAW editing: historical audit and architecture review (issue #282)</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({ startOnLoad: true, theme: 'neutral', flowchart: { curve: 'basis' } });
+</script>
+<style>
+  body { font-family: ui-sans-serif, system-ui, sans-serif; }
+  .mono { font-family: ui-monospace, SFMono-Regular, monospace; }
+  .box { border-radius: .5rem; padding: .4rem .6rem; font-size: .75rem; }
+</style>
+</head>
+<body class="bg-stone-50 text-stone-800">
+<main class="max-w-6xl mx-auto px-6 py-10 space-y-12">
+
+<header class="space-y-2">
+  <p class="text-sm text-stone-500">Taken at <span class="mono">main @ 30cc1576</span>, 2026-12-05. Read-only review: no code changed.</p>
+  <h1 class="text-3xl font-bold">RAW editing: historical audit, root causes, proposed architecture</h1>
+  <p class="text-stone-600">Issue #282 "RAW Performance / Editing / Auto", plus the owner's comment "got Nikon Z5ii and now that RAW files cannot decode?". Facts marked <em>(code)</em> were read from source and not reproduced.</p>
+</header>
+
+<!-- ============ Z5 II ============ -->
+<section class="bg-red-50 border border-red-200 rounded-xl p-6 space-y-3">
+  <h2 class="text-xl font-bold text-red-800">First: why the Z 5 II files fail (verified)</h2>
+  <ul class="list-disc pl-6 space-y-1 text-sm">
+    <li>All 43 Z 5 II NEFs on disk (<span class="mono">~/Pictures/tat-z5ii</span>, <span class="mono">~/Pictures/PIC Imports</span>) are <b>NEF compression "High Efficiency★"</b> (exiftool). The older Z 5 files are "Lossless".</li>
+    <li>rawler knows the body (<span class="mono">third-party/rawler/data/cameras/nikon/z5_mk2.toml</span>, "NIKON Z5_2", 14-bit only), but <span class="mono">third-party/rawler/src/decoders/nef.rs:205</span> rejects HE and HE★ outright.</li>
+    <li><b>No open-source decoder reads HE★.</b> Checked on <span class="mono">DSC_0034.NEF</span>: darktable-cli (rawspeed) fails with "Out of bounds access in ByteStream"; rawtherapee-cli reports "data corrupted" and writes a striped, garbage image. HE/HE★ is the proprietary TicoRAW codec (intoPIX). Writing it ourselves is not realistic, either legally or technically.</li>
+    <li>The file does carry a <b>full-size 6048×4032 camera JPEG</b> (<span class="mono">JpgFromRaw</span>, about 0.96 MB, so heavily compressed), plus 1620×1080 and 640×424 previews.</li>
+    <li><b>PIC's bug</b> <em>(code)</em>:
+      <ul class="list-disc pl-6 space-y-1">
+        <li>The grid and Fit work, because they use PIC's own embedded-JPEG parser.</li>
+        <li>1:1, Edit, Export and Print request "native" pixels. Since the JPEG is full size, that sends them to <span class="mono">develop_nef_sensor_frame(...)?</span> (<span class="mono">src/thumbnail/viewer.rs:1110</span>), which has <b>no fallback</b>.</li>
+        <li>The lightbox error then becomes <span class="mono">offline.corrupt()</span> (<span class="mono">src/lightbox/offline.rs:274</span>). The photo is labelled corrupt when it is really unsupported.</li>
+        <li>A 12-bit Z 5 II NEF would fail the same way ("Unknown camera": only the 14bit mode is defined).</li>
+      </ul>
+    </li>
+  </ul>
+  <p class="text-sm"><b>What the user can do now:</b> set the camera to <b>Lossless compressed</b> RAW. Existing HE★ files can be converted with Adobe DNG Converter. Inside PIC, the honest option for HE★ is the full-size camera JPEG with a "RAW codec not supported" notice. Candidate 1 makes that a single rule.</p>
+</section>
+
+<!-- ============ Phase 1 ============ -->
+<section class="space-y-4">
+  <h2 class="text-2xl font-bold">Phase 1: historical audit</h2>
+  <div class="overflow-x-auto">
+  <table class="w-full text-sm bg-white rounded-xl shadow-sm">
+    <thead class="bg-stone-100 text-left"><tr>
+      <th class="p-2">#</th><th class="p-2">Attempt (dates, commits)</th><th class="p-2">Architecture</th><th class="p-2">Outcome and why</th><th class="p-2">Code today</th></tr></thead>
+    <tbody class="divide-y">
+      <tr><td class="p-2">1</td><td class="p-2">Embedded-preview RAW (Sep 3 to Oct 9; <span class="mono">2b4f67a8, 60a91b32, d5ec8ac5, e69c3c71, 1d346383</span>)</td><td class="p-2">PIC's own TIFF walker extracts the JPEG; TurboJPEG decodes it as 8-bit sRGB; lcms2 applies the ICC profile; no demosaic. DNG falls back to rawler.</td><td class="p-2 text-green-700">Works and is fast. The owner keeps it for thumbnails and Fit (decision of 2026-11-27).</td><td class="p-2 mono">thumbnail/nef.rs, dng.rs, decoders.rs</td></tr>
+      <tr><td class="p-2">2</td><td class="p-2">LiveGPU editor (Oct 18–19, about 60 commits; tag <span class="mono">gpu-edit-hardware-verified-2026-10-18</span>)</td><td class="p-2">GTK GLArea and GL through libloading; RGBA8 textures; tone reimplemented in GLSL; CPU fallback.</td><td class="p-2">Fast (3.5 ms against 351 ms on the CPU). Auto corrections with crop or preset drift by up to 16/255, so several cases stay on the CPU. GPU export was closed (candidate E).</td><td class="p-2 mono">edit/live_gpu.rs (5,952 lines)</td></tr>
+      <tr><td class="p-2">3</td><td class="p-2">Camera-JPEG detail path (Oct 20; <span class="mono">0d704ebd, d550b207</span>)</td><td class="p-2">The full-size JpgFromRaw for 1:1, Edit and Export.</td><td class="p-2 text-red-700">Rejected by the owner: "still only the embedded JPEG". It proved the source was consistent, not that it was RAW.</td><td class="p-2">absorbed</td></tr>
+      <tr><td class="p-2">4</td><td class="p-2">Sensor develop fitted to the JPEG (Oct 21; <span class="mono">48958407</span>)</td><td class="p-2">rawler demosaic to RGB16, a 3×4 least-squares fit against the camera JPEG, then RGBA8.</td><td class="p-2 text-red-700">Severe colour casts (DSC_4814, DSC_8104); about 1.4 s.</td><td class="p-2 mono">viewer.rs:345-500 (mode 0, env var)</td></tr>
+      <tr><td class="p-2">5</td><td class="p-2">pic-strata (Oct 21–23, outside the repo)</td><td class="p-2">Six methods: matrix fit, quantile match, 3D residual field, luma/chroma hybrid, edge masks, JPEG base plus sensor luma.</td><td class="p-2 text-red-700">Skin blotches; 3.7 s matching; "colour comes from Nikon's JPEG", so it is not a RAW develop.</td><td class="p-2">not in the repo</td></tr>
+      <tr><td class="p-2">6</td><td class="p-2">Diagnostic harness (Oct 23; <span class="mono">54de71ca, 78e44164, bf960de1</span>)</td><td class="p-2">Plain rawler compared with the camera JPEG; illuminant A against D65.</td><td class="p-2">Found that rawler reaches only about 40% of the JPEG's brightness, always uses D65, and gives too little warm red.</td><td class="p-2 mono">thumbnail/raw_quality.rs (mode 1)</td></tr>
+      <tr><td class="p-2">7</td><td class="p-2"><b>nef_scene V2</b> (Oct 23, the default since <span class="mono">fd505c56</span>; later <span class="mono">39d0c9bc, a63134b0, dec797a0</span>)</td><td class="p-2">rawler demosaic only. PIC's own f32 white balance, dual-illuminant matrix, per-image auto exposure, shoulder, contrast and chroma, written as sRGB u16 and then <b>quantised to RGBA8</b>. 192 MiB cache. Half-size superpixel for small exports.</td><td class="p-2 text-amber-700">Current behaviour for Nikon 1:1, Edit and Export. Colour was never independently accepted (red Δ 34 against a limit of 25 in the Nov 27 plan). Magenta highlights fixed. 650–1,260 ms per develop.</td><td class="p-2 mono">thumbnail/nef_scene.rs</td></tr>
+      <tr><td class="p-2">8</td><td class="p-2">Render pipeline project (Nov 27; <span class="mono">dff0f506, 3b19ccf1, a2d237f6, fb1ecc89</span>)</td><td class="p-2">One <span class="mono">render_sized</span>; effects scaled to source pixels; one tone module with shared GLSL constants; TurboJPEG encode.</td><td class="p-2 text-green-700">Merged. The 16-bit hand-off, a non-Nikon develop and cancellation inside the develop were decided but not done.</td><td class="p-2 mono">edit/render.rs, edit/tone.rs</td></tr>
+      <tr><td class="p-2">9</td><td class="p-2">Parked (Nov 27–28)</td><td class="p-2">RAW editor performance (<span class="mono">13ed88b8</span>); candidate 30 (lightbox zoom should show the sensor develop); candidate 36 (RAW decode plan).</td><td class="p-2">Parked by the owner.</td><td class="p-2 mono">STATUS.md</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3 class="text-lg font-semibold pt-2">Root causes behind the churn</h3>
+  <ol class="list-decimal pl-6 space-y-2 text-sm">
+    <li><b>The target kept moving between two different goals.</b> One was "look like Nikon's JPEG" (attempts 3, 4, 5); the other was "a real RAW develop" (attempt 7). Each was judged by the other's standard. A RAW develop will never match the Picture Control JPEG, so the acceptance test has to be a neutral reference (darktable or RawTherapee with a neutral profile), not the camera JPEG.</li>
+    <li><b>There is no RAW source module.</b> The decision between camera JPEG and sensor develop is an implicit size test (<span class="mono">viewer_requests_native_pixels</span>) that is copy-pasted for local and remote files. Errors lose their type, so "unsupported" becomes "corrupt", and there is no fallback (the Z 5 II).</li>
+    <li><b>The develop is display-referred, 8-bit and blind to the recipe.</b> <span class="mono">apply_recipe</span> takes an <span class="mono">RgbaImage</span>, so the u16 develop is quantised before any edit. Exposure, white balance and highlight recovery cannot reach the sensor data. Auto exposure inside the develop fights the recipe's own Auto Brightness.</li>
+    <li><b>The look depends on size.</b> Grid, Fit, collage and filter tiles show the camera JPEG; 1:1, Edit and Export show nef_scene. A big display or a large collage cell flips between them. Auto statistics are computed on different pixels on each surface, so "one chokepoint" does not give "one look".</li>
+    <li><b>Dead and diagnostic modes live in production code.</b> Modes 0 and 1 sit next to mode 2 behind environment variables, and the docs (<span class="mono">guides/nef-edit-export.md</span>, the <span class="mono">nef_scene.rs</span> header) contradict the default.</li>
+    <li><b>Only Nikon is developed.</b> DNG, ARW, CR2, ORF and RW2 edit and export at embedded-preview resolution, so "full size" export is not full size. Their previews are not colour-managed.</li>
+    <li><b>Tone exists twice, in CPU and GLSL.</b> Parity is held by a growing list of "force CPU" exceptions and by <span class="mono">#[ignore]</span>d display tests.</li>
+  </ol>
+</section>
+
+<!-- ============ Phase 2: target pipeline ============ -->
+<section class="space-y-4">
+  <h2 class="text-2xl font-bold">Phase 2: target pipeline (the destination the candidates lead to)</h2>
+  <div class="bg-white rounded-xl shadow-sm p-4">
+<pre class="mermaid">
+flowchart LR
+  F[RAW file] --> RS{{"RAW source module<br/>purpose: Browse / Detail / Edit / Export<br/>outcome: Sensor | CameraJpeg(reason) | Corrupt"}}
+  RS -->|Browse: grid, unedited Fit| J[Embedded camera JPEG<br/>8-bit, ICC to sRGB]
+  RS -->|Sensor supported| D["Scene develop module (all rawler cameras)<br/>black/white level, rawler demosaic<br/>WB (as-shot or recipe)<br/>camera matrix, dual illuminant<br/>linear f32/u16, Rec.2020-linear working space"]
+  RS -->|HE★, unknown body| J
+  D --> RAWST["Recipe RAW stage, scene-linear<br/>exposure, WB temp/tint, highlight recovery"]
+  RAWST --> BL["Base look<br/>filmic shoulder, no per-image auto"]
+  BL --> W["High-bit working image<br/>16-bit sRGB or f32"]
+  J --> W
+  W --> AR["apply_recipe<br/>geometry, fit, tone, effects, overlays"]
+  AR --> OUT[Fit · 1:1 · Edit · Export · Print · Collage]
+  D -. cache .-> C[("Developed-source cache<br/>RAM LRU + on-disk half-size 16-bit")]
+</pre>
+  </div>
+  <ul class="list-disc pl-6 text-sm space-y-1">
+    <li><b>Processing order:</b> raw black/white level → demosaic (rawler) → white balance → camera matrix → scene-linear working space → recipe RAW stage (exposure in EV, WB, highlight recovery) → base look/tone curve → output transform to sRGB → existing <span class="mono">apply_recipe</span> stages. This is the order darktable and RawTherapee also use (ideas only, no code copied).</li>
+    <li><b>Kept as they are:</b> rawler (LGPL, vendored); embedded JPEG for the grid and unedited Fit (owner decision); <span class="mono">apply_recipe</span> as the single chokepoint; the LiveGPU editor; the half-size superpixel develop for small exports.</li>
+    <li><b>Responsiveness:</b>
+      <ul class="list-disc pl-6 space-y-1">
+        <li>Editor and Fit previews of an edited RAW use a cached <b>half-size develop</b> (about 6 MP for a 24 MP body, a fraction of the full develop's time).</li>
+        <li>1:1 and Export use the full develop.</li>
+        <li>The develop is cancellable between stages.</li>
+        <li>The recipe RAW stage runs on the cached linear buffer, so dragging a slider never re-demosaics.</li>
+      </ul>
+    </li>
+    <li><b>Honest unsupported RAW:</b> a typed outcome that falls back to the largest camera JPEG, shown with a notice, never a "corrupt" badge.</li>
+  </ul>
+</section>
+
+<!-- ============ Candidates ============ -->
+<section class="space-y-8">
+  <h2 class="text-2xl font-bold">Deepening candidates</h2>
+
+  <!-- C1 -->
+  <article class="bg-white rounded-xl shadow-sm p-6 space-y-4">
+    <div class="flex items-center gap-3"><h3 class="text-xl font-semibold">1 · RAW source module: one decision, typed outcome, one fallback</h3><span class="px-2 py-0.5 rounded-full bg-green-100 text-green-800 text-xs font-semibold">Strong</span></div>
+    <p class="text-sm"><b>Files:</b> <span class="mono">src/thumbnail/viewer.rs</span> (<span class="mono">decode_local_raw_for_viewer</span> :1037, the remote copy :1413+, <span class="mono">viewer_requests_native_pixels</span> :1772, <span class="mono">decode_raw_source_for_export_sized</span> :970, modes 0 and 1 :345-500), <span class="mono">src/lightbox/offline.rs:274</span>, <span class="mono">src/thumbnail/cache.rs:259</span>, <span class="mono">src/collage/render.rs:96</span>. This absorbs STATUS candidates 30 and 36 and render pipeline candidate D.</p>
+    <p class="text-sm"><b>Problem:</b>
+      <ul class="list-disc pl-6 text-sm space-y-1">
+        <li>The choice between camera JPEG and sensor is an implicit pixel-size test, written twice (local and remote).</li>
+        <li>Export eligibility lives inside the decoder.</li>
+        <li>rawler's <span class="mono">Unsupported</span>/<span class="mono">DecoderFailed</span> becomes an opaque error, so the result is a "corrupt" badge with no fallback.</li>
+        <li>There is no interface to test "what does surface X get for file Y?" without a GTK window.</li>
+      </ul>
+    </p>
+    <p class="text-sm"><b>Solution:</b>
+      <ul class="list-disc pl-6 text-sm space-y-1">
+        <li>One module takes (file reference, purpose, size) and returns pixels plus an outcome: <span class="mono">Sensor</span>, <span class="mono">CameraJpeg { reason }</span> or <span class="mono">Corrupt</span>.</li>
+        <li>The purpose (Browse, Detail, Edit, Export) replaces the size heuristic.</li>
+        <li>Local and network byte sources become two adapters behind one seam: two adapters, so it is a real seam.</li>
+        <li>Diagnostic modes 0 and 1 move to <span class="mono">raw_quality</span>.</li>
+      </ul>
+    </p>
+    <p class="text-sm"><b>Benefits:</b>
+      <ul class="list-disc pl-6 text-sm space-y-1">
+        <li>Locality: every RAW policy question has one home.</li>
+        <li>Leverage: the Z 5 II fix, the non-Nikon develop and candidate 30 each become a one-rule change.</li>
+        <li>Tests: pure table tests on (camera, compression, purpose) give the outcome, with no Xvfb needed.</li>
+        <li>Deletion test: deleting today's scattered checks concentrates complexity rather than moving it.</li>
+      </ul>
+    </p>
+    <div class="grid md:grid-cols-2 gap-4">
+      <div class="border rounded-lg p-3"><p class="text-xs font-semibold text-stone-500 mb-2">BEFORE</p>
+<pre class="mermaid">
+flowchart TB
+  L[lightbox] --> V1[decode_local_raw_for_viewer]
+  E[editor] --> V1
+  X[export] --> V3[decode_raw_source_for_export_sized]
+  N[network viewer] --> V2[remote copy of the same decision]
+  V1 --> S1{size >= JPEG?}
+  V2 --> S2{size >= JPEG?}
+  V3 --> H{half-size eligible?}
+  S1 -->|yes| DV["develop_nef_sensor_frame ?"]
+  S2 -->|yes| DV
+  H --> DV
+  DV -->|Err| CR[corrupt badge]
+</pre></div>
+      <div class="border rounded-lg p-3"><p class="text-xs font-semibold text-stone-500 mb-2">AFTER</p>
+<pre class="mermaid">
+flowchart TB
+  L[lightbox] --> RS
+  E[editor] --> RS
+  X[export] --> RS
+  CL[collage] --> RS
+  RS{{"RAW source module<br/>(ref, purpose, size)"}}
+  RS --- LA[local adapter]
+  RS --- NA[network adapter]
+  RS --> O["Sensor | CameraJpeg(reason) | Corrupt"]
+</pre></div>
+    </div>
+  </article>
+
+  <!-- C2 -->
+  <article class="bg-white rounded-xl shadow-sm p-6 space-y-4">
+    <div class="flex items-center gap-3"><h3 class="text-xl font-semibold">2 · Scene develop module for every rawler camera, with a recipe RAW stage</h3><span class="px-2 py-0.5 rounded-full bg-green-100 text-green-800 text-xs font-semibold">Strong</span></div>
+    <p class="text-sm"><b>Files:</b> <span class="mono">src/thumbnail/nef_scene.rs</span>, <span class="mono">src/thumbnail/viewer.rs</span> (<span class="mono">develop_nef_sensor_frame</span> :561, <span class="mono">extract_full_pixels</span>), <span class="mono">src/edit/model.rs</span> (EditRecipe), <span class="mono">src/edit/auto_develop.rs</span>, <span class="mono">third-party/rawler</span>.</p>
+    <p class="text-sm"><b>Problem:</b>
+      <ul class="list-disc pl-6 text-sm space-y-1">
+        <li><span class="mono">nef_scene</span> is Nikon-only and display-referred. Its per-image auto exposure (0.65–2.7×) fights the recipe's Auto Brightness, and its output is quantised to 8 bits before any edit.</li>
+        <li>Non-Nikon RAW gets either the embedded preview or rawler's default develop, which looks completely different.</li>
+        <li>White balance and exposure edits act on an 8-bit sRGB JPEG-like image, so highlights cannot be recovered.</li>
+      </ul>
+    </p>
+    <p class="text-sm"><b>Solution:</b>
+      <ul class="list-disc pl-6 text-sm space-y-1">
+        <li>Generalise nef_scene's proven parts (dual-illuminant matrix, highlight clip, shoulder) into a develop for any rawler-supported camera.</li>
+        <li>The output is a linear high-bit buffer.</li>
+        <li>A small <b>recipe RAW stage</b> (exposure EV, WB temperature/tint, highlight recovery) runs on that cached linear buffer before the base look.</li>
+        <li>No per-image auto exposure inside the develop: Auto Brightness stays the recipe's job.</li>
+        <li>New RAW recipe fields are optional, so old recipes and JPEG photos are untouched.</li>
+      </ul>
+    </p>
+    <p class="text-sm"><b>Benefits:</b>
+      <ul class="list-disc pl-6 text-sm space-y-1">
+        <li>Leverage: one develop serves Nikon, Canon, Sony, DNG and more.</li>
+        <li>Locality: colour science lives in one module, testable with synthetic mosaics.</li>
+        <li>Quality: real white balance and highlight recovery.</li>
+        <li>Acceptance can be measured against darktable and RawTherapee neutral renders (ΔE), not against Nikon's JPEG.</li>
+      </ul>
+    </p>
+    <div class="grid md:grid-cols-2 gap-4">
+      <div class="border rounded-lg p-3"><p class="text-xs font-semibold text-stone-500 mb-2">BEFORE</p>
+<pre class="mermaid">
+flowchart LR
+  NEF --> NS["nef_scene<br/>WB, matrix, AUTO EXPOSURE, curve"] --> U8[RGBA8] --> AR[apply_recipe: WB/exposure on 8-bit]
+  OTHER[ARW/CR2/DNG] --> PV[embedded preview or rawler default] --> U8
+</pre></div>
+      <div class="border rounded-lg p-3"><p class="text-xs font-semibold text-stone-500 mb-2">AFTER</p>
+<pre class="mermaid">
+flowchart LR
+  ANY[any rawler RAW] --> DEV["scene develop<br/>WB, matrix, linear"] --> RST["recipe RAW stage<br/>EV, WB, highlights"] --> LOOK[base look] --> HB[high-bit] --> AR[apply_recipe]
+</pre></div>
+    </div>
+  </article>
+
+  <!-- C3 -->
+  <article class="bg-white rounded-xl shadow-sm p-6 space-y-4">
+    <div class="flex items-center gap-3"><h3 class="text-xl font-semibold">3 · Edited RAW looks the same at every size (developed-source cache)</h3><span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-xs font-semibold">Worth exploring</span></div>
+    <p class="text-sm"><b>Files:</b> <span class="mono">src/thumbnail/viewer.rs</span> (NEF source cache, 192 MiB), <span class="mono">src/thumbnail/cache.rs</span>, <span class="mono">src/lightbox/render.rs</span>, <span class="mono">src/edit/preview.rs</span>, <span class="mono">src/collage/render.rs</span>.</p>
+    <p class="text-sm"><b>Problem:</b> an edited NEF shows its recipe on the camera JPEG at Fit and in its thumbnail, but on nef_scene at 1:1, Edit and Export. The two have different colour, exposure and auto statistics.</p>
+    <p class="text-sm"><b>Solution:</b>
+      <ul class="list-disc pl-6 text-sm space-y-1">
+        <li>Keep the camera JPEG for <i>unedited</i> RAW browsing (the owner's 2026-11-27 decision stands).</li>
+        <li>Once a RAW photo has a recipe, every surface takes its base from the develop: a cached half-size 16-bit develop on disk (keyed like the thumbnail cache) for the grid, Fit and the editor, and the full develop for 1:1 and Export.</li>
+      </ul>
+    </p>
+    <p class="text-sm"><b>Benefits:</b>
+      <ul class="list-disc pl-6 text-sm space-y-1">
+        <li>Fixes the look jump without slowing browsing.</li>
+        <li>Auto statistics are computed on the same base everywhere.</li>
+        <li>Tests: one parity test (half-size develop against a downscaled full develop, within a ΔE limit).</li>
+      </ul>
+    </p>
+    <div class="grid md:grid-cols-2 gap-4 text-xs">
+      <div class="border rounded-lg p-3"><p class="font-semibold text-stone-500 mb-2">BEFORE (edited NEF)</p>
+        <div class="flex gap-2 flex-wrap"><span class="box bg-sky-100">Grid: JPEG</span><span class="box bg-sky-100">Fit: JPEG</span><span class="box bg-sky-100">Collage: JPEG</span><span class="box bg-orange-100">1:1: scene</span><span class="box bg-orange-100">Edit: scene</span><span class="box bg-orange-100">Export: scene</span></div></div>
+      <div class="border rounded-lg p-3"><p class="font-semibold text-stone-500 mb-2">AFTER (edited NEF)</p>
+        <div class="flex gap-2 flex-wrap"><span class="box bg-orange-100">Grid: develop ½</span><span class="box bg-orange-100">Fit: develop ½</span><span class="box bg-orange-100">Collage: develop ½</span><span class="box bg-orange-100">1:1: develop</span><span class="box bg-orange-100">Edit: develop ½ / 1:1 full</span><span class="box bg-orange-100">Export: develop</span></div></div>
+    </div>
+  </article>
+
+  <!-- C4 -->
+  <article class="bg-white rounded-xl shadow-sm p-6 space-y-4">
+    <div class="flex items-center gap-3"><h3 class="text-xl font-semibold">4 · High-bit working image through apply_recipe and LiveGPU</h3><span class="px-2 py-0.5 rounded-full bg-stone-200 text-stone-700 text-xs font-semibold">Speculative</span></div>
+    <p class="text-sm"><b>Files:</b> <span class="mono">src/edit/render.rs</span>, <span class="mono">src/edit/tone.rs</span>, <span class="mono">src/edit/auto_develop.rs</span>, <span class="mono">src/edit/live_gpu.rs</span> (RGBA8 textures at :277 and :880).</p>
+    <p class="text-sm"><b>Problem:</b> every stage after the develop is 8-bit, so strong tone edits band and the GPU textures are RGBA8.</p>
+    <p class="text-sm"><b>Solution:</b>
+      <ul class="list-disc pl-6 text-sm space-y-1">
+        <li>A working-image type (16-bit or f32) for RAW photos; JPEG photos stay 8-bit in and out.</li>
+        <li>RGBA16F textures in LiveGPU.</li>
+      </ul>
+    </p>
+    <p class="text-sm"><b>Benefits:</b> photographic quality, the top AGENTS.md priority. Candidates 2 and 3 already deliver most of it by doing exposure, WB and highlights in the RAW stage, so this candidate touches about 6k lines for what is left. Do it last, if banding is still measurable.</p>
+    <div class="grid md:grid-cols-2 gap-4 text-xs">
+      <div class="border rounded-lg p-3"><p class="font-semibold text-stone-500 mb-2">BEFORE</p><div class="flex gap-1 items-center"><span class="box bg-orange-200">u16 develop</span>→<span class="box bg-red-200">u8</span>→<span class="box bg-red-100">tone u8</span>→<span class="box bg-red-100">GPU RGBA8</span></div></div>
+      <div class="border rounded-lg p-3"><p class="font-semibold text-stone-500 mb-2">AFTER</p><div class="flex gap-1 items-center"><span class="box bg-orange-200">linear develop</span>→<span class="box bg-green-200">u16/f32 tone</span>→<span class="box bg-green-100">GPU RGBA16F</span>→<span class="box bg-stone-200">u8 at output</span></div></div>
+    </div>
+  </article>
+</section>
+
+<!-- ============ Baselines ============ -->
+<section class="space-y-3">
+  <h2 class="text-2xl font-bold">Baselines to capture before any code change</h2>
+  <ul class="list-disc pl-6 text-sm space-y-1">
+    <li><b>Corpus:</b> Z 5 Lossless (the existing <span class="mono">DSC_8024</span>, <span class="mono">DSC_2306</span> and similar), Z 5 II HE★ (<span class="mono">tat-z5ii</span>), D800 36 MP, plus one non-Nikon RAW and one DNG if available. Originals are copied to the scratchpad and never touched.</li>
+    <li><b>Performance</b>, with existing tools and <span class="mono">PICASA_TRACE</span> on the live app per your preference:
+      <ul class="list-disc pl-6 space-y-1">
+        <li>Fit open, Fit → 1:1, editor open, and a slider frame;</li>
+        <li><span class="mono">bench_lightbox_large_images</span>;</li>
+        <li>the export benchmark (8 D800 NEFs, ms/photo and peak RSS).</li>
+      </ul>
+    </li>
+    <li><b>Quality:</b>
+      <ul class="list-disc pl-6 space-y-1">
+        <li>darktable-cli and rawtherapee-cli neutral renders (both installed) as references, for the formats they can read;</li>
+        <li>ΔE2000 mean and 95th percentile on a neutral-recipe export;</li>
+        <li>a crop of highlights and shadows at 1:1.</li>
+      </ul>
+    </li>
+    <li><b>Behaviour:</b> what Z 5 II HE★ shows at Grid, Fit, 1:1, Edit and Export today (the expected "corrupt" badge is read from code, not yet seen).</li>
+  </ul>
+</section>
+
+<!-- ============ Top ============ -->
+<section class="bg-green-50 border border-green-200 rounded-xl p-6 space-y-2">
+  <h2 class="text-2xl font-bold text-green-900">Top recommendation: candidate 1 first</h2>
+  <p class="text-sm">The RAW source module is small, testable without a display, and fixes the Z 5 II problem the day it lands (HE★ falls back to the full-size camera JPEG with an honest notice). It is also the seam candidates 2 and 3 plug into: without it, a generic develop would be added in three more call sites, which is exactly how attempts 3 to 7 piled up. Then do 2 (the real RAW develop and RAW stage), then 3 (one look at every size). Leave 4 until the measurements ask for it.</p>
+</section>
+
+</main>
+</body>
+</html>

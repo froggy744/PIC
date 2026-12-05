@@ -2602,7 +2602,6 @@ mod layout_tests {
             glib::MainContext::default().iteration(false);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let bounds = group.compute_bounds(&info.root).unwrap();
         // 800 px cannot centre the labelled strip, so it shows icons only.
         settle_strip(&group);
         assert_eq!(strip_labels_shown(&group), [false; 6]);

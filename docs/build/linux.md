@@ -187,6 +187,11 @@ The minimum glibc version and the host libraries are read from the AppImage.
 If it needs a host library the script does not know, the script stops; add the
 Debian and Arch package names to `HOST_LIBRARIES` in the script.
 
+The script also stops if the AppImage needs a glibc newer than 2.39, the
+Ubuntu 24.04 ceiling the GitHub build enforces; an AppImage built on Fedora
+does. Pass `--allow-new-glibc` to package it anyway for a local test, but do
+not publish those packages.
+
 The GitHub-built 1.0.5 AppImage needs glibc 2.39. Its packages were installed,
 started, used to open a photo and uninstalled in Ubuntu 24.04, Fedora 44 and
 Arch containers with software rendering. Debian 12's glibc is too old.
@@ -211,11 +216,6 @@ installed by hand. The packages share PIC's application ID and library with the
 Flatpak: quit a running Flatpak before starting the installed package.
 
 ## Other package tools
-
-From the repository root, run `./scripts/build-deb.sh` or
-`./scripts/build-rpm.sh` for host packages. These tools build with Cargo
-and require the corresponding package builder. They are superseded by
-`build-native-packages.sh`: their packages lack the themes and images PIC needs.
 
 For Windows, open PowerShell in the folder containing the executable and
 run the script by path:

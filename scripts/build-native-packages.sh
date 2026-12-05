@@ -12,6 +12,9 @@ DIST_DIR="${PIC_DIST_DIR:-$ROOT/dist}"
 FORMATS="deb rpm archlinux"
 APPIMAGE=""
 VERSION=""
+# Ubuntu 24.04's glibc, the same ceiling appimage-release.yml enforces.
+MAX_GLIBC="2.39"
+ALLOW_NEW_GLIBC=0
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 usage() {
@@ -20,6 +23,8 @@ Usage: scripts/build-native-packages.sh --appimage FILE --version X.Y.Z [options
 
   --format FORMAT   deb, rpm or archlinux (default: all three)
   --dist DIR        output folder (default: dist/)
+  --allow-new-glibc package an AppImage that needs glibc newer than 2.39,
+                    e.g. one built on Fedora; for local tests, not releases
 
 Needs nFPM (https://nfpm.goreleaser.com) in PATH, or PIC_NFPM=/path/to/nfpm.
 The AppImage is executed only to unpack itself.
@@ -37,6 +42,7 @@ while (($#)); do
                 --dist) DIST_DIR="$2" ;;
             esac
             shift 2 ;;
+        --allow-new-glibc) ALLOW_NEW_GLIBC=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; die "Unknown option: $1" ;;
     esac
@@ -138,6 +144,13 @@ needed="$(
 glibc="$({ readelf -VW "${elf_files[@]}" 2>/dev/null || true; } | grep -oE 'GLIBC_[0-9]+\.[0-9]+' |
     sed 's/GLIBC_//' | sort -Vu | tail -n1)"
 [[ -n "$glibc" ]] || die "Could not determine the required glibc version."
+# A newer glibc would make the .deb uninstallable on Ubuntu 24.04.
+if [[ "$(printf '%s\n' "$MAX_GLIBC" "$glibc" | sort -V | tail -n1)" != "$MAX_GLIBC" ]]; then
+    ((ALLOW_NEW_GLIBC)) || die "This AppImage needs glibc $glibc, newer than $MAX_GLIBC: \
+its packages will not install on Ubuntu 24.04. Use the AppImage \
+built by GitHub, or pass --allow-new-glibc for a local test package."
+    printf 'WARNING: packages need glibc %s; for local tests only, do not publish.\n' "$glibc" >&2
+fi
 
 deb=("libc6 (>= $glibc)" shared-mime-info hicolor-icon-theme)
 rpm=("glibc >= $glibc" shared-mime-info hicolor-icon-theme)

@@ -394,9 +394,8 @@ impl CameraProfile {
         Ok((xy, matrix))
     }
 
-    /// The camera's response to a D65 white (green = 1): the reference
-    /// white balance for sensor highlight reconstruction, which must not
-    /// depend on the user's white balance.
+    /// The camera's response to a D65 white (green = 1): the white balance
+    /// used when a file records no as-shot white.
     pub(super) fn reference_neutral(&self) -> Option<[f32; 3]> {
         let placed = self.placed();
         if placed.is_empty() {

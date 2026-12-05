@@ -26,7 +26,8 @@ pub(super) struct CameraImage {
     pub(super) width: u32,
     pub(super) height: u32,
     pub(super) pixels: Vec<[f32; 3]>,
-    /// The camera neutral the photo was taken with (green = 1).
+    /// The camera neutral the photo was taken with (green = 1); the
+    /// camera's D65 white when the file records none.
     pub(super) as_shot_neutral: [f32; 3],
     pub(super) profile: CameraProfile,
     /// Photosites rebuilt by highlight reconstruction.
@@ -76,9 +77,15 @@ pub(super) fn develop_camera(
         );
     }
     let profile = CameraProfile::from_raw(&raw);
-    let as_shot_neutral = neutral_from_wb(raw.wb_coeffs).unwrap_or([1.0; 3]);
-    let reference = profile.reference_neutral().unwrap_or(as_shot_neutral);
-    let balance = reference.map(|n| 1.0 / n);
+    // Reconstruction compares colours under the file's own (as-shot) white
+    // balance: fixed per file, so the user's white balance never reruns
+    // this stage, and a blown area comes out neutral as shot. Without one,
+    // the camera's D65 white.
+    let recorded_neutral = neutral_from_wb(raw.wb_coeffs);
+    let as_shot_neutral = recorded_neutral
+        .or_else(|| profile.reference_neutral())
+        .unwrap_or([1.0; 3]);
+    let balance = as_shot_neutral.map(|n| 1.0 / n);
 
     let config = config.clone();
     let mut scaled = raw;

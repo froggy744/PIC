@@ -8,7 +8,7 @@
 //! times the colour ratio measured where clipped areas meet unclipped ones
 //! (a ratio, not an offset, so the hue holds at any brightness in linear
 //! light), so a clipped area continues the colour around it. Values are compared
-//! after a *reference* white balance (the camera's D65 white), never the
+//! after the file's own as-shot white balance (fixed per file), never the
 //! user's, so a white-balance change never reruns this stage. Unclipped
 //! photosites are never changed, a reconstructed one is never darker than
 //! recorded, and a fully clipped area becomes neutral. Values may exceed 1.0
@@ -36,7 +36,7 @@ pub(super) struct Area {
 
 /// Rebuild clipped photosites of `area` in place. `color_at(row, col)`
 /// gives each photosite's colour plane (0 red, 1 green, 2 blue); `balance`
-/// is the reference white balance per plane. Returns the number rebuilt.
+/// is the as-shot white balance per plane. Returns the number rebuilt.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn reconstruct(
     cfa: &mut [f32],

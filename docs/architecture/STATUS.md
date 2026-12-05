@@ -9,6 +9,7 @@ The single source of truth for the deepening candidates from the architecture re
 - Render pipeline project (22 + 29 + 25 as one), candidates A-F: [`architecture-review-2026-11-27-render-pipeline.html`](architecture-review-2026-11-27-render-pipeline.html), taken at `main` @ `244645eb`, with export benchmarks. Branch `refactor/render-pipeline`; see "Render pipeline project" below.
 
 - Round five, candidates 31-37: [`architecture-review-2026-11-28-round5.html`](architecture-review-2026-11-28-round5.html), taken at `main` @ `62310c17`. 31-33 merged; 34-36 parked; 37 small fix (the module parked). Round five concluded 2026-11-28. (suspected bugs read from code, not reproduced unless noted).
+- Round six (Compare Mode only), candidates 39-43: [`architecture-review-2026-12-05-compare.html`](architecture-review-2026-12-05-compare.html), taken at `feature/compare-mode` @ `1ced47c4`. 39 in progress; 40 approved in principle as a separate change; 41-43 not to be done now (owner, 2026-12-05).
 
 Terms (Thumbnail presentation, Sidebar presentation, Properties presentation, ...) are defined in [`GLOSSARY.md`](../../GLOSSARY.md). Code paths are in [`AUDIT-INDEX.md`](../../AUDIT-INDEX.md).
 
@@ -73,6 +74,11 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 | 36 | RAW decode plan for the viewer (with 30) | Worth exploring | parked by the owner (2026-11-28) | | `src/thumbnail/viewer.rs`, `src/lightbox/render.rs` |
 | 37 | Photo file operations return a Photo change | Worth exploring | small fix merged (fast-forward of `fix/remove-from-library-photo-change`, `e03f5c50`); the operations module parked | | `src/window/photo_actions.rs`, `src/window/availability.rs` |
 | 38 | Compare Mode (two-pane culling view); Stage 1 extracts `ViewerPane` from `Lightbox` | Strong | feature complete on `feature/compare-mode` (Stages 0-6); waiting for the owner's review and merge | | `src/lightbox/pane.rs` (`ViewerPane`), `src/thumbnail/viewer.rs` (per-pane retention), `src/lightbox.rs` (per-pane foreground), `src/window/compare_session.rs`, `src/window/compare_widgets.rs` |
+| 39 | Compare layout: the session decides sides, roles, pins and the last pair | Strong | in progress on `feature/compare-mode` (uncommitted) | | `src/window/compare_session.rs` (`CompareLayout`, `Side`), `src/window/compare_widgets.rs` (`render`) |
+| 40 | Compare view sync: one rule for whose zoom and pan win | Strong | approved in principle (2026-12-05), after 39, as its own change | | `src/window/compare_session.rs`, `src/window/compare_widgets.rs` |
+| 41 | Opening Compare as one request | Worth exploring | not now (owner, 2026-12-05) | | `src/window/build.rs` (`open_compare`), `src/window/compare_widgets.rs` |
+| 42 | Compare takes the Photo change | Speculative | not now (owner, 2026-12-05) | | `src/window/photo_change_widgets.rs`, `src/window/compare_widgets.rs` |
+| 43 | Compare panes on `ViewerPane` | Speculative | not now (owner, 2026-12-05); goes against the Stage 3-6 "embedded Lightbox" decision | | `src/lightbox/impl.rs`, `src/lightbox/pane.rs` |
 
 ## Outstanding work
 
@@ -891,6 +897,18 @@ Context: `layout.rs`, `toolbar.rs`, `immersive.rs` and `shortcuts.rs` are `inclu
 - **27 · Export/Print targets.** Target choice written 3 times with different outside-library rules (`build.rs:4548-4653`, `photo_actions.rs:950-958`); `ExportJob::from_record(path, rotation, …)` 4 times. Suspected: Export does nothing when the anchor is not in the gallery model.
 - **28 · Look choice and layer selection.** Exclusive look rule written 4 times (`controls.rs:74-89`, `editor.rs:2081, 2138, 2196`); overlay/text/drawing selection lives outside `EditSession`, undo and Reset don't revalidate it.
 - **29 · Render from a cached preview.** RAW aspect fix → rotation → `apply_recipe` repeated in 6 callers; the lightbox worker and `render_for_export` repeat `apply_recipe`'s stage order inline. Copies agree today.
+
+### 39 · Compare layout (started 2026-12-05, branch `feature/compare-mode`)
+Owner's brief (2026-12-05): `CompareSession` owns the logical sides, roles, pin states, active pane, solo/paired state and the last-pair restore, and returns one `CompareLayout`; `CompareWidgets` draws it and keeps the GTK presentation (CSS, hover, styling). No visible change. RAW decoding, caching, prefetch, rendering and `ViewerPane` untouched.
+
+**Decisions (agent, closest to today's behaviour):**
+- `Side` (Left, Right) is a session concept. `Open.flipped` (the reference is on the right) replaces the adapter's `flipped`; `swap_roles` flips it, since the photos stay on their sides. `CompareSession::pane_at(Side)` and `side_of(Pane)` are the one mapping (unflipped while closed).
+- "Pairs start on the left" is one rule, `Open::pair_on_the_left`, used by the paired step and by removal; going back from one pane shown alone keeps today's slightly different condition (any reload, inline in `toggle_solo`). It was copied three times in the adapter.
+- The last pair moved into the session: `close` records the (left, right) photos, `library_switched` forgets them, `open` (and so `open_on_view`) resumes them when the anchor is one of them. A removal that closes Compare records nothing, as before.
+- `CompareLayout { sides: [SideLayout; 2], active, position, pinned, sync_enabled }`, `SideLayout { pane, photo, role, pinned, visible }`. Role and position are plain text ("Reference", "Photos 1 and 2 of 5"), so they are unit-tested; the file-name/marks title stays in the adapter (it needs the `PhotoObject`).
+- `candidate_position` is test-only now. The adapter keeps its per-side load tickets, sync flags and wheel state (candidate 40's ground).
+
+*Checks (2026-12-05):* `cargo check --locked` and `--tests` (only the pre-existing `infobar.rs` `bounds` warning). `compare_session` 25 pass, 6 new, written first and red (did not compile): `a_layout_starts_paired_with_the_reference_on_the_left`, `pinning_the_right_side_swaps_roles_without_moving_photos`, `pairs_start_on_the_left_again_after_a_pin_on_the_right`, `removing_a_shown_photo_after_a_pin_on_the_right_repairs_on_the_left`, `one_pane_alone_hides_the_other_and_counts_its_photo`, `reopening_on_a_photo_of_the_last_pair_shows_it_on_the_same_sides`. `compare_widgets` unit test passes; display test `compare_opens_steps_promotes_and_returns_to_the_gallery` (Xvfb, cairo) passes. `scripts/check-presentation-owners.sh`: the same 8 pre-existing hits. Both files rustfmt-clean. No manual GUI check yet.
 
 ### 38 · Compare Mode (started 2026-12-04, branch `refactor/compare-viewer-pane`)
 Proposal: [`compare-mode-proposal.md`](compare-mode-proposal.md). The owner approved it in principle on 2026-12-04 and authorised Stage 0 and Stage 1 only. Stage 1 is a behaviour-neutral refactor with no visible change.

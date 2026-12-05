@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Architecture review for PIC: Compare Mode</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+</script>
+<style>
+  .seam { border-style: dashed; }
+  .deep { background: linear-gradient(135deg, #0f172a, #1e293b); color: #f8fafc; }
+  .leak { color: #dc2626; }
+</style>
+</head>
+<body class="bg-stone-50 text-slate-900 font-sans">
+<main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+
+<header class="space-y-3">
+  <h1 class="text-3xl font-bold">PIC: Compare Mode architecture review</h1>
+  <p class="text-sm text-slate-600 font-mono">feature/compare-mode @ 1ced47c4 · 2026-12-05 · follows candidate 38 · numbering continues at 39</p>
+  <div class="flex flex-wrap gap-4 text-xs text-slate-600">
+    <span class="flex items-center gap-1"><span class="inline-block w-4 h-3 border border-slate-500"></span> module</span>
+    <span class="flex items-center gap-1"><span class="inline-block w-6 border-t-2 border-dashed border-slate-500"></span> seam</span>
+    <span class="flex items-center gap-1"><span class="leak font-bold">→</span> leakage / copied rule</span>
+    <span class="flex items-center gap-1"><span class="inline-block w-4 h-3 deep rounded"></span> deep module</span>
+  </div>
+  <p class="text-sm text-slate-600">Hot spot: about 25 consecutive Compare commits. Most owner-test fixes landed in <code>compare_widgets.rs</code> (1,549 lines, the GTK adapter), not in the pure <code>CompareSession</code>. The adapter makes decisions that the unit tests can't reach.</p>
+</header>
+
+<section id="candidates" class="space-y-10">
+
+<!-- 39 -->
+<article class="rounded-xl border border-slate-200 bg-white p-6 space-y-4 shadow-sm">
+  <div class="flex items-center gap-2 flex-wrap">
+    <h2 class="text-xl font-semibold">39 · Compare layout: the session decides sides, headers and the last pair</h2>
+    <span class="px-2 py-0.5 rounded text-xs bg-emerald-100 text-emerald-800">Strong</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-700">in-process</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-700">
+    <li>src/window/compare_widgets.rs: flipped, pane_at/index, write_headers, resume_pair, last_pair, step, double_clicked, photos_removed</li>
+    <li>src/window/compare_session.rs: is_paired, solo, pair_position, candidate_position, show_pair, swap_roles</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-4">
+      <p class="text-xs uppercase text-slate-500 mb-2">Before</p>
+      <pre class="mermaid">
+flowchart TB
+  W[CompareWidgets<br/>flipped · last_pair<br/>header text · pin states]
+  S[CompareSession<br/>~30 query/command fns]
+  W -- is_paired / solo / pair_position<br/>candidate_position ×N --> S
+  W -. "pairs start on the left" rule ×3 .-> W
+  classDef leak stroke:#dc2626,stroke-width:2px;
+  class W leak
+      </pre>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4">
+      <p class="text-xs uppercase text-slate-500 mb-2">After</p>
+      <div class="space-y-2">
+        <div class="deep rounded-lg p-4">
+          <p class="font-semibold">CompareSession</p>
+          <p class="text-xs opacity-80">Owns sides (left/right), the flip, the last pair across opens</p>
+          <p class="text-xs font-mono mt-2">fn layout(&amp;self) -&gt; CompareLayout</p>
+        </div>
+        <div class="border-t-2 border-dashed border-slate-400 text-center text-xs text-slate-500">seam: one plain value</div>
+        <div class="border border-slate-400 rounded p-2 text-sm">CompareWidgets::render(&amp;CompareLayout): writes labels, pins and visibility only</div>
+      </div>
+    </div>
+  </div>
+  <p><b>Problem:</b> The rule that maps a session pane to a screen side, "pairs start on the left", is copied three times in the adapter (step, double-click, removal). The header text, roles, pin states and solo visibility are worked out from about six session queries, and none of it is unit-tested.</p>
+  <p><b>Solution:</b> The session owns sides and the last pair, and returns a <code>CompareLayout</code> for each side (photo, role, pinned, visible, active) plus the position text and whether Sync is enabled. The adapter only draws it.</p>
+  <ul class="list-disc pl-5 text-sm">
+    <li>Three copied flip rules become one</li>
+    <li>Header text tested without GTK</li>
+    <li>Reopen-same-sides becomes a session test</li>
+    <li>Session drops ~6 query fns</li>
+  </ul>
+</article>
+
+<!-- 40 -->
+<article class="rounded-xl border border-slate-200 bg-white p-6 space-y-4 shadow-sm">
+  <div class="flex items-center gap-2 flex-wrap">
+    <h2 class="text-xl font-semibold">40 · View sync: one rule for whose zoom and pan win</h2>
+    <span class="px-2 py-0.5 rounded text-xs bg-emerald-100 text-emerald-800">Strong</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-700">in-process</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-700">
+    <li>src/window/compare_widgets.rs: syncing, loading[2], pane_zoomed, pane_panned, view_changed, apply_view, pane_ready, set_one_to_one, request_slider_zoom</li>
+    <li>src/window/compare_session.rs: view, set_view, sync, set_sync_unpinned, ticket, is_current</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-4">
+      <p class="text-xs uppercase text-slate-500 mb-2">Before: the rules are spread across GTK callbacks</p>
+      <pre class="mermaid">
+sequenceDiagram
+  participant P as Pane (Lightbox)
+  participant W as CompareWidgets
+  participant S as CompareSession
+  P->>W: zoom report
+  Note over W: syncing flag? loading ticket?<br/>Fit from a load → ignore<br/>user zoom → clear ticket
+  W->>S: set_view
+  S-->>W: targets
+  Note over W: zoomed? pointer anchor<br/>else apply_view + tick re-centre
+  W->>P: apply (syncing=true)
+      </pre>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4">
+      <p class="text-xs uppercase text-slate-500 mb-2">After</p>
+      <pre class="mermaid">
+sequenceDiagram
+  participant P as Pane (Lightbox)
+  participant W as CompareWidgets
+  participant S as CompareSession
+  P->>W: zoom report
+  W->>S: view_reported(pane, view, Origin)
+  S-->>W: Vec of ViewCommand
+  W->>P: carry out commands
+      </pre>
+    </div>
+  </div>
+  <p><b>Problem:</b> The rules "a load's Fit layout is not the user's view" and "a user command wins over a view waiting for a load" live in the adapter's <code>loading</code> tickets. "Clear the waiting view" is copied three times (pane_zoomed, set_one_to_one, request_slider_zoom). STATUS records that the queued re-centre fix had "no reliable test seam".</p>
+  <p><b>Solution:</b> The session keeps each pane's waiting view and decides from <code>(pane, view, origin: Load | User | Slider)</code>. It returns plain commands (apply view, zoom at the pointer, re-centre once laid out for this ticket). The adapter just carries them out.</p>
+  <ul class="list-disc pl-5 text-sm">
+    <li>Re-centre race gets a test</li>
+    <li>Three copies of the ticket clear become one</li>
+    <li>Echo suppression has one owner</li>
+    <li>Sync policy fully unit-tested</li>
+  </ul>
+</article>
+
+<!-- 41 -->
+<article class="rounded-xl border border-slate-200 bg-white p-6 space-y-4 shadow-sm">
+  <div class="flex items-center gap-2 flex-wrap">
+    <h2 class="text-xl font-semibold">41 · Opening Compare: one request, decided in one place</h2>
+    <span class="px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-800">Worth exploring</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-700">in-process</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-700">
+    <li>src/window/build.rs:4853-4920 (open_compare closure)</li>
+    <li>src/window/compare_widgets.rs: open, open_on_view, open_from_viewer, resume_pair</li>
+    <li>src/window/compare_session.rs: open, open_on_view, opened_from_viewer</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-4">
+      <p class="text-xs uppercase text-slate-500 mb-2">Before</p>
+      <div class="space-y-2 text-sm">
+        <div class="border-2 border-red-400 rounded p-2">build.rs closure: open → close toggle · collage mode refuses · over viewer? · ≥2 selected? · else one photo + whole view</div>
+        <div class="flex gap-2">
+          <div class="border border-slate-400 rounded p-2 flex-1">open()</div>
+          <div class="border border-slate-400 rounded p-2 flex-1">open_on_view()</div>
+          <div class="border border-slate-400 rounded p-2 flex-1">open_from_viewer()</div>
+        </div>
+        <p class="text-xs text-slate-500">3 entry points × the same resume_pair + show</p>
+      </div>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4">
+      <p class="text-xs uppercase text-slate-500 mb-2">After</p>
+      <div class="space-y-2 text-sm">
+        <div class="border border-slate-400 rounded p-2">build.rs: gathers an <code>OpenRequest</code> (front, selection, view, viewer list, anchor, scroll)</div>
+        <div class="border-t-2 border-dashed border-slate-400 text-center text-xs text-slate-500">seam</div>
+        <div class="deep rounded-lg p-4">CompareWidgets::toggle(OpenRequest)<br/><span class="text-xs opacity-80">session picks the source and its photos; it decides toggle, refuse or resume</span></div>
+      </div>
+    </div>
+  </div>
+  <p><b>Problem:</b> Which photos Compare opens on (viewer list, selection, or the whole view) is decided in a 60-line closure in <code>build.rs</code> with no unit test. The adapter then has three near-identical open functions.</p>
+  <p><b>Solution:</b> Use one <code>OpenRequest</code> value and one entry point. The pure session picks the source and returns refused, opened or closed.</p>
+  <ul class="list-disc pl-5 text-sm">
+    <li>build.rs loses 60 lines of rules</li>
+    <li>Open rules tested as pure</li>
+    <li>Three open functions become one</li>
+  </ul>
+</article>
+
+<!-- 42 -->
+<article class="rounded-xl border border-slate-200 bg-white p-6 space-y-4 shadow-sm">
+  <div class="flex items-center gap-2 flex-wrap">
+    <h2 class="text-xl font-semibold">42 · Compare takes the Photo change, not four entry points</h2>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-200 text-slate-700">Speculative</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-700">in-process</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-700">
+    <li>src/window/photo_change_widgets.rs:186-231</li>
+    <li>src/window/compare_widgets.rs: photo_objects, pixels_changed, marks_changed, photos_removed</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-4">
+      <p class="text-xs uppercase text-slate-500 mb-2">Before</p>
+      <pre class="mermaid">
+flowchart LR
+  F[photo_changed fan-out] -->|match PhotoChange| A[pixels_changed]
+  F --> B[photos_removed]
+  F --> C[marks_changed]
+  F --> D[photo_objects]
+  classDef leak stroke:#dc2626,stroke-width:2px;
+  class F leak
+      </pre>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4">
+      <p class="text-xs uppercase text-slate-500 mb-2">After</p>
+      <pre class="mermaid">
+flowchart LR
+  F[photo_changed fan-out] -->|&PhotoChange| X[CompareWidgets::photo_changed]
+  classDef deep fill:#0f172a,color:#f8fafc;
+  class X deep
+      </pre>
+    </div>
+  </div>
+  <p><b>Problem:</b> The fan-out has to know how each <code>PhotoChange</code> kind affects Compare: pixels, removal or marks.</p>
+  <p><b>Solution:</b> Compare gets one <code>photo_changed(&amp;PhotoChange)</code> and maps the kinds itself, like the other listeners of candidate 16.</p>
+  <ul class="list-disc pl-5 text-sm">
+    <li>Fan-out stops knowing Compare's internals</li>
+    <li>A new change kind is handled in one place</li>
+  </ul>
+  <p class="text-xs text-slate-500">Small win; could be folded into 39 or 40.</p>
+</article>
+
+<!-- 43 -->
+<article class="rounded-xl border border-slate-200 bg-white p-6 space-y-4 shadow-sm">
+  <div class="flex items-center gap-2 flex-wrap">
+    <h2 class="text-xl font-semibold">43 · Compare panes on ViewerPane, not an embedded Lightbox</h2>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-200 text-slate-700">Speculative</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-700">in-process</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-700">
+    <li>src/lightbox/impl.rs: embedded_close (3 branches), photo_ready, set_pan_handler, zoom_pointer/set_zoom_pointer, use_backdrop_of, viewport_center</li>
+    <li>src/lightbox/pane.rs (ViewerPane, extracted in Stage 1, has one user)</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-4">
+      <p class="text-xs uppercase text-slate-500 mb-2">Before</p>
+      <div class="border border-slate-400 rounded p-3 text-sm space-y-1">
+        <p class="font-semibold">Lightbox ×3 (main + 2 panes)</p>
+        <p class="text-xs">chrome: nav list, keys, close fade, handoff, context menu</p>
+        <p class="text-xs leak">+ "if embedded" branches in click, double-click and outside-click</p>
+        <p class="text-xs leak">+ 8 interface additions for Compare</p>
+        <div class="border border-slate-300 rounded p-2 text-xs">ViewerPane</div>
+      </div>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4">
+      <p class="text-xs uppercase text-slate-500 mb-2">After</p>
+      <div class="flex gap-2 text-sm">
+        <div class="border border-slate-400 rounded p-2 flex-1">Lightbox (chrome only)</div>
+        <div class="border border-slate-400 rounded p-2 flex-1">Compare chrome</div>
+      </div>
+      <div class="border-t-2 border-dashed border-slate-400 my-2 text-center text-xs text-slate-500">seam: ViewerPane (2 adapters → a real seam)</div>
+      <div class="deep rounded-lg p-3 text-sm">ViewerPane: decode, recipe, zoom, pan, retention</div>
+    </div>
+  </div>
+  <p><b>Problem:</b> Each pane is a whole viewer, so <code>Lightbox</code> grew embedded-mode branches and hooks that only Compare uses.</p>
+  <p><b>Solution:</b> Compare hosts two <code>ViewerPane</code>s directly. Opening, render and resize move from Lightbox into the pane.</p>
+  <div class="rounded border border-amber-300 bg-amber-50 p-3 text-sm">⚠ Goes against the Stage 3-6 decision in STATUS ("each pane is an embedded Lightbox … no second path"). Only reopen it if the embedded branches keep growing. Today it means moving neighbour prefetch, the resize tick and the photo-ready logic out of Lightbox, which is large.</div>
+</article>
+
+</section>
+
+<section id="top-recommendation" class="rounded-xl deep p-8 space-y-3">
+  <h2 class="text-2xl font-semibold">Top recommendation: 39, then 40</h2>
+  <p class="text-sm opacity-90">Candidate 39 (Compare layout) comes first. It has the most copied rules (the flip rule ×3, header derivation, the last pair), it is pure and in-process, and it removes the most adapter code. Most of the owner-test fixes on this branch were about sides and pairs, so 39 turns them into unit tests. Candidate 40 (view sync) is next. It is the riskier half, but it gives the re-centre race a test seam, which STATUS currently says doesn't exist. Both stay inside the unmerged <code>feature/compare-mode</code> branch, so no behaviour on <code>main</code> changes.</p>
+</section>
+
+</main>
+</body>
+</html>

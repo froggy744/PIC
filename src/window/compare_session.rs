@@ -36,6 +36,55 @@ impl Pane {
     }
 }
 
+/// A screen side of Compare. Which pane each side shows is the session's
+/// decision ([`CompareSession::pane_at`]): the reference starts on the left,
+/// and pinning the right side makes its photo the reference where it stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    /// 0 for the left side, 1 for the right.
+    pub(super) fn index(self) -> usize {
+        match self {
+            Side::Left => 0,
+            Side::Right => 1,
+        }
+    }
+}
+
+/// What one side of Compare shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SideLayout {
+    pub(super) pane: Pane,
+    pub(super) photo: PhotoId,
+    /// "Reference" or "Candidate" while a side is pinned; empty for pairs.
+    pub(super) role: &'static str,
+    /// This side's pin is on (it shows the pinned reference).
+    pub(super) pinned: bool,
+    /// False while the other side is shown alone.
+    pub(super) visible: bool,
+}
+
+/// **Compare layout**: everything Compare's chrome shows, decided by the
+/// session, so the GTK adapter only draws it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct CompareLayout {
+    /// Left, then right.
+    pub(super) sides: [SideLayout; 2],
+    /// The side showing the active (current) pane.
+    pub(super) active: Side,
+    /// "Photos 1 and 2 of 5", "Candidate 2 of 4" or, one pane alone,
+    /// "Photo 3 of 5".
+    pub(super) position: String,
+    /// A side is pinned (the Compare toggle is on).
+    pub(super) pinned: bool,
+    /// The Sync toggle can be used: only while browsing pairs (a pin syncs).
+    pub(super) sync_enabled: bool,
+}
+
 /// One open of Compare; never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CompareSessionId(u64);
@@ -172,9 +221,50 @@ struct Open {
     /// Just unpinned: the next pair continues from this, the photo that was
     /// browsed, not from the pinned one.
     resume_from: Option<PhotoId>,
+    /// The reference is on the right side: the right side was pinned. The
+    /// photos stay where they are; a new pair starts on the left again.
+    flipped: bool,
 }
 
 impl Open {
+    fn pane_at(&self, side: Side) -> Pane {
+        if side.index() ^ usize::from(self.flipped) == 0 {
+            Pane::Reference
+        } else {
+            Pane::Candidate
+        }
+    }
+
+    fn side_of(&self, pane: Pane) -> Side {
+        if pane.slot() ^ usize::from(self.flipped) == 0 {
+            Side::Left
+        } else {
+            Side::Right
+        }
+    }
+
+    fn photo(&self, pane: Pane) -> PhotoId {
+        match pane {
+            Pane::Reference => self.reference,
+            Pane::Candidate => self.candidate(),
+        }
+    }
+
+    /// Browsing pairs side by side, a pair always starts on the left: when
+    /// `reload` changes the pair while the reference is on the right, the
+    /// reference moves back to the left, so both sides reload.
+    fn pair_on_the_left(&mut self, reload: Reload) -> Reload {
+        if self.paired
+            && self.solo.is_none()
+            && reload != Reload::NONE
+            && std::mem::take(&mut self.flipped)
+        {
+            Reload::BOTH
+        } else {
+            reload
+        }
+    }
+
     fn synced(&self) -> bool {
         !self.paired || self.sync_unpinned
     }
@@ -314,6 +404,10 @@ impl Open {
 #[derive(Debug, Default)]
 pub(super) struct CompareSession {
     open: Option<Open>,
+    /// The (left, right) photos when Compare last closed: reopened on one
+    /// of them, Compare shows that pair on the same sides. Forgotten on a
+    /// library switch (the ids name other photos there).
+    last_pair: Option<(PhotoId, PhotoId)>,
 }
 
 impl CompareSession {
@@ -368,13 +462,98 @@ impl CompareSession {
             photos: Vec::new(),
             paired: true,
             resume_from: None,
+            flipped: false,
         });
         if let Some(open) = self.open.as_mut() {
             let mut photos = open.candidates.clone();
             photos.insert(reference_index, open.reference);
             open.photos = photos;
         }
+        if let Some(anchor) = anchor {
+            self.resume_last_pair(anchor);
+        }
         Ok(id)
+    }
+
+    /// Opened on `anchor`, one of the last pair shown: show that pair on the
+    /// same sides again, with `anchor` current.
+    fn resume_last_pair(&mut self, anchor: PhotoId) {
+        let Some((left, right)) = self.last_pair else {
+            return;
+        };
+        if anchor != left && anchor != right {
+            return;
+        }
+        if self.show_pair(left, right) {
+            self.set_active(if anchor == right {
+                Pane::Candidate
+            } else {
+                Pane::Reference
+            });
+        }
+    }
+
+    /// What Compare's chrome shows now; `None` while closed.
+    pub(super) fn layout(&self) -> Option<CompareLayout> {
+        let open = self.open.as_ref()?;
+        let side = |side: Side| {
+            let pane = open.pane_at(side);
+            SideLayout {
+                pane,
+                photo: open.photo(pane),
+                role: match pane {
+                    _ if open.paired => "",
+                    Pane::Reference => "Reference",
+                    Pane::Candidate => "Candidate",
+                },
+                pinned: !open.paired && pane == Pane::Reference,
+                visible: open.solo.is_none_or(|solo| solo == pane),
+            }
+        };
+        let count = open.photos.len();
+        let position = match open.solo {
+            Some(solo) => format!("Photo {} of {}", open.index(open.photo(solo)) + 1, count),
+            None if open.paired => {
+                let (reference, candidate) =
+                    (open.index(open.reference), open.index(open.candidate()));
+                format!(
+                    "Photos {} and {} of {}",
+                    reference.min(candidate) + 1,
+                    reference.max(candidate) + 1,
+                    count
+                )
+            }
+            None => format!(
+                "Candidate {} of {}",
+                open.position + 1,
+                open.candidates.len()
+            ),
+        };
+        Some(CompareLayout {
+            sides: [side(Side::Left), side(Side::Right)],
+            active: open.side_of(open.active),
+            position,
+            pinned: !open.paired,
+            sync_enabled: open.paired,
+        })
+    }
+
+    /// The pane `side` shows (the reference on the left while closed).
+    pub(super) fn pane_at(&self, side: Side) -> Pane {
+        match self.open.as_ref() {
+            Some(open) => open.pane_at(side),
+            None if side == Side::Left => Pane::Reference,
+            None => Pane::Candidate,
+        }
+    }
+
+    /// The side showing `pane` (the reference on the left while closed).
+    pub(super) fn side_of(&self, pane: Pane) -> Side {
+        match self.open.as_ref() {
+            Some(open) => open.side_of(pane),
+            None if pane == Pane::Reference => Side::Left,
+            None => Side::Right,
+        }
     }
 
     /// Open Compare on one photo: `anchor` is the reference and the
@@ -417,6 +596,7 @@ impl CompareSession {
 
     /// The current candidate's place among the candidates and their count,
     /// e.g. (0, 3) for "1 of 3".
+    #[cfg(test)]
     pub(super) fn candidate_position(&self) -> Option<(usize, usize)> {
         let open = self.open.as_ref()?;
         Some((open.position, open.candidates.len()))
@@ -451,7 +631,8 @@ impl CompareSession {
             return open.step_solo(pane, direction);
         }
         if open.paired {
-            return open.step_pair(direction);
+            let reload = open.step_pair(direction);
+            return open.pair_on_the_left(reload);
         }
         let target = if direction < 0 {
             open.position.saturating_sub(1)
@@ -499,6 +680,8 @@ impl CompareSession {
         open.active = swap(open.active);
         // A pane shown alone keeps showing its photo, now in the other role.
         open.solo = open.solo.map(swap);
+        // The photos stay on their sides: the reference is now on the other.
+        open.flipped = !open.flipped;
         open.bump(Reload::BOTH);
         true
     }
@@ -606,13 +789,19 @@ impl CompareSession {
             }
             Some(shown) => {
                 open.active = shown;
-                if std::mem::take(&mut open.hidden_stale) {
+                let reload = if std::mem::take(&mut open.hidden_stale) {
                     Reload::pane(match shown {
                         Pane::Reference => Pane::Candidate,
                         Pane::Candidate => Pane::Reference,
                     })
                 } else {
                     Reload::NONE
+                };
+                // Side by side again, pairs start on the left.
+                if open.paired && std::mem::take(&mut open.flipped) {
+                    Reload::BOTH
+                } else {
+                    reload
                 }
             }
         }
@@ -679,8 +868,19 @@ impl CompareSession {
     /// A photo left the library or was trashed. A removed candidate is
     /// dropped (the next one takes its place, or the previous at the end); a
     /// removed reference is replaced by the current candidate. Fewer than
-    /// two photos left closes Compare.
+    /// two photos left closes Compare. Browsing pairs, the new pair starts
+    /// on the left.
     pub(super) fn photo_removed(&mut self, photo: PhotoId) -> Removal {
+        match self.remove_photo(photo) {
+            Removal::Reload(reload) => match self.open.as_mut() {
+                Some(open) => Removal::Reload(open.pair_on_the_left(reload)),
+                None => Removal::Reload(reload),
+            },
+            removal => removal,
+        }
+    }
+
+    fn remove_photo(&mut self, photo: PhotoId) -> Removal {
         let Some(open) = self.open.as_mut() else {
             return Removal::Unchanged;
         };
@@ -767,6 +967,11 @@ impl CompareSession {
     /// a one-photo selection (or a Compare opened in the viewer) moves to
     /// the current photo.
     pub(super) fn close(&mut self) -> Option<GalleryReturn> {
+        let open = self.open.as_ref()?;
+        self.last_pair = Some((
+            open.photo(open.pane_at(Side::Left)),
+            open.photo(open.pane_at(Side::Right)),
+        ));
         self.open.take().map(|open| {
             let mut return_to = open.return_to.clone();
             let active = match open.active {
@@ -784,6 +989,7 @@ impl CompareSession {
     /// Another library opened: Compare ends without restoring a selection
     /// that belongs to the old library. True when it was open.
     pub(super) fn library_switched(&mut self) -> bool {
+        self.last_pair = None;
         self.open.take().is_some()
     }
 
@@ -1313,5 +1519,136 @@ mod tests {
             old.generation
         );
         assert!(!session.is_current(old));
+    }
+
+    /// (left photo, right photo) as the layout shows them.
+    fn sides(session: &CompareSession) -> (PhotoId, PhotoId) {
+        let layout = session.layout().unwrap();
+        (layout.sides[0].photo, layout.sides[1].photo)
+    }
+
+    #[test]
+    fn a_layout_starts_paired_with_the_reference_on_the_left() {
+        let mut session = CompareSession::default();
+        assert!(session.layout().is_none(), "closed: nothing to show");
+        session.open(&[1, 2, 3], Some(1), 0.0).unwrap();
+        let layout = session.layout().unwrap();
+        assert_eq!(layout.position, "Photos 1 and 2 of 3");
+        assert!(!layout.pinned && layout.sync_enabled);
+        assert_eq!(layout.active, Side::Left);
+        let [left, right] = layout.sides;
+        assert_eq!((left.pane, left.photo), (Pane::Reference, 1));
+        assert_eq!((right.pane, right.photo), (Pane::Candidate, 2));
+        // Pairs carry no roles and no pins; both sides are shown.
+        assert_eq!((left.role, right.role), ("", ""));
+        assert!(!left.pinned && !right.pinned);
+        assert!(left.visible && right.visible);
+    }
+
+    #[test]
+    fn pinning_the_right_side_swaps_roles_without_moving_photos() {
+        let mut session = CompareSession::default();
+        session.open(&[1, 2, 3], Some(1), 0.0).unwrap();
+        // Pinning the left side keeps the reference where it is.
+        assert!(!session.pin(session.pane_at(Side::Left)));
+        let layout = session.layout().unwrap();
+        assert_eq!(sides(&session), (1, 2));
+        assert_eq!(
+            (layout.sides[0].role, layout.sides[1].role),
+            ("Reference", "Candidate")
+        );
+        assert!(layout.sides[0].pinned && !layout.sides[1].pinned);
+        assert!(layout.pinned && !layout.sync_enabled);
+        assert_eq!(layout.position, "Candidate 1 of 2");
+        session.unpin();
+        // Pinning the right side: its photo becomes the reference on the right.
+        session.show_pair(1, 2);
+        assert!(session.pin(session.pane_at(Side::Right)), "the roles swap");
+        let layout = session.layout().unwrap();
+        assert_eq!(sides(&session), (1, 2), "the photos stay on their sides");
+        assert_eq!(session.side_of(Pane::Reference), Side::Right);
+        assert_eq!(session.pane_at(Side::Left), Pane::Candidate);
+        assert_eq!(
+            (layout.sides[0].role, layout.sides[1].role),
+            ("Candidate", "Reference")
+        );
+        assert!(!layout.sides[0].pinned && layout.sides[1].pinned);
+        // Stepping browses the left (candidate) side; the right stays.
+        session.step_candidate(1);
+        assert_eq!(sides(&session), (3, 2));
+    }
+
+    #[test]
+    fn pairs_start_on_the_left_again_after_a_pin_on_the_right() {
+        // A step after unpinning.
+        let mut session = CompareSession::default();
+        session.open(&[1, 2, 3, 4], Some(1), 0.0).unwrap();
+        session.pin(Pane::Candidate);
+        session.unpin();
+        // Only the browsed side's photo changes (2 stays), yet both sides
+        // reload: 2 moves from the right back to the left.
+        assert_eq!(session.step_candidate(1), Reload::BOTH);
+        assert_eq!(sides(&session), (2, 3));
+        assert_eq!(session.side_of(Pane::Reference), Side::Left);
+        // Back from one pane shown alone.
+        session.pin(Pane::Candidate);
+        session.unpin();
+        session.toggle_solo(Pane::Reference);
+        assert_eq!(session.toggle_solo(Pane::Reference), Reload::BOTH);
+        assert_eq!(session.side_of(Pane::Reference), Side::Left);
+        // Not flipped: nothing extra reloads.
+        session.toggle_solo(Pane::Reference);
+        assert_eq!(session.toggle_solo(Pane::Reference), Reload::NONE);
+    }
+
+    #[test]
+    fn removing_a_shown_photo_after_a_pin_on_the_right_repairs_on_the_left() {
+        let mut session = CompareSession::default();
+        session.open(&[1, 2, 3, 4], Some(1), 0.0).unwrap();
+        session.pin(Pane::Candidate);
+        session.unpin();
+        assert_eq!(sides(&session), (1, 2));
+        assert_eq!(
+            session.photo_removed(1),
+            Removal::Reload(Reload::BOTH),
+            "the new pair shows in gallery order"
+        );
+        assert_eq!(sides(&session), (2, 3));
+        assert_eq!(session.side_of(Pane::Reference), Side::Left);
+    }
+
+    #[test]
+    fn one_pane_alone_hides_the_other_and_counts_its_photo() {
+        let mut session = CompareSession::default();
+        session.open(&[1, 2, 3], Some(1), 0.0).unwrap();
+        session.toggle_solo(Pane::Candidate);
+        let layout = session.layout().unwrap();
+        assert_eq!(layout.position, "Photo 2 of 3");
+        assert!(!layout.sides[0].visible && layout.sides[1].visible);
+        assert_eq!(layout.active, Side::Right);
+    }
+
+    #[test]
+    fn reopening_on_a_photo_of_the_last_pair_shows_it_on_the_same_sides() {
+        let mut session = CompareSession::default();
+        session.open_on_view(&[1, 2, 3, 4], 1, 0.0).unwrap();
+        session.pin(Pane::Candidate);
+        assert_eq!(sides(&session), (1, 2), "2 is pinned on the right");
+        session.close();
+        // Reopened on the right photo: same sides, that photo current.
+        session.open_on_view(&[1, 2, 3, 4], 2, 0.0).unwrap();
+        assert_eq!(sides(&session), (1, 2));
+        assert_eq!(session.layout().unwrap().active, Side::Right);
+        assert_eq!(session.is_paired(), Some(true));
+        session.close();
+        // A photo outside the last pair opens as usual.
+        session.open_on_view(&[1, 2, 3, 4], 3, 0.0).unwrap();
+        assert_eq!(sides(&session), (3, 4));
+        session.close();
+        // A library switch forgets the last pair.
+        session.open_on_view(&[1, 2, 3, 4], 3, 0.0).unwrap();
+        session.library_switched();
+        session.open_on_view(&[1, 2, 3, 4], 4, 0.0).unwrap();
+        assert_eq!(sides(&session), (4, 3), "not the pair (3, 4) shown before");
     }
 }

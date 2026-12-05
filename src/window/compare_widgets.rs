@@ -28,8 +28,8 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 use super::compare_session::{
-    CompareSession, GalleryReturn, OpenRefused, Pane, PaneTicket, PaneView, PhotoId, Reload,
-    Removal, Zoom,
+    CompareLayout, CompareSession, GalleryReturn, OpenRefused, Pane, PaneTicket, PaneView, PhotoId,
+    Reload, Removal, Side, Zoom,
 };
 use super::key_dispatch::KeyCommand;
 use crate::lightbox::Lightbox;
@@ -55,13 +55,6 @@ fn apply_zoom(viewer: &Lightbox, zoom: Zoom) {
 /// Wheel steps closer together than this are one flick: the later ones are
 /// swallowed.
 const WHEEL_PAUSE_MS: u32 = 120;
-
-fn slot(pane: Pane) -> usize {
-    match pane {
-        Pane::Reference => 0,
-        Pane::Candidate => 1,
-    }
-}
 
 fn other(pane: Pane) -> Pane {
     match pane {
@@ -110,15 +103,10 @@ pub(super) struct CompareWidgets {
     /// The ticket each side's load was started with; its photo-ready report
     /// applies the session's view only while that ticket is current.
     loading: [Cell<Option<PaneTicket>>; 2],
-    /// The reference (pinned) photo is on the right side.
-    flipped: Cell<bool>,
     /// Set while the adapter writes the pin buttons.
     pin_syncing: Cell<bool>,
     /// Each side's wheel and touchpad scroll not yet turned into a step.
     wheel: [Cell<f64>; 2],
-    /// The (left, right) photos when Compare last closed: reopened on one
-    /// of them, Compare shows that pair on the same sides.
-    last_pair: Cell<Option<(PhotoId, PhotoId)>>,
     /// This Compare, for handlers that outlive a call.
     me: RefCell<Weak<CompareWidgets>>,
     /// When (event time, ms) the wheel last stepped.
@@ -215,11 +203,9 @@ impl CompareWidgets {
             session: RefCell::new(CompareSession::default()),
             photos: RefCell::new(HashMap::new()),
             loading: [Cell::new(None), Cell::new(None)],
-            flipped: Cell::new(false),
             pin_syncing: Cell::new(false),
             wheel: [Cell::new(0.0), Cell::new(0.0)],
             last_wheel_step: Cell::new(None),
-            last_pair: Cell::new(None),
             me: RefCell::new(Weak::new()),
             syncing: Rc::new(Cell::new(false)),
             hooks: RefCell::new(None),
@@ -403,18 +389,15 @@ impl CompareWidgets {
         }
     }
 
-    /// The side showing `pane`.
+    /// The side (0 left, 1 right) showing `pane`; the session decides.
     fn index(&self, pane: Pane) -> usize {
-        slot(pane) ^ usize::from(self.flipped.get())
+        self.session.borrow().side_of(pane).index()
     }
 
-    /// The pane side `index` shows.
+    /// The pane side `index` shows; the session decides.
     fn pane_at(&self, index: usize) -> Pane {
-        if index ^ usize::from(self.flipped.get()) == 0 {
-            Pane::Reference
-        } else {
-            Pane::Candidate
-        }
+        let side = if index == 0 { Side::Left } else { Side::Right };
+        self.session.borrow().pane_at(side)
     }
 
     fn widgets(&self, pane: Pane) -> &PaneWidgets {
@@ -431,9 +414,9 @@ impl CompareWidgets {
         if !pinned {
             self.session.borrow_mut().unpin();
         } else {
-            let swapped = self.session.borrow_mut().pin(self.pane_at(index));
+            let pane = self.pane_at(index);
+            let swapped = self.session.borrow_mut().pin(pane);
             if swapped {
-                self.flipped.set(!self.flipped.get());
                 // The swap made both sides' tickets stale.
                 for loading in &self.loading {
                     loading.set(None);
@@ -464,14 +447,7 @@ impl CompareWidgets {
     /// is pinned. A pair always starts on the left.
     fn step(&self, direction: i32) {
         let paired = self.session.borrow().is_paired() == Some(true);
-        let solo = self.session.borrow().solo().is_some();
-        let mut reload = self.session.borrow_mut().step_candidate(direction);
-        if paired && !solo && reload != Reload::default() && self.flipped.replace(false) {
-            reload = Reload {
-                reference: true,
-                candidate: true,
-            };
-        }
+        let reload = self.session.borrow_mut().step_candidate(direction);
         self.reload(reload);
         // A new pair opens at Fit; a side that kept its photo goes back too.
         if paired {
@@ -583,9 +559,6 @@ impl CompareWidgets {
     ) -> Result<(), OpenRefused> {
         let ids: Vec<PhotoId> = selection.iter().map(PhotoObject::id).collect();
         self.session.borrow_mut().open(&ids, anchor, scroll)?;
-        if let Some(anchor) = anchor {
-            self.resume_pair(anchor);
-        }
         self.show(selection);
         Ok(())
     }
@@ -602,7 +575,6 @@ impl CompareWidgets {
         self.session
             .borrow_mut()
             .open_on_view(&ids, anchor, scroll)?;
-        self.resume_pair(anchor);
         self.show(view);
         Ok(())
     }
@@ -620,28 +592,8 @@ impl CompareWidgets {
         session.open_on_view(&ids, anchor, scroll)?;
         session.opened_from_viewer();
         drop(session);
-        self.resume_pair(anchor);
         self.show(photos);
         Ok(())
-    }
-
-    /// Opened on `anchor`, one of the last pair shown: show that pair on the
-    /// same sides again, with `anchor` current.
-    fn resume_pair(&self, anchor: PhotoId) {
-        let Some((left, right)) = self.last_pair.get() else {
-            return;
-        };
-        if anchor != left && anchor != right {
-            return;
-        }
-        let mut session = self.session.borrow_mut();
-        if session.show_pair(left, right) {
-            session.set_active(if anchor == right {
-                Pane::Candidate
-            } else {
-                Pane::Reference
-            });
-        }
     }
 
     /// Show the session just opened on `photos`.
@@ -660,8 +612,6 @@ impl CompareWidgets {
         }
         // Each open starts with Sync off.
         self.sync_button.set_active(false);
-        // The reference starts on the left, pinned.
-        self.flipped.set(false);
         self.root.set_visible(true);
         self.reload(Reload {
             reference: true,
@@ -673,16 +623,9 @@ impl CompareWidgets {
 
     /// Escape: leave Compare and put the gallery back.
     pub(super) fn close(&self) {
-        let sides = {
-            let session = self.session.borrow();
-            session
-                .photo(self.pane_at(0))
-                .zip(session.photo(self.pane_at(1)))
-        };
         let Some(gallery) = self.session.borrow_mut().close() else {
             return;
         };
-        self.last_pair.set(sides);
         self.leave(&gallery);
     }
 
@@ -696,8 +639,6 @@ impl CompareWidgets {
 
     /// Another library opened: leave without restoring anything.
     pub(super) fn end(&self) {
-        // The last pair's ids name other photos in the next library.
-        self.last_pair.set(None);
         if self.session.borrow_mut().library_switched() {
             self.teardown();
         }
@@ -847,54 +788,31 @@ impl CompareWidgets {
         }
     }
 
+    /// Draw the session's layout: the position, the toggles and each side's
+    /// header and visibility.
     fn write_headers(&self) {
-        let paired = self.session.borrow().is_paired() == Some(true);
-        // A pin syncs anyway; the toggle is for browsing pairs.
-        self.sync_button.set_sensitive(paired);
-        if paired {
-            if let Some((reference, candidate, count)) = self.session.borrow().pair_position() {
-                let (first, second) = (reference.min(candidate), reference.max(candidate));
-                self.position.set_text(&format!(
-                    "Photos {} and {} of {}",
-                    first + 1,
-                    second + 1,
-                    count
-                ));
-            }
-        } else if let Some((index, count)) = self.session.borrow().candidate_position() {
-            self.position
-                .set_text(&format!("Candidate {} of {}", index + 1, count));
-        }
-        let solo = self.session.borrow().solo();
-        if let (Some(solo), Some((reference, candidate, count))) =
-            (solo, self.session.borrow().pair_position())
-        {
-            let index = match solo {
-                Pane::Reference => reference,
-                Pane::Candidate => candidate,
-            };
-            self.position
-                .set_text(&format!("Photo {} of {}", index + 1, count));
-        }
+        let Some(layout) = self.session.borrow().layout() else {
+            return;
+        };
+        self.render(&layout);
+    }
+
+    fn render(&self, layout: &CompareLayout) {
+        self.sync_button.set_sensitive(layout.sync_enabled);
+        self.position.set_text(&layout.position);
         self.pin_syncing.set(true);
-        self.compare_button.set_active(!paired);
-        for pane in PANES {
-            let widgets = self.widgets(pane);
-            // One pane shown alone fills Compare.
-            widgets
-                .column
-                .set_visible(solo.is_none_or(|solo| solo == pane));
-            widgets.pin.set_active(!paired && pane == Pane::Reference);
+        self.compare_button.set_active(layout.pinned);
+        for (widgets, side) in self.panes.iter().zip(&layout.sides) {
+            widgets.column.set_visible(side.visible);
+            widgets.pin.set_active(side.pinned);
             let text = self
-                .photo(pane)
+                .photos
+                .borrow()
+                .get(&side.photo)
                 .map(|photo| header_text(&photo.filename(), photo.rating(), photo.favorite()))
                 .unwrap_or_default();
             widgets.title.set_text(&text);
-            widgets.role.set_text(match pane {
-                _ if paired => "",
-                Pane::Reference => "Reference",
-                Pane::Candidate => "Candidate",
-            });
+            widgets.role.set_text(side.role);
         }
         self.pin_syncing.set(false);
     }
@@ -1040,18 +958,7 @@ impl CompareWidgets {
     /// browsed to. Compare stays open.
     fn double_clicked(&self, index: usize) {
         let pane = self.pane_at(index);
-        let mut reload = self.session.borrow_mut().toggle_solo(pane);
-        let (back, paired) = {
-            let session = self.session.borrow();
-            (session.solo().is_none(), session.is_paired() == Some(true))
-        };
-        // Pairs start on the left again.
-        if back && paired && self.flipped.replace(false) {
-            reload = Reload {
-                reference: true,
-                candidate: true,
-            };
-        }
+        let reload = self.session.borrow_mut().toggle_solo(pane);
         self.reload(reload);
         self.write_headers();
         self.show_active();
@@ -1159,21 +1066,11 @@ impl CompareWidgets {
     /// with the rest, or closes back to the gallery with fewer than two.
     pub(super) fn photos_removed(&self, ids: &[PhotoId]) {
         for (index, id) in ids.iter().enumerate() {
-            let paired = self.session.borrow().is_paired() == Some(true);
-            let solo = self.session.borrow().solo().is_some();
             let removal = self.session.borrow_mut().photo_removed(*id);
             match removal {
                 Removal::Unchanged => {}
-                Removal::Reload(mut reload) => {
+                Removal::Reload(reload) => {
                     self.photos.borrow_mut().remove(id);
-                    // A new pair shows in gallery order, as a step does.
-                    if paired && !solo && reload != Reload::default() && self.flipped.replace(false)
-                    {
-                        reload = Reload {
-                            reference: true,
-                            candidate: true,
-                        };
-                    }
                     self.reload(reload);
                 }
                 Removal::Closed(mut gallery) => {

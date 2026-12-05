@@ -921,6 +921,42 @@ Facts found for it (2026-12-05):
 - Recipe exposure/WB act on 8-bit sRGB values.
 - On disk: about 40 full-frame Z 5 Lossless NEFs (6040×4032) and 13 Z 5 II HE★; no non-Nikon RAW and no D800, so public fixtures are needed (Q4).
 
+**Approved (owner, 2026-12-05):** candidate 45 and Q1-Q4 as recommended. Extra requirements:
+- Legacy1 kept for old edits; migration to Scene2 is explicit and undoable.
+- Camera profiles extensible beyond dual-illuminant matrices.
+- Verify the camera-space WB and colour transform order.
+- Sensor highlight reconstruction kept separate from scene-linear highlight adjustment.
+- RAW adjustments never applied twice by the existing editor.
+- Explicit memory budgets: full-resolution float buffers, intermediates, Compare, caching, prefetch.
+- No demosaic on a slider move.
+- Bayer and X-Trans both supported; no Bayer assumption.
+- Licensed public fixtures with recorded sources.
+- UI, fast embedded-JPEG browsing and JPEG editing preserved.
+- Adapter removed in 47.
+- No experimental renderers, duplicate pipelines or permanent workarounds.
+- Stop at a failed gate.
+- 45.0 kept practical: 1-2 files per maker or sensor type, parallel downloads with timeouts, fixtures stored persistently outside the repo.
+
+**45.0 Baselines (2026-12-05).**
+- *Fixtures* (`~/.local/share/pic-raw-fixtures/`, outside the repository; `SOURCES.md` there lists URL, CC0 licence and sha256; `fetch.py` downloads in parallel with connect and total timeouts and reuses verified files). Source: raw.pixls.us, CC0 1.0. Files: Canon EOS 6D CR2, Canon EOS RP CR3, Sony ILCE-7M3 ARW (14-bit compressed), Fujifilm X-T3 RAF (X-Trans), Ricoh GR III DNG, Panasonic DC-G9 RW2. All six downloaded and verified; none skipped.
+- *Golden gate A1* (`src/edit/raw_golden_tests.rs`, ignored; `PIC_RAW_GOLDEN=<dir>`, `PIC_RAW_GOLDEN_RECORD=1` records). For each input it hashes (blake3, with size and provenance) viewer Fit, native/editor base, and export at full size and 1600 px, each without a recipe and with a sample recipe: 6 surfaces.
+  - Inputs: Z 5 Lossless full frame DSC_1255 (ISO 1100) and DSC_1284 (most clipped highlights in the set, 0.34 %); Z 5 DX crop; Z 5 II HE★ DSC_0034; and five of the fixtures (Canon CR2 and CR3, Sony, Fujifilm, Ricoh DNG).
+  - 54 hashes, 13 s. A second run matched exactly.
+- *What today's outputs show:*
+  - non-Nikon RAWs render their embedded preview on every surface, including export: Canon 6D at 160×120, Sony A7 III at 1616×1080, Fujifilm X-T3 at 4416×2944, Canon RP and Ricoh at full size;
+  - Z 5 HE★ exports are the camera JPEG (44);
+  - Nikon Lossless full-size exports are 4016×6016 from the sensor.
+
+  Legacy1 must keep all of this byte for byte. The owner's library has only Nikon RAWs, so only Nikon edits are affected in practice.
+- *Live app* (`cargo run` debug, Xvfb/cairo, DSC_1255 full frame, one run):
+  - Fit: camera JPEG 20 ms; RSS 216 MB.
+  - 1:1: `nef_scene_v2` 644 ms (unpack 147 ms, PPG demosaic 265 ms); peak RSS 792 MB.
+  - Editor: base 4016×6016 (native) from the source cache; peak RSS 1022 MB.
+  - Exposure drag, CPU fallback because "auto_needs_native_view": tone about 85 ms and job about 106 ms per frame at 24 MP.
+
+  These are the reference numbers for A3/A5/A9. A5 is restated in the design (the editor works at native size).
+- *Not done in 45.0 (deliberately):* darktable-cli/rawtherapee-cli reference renders (diagnostic only; run in 45.4 against Scene2); repeated benchmarks.
+
 ### 44 · RAW source module (started 2026-12-05, branch `feature/raw-pipeline-282`, issue #282)
 Owner, 2026-12-05: approved 44 → 45 → 46 → 47 with independent validation gates. Non-negotiable: 47 is part of the final architecture (the 8-bit adapter is temporary); JPEG editing, embedded-JPEG browsing speed and existing RAW recipes preserved, no silent change to edited photos; one rendering architecture with CPU and GPU backends; scene-linear float without premature clipping or quantisation; no mandatory proprietary decoder, HE/HE★ must not block the rest; public RAW fixtures where needed, no ColorChecker required; all work under #282 (reference old issues, do not reopen); baselines, acceptance, decisions and limitations recorded here; verify with real Z 5, Z 5 II and other brands; RAW editing not called complete until high precision, consistency, GPU/CPU parity and export quality are validated. Small reversible commits on this branch; no merge without approval. Owner, 2026-12-05: "if jpg editing can benefit from this it's a plus and can be added or supersede the editing code" → the float renderer of 45/47 is meant to become the renderer for JPEG too, behind a parity gate (existing JPEG edits within ±1/255 or the change is versioned, never silent).
 

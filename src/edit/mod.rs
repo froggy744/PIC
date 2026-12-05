@@ -11,6 +11,8 @@ pub mod model;
 pub mod overlay_store;
 pub mod overlays;
 pub mod quick_save;
+#[cfg(test)]
+mod raw_golden_tests;
 pub mod render;
 pub mod rotation;
 pub mod text_render;

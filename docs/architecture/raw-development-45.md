@@ -1,6 +1,6 @@
 # Candidate 45 · RAW development engine (design, issue #282)
 
-Status: **proposal, 2026-12-05, no code yet.** It replaces nothing until the owner approves. Builds on candidate 44 (RAW source module, closed). Prepares candidates 46 (developed-source cache across sizes) and 47 (8-bit adapter removed, float tone, LiveGPU RGBA16F).
+Status: **approved 2026-12-05 (Q1-Q4 as recommended); 45.0 done.** It replaces nothing until the owner approves. Builds on candidate 44 (RAW source module, closed). Prepares candidates 46 (developed-source cache across sizes) and 47 (8-bit adapter removed, float tone, LiveGPU RGBA16F).
 
 ## 1. What the code does today (verified 2026-12-05)
 
@@ -159,7 +159,7 @@ Each stage is one or more small commits with `[skip ci]`, independently reversib
 - **A2 JPEG:** unchanged; JPEG paths never enter the engine; existing JPEG render tests pass unchanged.
 - **A3 Browsing:** grid and unedited Fit p95 ≤ 5 % slower than the baseline. The trace shows no engine call at Fit.
 - **A4 Precision:** f32 from stage 2 to stage 11. One quantisation (the adapter), enforced by the guard test. Values > 1.0 reach the look (unit test). The only early clamp is rawler's black clamp (documented).
-- **A5 Slider latency:** a RAW slider change reruns stages 6-12 only (trace: no `develop_sensor` line). Editor frame p95 < 33 ms on CPU at preview size, measured on the live app.
+- **A5 Slider latency:** a RAW slider change reruns stages 6-12 only (trace: no `develop_sensor` line). The editor edits at **native size** (45.0 finding; not "preview size" as first written). An interactive RAW-slider frame must cost no more than today's display-slider frame on the same machine: 45.0 baseline about 106 ms per job (85 ms tone) on a 24 MP Z 5, CPU, Xvfb, debug build. If the RAW stages exceed that, the drag renders a screen-size draft and the native frame follows on release. GPU speed is 47's gate.
 - **A6 Highlights:** on a blown-highlight Z 5 Lossless and a synthetic CFA fixture, clipped areas show no magenta/cyan (|a\*|, |b\*| < 3 in fully clipped regions), a continuous transition into unclipped neighbours, and unclipped photosites bit-unchanged by reconstruction.
 - **A7 Colour:** as-shot neutral objects stay neutral (|a\*|, |b\*| < 2). ΔE2000 against darktable-cli/rawtherapee-cli is reported as a diagnostic, not a gate (no ColorChecker required).
 - **A8 Parity (PIC against PIC):** half-size develop vs full-size downscaled: mean ΔE2000 < 1, p99 < 3. Editor preview vs export at the same size: mean ΔE2000 < 0.5.

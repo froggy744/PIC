@@ -67,7 +67,7 @@ pub fn save_copy(job: &ExportJob) -> Result<PathBuf> {
 /// pick one of those: a 4K screenshot then pastes as 30+ MB, over chat
 /// apps' attachment limits, although the same image saves as a few MB.
 pub fn clipboard_png(job: &ExportJob) -> Result<Vec<u8>> {
-    encode_png(&render_job(job)?)
+    encode_png(&render_job(job)?.image)
 }
 
 /// Render `job` off the main thread and put it on `clipboard` as PNG

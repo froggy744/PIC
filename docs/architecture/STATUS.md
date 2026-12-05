@@ -923,6 +923,30 @@ Grilling (owner: "employ skill to answer your own questions", 2026-12-05; answer
 - Checks: `cargo check --locked` and `--tests` clean; `raw_source::tests` 3 + 1 ignored pass; `embedded_nef_fit_never_reuses_sensor_cache_frame` passes; owner guard: the 8 known hits only.
 - Limitations left for later steps: the editor and export do not show the notice yet (export logs it under `PICASA_TRACE`); the lightbox display texture cache does not carry the notice on a cache hit; a 12-bit Z 5 II NEF is classified (`UnsupportedCameraMode`) but not tested on a real file (none on disk); no live-app check yet of the notice (manual check handed to the owner).
 
+*Step 2 (2026-12-05): source provenance travels with the pixels; every surface says the same thing.*
+- Owner's brief: provenance and the typed reason travel with the decoded image through caches, rendering and export; no RAW detection or warning logic per UI component; lightbox notice persistent incl. cache hits; editor unobtrusive; export results name the fallback; audit Print and Collage; notices clear on supported photos; malformed and cancelled never fall back; supported RAW rendering and browsing speed preserved; minimal UI (no modal, no permanent banner).
+- D8 One value, `thumbnail::SourceProvenance` (`Decoded` | `CameraJpegFallback(RawFailure)`), produced only by the RAW source module; its `notice(NoticeSurface::{Viewer, Editor})` and `export_summary(n)` hold every word shown. UI code only displays them.
+- D9 The notice describes the pixels on screen. RAW thumbnails and Fit come from the camera JPEG by design for every NEF, so they are `Decoded` and say nothing; the notice appears where sensor pixels were wanted (1:1, a zoom at or past the JPEG size, Edit, Export).
+- D10 Lightbox: the provenance is attached to the GTK texture made from a decode result (`viewer_result_texture`, `tag_texture_provenance`), so the display cache, the native 1:1 texture, zoom renders and restore-Fit keep it with no extra plumbing; one `notify::paintable` handler per pane (`ViewerPane::new`) calls `OfflinePresentation::show_provenance`. Offline, missing and corrupt messages outrank it (explicit `offline_message` state, not widget visibility); `online()` at navigation start keeps a provenance notice until the next texture replaces it.
+- D11 Editor: the preview worker's base and geometry caches keep the provenance; the existing dim bottom-left status label (problems only) shows "Editing the camera JPEG — RAW sensor data not supported (…)"; any other frame hides it.
+- D12 Export: `render_job` returns `RenderedExport { image, provenance }`; render callbacks may return either that or a plain image (`Into<RenderedExport>`), so test renders are unchanged; `export_job_to*` return the provenance; `BatchExportOutcome::camera_jpeg_fallbacks` lists the source paths and the summary gets one extra line ("1 RAW photo exported from its camera JPEG (RAW sensor data not supported)").
+- Audit (Print, Collage and the rest): Print (`window/print.rs`) renders each photo through `render_for_export` at full size. Before step 1 an HE★ photo failed and was skipped silently (`filter_map(.ok())`); it now prints from the 6048×4032 camera JPEG, with no notice in the print dialog. Collage (`collage/render.rs`, `collage/editor.rs`) decodes at cell size, so every NEF uses the camera JPEG as at Fit; a cell at or past the JPEG size falls back like the viewer; no notice for composed cells. Wallpaper (`photo_actions.rs`) is the same as Print. Quick Save and Copy use `render_job`; the editor already shows the notice while editing. The screensaver decodes at screen size, so it uses the Fit path.
+- Checks: `cargo check --locked` and `--tests` clean. Unit: `raw_source` 5 tests and `batch_export_reports_camera_jpeg_fallbacks`; with the existing `export_batch::` and editor-preview tests, 28 passed. Real files (ignored):
+  - `unsupported_nef_codec_decodes_native_size_from_the_camera_jpeg` (Z 5 II HE★) checks:
+    - native size is a fallback;
+    - Fit is `Decoded`;
+    - a 1600 px export through the half-size path is a fallback;
+    - the editor base is a fallback;
+    - a cancelled decode is an error classified `Cancelled`.
+  - `malformed_raw_never_hides_behind_its_camera_jpeg` (Z 5 Lossless, plus a copy truncated to 90 % whose camera JPEG still decodes): the supported file is `Decoded`, and the truncated copy is an error that does not fall back.
+  - Display, one process each: `raw_fallback_notice_follows_the_texture_on_screen` (shown, kept at navigation start, cleared by a supported texture, shown again on a cached texture, outranked by an offline message), `offline_lightbox_shows_cached_thumbnail_instead_of_blank` and `offline_preview_handles_disconnect_during_open_but_not_corrupt_originals` pass. Owner guard: the 8 known hits.
+- Test note: under Xvfb, GTK reports the lightbox's overlay notice label as hidden whatever it is set to (the older offline tests read only its text), so the display test reads the presentation's own state. Whether the label actually shows is left to the manual check.
+- Remaining before 44 is closed:
+  - the owner's live-app check (Z 5 II HE★: 1:1 shows the notice without the corrupt badge; Edit shows the dim line; a one-photo export summary names it; stepping to a supported photo clears it);
+  - no real 12-bit Z 5 II NEF (classification unit-tested only);
+  - the network-share NEF fallback is wired but not run against a share.
+- Supported RAW and browsing: the supported decode path and the thumbnail/Fit path are unchanged. New per-frame cost is one GObject data lookup when the lightbox paintable changes. Not re-benchmarked.
+
 ### RAW editing review (round seven, issue #282, recorded 2026-12-05)
 Owner's brief (#282): reopen every GPU/RAW attempt, filter out what was used and tested, design one sustainable RAW pipeline; audit and architecture first, no code until approved. Report: [`architecture-review-2026-12-05-raw.html`](architecture-review-2026-12-05-raw.html).
 

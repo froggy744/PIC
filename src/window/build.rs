@@ -4525,6 +4525,10 @@ fn watch_export_progress(
                             outcome.exported, outcome.skipped, outcome.failed
                         )
                     };
+                    let summary = match outcome.camera_jpeg_summary() {
+                        Some(fallbacks) => format!("{summary}\n{fallbacks}"),
+                        None => summary,
+                    };
                     for error in outcome.errors.iter().take(5) {
                         eprintln!("Export issue: {error}");
                     }
@@ -4629,10 +4633,11 @@ fn start_photo_export_single(
                 )
             };
             match result {
-                Ok(()) => crate::edit::export_batch::BatchExportOutcome {
-                    exported: 1,
-                    ..Default::default()
-                },
+                Ok(provenance) => {
+                    let mut outcome = crate::edit::export_batch::BatchExportOutcome::default();
+                    outcome.record_export(&job, &provenance);
+                    outcome
+                }
                 Err(error) => crate::edit::export_batch::BatchExportOutcome {
                     failed: 1,
                     errors: vec![format!("{}: {error:#}", job.source_path)],

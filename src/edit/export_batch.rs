@@ -218,17 +218,51 @@ pub struct BatchExportOutcome {
     pub skipped: usize,
     pub failed: usize,
     pub errors: Vec<String>,
+    /// Exported RAW photos rendered from their camera JPEG because their
+    /// sensor data is unsupported (candidate 44).
+    pub camera_jpeg_fallbacks: Vec<String>,
 }
 
-pub fn render_job(job: &ExportJob) -> Result<RgbaImage> {
-    super::render::render_for_export(
+impl BatchExportOutcome {
+    /// Count one exported photo and where its pixels came from.
+    pub fn record_export(&mut self, job: &ExportJob, provenance: &crate::thumbnail::SourceProvenance) {
+        self.exported += 1;
+        if provenance.is_camera_jpeg_fallback() {
+            self.camera_jpeg_fallbacks.push(job.source_path.clone());
+        }
+    }
+
+    /// The export summary's line about camera-JPEG fallbacks, if any.
+    pub fn camera_jpeg_summary(&self) -> Option<String> {
+        crate::thumbnail::SourceProvenance::export_summary(self.camera_jpeg_fallbacks.len())
+    }
+}
+
+/// An export render: the pixels and where they came from.
+pub struct RenderedExport {
+    pub image: RgbaImage,
+    pub provenance: crate::thumbnail::SourceProvenance,
+}
+
+impl From<RgbaImage> for RenderedExport {
+    fn from(image: RgbaImage) -> Self {
+        Self {
+            image,
+            provenance: Default::default(),
+        }
+    }
+}
+
+pub fn render_job(job: &ExportJob) -> Result<RenderedExport> {
+    let (image, provenance) = super::render::render_for_export_sourced(
         &job.source_path,
         job.rotation,
         &job.edit_recipe,
         job.source_width,
         job.source_height,
         job.max_edge,
-    )
+    )?;
+    Ok(RenderedExport { image, provenance })
 }
 
 /// Stage an export in the destination directory. A completed output
@@ -327,37 +361,39 @@ fn publish_export(staging: &Path, destination: &Path, replace_existing: bool) ->
 /// Render and save one job to an exact destination path (caller resolves it).
 /// A full output is written beside the final path first and renamed only
 /// after encoding succeeds, preserving existing files on a failed export.
-pub fn export_job_to<F>(
+pub fn export_job_to<F, R>(
     job: &ExportJob,
     destination: &Path,
     max_edge: u32,
     quality: u8,
     format: ExportFormat,
     render: &F,
-) -> Result<()>
+) -> Result<crate::thumbnail::SourceProvenance>
 where
-    F: Fn(&ExportJob) -> Result<RgbaImage>,
+    F: Fn(&ExportJob) -> Result<R>,
+    R: Into<RenderedExport>,
 {
     export_job_to_inner(job, destination, max_edge, quality, format, false, render)
 }
 
 /// Export to an exact path after the user has explicitly confirmed replacing
 /// an existing destination. The staged file is still published atomically.
-pub fn export_job_to_confirmed_replace<F>(
+pub fn export_job_to_confirmed_replace<F, R>(
     job: &ExportJob,
     destination: &Path,
     max_edge: u32,
     quality: u8,
     format: ExportFormat,
     render: &F,
-) -> Result<()>
+) -> Result<crate::thumbnail::SourceProvenance>
 where
-    F: Fn(&ExportJob) -> Result<RgbaImage>,
+    F: Fn(&ExportJob) -> Result<R>,
+    R: Into<RenderedExport>,
 {
     export_job_to_inner(job, destination, max_edge, quality, format, true, render)
 }
 
-fn export_job_to_inner<F>(
+fn export_job_to_inner<F, R>(
     job: &ExportJob,
     destination: &Path,
     max_edge: u32,
@@ -365,9 +401,10 @@ fn export_job_to_inner<F>(
     format: ExportFormat,
     replace_existing: bool,
     render: &F,
-) -> Result<()>
+) -> Result<crate::thumbnail::SourceProvenance>
 where
-    F: Fn(&ExportJob) -> Result<RgbaImage>,
+    F: Fn(&ExportJob) -> Result<R>,
+    R: Into<RenderedExport>,
 {
     let trace = std::env::var_os("PICASA_TRACE").is_some();
     let export_started = std::time::Instant::now();
@@ -378,10 +415,14 @@ where
         );
     }
     let stage_started = std::time::Instant::now();
-    let rendered = render(&ExportJob {
+    let RenderedExport {
+        image: rendered,
+        provenance,
+    } = render(&ExportJob {
         max_edge,
         ..job.clone()
-    })?;
+    })?
+    .into();
     if trace {
         eprintln!(
             "PIC_EXPORT stage=render_callback elapsed_ms={:.3} size={}x{}",
@@ -449,7 +490,7 @@ where
     if result.is_err() {
         let _ = std::fs::remove_file(staging);
     }
-    result
+    result.map(|()| provenance)
 }
 
 /// Export every job into `folder`, skipping missing sources, continuing after
@@ -458,7 +499,7 @@ where
 /// `on_progress(done, total, file_name, failed)` runs after each item so the
 /// UI can show a live `n / total` count. When `cancel` is set, the batch stops
 /// before the next job; already-written files stay on disk.
-pub fn run_batch_export<F, P>(
+pub fn run_batch_export<F, R, P>(
     jobs: &[ExportJob],
     folder: &Path,
     max_edge: u32,
@@ -469,7 +510,8 @@ pub fn run_batch_export<F, P>(
     cancel: Option<&AtomicBool>,
 ) -> BatchExportOutcome
 where
-    F: Fn(&ExportJob) -> Result<RgbaImage>,
+    F: Fn(&ExportJob) -> Result<R>,
+    R: Into<RenderedExport>,
     P: FnMut(usize, usize, &str, usize),
 {
     run_batch_export_with_overwrite(
@@ -488,7 +530,7 @@ where
 /// Batch export with an explicit policy for destination files that already
 /// exist. When replacement is disabled, existing and duplicate names receive
 /// a numeric suffix as in `run_batch_export`.
-pub fn run_batch_export_with_overwrite<F, P>(
+pub fn run_batch_export_with_overwrite<F, R, P>(
     jobs: &[ExportJob],
     folder: &Path,
     max_edge: u32,
@@ -500,7 +542,8 @@ pub fn run_batch_export_with_overwrite<F, P>(
     cancel: Option<&AtomicBool>,
 ) -> BatchExportOutcome
 where
-    F: Fn(&ExportJob) -> Result<RgbaImage>,
+    F: Fn(&ExportJob) -> Result<R>,
+    R: Into<RenderedExport>,
     P: FnMut(usize, usize, &str, usize),
 {
     let total = jobs.len();
@@ -532,7 +575,7 @@ where
             export_job_to(job, &destination, max_edge, quality, format, &render)
         };
         match result {
-            Ok(()) => outcome.exported += 1,
+            Ok(provenance) => outcome.record_export(job, &provenance),
             Err(error) => {
                 outcome.failed += 1;
                 outcome
@@ -549,7 +592,7 @@ where
 /// reserved before workers start, while each worker renders and publishes one
 /// independent photo at a time. Progress callbacks run on the caller thread.
 #[cfg(any(test, debug_assertions))]
-pub fn run_batch_export_with_workers<F, P>(
+pub fn run_batch_export_with_workers<F, R, P>(
     jobs: &[ExportJob],
     folder: &Path,
     max_edge: u32,
@@ -561,7 +604,8 @@ pub fn run_batch_export_with_workers<F, P>(
     cancel: Option<&AtomicBool>,
 ) -> BatchExportOutcome
 where
-    F: Fn(&ExportJob) -> Result<RgbaImage> + Sync,
+    F: Fn(&ExportJob) -> Result<R> + Sync,
+    R: Into<RenderedExport>,
     P: FnMut(usize, usize, &str, usize),
 {
     run_batch_export_with_workers_and_overwrite(
@@ -579,7 +623,7 @@ where
 }
 
 /// Concurrent batch export with an explicit existing-file replacement policy.
-pub fn run_batch_export_with_workers_and_overwrite<F, P>(
+pub fn run_batch_export_with_workers_and_overwrite<F, R, P>(
     jobs: &[ExportJob],
     folder: &Path,
     max_edge: u32,
@@ -592,7 +636,8 @@ pub fn run_batch_export_with_workers_and_overwrite<F, P>(
     cancel: Option<&AtomicBool>,
 ) -> BatchExportOutcome
 where
-    F: Fn(&ExportJob) -> Result<RgbaImage> + Sync,
+    F: Fn(&ExportJob) -> Result<R> + Sync,
+    R: Into<RenderedExport>,
     P: FnMut(usize, usize, &str, usize),
 {
     if workers <= 1 || jobs.len() <= 1 {
@@ -683,7 +728,7 @@ where
         for (index, result) in receiver {
             completed += 1;
             match result {
-                Ok(()) => outcome.exported += 1,
+                Ok(provenance) => outcome.record_export(&jobs[index], &provenance),
                 Err(None) => {
                     outcome.skipped += 1;
                     outcome
@@ -731,6 +776,61 @@ pub fn default_export_quality() -> u8 {
 mod tests {
     use super::*;
     use crate::edit::model::CropRect;
+
+    /// A RAW exported from its camera JPEG is named in the export result,
+    /// with one summary line; supported photos and failures are not.
+    #[test]
+    fn batch_export_reports_camera_jpeg_fallbacks() {
+        let folder = std::env::temp_dir().join(format!(
+            "pic-export-provenance-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        let source = |name: &str| {
+            let path = folder.join(name);
+            std::fs::write(&path, b"source").unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let jobs = [
+            ExportJob::from_record(source("he.NEF"), 0, "".into(), 2, 2, "he.jpg"),
+            ExportJob::from_record(source("ok.NEF"), 0, "".into(), 2, 2, "ok.jpg"),
+            ExportJob::from_record(source("bad.NEF"), 0, "".into(), 2, 2, "bad.jpg"),
+        ];
+        let out = folder.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let fallback = crate::thumbnail::SourceProvenance::CameraJpegFallback(
+            crate::thumbnail::RawFailure::UnsupportedCompression(
+                "NEF compression Some(HighEfficencyStar) is not supported".into(),
+            ),
+        );
+        let render = |job: &ExportJob| -> Result<RenderedExport> {
+            let image = RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]));
+            if job.source_path.ends_with("bad.NEF") {
+                anyhow::bail!("malformed");
+            }
+            let provenance = if job.source_path.ends_with("he.NEF") {
+                fallback.clone()
+            } else {
+                Default::default()
+            };
+            Ok(RenderedExport { image, provenance })
+        };
+
+        let outcome =
+            run_batch_export(&jobs, &out, 0, 90, ExportFormat::Jpeg, render, |_, _, _, _| {}, None);
+
+        assert_eq!((outcome.exported, outcome.failed), (2, 1));
+        assert_eq!(outcome.camera_jpeg_fallbacks, vec![jobs[0].source_path.clone()]);
+        assert_eq!(
+            outcome.camera_jpeg_summary().as_deref(),
+            Some("1 RAW photo exported from its camera JPEG (RAW sensor data not supported)")
+        );
+        std::fs::remove_dir_all(folder).ok();
+    }
 
     #[test]
     fn edited_name_gets_edit_suffix() {
@@ -964,7 +1064,7 @@ mod tests {
 
         let result =
             export_job_to_confirmed_replace(&job, &destination, 0, 92, ExportFormat::Png, &|_| {
-                anyhow::bail!("synthetic render failure")
+                Err::<RgbaImage, _>(anyhow::anyhow!("synthetic render failure"))
             });
 
         assert!(result.is_err());
@@ -1660,7 +1760,7 @@ mod tests {
             "raw.NEF",
         );
         let expected =
-            render_job(&job).expect("RAW viewer decode and CPU Edit rendering must succeed");
+            render_job(&job).expect("RAW viewer decode and CPU Edit rendering must succeed").image;
         assert!(
             expected.width().min(expected.height()) >= 1500,
             "RAW Export appears to have used a small thumbnail: {}x{}",

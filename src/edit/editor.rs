@@ -1568,7 +1568,7 @@ pub fn build(
                                     busy.set_visible(false);
                                 }
                                 match result {
-                                    Ok((result_generation, width, height, pixels)) => {
+                                    Ok((result_generation, width, height, pixels, provenance)) => {
                                         if result_generation != current_generation {
                                             return glib::ControlFlow::Break;
                                         }
@@ -1685,7 +1685,18 @@ pub fn build(
                                                 canvas_zoom.get(),
                                             );
                                         }
-                                        status.set_visible(false);
+                                        // Only problems are reported here; a RAW
+                                        // edited from its camera JPEG is one
+                                        // (candidate 44). Any other frame clears it.
+                                        match provenance.notice(
+                                            crate::thumbnail::NoticeSurface::Editor,
+                                        ) {
+                                            Some(notice) => {
+                                                status.set_text(&notice);
+                                                status.set_visible(true);
+                                            }
+                                            None => status.set_visible(false),
+                                        }
                                         crop_overlay.queue_draw();
                                         overlay_layer.queue_draw();
                                         draw_layer.queue_draw();

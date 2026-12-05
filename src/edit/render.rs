@@ -251,8 +251,19 @@ pub fn decode_base_for_viewer(
     width: u32,
     height: u32,
 ) -> Result<RgbaImage> {
-    let image = crate::thumbnail::decode_for_viewer(reference, width.max(1), height.max(1))?;
-    Ok(apply_library_rotation(image, rotation))
+    decode_base_for_viewer_sourced(reference, rotation, width, height).map(|(image, _)| image)
+}
+
+/// [`decode_base_for_viewer`] plus where the pixels came from (candidate 44).
+pub fn decode_base_for_viewer_sourced(
+    reference: &str,
+    rotation: i32,
+    width: u32,
+    height: u32,
+) -> Result<(RgbaImage, crate::thumbnail::SourceProvenance)> {
+    let (image, provenance) =
+        crate::thumbnail::decode_for_viewer_sourced(reference, width.max(1), height.max(1))?;
+    Ok((apply_library_rotation(image, rotation), provenance))
 }
 
 pub fn render_for_viewer(
@@ -285,6 +296,28 @@ pub fn render_for_export(
     source_height: i64,
     max_edge: u32,
 ) -> Result<RgbaImage> {
+    render_for_export_sourced(
+        reference,
+        rotation,
+        edit_recipe,
+        source_width,
+        source_height,
+        max_edge,
+    )
+    .map(|(image, _)| image)
+}
+
+/// [`render_for_export`] plus where the source pixels came from, so Export
+/// and Print can say when a RAW was rendered from its camera JPEG
+/// (candidate 44).
+pub fn render_for_export_sourced(
+    reference: &str,
+    rotation: i32,
+    edit_recipe: &str,
+    source_width: i64,
+    source_height: i64,
+    max_edge: u32,
+) -> Result<(RgbaImage, crate::thumbnail::SourceProvenance)> {
     let trace = std::env::var_os("PICASA_TRACE").is_some();
     let render_started = std::time::Instant::now();
     // Never use a portrait-only viewport for a landscape source or vice
@@ -310,7 +343,7 @@ pub fn render_for_export(
     // independently so slow decode, pixel processing, and overlay work are
     // distinguishable in one PICASA_TRACE run.
     let decode_started = std::time::Instant::now();
-    let decoded = if crate::image_format::uses(reference, crate::image_format::DecoderKind::Raw) {
+    let (decoded, provenance) = if crate::image_format::uses(reference, crate::image_format::DecoderKind::Raw) {
         // The output long edge is this fraction of the decoded long edge
         // (straighten and crop shrink it); the aspect comes from the catalog.
         let output_fraction = if source_width > 0 && source_height > 0 {
@@ -334,7 +367,7 @@ pub fn render_for_export(
         } else {
             (u32::MAX, u32::MAX)
         };
-        crate::thumbnail::decode_for_viewer(reference, width.max(1), height.max(1))?
+        crate::thumbnail::decode_for_viewer_sourced(reference, width.max(1), height.max(1))?
     };
     let decode_elapsed = decode_started.elapsed();
     let mut observer = ExportTrace {
@@ -356,7 +389,7 @@ pub fn render_for_export(
             output.height(),
         );
     }
-    Ok(output)
+    Ok((output, provenance))
 }
 
 /// Export's `PIC_EXPORT stage=` lines. `decode_rotate` keeps its old meaning

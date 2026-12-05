@@ -313,6 +313,14 @@ impl ViewerPane {
         let decode_cancel: Rc<RefCell<Option<Arc<ViewerRequestLease>>>> =
             Rc::new(RefCell::new(None));
         let offline = OfflinePresentation::new(root, photos, index);
+        // The provenance notice follows the texture on screen, whichever
+        // cache or lane put it there (candidate 44).
+        let offline_for_notice = Rc::downgrade(&offline);
+        picture.connect_paintable_notify(move |picture| {
+            if let Some(offline) = offline_for_notice.upgrade() {
+                offline.show_provenance(&texture_provenance(picture.paintable().as_ref()));
+            }
+        });
         Self {
             id: crate::thumbnail::ViewerPaneId::next(),
             offline,

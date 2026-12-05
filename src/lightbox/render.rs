@@ -332,14 +332,7 @@ fn start_zoom_texture(
 
         if let Ok(result) = result {
             let texture_started = std::time::Instant::now();
-            let bytes = result.pixels.clone();
-            let texture = gtk::gdk::MemoryTexture::new(
-                result.width as i32,
-                result.height as i32,
-                gtk::gdk::MemoryFormat::R8g8b8a8,
-                &bytes,
-                result.width as usize * 4,
-            );
+            let texture = viewer_result_texture(&result);
             viewer_trace(format!(
                 "stage=memory_texture_create elapsed_ms={:.3} size={}x{} bytes={} uri={}",
                 texture_started.elapsed().as_secs_f64() * 1000.0,
@@ -629,18 +622,8 @@ fn show_photo(
                 if waiting_for_raw_native {
                     set_raw_loading_spinner(&root, false);
                 }
-                if let Some(notice) = result.raw_notice.as_deref() {
-                    offline.raw_fallback(notice);
-                }
                 let display_started = std::time::Instant::now();
-                let bytes = result.pixels.clone();
-                let texture = gtk::gdk::MemoryTexture::new(
-                    result.width as i32,
-                    result.height as i32,
-                    gtk::gdk::MemoryFormat::R8g8b8a8,
-                    &bytes,
-                    result.width as usize * 4,
-                );
+                let texture = viewer_result_texture(&result);
                 viewer_trace(format!(
                     "stage=memory_texture_create elapsed_ms={:.3} size={}x{} bytes={} uri={}",
                     display_started.elapsed().as_secs_f64() * 1000.0,
@@ -1031,7 +1014,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                 owner: request_for_worker.id,
                 active: &active,
             };
-            let result = crate::thumbnail::decode_for_viewer_with_raw_notice(
+            let result = crate::thumbnail::decode_for_viewer_with_provenance(
                 &worker_key.path,
                 worker_key.target_width,
                 worker_key.target_height,
@@ -1039,7 +1022,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                 Some(&retention),
                 &cancelled,
             )
-            .and_then(|(image, raw_notice)| {
+            .and_then(|(image, provenance)| {
                 if cancelled() {
                     anyhow::bail!("viewer request cancelled after base decode");
                 }
@@ -1083,7 +1066,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                     width,
                     height,
                     pixels,
-                    raw_notice,
+                    provenance,
                 }))
             })
             .map_err(|error| Arc::from(error.to_string()));
@@ -1117,6 +1100,22 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
             Err(Arc::from("could not start lightbox decode thread")),
         );
     }
+}
+
+/// The display texture for a decode result. Its source provenance is
+/// attached to the texture, so every cache that keeps the texture (display,
+/// native 1:1, zoom) keeps it too, and the pane's notice follows whatever
+/// texture is on screen (candidate 44).
+fn viewer_result_texture(result: &ViewerDecodeResult) -> gtk::gdk::MemoryTexture {
+    let texture = gtk::gdk::MemoryTexture::new(
+        result.width as i32,
+        result.height as i32,
+        gtk::gdk::MemoryFormat::R8g8b8a8,
+        &result.pixels,
+        result.width as usize * 4,
+    );
+    tag_texture_provenance(&texture, &result.provenance);
+    texture
 }
 
 fn display_texture_cache_lookup(
@@ -1431,14 +1430,7 @@ fn prefetch_display_texture(
             lease.release();
             return;
         };
-        let bytes = result.pixels.clone();
-        let texture = gtk::gdk::MemoryTexture::new(
-            result.width as i32,
-            result.height as i32,
-            gtk::gdk::MemoryFormat::R8g8b8a8,
-            &bytes,
-            result.width as usize * 4,
-        );
+        let texture = viewer_result_texture(&result);
         display_texture_cache_insert(
             &cache_for_result,
             cache_path,

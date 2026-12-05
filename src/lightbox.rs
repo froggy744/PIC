@@ -154,9 +154,9 @@ struct ViewerDecodeResult {
     height: u32,
     /// Built on the decode worker so the GTK thread never copies pixels.
     pixels: gtk::glib::Bytes,
-    /// Set when a RAW file's sensor data is unsupported and its camera JPEG
-    /// is shown instead (candidate 44).
-    raw_notice: Option<String>,
+    /// Where the pixels came from: a RAW shown from its camera JPEG because
+    /// its sensor data is unsupported says so (candidate 44).
+    provenance: crate::thumbnail::SourceProvenance,
 }
 
 type ViewerDecodeOutcome = Result<Arc<ViewerDecodeResult>, Arc<str>>;

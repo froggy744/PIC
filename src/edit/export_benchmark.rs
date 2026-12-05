@@ -115,15 +115,17 @@ fn bench_resizers(jobs: &[ExportJob], max_edge: u32) -> Result<()> {
     let mut rendered_count = 0usize;
     let render_started = Instant::now();
     for job in jobs {
-        let rendered = export_batch::render_job(job).with_context(|| {
-            format!(
-                "render failed for {}",
-                Path::new(&job.source_path)
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-            )
-        })?;
+        let rendered = export_batch::render_job(job)
+            .with_context(|| {
+                format!(
+                    "render failed for {}",
+                    Path::new(&job.source_path)
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                )
+            })?
+            .image;
         let mut outputs = Vec::with_capacity(methods.len());
         for (index, method) in methods.iter().copied().enumerate() {
             // Exclude the input clone from resize timing; real Export already

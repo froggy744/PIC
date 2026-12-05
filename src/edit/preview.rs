@@ -5,6 +5,7 @@ struct PreviewBase {
     target_width: u32,
     target_height: u32,
     image: image::RgbaImage,
+    provenance: crate::thumbnail::SourceProvenance,
 }
 
 impl PreviewBase {
@@ -59,13 +60,13 @@ fn cached_preview_base(
     rotation: i32,
     target_width: u32,
     target_height: u32,
-) -> Option<image::RgbaImage> {
+) -> Option<(image::RgbaImage, crate::thumbnail::SourceProvenance)> {
     cache
         .lock()
         .ok()?
         .iter()
         .find(|entry| entry.matches(path, rotation, target_width, target_height))
-        .map(|entry| copy_preview_image(&entry.image))
+        .map(|entry| (copy_preview_image(&entry.image), entry.provenance.clone()))
 }
 
 fn store_preview_base(cache: &Arc<Mutex<Vec<PreviewBase>>>, entry: PreviewBase) {
@@ -97,6 +98,7 @@ struct PreviewGeometry {
     image: image::RgbaImage,
     /// Long edge of the decoded base, for the effect scale on a cache hit.
     base_long_edge: u32,
+    provenance: crate::thumbnail::SourceProvenance,
 }
 
 impl PreviewGeometry {
@@ -125,7 +127,8 @@ struct PreviewJob {
     target_width: u32,
     target_height: u32,
     recipe: EditRecipe,
-    result_sender: std::sync::mpsc::Sender<anyhow::Result<(u64, u32, u32, Vec<u8>)>>,
+    result_sender:
+        std::sync::mpsc::Sender<anyhow::Result<(u64, u32, u32, Vec<u8>, crate::thumbnail::SourceProvenance)>>,
 }
 
 fn spawn_preview_worker(
@@ -150,14 +153,17 @@ fn spawn_preview_worker(
             }
 
 
-            let result = render_preview_job(&job, &base_cache, &mut geometry_cache).map(|image| {
-                (
-                    job.generation,
-                    image.width(),
-                    image.height(),
-                    image.into_raw(),
-                )
-            });
+            let result = render_preview_job_sourced(&job, &base_cache, &mut geometry_cache).map(
+                |(image, provenance)| {
+                    (
+                        job.generation,
+                        image.width(),
+                        image.height(),
+                        image.into_raw(),
+                        provenance,
+                    )
+                },
+            );
 
             // If newer slider requests arrived while this frame was rendering,
             // keep only the newest one. The just-completed frame is stale, but
@@ -177,11 +183,22 @@ fn spawn_preview_worker(
     job_sender
 }
 
+#[cfg(test)]
 fn render_preview_job(
     job: &PreviewJob,
     base_cache: &Arc<Mutex<Vec<PreviewBase>>>,
     geometry_cache: &mut Option<PreviewGeometry>,
 ) -> anyhow::Result<image::RgbaImage> {
+    render_preview_job_sourced(job, base_cache, geometry_cache).map(|(image, _)| image)
+}
+
+/// One editor preview frame plus where its source pixels came from, so the
+/// editor can say when it is editing a RAW's camera JPEG (candidate 44).
+fn render_preview_job_sourced(
+    job: &PreviewJob,
+    base_cache: &Arc<Mutex<Vec<PreviewBase>>>,
+    geometry_cache: &mut Option<PreviewGeometry>,
+) -> anyhow::Result<(image::RgbaImage, crate::thumbnail::SourceProvenance)> {
     let crop = job.recipe.crop.normalized();
     let straighten = job.recipe.straighten;
     let geometry_needed = straighten.abs() >= 0.01 || !crop.is_full();
@@ -201,9 +218,11 @@ fn render_preview_job(
 
     let render_started = std::time::Instant::now();
     let base_long_edge: u32;
+    let provenance;
     let geometry = if geometry_hit {
         let cached = geometry_cache.as_ref().expect("geometry cache matched");
         base_long_edge = cached.base_long_edge;
+        provenance = cached.provenance.clone();
         cached.image.clone()
     } else {
         let cached = cached_preview_base(
@@ -213,10 +232,10 @@ fn render_preview_job(
             job.target_width,
             job.target_height,
         );
-        let (base, cache_status) = if let Some(image) = cached {
-            (image, "hit")
+        let (base, base_provenance, cache_status) = if let Some((image, provenance)) = cached {
+            (image, provenance, "hit")
         } else {
-            let image = super::render::decode_base_for_viewer(
+            let (image, provenance) = super::render::decode_base_for_viewer_sourced(
                 &job.path,
                 job.rotation,
                 job.target_width,
@@ -230,10 +249,12 @@ fn render_preview_job(
                     target_width: job.target_width,
                     target_height: job.target_height,
                     image: copy_preview_image(&image),
+                    provenance: provenance.clone(),
                 },
             );
-            (image, "miss")
+            (image, provenance, "miss")
         };
+        provenance = base_provenance;
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!(
                 "PIC_EDIT source_base cache={} target={}x{} decoded={}x{} uri={}",
@@ -258,6 +279,7 @@ fn render_preview_job(
                 straighten,
                 base_long_edge,
                 image: copy_preview_image(&image),
+                provenance: provenance.clone(),
             });
             image
         } else {
@@ -294,7 +316,7 @@ fn render_preview_job(
     }
 
 
-    Ok(rendered)
+    Ok((rendered, provenance))
 }
 
 #[cfg(test)]

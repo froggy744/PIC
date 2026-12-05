@@ -976,14 +976,6 @@ pub fn decode_for_viewer(
     decode_for_viewer_with_cancel(reference, viewport_width, viewport_height, None, || false)
 }
 
-/// Decode a RAW original for Export without a viewport-size limit or thumbnail
-/// cache input. Nikon NEF is developed from full-resolution sensor pixels,
-/// never from its embedded JPEG.
-pub fn decode_raw_source_for_export(reference: &str) -> Result<image::RgbaImage> {
-    anyhow::ensure!(is_raw(reference), "not a supported RAW source: {reference}");
-    decode_for_viewer(reference, u32::MAX, u32::MAX)
-}
-
 /// Long edge of a local, non-RAW original, read from its file header, or
 /// `None` (RAW, remote or unreadable). Renderers that decode a reduced copy
 /// use it to size effects in source pixels; EXIF orientation keeps the long
@@ -996,17 +988,17 @@ pub fn source_long_edge(reference: &str) -> Option<u32> {
     Some(width.max(height))
 }
 
-/// [`decode_raw_source_for_export`] for an export whose output long edge is
+/// Decode a RAW original for an export whose output long edge is
 /// `output_fraction` × the decoded long edge and is fitted to `max_edge`.
 /// A local Nikon NEF whose half-size sensor develop (each 2×2 Bayer block one
 /// pixel, no interpolation) still covers `max_edge` with 1.5× to spare is
 /// developed at half size, about four times less work; anything else
-/// decodes at full size.
+/// decodes at full size. Returns where the pixels came from (candidate 44).
 pub fn decode_raw_source_for_export_sized(
     reference: &str,
     max_edge: u32,
     output_fraction: f32,
-) -> Result<image::RgbaImage> {
+) -> Result<(image::RgbaImage, SourceProvenance)> {
     let eligible = max_edge > 0
         && output_fraction > 0.0
         && is_nikon_raw(reference)
@@ -1015,7 +1007,7 @@ pub fn decode_raw_source_for_export_sized(
         && std::env::var_os("PIC_NEF_HALF_EXPORT").is_none_or(|value| value != "0");
     if eligible {
         match develop_nef_half_for_export(reference, max_edge, output_fraction) {
-            Ok(Some(image)) => return Ok(image),
+            Ok(Some(image)) => return Ok((image, SourceProvenance::Decoded)),
             Ok(None) => {}
             // An unsupported codec falls back to the camera JPEG below.
             Err(error)
@@ -1023,7 +1015,8 @@ pub fn decode_raw_source_for_export_sized(
             Err(error) => return Err(error),
         }
     }
-    decode_raw_source_for_export(reference)
+    anyhow::ensure!(is_raw(reference), "not a supported RAW source: {reference}");
+    decode_for_viewer_sourced(reference, u32::MAX, u32::MAX)
 }
 
 fn develop_nef_half_for_export(
@@ -1436,7 +1429,7 @@ pub fn decode_for_viewer_retaining<F>(
 where
     F: Fn() -> bool,
 {
-    decode_for_viewer_with_raw_notice(
+    decode_for_viewer_with_provenance(
         reference,
         viewport_width,
         viewport_height,
@@ -1447,17 +1440,28 @@ where
     .map(|(image, _)| image)
 }
 
-/// [`decode_for_viewer_retaining`] plus the notice to show when a RAW
-/// file's sensor data is unsupported and its camera JPEG is shown instead
-/// (candidate 44, issue #282).
-pub fn decode_for_viewer_with_raw_notice<F>(
+/// [`decode_for_viewer`] plus where the pixels came from (candidate 44).
+pub fn decode_for_viewer_sourced(
+    reference: &str,
+    viewport_width: u32,
+    viewport_height: u32,
+) -> Result<(image::RgbaImage, SourceProvenance)> {
+    decode_for_viewer_with_provenance(reference, viewport_width, viewport_height, None, None, || {
+        false
+    })
+}
+
+/// [`decode_for_viewer_retaining`] plus where the pixels came from: a RAW
+/// whose sensor data is unsupported is shown from its camera JPEG and says
+/// so (candidate 44, issue #282).
+pub fn decode_for_viewer_with_provenance<F>(
     reference: &str,
     viewport_width: u32,
     viewport_height: u32,
     read_context: Option<&crate::source::ViewerReadContext>,
     retention: Option<&ViewerRetention<'_>>,
     cancelled: F,
-) -> Result<(image::RgbaImage, Option<String>)>
+) -> Result<(image::RgbaImage, SourceProvenance)>
 where
     F: Fn() -> bool,
 {
@@ -1784,7 +1788,7 @@ where
     }
     Ok((
         oriented,
-        raw_fallback.map(|failure| failure.camera_jpeg_notice()),
+        raw_fallback.map_or(SourceProvenance::Decoded, SourceProvenance::CameraJpegFallback),
     ))
 }
 

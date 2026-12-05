@@ -3298,7 +3298,7 @@ mod photo_actions_tests {
             24,
             "destination.png",
         );
-        let expected = render_job(&job).unwrap();
+        let expected = render_job(&job).unwrap().image;
         let export_path = directory.join("destination_edit.png");
         export_job_to(
             &job,

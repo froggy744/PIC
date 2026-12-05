@@ -3,6 +3,11 @@ struct OfflinePresentation {
     badge: gtk::Button,
     corrupt_badge: gtk::Label,
     notice: gtk::Label,
+    /// The notice currently shows the RAW source provenance of the texture
+    /// on screen, not an offline message.
+    provenance_notice: Cell<bool>,
+    /// An offline, missing or corrupt message is up; it outranks provenance.
+    offline_message: Cell<bool>,
     retry_requested: Rc<Cell<bool>>,
     availability_revision: Rc<Cell<u64>>,
     tracked_photo: RefCell<Option<(PhotoObject, glib::SignalHandlerId)>>,
@@ -61,6 +66,8 @@ impl OfflinePresentation {
             badge,
             corrupt_badge,
             notice,
+            provenance_notice: Cell::new(false),
+            offline_message: Cell::new(false),
             retry_requested: Rc::new(Cell::new(false)),
             availability_revision: Rc::new(Cell::new(0)),
             tracked_photo: RefCell::new(None),
@@ -101,12 +108,19 @@ impl OfflinePresentation {
     }
 
     fn online(&self) {
+        self.offline_message.set(false);
         self.badge.set_visible(false);
         self.corrupt_badge.set_visible(false);
-        self.notice.set_visible(false);
+        // A provenance notice describes the texture still on screen; it
+        // changes when the next texture is shown.
+        if !self.provenance_notice.get() {
+            self.notice.set_visible(false);
+        }
     }
 
     fn cached(&self, thumbnail: bool) {
+        self.offline_message.set(true);
+        self.provenance_notice.set(false);
         self.badge.set_visible(true);
         self.corrupt_badge.set_visible(false);
         self.notice.set_valign(gtk::Align::End);
@@ -119,6 +133,8 @@ impl OfflinePresentation {
     }
 
     fn missing(&self) {
+        self.offline_message.set(true);
+        self.provenance_notice.set(false);
         self.badge.set_visible(true);
         self.corrupt_badge.set_visible(false);
         self.notice.set_valign(gtk::Align::Center);
@@ -127,23 +143,61 @@ impl OfflinePresentation {
         self.notice.set_visible(true);
     }
 
-    /// A RAW file whose sensor data is unsupported is shown from its camera
-    /// JPEG: say so, without the offline or corrupt badge.
-    fn raw_fallback(&self, notice: &str) {
-        self.badge.set_visible(false);
-        self.corrupt_badge.set_visible(false);
-        self.notice.set_valign(gtk::Align::End);
-        self.notice.set_label(notice);
-        self.notice.set_visible(true);
+    /// Say where the texture now on screen came from: a RAW shown from its
+    /// camera JPEG gets a notice, anything else clears it. Offline and
+    /// corrupt messages take precedence.
+    fn show_provenance(&self, provenance: &crate::thumbnail::SourceProvenance) {
+        if self.offline_message.get() {
+            return;
+        }
+        match provenance.notice(crate::thumbnail::NoticeSurface::Viewer) {
+            Some(notice) => {
+                self.notice.set_valign(gtk::Align::End);
+                self.notice.set_label(&notice);
+                self.notice.set_visible(true);
+                self.provenance_notice.set(true);
+            }
+            None if self.provenance_notice.replace(false) => self.notice.set_visible(false),
+            None => {}
+        }
     }
 
     fn corrupt(&self) {
+        self.offline_message.set(true);
+        self.provenance_notice.set(false);
         self.badge.set_visible(false);
         self.corrupt_badge.set_visible(true);
         self.notice.set_valign(gtk::Align::Center);
         self.notice.set_label("The original photo cannot be decoded");
         self.notice.set_visible(true);
     }
+}
+
+const TEXTURE_PROVENANCE_KEY: &str = "pic-source-provenance";
+
+/// Attach a camera-JPEG fallback provenance to a viewer texture.
+fn tag_texture_provenance(
+    texture: &gtk::gdk::MemoryTexture,
+    provenance: &crate::thumbnail::SourceProvenance,
+) {
+    if provenance.is_camera_jpeg_fallback() {
+        // SAFETY: only this file reads or writes this key, always as a
+        // `SourceProvenance`.
+        unsafe { texture.set_data(TEXTURE_PROVENANCE_KEY, provenance.clone()) };
+    }
+}
+
+/// The provenance attached to the texture on screen (`Decoded` if none).
+fn texture_provenance(
+    paintable: Option<&gtk::gdk::Paintable>,
+) -> crate::thumbnail::SourceProvenance {
+    paintable
+        .and_then(|paintable| {
+            // SAFETY: see `tag_texture_provenance`.
+            unsafe { paintable.data::<crate::thumbnail::SourceProvenance>(TEXTURE_PROVENANCE_KEY) }
+                .map(|value| unsafe { value.as_ref() }.clone())
+        })
+        .unwrap_or_default()
 }
 
 impl Drop for OfflinePresentation {
@@ -165,7 +219,7 @@ fn load_cached_lightbox_preview(
             width: width as u32,
             height: height as u32,
             pixels: glib::Bytes::from_owned(pixels),
-            raw_notice: None,
+            provenance: Default::default(),
         });
     }
     None

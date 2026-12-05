@@ -543,3 +543,66 @@ fn lightbox_one_to_one_recipe_refresh_preserves_panned_viewport() {
     window.close();
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+#[ignore = "requires a GTK display; run individually"]
+fn raw_fallback_notice_follows_the_texture_on_screen() {
+    gtk::init().unwrap();
+    let lightbox = Lightbox::new();
+    let window = window(&lightbox);
+    window.present();
+    let texture = |provenance: &crate::thumbnail::SourceProvenance| {
+        let texture = gtk::gdk::MemoryTexture::new(
+            10,
+            10,
+            gtk::gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_owned(vec![255; 400]),
+            40,
+        );
+        tag_texture_provenance(&texture, provenance);
+        texture
+    };
+    let fallback = crate::thumbnail::SourceProvenance::CameraJpegFallback(
+        crate::thumbnail::RawFailure::UnsupportedCompression(
+            "NEF compression Some(HighEfficencyStar) is not supported".into(),
+        ),
+    );
+    let offline = lightbox.pane.offline.clone();
+    // GTK reports this overlay label hidden under the test harness whatever
+    // it is set to (the other offline tests read only its text), so read
+    // the presentation's own state.
+    let notice = || {
+        (offline.provenance_notice.get() || offline.offline_message.get())
+            .then(|| offline.notice.label().to_string())
+    };
+    let viewer_notice = fallback.notice(crate::thumbnail::NoticeSurface::Viewer);
+
+    let camera_jpeg = texture(&fallback);
+    lightbox.pane.picture.set_paintable(Some(&camera_jpeg));
+    assert_eq!(notice(), viewer_notice, "fallback texture on screen");
+    offline.online();
+    assert_eq!(notice(), viewer_notice, "navigation start keeps it until the next texture");
+
+    lightbox
+        .pane
+        .picture
+        .set_paintable(Some(&texture(&crate::thumbnail::SourceProvenance::Decoded)));
+    assert_eq!(notice(), None, "a supported photo clears it");
+
+    // The same texture again, as a cache hit would show it.
+    lightbox.pane.picture.set_paintable(Some(&camera_jpeg));
+    assert_eq!(notice(), viewer_notice, "a cached fallback texture shows it again");
+
+    offline.cached(false);
+    lightbox
+        .pane
+        .picture
+        .set_paintable(Some(&texture(&fallback)));
+    assert_eq!(
+        notice().as_deref(),
+        Some("Cached image — original unavailable"),
+        "offline messages take precedence"
+    );
+    lightbox.close();
+    window.close();
+}

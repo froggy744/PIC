@@ -1,756 +1,756 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
   <gresource prefix="/picrs">
-    <file alias="icons/pic-emblem-photos-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/emblem-photos-symbolic.svg</file>
-    <file alias="icons/pic-smart-album-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/smart-album-symbolic.svg</file>
-    <file alias="icons/metadata-filter-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/metadata-filter-symbolic.svg</file>
-    <file alias="icons/library-refresh-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/library-refresh-symbolic.svg</file>
-    <file alias="icons/draw-arrow-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-arrow-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pic-emblem-photos-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/emblem-photos-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pic-smart-album-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/smart-album-symbolic.svg</file>
+    <file alias="icons/scalable/actions/metadata-filter-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/metadata-filter-symbolic.svg</file>
+    <file alias="icons/scalable/actions/library-refresh-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/library-refresh-symbolic.svg</file>
+    <file alias="icons/scalable/actions/draw-arrow-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-arrow-symbolic.svg</file>
     <file alias="icons/draw-arrow-dark.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-arrow-dark.svg</file>
     <file alias="icons/draw-arrow-light.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-arrow-light.svg</file>
-    <file alias="icons/draw-ellipse-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-ellipse-symbolic.svg</file>
+    <file alias="icons/scalable/actions/draw-ellipse-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-ellipse-symbolic.svg</file>
     <file alias="icons/draw-ellipse-dark.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-ellipse-dark.svg</file>
     <file alias="icons/draw-ellipse-light.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-ellipse-light.svg</file>
-    <file alias="icons/draw-eraser-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-eraser-symbolic.svg</file>
+    <file alias="icons/scalable/actions/draw-eraser-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-eraser-symbolic.svg</file>
     <file alias="icons/draw-eraser-dark.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-eraser-dark.svg</file>
     <file alias="icons/draw-eraser-light.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-eraser-light.svg</file>
-    <file alias="icons/draw-highlighter-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-highlighter-symbolic.svg</file>
+    <file alias="icons/scalable/actions/draw-highlighter-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-highlighter-symbolic.svg</file>
     <file alias="icons/draw-highlighter-dark.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-highlighter-dark.svg</file>
     <file alias="icons/draw-highlighter-light.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-highlighter-light.svg</file>
-    <file alias="icons/draw-line-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-line-symbolic.svg</file>
+    <file alias="icons/scalable/actions/draw-line-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-line-symbolic.svg</file>
     <file alias="icons/draw-line-dark.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-line-dark.svg</file>
     <file alias="icons/draw-line-light.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-line-light.svg</file>
-    <file alias="icons/draw-pen-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-pen-symbolic.svg</file>
+    <file alias="icons/scalable/actions/draw-pen-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-pen-symbolic.svg</file>
     <file alias="icons/draw-pen-dark.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-pen-dark.svg</file>
     <file alias="icons/draw-pen-light.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-pen-light.svg</file>
-    <file alias="icons/draw-rectangle-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-rectangle-symbolic.svg</file>
+    <file alias="icons/scalable/actions/draw-rectangle-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-rectangle-symbolic.svg</file>
     <file alias="icons/draw-rectangle-dark.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-rectangle-dark.svg</file>
     <file alias="icons/draw-rectangle-light.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-rectangle-light.svg</file>
-    <file alias="icons/draw-select-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-select-symbolic.svg</file>
+    <file alias="icons/scalable/actions/draw-select-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-select-symbolic.svg</file>
     <file alias="icons/draw-select-dark.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-select-dark.svg</file>
     <file alias="icons/draw-select-light.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-select-light.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/ac-adapter-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/accessories-calculator-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/accessories-character-map-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/accessories-dictionary-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/accessories-text-editor-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/action-unavailable-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/address-book-new-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/airplane-mode-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/airplane-mode-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/alarm-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/applets-screenshooter-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/application-certificate-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ac-adapter-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/ac-adapter-symbolic.svg</file>
+    <file alias="icons/scalable/actions/accessories-calculator-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/accessories-calculator-symbolic.svg</file>
+    <file alias="icons/scalable/actions/accessories-character-map-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/accessories-character-map-symbolic.svg</file>
+    <file alias="icons/scalable/actions/accessories-dictionary-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/accessories-dictionary-symbolic.svg</file>
+    <file alias="icons/scalable/actions/accessories-text-editor-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/accessories-text-editor-symbolic.svg</file>
+    <file alias="icons/scalable/actions/action-unavailable-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/action-unavailable-symbolic.svg</file>
+    <file alias="icons/scalable/actions/address-book-new-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/address-book-new-symbolic.svg</file>
+    <file alias="icons/scalable/actions/airplane-mode-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/airplane-mode-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/airplane-mode-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/airplane-mode-symbolic.svg</file>
+    <file alias="icons/scalable/actions/alarm-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/alarm-symbolic.svg</file>
+    <file alias="icons/scalable/actions/applets-screenshooter-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/applets-screenshooter-symbolic.svg</file>
+    <file alias="icons/scalable/actions/application-certificate-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/application-certificate-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/application-certificate.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/application-exit-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/application-exit-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/application-exit-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/application-rss+xml-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/application-x-addon-symbolic.svg</file>
+    <file alias="icons/scalable/actions/application-exit-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/application-exit-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/application-exit-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/application-exit-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/application-exit-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/application-exit-symbolic.svg</file>
+    <file alias="icons/scalable/actions/application-rss+xml-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/application-rss+xml-symbolic.svg</file>
+    <file alias="icons/scalable/actions/application-x-addon-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/application-x-addon-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/application-x-addon.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/application-x-appliance-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/application-x-executable-symbolic.svg</file>
+    <file alias="icons/scalable/actions/application-x-appliance-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/application-x-appliance-symbolic.svg</file>
+    <file alias="icons/scalable/actions/application-x-executable-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/application-x-executable-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/application-x-executable.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/application-x-firmware-symbolic.svg</file>
+    <file alias="icons/scalable/actions/application-x-firmware-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/application-x-firmware-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/application-x-firmware.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/application-x-generic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/application-x-sharedlib-symbolic.svg</file>
+    <file alias="icons/scalable/actions/application-x-sharedlib-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/application-x-sharedlib-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/application-x-sharedlib.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/applications-engineering-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/applications-games-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/applications-graphics-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/applications-multimedia-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/applications-science-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/applications-system-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/applications-utilities-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/appointment-missed-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/appointment-new-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/appointment-soon-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-card-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-headphones-symbolic.svg</file>
+    <file alias="icons/scalable/actions/applications-engineering-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/applications-engineering-symbolic.svg</file>
+    <file alias="icons/scalable/actions/applications-games-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/applications-games-symbolic.svg</file>
+    <file alias="icons/scalable/actions/applications-graphics-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/applications-graphics-symbolic.svg</file>
+    <file alias="icons/scalable/actions/applications-multimedia-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/applications-multimedia-symbolic.svg</file>
+    <file alias="icons/scalable/actions/applications-science-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/applications-science-symbolic.svg</file>
+    <file alias="icons/scalable/actions/applications-system-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/applications-system-symbolic.svg</file>
+    <file alias="icons/scalable/actions/applications-utilities-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/applications-utilities-symbolic.svg</file>
+    <file alias="icons/scalable/actions/appointment-missed-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/appointment-missed-symbolic.svg</file>
+    <file alias="icons/scalable/actions/appointment-new-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/appointment-new-symbolic.svg</file>
+    <file alias="icons/scalable/actions/appointment-soon-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/appointment-soon-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-card-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-card-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-headphones-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-headphones-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/audio-headphones.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-headset-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-headset-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-headset-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/audio-headset.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-input-microphone-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/collage-corner-round-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/collage-corner-sharp-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/collage-grid-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/collage-mosaic-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/collage-smart-mosaic-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-speakers-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-speakers-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-speakers-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-high-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-high-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-high-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-low-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-low-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-low-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-medium-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-medium-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-medium-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-muted-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-muted-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-muted-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-overamplified-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-overamplified-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-volume-overamplified-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/audio-x-generic-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-input-microphone-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-input-microphone-symbolic.svg</file>
+    <file alias="icons/scalable/actions/collage-corner-round-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/collage-corner-round-symbolic.svg</file>
+    <file alias="icons/scalable/actions/collage-corner-sharp-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/collage-corner-sharp-symbolic.svg</file>
+    <file alias="icons/scalable/actions/collage-grid-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/collage-grid-symbolic.svg</file>
+    <file alias="icons/scalable/actions/collage-mosaic-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/collage-mosaic-symbolic.svg</file>
+    <file alias="icons/scalable/actions/collage-smart-mosaic-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/collage-smart-mosaic-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-speakers-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-speakers-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-speakers-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-speakers-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/audio-speakers-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-speakers-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-high-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-high-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-high-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-high-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-high-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-high-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-low-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-low-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-low-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-low-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-low-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-low-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-medium-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-medium-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-medium-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-medium-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-medium-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-medium-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-muted-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-muted-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-muted-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-muted-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-muted-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-muted-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-overamplified-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-overamplified-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-overamplified-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-overamplified-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-overamplified-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-overamplified-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-x-generic-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-x-generic-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/audio-x-generic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/auth-face-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/auth-fingerprint-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/auth-sim-locked-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/auth-sim-missing-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/auth-sim-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/auth-smartcard-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/avatar-default-symbolic.svg</file>
+    <file alias="icons/scalable/actions/auth-face-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/auth-face-symbolic.svg</file>
+    <file alias="icons/scalable/actions/auth-fingerprint-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/auth-fingerprint-symbolic.svg</file>
+    <file alias="icons/scalable/actions/auth-sim-locked-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/auth-sim-locked-symbolic.svg</file>
+    <file alias="icons/scalable/actions/auth-sim-missing-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/auth-sim-missing-symbolic.svg</file>
+    <file alias="icons/scalable/actions/auth-sim-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/auth-sim-symbolic.svg</file>
+    <file alias="icons/scalable/actions/auth-smartcard-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/auth-smartcard-symbolic.svg</file>
+    <file alias="icons/scalable/actions/avatar-default-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/avatar-default-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/avatar-default.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-action-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-caution-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-caution-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-empty-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-empty-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-full-charged-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-full-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-full-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-good-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-good-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-0-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-0-plugged-in-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-0-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-10-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-10-plugged-in-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-10-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-100-charged-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-100-plugged-in-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-100-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-20-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-20-plugged-in-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-20-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-30-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-30-plugged-in-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-30-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-40-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-40-plugged-in-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-40-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-50-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-50-plugged-in-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-50-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-60-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-60-plugged-in-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-60-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-70-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-70-plugged-in-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-70-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-80-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-80-plugged-in-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-80-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-90-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-90-plugged-in-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-level-90-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-low-charging-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-low-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-missing-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/battery-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/bluetooth-acquiring-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/bluetooth-active-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/bluetooth-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/bluetooth-disconnected-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/bluetooth-hardware-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/bluetooth-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/bookmark-new-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/call-incoming-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/call-missed-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/call-outgoing-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/call-start-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/call-stop-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/camera-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/camera-hardware-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/camera-photo-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/camera-switch-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/camera-video-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/camera-web-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-action-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-action-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-caution-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-caution-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-caution-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-caution-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-empty-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-empty-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-empty-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-empty-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-full-charged-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-full-charged-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-full-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-full-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-full-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-full-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-good-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-good-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-good-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-good-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-0-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-0-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-0-plugged-in-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-0-plugged-in-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-0-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-0-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-10-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-10-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-10-plugged-in-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-10-plugged-in-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-10-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-10-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-100-charged-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-100-charged-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-100-plugged-in-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-100-plugged-in-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-100-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-100-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-20-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-20-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-20-plugged-in-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-20-plugged-in-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-20-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-20-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-30-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-30-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-30-plugged-in-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-30-plugged-in-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-30-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-30-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-40-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-40-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-40-plugged-in-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-40-plugged-in-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-40-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-40-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-50-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-50-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-50-plugged-in-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-50-plugged-in-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-50-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-50-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-60-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-60-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-60-plugged-in-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-60-plugged-in-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-60-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-60-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-70-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-70-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-70-plugged-in-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-70-plugged-in-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-70-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-70-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-80-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-80-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-80-plugged-in-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-80-plugged-in-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-80-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-80-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-90-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-90-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-90-plugged-in-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-90-plugged-in-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-level-90-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-level-90-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-low-charging-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-low-charging-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-low-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-low-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-missing-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-missing-symbolic.svg</file>
+    <file alias="icons/scalable/actions/battery-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/battery-symbolic.svg</file>
+    <file alias="icons/scalable/actions/bluetooth-acquiring-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/bluetooth-acquiring-symbolic.svg</file>
+    <file alias="icons/scalable/actions/bluetooth-active-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/bluetooth-active-symbolic.svg</file>
+    <file alias="icons/scalable/actions/bluetooth-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/bluetooth-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/bluetooth-disconnected-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/bluetooth-disconnected-symbolic.svg</file>
+    <file alias="icons/scalable/actions/bluetooth-hardware-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/bluetooth-hardware-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/bluetooth-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/bluetooth-symbolic.svg</file>
+    <file alias="icons/scalable/actions/bookmark-new-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/bookmark-new-symbolic.svg</file>
+    <file alias="icons/scalable/actions/call-incoming-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/call-incoming-symbolic.svg</file>
+    <file alias="icons/scalable/actions/call-missed-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/call-missed-symbolic.svg</file>
+    <file alias="icons/scalable/actions/call-outgoing-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/call-outgoing-symbolic.svg</file>
+    <file alias="icons/scalable/actions/call-start-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/call-start-symbolic.svg</file>
+    <file alias="icons/scalable/actions/call-stop-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/call-stop-symbolic.svg</file>
+    <file alias="icons/scalable/actions/camera-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/camera-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/camera-hardware-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/camera-hardware-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/camera-photo-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/camera-photo-symbolic.svg</file>
+    <file alias="icons/scalable/actions/camera-switch-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/camera-switch-symbolic.svg</file>
+    <file alias="icons/scalable/actions/camera-video-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/camera-video-symbolic.svg</file>
+    <file alias="icons/scalable/actions/camera-web-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/camera-web-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/camera-web.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/changes-allow-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/changes-prevent-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/channel-insecure-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/channel-secure-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/chat-message-new-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/checkbox-checked-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/checkbox-mixed-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/checkbox-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/color-select-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/colorimeter-colorhug-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/compare-sync-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/computer-apple-ipad-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/computer-fail-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/computer-symbolic.svg</file>
+    <file alias="icons/scalable/actions/changes-allow-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/changes-allow-symbolic.svg</file>
+    <file alias="icons/scalable/actions/changes-prevent-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/changes-prevent-symbolic.svg</file>
+    <file alias="icons/scalable/actions/channel-insecure-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/channel-insecure-symbolic.svg</file>
+    <file alias="icons/scalable/actions/channel-secure-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/channel-secure-symbolic.svg</file>
+    <file alias="icons/scalable/actions/chat-message-new-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/chat-message-new-symbolic.svg</file>
+    <file alias="icons/scalable/actions/checkbox-checked-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/checkbox-checked-symbolic.svg</file>
+    <file alias="icons/scalable/actions/checkbox-mixed-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/checkbox-mixed-symbolic.svg</file>
+    <file alias="icons/scalable/actions/checkbox-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/checkbox-symbolic.svg</file>
+    <file alias="icons/scalable/actions/color-select-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/color-select-symbolic.svg</file>
+    <file alias="icons/scalable/actions/colorimeter-colorhug-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/colorimeter-colorhug-symbolic.svg</file>
+    <file alias="icons/scalable/actions/compare-sync-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/compare-sync-symbolic.svg</file>
+    <file alias="icons/scalable/actions/computer-apple-ipad-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/computer-apple-ipad-symbolic.svg</file>
+    <file alias="icons/scalable/actions/computer-fail-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/computer-fail-symbolic.svg</file>
+    <file alias="icons/scalable/actions/computer-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/computer-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/computer.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/contact-new-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/content-loading-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/daytime-sunrise-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/daytime-sunset-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/dialog-error-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/dialog-information-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/dialog-password-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/dialog-question-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/dialog-warning-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/display-brightness-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/display-projector-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-edit-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-new-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-open-recent-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-open-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-page-setup-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-print-preview-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-print-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-properties-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-revert-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-revert-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-revert-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-save-as-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-save-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/document-send-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/drive-harddisk-ieee1394-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/drive-harddisk-solidstate-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/drive-harddisk-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/drive-harddisk-system-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/drive-harddisk-usb-symbolic.svg</file>
+    <file alias="icons/scalable/actions/contact-new-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/contact-new-symbolic.svg</file>
+    <file alias="icons/scalable/actions/content-loading-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/content-loading-symbolic.svg</file>
+    <file alias="icons/scalable/actions/daytime-sunrise-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/daytime-sunrise-symbolic.svg</file>
+    <file alias="icons/scalable/actions/daytime-sunset-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/daytime-sunset-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dialog-error-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/dialog-error-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dialog-information-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/dialog-information-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dialog-password-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/dialog-password-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dialog-question-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/dialog-question-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dialog-warning-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/dialog-warning-symbolic.svg</file>
+    <file alias="icons/scalable/actions/display-brightness-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/display-brightness-symbolic.svg</file>
+    <file alias="icons/scalable/actions/display-projector-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/display-projector-symbolic.svg</file>
+    <file alias="icons/scalable/actions/document-edit-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/document-edit-symbolic.svg</file>
+    <file alias="icons/scalable/actions/document-new-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/document-new-symbolic.svg</file>
+    <file alias="icons/scalable/actions/document-open-recent-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/document-open-recent-symbolic.svg</file>
+    <file alias="icons/scalable/actions/document-open-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/document-open-symbolic.svg</file>
+    <file alias="icons/scalable/actions/document-page-setup-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/document-page-setup-symbolic.svg</file>
+    <file alias="icons/scalable/actions/document-print-preview-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/document-print-preview-symbolic.svg</file>
+    <file alias="icons/scalable/actions/document-print-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/document-print-symbolic.svg</file>
+    <file alias="icons/scalable/actions/document-properties-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/document-properties-symbolic.svg</file>
+    <file alias="icons/scalable/actions/document-revert-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/document-revert-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/document-revert-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/document-revert-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/document-revert-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/document-revert-symbolic.svg</file>
+    <file alias="icons/scalable/actions/document-save-as-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/document-save-as-symbolic.svg</file>
+    <file alias="icons/scalable/actions/document-save-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/document-save-symbolic.svg</file>
+    <file alias="icons/scalable/actions/document-send-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/document-send-symbolic.svg</file>
+    <file alias="icons/scalable/actions/drive-harddisk-ieee1394-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/drive-harddisk-ieee1394-symbolic.svg</file>
+    <file alias="icons/scalable/actions/drive-harddisk-solidstate-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/drive-harddisk-solidstate-symbolic.svg</file>
+    <file alias="icons/scalable/actions/drive-harddisk-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/drive-harddisk-symbolic.svg</file>
+    <file alias="icons/scalable/actions/drive-harddisk-system-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/drive-harddisk-system-symbolic.svg</file>
+    <file alias="icons/scalable/actions/drive-harddisk-usb-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/drive-harddisk-usb-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/drive-harddisk.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/drive-multidisk-symbolic.svg</file>
+    <file alias="icons/scalable/actions/drive-multidisk-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/drive-multidisk-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/drive-multidisk.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/drive-optical-symbolic.svg</file>
+    <file alias="icons/scalable/actions/drive-optical-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/drive-optical-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/drive-optical.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/drive-removable-media-symbolic.svg</file>
+    <file alias="icons/scalable/actions/drive-removable-media-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/drive-removable-media-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/drive-removable-media.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/ebook-reader.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-clear-all-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-clear-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-clear-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-clear-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-copy-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-cut-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-delete-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-find-replace-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-find-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-paste-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-redo-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-redo-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-select-all-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-select-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-undo-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/edit-undo-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/emblem-important-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/emblem-system-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/emoji-activities-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/emoji-body-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/emoji-flags-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/emoji-food-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/emoji-nature-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/emoji-objects-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/emoji-people-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/emoji-recent-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/emoji-symbols-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/emoji-travel-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/emote-love-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/error-correct-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-angel-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-angry-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-confused-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-cool-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-crying-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-devilish-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-embarrassed-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-glasses-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-kiss-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-laugh-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-monkey-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-plain-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-raspberry-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-sad-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-shutmouth-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-sick-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-smile-big-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-smile-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-smirk-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-surprise-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-tired-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-uncertain-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-wink-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-worried-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/face-yawn-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/find-location-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/focus-legacy-systray-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/focus-top-bar-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/focus-windows-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-documents-symbolic.svg</file>
+    <file alias="icons/scalable/actions/edit-clear-all-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-clear-all-symbolic.svg</file>
+    <file alias="icons/scalable/actions/edit-clear-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-clear-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/edit-clear-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-clear-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/edit-clear-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-clear-symbolic.svg</file>
+    <file alias="icons/scalable/actions/edit-copy-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-copy-symbolic.svg</file>
+    <file alias="icons/scalable/actions/edit-cut-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-cut-symbolic.svg</file>
+    <file alias="icons/scalable/actions/edit-delete-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-delete-symbolic.svg</file>
+    <file alias="icons/scalable/actions/edit-find-replace-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-find-replace-symbolic.svg</file>
+    <file alias="icons/scalable/actions/edit-find-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-find-symbolic.svg</file>
+    <file alias="icons/scalable/actions/edit-paste-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-paste-symbolic.svg</file>
+    <file alias="icons/scalable/actions/edit-redo-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-redo-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/edit-redo-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-redo-symbolic.svg</file>
+    <file alias="icons/scalable/actions/edit-select-all-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-select-all-symbolic.svg</file>
+    <file alias="icons/scalable/actions/edit-select-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-select-symbolic.svg</file>
+    <file alias="icons/scalable/actions/edit-undo-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-undo-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/edit-undo-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/edit-undo-symbolic.svg</file>
+    <file alias="icons/scalable/actions/emblem-important-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/emblem-important-symbolic.svg</file>
+    <file alias="icons/scalable/actions/emblem-system-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/emblem-system-symbolic.svg</file>
+    <file alias="icons/scalable/actions/emoji-activities-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/emoji-activities-symbolic.svg</file>
+    <file alias="icons/scalable/actions/emoji-body-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/emoji-body-symbolic.svg</file>
+    <file alias="icons/scalable/actions/emoji-flags-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/emoji-flags-symbolic.svg</file>
+    <file alias="icons/scalable/actions/emoji-food-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/emoji-food-symbolic.svg</file>
+    <file alias="icons/scalable/actions/emoji-nature-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/emoji-nature-symbolic.svg</file>
+    <file alias="icons/scalable/actions/emoji-objects-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/emoji-objects-symbolic.svg</file>
+    <file alias="icons/scalable/actions/emoji-people-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/emoji-people-symbolic.svg</file>
+    <file alias="icons/scalable/actions/emoji-recent-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/emoji-recent-symbolic.svg</file>
+    <file alias="icons/scalable/actions/emoji-symbols-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/emoji-symbols-symbolic.svg</file>
+    <file alias="icons/scalable/actions/emoji-travel-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/emoji-travel-symbolic.svg</file>
+    <file alias="icons/scalable/actions/emote-love-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/emote-love-symbolic.svg</file>
+    <file alias="icons/scalable/actions/error-correct-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/error-correct-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-angel-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-angel-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-angry-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-angry-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-confused-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-confused-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-cool-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-cool-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-crying-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-crying-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-devilish-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-devilish-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-embarrassed-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-embarrassed-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-glasses-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-glasses-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-kiss-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-kiss-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-laugh-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-laugh-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-monkey-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-monkey-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-plain-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-plain-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-raspberry-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-raspberry-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-sad-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-sad-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-shutmouth-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-shutmouth-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-sick-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-sick-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-smile-big-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-smile-big-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-smile-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-smile-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-smirk-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-smirk-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-surprise-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-surprise-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-tired-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-tired-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-uncertain-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-uncertain-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-wink-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-wink-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-worried-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-worried-symbolic.svg</file>
+    <file alias="icons/scalable/actions/face-yawn-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/face-yawn-symbolic.svg</file>
+    <file alias="icons/scalable/actions/find-location-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/find-location-symbolic.svg</file>
+    <file alias="icons/scalable/actions/focus-legacy-systray-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/focus-legacy-systray-symbolic.svg</file>
+    <file alias="icons/scalable/actions/focus-top-bar-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/focus-top-bar-symbolic.svg</file>
+    <file alias="icons/scalable/actions/focus-windows-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/focus-windows-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-documents-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-documents-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/folder-documents.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-download-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-download-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-download-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/folder-download.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-drag-accept-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-drag-accept-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-drag-accept-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/folder-drag-accept.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-music-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-music-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-music-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/folder-music.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-new-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-open-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-new-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-new-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-open-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-open-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/folder-open.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-pictures-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-pictures-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-pictures-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/folder-pictures.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-publicshare-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-publicshare-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-publicshare-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/folder-publicshare.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-remote-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-remote-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-remote-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/folder-remote.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-saved-search-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-templates-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-saved-search-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-saved-search-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-templates-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-templates-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/folder-templates.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-videos-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-videos-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-videos-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/folder-videos.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/folder-visiting-symbolic.svg</file>
+    <file alias="icons/scalable/actions/folder-visiting-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/folder-visiting-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/folder.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/font-select-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/font-x-generic-symbolic.svg</file>
+    <file alias="icons/scalable/actions/font-select-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/font-select-symbolic.svg</file>
+    <file alias="icons/scalable/actions/font-x-generic-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/font-x-generic-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/font-x-generic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-indent-less-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-indent-less-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-indent-less-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-indent-more-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-indent-more-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-indent-more-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-justify-center-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-justify-fill-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-justify-left-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-justify-right-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-text-bold-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-text-direction-ltr-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-text-direction-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-text-direction-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-text-direction-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-text-italic-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-text-plaintext-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-text-rich-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-text-strikethrough-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/format-text-underline-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/gnome-power-manager-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-bottom-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-down-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-first-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-first-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-home-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-jump-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-jump-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-jump-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-last-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-last-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-next-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-next-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-previous-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-previous-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-top-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/go-up-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/goa-panel-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/help-about-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/help-browser-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/help-contents-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/help-faq-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/image-loading-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-indent-less-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-indent-less-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-indent-less-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/format-indent-less-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/format-indent-less-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-indent-less-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-indent-more-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-indent-more-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-indent-more-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/format-indent-more-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/format-indent-more-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-indent-more-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-justify-center-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-justify-center-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-justify-fill-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-justify-fill-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-justify-left-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-justify-left-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-justify-right-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-justify-right-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-text-bold-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-text-bold-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-text-direction-ltr-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-text-direction-ltr-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-text-direction-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-text-direction-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-text-direction-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/format-text-direction-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/format-text-direction-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-text-direction-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-text-italic-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-text-italic-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-text-plaintext-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-text-plaintext-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-text-rich-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-text-rich-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-text-strikethrough-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-text-strikethrough-symbolic.svg</file>
+    <file alias="icons/scalable/actions/format-text-underline-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/format-text-underline-symbolic.svg</file>
+    <file alias="icons/scalable/actions/gnome-power-manager-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/gnome-power-manager-symbolic.svg</file>
+    <file alias="icons/scalable/actions/go-bottom-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/go-bottom-symbolic.svg</file>
+    <file alias="icons/scalable/actions/go-down-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/go-down-symbolic.svg</file>
+    <file alias="icons/scalable/actions/go-first-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/go-first-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/go-first-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/go-first-symbolic.svg</file>
+    <file alias="icons/scalable/actions/go-home-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/go-home-symbolic.svg</file>
+    <file alias="icons/scalable/actions/go-jump-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/go-jump-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/go-jump-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/go-jump-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/go-jump-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/go-jump-symbolic.svg</file>
+    <file alias="icons/scalable/actions/go-last-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/go-last-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/go-last-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/go-last-symbolic.svg</file>
+    <file alias="icons/scalable/actions/go-next-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/go-next-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/go-next-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/go-next-symbolic.svg</file>
+    <file alias="icons/scalable/actions/go-previous-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/go-previous-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/go-previous-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/go-previous-symbolic.svg</file>
+    <file alias="icons/scalable/actions/go-top-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/go-top-symbolic.svg</file>
+    <file alias="icons/scalable/actions/go-up-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/go-up-symbolic.svg</file>
+    <file alias="icons/scalable/actions/goa-panel-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/goa-panel-symbolic.svg</file>
+    <file alias="icons/scalable/actions/help-about-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/help-about-symbolic.svg</file>
+    <file alias="icons/scalable/actions/help-browser-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/help-browser-symbolic.svg</file>
+    <file alias="icons/scalable/actions/help-contents-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/help-contents-symbolic.svg</file>
+    <file alias="icons/scalable/actions/help-faq-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/help-faq-symbolic.svg</file>
+    <file alias="icons/scalable/actions/image-loading-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/image-loading-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/image-loading.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/image-missing-symbolic.svg</file>
+    <file alias="icons/scalable/actions/image-missing-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/image-missing-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/image-missing.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/image-x-generic-symbolic.svg</file>
+    <file alias="icons/scalable/actions/image-x-generic-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/image-x-generic-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/image-x-generic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/inode-directory-symbolic.svg</file>
+    <file alias="icons/scalable/actions/inode-directory-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/inode-directory-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/inode-directory.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/inode-symlink.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/input-dialpad-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/input-gaming-symbolic.svg</file>
+    <file alias="icons/scalable/actions/input-dialpad-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/input-dialpad-symbolic.svg</file>
+    <file alias="icons/scalable/actions/input-gaming-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/input-gaming-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/input-gaming.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/input-keyboard-symbolic.svg</file>
+    <file alias="icons/scalable/actions/input-keyboard-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/input-keyboard-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/input-keyboard.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/input-mouse-symbolic.svg</file>
+    <file alias="icons/scalable/actions/input-mouse-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/input-mouse-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/input-mouse.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/input-tablet-symbolic.svg</file>
+    <file alias="icons/scalable/actions/input-tablet-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/input-tablet-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/input-tablet.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/input-touchpad-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/insert-image-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/insert-link-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/insert-object-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/insert-text-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/keyboard-brightness-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/list-add-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/list-drag-handle-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/list-remove-all-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/list-remove-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/location-services-active-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/location-services-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-attachment-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-forward-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-forward-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-mark-important-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-mark-junk-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-mark-notjunk-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-message-new-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-read-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-replied-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-replied-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-replied-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-reply-all-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-reply-all-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-reply-all-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-reply-sender-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-reply-sender-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-send-receive-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-send-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mail-unread-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/mark-location-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-eject-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-flash-symbolic.svg</file>
+    <file alias="icons/scalable/actions/input-touchpad-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/input-touchpad-symbolic.svg</file>
+    <file alias="icons/scalable/actions/insert-image-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/insert-image-symbolic.svg</file>
+    <file alias="icons/scalable/actions/insert-link-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/insert-link-symbolic.svg</file>
+    <file alias="icons/scalable/actions/insert-object-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/insert-object-symbolic.svg</file>
+    <file alias="icons/scalable/actions/insert-text-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/insert-text-symbolic.svg</file>
+    <file alias="icons/scalable/actions/keyboard-brightness-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/keyboard-brightness-symbolic.svg</file>
+    <file alias="icons/scalable/actions/list-add-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/list-add-symbolic.svg</file>
+    <file alias="icons/scalable/actions/list-drag-handle-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/list-drag-handle-symbolic.svg</file>
+    <file alias="icons/scalable/actions/list-remove-all-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/list-remove-all-symbolic.svg</file>
+    <file alias="icons/scalable/actions/list-remove-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/list-remove-symbolic.svg</file>
+    <file alias="icons/scalable/actions/location-services-active-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/location-services-active-symbolic.svg</file>
+    <file alias="icons/scalable/actions/location-services-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/location-services-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-attachment-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-attachment-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-forward-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-forward-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/mail-forward-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-forward-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-mark-important-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-mark-important-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-mark-junk-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-mark-junk-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-mark-notjunk-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-mark-notjunk-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-message-new-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-message-new-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-read-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-read-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-replied-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-replied-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-replied-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-replied-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/mail-replied-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-replied-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-reply-all-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-reply-all-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-reply-all-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-reply-all-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/mail-reply-all-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-reply-all-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-reply-sender-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-reply-sender-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/mail-reply-sender-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-reply-sender-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-send-receive-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-send-receive-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-send-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-send-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mail-unread-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-unread-symbolic.svg</file>
+    <file alias="icons/scalable/actions/mark-location-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mark-location-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-eject-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-eject-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-flash-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-flash-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/media-flash.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-floppy-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-optical-bd-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-optical-cd-audio-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-optical-cd-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-optical-dvd-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-optical-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-floppy-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-floppy-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-optical-bd-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-optical-bd-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-optical-cd-audio-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-optical-cd-audio-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-optical-cd-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-optical-cd-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-optical-dvd-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-optical-dvd-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-optical-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-optical-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/media-optical.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-playback-pause-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-playback-start-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-playback-stop-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-playlist-consecutive-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-playlist-repeat-song-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-playlist-repeat-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-playlist-shuffle-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-record-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-removable-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-playback-pause-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-playback-pause-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-playback-start-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-playback-start-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-playback-stop-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-playback-stop-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-playlist-consecutive-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-playlist-consecutive-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-playlist-repeat-song-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-playlist-repeat-song-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-playlist-repeat-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-playlist-repeat-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-playlist-shuffle-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-playlist-shuffle-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-record-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-record-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-removable-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-removable-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/media-removable.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-seek-backward-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-seek-backward-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-seek-forward-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-seek-forward-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-skip-backward-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-skip-backward-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-skip-forward-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-skip-forward-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-tape-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-view-subtitles-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/media-zip-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/microphone-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/microphone-hardware-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/microphone-sensitivity-high-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/microphone-sensitivity-low-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/microphone-sensitivity-medium-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/microphone-sensitivity-muted-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-seek-backward-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/media-seek-backward-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/media-seek-backward-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-seek-backward-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-seek-forward-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/media-seek-forward-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/media-seek-forward-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-seek-forward-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-skip-backward-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/media-skip-backward-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/media-skip-backward-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-skip-backward-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-skip-forward-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/media-skip-forward-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/media-skip-forward-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-skip-forward-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-tape-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-tape-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-view-subtitles-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-view-subtitles-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-zip-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-zip-symbolic.svg</file>
+    <file alias="icons/scalable/actions/microphone-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/microphone-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/microphone-hardware-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/microphone-hardware-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/microphone-sensitivity-high-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/microphone-sensitivity-high-symbolic.svg</file>
+    <file alias="icons/scalable/actions/microphone-sensitivity-low-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/microphone-sensitivity-low-symbolic.svg</file>
+    <file alias="icons/scalable/actions/microphone-sensitivity-medium-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/microphone-sensitivity-medium-symbolic.svg</file>
+    <file alias="icons/scalable/actions/microphone-sensitivity-muted-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/microphone-sensitivity-muted-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/microphone.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/model.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/modem-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/multimedia-player-apple-ipod-touch-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/multimedia-player-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/multimedia-volume-control-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-2g-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-3g-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-4g-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-5g-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-acquiring-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-acquiring-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-acquiring-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-connected-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-disabled-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-disabled-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-edge-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-gprs-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-hardware-disabled-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-hardware-disabled-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-hardware-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-hspa-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-no-route-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-no-route-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-no-route-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-offline-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-offline-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-offline-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-excellent-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-excellent-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-excellent-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-good-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-good-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-good-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-none-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-none-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-none-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-ok-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-ok-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-ok-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-weak-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-weak-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-weak-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-cellular-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-error-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-idle-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-no-route-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-offline-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-receive-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-receive-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-server-symbolic.svg</file>
+    <file alias="icons/scalable/actions/modem-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/modem-symbolic.svg</file>
+    <file alias="icons/scalable/actions/multimedia-player-apple-ipod-touch-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/multimedia-player-apple-ipod-touch-symbolic.svg</file>
+    <file alias="icons/scalable/actions/multimedia-player-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/multimedia-player-symbolic.svg</file>
+    <file alias="icons/scalable/actions/multimedia-volume-control-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/multimedia-volume-control-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-2g-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-2g-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-3g-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-3g-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-4g-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-4g-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-5g-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-5g-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-acquiring-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-acquiring-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-acquiring-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-acquiring-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-acquiring-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-acquiring-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-connected-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-connected-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-disabled-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-disabled-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-disabled-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-disabled-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-edge-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-edge-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-gprs-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-gprs-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-hardware-disabled-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-hardware-disabled-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-hardware-disabled-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-hardware-disabled-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-hardware-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-hardware-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-hspa-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-hspa-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-no-route-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-no-route-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-no-route-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-no-route-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-no-route-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-no-route-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-offline-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-offline-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-offline-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-offline-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-offline-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-offline-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-excellent-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-excellent-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-excellent-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-excellent-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-excellent-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-excellent-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-good-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-good-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-good-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-good-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-good-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-good-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-none-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-none-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-none-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-none-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-none-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-none-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-ok-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-ok-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-ok-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-ok-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-ok-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-ok-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-weak-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-weak-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-weak-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-weak-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-signal-weak-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-signal-weak-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-cellular-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-cellular-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-error-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-error-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-idle-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-idle-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-no-route-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-no-route-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-offline-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-offline-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-receive-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/network-receive-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/network-receive-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-receive-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-server-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-server-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/network-server.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-transmit-receive-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-transmit-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-transmit-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-vpn-acquiring-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-vpn-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-vpn-disconnected-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-vpn-no-route-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-vpn-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wired-acquiring-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wired-disconnected-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wired-no-route-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wired-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-acquiring-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-connected-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-encrypted-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-hardware-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-hotspot-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-no-route-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-offline-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-signal-excellent-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-signal-good-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-signal-none-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-signal-ok-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-signal-weak-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-wireless-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/network-workgroup-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-transmit-receive-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-transmit-receive-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-transmit-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/network-transmit-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/network-transmit-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-transmit-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-vpn-acquiring-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-vpn-acquiring-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-vpn-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-vpn-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-vpn-disconnected-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-vpn-disconnected-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-vpn-no-route-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-vpn-no-route-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-vpn-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-vpn-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wired-acquiring-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wired-acquiring-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wired-disconnected-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wired-disconnected-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wired-no-route-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wired-no-route-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wired-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wired-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-acquiring-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-acquiring-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-connected-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-connected-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-encrypted-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-encrypted-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-hardware-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-hardware-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-hotspot-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-hotspot-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-no-route-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-no-route-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-offline-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-offline-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-signal-excellent-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-signal-excellent-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-signal-good-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-signal-good-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-signal-none-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-signal-none-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-signal-ok-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-signal-ok-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-signal-weak-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-signal-weak-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-wireless-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-wireless-symbolic.svg</file>
+    <file alias="icons/scalable/actions/network-workgroup-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-workgroup-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/network-workgroup.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/night-light-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/night-light-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/non-starred-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/notifications-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/object-flip-horizontal-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/object-flip-vertical-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/object-rotate-left-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/object-rotate-right-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/object-select-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/open-menu-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/orientation-landscape-inverse-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/orientation-landscape-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/orientation-portrait-left-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/orientation-portrait-left-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/orientation-portrait-right-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/orientation-portrait-right-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/package-x-generic-symbolic.svg</file>
+    <file alias="icons/scalable/actions/night-light-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/night-light-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/night-light-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/night-light-symbolic.svg</file>
+    <file alias="icons/scalable/actions/non-starred-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/non-starred-symbolic.svg</file>
+    <file alias="icons/scalable/actions/notifications-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/notifications-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/object-flip-horizontal-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/object-flip-horizontal-symbolic.svg</file>
+    <file alias="icons/scalable/actions/object-flip-vertical-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/object-flip-vertical-symbolic.svg</file>
+    <file alias="icons/scalable/actions/object-rotate-left-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/object-rotate-left-symbolic.svg</file>
+    <file alias="icons/scalable/actions/object-rotate-right-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/object-rotate-right-symbolic.svg</file>
+    <file alias="icons/scalable/actions/object-select-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/object-select-symbolic.svg</file>
+    <file alias="icons/scalable/actions/open-menu-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/open-menu-symbolic.svg</file>
+    <file alias="icons/scalable/actions/orientation-landscape-inverse-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/orientation-landscape-inverse-symbolic.svg</file>
+    <file alias="icons/scalable/actions/orientation-landscape-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/orientation-landscape-symbolic.svg</file>
+    <file alias="icons/scalable/actions/orientation-portrait-left-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/orientation-portrait-left-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/orientation-portrait-left-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/orientation-portrait-left-symbolic.svg</file>
+    <file alias="icons/scalable/actions/orientation-portrait-right-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/orientation-portrait-right-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/orientation-portrait-right-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/orientation-portrait-right-symbolic.svg</file>
+    <file alias="icons/scalable/actions/package-x-generic-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/package-x-generic-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/package-x-generic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/pan-down-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/pan-end-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/pan-end-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/pan-start-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/pan-start-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/pan-up-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/pda-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/phone-apple-iphone-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/phone-old-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/phone-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pan-down-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/pan-down-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pan-end-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/pan-end-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/pan-end-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/pan-end-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pan-start-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/pan-start-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/pan-start-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/pan-start-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pan-up-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/pan-up-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pda-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/pda-symbolic.svg</file>
+    <file alias="icons/scalable/actions/phone-apple-iphone-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/phone-apple-iphone-symbolic.svg</file>
+    <file alias="icons/scalable/actions/phone-old-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/phone-old-symbolic.svg</file>
+    <file alias="icons/scalable/actions/phone-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/phone-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/phone.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/power-profile-balanced-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/power-profile-performance-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/power-profile-power-saver-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-color-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-accessibility-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-appearance-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-apps-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-display-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-font-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-keyboard-shortcuts-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-keyboard-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-locale-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-multitasking-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-remote-desktop-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-screensaver-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-wallpaper-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-other-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-system-details-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-system-devices-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-system-network-proxy-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-system-network-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-system-notifications-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-system-parental-controls-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-system-privacy-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-system-search-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-system-sharing-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-system-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/preferences-system-time-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/printer-error-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/printer-network-symbolic.svg</file>
+    <file alias="icons/scalable/actions/power-profile-balanced-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/power-profile-balanced-symbolic.svg</file>
+    <file alias="icons/scalable/actions/power-profile-performance-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/power-profile-performance-symbolic.svg</file>
+    <file alias="icons/scalable/actions/power-profile-power-saver-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/power-profile-power-saver-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-color-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-color-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-desktop-accessibility-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-accessibility-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-desktop-appearance-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-appearance-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-desktop-apps-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-apps-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-desktop-display-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-display-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-desktop-font-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-font-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-desktop-keyboard-shortcuts-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-keyboard-shortcuts-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-desktop-keyboard-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-keyboard-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-desktop-locale-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-locale-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-desktop-multitasking-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-multitasking-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-desktop-remote-desktop-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-remote-desktop-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-desktop-screensaver-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-screensaver-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-desktop-wallpaper-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-wallpaper-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-other-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-other-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-system-details-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-system-details-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-system-devices-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-system-devices-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-system-network-proxy-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-system-network-proxy-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-system-network-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-system-network-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-system-notifications-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-system-notifications-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-system-parental-controls-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-system-parental-controls-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-system-privacy-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-system-privacy-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-system-search-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-system-search-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-system-sharing-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-system-sharing-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-system-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-system-symbolic.svg</file>
+    <file alias="icons/scalable/actions/preferences-system-time-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-system-time-symbolic.svg</file>
+    <file alias="icons/scalable/actions/printer-error-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/printer-error-symbolic.svg</file>
+    <file alias="icons/scalable/actions/printer-network-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/printer-network-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/printer-network.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/printer-printing-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/printer-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/printer-warning-symbolic.svg</file>
+    <file alias="icons/scalable/actions/printer-printing-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/printer-printing-symbolic.svg</file>
+    <file alias="icons/scalable/actions/printer-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/printer-symbolic.svg</file>
+    <file alias="icons/scalable/actions/printer-warning-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/printer-warning-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/printer.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/process-stop-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/radio-checked-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/radio-mixed-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/radio-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/rotation-allowed-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/rotation-locked-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/scanner-symbolic.svg</file>
+    <file alias="icons/scalable/actions/process-stop-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/process-stop-symbolic.svg</file>
+    <file alias="icons/scalable/actions/radio-checked-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/radio-checked-symbolic.svg</file>
+    <file alias="icons/scalable/actions/radio-mixed-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/radio-mixed-symbolic.svg</file>
+    <file alias="icons/scalable/actions/radio-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/radio-symbolic.svg</file>
+    <file alias="icons/scalable/actions/rotation-allowed-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/rotation-allowed-symbolic.svg</file>
+    <file alias="icons/scalable/actions/rotation-locked-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/rotation-locked-symbolic.svg</file>
+    <file alias="icons/scalable/actions/scanner-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/scanner-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/scanner.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/screen-shared-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/security-high-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/security-low-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/security-medium-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/security-medium-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/security-medium-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/selection-end-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/selection-end-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/selection-mode-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/selection-start-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/selection-start-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/semi-starred-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/semi-starred-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/semi-starred-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/send-to-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/sidebar-hide-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/sidebar-show-right-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/sidebar-show-right-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/sidebar-show-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/sidebar-show-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/software-update-available-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/software-update-urgent-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/star-new-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/starred-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/start-here-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-file-manager-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-help-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-lock-screen-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-log-out-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-log-out-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-log-out-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-reboot-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-run-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-search-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-shutdown-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-software-install-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-switch-user-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-switch-user-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-switch-user-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/system-users-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/tab-new-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/tablet-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/task-due-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/task-past-due-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/text-editor-symbolic.svg</file>
+    <file alias="icons/scalable/actions/screen-shared-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/screen-shared-symbolic.svg</file>
+    <file alias="icons/scalable/actions/security-high-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/security-high-symbolic.svg</file>
+    <file alias="icons/scalable/actions/security-low-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/security-low-symbolic.svg</file>
+    <file alias="icons/scalable/actions/security-medium-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/security-medium-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/security-medium-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/security-medium-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/security-medium-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/security-medium-symbolic.svg</file>
+    <file alias="icons/scalable/actions/selection-end-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/selection-end-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/selection-end-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/selection-end-symbolic.svg</file>
+    <file alias="icons/scalable/actions/selection-mode-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/selection-mode-symbolic.svg</file>
+    <file alias="icons/scalable/actions/selection-start-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/selection-start-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/selection-start-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/selection-start-symbolic.svg</file>
+    <file alias="icons/scalable/actions/semi-starred-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/semi-starred-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/semi-starred-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/semi-starred-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/semi-starred-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/semi-starred-symbolic.svg</file>
+    <file alias="icons/scalable/actions/send-to-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/send-to-symbolic.svg</file>
+    <file alias="icons/scalable/actions/sidebar-hide-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/sidebar-hide-symbolic.svg</file>
+    <file alias="icons/scalable/actions/sidebar-show-right-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/sidebar-show-right-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/sidebar-show-right-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/sidebar-show-right-symbolic.svg</file>
+    <file alias="icons/scalable/actions/sidebar-show-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/sidebar-show-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/sidebar-show-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/sidebar-show-symbolic.svg</file>
+    <file alias="icons/scalable/actions/software-update-available-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/software-update-available-symbolic.svg</file>
+    <file alias="icons/scalable/actions/software-update-urgent-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/software-update-urgent-symbolic.svg</file>
+    <file alias="icons/scalable/actions/star-new-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/star-new-symbolic.svg</file>
+    <file alias="icons/scalable/actions/starred-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/starred-symbolic.svg</file>
+    <file alias="icons/scalable/actions/start-here-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/start-here-symbolic.svg</file>
+    <file alias="icons/scalable/actions/system-file-manager-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/system-file-manager-symbolic.svg</file>
+    <file alias="icons/scalable/actions/system-help-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/system-help-symbolic.svg</file>
+    <file alias="icons/scalable/actions/system-lock-screen-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/system-lock-screen-symbolic.svg</file>
+    <file alias="icons/scalable/actions/system-log-out-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/system-log-out-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/system-log-out-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/system-log-out-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/system-log-out-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/system-log-out-symbolic.svg</file>
+    <file alias="icons/scalable/actions/system-reboot-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/system-reboot-symbolic.svg</file>
+    <file alias="icons/scalable/actions/system-run-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/system-run-symbolic.svg</file>
+    <file alias="icons/scalable/actions/system-search-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/system-search-symbolic.svg</file>
+    <file alias="icons/scalable/actions/system-shutdown-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/system-shutdown-symbolic.svg</file>
+    <file alias="icons/scalable/actions/system-software-install-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/system-software-install-symbolic.svg</file>
+    <file alias="icons/scalable/actions/system-switch-user-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/system-switch-user-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/system-switch-user-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/system-switch-user-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/system-switch-user-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/system-switch-user-symbolic.svg</file>
+    <file alias="icons/scalable/actions/system-users-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/system-users-symbolic.svg</file>
+    <file alias="icons/scalable/actions/tab-new-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/tab-new-symbolic.svg</file>
+    <file alias="icons/scalable/actions/tablet-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/tablet-symbolic.svg</file>
+    <file alias="icons/scalable/actions/task-due-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/task-due-symbolic.svg</file>
+    <file alias="icons/scalable/actions/task-past-due-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/task-past-due-symbolic.svg</file>
+    <file alias="icons/scalable/actions/text-editor-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/text-editor-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/text-html.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/text-x-generic-symbolic.svg</file>
+    <file alias="icons/scalable/actions/text-x-generic-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/text-x-generic-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/text-x-generic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/text-x-preview.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/text-x-script.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/thunderbolt-acquiring-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/thunderbolt-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/tools-check-spelling-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/touch-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/touchpad-disabled-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/tv-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/uninterruptible-power-supply-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-available-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-away-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-bookmarks-symbolic.svg</file>
+    <file alias="icons/scalable/actions/thunderbolt-acquiring-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/thunderbolt-acquiring-symbolic.svg</file>
+    <file alias="icons/scalable/actions/thunderbolt-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/thunderbolt-symbolic.svg</file>
+    <file alias="icons/scalable/actions/tools-check-spelling-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/tools-check-spelling-symbolic.svg</file>
+    <file alias="icons/scalable/actions/touch-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/touch-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/touchpad-disabled-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/touchpad-disabled-symbolic.svg</file>
+    <file alias="icons/scalable/actions/tv-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/tv-symbolic.svg</file>
+    <file alias="icons/scalable/actions/uninterruptible-power-supply-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/uninterruptible-power-supply-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-available-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-available-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-away-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-away-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-bookmarks-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-bookmarks-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/user-bookmarks.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-busy-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-desktop-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-busy-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-busy-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-desktop-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-desktop-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/user-desktop.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-home-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-home-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-home-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/user-home.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-idle-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-info-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-invisible-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-not-tracked-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-offline-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-status-pending-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-trash-full-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-idle-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-idle-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-info-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-info-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-invisible-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-invisible-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-not-tracked-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-not-tracked-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-offline-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-offline-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-status-pending-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-status-pending-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-trash-full-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-trash-full-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/user-trash-full.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/user-trash-symbolic.svg</file>
+    <file alias="icons/scalable/actions/user-trash-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/user-trash-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/user-trash.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/utilities-terminal-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/value-decrease-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/value-increase-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/video-display-symbolic.svg</file>
+    <file alias="icons/scalable/actions/utilities-terminal-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/utilities-terminal-symbolic.svg</file>
+    <file alias="icons/scalable/actions/value-decrease-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/value-decrease-symbolic.svg</file>
+    <file alias="icons/scalable/actions/value-increase-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/value-increase-symbolic.svg</file>
+    <file alias="icons/scalable/actions/video-display-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/video-display-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/video-display.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/video-joined-displays-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/video-single-display-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/video-x-generic-symbolic.svg</file>
+    <file alias="icons/scalable/actions/video-joined-displays-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/video-joined-displays-symbolic.svg</file>
+    <file alias="icons/scalable/actions/video-single-display-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/video-single-display-symbolic.svg</file>
+    <file alias="icons/scalable/actions/video-x-generic-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/video-x-generic-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/video-x-generic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-app-grid-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-conceal-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-continuous-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-dual-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-fullscreen-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-grid-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-masonry-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-list-bullet-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-list-bullet-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-list-bullet-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-list-ordered-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-list-ordered-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-list-ordered-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-list-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-list-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-list-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-mirror-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-more-horizontal-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-more-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-paged-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-paged-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-paged-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-pin-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-refresh-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-restore-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-reveal-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-sidebar-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-sort-ascending-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-sort-ascending-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-sort-ascending-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-sort-descending-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-sort-descending-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-sort-descending-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-wrapped-rtl-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-wrapped-symbolic-rtl.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/view-wrapped-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/weather-clear-night-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/weather-clear-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/weather-few-clouds-night-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/weather-few-clouds-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/weather-fog-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/weather-overcast-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/weather-severe-alert-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/weather-showers-scattered-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/weather-showers-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/weather-snow-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/weather-storm-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/weather-tornado-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/weather-windy-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/web-browser-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/window-close-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/window-maximize-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/window-minimize-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/window-new-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/window-restore-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/x-office-address-book-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-app-grid-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-app-grid-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-conceal-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-conceal-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-continuous-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-continuous-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-dual-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-dual-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-fullscreen-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-fullscreen-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-grid-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-grid-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-masonry-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-masonry-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-list-bullet-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-list-bullet-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-list-bullet-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/view-list-bullet-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/view-list-bullet-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-list-bullet-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-list-ordered-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-list-ordered-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-list-ordered-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/view-list-ordered-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/view-list-ordered-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-list-ordered-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-list-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-list-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-list-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/view-list-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/view-list-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-list-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-mirror-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-mirror-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-more-horizontal-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-more-horizontal-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-more-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-more-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-paged-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-paged-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-paged-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/view-paged-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/view-paged-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-paged-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-pin-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-pin-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-refresh-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-refresh-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-restore-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-restore-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-reveal-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-reveal-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-sidebar-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-sidebar-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-sort-ascending-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-sort-ascending-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-sort-ascending-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/view-sort-ascending-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/view-sort-ascending-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-sort-ascending-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-sort-descending-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-sort-descending-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-sort-descending-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/view-sort-descending-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/view-sort-descending-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-sort-descending-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-wrapped-rtl-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-wrapped-rtl-symbolic.svg</file>
+    <file alias="icons/scalable/actions/view-wrapped-symbolic-rtl.svg" compressed="true" preprocess="xml-stripblanks">icons/view-wrapped-symbolic-rtl.svg</file>
+    <file alias="icons/scalable/actions/view-wrapped-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/view-wrapped-symbolic.svg</file>
+    <file alias="icons/scalable/actions/weather-clear-night-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/weather-clear-night-symbolic.svg</file>
+    <file alias="icons/scalable/actions/weather-clear-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/weather-clear-symbolic.svg</file>
+    <file alias="icons/scalable/actions/weather-few-clouds-night-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/weather-few-clouds-night-symbolic.svg</file>
+    <file alias="icons/scalable/actions/weather-few-clouds-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/weather-few-clouds-symbolic.svg</file>
+    <file alias="icons/scalable/actions/weather-fog-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/weather-fog-symbolic.svg</file>
+    <file alias="icons/scalable/actions/weather-overcast-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/weather-overcast-symbolic.svg</file>
+    <file alias="icons/scalable/actions/weather-severe-alert-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/weather-severe-alert-symbolic.svg</file>
+    <file alias="icons/scalable/actions/weather-showers-scattered-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/weather-showers-scattered-symbolic.svg</file>
+    <file alias="icons/scalable/actions/weather-showers-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/weather-showers-symbolic.svg</file>
+    <file alias="icons/scalable/actions/weather-snow-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/weather-snow-symbolic.svg</file>
+    <file alias="icons/scalable/actions/weather-storm-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/weather-storm-symbolic.svg</file>
+    <file alias="icons/scalable/actions/weather-tornado-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/weather-tornado-symbolic.svg</file>
+    <file alias="icons/scalable/actions/weather-windy-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/weather-windy-symbolic.svg</file>
+    <file alias="icons/scalable/actions/web-browser-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/web-browser-symbolic.svg</file>
+    <file alias="icons/scalable/actions/window-close-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/window-close-symbolic.svg</file>
+    <file alias="icons/scalable/actions/window-maximize-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/window-maximize-symbolic.svg</file>
+    <file alias="icons/scalable/actions/window-minimize-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/window-minimize-symbolic.svg</file>
+    <file alias="icons/scalable/actions/window-new-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/window-new-symbolic.svg</file>
+    <file alias="icons/scalable/actions/window-restore-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/window-restore-symbolic.svg</file>
+    <file alias="icons/scalable/actions/x-office-address-book-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/x-office-address-book-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/x-office-addressbook.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/x-office-calendar-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/x-office-document-symbolic.svg</file>
+    <file alias="icons/scalable/actions/x-office-calendar-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/x-office-calendar-symbolic.svg</file>
+    <file alias="icons/scalable/actions/x-office-document-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/x-office-document-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/x-office-document-template.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/x-office-document.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/x-office-drawing-symbolic.svg</file>
+    <file alias="icons/scalable/actions/x-office-drawing-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/x-office-drawing-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/x-office-drawing.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/x-office-presentation-symbolic.svg</file>
+    <file alias="icons/scalable/actions/x-office-presentation-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/x-office-presentation-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/x-office-presentation-template.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/x-office-presentation.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/x-office-spreadsheet-symbolic.svg</file>
+    <file alias="icons/scalable/actions/x-office-spreadsheet-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/x-office-spreadsheet-symbolic.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/x-office-spreadsheet-template.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/x-office-spreadsheet.svg</file>
     <file compressed="true" preprocess="xml-stripblanks">icons/x-package-repository.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/zoom-fit-best-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/zoom-in-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/zoom-original-symbolic.svg</file>
-    <file compressed="true" preprocess="xml-stripblanks">icons/zoom-out-symbolic.svg</file>
+    <file alias="icons/scalable/actions/zoom-fit-best-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/zoom-fit-best-symbolic.svg</file>
+    <file alias="icons/scalable/actions/zoom-in-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/zoom-in-symbolic.svg</file>
+    <file alias="icons/scalable/actions/zoom-original-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/zoom-original-symbolic.svg</file>
+    <file alias="icons/scalable/actions/zoom-out-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/zoom-out-symbolic.svg</file>
   </gresource>
 </gresources>

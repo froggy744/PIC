@@ -3771,7 +3771,7 @@ mod tests {
         let theme = gtk::IconTheme::for_display(&display);
         theme.add_resource_path("/picrs/icons");
         assert!(gio::resources_lookup_data(
-            "/picrs/icons/pic-emblem-photos-symbolic.svg",
+            "/picrs/icons/scalable/actions/pic-emblem-photos-symbolic.svg",
             gio::ResourceLookupFlags::NONE
         )
         .is_ok());

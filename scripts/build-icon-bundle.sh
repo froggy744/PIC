@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Rebuild the bundled icon GResource (resources/icons.gresource).
 #
-# Bundles the COMPLETE Adwaita SVG icon set (symbolic + scalable fullcolor)
-# as flat SVG files at the GResource root. GTK 4.22's
-# gtk_icon_theme_add_resource_path() only enumerates the direct children of
-# the registered path as unthemed fallback icons, so every icon must sit at
-# /picrs/icons/<name>.svg — subdirectory layouts are silently ignored.
+# Bundles the COMPLETE Adwaita SVG icon set (symbolic + scalable fullcolor).
+# Symbolic icons go to /picrs/icons/scalable/actions/<name>.svg, a hicolor
+# directory under the path passed to gtk_icon_theme_add_resource_path().
+# GTK 4.14 (Ubuntu 24.04, the GitHub AppImage build) does not recolour
+# symbolic icons placed directly in the resource path: they keep their dark
+# #2e3436 fill in dark mode (#270). GTK 4.22 recolours both layouts.
+# Full-colour icons and the editor's draw-*-dark/light.svg stay at the root;
+# the editor loads those by resource path.
 #
 # Linux resolves names from the system Adwaita theme first; this bundle is
 # what makes icons render on Windows/macOS, which ship no system icon theme.
@@ -110,7 +113,11 @@ xml="${RESOURCE_DIR}/icons.gresource.xml"
     echo '<gresources>'
     echo '  <gresource prefix="/picrs">'
     find "${ICON_DIR}" -name '*.svg' -exec basename {} \; | LC_ALL=C sort | while read -r name; do
-        echo "    <file compressed=\"true\" preprocess=\"xml-stripblanks\">icons/${name}</file>"
+        if [[ "${name}" == *symbolic* ]]; then
+            echo "    <file alias=\"icons/scalable/actions/${name}\" compressed=\"true\" preprocess=\"xml-stripblanks\">icons/${name}</file>"
+        else
+            echo "    <file compressed=\"true\" preprocess=\"xml-stripblanks\">icons/${name}</file>"
+        fi
     done
     echo '  </gresource>'
     echo '</gresources>'

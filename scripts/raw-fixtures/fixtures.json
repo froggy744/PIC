@@ -1,0 +1,94 @@
+{
+ "public": [
+  {
+   "file": "Canon_EOS_6D.CR2",
+   "camera": "Canon EOS 6D",
+   "mode": "RAW (3:2)",
+   "role": "Canon CR2, Bayer",
+   "sha256": "08c7e7f32af01c4501a5f32ccecb7f35b8692e72566d60607e391e9f1053f4a5",
+   "url": "https://raw.pixls.us/getfile.php/1427/nice/Canon - EOS 6D - RAW (3:2).CR2",
+   "licence": "CC0-1.0",
+   "source": "raw.pixls.us"
+  },
+  {
+   "file": "Canon_EOS_RP.CR3",
+   "camera": "Canon EOS RP",
+   "mode": "3:2",
+   "role": "Canon CR3, Bayer",
+   "sha256": "dcbd0f6f9929de2e2331b0fd10a9d01e7cfd04c5a5e4038456de1647d714cdf2",
+   "url": "https://raw.pixls.us/getfile.php/4674/nice/Canon - EOS RP - 3:2.CR3",
+   "licence": "CC0-1.0",
+   "source": "raw.pixls.us"
+  },
+  {
+   "file": "Sony_ILCE-7M3.ARW",
+   "camera": "Sony ILCE-7M3",
+   "mode": "14bit 14bit compressed (3:2)",
+   "role": "Sony ARW, Bayer",
+   "sha256": "250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f",
+   "url": "https://raw.pixls.us/getfile.php/2414/nice/Sony - ILCE-7M3 - 14bit 14bit compressed (3:2).ARW",
+   "licence": "CC0-1.0",
+   "source": "raw.pixls.us"
+  },
+  {
+   "file": "Fujifilm_X-T3.RAF",
+   "camera": "Fujifilm X-T3",
+   "mode": "14bit 14bit compressed (3:2)",
+   "role": "Fujifilm RAF, X-Trans",
+   "sha256": "95b33021160b239ceb1a09d46a1b29cb60cb7dd47581feb126b337c219091754",
+   "url": "https://raw.pixls.us/getfile.php/2783/nice/Fujifilm - X-T3 - 14bit 14bit compressed (3:2).RAF",
+   "licence": "CC0-1.0",
+   "source": "raw.pixls.us"
+  },
+  {
+   "file": "Ricoh_GR_III.DNG",
+   "camera": "Ricoh GR III",
+   "mode": "14bit (3:2)",
+   "role": "DNG, Bayer",
+   "sha256": "05513ee72f7cac4165534c9f64995412084f414a033c80c473c79fd94154292e",
+   "url": "https://raw.pixls.us/getfile.php/3115/nice/Ricoh - GR III - 14bit (3:2).DNG",
+   "licence": "CC0-1.0",
+   "source": "raw.pixls.us"
+  },
+  {
+   "file": "Panasonic_DC-G9.RW2",
+   "camera": "Panasonic DC-G9",
+   "mode": "4:3",
+   "role": "Panasonic RW2, Bayer (optional)",
+   "sha256": "cfb015a89d7af92306328868e6d87ac7974c427612608016821dfb336e8e3faa",
+   "url": "https://raw.pixls.us/getfile.php/3219/nice/Panasonic - DC-G9 - 4:3.RW2",
+   "licence": "CC0-1.0",
+   "source": "raw.pixls.us"
+  }
+ ],
+ "private": [
+  {
+   "file": "private/DSC_1255.NEF",
+   "role": "Nikon Z 5 Lossless, full frame, ISO 1100",
+   "sha256": "c1e197da0e65fbf1bbd332f87d9e308cf6a92fe306e78c889560842ba24a06cb",
+   "licence": "owner's own photo; never publish or commit",
+   "source": "/mnt/steam/Wickus/DCIM/104NCZ_5/DSC_1255.NEF"
+  },
+  {
+   "file": "private/DSC_1284.NEF",
+   "role": "Nikon Z 5 Lossless, full frame, most clipped highlights",
+   "sha256": "646e679695fca6c6c5f4490ed4d3b5ee6309188ef9c6c432d72dd7061a3d4415",
+   "licence": "owner's own photo; never publish or commit",
+   "source": "/mnt/steam/Wickus/DCIM/104NCZ_5/DSC_1284.NEF"
+  },
+  {
+   "file": "private/Z5_DX_lossless.NEF",
+   "role": "Nikon Z 5 Lossless, DX crop",
+   "sha256": "b37ac02836e664d83beef2ad06cc729a0d77a377afea5085bf791f66db25283f",
+   "licence": "owner's own photo; never publish or commit",
+   "source": "owner's library (copy)"
+  },
+  {
+   "file": "private/DSC_0034.NEF",
+   "role": "Nikon Z 5 II High Efficiency* (camera-JPEG fallback)",
+   "sha256": "6aedf29211182ea23cf4317a6eab29fc4e17353e6aa59a74379865504a16a0dd",
+   "licence": "owner's own photo; never publish or commit",
+   "source": "~/Pictures/tat-z5ii/DSC_0034.NEF"
+  }
+ ]
+}

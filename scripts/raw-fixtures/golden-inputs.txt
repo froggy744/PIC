@@ -1,0 +1,14 @@
+# Candidate 45 gate A1 inputs (raw-development-45.md). Representative, not exhaustive.
+# Nikon Z 5 Lossless, full frame, normal and clipped highlights
+private/DSC_1255.NEF
+private/DSC_1284.NEF
+# Nikon Z 5 Lossless, DX crop (owner's photo, local copy)
+private/Z5_DX_lossless.NEF
+# Nikon Z 5 II High Efficiency★ (camera-JPEG fallback, candidate 44)
+private/DSC_0034.NEF
+# Public CC0 fixtures (SOURCES.md)
+Canon_EOS_6D.CR2
+Canon_EOS_RP.CR3
+Sony_ILCE-7M3.ARW
+Fujifilm_X-T3.RAF
+Ricoh_GR_III.DNG

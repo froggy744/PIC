@@ -4,7 +4,7 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
 
 ## Where things stand
 
-- Branch `feature/raw-pipeline-282`, all local, nothing pushed. Every commit has `[skip ci]`.
+- Branch `feature/raw-pipeline-282`, pushed to `origin/feature/raw-pipeline-282` on 2026-12-05 (owner's request) up to `f6be0693`; later commits are local until the next push. Every commit has `[skip ci]`. No PR, no merge.
 - Owner's `Cargo.toml`/`Cargo.lock` version bump (`1.0.6-b`): uncommitted, separate, do not commit with this work.
 - Candidate 44: closed (live check passed, `cf9e9ca1`).
 - Candidate 45: approved with Q1-Q4 as recommended, plus the owner's extra requirements (listed in STATUS).
@@ -18,14 +18,12 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
 ## How to resume
 
 1. `git status --short --branch`: expect only `Cargo.toml`/`Cargo.lock` modified.
-2. Run gate A1. It must pass before and after every engine change. It never re-records: a difference means stop and investigate.
+2. Fixtures: `scripts/raw-fixtures/fetch.py` (committed, with `fixtures.json`: sources, CC0 licence, sha256) downloads the public files into `~/.local/share/pic-raw-fixtures` (or `$PIC_RAW_FIXTURES`). The four private Nikon photos (owner's own) are copied by hand into its `private/`; `fetch.py` verifies them. Works the same on both development computers; no photo is committed. See `scripts/raw-fixtures/README.md`.
+3. Run gate A1. It must pass before and after every engine change.
    ```
-   PIC_RAW_GOLDEN=$HOME/.local/share/pic-raw-fixtures cargo test --locked -- --ignored --test-threads=1 raw_renders_match_the_recorded_baseline
+   PIC_RAW_FIXTURES=$HOME/.local/share/pic-raw-fixtures cargo test --locked -- --ignored --test-threads=1 raw_renders_match_the_recorded_baseline
    ```
-   It takes about 13 s and covers 9 inputs × 6 surfaces. Inputs are in `golden-inputs.txt` in that folder; hashes are in `golden.tsv`, recorded at `73327dbc`.
-3. Fixtures live in `~/.local/share/pic-raw-fixtures/` (CC0, raw.pixls.us). `SOURCES.md` there lists sources, licences and sha256. `fetch.py` re-downloads only what is missing. Never commit them.
-   - Nikon inputs are the owner's own: Z 5 Lossless in `/mnt/steam/Wickus/DCIM/104NCZ_5` (DSC_1255, DSC_1284); Z 5 II HE★ in `~/Pictures/tat-z5ii/DSC_0034.NEF`.
-   - A Z 5 DX crop copy is in `private/` of the fixtures folder.
+   It takes about 13 s and covers 9 inputs × 6 surfaces. Inputs and hashes are committed in `scripts/raw-fixtures/` (`golden-inputs.txt`, `golden.tsv`), keyed by file name. They were recorded at `73327dbc`; on 2026-12-05 the path column was rewritten to file names with every hash copied unchanged, and the gate still passes. **Never re-record to make a failure pass.**
 
 ## 45.1 plan (next)
 
@@ -59,7 +57,7 @@ Live app, debug build, Xvfb, Z 5 DSC_1255:
 - Fit camera JPEG: 20 ms; RSS 216 MB.
 - 1:1 `nef_scene_v2`: 644 ms (unpack 147, demosaic 265); peak RSS 792 MB.
 - Editor: native 4016×6016 base; peak RSS 1022 MB.
-- Exposure drag on the CPU: tone 85 ms, job 106 ms per frame.
+- Exposure drag on the CPU: tone 85 ms, job 106 ms per frame. This is an interim regression baseline; 47's targets (p95 < 16.7 ms GPU, < 33 ms CPU) stay.
 
 Non-Nikon RAWs show only their embedded preview everywhere (Canon 6D 160×120, Sony A7 III 1616×1080); 45.6 fixes this through Scene2.
 

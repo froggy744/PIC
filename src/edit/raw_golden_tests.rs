@@ -1,10 +1,11 @@
 //! Candidate 45 gate A1: RAW output on every surface stays byte-identical to
 //! a recorded baseline (issue #282, `docs/architecture/raw-development-45.md`).
 //!
-//! `PIC_RAW_GOLDEN` names a directory holding `golden-inputs.txt` (one RAW
-//! path per line, `#` comments) and `golden.tsv` (the recorded hashes). With
-//! `PIC_RAW_GOLDEN_RECORD=1` the test writes `golden.tsv`; otherwise it
-//! compares and lists every difference. Photos are never committed.
+//! The inputs (`golden-inputs.txt`) and recorded hashes (`golden.tsv`) are
+//! committed in `scripts/raw-fixtures/`, keyed by file name. The photos live
+//! outside the repository in `PIC_RAW_FIXTURES` (see that folder's README).
+//! `PIC_RAW_GOLDEN_RECORD=1` rewrites `golden.tsv`: only for an owner-approved
+//! Legacy1 change, never to make a failure pass.
 
 use crate::edit::render;
 use crate::thumbnail::{self, SourceProvenance};
@@ -85,40 +86,47 @@ fn surfaces(path: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-#[ignore = "requires PIC_RAW_GOLDEN (directory with golden-inputs.txt); NEVER commit test images"]
+#[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
 fn raw_renders_match_the_recorded_baseline() {
-    let directory = std::path::PathBuf::from(
-        std::env::var("PIC_RAW_GOLDEN").expect("set PIC_RAW_GOLDEN to the golden directory"),
+    let fixtures = std::path::PathBuf::from(
+        std::env::var("PIC_RAW_FIXTURES").expect("set PIC_RAW_FIXTURES to the fixture folder"),
     );
-    let inputs = std::fs::read_to_string(directory.join("golden-inputs.txt")).unwrap();
+    let golden_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/raw-fixtures");
+    let inputs = std::fs::read_to_string(golden_dir.join("golden-inputs.txt")).unwrap();
     let mut actual = String::new();
-    for path in inputs
+    for name in inputs
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
     {
-        for (surface, value) in surfaces(path) {
-            actual.push_str(&format!("{path}\t{surface}\t{value}\n"));
+        let path = fixtures.join(name);
+        assert!(
+            path.exists(),
+            "missing fixture {} (run scripts/raw-fixtures/fetch.py)",
+            path.display()
+        );
+        for (surface, value) in surfaces(&path.to_string_lossy()) {
+            actual.push_str(&format!("{name}\t{surface}\t{value}\n"));
         }
     }
-    let golden = directory.join("golden.tsv");
+    let golden = golden_dir.join("golden.tsv");
     if std::env::var_os("PIC_RAW_GOLDEN_RECORD").is_some() {
         std::fs::write(&golden, &actual).unwrap();
         eprintln!("RAW_GOLDEN recorded {}", golden.display());
         return;
     }
-    let expected = std::fs::read_to_string(&golden).expect("record the baseline first");
+    let expected = std::fs::read_to_string(&golden).expect("recorded baseline");
+    assert_eq!(
+        expected.lines().count(),
+        actual.lines().count(),
+        "same inputs"
+    );
     let differences: Vec<String> = expected
         .lines()
         .zip(actual.lines())
         .filter(|(e, a)| e != a)
         .map(|(e, a)| format!("expected {e}\n  actual {a}"))
         .collect();
-    assert_eq!(
-        expected.lines().count(),
-        actual.lines().count(),
-        "same inputs"
-    );
     assert!(
         differences.is_empty(),
         "{} differences:\n{}",

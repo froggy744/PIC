@@ -81,8 +81,6 @@ pub(super) struct CompareLayout {
     pub(super) position: String,
     /// A side is pinned (the Compare toggle is on).
     pub(super) pinned: bool,
-    /// The Sync toggle can be used: only while browsing pairs (a pin syncs).
-    pub(super) sync_enabled: bool,
 }
 
 /// One open of Compare; never reused.
@@ -592,7 +590,6 @@ impl CompareSession {
             active: open.side_of(open.active),
             position,
             pinned: !open.paired,
-            sync_enabled: open.paired,
         })
     }
 
@@ -961,12 +958,10 @@ impl CompareSession {
     }
 
     /// A double-click on a photo zooms it (and the other photo follows)
-    /// only while the Sync toggle is on for pairs; otherwise it shows that
+    /// while the Sync toggle is on, pinned or not; otherwise it shows that
     /// photo alone ([`CompareSession::toggle_solo`]).
     pub(super) fn double_click_zooms(&self) -> bool {
-        self.open
-            .as_ref()
-            .is_some_and(|open| open.paired && open.sync_unpinned)
+        self.open.as_ref().is_some_and(|open| open.sync_unpinned)
     }
 
     /// The Sync toggle, for browsing pairs (a pin syncs anyway). Turning it
@@ -1690,7 +1685,7 @@ mod tests {
         session.open(&[1, 2, 3], Some(1), 0.0).unwrap();
         let layout = session.layout().unwrap();
         assert_eq!(layout.position, "Photos 1 and 2 of 3");
-        assert!(!layout.pinned && layout.sync_enabled);
+        assert!(!layout.pinned);
         assert_eq!(layout.active, Side::Left);
         let [left, right] = layout.sides;
         assert_eq!((left.pane, left.photo), (Pane::Reference, 1));
@@ -1714,7 +1709,7 @@ mod tests {
             ("Reference", "Candidate")
         );
         assert!(layout.sides[0].pinned && !layout.sides[1].pinned);
-        assert!(layout.pinned && !layout.sync_enabled);
+        assert!(layout.pinned);
         assert_eq!(layout.position, "Candidate 1 of 2");
         session.unpin();
         // Pinning the right side: its photo becomes the reference on the right.
@@ -1968,8 +1963,10 @@ mod tests {
         assert!(session.double_click_zooms(), "Sync on: both zoom");
         session.set_sync_unpinned(false);
         assert!(!session.double_click_zooms());
-        // A pin syncs zoom, but the Sync toggle is not on: one photo alone.
+        // Pinned, the Sync toggle still decides (owner, 2026-12-05).
         session.pin(Pane::Reference);
-        assert!(!session.double_click_zooms());
+        assert!(!session.double_click_zooms(), "pinned, Sync off");
+        session.set_sync_unpinned(true);
+        assert!(session.double_click_zooms(), "pinned, Sync on");
     }
 }

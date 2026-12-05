@@ -156,8 +156,8 @@ impl CompareWidgets {
         let sync_button = gtk::ToggleButton::builder()
             .child(&content("compare-sync-symbolic", "Sync"))
             .tooltip_text(
-                "Zoom and pan both photos together while browsing in pairs (L). \
-                 Always on while a reference is locked",
+                "Zoom both photos together: a double-click zooms both, and zoom \
+                 and pan follow while browsing in pairs (L)",
             )
             .build();
         let done = gtk::Button::builder()
@@ -361,6 +361,16 @@ impl CompareWidgets {
                             .is_some_and(|picked| {
                                 picked == viewer_root || picked.is_ancestor(&viewer_root)
                             });
+                    if std::env::var_os("PIC_SCROLL_TRACE").is_some() {
+                        let picked = column
+                            .pick(x, y, gtk::PickFlags::DEFAULT)
+                            .map(|widget| widget.type_().name().to_string());
+                        eprintln!(
+                            "PIC_COMPARE_TRACE press side={index} n_press={n_press} button={} at=({x:.0},{y:.0}) on_photo={on_photo} picked={picked:?} double_click_zooms={}",
+                            gesture.current_button(),
+                            compare.session.borrow().double_click_zooms(),
+                        );
+                    }
                     if n_press == 2 && gesture.current_button() == 1 && on_photo {
                         gesture.set_state(gtk::EventSequenceState::Claimed);
                         compare.double_clicked(index);
@@ -692,9 +702,7 @@ impl CompareWidgets {
             KeyCommand::ComparePromote => self.promote(),
             KeyCommand::CompareToggleSync => {
                 // The button's toggled handler does the rest.
-                if self.sync_button.is_sensitive() {
-                    self.sync_button.set_active(!self.sync_button.is_active());
-                }
+                self.sync_button.set_active(!self.sync_button.is_active());
             }
             KeyCommand::CompareSwitchPane => {
                 let active = self.session.borrow().active();
@@ -818,7 +826,6 @@ impl CompareWidgets {
     }
 
     fn render(&self, layout: &CompareLayout) {
-        self.sync_button.set_sensitive(layout.sync_enabled);
         // Insensitive, not hidden, so the bar never shifts.
         self.promote.set_sensitive(layout.pinned);
         self.position.set_text(&layout.position);
@@ -1004,6 +1011,9 @@ impl CompareWidgets {
                 );
             }
             return;
+        }
+        if std::env::var_os("PIC_SCROLL_TRACE").is_some() {
+            eprintln!("PIC_COMPARE_TRACE double_click side={index} one_photo_alone (Sync off)");
         }
         let reload = self.session.borrow_mut().toggle_solo(pane);
         self.reload(reload);
@@ -1423,7 +1433,10 @@ mod tests {
         compare.set_active(compare.pane_at(0));
         compare.compare_button.set_active(true);
         assert_eq!(pins(), [true, false]);
-        assert!(!compare.sync_button.is_sensitive(), "a pin syncs anyway");
+        assert!(
+            compare.sync_button.is_sensitive(),
+            "Sync stays usable while pinned (it decides the double-click)"
+        );
         // Pinned (the Sync toggle is not on): a double-click shows that
         // photo alone, as before.
         compare.double_clicked(1);
@@ -1431,6 +1444,13 @@ mod tests {
         assert_eq!(visible(), [false, true]);
         compare.double_clicked(1);
         assert_eq!(visible(), [true, true]);
+        // Pinned with Sync on: a double-click zooms both.
+        assert!(compare.run_key(KeyCommand::CompareToggleSync));
+        compare.double_clicked(1);
+        assert_eq!(one_to_one(), [true, true], "pinned, Sync on: both zoom");
+        compare.double_clicked(1);
+        assert_eq!(one_to_one(), [false, false]);
+        assert!(compare.run_key(KeyCommand::CompareToggleSync));
 
         // A removed candidate gives way; the selection to return loses it.
         compare.photos_removed(&[2]);

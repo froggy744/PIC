@@ -22,6 +22,8 @@ struct ViewerNefSourceCacheEntry {
     source_height: u32,
     image: Arc<DynamicImage>,
     bytes: usize,
+    /// Why this frame is the camera JPEG rather than the sensor develop.
+    raw_fallback: Option<raw_source::RawFailure>,
 }
 
 /// The full-size decode of the photo in front of the viewer, for formats that
@@ -589,6 +591,36 @@ fn develop_nef_sensor_frame(
     }
 }
 
+/// [`develop_nef_sensor_frame`], or the full-size camera JPEG when the RAW
+/// source says the sensor data is unsupported (e.g. Nikon High
+/// Efficiency★). Returns the failure that caused a fallback, so callers can
+/// say so instead of calling the photo corrupt. Candidate 44, issue #282.
+fn develop_nef_or_camera_jpeg(
+    raw_source: &rawler::rawsource::RawSource,
+    reference: &str,
+    camera_jpeg: Option<&[u8]>,
+) -> Result<(DynamicImage, Option<raw_source::RawFailure>)> {
+    let error = match develop_nef_sensor_frame(raw_source, reference, camera_jpeg) {
+        Ok(image) => return Ok((image, None)),
+        Err(error) => error,
+    };
+    let failure = raw_source::RawFailure::classify(&error);
+    let Some(bytes) = camera_jpeg.filter(|_| failure.falls_back_to_camera_jpeg(true)) else {
+        return Err(error);
+    };
+    let (width, height) = jpeg_dimensions(bytes)?;
+    let image = decode_viewer_jpeg(bytes, width, height, reference)?;
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!(
+            "PIC_DECODE stage=raw_source_fallback source=camera_jpeg output={}x{} reason={failure:?} path={}",
+            image.width(),
+            image.height(),
+            viewer_trace_reference(reference),
+        );
+    }
+    Ok((image, Some(failure)))
+}
+
 /// 2 = accepted scene renderer; 1 = unmodified rawler diagnostic;
 /// 0 = previous JPEG-matched fallback. No renderer setting persists in photos.
 fn resolve_nef_renderer_mode(scene: Option<&str>, rawler_only: Option<&str>) -> u8 {
@@ -673,7 +705,7 @@ fn viewer_nef_source_cache_lookup(
     orientation: u16,
     viewport_width: u32,
     viewport_height: u32,
-) -> Option<(Arc<DynamicImage>, u32, u32)> {
+) -> Option<(Arc<DynamicImage>, u32, u32, Option<raw_source::RawFailure>)> {
     let (modified_ns, file_size) = viewer_nef_source_fingerprint(path)?;
     let cache = VIEWER_NEF_SOURCE_CACHE.get_or_init(|| Mutex::new(VecDeque::new()));
     let mut cache = cache.lock().ok()?;
@@ -710,8 +742,9 @@ fn viewer_nef_source_cache_lookup(
         return None;
     }
     let image = entry.image.clone();
+    let raw_fallback = entry.raw_fallback.clone();
     cache.push_front(entry);
-    Some((image, target_width, target_height))
+    Some((image, target_width, target_height, raw_fallback))
 }
 
 fn viewer_nef_source_cache_insert(
@@ -719,6 +752,7 @@ fn viewer_nef_source_cache_insert(
     source_width: u32,
     source_height: u32,
     image: Arc<DynamicImage>,
+    raw_fallback: Option<raw_source::RawFailure>,
 ) {
     let Some((modified_ns, file_size)) = viewer_nef_source_fingerprint(path) else {
         return;
@@ -741,6 +775,7 @@ fn viewer_nef_source_cache_insert(
         source_height,
         image,
         bytes,
+        raw_fallback,
     });
     let mut total_bytes: usize = cache.iter().map(|entry| entry.bytes).sum();
     if std::env::var_os("PICASA_TRACE").is_some() {
@@ -979,8 +1014,13 @@ pub fn decode_raw_source_for_export_sized(
         && viewer_nef_renderer_mode() == 2
         && std::env::var_os("PIC_NEF_HALF_EXPORT").is_none_or(|value| value != "0");
     if eligible {
-        if let Some(image) = develop_nef_half_for_export(reference, max_edge, output_fraction)? {
-            return Ok(image);
+        match develop_nef_half_for_export(reference, max_edge, output_fraction) {
+            Ok(Some(image)) => return Ok(image),
+            Ok(None) => {}
+            // An unsupported codec falls back to the camera JPEG below.
+            Err(error)
+                if raw_source::RawFailure::classify(&error).falls_back_to_camera_jpeg(true) => {}
+            Err(error) => return Err(error),
         }
     }
     decode_raw_source_for_export(reference)
@@ -1040,6 +1080,7 @@ fn decode_local_raw_for_viewer<F>(
     viewport_width: u32,
     viewport_height: u32,
     cancelled: &F,
+    raw_fallback: &mut Option<raw_source::RawFailure>,
 ) -> Result<(Arc<DynamicImage>, u32, u32)>
 where
     F: Fn() -> bool,
@@ -1064,7 +1105,8 @@ where
             )
         })
         .flatten();
-    if let Some((image, target_width, target_height)) = cached_source {
+    if let Some((image, target_width, target_height, cached_fallback)) = cached_source {
+        *raw_fallback = cached_fallback;
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!(
                 "PIC_DECODE source_frame_cache result=hit size={}x{} target={}x{}",
@@ -1110,7 +1152,7 @@ where
     if needs_full_resolution_frame {
         check_viewer_cancelled(cancelled, "before_nef_camera_frame_decode")?;
         let raw_source = rawler::rawsource::RawSource::new(&local_path)?;
-        let image = develop_nef_sensor_frame(
+        let (image, fallback) = develop_nef_or_camera_jpeg(
             &raw_source,
             reference,
             embedded_preview.as_deref(),
@@ -1131,7 +1173,9 @@ where
             source_width,
             source_height,
             image.clone(),
+            fallback.clone(),
         );
+        *raw_fallback = fallback;
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!(
                 "PIC_DECODE stage=nef_full_resolution_frame output={}x{} target={}x{} source=sensor_render",
@@ -1171,6 +1215,7 @@ where
             source_width,
             source_height,
             image.clone(),
+            None,
         );
         return Ok((image, target_width, target_height));
     }
@@ -1391,6 +1436,32 @@ pub fn decode_for_viewer_retaining<F>(
 where
     F: Fn() -> bool,
 {
+    decode_for_viewer_with_raw_notice(
+        reference,
+        viewport_width,
+        viewport_height,
+        read_context,
+        retention,
+        cancelled,
+    )
+    .map(|(image, _)| image)
+}
+
+/// [`decode_for_viewer_retaining`] plus the notice to show when a RAW
+/// file's sensor data is unsupported and its camera JPEG is shown instead
+/// (candidate 44, issue #282).
+pub fn decode_for_viewer_with_raw_notice<F>(
+    reference: &str,
+    viewport_width: u32,
+    viewport_height: u32,
+    read_context: Option<&crate::source::ViewerReadContext>,
+    retention: Option<&ViewerRetention<'_>>,
+    cancelled: F,
+) -> Result<(image::RgbaImage, Option<String>)>
+where
+    F: Fn() -> bool,
+{
+    let mut raw_fallback: Option<raw_source::RawFailure> = None;
     let decode_started = std::time::Instant::now();
     let mut source_read_ms = 0.0;
     let orientation_started = std::time::Instant::now();
@@ -1461,12 +1532,13 @@ where
                         Some(jpeg) => Some(jpeg),
                         None => nef_embedded_preview_from_bytes(&bytes)?,
                     };
-                    let image = develop_nef_sensor_frame(
+                    let (image, fallback) = develop_nef_or_camera_jpeg(
                         &raw_source,
                         reference,
                         embedded_reference.as_deref(),
                     )?;
                     check_viewer_cancelled(&cancelled, "after_remote_nef_camera_frame_decode")?;
+                    raw_fallback = fallback;
                     let (source_width, source_height) = (image.width(), image.height());
                     let (target_width, target_height) = viewer_target_dimensions(
                         source_width,
@@ -1532,6 +1604,7 @@ where
                 viewport_width,
                 viewport_height,
                 &cancelled,
+                &mut raw_fallback,
             )?
         }
         #[cfg(not(target_os = "linux"))]
@@ -1541,6 +1614,7 @@ where
             viewport_width,
             viewport_height,
             &cancelled,
+            &mut raw_fallback,
         )?
     } else if is_jpeg(reference) {
         // A network read is synchronous and the SMB/NFS backends serialize
@@ -1708,7 +1782,10 @@ where
             viewer_trace_reference(reference),
         );
     }
-    Ok(oriented)
+    Ok((
+        oriented,
+        raw_fallback.map(|failure| failure.camera_jpeg_notice()),
+    ))
 }
 
 fn read_viewer_source(
@@ -2705,6 +2782,7 @@ mod embedded_nef_color_profile_tests {
             128,
             96,
             &|| false,
+            &mut None,
         )
         .expect("decode the fast embedded-JPEG Fit path");
         assert_eq!((fit_width, fit_height), (fit_target_width, fit_target_height));
@@ -2717,6 +2795,7 @@ mod embedded_nef_color_profile_tests {
             u32::MAX,
             u32::MAX,
             &|| false,
+            &mut None,
         )
         .expect("develop NEF sensor pixels for the detailed viewer");
         assert_eq!((target_width, target_height), (image.width(), image.height()));

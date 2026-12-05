@@ -127,6 +127,16 @@ impl OfflinePresentation {
         self.notice.set_visible(true);
     }
 
+    /// A RAW file whose sensor data is unsupported is shown from its camera
+    /// JPEG: say so, without the offline or corrupt badge.
+    fn raw_fallback(&self, notice: &str) {
+        self.badge.set_visible(false);
+        self.corrupt_badge.set_visible(false);
+        self.notice.set_valign(gtk::Align::End);
+        self.notice.set_label(notice);
+        self.notice.set_visible(true);
+    }
+
     fn corrupt(&self) {
         self.badge.set_visible(false);
         self.corrupt_badge.set_visible(true);
@@ -155,6 +165,7 @@ fn load_cached_lightbox_preview(
             width: width as u32,
             height: height as u32,
             pixels: glib::Bytes::from_owned(pixels),
+            raw_notice: None,
         });
     }
     None

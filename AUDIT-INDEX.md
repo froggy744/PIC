@@ -219,6 +219,7 @@
 | `color.rs` | 655 | Embedded ICC validation + RGB->sRGB conversion (liblcms). |
 | `nef.rs` | 604 | NEF embedded/uncompressed thumbnail extraction. |
 | `raw_quality.rs` | 588 | RAW decode quality options. |
+| `raw_source.rs` | 246 | **RAW source** (candidate 44, issue #282): `RawFailure` (unsupported compression, unsupported camera mode, malformed, decoder failure, cancelled) classified from rawler errors; `falls_back_to_camera_jpeg` (only unsupported, only with a camera JPEG); `camera_jpeg_notice` (lightbox OSD text). Used by `develop_nef_or_camera_jpeg` (viewer.rs, local and remote NEF), the half-size export path and `dimensions`. Tests: table tests; ignored `unsupported_nef_codec_decodes_native_size_from_the_camera_jpeg` (`PIC_TEST_RAW` = an HE/HE★ NEF). |
 | `cache.rs` | 583 | Disk cache paths, sharding, generation guard. |
 | `maintenance.rs` | 550 | Cache stats/cleanup vs DB. |
 | `decoders.rs` | 546 | TurboJPEG target-size decoders + generic decode. |

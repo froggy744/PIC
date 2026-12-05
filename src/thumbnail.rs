@@ -480,6 +480,7 @@ mod color;
 mod nef_scene;
 #[cfg(test)]
 mod raw_quality;
+mod raw_source;
 include!("thumbnail/decoders.rs");
 include!("thumbnail/batch.rs");
 

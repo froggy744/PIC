@@ -6,7 +6,7 @@ pub fn dimensions(reference: &str, bytes: &[u8]) -> Result<(u32, u32)> {
         Ok((width, height))
     } else if is_raw(reference) {
         let local = crate::source::materialize(reference)?;
-        rawler_decode(reference, "dimensions", || {
+        let sensor = rawler_decode(reference, "dimensions", || {
             let rawfile = rawler::rawsource::RawSource::new(&local)?;
             let decoder = rawler::get_decoder(&rawfile)?;
             if is_dng(reference) {
@@ -29,7 +29,21 @@ pub fn dimensions(reference: &str, bytes: &[u8]) -> Result<(u32, u32)> {
                 .map(|area| (area.d.w, area.d.h))
                 .unwrap_or((raw.width, raw.height));
             Ok((u32::try_from(width)?, u32::try_from(height)?))
-        })
+        });
+        match sensor {
+            // An unsupported NEF (e.g. Nikon High Efficiency★) is shown from
+            // its camera JPEG, so that is its size (candidate 44).
+            Err(error)
+                if is_nikon_raw(reference)
+                    && raw_source::RawFailure::classify(&error).falls_back_to_camera_jpeg(true) =>
+            {
+                match nef_embedded_preview(&local)? {
+                    Some(jpeg) => jpeg_dimensions(&jpeg),
+                    None => Err(error),
+                }
+            }
+            result => result,
+        }
     } else if is_jpeg(reference) {
         // Do not use image-rs' zune-jpeg dimension reader here. Some corrupt
         // JPEG APP segments can make that parser attempt an unchecked huge

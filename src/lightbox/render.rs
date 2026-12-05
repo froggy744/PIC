@@ -629,6 +629,9 @@ fn show_photo(
                 if waiting_for_raw_native {
                     set_raw_loading_spinner(&root, false);
                 }
+                if let Some(notice) = result.raw_notice.as_deref() {
+                    offline.raw_fallback(notice);
+                }
                 let display_started = std::time::Instant::now();
                 let bytes = result.pixels.clone();
                 let texture = gtk::gdk::MemoryTexture::new(
@@ -1028,7 +1031,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                 owner: request_for_worker.id,
                 active: &active,
             };
-            let result = crate::thumbnail::decode_for_viewer_retaining(
+            let result = crate::thumbnail::decode_for_viewer_with_raw_notice(
                 &worker_key.path,
                 worker_key.target_width,
                 worker_key.target_height,
@@ -1036,7 +1039,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                 Some(&retention),
                 &cancelled,
             )
-            .and_then(|image| {
+            .and_then(|(image, raw_notice)| {
                 if cancelled() {
                     anyhow::bail!("viewer request cancelled after base decode");
                 }
@@ -1080,6 +1083,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                     width,
                     height,
                     pixels,
+                    raw_notice,
                 }))
             })
             .map_err(|error| Arc::from(error.to_string()));

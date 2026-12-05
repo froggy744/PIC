@@ -5,7 +5,8 @@ license. The registry package checksum is
 `51cb9d46a5b34946878eb236d1180adec0806eee260738ce299517b083a232e8`.
 The upstream test fixture corpus under `data/testdata` is omitted.
 
-The PIC changes are confined to `src/pixarray.rs` and `src/imgop/develop.rs`.
+The PIC changes are confined to `src/pixarray.rs`, `src/imgop/develop.rs`
+and one line in `src/decoders/nef.rs`.
 The extra entry point lets full-size Nikon scene development consume the
 owned RGB buffer when applying rawler's default crop. Standard rawler
 callers keep the upstream allocating path. The consuming path retains the
@@ -16,3 +17,10 @@ crop. Otherwise reapply these two changes and run PIC's
 `owned_rgb_crop_reuses_storage_and_matches_allocating_crop` and
 `owned_nef_crop_matches_allocating_crop_pixel_for_pixel` tests. The second
 test requires `PIC_TEST_RAW` and `--ignored`.
+
+`src/decoders/nef.rs` reports Nikon High Efficiency and High Efficiency★
+compression as `RawlerError::Unsupported` instead of `DecoderFailed`
+("possibly corrupt"), so PIC can tell an unsupported codec from a damaged
+file (issue #282, candidate 44). Reapply on update unless upstream does the
+same, then run PIC's `raw_source` tests (the real-file one needs
+`PIC_TEST_RAW` set to an HE/HE★ NEF and `--ignored`).

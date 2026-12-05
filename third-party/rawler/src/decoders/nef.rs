@@ -203,7 +203,8 @@ impl<'a> Decoder for NefDecoder<'a> {
     debug!("TIFF compression flag: {}, NEF compression mode: {:?}", compression, nef_compression);
 
     if matches!(nef_compression, Some(NefCompression::HighEfficency)) || matches!(nef_compression, Some(NefCompression::HighEfficencyStar)) {
-      return Err(RawlerError::DecoderFailed(format!("NEF compression {:?} is not supported", nef_compression)));
+      // PIC patch: an unsupported codec is not a corrupt file.
+      return Err(RawlerError::unsupported(&self.camera, format!("NEF compression {:?} is not supported", nef_compression)));
     }
 
     let offset = fetch_tiff_tag!(raw, TiffCommonTag::StripOffsets).force_usize(0);

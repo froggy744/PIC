@@ -1338,7 +1338,11 @@ impl Gallery {
 
         const ITEM_PADDING: f64 = 6.0;
         let columns = self.current_columns.get().max(1) as usize;
-        let row_pitch = tile_block_height(self.tile_height.get(), self.show_file_names.get())
+        let row_pitch = gallery_tile_block_height(
+            self.tile_height.get(),
+            self.show_file_names.get(),
+            self.group_mode.get() == GroupMode::History,
+        )
             as f64
             + ITEM_PADDING * 2.0;
         let first = self.index_for_scroll_position(scroll_y);
@@ -2394,7 +2398,11 @@ impl Gallery {
                             &group_count,
                             (((last_scroll_y.get() - 20.0).max(0.0)
                                 / f64::from(
-                                    tile_block_height(tile_height.get(), show_file_names.get())
+                                    gallery_tile_block_height(
+                                    tile_height.get(),
+                                    show_file_names.get(),
+                                    group_mode.get() == GroupMode::History,
+                                )
                                         + TILE_ROW_SPACING,
                                 ))
                             .floor() as usize)
@@ -2414,7 +2422,11 @@ impl Gallery {
                         &group_count,
                         (((last_scroll_y.get() - 20.0).max(0.0)
                             / f64::from(
-                                tile_block_height(tile_height.get(), show_file_names.get())
+                                gallery_tile_block_height(
+                                    tile_height.get(),
+                                    show_file_names.get(),
+                                    group_mode.get() == GroupMode::History,
+                                )
                                     + TILE_ROW_SPACING,
                             ))
                         .floor() as usize)

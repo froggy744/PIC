@@ -274,10 +274,23 @@ fn history_grid_reuses_items_without_leaking_captions_into_other_views() {
         filename.text().as_str(),
         gallery.current_photos.borrow()[0].filename()
     );
-    let caption = find_overlay_child(&frame, "history-caption").unwrap();
+    // The edit line is a row of its own under the filename, never an
+    // overlay on the photo, and it extends the tile height.
+    assert!(find_overlay_child(&frame, "history-caption").is_none());
+    let caption = tile
+        .imp()
+        .history_label
+        .borrow()
+        .clone()
+        .expect("history caption row");
     assert!(caption.is_visible());
+    assert!(caption.text().starts_with("Photo · "));
+    let (with_history, _, _, _) = tile.measure(gtk::Orientation::Vertical, -1);
+    assert_eq!(with_history - height_after, HISTORY_CAPTION_HEIGHT);
     tile.bind_photo(&plain);
     assert!(!caption.is_visible());
+    let (without_history, _, _, _) = tile.measure(gtk::Orientation::Vertical, -1);
+    assert_eq!(without_history, height_after);
     tile.set_filename_visible(false);
     assert!(!filename.is_visible());
     plain.set_rotation(90);

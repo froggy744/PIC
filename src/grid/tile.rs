@@ -97,6 +97,10 @@ fn queue_prefetch_photos<'a>(
 }
 
 const FILENAME_CAPTION_HEIGHT: i32 = 24;
+/// Height of the History view's edit line ("Photo · YYYY-MM-DD HH:MM"),
+/// drawn in its own row under the filename row (or straight under the
+/// thumbnail when filenames are hidden).
+const HISTORY_CAPTION_HEIGHT: i32 = 18;
 
 /// Row pitch that already surrounds every tile: 6 px of CSS padding/margin on
 /// the top and bottom edge of the grid item or Folder line.
@@ -131,6 +135,24 @@ fn tile_block_height(tile_height: i32, filename_visible: bool) -> i32 {
     tile_height.max(1) + filename_caption_height(filename_visible)
 }
 
+fn history_caption_height(visible: bool) -> i32 {
+    if visible {
+        HISTORY_CAPTION_HEIGHT
+    } else {
+        0
+    }
+}
+
+/// Grid item height including the History view's edit line. Gallery row
+/// pitch uses this so the sticky History headings track the real rows.
+fn gallery_tile_block_height(
+    tile_height: i32,
+    filename_visible: bool,
+    history_visible: bool,
+) -> i32 {
+    tile_block_height(tile_height, filename_visible) + history_caption_height(history_visible)
+}
+
 /// Memoised Honeycomb mask key for one tile.
 ///
 /// The key is only valid while the presentation revision, the source size and
@@ -161,6 +183,8 @@ struct TileLayout {
     frame_height: i32,
     caption_y: i32,
     caption_height: i32,
+    history_y: i32,
+    history_height: i32,
     block_height: i32,
 }
 
@@ -170,15 +194,17 @@ fn tile_layout(
     allocated_width: i32,
     allocated_height: i32,
     caption_visible: bool,
+    history_visible: bool,
 ) -> TileLayout {
     let tile_width = tile_width.max(1);
     let tile_height = tile_height.max(1);
     let allocated_width = allocated_width.max(1);
     let allocated_height = allocated_height.max(1);
     let caption_height = filename_caption_height(caption_visible);
+    let history_height = history_caption_height(history_visible);
     let frame_width = tile_width.min(allocated_width);
     let frame_height = tile_height.min(allocated_height);
-    let block_height = frame_height + caption_height;
+    let block_height = frame_height + caption_height + history_height;
     let frame_x = ((allocated_width - frame_width) / 2).max(0);
     let frame_y = ((allocated_height - block_height) / 2).max(0);
     TileLayout {
@@ -188,6 +214,8 @@ fn tile_layout(
         frame_height,
         caption_y: frame_y + frame_height,
         caption_height,
+        history_y: frame_y + frame_height + caption_height,
+        history_height,
         block_height,
     }
 }
@@ -278,6 +306,8 @@ mod square_tile {
         pub presentation_scale: Cell<f32>,
         pub filename_visible: Cell<bool>,
         pub filename_label: RefCell<Option<gtk::Label>>,
+        /// History view edit line, a row below the filename (created lazily).
+        pub history_label: RefCell<Option<gtk::Label>>,
         pub favorite_indicators_visible: Cell<bool>,
         pub photo: RefCell<Option<PhotoObject>>,
         pub visual_loaded: Cell<bool>,
@@ -494,6 +524,13 @@ mod square_tile {
                     .as_ref()
                     .is_some_and(|label| label.is_visible())
         }
+
+        pub(super) fn history_visible(&self) -> bool {
+            self.history_label
+                .borrow()
+                .as_ref()
+                .is_some_and(|label| label.is_visible())
+        }
     }
 
     impl WidgetImpl for SquareTile {
@@ -514,6 +551,7 @@ mod square_tile {
                 gtk::Orientation::Vertical => {
                     self.height.get().max(1)
                         + super::filename_caption_height(self.caption_visible())
+                        + super::history_caption_height(self.history_visible())
                 }
                 _ => self.width.get().max(1),
             };
@@ -544,6 +582,7 @@ mod square_tile {
                 width,
                 height,
                 self.caption_visible(),
+                self.history_visible(),
             );
 
             if let Some(child) = self.obj().first_child() {
@@ -603,6 +642,21 @@ mod square_tile {
                         );
                     }
                 }
+                if layout.history_height > 0 {
+                    if let Some(label) = self.history_label.borrow().as_ref() {
+                        let label_transform =
+                            gtk::gsk::Transform::new().translate(&gtk::graphene::Point::new(
+                                layout.frame_x as f32,
+                                layout.history_y as f32,
+                            ));
+                        label.allocate(
+                            layout.frame_width,
+                            layout.history_height,
+                            baseline,
+                            Some(label_transform),
+                        );
+                    }
+                }
             }
         }
 
@@ -653,6 +707,7 @@ mod square_tile {
                             width.round() as i32,
                             height.round() as i32,
                             self.caption_visible(),
+                            self.history_visible(),
                         );
                         let cx = (layout.frame_x + layout.frame_width / 2) as f32;
                         let cy = (layout.frame_y + layout.frame_height / 2) as f32;
@@ -693,7 +748,7 @@ mod filename_caption_tests {
         for (width, height) in [(240, 100), (80, 160)] {
             for captions in [false, true] {
                 let caption = if captions { 24 } else { 0 };
-                let geometry = tile_layout(width, height, width, height + caption, captions);
+                let geometry = tile_layout(width, height, width, height + caption, captions, false);
                 assert_eq!(
                     (geometry.frame_width, geometry.frame_height),
                     (width, height)
@@ -722,7 +777,7 @@ mod filename_caption_tests {
                 // A parent that allocates exactly the measured block height
                 // must still hand the image its whole square.
                 let block = tile_size + caption;
-                let layout = tile_layout(tile_size, tile_size, tile_size, block, caption_visible);
+                let layout = tile_layout(tile_size, tile_size, tile_size, block, caption_visible, false);
                 assert_eq!(layout.frame_width, tile_size, "width at {tile_size}px");
                 assert_eq!(layout.frame_height, tile_size, "height at {tile_size}px");
                 assert_eq!(layout.caption_height, caption);
@@ -734,15 +789,31 @@ mod filename_caption_tests {
     }
 
     #[test]
+    fn history_line_sits_below_the_filename_row_outside_the_image() {
+        for tile_size in VERIFY_SIZES {
+            for filename in [false, true] {
+                let block = gallery_tile_block_height(tile_size, filename, true);
+                let layout = tile_layout(tile_size, tile_size, tile_size, block, filename, true);
+                assert_eq!(layout.frame_height, tile_size);
+                assert_eq!(layout.history_height, HISTORY_CAPTION_HEIGHT);
+                assert_eq!(layout.history_y, layout.caption_y + layout.caption_height);
+                assert!(layout.history_y >= layout.frame_y + tile_size);
+                assert_eq!(layout.history_y + layout.history_height, block);
+            }
+        }
+    }
+
+    #[test]
     fn filename_visibility_never_changes_the_image_allocation() {
         for tile_size in VERIFY_SIZES {
-            let without = tile_layout(tile_size, tile_size, tile_size, tile_size, false);
+            let without = tile_layout(tile_size, tile_size, tile_size, tile_size, false, false);
             let with = tile_layout(
                 tile_size,
                 tile_size,
                 tile_size,
                 tile_size + FILENAME_CAPTION_HEIGHT,
                 true,
+                false,
             );
             assert_eq!(with.frame_width, without.frame_width);
             assert_eq!(with.frame_height, without.frame_height);
@@ -900,6 +971,9 @@ impl SquareTile {
         imp.focus_dim.set(level);
         let shade = level * FOCUS_DIM_STRENGTH;
         if let Some(label) = imp.filename_label.borrow().as_ref() {
+            label.set_opacity(1.0 - shade as f64);
+        }
+        if let Some(label) = imp.history_label.borrow().as_ref() {
             label.set_opacity(1.0 - shade as f64);
         }
         let rectangular = !imp.honeycomb.get();
@@ -1075,6 +1149,56 @@ impl SquareTile {
             self.queue_resize();
         }
         created
+    }
+
+    /// Show the History view's edit line in its own row under the filename
+    /// (or under the thumbnail when filenames are hidden), never over the
+    /// photo. Like the filename row it is *added* to the tile height.
+    fn update_history_label(&self, caption: Option<String>) {
+        let caption = caption.filter(|_| {
+            !self.has_css_class("masonry-tile") && !self.has_css_class("photo-wall-tile")
+        });
+        let imp = self.imp();
+        let was_visible = imp
+            .history_label
+            .borrow()
+            .as_ref()
+            .is_some_and(|label| label.is_visible());
+        match caption {
+            Some(caption) => {
+                if imp.history_label.borrow().is_none() {
+                    let label = gtk::Label::new(None);
+                    label.set_xalign(0.0);
+                    label.set_yalign(0.0);
+                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    label.set_single_line_mode(true);
+                    label.set_margin_start(4);
+                    label.set_margin_end(4);
+                    label.set_can_target(false);
+                    label.add_css_class("thumbnail-filename");
+                    label.add_css_class("history-caption");
+                    label.add_css_class("dim-label");
+                    label.set_opacity(1.0 - (imp.focus_dim.get() * FOCUS_DIM_STRENGTH) as f64);
+                    label.set_parent(self);
+                    imp.history_label.replace(Some(label));
+                }
+                if let Some(label) = imp.history_label.borrow().as_ref() {
+                    if label.text().as_str() != caption {
+                        label.set_text(&caption);
+                        label.set_tooltip_text(Some(&caption));
+                    }
+                    label.set_visible(true);
+                }
+            }
+            None => {
+                if let Some(label) = imp.history_label.borrow().as_ref() {
+                    label.set_visible(false);
+                }
+            }
+        }
+        if was_visible != self.imp().history_visible() {
+            self.queue_resize();
+        }
     }
 
     /// Switch between cropping photos to the tile (Cover, the default) and
@@ -1329,27 +1453,7 @@ impl SquareTile {
             }
         }
 
-        if let Some(caption) = photo.history_caption() {
-            let label = find_overlay_child(&frame, "history-caption")
-                .and_then(|child| child.downcast::<gtk::Label>().ok())
-                .unwrap_or_else(|| {
-                    let label = gtk::Label::new(None);
-                    label.add_css_class("history-caption");
-                    label.add_css_class("osd");
-                    label.set_valign(gtk::Align::End);
-                    label.set_halign(gtk::Align::Fill);
-                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                    label.set_margin_bottom(30);
-                    label.set_can_target(false);
-                    frame.add_overlay(&label);
-                    label
-                });
-            label.set_text(&caption);
-            label.set_tooltip_text(Some(&caption));
-            label.set_visible(true);
-        } else if let Some(label) = find_overlay_child(&frame, "history-caption") {
-            label.set_visible(false);
-        }
+        self.update_history_label(photo.history_caption());
 
         self.refresh_warning_badges(&frame, &photo);
         self.refresh_status_bar();

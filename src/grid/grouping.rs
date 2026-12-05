@@ -169,7 +169,11 @@ impl Gallery {
         const GRID_TOP_MARGIN: f64 = 20.0;
         // The tile block already contains the filename caption row, so this
         // stays in step with the real GridView row pitch.
-        let row_pitch = tile_block_height(self.tile_height.get(), self.show_file_names.get())
+        let row_pitch = gallery_tile_block_height(
+            self.tile_height.get(),
+            self.show_file_names.get(),
+            self.group_mode.get() == GroupMode::History,
+        )
             as f64
             + ITEM_PADDING * 2.0;
         let row = ((scroll_y - GRID_TOP_MARGIN).max(0.0) / row_pitch).floor() as usize;

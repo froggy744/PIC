@@ -38,17 +38,15 @@ use crate::photo_object::PhotoObject;
 
 const PANES: [Pane; 2] = [Pane::Reference, Pane::Candidate];
 
-/// Put `viewer` at `zoom` (callers guard against its own reports).
+/// Put `viewer` at `zoom` (callers guard against its own reports). A
+/// manual zoom is a multiple of this viewer's own Fit, so a synced photo of
+/// another size shows the same magnification.
 fn apply_zoom(viewer: &Lightbox, zoom: Zoom) {
-    match zoom {
-        Zoom::Fit => {
+    match zoom.native(viewer.current_fit_scale()) {
+        None => viewer.set_one_to_one(true),
+        Some(native) => {
             viewer.set_one_to_one(false);
-            viewer.set_manual_zoom_scale(0.0);
-        }
-        Zoom::OneToOne => viewer.set_one_to_one(true),
-        Zoom::Scale(scale) => {
-            viewer.set_one_to_one(false);
-            viewer.set_manual_zoom_scale(scale);
+            viewer.set_manual_zoom_scale(native);
         }
     }
 }
@@ -849,12 +847,10 @@ impl CompareWidgets {
         let zoom = if viewer.is_one_to_one() {
             Zoom::OneToOne
         } else {
-            let scale = viewer.current_manual_zoom_scale();
-            if scale <= 0.0 {
-                Zoom::Fit
-            } else {
-                Zoom::Scale(scale)
-            }
+            Zoom::from_native(
+                viewer.current_manual_zoom_scale(),
+                viewer.current_fit_scale(),
+            )
         };
         PaneView {
             zoom,
@@ -985,12 +981,30 @@ impl CompareWidgets {
         self.report_zoom(active);
     }
 
-    /// A double-click on the photo shown at `index` (0 left, 1 right): that
+    /// A double-click on the photo shown at `index` (0 left, 1 right). With
+    /// the Sync toggle on it zooms both photos (Fit and 100%). Otherwise that
     /// photo alone fills Compare (steps then move it one photo at a time),
     /// or, shown alone, side by side comes back on the pair with the photo
     /// browsed to. Compare stays open.
     fn double_clicked(&self, index: usize) {
         let pane = self.pane_at(index);
+        // Sync on: the photo zooms between Fit and 100% at the pointer, and
+        // its own zoom report brings the other photo along.
+        if self.session.borrow().double_click_zooms() {
+            self.set_active(pane);
+            let viewer = self.widgets(pane).viewer.clone();
+            let at_fit = !viewer.is_one_to_one() && viewer.current_manual_zoom_scale() <= 0.0;
+            // The user's command wins over a view still waiting for a load.
+            self.session.borrow_mut().take_over(pane);
+            apply_zoom(&viewer, if at_fit { Zoom::OneToOne } else { Zoom::Fit });
+            if std::env::var_os("PIC_SCROLL_TRACE").is_some() {
+                eprintln!(
+                    "PIC_COMPARE_TRACE double_click side={index} zoom={} sync=on",
+                    if at_fit { "1:1" } else { "fit" }
+                );
+            }
+            return;
+        }
         let reload = self.session.borrow_mut().toggle_solo(pane);
         self.reload(reload);
         self.write_headers();
@@ -1379,17 +1393,41 @@ mod tests {
         assert_eq!(one_to_one(), [true, true], "the pane's own zoom syncs");
         compare.panes[0].viewer.set_one_to_one(false);
         assert_eq!(one_to_one(), [false, false]);
+        // The owner's gesture: Sync on, a double-click on a photo zooms it to
+        // 100% and the other photo follows; the next one goes back to Fit.
+        // Both photos stay side by side.
+        let visible = || [0, 1].map(|index| compare.panes[index].column.is_visible());
+        compare.double_clicked(0);
+        assert!(compare.is_open(), "a double-click keeps Compare open");
+        assert_eq!(visible(), [true, true], "both photos stay shown");
+        assert_eq!(
+            one_to_one(),
+            [true, true],
+            "Sync on: a double-click zooms both"
+        );
+        compare.double_clicked(0);
+        assert_eq!(
+            one_to_one(),
+            [false, false],
+            "the next one: both back to Fit"
+        );
         assert!(compare.run_key(KeyCommand::CompareToggleSync));
+        // Sync off: a double-click shows that photo alone, as before; the
+        // next one brings side by side back.
+        compare.double_clicked(1);
+        assert_eq!(visible(), [false, true], "Sync off: that photo alone");
+        assert_eq!(one_to_one(), [false, false], "Sync off: no zoom");
+        compare.double_clicked(1);
+        assert_eq!(visible(), [true, true]);
         // The Compare toggle pins the current side.
         compare.set_active(compare.pane_at(0));
         compare.compare_button.set_active(true);
         assert_eq!(pins(), [true, false]);
         assert!(!compare.sync_button.is_sensitive(), "a pin syncs anyway");
-        // A double-click shows that photo alone; the next one brings side by
-        // side back. Compare stays open.
-        let visible = || [0, 1].map(|index| compare.panes[index].column.is_visible());
+        // Pinned (the Sync toggle is not on): a double-click shows that
+        // photo alone, as before.
         compare.double_clicked(1);
-        assert!(compare.is_open(), "a double-click keeps Compare open");
+        assert!(compare.is_open());
         assert_eq!(visible(), [false, true]);
         compare.double_clicked(1);
         assert_eq!(visible(), [true, true]);

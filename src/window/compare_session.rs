@@ -104,13 +104,43 @@ pub(super) struct PaneTicket {
     generation: u64,
 }
 
-/// The zoom of a pane, in native-image terms like the viewer's.
+/// The zoom of a pane, in terms that mean the same in two photos of
+/// different sizes (like the normalised centre of [`PaneView`]), so a
+/// synced pane visibly follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Zoom {
     Fit,
+    /// True 100%: one image pixel per screen pixel, in both photos.
     OneToOne,
-    /// Native-image scale (1.0 is 100%), from the slider or Ctrl+wheel.
+    /// A manual zoom (slider, Ctrl+wheel, keys) as a multiple of the pane's
+    /// Fit: 2.0 shows the photo twice its Fit size.
     Scale(f64),
+}
+
+impl Zoom {
+    /// The zoom a viewer shows at `native` scale (1.0 is 100%, 0 is Fit)
+    /// when its photo fits at `fit` scale. With no layout yet (`fit` 0) the
+    /// native value is kept as it is.
+    pub(super) fn from_native(native: f64, fit: f64) -> Self {
+        if native <= 0.0 {
+            Zoom::Fit
+        } else if fit > 0.0 {
+            Zoom::Scale(native / fit)
+        } else {
+            Zoom::Scale(native)
+        }
+    }
+
+    /// The native scale (0 is Fit) to give a viewer whose photo fits at
+    /// `fit` scale; `None` for 1:1, which has its own path.
+    pub(super) fn native(self, fit: f64) -> Option<f64> {
+        match self {
+            Zoom::Fit => Some(0.0),
+            Zoom::OneToOne => None,
+            Zoom::Scale(times_fit) if fit > 0.0 => Some(times_fit * fit),
+            Zoom::Scale(native) => Some(native),
+        }
+    }
 }
 
 /// What a pane shows of its photo: the zoom and the image point at the
@@ -928,6 +958,15 @@ impl CompareSession {
     /// browsing pairs when the Sync toggle is on.
     pub(super) fn sync(&self) -> Option<bool> {
         self.open.as_ref().map(Open::synced)
+    }
+
+    /// A double-click on a photo zooms it (and the other photo follows)
+    /// only while the Sync toggle is on for pairs; otherwise it shows that
+    /// photo alone ([`CompareSession::toggle_solo`]).
+    pub(super) fn double_click_zooms(&self) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|open| open.paired && open.sync_unpinned)
     }
 
     /// The Sync toggle, for browsing pairs (a pin syncs anyway). Turning it
@@ -1896,5 +1935,41 @@ mod tests {
             Some(vec![])
         );
         assert_eq!(session.view(Pane::Candidate), Some(PaneView::FIT));
+    }
+
+    #[test]
+    fn a_synced_zoom_means_the_same_magnification_in_photos_of_different_sizes() {
+        // A 1200x700 landscape fits at 0.517 of its pixels, a 600x900
+        // portrait beside it at 0.89. Zooming the landscape to 0.58 of its
+        // pixels is 1.12 times its Fit; the portrait follows to 1.12 times
+        // its own Fit (0.997 of its pixels), not to 0.58 (below its Fit).
+        let zoom = Zoom::from_native(0.58, 0.517);
+        let Zoom::Scale(times_fit) = zoom else {
+            panic!("a manual zoom: {zoom:?}");
+        };
+        assert!((times_fit - 1.1219).abs() < 1e-3, "{times_fit}");
+        let native = zoom.native(0.89).unwrap();
+        assert!((native - 0.9985).abs() < 1e-3, "{native}");
+        // Fit and 1:1 are the same in every photo.
+        assert_eq!(Zoom::from_native(0.0, 0.517), Zoom::Fit);
+        assert_eq!(Zoom::Fit.native(0.89), Some(0.0));
+        assert_eq!(Zoom::OneToOne.native(0.89), None, "1:1 has its own path");
+        // No layout yet (fit unknown): keep the native value as it is.
+        assert_eq!(Zoom::from_native(0.58, 0.0), Zoom::Scale(0.58));
+    }
+
+    #[test]
+    fn a_double_click_zooms_only_with_the_sync_toggle_on() {
+        let mut session = CompareSession::default();
+        assert!(!session.double_click_zooms(), "closed");
+        session.open(&[1, 2, 3], None, 0.0).unwrap();
+        assert!(!session.double_click_zooms(), "Sync starts off");
+        session.set_sync_unpinned(true);
+        assert!(session.double_click_zooms(), "Sync on: both zoom");
+        session.set_sync_unpinned(false);
+        assert!(!session.double_click_zooms());
+        // A pin syncs zoom, but the Sync toggle is not on: one photo alone.
+        session.pin(Pane::Reference);
+        assert!(!session.double_click_zooms());
     }
 }

@@ -130,8 +130,11 @@ jobs:
           printf 'yes\n' | ./scripts/PIC-build-linux-one-script.sh local --appimage-only --check-dependencies
 
       - name: Build catalog-compatible AppImage
+        # Tests run locally on the release commit before tagging. Here,
+        # `cargo test --release` cost ~8 min of single-core LTO compile
+        # for 3.5 s of tests.
         run: |
-          ./scripts/PIC-build-linux-one-script.sh local --appimage-only
+          ./scripts/PIC-build-linux-one-script.sh local --appimage-only --skip-tests
 
       - name: Verify bundled SVG icon runtime
         run: |

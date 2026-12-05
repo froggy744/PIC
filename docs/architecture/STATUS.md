@@ -1015,6 +1015,16 @@ Facts found for it (2026-12-05):
   - Reconstructed photosites: DSC_1255 76, DSC_1284 91, Canon 6D 34,983, Sony 119,523, Canon RP 4,758.
 - *Checks:* gate A1 54/54 byte-identical; 43 targeted tests pass; `cargo check --locked` and `--tests` give no warnings.
 
+**45.5 owner decisions (2026-12-05, all as recommended).**
+1. *RAW sliders, relative to as shot:*
+   - Exposure ±2 = ±2 EV of scene light;
+   - Temperature ±1 = ±100 mired around the as-shot white;
+   - Tint ±1 = ±25 (Duv × 1000);
+   - Highlights below 0 = RAW recovery 0…1; above 0 keeps today's display-referred brightening.
+   - Centre = as shot.
+2. *Dragging a RAW slider* renders the RAW stages at screen size; the native frame follows on release (A5 fallback).
+3. *"Use current RAW processing"* is a button in the editor's adjustments area, shown only on a Legacy1-edited RAW photo. Undo reverts it.
+
 **45.4 Scene2 pixel stages (2026-12-05).**
 - `develop/pixel.rs` runs on the cached `CameraImage`; nothing in it demosaics.
   - `RawParams`: EV; white balance `AsShot` or `Kelvin { kelvin, tint }` (tint = Duv × 1000, + = magenta); recovery 0..1.

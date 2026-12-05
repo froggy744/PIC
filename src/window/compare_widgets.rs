@@ -29,8 +29,8 @@ use gtk4 as gtk;
 use libadwaita as adw;
 
 use super::compare_session::{
-    CompareLayout, CompareSession, GalleryReturn, OpenRefused, Pane, PaneTicket, PaneView, PhotoId,
-    Reload, Removal, Side, ViewCommand, ViewReport, Zoom,
+    Back, CompareLayout, CompareSession, GalleryReturn, OpenRefused, Pane, PaneTicket, PaneView,
+    PhotoId, Reload, Removal, Side, ViewCommand, ViewReport, Zoom,
 };
 use super::key_dispatch::KeyCommand;
 use crate::lightbox::Lightbox;
@@ -303,7 +303,7 @@ impl CompareWidgets {
                     // The pane's own close request (its Escape). A
                     // double-click never gets here: Compare zooms instead.
                     if let Some(compare) = weak.upgrade() {
-                        glib::idle_add_local_once(move || compare.close());
+                        glib::idle_add_local_once(move || compare.back());
                     }
                 }
             });
@@ -675,6 +675,38 @@ impl CompareWidgets {
         }
     }
 
+    /// Escape or mouse Back: step back one layer (a zoom to Fit, one photo
+    /// alone to the pair); with nothing left, close.
+    pub(super) fn back(&self) {
+        let back = self.session.borrow_mut().back();
+        if std::env::var_os("PIC_SCROLL_TRACE").is_some() {
+            eprintln!("PIC_COMPARE_TRACE back {back:?}");
+        }
+        match back {
+            Back::Fit(panes) => {
+                for pane in panes {
+                    let viewer = self.widgets(pane).viewer.clone();
+                    // The session already holds Fit: no report back.
+                    self.syncing.set(true);
+                    apply_zoom(&viewer, Zoom::Fit);
+                    self.syncing.set(false);
+                }
+                // Read first: the report flips the InfoBar's 1:1 button,
+                // whose handler borrows the session again.
+                let active = self.session.borrow().active();
+                if let Some(active) = active {
+                    self.report_zoom(active);
+                }
+            }
+            Back::Pair(reload) => {
+                self.reload(reload);
+                self.write_headers();
+                self.show_active();
+            }
+            Back::Close => self.close(),
+        }
+    }
+
     /// Another library opened: leave without restoring anything.
     pub(super) fn end(&self) {
         if self.session.borrow_mut().library_switched() {
@@ -698,6 +730,7 @@ impl CompareWidgets {
         }
         match command {
             KeyCommand::CloseCompare => self.close(),
+            KeyCommand::CompareBack => self.back(),
             KeyCommand::CompareCandidate(direction) => self.step(direction),
             KeyCommand::ComparePromote => self.promote(),
             KeyCommand::CompareToggleSync => {
@@ -1470,10 +1503,26 @@ mod tests {
         objects.sort();
         assert_eq!(objects, vec![1, 3, 4]);
 
+        // Escape steps back a layer at a time: a zoom goes back to Fit (both
+        // synced panes) and Compare stays; one photo alone goes back to the
+        // pair; then Escape closes.
+        assert!(compare.run_key(KeyCommand::CompareToggleSync));
+        compare.double_clicked(0);
+        assert_eq!(one_to_one(), [true, true]);
+        assert!(compare.run_key(KeyCommand::CompareBack));
+        assert!(compare.is_open(), "Escape at 1:1 stays in Compare");
+        assert_eq!(one_to_one(), [false, false], "both back to Fit");
+        assert!(compare.run_key(KeyCommand::CompareToggleSync));
+        compare.double_clicked(1);
+        assert_eq!(visible(), [false, true]);
+        assert!(compare.run_key(KeyCommand::CompareBack));
+        assert!(compare.is_open(), "Escape from one photo alone stays");
+        assert_eq!(visible(), [true, true], "the pair comes back");
+
         // Escape: the cover goes and the gallery gets its place back, on the
         // current photo; a gallery Compare opens no viewer.
         let current = last_shown();
-        assert!(compare.run_key(KeyCommand::CloseCompare));
+        assert!(compare.run_key(KeyCommand::CompareBack));
         assert_eq!(front.current(), Front::Gallery);
         assert!(!compare.is_open());
         assert_eq!(

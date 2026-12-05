@@ -57,6 +57,9 @@ pub(super) enum KeyCommand {
     OpenCompare,
     /// Leave Compare Mode, back to the gallery as it was.
     CloseCompare,
+    /// Escape, Backspace or mouse Back in Compare: step back one layer (a
+    /// zoom to Fit, one photo alone to the pair), then close.
+    CompareBack,
     /// -1 previous candidate, +1 next.
     CompareCandidate(i32),
     /// The candidate becomes the reference.
@@ -170,7 +173,7 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
         return CloseViewer;
     }
     if back && compare {
-        return CloseCompare;
+        return CompareBack;
     }
     // An active search is the next layer: after a click on a result tile
     // focus has left the search field, whose own Escape no longer applies.
@@ -401,9 +404,9 @@ mod tests {
             ..compare
         };
         check(&[
-            ("Escape closes Compare", Key::Escape, NONE, compare, CloseCompare),
-            ("before a search", Key::Escape, NONE, searching, CloseCompare),
-            ("Backspace too", Key::BackSpace, NONE, compare, CloseCompare),
+            ("Escape steps back in Compare", Key::Escape, NONE, compare, CompareBack),
+            ("before a search", Key::Escape, NONE, searching, CompareBack),
+            ("Backspace too", Key::BackSpace, NONE, compare, CompareBack),
             ("a context menu first", Key::Escape, NONE, menu, DismissContextMenu),
             ("Left: previous candidate", Key::Left, NONE, compare, CompareCandidate(-1)),
             ("Right: next candidate", Key::Right, NONE, compare, CompareCandidate(1)),
@@ -421,10 +424,10 @@ mod tests {
             ("Tab stays GTK focus", Key::Tab, NONE, compare, Pass),
             ("typing keeps P", Key::p, NONE, typing, Pass),
             ("typing keeps Left", Key::Left, NONE, typing, Pass),
-            ("a text field does not keep Escape", Key::Escape, NONE, typing, CloseCompare),
+            ("a text field does not keep Escape", Key::Escape, NONE, typing, CompareBack),
             ("I toggles Immersive Mode", Key::i, NONE, compare, ToggleImmersive),
         ]);
-        assert_eq!(mouse_command(MOUSE_BACK, &compare), CloseCompare);
+        assert_eq!(mouse_command(MOUSE_BACK, &compare), CompareBack);
         assert_eq!(mouse_command(MOUSE_FORWARD, &compare), Pass);
         // The gallery's own keys never reach the gallery under Compare.
         check(&[

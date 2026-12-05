@@ -233,6 +233,17 @@ pub(super) enum Removal {
     Closed(GalleryReturn),
 }
 
+/// What Escape (or mouse Back) does in Compare: one layer at a time.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Back {
+    /// These panes were zoomed: they go back to Fit; Compare stays open.
+    Fit(Vec<Pane>),
+    /// One photo was shown alone: side by side comes back (load `Reload`).
+    Pair(Reload),
+    /// Nothing left to step back from: close Compare.
+    Close,
+}
+
 /// Why Compare did not open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OpenRefused {
@@ -955,6 +966,31 @@ impl CompareSession {
     /// browsing pairs when the Sync toggle is on.
     pub(super) fn sync(&self) -> Option<bool> {
         self.open.as_ref().map(Open::synced)
+    }
+
+    /// Escape or mouse Back: step back one layer. A zoomed pane goes back to
+    /// Fit first (with a view waiting for a load), then one photo shown
+    /// alone goes back to the pair, and only then Compare closes (the
+    /// adapter calls [`CompareSession::close`]).
+    pub(super) fn back(&mut self) -> Back {
+        let Some(open) = self.open.as_mut() else {
+            return Back::Close;
+        };
+        let zoomed: Vec<Pane> = [Pane::Reference, Pane::Candidate]
+            .into_iter()
+            .filter(|pane| open.views[pane.slot()].zoom != Zoom::Fit)
+            .collect();
+        if !zoomed.is_empty() {
+            for pane in &zoomed {
+                open.views[pane.slot()] = PaneView::FIT;
+                open.loading[pane.slot()] = None;
+            }
+            return Back::Fit(zoomed);
+        }
+        match open.solo {
+            Some(solo) => Back::Pair(self.toggle_solo(solo)),
+            None => Back::Close,
+        }
     }
 
     /// A double-click on a photo zooms it (and the other photo follows)
@@ -1968,5 +2004,40 @@ mod tests {
         assert!(!session.double_click_zooms(), "pinned, Sync off");
         session.set_sync_unpinned(true);
         assert!(session.double_click_zooms(), "pinned, Sync on");
+    }
+
+    #[test]
+    fn escape_steps_back_from_a_zoom_then_one_photo_then_closes() {
+        let zoomed = PaneView {
+            zoom: Zoom::OneToOne,
+            center: (0.3, 0.3),
+        };
+        let mut session = CompareSession::default();
+        assert_eq!(session.back(), Back::Close, "closed: nothing to step back");
+        session.open(&[1, 2, 3], None, 0.0).unwrap();
+        // Shown alone and zoomed: Fit first, then the pair, then close.
+        session.toggle_solo(Pane::Candidate);
+        session.set_view(Pane::Candidate, zoomed);
+        assert_eq!(session.back(), Back::Fit(vec![Pane::Candidate]));
+        assert_eq!(session.view(Pane::Candidate), Some(PaneView::FIT));
+        assert_eq!(session.back(), Back::Pair(Reload::NONE));
+        assert_eq!(session.solo(), None);
+        assert_eq!(session.back(), Back::Close);
+        assert!(session.is_open(), "the adapter closes, with its return");
+        // Synced: both zoomed panes go back to Fit together.
+        session.set_sync_unpinned(true);
+        session.set_view(Pane::Reference, zoomed);
+        assert_eq!(
+            session.back(),
+            Back::Fit(vec![Pane::Reference, Pane::Candidate])
+        );
+        // A view still waiting for a load is dropped too.
+        let mut session = inspecting_while_the_candidate_loads();
+        assert_eq!(
+            session.back(),
+            Back::Fit(vec![Pane::Reference, Pane::Candidate])
+        );
+        assert!(!session.is_loading(Pane::Candidate));
+        assert_eq!(session.pane_ready(Pane::Candidate), None);
     }
 }

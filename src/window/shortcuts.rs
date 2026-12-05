@@ -104,6 +104,7 @@
             }
             Command::OpenCompare
             | Command::CloseCompare
+            | Command::CompareBack
             | Command::CompareCandidate(_)
             | Command::ComparePromote
             | Command::CompareToggleSync

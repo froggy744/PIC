@@ -36,3 +36,46 @@ pub(super) fn legacy_rgba8(frame: DisplayImage) -> Result<RgbaImage> {
         .context("RAW development returned an invalid pixel buffer")?;
     Ok(DynamicImage::ImageRgb16(rgb16).into_rgba8())
 }
+
+/// One sRGB-encoded channel to 8 bits, rounded: Scene2's only quantisation.
+fn to_u8(encoded: f32) -> u8 {
+    (encoded * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Rows rendered per band: small enough that a band's f32 scratch is a few
+/// MB, large enough to keep threads busy.
+const BAND_ROWS: usize = 32;
+
+/// Scene2 output: `fill_band(rows, out)` appends the sRGB-encoded f32 pixels
+/// of those rows to `out`; each band is quantised to RGBA8 straight away, so
+/// no full-size f32 output frame is ever held. An error (e.g. cancellation)
+/// from any band ends the render.
+pub(super) fn scene2_rgba8(
+    width: u32,
+    height: u32,
+    fill_band: impl Fn(std::ops::Range<usize>, &mut Vec<[f32; 3]>) -> Result<()> + Sync,
+) -> Result<RgbaImage> {
+    let (w, h) = (width as usize, height as usize);
+    anyhow::ensure!(w > 0 && h > 0, "RAW development returned an empty frame");
+    let len = w
+        .checked_mul(h)
+        .and_then(|n| n.checked_mul(4))
+        .context("RAW pixel count overflow")?;
+    let mut bytes = vec![0u8; len];
+    bytes
+        .par_chunks_mut(BAND_ROWS * w * 4)
+        .enumerate()
+        .try_for_each(|(band, out)| {
+            let rows = band * BAND_ROWS..((band + 1) * BAND_ROWS).min(h);
+            let mut encoded = Vec::with_capacity(rows.len() * w);
+            fill_band(rows, &mut encoded)?;
+            anyhow::ensure!(encoded.len() * 4 == out.len(), "band size");
+            for (pixel, rgba) in encoded.iter().zip(out.chunks_exact_mut(4)) {
+                rgba[..3].copy_from_slice(&pixel.map(to_u8));
+                rgba[3] = 255;
+            }
+            Ok(())
+        })?;
+    RgbaImage::from_raw(width, height, bytes)
+        .context("RAW development returned an invalid pixel buffer")
+}

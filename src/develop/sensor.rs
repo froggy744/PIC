@@ -12,6 +12,7 @@ use anyhow::{bail, Context, Result};
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
 use rawler::imgop::sensor::SensorType;
 use rawler::rawimage::{RawImageData, RawPhotometricInterpretation};
+use rayon::prelude::*;
 
 use super::highlights;
 use super::profile::{neutral_from_wb, CameraProfile};
@@ -20,8 +21,6 @@ use super::DevelopSize;
 /// Developed sensor data: demosaiced camera RGB (not white-balanced),
 /// normalised so the sensor's white is 1.0, clipped photosites rebuilt
 /// (values may exceed 1.0). Everything a pixel stage needs comes with it.
-// Read by the Scene2 pixel stages (45.4) and the develop cache.
-#[allow(dead_code)]
 pub(super) struct CameraImage {
     pub(super) width: u32,
     pub(super) height: u32,
@@ -32,12 +31,46 @@ pub(super) struct CameraImage {
     pub(super) profile: CameraProfile,
     /// Photosites rebuilt by highlight reconstruction.
     pub(super) reconstructed: usize,
+    /// Mean camera RGB of a fixed grid of blocks, [`SUMMARY_COLUMNS`] wide,
+    /// rows in proportion: the same picture at any develop size, so the
+    /// automatic exposure does not depend on the size developed.
+    pub(super) summary: Vec<[f32; 3]>,
 }
 
-#[allow(dead_code)]
+pub(super) const SUMMARY_COLUMNS: usize = 96;
+
+/// Block means over a [`SUMMARY_COLUMNS`]-wide grid.
+fn summarise(pixels: &[[f32; 3]], width: usize, height: usize) -> Vec<[f32; 3]> {
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+    let columns = SUMMARY_COLUMNS.min(width);
+    let rows = ((columns * height) as f64 / width as f64)
+        .round()
+        .clamp(1.0, height as f64) as usize;
+    (0..rows * columns)
+        .into_par_iter()
+        .map(|cell| {
+            let (row, column) = (cell / columns, cell % columns);
+            let (y0, y1) = (row * height / rows, (row + 1) * height / rows);
+            let (x0, x1) = (column * width / columns, (column + 1) * width / columns);
+            let mut sum = [0.0f64; 3];
+            for y in y0..y1 {
+                for pixel in &pixels[y * width + x0..y * width + x1] {
+                    for k in 0..3 {
+                        sum[k] += f64::from(pixel[k]);
+                    }
+                }
+            }
+            let count = ((y1 - y0) * (x1 - x0)).max(1) as f64;
+            sum.map(|v| (v / count) as f32)
+        })
+        .collect()
+}
+
 impl CameraImage {
     pub(super) fn bytes(&self) -> usize {
-        self.pixels.len() * std::mem::size_of::<[f32; 3]>()
+        (self.pixels.len() + self.summary.len()) * std::mem::size_of::<[f32; 3]>()
     }
 }
 
@@ -55,7 +88,6 @@ fn trace() -> bool {
 }
 
 /// Run the sensor stages on decoded RAW data.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn develop_camera(
     raw: rawler::RawImage,
     size: DevelopSize,
@@ -145,9 +177,11 @@ pub(super) fn develop_camera(
             started.elapsed().as_secs_f64() * 1000.0
         );
     }
+    let summary = summarise(&camera.data, camera.width, camera.height);
     Ok(CameraImage {
         width,
         height,
+        summary,
         pixels: camera.data,
         as_shot_neutral,
         profile,

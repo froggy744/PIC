@@ -1015,6 +1015,41 @@ Facts found for it (2026-12-05):
   - Reconstructed photosites: DSC_1255 76, DSC_1284 91, Canon 6D 34,983, Sony 119,523, Canon RP 4,758.
 - *Checks:* gate A1 54/54 byte-identical; 43 targeted tests pass; `cargo check --locked` and `--tests` give no warnings.
 
+**45.4 Scene2 pixel stages (2026-12-05).**
+- `develop/pixel.rs` runs on the cached `CameraImage`; nothing in it demosaics.
+  - `RawParams`: EV; white balance `AsShot` or `Kelvin { kelvin, tint }` (tint = Duv × 1000, + = magenta); recovery 0..1.
+  - `PixelParams` folds WB (camera space, `÷ neutral`), the profile (→ linear Rec.2020 → linear sRGB) and exposure (anchor × 2^EV) into one 3×3 matrix.
+  - `render_rgba8` renders by 32-row band straight into the adapter's RGBA8, so no full-size f32 output frame exists; it checks cancellation per band (`cancelled at develop_pixels`).
+- `develop/look.rs` (Scene2 only; Legacy1's look stays in `legacy.rs`, byte-identical): Legacy1's chroma 1.12; gamut compression with the published parametric distance curve (threshold 0.8, limit 1.6, so Rec.2020 primaries land inside sRGB); luminance shoulder whose knee recovery lowers (0.62 → 0.31); Legacy1's S curve; roll to white above 0.82; sRGB encode. Pure per pixel, constants in one place for 47.
+- `profile.rs`: Kelvin/tint ↔ chromaticity (Kim et al. Planckian cubic + Duv), `neutral_for_white`, `white_of_neutral`, `scene2_camera_to_linear_srgb`.
+- `adapter.rs`: `scene2_rgba8`, the one f32 → u8 rounding for Scene2.
+- *Decisions within the approved design (recorded here):*
+  1. Highlight reconstruction balances with the file's **as-shot** white, not the D65 reference (commit `568459bb`). Under tungsten the D65 reference leaves blown areas blue after the as-shot WB. The as-shot white is equally fixed per file, so a user WB change still never reruns stages 1-5.
+  2. The automatic exposure anchor (Legacy1's percentile targets) is computed from a 96-column block-mean grid stored with the cached frame, under the as-shot white. That makes it the same at every develop size, as the design requires, and it doesn't move while Temperature is dragged.
+- *Gates:*
+  - A4: the guard test covers `look.rs`/`pixel.rs`; values above 1.0 reach the look (`scene_values_above_one_still_reach_the_look`).
+  - A13: an 8192-step gradient through the pixel stages and adapter is monotonic, with no mid-tone step above 1 level.
+  - A7 (synthetic): greys stay neutral (spread < 2e-4) at 2700-8500 K, as shot and in Kelvin; a warmer setting renders them warm.
+  - A6 (real files, half size, as shot): fully clipped areas p95 max(|a*|,|b*|) is 0.33 (DSC_1255), 1.50 (DSC_1284), 0.00 (Canon 6D, 7,347 px; Canon RP, 217 px); limit 3.
+  - Also: +1 EV exactly doubles the matrix; recovery widens the 2-4× highlight gap more than 4× while mid-tones stay identical; cancellation classifies as `Cancelled`.
+- *A7 diagnostic, darktable-cli 5 defaults* (not a gate; 96-px blurred thumbnails; Scene2 minus darktable):
+
+  | Photo | mean ΔE2000 | ΔL* | Δa* | Δb* |
+  |---|---|---|---|---|
+  | DSC_1255 | 2.7 | −1.8 | +0.0 | −0.7 |
+  | DSC_1284 | 4.6 | −4.9 | −0.3 | +0.6 |
+  | Canon 6D | 5.2 | +4.7 | +0.8 | −2.7 |
+  | Canon RP | 4.8 | −4.3 | +0.2 | −0.6 |
+  | Sony A7 III | 3.0 | +3.0 | −0.3 | +0.4 |
+  | Fujifilm X-T3 | 3.3 | +1.1 | +0.0 | +2.1 |
+  | Ricoh GR III | 6.9 | +8.0 | +0.8 | −2.5 |
+  | Panasonic G9 | 7.0 | +7.9 | −0.0 | +0.2 |
+
+  The difference is mostly lightness (different default tone/exposure); the colour cast is small. The Canon 6D fixture is lit pink; darktable renders it pink too.
+- *Visual check:* all 8 fixtures (Bayer, X-Trans, DNG) render plausibly at half size.
+- *Timing (debug build):* pixel stages 40-54 ms per 6-7 MP half-size frame. Scaled to the editor's native 24 MP that is about 180 ms, above A5's interim 106 ms. 45.5 therefore needs the design's fallback: render a screen-size draft during a drag, and the native frame on release.
+- *Checks:* gate A1 54/54 byte-identical; 54 targeted tests pass; `cargo check --locked` and `--tests` give no warnings.
+
 ### 44 · RAW source module (started 2026-12-05, branch `feature/raw-pipeline-282`, issue #282)
 Owner, 2026-12-05: approved 44 → 45 → 46 → 47 with independent validation gates. Non-negotiable: 47 is part of the final architecture (the 8-bit adapter is temporary); JPEG editing, embedded-JPEG browsing speed and existing RAW recipes preserved, no silent change to edited photos; one rendering architecture with CPU and GPU backends; scene-linear float without premature clipping or quantisation; no mandatory proprietary decoder, HE/HE★ must not block the rest; public RAW fixtures where needed, no ColorChecker required; all work under #282 (reference old issues, do not reopen); baselines, acceptance, decisions and limitations recorded here; verify with real Z 5, Z 5 II and other brands; RAW editing not called complete until high precision, consistency, GPU/CPU parity and export quality are validated. Small reversible commits on this branch; no merge without approval. Owner, 2026-12-05: "if jpg editing can benefit from this it's a plus and can be added or supersede the editing code" → the float renderer of 45/47 is meant to become the renderer for JPEG too, behind a parity gate (existing JPEG edits within ±1/255 or the change is versioned, never silent).
 

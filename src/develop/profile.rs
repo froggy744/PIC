@@ -250,6 +250,12 @@ const REC2020_TO_XYZ: Matrix64 = [
     [0.262_700_2, 0.677_998_1, 0.059_301_7],
     [0.000_000_0, 0.028_072_7, 1.060_985_1],
 ];
+/// IEC 61966-2-1 sRGB primaries with D65 white, linear RGB → CIE XYZ.
+const SRGB_TO_XYZ64: Matrix64 = [
+    [0.412_456_4, 0.357_576_1, 0.180_437_5],
+    [0.212_672_9, 0.715_152_2, 0.072_175_0],
+    [0.019_333_9, 0.119_192_0, 0.950_304_1],
+];
 /// Bradford cone response (published constants).
 const BRADFORD: Matrix64 = [
     [0.8951, 0.2664, -0.1614],
@@ -323,6 +329,93 @@ fn illuminant_temperature(illuminant: Illuminant) -> Option<f64> {
     })
 }
 
+/// CIE 1960 UCS (u, v) of a chromaticity.
+fn xy_to_uv([x, y]: [f64; 2]) -> [f64; 2] {
+    let d = -2.0 * x + 12.0 * y + 3.0;
+    [4.0 * x / d, 6.0 * y / d]
+}
+
+fn uv_to_xy([u, v]: [f64; 2]) -> [f64; 2] {
+    let d = 2.0 * u - 8.0 * v + 4.0;
+    [3.0 * u / d, 2.0 * v / d]
+}
+
+/// Chromaticity of a black body (Planckian locus), Kim et al.'s published
+/// cubic approximation, valid 1667-25000 K.
+fn planckian_xy(kelvin: f64) -> [f64; 2] {
+    let t = kelvin.clamp(1667.0, 25000.0);
+    let (t1, t2, t3) = (1e3 / t, 1e6 / (t * t), 1e9 / (t * t * t));
+    let x = if t <= 4000.0 {
+        -0.266_123_9 * t3 - 0.234_358_9 * t2 + 0.877_695_6 * t1 + 0.179_910
+    } else {
+        -3.025_846_9 * t3 + 2.107_037_9 * t2 + 0.222_634_7 * t1 + 0.240_390
+    };
+    let y = if t <= 2222.0 {
+        -1.106_381_4 * x.powi(3) - 1.348_110_20 * x * x + 2.185_558_32 * x - 0.202_196_83
+    } else if t <= 4000.0 {
+        -0.954_947_6 * x.powi(3) - 1.374_185_93 * x * x + 2.091_370_15 * x - 0.167_488_67
+    } else {
+        3.081_758_0 * x.powi(3) - 5.873_386_70 * x * x + 3.751_129_97 * x - 0.370_014_83
+    };
+    [x, y]
+}
+
+/// Unit normal to the locus in (u, v), pointing toward green (+Duv).
+fn locus_normal(kelvin: f64) -> [f64; 2] {
+    let mired = 1e6 / kelvin;
+    let a = xy_to_uv(planckian_xy(1e6 / (mired - 0.5)));
+    let b = xy_to_uv(planckian_xy(1e6 / (mired + 0.5)));
+    let (du, dv) = (b[0] - a[0], b[1] - a[1]);
+    let length = (du * du + dv * dv).sqrt();
+    // Tangent points toward lower temperature (redder, larger u); its left
+    // normal points toward larger v (green).
+    [-dv / length, du / length]
+}
+
+/// Tint unit: Duv × 1000, positive = magenta (below the locus), the way
+/// photo editors label it.
+const TINT_PER_DUV: f64 = 1000.0;
+
+/// White chromaticity for a colour temperature and tint.
+pub(super) fn white_xy(kelvin: f32, tint: f32) -> [f64; 2] {
+    let kelvin = f64::from(kelvin).clamp(1667.0, 25000.0);
+    let duv = -f64::from(tint) / TINT_PER_DUV;
+    let base = xy_to_uv(planckian_xy(kelvin));
+    let normal = locus_normal(kelvin);
+    uv_to_xy([base[0] + duv * normal[0], base[1] + duv * normal[1]])
+}
+
+/// Colour temperature and tint of a white chromaticity: the nearest point
+/// of the locus (searched in mireds), and the signed distance from it.
+#[cfg_attr(not(test), allow(dead_code))] // the editor shows it from 45.5
+pub(super) fn kelvin_tint(xy: [f64; 2]) -> (f32, f32) {
+    let uv = xy_to_uv(xy);
+    let distance = |mired: f64| {
+        let p = xy_to_uv(planckian_xy(1e6 / mired));
+        (p[0] - uv[0]).powi(2) + (p[1] - uv[1]).powi(2)
+    };
+    let (mut lo, mut hi) = (40.0f64, 600.0f64);
+    let best = (40..=600)
+        .map(f64::from)
+        .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
+        .unwrap();
+    lo = lo.max(best - 1.0);
+    hi = hi.min(best + 1.0);
+    for _ in 0..60 {
+        let (m1, m2) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
+        if distance(m1) < distance(m2) {
+            hi = m2;
+        } else {
+            lo = m1;
+        }
+    }
+    let kelvin = 1e6 / ((lo + hi) / 2.0);
+    let base = xy_to_uv(planckian_xy(kelvin));
+    let normal = locus_normal(kelvin);
+    let duv = (uv[0] - base[0]) * normal[0] + (uv[1] - base[1]) * normal[1];
+    (kelvin as f32, (-duv * TINT_PER_DUV) as f32)
+}
+
 /// Camera neutral (the white's camera response, green = 1) from the
 /// decoder's white-balance multipliers.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -394,6 +487,30 @@ impl CameraProfile {
         Ok((xy, matrix))
     }
 
+    /// The camera's response to a white of chromaticity `xy` (green = 1),
+    /// through the calibration interpolated at that white: the camera
+    /// neutral for a chosen white balance.
+    pub(super) fn neutral_for_white(&self, xy: [f64; 2]) -> Result<[f32; 3]> {
+        let placed = self.placed();
+        anyhow::ensure!(
+            !placed.is_empty(),
+            "camera has no usable colour calibration"
+        );
+        let m = Self::xyz_to_camera_at(&placed, temperature(xy));
+        let n = apply64(&m, xy_to_xyz(xy));
+        anyhow::ensure!(
+            n.iter().all(|v| v.is_finite() && *v > 0.0),
+            "camera has no positive response to this white"
+        );
+        Ok([n[0] / n[1], 1.0, n[2] / n[1]].map(|v| v as f32))
+    }
+
+    /// The white chromaticity a camera neutral stands for (inverse of
+    /// [`Self::neutral_for_white`]); gives the as-shot temperature and tint.
+    pub(super) fn white_of_neutral(&self, neutral: [f32; 3]) -> Result<[f64; 2]> {
+        Ok(self.white_for_neutral(neutral)?.0)
+    }
+
     /// The camera's response to a D65 white (green = 1): the white balance
     /// used when a file records no as-shot white.
     pub(super) fn reference_neutral(&self) -> Option<[f32; 3]> {
@@ -403,7 +520,8 @@ impl CameraProfile {
         }
         let m = Self::xyz_to_camera_at(&placed, 6504.0);
         let n = apply64(&m, xy_to_xyz(D65_XY));
-        (n.iter().all(|v| v.is_finite() && *v > 0.0)).then(|| [n[0] / n[1], 1.0, n[2] / n[1]].map(|v| v as f32))
+        (n.iter().all(|v| v.is_finite() && *v > 0.0))
+            .then(|| [n[0] / n[1], 1.0, n[2] / n[1]].map(|v| v as f32))
     }
 
     /// Matrix from white-balanced camera RGB (the camera neutral scaled to
@@ -445,6 +563,16 @@ impl CameraProfile {
             "camera profile is not finite"
         );
         Ok(total)
+    }
+
+    /// [`Self::scene2_camera_to_working`] followed by Rec.2020 → linear
+    /// sRGB (both linear, so one matrix): what the Scene2 look takes. Colours
+    /// outside sRGB come out negative; the look compresses them.
+    pub(super) fn scene2_camera_to_linear_srgb(&self, neutral: [f32; 3]) -> Result<CameraMatrix> {
+        let working = to64(&self.scene2_camera_to_working(neutral)?);
+        let xyz_to_srgb = invert64(&SRGB_TO_XYZ64).context("sRGB matrix")?;
+        let total = mul64(&mul64(&xyz_to_srgb, &REC2020_TO_XYZ), &working);
+        Ok(total.map(|row| row.map(|v| v as f32)))
     }
 }
 
@@ -569,6 +697,44 @@ mod tests {
         assert_eq!(a.id(), same.id(), "independent of the file's map order");
         assert_ne!(a.id(), other.id());
         assert!(profile(&[]).scene2_camera_to_working([1.0; 3]).is_err());
+    }
+
+    #[test]
+    fn colour_temperature_and_tint_round_trip_and_match_published_whites() {
+        // Illuminant A is a 2856 K black body (the cubic is good to ~1e-3).
+        let a = white_xy(2856.0, 0.0);
+        assert!(
+            (a[0] - 0.4476).abs() < 1e-3 && (a[1] - 0.4074).abs() < 1e-3,
+            "{a:?}"
+        );
+        // D65 lies 3.2 thousandths of Duv above the locus (green), near 6500 K.
+        let (k, tint) = kelvin_tint(D65_XY);
+        assert!(
+            (k - 6504.0).abs() < 60.0 && (tint + 3.2).abs() < 0.4,
+            "{k} {tint}"
+        );
+        for (kelvin, tint) in [(2500.0, 0.0), (3200.0, 8.0), (5000.0, -6.0), (9000.0, 3.0)] {
+            let (k, t) = kelvin_tint(white_xy(kelvin, tint));
+            assert!(
+                (k - kelvin).abs() / kelvin < 1e-3 && (t - tint).abs() < 0.05,
+                "{kelvin} {tint} → {k} {t}"
+            );
+        }
+        // Positive tint is magenta: less green (lower y) than the locus.
+        assert!(white_xy(5000.0, 10.0)[1] < white_xy(5000.0, 0.0)[1]);
+    }
+
+    #[test]
+    fn a_white_and_its_camera_neutral_are_inverse() {
+        let p = profile(&[(Illuminant::A, A_CAL), (Illuminant::D65, D65_CAL)]);
+        for xy in [white_xy(3000.0, 0.0), D50_XY, white_xy(7000.0, -4.0)] {
+            let neutral = p.neutral_for_white(xy).unwrap();
+            let back = p.white_of_neutral(neutral).unwrap();
+            assert!(
+                (back[0] - xy[0]).abs() < 1e-5 && (back[1] - xy[1]).abs() < 1e-5,
+                "{xy:?} → {back:?}"
+            );
+        }
     }
 
     #[test]

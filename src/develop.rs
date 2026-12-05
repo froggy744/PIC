@@ -10,11 +10,19 @@
 //! (`thumbnail/raw_source.rs`) decides whether the sensor is developed at all.
 
 mod adapter;
-mod cache;
 mod frame;
-mod highlights;
 mod legacy;
 mod profile;
+// Scene2 stages: no caller in the app until 45.5 routes recipes to them.
+#[cfg_attr(not(test), allow(dead_code))]
+mod cache;
+#[cfg_attr(not(test), allow(dead_code))]
+mod highlights;
+#[cfg_attr(not(test), allow(dead_code))]
+mod look;
+#[cfg_attr(not(test), allow(dead_code))]
+mod pixel;
+#[cfg_attr(not(test), allow(dead_code))]
 mod sensor;
 
 /// How much of the sensor to develop.
@@ -63,6 +71,20 @@ fn camera_image(
     })
 }
 
+/// A Scene2 develop of a RAW file to RGBA8: cached sensor stages, then the
+/// pixel stages and the adapter.
+#[cfg_attr(not(test), allow(dead_code))]
+fn scene2_rgba8(
+    path: &std::path::Path,
+    size: DevelopSize,
+    params: &pixel::RawParams,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> anyhow::Result<image::RgbaImage> {
+    let camera = camera_image(path, size, cancelled)?;
+    let pixel_params = pixel::PixelParams::new(&camera, params)?;
+    pixel::render_rgba8(&camera, &pixel_params, cancelled)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +101,8 @@ mod tests {
             ("develop/highlights.rs", include_str!("develop/highlights.rs")),
             ("develop/sensor.rs", include_str!("develop/sensor.rs")),
             ("develop/cache.rs", include_str!("develop/cache.rs")),
+            ("develop/look.rs", include_str!("develop/look.rs")),
+            ("develop/pixel.rs", include_str!("develop/pixel.rs")),
         ];
         let forbidden = [
             "as u8",
@@ -120,5 +144,86 @@ mod tests {
         assert!(std::sync::Arc::ptr_eq(&first, &second));
         let full = camera_image(&path, DevelopSize::Full, &|| false).unwrap();
         assert!(!std::sync::Arc::ptr_eq(&first, &full), "another size is another frame");
+    }
+
+    /// CIE L*a*b* (D65) of an 8-bit sRGB pixel.
+    fn lab(rgb: [u8; 3]) -> [f32; 3] {
+        let linear = rgb.map(|v| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        let m = [
+            [0.412_456_4, 0.357_576_1, 0.180_437_5],
+            [0.212_672_9, 0.715_152_2, 0.072_175_0],
+            [0.019_333_9, 0.119_192_0, 0.950_304_1],
+        ];
+        let white = [0.950_47, 1.0, 1.088_83];
+        let f = |t: f32| if t > 0.008_856 { t.cbrt() } else { 7.787 * t + 16.0 / 116.0 };
+        let xyz: [f32; 3] = std::array::from_fn(|r| {
+            (m[r][0] * linear[0] + m[r][1] * linear[1] + m[r][2] * linear[2]) / white[r]
+        });
+        let (fx, fy, fz) = (f(xyz[0]), f(xyz[1]), f(xyz[2]));
+        [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+    }
+
+    /// Gate A6 on real photos, and every fixture through Scene2 (half size,
+    /// as shot). `PIC_DEVELOP_SAVE=dir` writes the renders for a visual check.
+    #[test]
+    #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
+    fn scene2_develops_every_fixture_and_blown_areas_stay_neutral() {
+        let fixtures = std::path::PathBuf::from(std::env::var("PIC_RAW_FIXTURES").unwrap());
+        let save = std::env::var_os("PIC_DEVELOP_SAVE").map(std::path::PathBuf::from);
+        for name in [
+            "private/DSC_1255.NEF",
+            "private/DSC_1284.NEF",
+            "Canon_EOS_6D.CR2",
+            "Canon_EOS_RP.CR3",
+            "Sony_ILCE-7M3.ARW",
+            "Fujifilm_X-T3.RAF",
+            "Ricoh_GR_III.DNG",
+            "Panasonic_DC-G9.RW2",
+        ] {
+            let path = fixtures.join(name);
+            let started = std::time::Instant::now();
+            let camera = camera_image(&path, DevelopSize::Half, &|| false).unwrap();
+            let developed = started.elapsed();
+            let started = std::time::Instant::now();
+            // Served from the cache: only the pixel stages run.
+            let out = scene2_rgba8(&path, DevelopSize::Half, &pixel::RawParams::default(), &|| false).unwrap();
+            let rendered = started.elapsed();
+            // Fully clipped: every camera channel at the sensor's white.
+            let mut chroma: Vec<f32> = camera
+                .pixels
+                .iter()
+                .zip(out.pixels())
+                .filter(|(c, _)| c.iter().all(|v| *v >= 0.98))
+                .map(|(_, p)| {
+                    let [_, a, b] = lab([p[0], p[1], p[2]]);
+                    a.abs().max(b.abs())
+                })
+                .collect();
+            chroma.sort_unstable_by(f32::total_cmp);
+            let p95 = chroma.get(chroma.len() * 95 / 100).copied().unwrap_or(0.0);
+            let mean_l = out.pixels().map(|p| lab([p[0], p[1], p[2]])[0]).sum::<f32>()
+                / (out.width() * out.height()) as f32;
+            eprintln!(
+                "SCENE2 {name} {}x{} sensor {} ms pixels {} ms mean_L {mean_l:.1} clipped {} p95|a*,b*| {p95:.2} max {:.2}",
+                out.width(),
+                out.height(),
+                developed.as_millis(),
+                rendered.as_millis(),
+                chroma.len(),
+                chroma.last().copied().unwrap_or(0.0)
+            );
+            assert!(p95 < 3.0, "{name}: blown areas tinted (p95 {p95})");
+            if let Some(dir) = &save {
+                let file = dir.join(format!("{}.jpg", name.replace('/', "_")));
+                image::DynamicImage::ImageRgba8(out).to_rgb8().save(file).unwrap();
+            }
+        }
     }
 }

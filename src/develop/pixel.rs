@@ -1,0 +1,288 @@
+//! Scene2 pixel stages (candidate 45, #282): from the cached camera RGB
+//! ([`CameraImage`]) to display pixels. White balance (in camera space),
+//! camera profile (→ linear Rec.2020 → linear sRGB) and exposure are linear,
+//! so they fold into one matrix per render; then the Scene2 look. Pure per
+//! pixel, nothing here demosaics: a slider change reruns only this.
+//!
+//! The automatic exposure anchor uses the frame's block summary under the
+//! *as-shot* white, so it is the same at every develop size and does not
+//! move while the user drags white balance.
+
+use anyhow::Result;
+use rayon::prelude::*;
+
+use super::look::{self, LookParams};
+use super::profile::{white_xy, CameraMatrix};
+use super::sensor::CameraImage;
+
+/// White balance of a Scene2 develop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum WhiteBalance {
+    /// The camera's recorded white.
+    AsShot,
+    /// A colour temperature (K) and tint (Duv × 1000, + = magenta).
+    Kelvin { kelvin: f32, tint: f32 },
+}
+
+/// The RAW-stage settings of a Scene2 develop (recipe keys arrive in 45.5).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct RawParams {
+    /// Scene-linear exposure in EV on top of the automatic anchor.
+    pub(super) exposure_ev: f32,
+    pub(super) white_balance: WhiteBalance,
+    /// Highlight recovery, 0..=1.
+    pub(super) recovery: f32,
+}
+
+impl Default for RawParams {
+    fn default() -> Self {
+        Self {
+            exposure_ev: 0.0,
+            white_balance: WhiteBalance::AsShot,
+            recovery: 0.0,
+        }
+    }
+}
+
+/// Everything a pixel needs, computed once per render.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PixelParams {
+    /// Camera RGB → exposed scene-linear sRGB (white balance, profile and
+    /// exposure folded together).
+    pub(super) matrix: CameraMatrix,
+    pub(super) look: LookParams,
+}
+
+/// Exposure targets (Legacy1's, so both processes land at similar
+/// brightness): scene luminance of the median and 85th percentile.
+const TARGET_MEDIAN: f32 = 0.23;
+const TARGET_P85: f32 = 0.68;
+const ANCHOR_RANGE: (f32, f32) = (0.65, 2.7);
+
+/// Balanced-camera → linear sRGB matrix with white balance folded in:
+/// `M · diag(1 / neutral)`.
+fn camera_matrix(image: &CameraImage, neutral: [f32; 3]) -> Result<CameraMatrix> {
+    let m = image.profile.scene2_camera_to_linear_srgb(neutral)?;
+    Ok(std::array::from_fn(|r| {
+        std::array::from_fn(|c| m[r][c] / neutral[c])
+    }))
+}
+
+fn apply(m: &CameraMatrix, v: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
+}
+
+/// Gain putting the frame's mid-tones and upper tones near the targets,
+/// from the block summary under the as-shot white; 1.0 without a summary.
+fn exposure_anchor(image: &CameraImage) -> Result<f32> {
+    let matrix = camera_matrix(image, image.as_shot_neutral)?;
+    let mut measured: Vec<f32> = image
+        .summary
+        .iter()
+        .map(|cell| look::luminance(apply(&matrix, *cell)))
+        .filter(|y| y.is_finite() && *y > 0.0001 && *y < 12.0)
+        .collect();
+    if measured.len() < 32 {
+        return Ok(1.0);
+    }
+    measured.sort_unstable_by(f32::total_cmp);
+    let middle = measured[measured.len() / 2].max(0.002);
+    let high = measured[(measured.len() * 85) / 100].max(0.02);
+    let gain = ((TARGET_MEDIAN / middle) * (TARGET_P85 / high)).sqrt();
+    Ok(gain.clamp(ANCHOR_RANGE.0, ANCHOR_RANGE.1))
+}
+
+impl PixelParams {
+    pub(super) fn new(image: &CameraImage, params: &RawParams) -> Result<Self> {
+        let neutral = match params.white_balance {
+            WhiteBalance::AsShot => image.as_shot_neutral,
+            WhiteBalance::Kelvin { kelvin, tint } => {
+                image.profile.neutral_for_white(white_xy(kelvin, tint))?
+            }
+        };
+        let gain = exposure_anchor(image)? * params.exposure_ev.clamp(-10.0, 10.0).exp2();
+        let matrix = camera_matrix(image, neutral)?.map(|row| row.map(|v| v * gain));
+        Ok(Self {
+            matrix,
+            look: LookParams {
+                recovery: params.recovery.clamp(0.0, 1.0),
+            },
+        })
+    }
+
+    /// One camera pixel → sRGB-encoded display value (0..=1, f32).
+    pub(super) fn render_pixel(&self, camera: [f32; 3]) -> [f32; 3] {
+        look::render(apply(&self.matrix, camera), &self.look)
+    }
+}
+
+/// Render a whole frame into the adapter's 8-bit output, band by band, so
+/// no second full-size f32 frame exists. Stops between bands when
+/// `cancelled`.
+pub(super) fn render_rgba8(
+    image: &CameraImage,
+    params: &PixelParams,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<image::RgbaImage> {
+    let started = std::time::Instant::now();
+    let width = image.width as usize;
+    let rendered = super::adapter::scene2_rgba8(image.width, image.height, |rows, band| {
+        if cancelled() {
+            anyhow::bail!("cancelled at develop_pixels");
+        }
+        band.par_extend(
+            image.pixels[rows.start * width..rows.end * width]
+                .par_iter()
+                .map(|camera| params.render_pixel(*camera)),
+        );
+        Ok(())
+    })?;
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!(
+            "PIC_DECODE stage=develop_pixels output={}x{} elapsed_ms={:.3}",
+            image.width,
+            image.height,
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    Ok(rendered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::profile::{Calibration, CameraProfile};
+    use super::*;
+    use rawler::imgop::xyz::Illuminant;
+
+    const D65_CAL: CameraMatrix = [[0.9, -0.2, 0.0], [-0.4, 1.2, 0.2], [-0.1, 0.2, 0.8]];
+    const A_CAL: CameraMatrix = [[1.05, -0.15, 0.0], [-0.3, 1.15, 0.15], [-0.1, 0.16, 1.10]];
+
+    fn image(pixels: Vec<[f32; 3]>, as_shot_kelvin: f32) -> CameraImage {
+        let profile = CameraProfile::new(
+            [(Illuminant::A, A_CAL), (Illuminant::D65, D65_CAL)]
+                .into_iter()
+                .map(|(illuminant, m)| Calibration {
+                    illuminant,
+                    xyz_to_camera: Some(m),
+                    forward: None,
+                })
+                .collect(),
+        );
+        let as_shot_neutral = profile
+            .neutral_for_white(white_xy(as_shot_kelvin, 0.0))
+            .unwrap();
+        CameraImage {
+            width: pixels.len() as u32,
+            height: 1,
+            pixels,
+            as_shot_neutral,
+            profile,
+            reconstructed: 0,
+            summary: Vec::new(),
+        }
+    }
+
+    fn spread(rgb: [f32; 3]) -> f32 {
+        rgb.iter().fold(0.0f32, |a, v| a.max(*v)) - rgb.iter().fold(1.0f32, |a, v| a.min(*v))
+    }
+
+    #[test]
+    fn one_ev_doubles_the_scene_linear_values() {
+        let photo = image(vec![[0.2, 0.3, 0.1]], 5000.0);
+        let base = PixelParams::new(&photo, &RawParams::default()).unwrap();
+        let brighter = PixelParams::new(
+            &photo,
+            &RawParams {
+                exposure_ev: 1.0,
+                ..RawParams::default()
+            },
+        )
+        .unwrap();
+        for (a, b) in base
+            .matrix
+            .iter()
+            .flatten()
+            .zip(brighter.matrix.iter().flatten())
+        {
+            assert_eq!(*b, 2.0 * a);
+        }
+    }
+
+    #[test]
+    fn a_neutral_stays_neutral_under_any_white_balance() {
+        for kelvin in [2700.0, 3400.0, 5000.0, 6500.0, 8500.0] {
+            let photo = image(Vec::new(), kelvin);
+            // Grey objects lit by this light, at three brightnesses.
+            let neutral = photo.as_shot_neutral;
+            let greys = [0.05, 0.2, 0.6].map(|level| neutral.map(|n| n * level));
+            for white_balance in [
+                WhiteBalance::AsShot,
+                WhiteBalance::Kelvin { kelvin, tint: 0.0 },
+            ] {
+                let p = PixelParams::new(
+                    &photo,
+                    &RawParams {
+                        white_balance,
+                        ..RawParams::default()
+                    },
+                )
+                .unwrap();
+                for grey in greys {
+                    let out = p.render_pixel(grey);
+                    assert!(spread(out) < 2e-4, "{kelvin} K {white_balance:?}: {out:?}");
+                }
+            }
+            // A warmer setting than the light renders the grey warm.
+            let warmer = PixelParams::new(
+                &photo,
+                &RawParams {
+                    white_balance: WhiteBalance::Kelvin {
+                        kelvin: kelvin * 1.3,
+                        tint: 0.0,
+                    },
+                    ..RawParams::default()
+                },
+            )
+            .unwrap()
+            .render_pixel(greys[1]);
+            assert!(warmer[0] > warmer[2] + 0.01, "{kelvin} K: {warmer:?}");
+        }
+    }
+
+    #[test]
+    fn a_smooth_gradient_has_no_banding_in_eight_bits() {
+        let photo = image(Vec::new(), 5000.0);
+        let neutral = photo.as_shot_neutral;
+        let steps = 8192;
+        let pixels: Vec<[f32; 3]> = (0..steps)
+            .map(|i| neutral.map(|n| n * 1.6 * i as f32 / steps as f32))
+            .collect();
+        let photo = CameraImage {
+            width: steps as u32,
+            pixels,
+            ..photo
+        };
+        let params = PixelParams::new(&photo, &RawParams::default()).unwrap();
+        let out = render_rgba8(&photo, &params, &|| false).unwrap();
+        let green: Vec<i32> = out.pixels().map(|p| i32::from(p[1])).collect();
+        assert!(green.windows(2).all(|w| w[1] >= w[0]), "monotonic");
+        let largest_mid_step = green
+            .windows(2)
+            .filter(|w| (25..=230).contains(&w[0]))
+            .map(|w| w[1] - w[0])
+            .max()
+            .unwrap();
+        assert!(largest_mid_step <= 1, "mid-tone step {largest_mid_step}");
+    }
+
+    #[test]
+    fn a_cancelled_render_stops() {
+        let photo = image(vec![[0.2; 3]; 64], 5000.0);
+        let params = PixelParams::new(&photo, &RawParams::default()).unwrap();
+        let error = render_rgba8(&photo, &params, &|| true).err().unwrap();
+        assert_eq!(
+            crate::thumbnail::RawFailure::classify(&error),
+            crate::thumbnail::RawFailure::Cancelled
+        );
+    }
+}

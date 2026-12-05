@@ -15,8 +15,9 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
 | 45.1 Engine skeleton + adapter | **done** (see STATUS; A1 byte-identical) |
 | 45.2 Camera profile | **done** (A1 byte-identical; WB/colour order tests) |
 | 45.3 Sensor stages, cache, cancellation | **done** (A1 byte-identical; A9-A11) |
-| 45.4 Scene2 pixel stages | **next** |
-| 45.5-45.8 | not started |
+| 45.4 Scene2 pixel stages | **done** (A4, A6, A7, A13; A1 byte-identical) |
+| 45.5 Recipe + editor | **next** (needs a screen-size draft during drags: native pixel stages ≈ 180 ms debug) |
+| 45.6-45.8 | not started |
 
 ## How to resume
 
@@ -27,6 +28,11 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
    PIC_RAW_FIXTURES=$HOME/.local/share/pic-raw-fixtures cargo test --locked -- --ignored --test-threads=1 raw_renders_match_the_recorded_baseline
    ```
    It takes about 13 s and covers 9 inputs × 6 surfaces. Inputs and hashes are committed in `scripts/raw-fixtures/` (`golden-inputs.txt`, `golden.tsv`), keyed by file name. They were recorded at `73327dbc`; on 2026-12-05 the path column was rewritten to file names with every hash copied unchanged, and the gate still passes. **Never re-record to make a failure pass.**
+
+## Diagnostics
+
+- Scene2 renders for a visual check: `PIC_DEVELOP_SAVE=dir PIC_RAW_FIXTURES=... cargo test --locked -- --ignored --test-threads=1 --nocapture scene2_develops_every_fixture`.
+- darktable-cli and rawtherapee-cli are installed on this machine. Run darktable-cli one file at a time with a private `--configdir` and `--library :memory:`: parallel runs sharing a config folder fail silently.
 
 ## 45.1 plan (done, kept for reference)
 

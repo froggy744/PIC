@@ -20,7 +20,6 @@ use rayon::prelude::*;
 
 /// Normalised sensor level (rawler scales white to 1.0) at which a
 /// photosite counts as clipped.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) const CLIP_LEVEL: f32 = 0.98;
 /// Neighbourhood radius in photosites (a 5×5 window holds every colour of
 /// Bayer and X-Trans patterns).
@@ -37,7 +36,6 @@ pub(super) struct Area {
 /// Rebuild clipped photosites of `area` in place. `color_at(row, col)`
 /// gives each photosite's colour plane (0 red, 1 green, 2 blue); `balance`
 /// is the as-shot white balance per plane. Returns the number rebuilt.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn reconstruct(
     cfa: &mut [f32],
     width: usize,

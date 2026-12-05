@@ -20,7 +20,6 @@ use super::DevelopSize;
 
 /// The cache's byte budget: one full-size 24 MP frame (6048×4032×12 B ≈
 /// 293 MB) plus a half-size one or two (≈ 73 MB each).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) const BUDGET_BYTES: usize = 384 * 1024 * 1024;
 
 /// Version of the decoder: rawler's crate version and PIC's patch revision
@@ -44,7 +43,6 @@ pub(super) struct DevelopKey {
     profile: Option<ProfileId>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl DevelopKey {
     pub(super) fn for_file(
         path: &Path,
@@ -109,12 +107,10 @@ impl DevelopCache {
 }
 
 /// The process-wide cache.
-#[cfg_attr(not(test), allow(dead_code))]
 static CACHE: Mutex<DevelopCache> = Mutex::new(DevelopCache::new(BUDGET_BYTES));
 
 /// The cached frame for `key`, or develop it with `develop` (outside the
 /// lock, so other photos stay available meanwhile) and keep it.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn get_or_develop(
     key: DevelopKey,
     develop: impl FnOnce() -> Result<CameraImage>,
@@ -158,6 +154,7 @@ mod tests {
             as_shot_neutral: [1.0; 3],
             profile: CameraProfile::new(Vec::new()),
             reconstructed: 0,
+            summary: Vec::new(),
         }
     }
 

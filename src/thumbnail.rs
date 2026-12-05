@@ -481,7 +481,9 @@ mod nef_scene;
 #[cfg(test)]
 mod raw_quality;
 mod raw_source;
-pub use raw_source::{NoticeSurface, RawFailure, SourceProvenance};
+pub use raw_source::{NoticeSurface, SourceProvenance};
+#[cfg(test)]
+pub use raw_source::RawFailure;
 include!("thumbnail/decoders.rs");
 include!("thumbnail/batch.rs");
 

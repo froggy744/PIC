@@ -673,7 +673,7 @@ pub fn build(
                 .recipe
                 .overlays
                 .iter()
-                .any(|overlay| !super::overlays::asset_file_readable(&overlay.asset));
+                .any(|overlay| !super::overlays::overlay_readable(overlay));
             warning.set_reveal_child(missing);
         })
     };
@@ -3365,7 +3365,10 @@ pub fn build(
         let apply_crop = apply_crop.clone();
         done.connect_clicked(move |_| {
             apply_crop();
-            let encoded = session.borrow().recipe.encode();
+            // Overlay copies follow originals edited while the editor was open.
+            let mut recipe = session.borrow().recipe.clone();
+            super::overlay_store::CopyPass::default().refresh(&mut recipe);
+            let encoded = recipe.encode();
             if let Err(error) =
                 crate::db::set_edit_recipe(&connection.borrow(), photo.id(), &encoded)
             {

@@ -1,11 +1,10 @@
 //! User-file overlays and CPU compositing.
 //!
-//! New overlay imports retain a URI to the user's selected PNG/JPG file. Edit
-//! recipes reference that file directly, so:
-//!
-//! * overlay assets stay at their user-selected locations,
-//! * deleting or moving a source is reported instead of silently using a copy,
-//! * legacy content-addressed assets remain readable.
+//! Each overlay keeps a link to the PNG/JPG the user chose and a managed copy
+//! (see `overlay_store`). Drawing prefers the original while it is readable,
+//! so edits to it show; a moved or deleted original falls back to the copy.
+//! Recipes from before copies existed (a bare `file:` link, or a bare hash in
+//! a legacy directory) stay readable.
 //!
 //! Decoded assets are kept in a small process-wide cache so batch operations
 //! (thumbnail rendering, batch export of 100 photos sharing one logo) decode
@@ -20,7 +19,7 @@ use gio::prelude::FileExt;
 use image::RgbaImage;
 use rayon::prelude::*;
 
-use super::model::EditRecipe;
+use super::model::{EditRecipe, OverlaySpec};
 
 /// Overrides the managed overlay directory. Used by tests.
 pub const OVERLAY_DIR_ENV_VAR: &str = "PIC_OVERLAY_DIR";
@@ -109,14 +108,14 @@ fn asset_cache() -> &'static AssetCache {
     ASSET_CACHE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-/// Durable location retained for older hash-based overlay references.
+/// The managed overlay directory: one content-addressed copy per image.
 pub fn overlays_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os(OVERLAY_DIR_ENV_VAR) {
         return PathBuf::from(dir);
     }
     dirs::data_dir()
         .unwrap_or_else(|| {
-            eprintln!("Could not resolve application data directory for legacy overlays");
+            eprintln!("Could not resolve application data directory for overlays");
             dirs::home_dir()
                 .unwrap_or_else(std::env::temp_dir)
                 .join(".local/share")
@@ -142,7 +141,8 @@ pub struct PreparedOverlay {
 }
 
 /// Read, validate and hash an overlay file chosen by the user. Pure filesystem
-/// work: safe to run off the GTK thread.
+/// work: safe to run off the GTK thread. Imports use `overlay_store::import`.
+#[cfg(test)]
 pub fn prepare_overlay_asset(source: &Path) -> Result<PreparedOverlay> {
     let bytes = std::fs::read(source)
         .with_context(|| format!("could not read overlay image {}", source.display()))?;
@@ -235,7 +235,20 @@ pub fn store_overlay_asset(
     Ok(path)
 }
 
-/// Locate a stored asset file by content hash, trying known extensions.
+/// The directories that may hold copies by content hash: the managed one, then
+/// the legacy one inside the thumbnail cache.
+pub(crate) fn copy_directories() -> Vec<PathBuf> {
+    let mut directories = vec![overlays_dir()];
+    if std::env::var_os(OVERLAY_DIR_ENV_VAR).is_none() {
+        if let Ok(thumbnails) = crate::thumbnail::cache_dir() {
+            directories.push(thumbnails.join("overlay"));
+        }
+    }
+    directories
+}
+
+/// Locate a stored asset file by content hash, trying known extensions. A
+/// legacy `file:` reference resolves to that file.
 pub fn asset_file_path(hash: &str) -> Option<PathBuf> {
     if hash.is_empty() {
         return None;
@@ -243,13 +256,7 @@ pub fn asset_file_path(hash: &str) -> Option<PathBuf> {
     if let Some(path) = source_file_path(hash) {
         return path.is_file().then_some(path);
     }
-    let mut directories = vec![overlays_dir()];
-    if std::env::var_os(OVERLAY_DIR_ENV_VAR).is_none() {
-        if let Ok(thumbnails) = crate::thumbnail::cache_dir() {
-            directories.push(thumbnails.join("overlay"));
-        }
-    }
-    for directory in directories {
+    for directory in copy_directories() {
         for extension in ["png", "jpg", "jpeg"] {
             let candidate = directory.join(format!("{hash}.{extension}"));
             if candidate.is_file() {
@@ -260,53 +267,70 @@ pub fn asset_file_path(hash: &str) -> Option<PathBuf> {
     None
 }
 
-fn source_file_path(asset: &str) -> Option<PathBuf> {
+pub(crate) fn source_file_path(asset: &str) -> Option<PathBuf> {
     asset
         .starts_with("file:")
         .then(|| gio::File::for_uri(asset).path())
         .flatten()
 }
 
-/// Display name for a directly referenced source file, including when it has
-/// gone missing. Hash-based legacy references use their database metadata.
-pub fn source_file_name(asset: &str) -> Option<String> {
-    source_file_path(asset)?
+/// Display name of the overlay's original file, including when it has gone
+/// missing. Hash-only legacy references use their database metadata.
+pub fn source_file_name(overlay: &OverlaySpec) -> Option<String> {
+    source_file_path(overlay.source.as_deref().unwrap_or(&overlay.asset))?
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
 }
 
-/// Whether the managed asset is currently present and can be opened from disk.
-/// This deliberately bypasses the decoded-image cache so UI status can detect
-/// an asset removed while PIC is still running.
-pub fn asset_file_readable(hash: &str) -> bool {
-    asset_file_path(hash).is_some_and(|path| std::fs::File::open(path).is_ok())
+/// The file an overlay is drawn from right now: its original while that is a
+/// readable file, else its copy.
+pub fn overlay_file(overlay: &OverlaySpec) -> Option<PathBuf> {
+    overlay
+        .source
+        .as_deref()
+        .and_then(source_file_path)
+        .filter(|path| readable_file(path))
+        .or_else(|| asset_file_path(&overlay.asset))
 }
 
-/// Decode (or fetch from the process-wide cache) an overlay asset.
+pub(crate) fn readable_file(path: &Path) -> bool {
+    path.is_file() && std::fs::File::open(path).is_ok()
+}
+
+/// Whether the overlay has a readable file (original or copy). Bypasses the
+/// decoded-image cache so UI status sees a file removed while PIC runs.
+pub fn overlay_readable(overlay: &OverlaySpec) -> bool {
+    overlay_file(overlay).is_some_and(|path| std::fs::File::open(path).is_ok())
+}
+
+/// Decode (or fetch from the process-wide cache) an overlay's image.
 /// Returns `None` for missing or corrupted files; callers skip the overlay
 /// instead of failing the whole render.
-pub fn load_asset(hash: &str) -> Option<Arc<RgbaImage>> {
-    if hash.is_empty() {
+pub fn load_overlay(overlay: &OverlaySpec) -> Option<Arc<RgbaImage>> {
+    load_overlay_keyed(overlay).map(|(_, image)| image)
+}
+
+/// [`load_overlay`] plus the cache key of the file it was decoded from. The key
+/// changes when the file is replaced or edited, so caches of derived pixels
+/// (scaled copies, GPU layers) never serve an old version.
+pub fn load_overlay_keyed(overlay: &OverlaySpec) -> Option<(String, Arc<RgbaImage>)> {
+    if overlay.asset.is_empty() && overlay.source.is_none() {
         return None;
     }
-    let Some(path) = asset_file_path(hash) else {
-        if let Ok(mut cache) = asset_cache().lock() {
-            cache.retain(|(key, _)| key != hash);
-        }
-        return None;
-    };
-    if std::fs::File::open(&path).is_err() {
-        if let Ok(mut cache) = asset_cache().lock() {
-            cache.retain(|(key, _)| key != hash);
-        }
-        return None;
-    }
+    let path = overlay_file(overlay)?;
+    let metadata = std::fs::metadata(&path).ok()?;
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
+    let key = format!("{}\u{0}{}\u{0}{}", path.display(), metadata.len(), modified);
     {
         let mut cache = asset_cache().lock().ok()?;
-        if let Some(position) = cache.iter().position(|(key, _)| key == hash) {
+        if let Some(position) = cache.iter().position(|(entry, _)| entry == &key) {
             let entry = cache.remove(position);
             cache.push(entry);
-            return cache.last().map(|(_, image)| image.clone());
+            return cache.last().map(|(_, image)| (key, image.clone()));
         }
     }
     let decoded = image::ImageReader::open(&path)
@@ -318,12 +342,15 @@ pub fn load_asset(hash: &str) -> Option<Arc<RgbaImage>> {
         .to_rgba8();
     let image = Arc::new(decoded);
     if let Ok(mut cache) = asset_cache().lock() {
-        cache.push((hash.to_string(), image.clone()));
+        // An older version of the same file can never be asked for again.
+        let prefix = format!("{}\u{0}", path.display());
+        cache.retain(|(entry, _)| !entry.starts_with(&prefix));
+        cache.push((key.clone(), image.clone()));
         while cache.len() > ASSET_CACHE_CAPACITY {
             cache.remove(0);
         }
     }
-    Some(image)
+    Some((key, image))
 }
 
 /// Drop every cached overlay decode. Test helper.
@@ -353,18 +380,12 @@ pub fn composite_overlays(mut image: RgbaImage, recipe: &EditRecipe) -> RgbaImag
         if !overlay.visible || overlay.opacity <= 0.001 {
             continue;
         }
-        let Some(asset) = load_asset(&overlay.asset) else {
+        let Some((key, asset)) = load_overlay_keyed(overlay) else {
             continue;
         };
         let aspect = asset.width() as f32 / asset.height().max(1) as f32;
         let rect = overlay.rect(photo_width, photo_height, aspect);
-        blend_overlay(
-            &mut image,
-            &asset,
-            rect,
-            overlay.opacity,
-            Some(&overlay.asset),
-        );
+        blend_overlay(&mut image, &asset, rect, overlay.opacity, Some(&key));
     }
     for layer in &recipe.text_layers {
         if !layer.visible || layer.opacity <= 0.001 {
@@ -556,7 +577,7 @@ fn blend_overlay(
     overlay: &RgbaImage,
     rect: super::model::NormRect,
     opacity: f32,
-    asset_hash: Option<&str>,
+    cache_key: Option<&str>,
 ) {
     let started = Instant::now();
     let base_width = base.width();
@@ -590,8 +611,8 @@ fn blend_overlay(
     // High-quality resize of the asset to the on-photo size once, then blend.
     let scaled_width = full_w.round().max(1.0) as u32;
     let scaled_height = full_h.round().max(1.0) as u32;
-    let scaled: Arc<RgbaImage> = match asset_hash {
-        Some(hash) => resize_cached(hash, overlay, scaled_width, scaled_height),
+    let scaled: Arc<RgbaImage> = match cache_key {
+        Some(key) => resize_cached(key, overlay, scaled_width, scaled_height),
         None => Arc::new(
             if overlay.width() == scaled_width && overlay.height() == scaled_height {
                 overlay.clone()
@@ -758,10 +779,11 @@ mod tests {
         let prepared = prepare_overlay_bytes(&png_bytes(5, 3, [0, 255, 0, 128]), "g.png").unwrap();
         store_overlay_asset(&connection, &prepared).unwrap();
 
-        let loaded = load_asset(&prepared.hash).expect("asset loads");
+        let overlay = OverlaySpec::new_centered(&prepared.hash);
+        let loaded = load_overlay(&overlay).expect("asset loads");
         assert_eq!((loaded.width(), loaded.height()), (5, 3));
         // Second call is served from cache and returns the same allocation.
-        let cached = load_asset(&prepared.hash).unwrap();
+        let cached = load_overlay(&overlay).unwrap();
         assert!(Arc::ptr_eq(&loaded, &cached));
 
         unsafe { std::env::remove_var(OVERLAY_DIR_ENV_VAR) };

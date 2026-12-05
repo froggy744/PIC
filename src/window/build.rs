@@ -5858,6 +5858,7 @@ fn start_photo_export_single(
 
             let (library, new_connection) = db::select_library(id)
                 .map_err(|error| format!("{error:#}"))?;
+            crate::edit::overlay_store::copy_library_overlays_in_background(library.path.clone());
             crate::startup_trace::mark("switch_database_open", Some(switch_started));
             db::delete_setting(&new_connection,db::filters::SETTING).map_err(|error|error.to_string())?;
             let folders = db::folders(&new_connection).map_err(|error| error.to_string())?;

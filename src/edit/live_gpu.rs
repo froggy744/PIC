@@ -1320,12 +1320,13 @@ impl LiveGpuCanvas {
             if !overlay.visible || overlay.opacity <= 0.001 {
                 continue;
             }
-            let Some(asset) = super::overlays::load_asset(&overlay.asset) else {
+            let Some((file_key, asset)) = super::overlays::load_overlay_keyed(overlay) else {
                 continue;
             };
             let aspect = asset.width() as f32 / asset.height().max(1) as f32;
             let rect = overlay.rect(width as f32, height as f32, aspect);
-            let id = format!("asset:{}", overlay.asset);
+            // Keyed by the file drawn, so an edited original uploads anew.
+            let id = format!("asset:{file_key}");
             let rgba = previous.iter().find(|layer| layer.id == id).map_or_else(
                 || glib::Bytes::from_owned(asset.as_raw().clone()),
                 |layer| layer.rgba.clone(),

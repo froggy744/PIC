@@ -254,8 +254,8 @@ fn blit_rgba_onto(
     let _ = context.restore();
 }
 
-fn asset_aspect(hash: &str) -> Option<f32> {
-    let image = super::overlays::load_asset(hash)?;
+fn asset_aspect(overlay: &OverlaySpec) -> Option<f32> {
+    let image = super::overlays::load_overlay(overlay)?;
     if image.height() == 0 {
         return None;
     }
@@ -268,7 +268,7 @@ fn overlay_screen_rect(
     photo_h: f32,
     overlay: &OverlaySpec,
 ) -> Option<(f64, f64, f64, f64)> {
-    let aspect = asset_aspect(&overlay.asset)?;
+    let aspect = asset_aspect(overlay)?;
     let rect = overlay.rect(photo_w, photo_h, aspect);
     let (x, y, w, h) = display;
     Some((
@@ -284,7 +284,7 @@ fn overlay_norm_rect(
     photo_w: f32,
     photo_h: f32,
 ) -> Option<super::model::NormRect> {
-    let aspect = asset_aspect(&overlay.asset)?;
+    let aspect = asset_aspect(overlay)?;
     Some(overlay.rect(photo_w, photo_h, aspect))
 }
 
@@ -551,10 +551,10 @@ fn configure_overlay_canvas(
                     if !overlay.visible {
                         continue;
                     }
-                    let Some(aspect) = asset_aspect(&overlay.asset) else {
+                    let Some(aspect) = asset_aspect(overlay) else {
                         continue;
                     };
-                    let Some(image) = super::overlays::load_asset(&overlay.asset) else {
+                    let Some(image) = super::overlays::load_overlay(overlay) else {
                         continue;
                     };
                     let rect = overlay.rect(photo_w, photo_h, aspect);
@@ -934,7 +934,7 @@ fn configure_overlay_canvas(
                                 .recipe
                                 .overlays
                                 .get(index)
-                                .map(|overlay| asset_aspect(&overlay.asset).unwrap_or(1.0))
+                                .map(|overlay| asset_aspect(overlay).unwrap_or(1.0))
                                 .unwrap_or(1.0);
                             session.mutate_active(|recipe| {
                                 let Some(overlay) = recipe.overlays.get_mut(index) else {
@@ -1212,7 +1212,7 @@ fn build_overlays_panel(
                 label.set_single_line_mode(true);
                 label.set_max_width_chars(24);
                 label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                let name = super::overlays::source_file_name(&overlay.asset)
+                let name = super::overlays::source_file_name(overlay)
                     .or_else(|| {
                         crate::db::overlay_asset(&connection, &overlay.asset)
                             .ok()
@@ -1227,7 +1227,7 @@ fn build_overlays_panel(
                 label.set_text(&format!("{name}{visibility}"));
                 let row_content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
                 row_content.append(&label);
-                if !super::overlays::asset_file_readable(&overlay.asset) {
+                if !super::overlays::overlay_readable(overlay) {
                     let warning = gtk::Image::from_icon_name("dialog-warning-symbolic");
                     warning.set_pixel_size(16);
                     warning.add_css_class("warning");
@@ -1256,7 +1256,7 @@ fn build_overlays_panel(
             if let Some(overlay) = active.and_then(|index| overlays.get(index)) {
                 opacity_row.set_value(overlay.opacity as f64);
                 let (photo_w, photo_h) = preview_dimensions.get();
-                let aspect = asset_aspect(&overlay.asset).unwrap_or(1.0);
+                let aspect = asset_aspect(overlay).unwrap_or(1.0);
                 let (col, row, x, y) = overlay_grid_position(overlay, (photo_w, photo_h), aspect);
                 for ((button_col, button_row), button) in &anchor_buttons {
                     button.set_active((*button_col, *button_row) == (col, row));
@@ -1358,7 +1358,7 @@ fn build_overlays_panel(
                 let Some(overlay) = recipe.overlays.get_mut(index) else {
                     return;
                 };
-                let aspect = asset_aspect(&overlay.asset).unwrap_or(1.0);
+                let aspect = asset_aspect(overlay).unwrap_or(1.0);
                 place_overlay_grid(overlay, dims, aspect, col, row, 0.0, 0.0);
             });
             update_history_buttons();
@@ -1401,7 +1401,7 @@ fn build_overlays_panel(
             };
             session.borrow_mut().mutate(move |recipe| {
                 if let Some(overlay) = recipe.overlays.get_mut(index) {
-                    let aspect = asset_aspect(&overlay.asset).unwrap_or(1.0);
+                    let aspect = asset_aspect(overlay).unwrap_or(1.0);
                     place_overlay_grid(overlay, dims, aspect, col, row, x, y);
                 }
             });
@@ -1441,7 +1441,7 @@ fn build_overlays_panel(
             let (photo_w, photo_h) = preview_dimensions.get();
             session.borrow_mut().mutate(move |recipe| {
                 if let Some(overlay) = recipe.overlays.get_mut(index) {
-                    let aspect = asset_aspect(&overlay.asset).unwrap_or(1.0);
+                    let aspect = asset_aspect(overlay).unwrap_or(1.0);
                     overlay.fit_to_width(photo_w.max(1) as f32, photo_h.max(1) as f32, aspect);
                 }
             });
@@ -1462,7 +1462,7 @@ fn build_overlays_panel(
             let (photo_w, photo_h) = preview_dimensions.get();
             session.borrow_mut().mutate(move |recipe| {
                 if let Some(overlay) = recipe.overlays.get_mut(index) {
-                    let aspect = asset_aspect(&overlay.asset).unwrap_or(1.0);
+                    let aspect = asset_aspect(overlay).unwrap_or(1.0);
                     overlay.fit_to_screen(photo_w.max(1) as f32, photo_h.max(1) as f32, aspect);
                 }
             });
@@ -1524,7 +1524,7 @@ fn build_overlays_panel(
                 // thread and is resumed when the channel delivers.
                 let (result_tx, result_rx) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
-                    let _ = result_tx.send(super::overlays::prepare_overlay_asset(&path));
+                    let _ = result_tx.send(super::overlay_store::import(&path));
                 });
                 glib::timeout_add_local(Duration::from_millis(20), move || {
                     let prepared = match result_rx.try_recv() {
@@ -1560,7 +1560,8 @@ fn build_overlays_panel(
                     };
                     let (photo_w, photo_h) = preview_dimensions.get();
                     session.borrow_mut().mutate(|recipe| {
-                        let mut overlay = OverlaySpec::new_centered(asset_uri);
+                        let mut overlay = OverlaySpec::new_centered(prepared.hash.clone());
+                        overlay.source = Some(asset_uri);
                         overlay.width = overlay.width.min(OverlaySpec::max_fitting_width(
                             photo_w.max(1) as f32,
                             photo_h.max(1) as f32,

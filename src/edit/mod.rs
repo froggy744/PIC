@@ -8,6 +8,7 @@ mod export_metadata;
 pub mod filters;
 pub mod live_gpu;
 pub mod model;
+pub mod overlay_store;
 pub mod overlays;
 pub mod quick_save;
 pub mod render;

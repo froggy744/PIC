@@ -298,7 +298,7 @@ pub fn render_for_export(
     for overlay in &recipe.overlays {
         if overlay.visible
             && overlay.opacity > 0.001
-            && super::overlays::load_asset(&overlay.asset).is_none()
+            && super::overlays::load_overlay(overlay).is_none()
         {
             anyhow::bail!(
                 "cannot export: required image overlay asset {} is missing or unreadable",

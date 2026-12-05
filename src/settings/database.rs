@@ -227,6 +227,8 @@ pub(super) fn page(
         });
     }
 
+    overlay_section(&content);
+
     let maintenance_title = gtk::Label::new(Some("Library maintenance"));
     maintenance_title.set_xalign(0.0);
     maintenance_title.add_css_class("heading");
@@ -987,6 +989,94 @@ fn file_stem(path: &Path) -> String {
         .filter(|stem| !stem.is_empty())
         .unwrap_or("PIC Library")
         .to_owned()
+}
+
+/// "Overlay images": remove the managed copies no library uses any more.
+fn overlay_section(content: &gtk::Box) {
+    let title = gtk::Label::new(Some("Overlay images"));
+    title.set_xalign(0.0);
+    title.add_css_class("heading");
+    content.append(&title);
+
+    let actions = super::settings_list();
+    let clean_button = gtk::Button::with_label("Clean Overlays");
+    clean_button.set_valign(gtk::Align::Center);
+    super::append_row(
+        &actions,
+        "Remove unused overlays",
+        Some("PIC keeps a copy of every overlay image so a moved original still shows. Delete the copies no photo or collage in any known library uses. Your original images are never touched."),
+        Some(clean_button.upcast_ref()),
+    );
+    content.append(&actions);
+
+    let status = gtk::Label::new(None);
+    status.set_xalign(0.0);
+    status.set_hexpand(true);
+    status.set_wrap(true);
+    status.add_css_class("dim-label");
+    content.append(&status);
+
+    clean_button.connect_clicked(move |button| {
+        maintenance_trace("action=clean_overlays phase=start");
+        button.set_sensitive(false);
+        status.set_text("Removing unused overlay copies…");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(crate::edit::overlay_store::remove_unused_copies());
+        });
+        let status = status.clone();
+        let button = button.clone();
+        glib::timeout_add_local(Duration::from_millis(50), move || {
+            let text = match receiver.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                Ok(Ok(cleanup)) => {
+                    maintenance_trace(&format!(
+                        "action=clean_overlays phase=complete kept={} removed={} bytes_freed={}",
+                        cleanup.kept, cleanup.removed, cleanup.bytes_freed
+                    ));
+                    overlay_cleanup_text(&cleanup)
+                }
+                Ok(Err(error)) => {
+                    maintenance_trace(&format!(
+                        "action=clean_overlays phase=failed error={error:#}"
+                    ));
+                    eprintln!("Could not remove unused overlays: {error:#}");
+                    format!("Could not remove unused overlays: {error:#}")
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    "Could not remove unused overlays: background operation stopped.".to_string()
+                }
+            };
+            status.set_text(&text);
+            button.set_sensitive(true);
+            glib::ControlFlow::Break
+        });
+    });
+}
+
+fn overlay_cleanup_text(cleanup: &crate::edit::overlay_store::OverlayCleanup) -> String {
+    let mut text = if cleanup.removed == 0 {
+        "No unused overlay copies".to_string()
+    } else {
+        format!(
+            "Removed {} unused overlay cop{}",
+            super::format_count(cleanup.removed as u64),
+            if cleanup.removed == 1 { "y" } else { "ies" }
+        )
+    };
+    if cleanup.bytes_freed > 0 {
+        text.push_str(&format!(
+            " · Freed {}",
+            super::format_bytes(cleanup.bytes_freed)
+        ));
+    }
+    if cleanup.kept > 0 {
+        text.push_str(&format!(
+            " · {} in use",
+            super::format_count(cleanup.kept as u64)
+        ));
+    }
+    text
 }
 
 fn maintenance_trace(event: &str) {

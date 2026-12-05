@@ -166,7 +166,7 @@
 
 ### `src/edit/` - non-destructive editor (`mod.rs` style)
 
-`mod.rs` (15) declares `auto_develop`, `export_batch`, `export_benchmark` (debug-only), `filters`, `live_gpu`, `model`, `overlays`, `render`, `text_render` and `mod editor`; exports `EditRecipe` and `build_editor`. `editor.rs` **`include!`s** `preview`, `zoom`, `crop`, `controls`, `undo`, `export`, `panel_ui`, `overlays_ui`, `draw_ui`, `text_ui` (all become items of the `editor` module).
+`mod.rs` (15) declares `auto_develop`, `export_batch`, `export_benchmark` (debug-only), `filters`, `live_gpu`, `model`, `overlay_store`, `overlays`, `render`, `text_render` and `mod editor`; exports `EditRecipe` and `build_editor`. `editor.rs` **`include!`s** `preview`, `zoom`, `crop`, `controls`, `undo`, `export`, `panel_ui`, `overlays_ui`, `draw_ui`, `text_ui` (all become items of the `editor` module).
 
 | File | Lines | What it does |
 |---|---|---|
@@ -176,7 +176,8 @@
 | `live_gpu.rs` | 5960 | GPU live-preview renderer: `EditRendererMode` (env `PIC_EDIT_RENDERER` = auto/gpu/cpu), auto GPU decision with retry, shaders on a `gtk::GLArea` (`LiveGpuCanvas`), CPU `Picture` kept behind the GLArea as fallback. Largest editor file. Doc: `docs/experimental-live-gpu.md`. |
 | `overlays_ui.rs` | 1865 | Overlay layer UI: drag/resize/move, layer selection. |
 | `export_batch.rs` | 1865 | Batch export: `ExportFormat`, unique naming, per-file export on `std::thread`. |
-| `overlays.rs` | 1059 | Overlay asset loading/scaling cache, `PreparedOverlay`. |
+| `overlays.rs` | 1081 | Overlay loading and compositing: `overlay_file` draws the original while readable, else the copy; decode/scale caches keyed by file identity, so an edited original is decoded anew. `PreparedOverlay` validation. |
+| `overlay_store.rs` | 628 | **Overlay store**: `import` (copy a chosen image), `CopyPass::refresh` (copies follow originals; link-only and legacy-cache recipes gain a managed copy), `copy_library_overlays` (startup and library switch, no History event), `remove_unused_copies` (Settings > Clean Overlays; checks every known library, removes nothing if one is unreadable). Trace `PIC_OVERLAY_TRACE=1`. |
 | `filters.rs` | 968 | `FilterPreset` enum + CPU filter implementations. |
 | `panel_ui.rs` | 240 | Shared inspector panel components (section heading/divider, equal-width button group, colour palette, side-by-side slider columns, offset row and position buttons, bottom action row, destructive button) used by Draw, Text and Overlays; styled in `src/css/edit_mode.css` under `.pic-editor-panel`. |
 | `draw_ui.rs` | 1125 | Drawing tools panel UI. |
@@ -248,7 +249,7 @@
 | `albums.rs` | 443 | Album CRUD + cover frames/photos; Smart Album rules (`create_smart_album`, `set_album_rules`, `album_rules`), the one membership predicate `album_membership`, `manual_albums` (destinations only), `albums_containing_photo` (the photo menu's In Albums). |
 | `metadata.rs` | 155 | photo_metadata store/normalize/backfill. |
 | `scrapbook.rs` | 101 | Scrapbook tags/notes. |
-| `overlay_assets.rs` | 69 | Overlay asset persistence. |
+| `overlay_assets.rs` | 69 | Legacy overlay asset metadata (display names of hash-only overlays). Copies live on disk: see `edit/overlay_store.rs`. |
 
 ### Other directories
 

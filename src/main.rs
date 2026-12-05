@@ -178,6 +178,8 @@ fn main() {
                     if let Err(error) = db::automatic_backup_if_due(&library) {
                         eprintln!("Could not create automatic library backup: {error:#}");
                     }
+                    // After the backup, so it holds the recipes as they were.
+                    edit::overlay_store::copy_library_overlays_in_background(library.path);
                 });
             }
             Ok(connection)

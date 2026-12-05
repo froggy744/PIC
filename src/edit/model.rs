@@ -266,9 +266,14 @@ impl NormRect {
 /// aspect ratio across any destination dimensions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OverlaySpec {
-    /// Content hash (blake3 hex) of the asset in the application-managed
-    /// overlay directory. The original file path is never relied upon.
+    /// Content hash (blake3 hex) of the managed copy in the overlay
+    /// directory. Recipes saved before copies existed hold the original's
+    /// `file:` URI here instead, until the overlay store copies it.
     pub asset: String,
+    /// `file:` URI of the image the user chose. While it is readable it is
+    /// drawn, so edits to the original show; the copy covers a moved or
+    /// deleted original. `None` for overlays imported before links were kept.
+    pub source: Option<String>,
     pub anchor: OverlayAnchor,
     pub x: f32,
     pub y: f32,
@@ -291,6 +296,7 @@ impl OverlaySpec {
     pub fn new_centered(asset: impl Into<String>) -> Self {
         Self {
             asset: asset.into(),
+            source: None,
             anchor: OverlayAnchor::Center,
             x: 0.5,
             y: 0.5,
@@ -740,6 +746,9 @@ impl TextLayerSpec {
 struct OverlayWire {
     /// asset content hash
     a: String,
+    /// source file URI
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    s: Option<String>,
     /// anchor code
     n: String,
     x: f32,
@@ -767,6 +776,7 @@ fn decode_overlays(value: &str) -> Vec<OverlaySpec> {
             let anchor = OverlayAnchor::from_code(&wire.n)?;
             Some(OverlaySpec {
                 asset: wire.a,
+                source: wire.s.filter(|source| !source.trim().is_empty()),
                 anchor,
                 x: wire.x,
                 y: wire.y,
@@ -784,6 +794,7 @@ fn encode_overlays(overlays: &[OverlaySpec]) -> String {
         .iter()
         .map(|overlay| OverlayWire {
             a: overlay.asset.clone(),
+            s: overlay.source.clone(),
             n: overlay.anchor.code().to_string(),
             x: overlay.x,
             y: overlay.y,
@@ -1536,6 +1547,7 @@ mod tests {
         recipe.exposure = 0.25;
         recipe.overlays.push(OverlaySpec {
             asset: "deadbeefcafe0123456789abcdef".to_string(),
+            source: Some("file:///home/user/logo%20one.png".to_string()),
             anchor: OverlayAnchor::BottomRight,
             x: 0.93,
             y: 0.95,
@@ -1546,6 +1558,7 @@ mod tests {
         });
         recipe.overlays.push(OverlaySpec {
             asset: "0123456789abcdefdeadbeefcafe".to_string(),
+            source: None,
             anchor: OverlayAnchor::TopLeft,
             x: 0.02,
             y: 0.03,

@@ -43,6 +43,16 @@ Import from folders and supported cameras or SD cards, and browse supported SMB/
 
 ## See PIC in action
 
+**New in v1.0.6:** Compare Mode for choosing between similar shots, and three Christmas themes. Read the [v1.0.6 release notes](docs/releases/v1.0.6.md).
+
+<p align="center">
+  <img src="screenshots/v1.06/compare-mode.jpg" alt="PIC v1.0.6 Compare Mode showing two photos side by side" width="100%">
+</p>
+
+<p align="center">
+  <img src="screenshots/v1.06/christmas-evergreen.jpg" alt="PIC v1.0.6 Christmas Evergreen theme" width="100%">
+</p>
+
 **New in v1.0.5:** Smart Albums, Focus mode, a redesigned Properties panel and photo editor, quick library switching and much more. Read the [v1.0.5 release notes](docs/releases/v1.0.5.md).
 
 <p align="center">

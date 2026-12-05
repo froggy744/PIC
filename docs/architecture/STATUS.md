@@ -81,7 +81,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 | 42 | Compare takes the Photo change | Speculative | not now (owner, 2026-12-05) | | `src/window/photo_change_widgets.rs`, `src/window/compare_widgets.rs` |
 | 43 | Compare panes on `ViewerPane` | Speculative | not now (owner, 2026-12-05); goes against the Stage 3-6 "embedded Lightbox" decision | | `src/lightbox/impl.rs`, `src/lightbox/pane.rs` |
 | 44 | RAW source module: one camera-JPEG-or-sensor decision per purpose, typed outcome (sensor, embedded preview, unsupported compression, unsupported camera mode, malformed, decoder failure, cancelled), one fallback (takes in 30, 36, render pipeline D) | Strong | proposed 2026-12-05, recommended first | | `src/thumbnail/viewer.rs` (`decode_local_raw_for_viewer`, remote copy, `viewer_requests_native_pixels`, `decode_raw_source_for_export_sized`), `src/lightbox/offline.rs`, `src/thumbnail/cache.rs` |
-| 45 | Scene-linear high-bit develop for every rawler camera: f32 image type with an explicit colour space, camera-profile abstraction, raw-domain highlight handling before demosaic, recipe RAW stage (EV, WB); one 8-bit compatibility adapter into `apply_recipe` | Strong | proposed 2026-12-05; high-bit moved here from 47 (second opinion) | | `src/thumbnail/nef_scene.rs`, `src/thumbnail/viewer.rs`, `src/edit/model.rs`, `src/edit/auto_develop.rs` |
+| 45 | Scene-linear high-bit develop for every rawler camera: f32 image type with an explicit colour space, camera-profile abstraction, raw-domain highlight handling before demosaic, recipe RAW stage (EV, WB); one 8-bit compatibility adapter into `apply_recipe` | Strong | design proposed 2026-12-05 ([`raw-development-45.md`](raw-development-45.md)), awaiting owner approval; 44 closed | | `src/thumbnail/nef_scene.rs`, `src/thumbnail/viewer.rs`, `src/edit/model.rs`, `src/edit/auto_develop.rs` |
 | 46 | Edited RAW looks the same at every size (developed-source cache) | Worth exploring | proposed 2026-12-05 | | `src/thumbnail/viewer.rs`, `src/thumbnail/cache.rs`, `src/lightbox/render.rs`, `src/edit/preview.rs`, `src/collage/render.rs` |
 | 47 | Remove the 8-bit compatibility adapter: float tone in `apply_recipe`, RGBA16F in LiveGPU | Worth exploring | proposed 2026-12-05; after 45-46, once parity tests pass | | `src/edit/render.rs`, `src/edit/tone.rs`, `src/edit/live_gpu.rs` |
 
@@ -902,6 +902,24 @@ Context: `layout.rs`, `toolbar.rs`, `immersive.rs` and `shortcuts.rs` are `inclu
 - **27 · Export/Print targets.** Target choice written 3 times with different outside-library rules (`build.rs:4548-4653`, `photo_actions.rs:950-958`); `ExportJob::from_record(path, rotation, …)` 4 times. Suspected: Export does nothing when the anchor is not in the gallery model.
 - **28 · Look choice and layer selection.** Exclusive look rule written 4 times (`controls.rs:74-89`, `editor.rs:2081, 2138, 2196`); overlay/text/drawing selection lives outside `EditSession`, undo and Reset don't revalidate it.
 - **29 · Render from a cached preview.** RAW aspect fix → rotation → `apply_recipe` repeated in 6 callers; the lightbox worker and `render_for_export` repeat `apply_recipe`'s stage order inline. Copies agree today.
+
+### 45 · RAW development engine (design proposed 2026-12-05, no code yet)
+Owner's brief: close 44's manual checks, then define the permanent RAW development architecture before any code: module ownership and interfaces; scene-linear float working image; camera profiles and colour spaces; sensor and highlight-reconstruction order; WB, exposure and highlight recovery; cache ownership, invalidation and cancellation; recipe compatibility and rendering versions; 47's CPU/GPU integration. Reuse proven parts, delete superseded ones, one controlled 8-bit boundary, no early clipping or quantisation, supported sensor formats only (HE/HE★ separate), baselines before the engine changes.
+
+Proposal: [`raw-development-45.md`](raw-development-45.md). In short:
+- New `develop` module. Sensor stages (decode, normalise, raw-domain highlight reconstruction, demosaic, crop; CPU, cached as f32 camera RGB) and pure per-pixel stages (profile, WB, exposure, recovery, look, output transform; GPU-ready for 47).
+- `develop::adapter` is the only 8-bit boundary.
+- Recipe key `rawproc`: a stored recipe without it renders as today, bit for bit (`Legacy1`, which keeps the embedded preview for non-Nikon RAW). `Scene2` is the new develop in linear Rec.2020, with user WB in Kelvin and scene-linear exposure.
+- Renderer modes 0/1 and `nef_scene.rs` are removed.
+- Stages 45.0 (baselines) to 45.8 (validation); acceptance criteria A1-A13.
+- Owner questions Q1-Q4, each with a recommended answer; 45.0-45.4 do not depend on them.
+
+Facts found for it (2026-12-05):
+- rawler's `apply_scaling` clamps negatives to 0 and does not clip above 1.0.
+- `nef_scene`'s automatic exposure depends on the size being developed (a preview/export parity issue, fixed only in Scene2).
+- Non-Nikon RAW is never sensor-developed when its embedded preview reads.
+- Recipe exposure/WB act on 8-bit sRGB values.
+- On disk: about 40 full-frame Z 5 Lossless NEFs (6040×4032) and 13 Z 5 II HE★; no non-Nikon RAW and no D800, so public fixtures are needed (Q4).
 
 ### 44 · RAW source module (started 2026-12-05, branch `feature/raw-pipeline-282`, issue #282)
 Owner, 2026-12-05: approved 44 → 45 → 46 → 47 with independent validation gates. Non-negotiable: 47 is part of the final architecture (the 8-bit adapter is temporary); JPEG editing, embedded-JPEG browsing speed and existing RAW recipes preserved, no silent change to edited photos; one rendering architecture with CPU and GPU backends; scene-linear float without premature clipping or quantisation; no mandatory proprietary decoder, HE/HE★ must not block the rest; public RAW fixtures where needed, no ColorChecker required; all work under #282 (reference old issues, do not reopen); baselines, acceptance, decisions and limitations recorded here; verify with real Z 5, Z 5 II and other brands; RAW editing not called complete until high precision, consistency, GPU/CPU parity and export quality are validated. Small reversible commits on this branch; no merge without approval. Owner, 2026-12-05: "if jpg editing can benefit from this it's a plus and can be added or supersede the editing code" → the float renderer of 45/47 is meant to become the renderer for JPEG too, behind a parity gate (existing JPEG edits within ±1/255 or the change is versioned, never silent).

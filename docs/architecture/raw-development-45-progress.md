@@ -16,7 +16,7 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
 | 45.2 Camera profile | **done** (A1 byte-identical; WB/colour order tests) |
 | 45.3 Sensor stages, cache, cancellation | **done** (A1 byte-identical; A9-A11) |
 | 45.4 Scene2 pixel stages | **done** (A4, A6, A7, A13; A1 byte-identical) |
-| 45.5 Recipe + editor | **next** (needs a screen-size draft during drags: native pixel stages ≈ 180 ms debug) |
+| 45.5 Recipe + editor | **in progress**: step a done; b, c, d next (see "45.5 resume plan") |
 | 45.6-45.8 | not started |
 
 ## How to resume
@@ -28,6 +28,42 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
    PIC_RAW_FIXTURES=$HOME/.local/share/pic-raw-fixtures cargo test --locked -- --ignored --test-threads=1 raw_renders_match_the_recorded_baseline
    ```
    It takes about 13 s and covers 9 inputs × 6 surfaces. Inputs and hashes are committed in `scripts/raw-fixtures/` (`golden-inputs.txt`, `golden.tsv`), keyed by file name. They were recorded at `73327dbc`; on 2026-12-05 the path column was rewritten to file names with every hash copied unchanged, and the gate still passes. **Never re-record to make a failure pass.**
+
+## 45.5 resume plan (saved 2026-12-05)
+
+Owner decisions are in STATUS ("45.5 owner decisions"): sliders relative to as shot; draft during drag; a button in the editor.
+
+**Step a (done, committed):** recipe model.
+- `develop::RawProcess { Legacy1, Scene2 }`; `FOR_NEW_EDITS = Legacy1` until 45.7; `CURRENT = Scene2`.
+- `EditRecipe.raw_process` and the `rawproc=2` key. A stored recipe without the key is Legacy1.
+- Deviation from design §6 (record it in STATUS when 45.5 closes): no `rawev`/`rawwb`/`rawhl` keys. Under Scene2, the existing `exposure`, `temp`, `tint` and negative `highlights` *are* the RAW settings, relative to as shot. `EditRecipe::display_stage()` zeroes them for `apply_recipe`, so they never apply twice.
+- `model::paste_all(destination, clipboard, is_raw)` keeps the target's process; a JPEG never gets one. `photo_actions.rs` Paste All now loads each photo for this. Tests are in `model.rs`.
+
+**Step b (next): render routing.**
+- `develop` public API:
+  - `Scene2Settings { exposure, temperature, tint, recovery }`, built from the recipe with recovery = max(−highlights, 0);
+  - `scene2_rgba8(path, size, &settings, cancelled)`;
+  - a Scene2 half-size long-edge helper (any layout: crop dimensions / 2).
+- Pixel stage: add `WhiteBalance::RelativeToAsShot { mired, tint }`. Setting mired = as-shot mired − 100 × temperature (+ = warmer); tint = as-shot tint + 25 × tint (+ = magenta, as in display `render.rs:635`). As-shot K/tint come from `profile.white_of_neutral` + `kelvin_tint`. Centre = `AsShot`.
+- `thumbnail/viewer.rs`: `decode_scene2(reference, settings, size, cancelled) -> Result<Option<RgbaImage>>`, oriented with `apply_orientation(exif_orientation)`.
+  - `None` for remote (`://`, 45.6) or a failure where `RawFailure::falls_back_to_camera_jpeg` (HE★). The caller then uses today's path with the *full* display recipe and 44's provenance.
+  - `Err` for malformed or cancelled.
+- `render.rs`:
+  - `render_for_export_sourced`: RAW + Scene2 → `decode_scene2` (Half when half long edge × fraction ≥ 1.5 × max_edge, as `develop_nef_half_for_export`); if `Some`, render with `recipe.display_stage()`.
+  - A new editor base function returns the image, the provenance, and whether the RAW stage was applied, so callers know which recipe goes to the display stages.
+- Surfaces that render edited RAW at native size: `render_for_viewer` (editor stand-in `editor.rs:3452`, collage, `export_batch` preview); `controls.rs:103` filter tiles; `editor.rs:1300`; `live_gpu.rs:5484/5764`; `preview.rs:238`. Thumbnails and Fit stay camera JPEG + full recipe (approximate until candidate 46).
+- Gate: A1, plus a test that a Scene2 export differs from Legacy1 and is identical with exposure 0 vs a display-stage-stripped recipe.
+
+**Step c: editor.**
+- The preview base is keyed by the RAW settings too.
+- A RAW slider change re-renders the base from the cached `CameraImage`, then LiveGPU applies `display_stage()`.
+- While dragging, use the Half develop (≈ 45 ms debug); native on release. A5: no `develop_sensor` trace line during a drag.
+
+**Step d: "Use current RAW processing" button.**
+- In the adjustments area, only for a RAW photo with `raw_process == Legacy1` and a non-empty recipe.
+- Sets `CURRENT` through `EditSession::mutate` (undoable).
+
+Then: STATUS, AUDIT-INDEX, commit; 45.6.
 
 ## Diagnostics
 

@@ -905,6 +905,19 @@ fn encode_text_layers(layers: &[TextLayerSpec]) -> String {
 /// Paste Text & Overlays Only **replaces** the destination's layers (it never
 /// appends), so pasting the same clipboard twice is idempotent and can never
 /// silently accumulate duplicates.
+/// Paste All Edits: the clipboard's whole recipe, except that a photo keeps
+/// its own RAW process (only "Use current RAW processing" changes it), and a
+/// non-RAW photo never carries one.
+pub fn paste_all(destination: &str, clipboard: &str, destination_is_raw: bool) -> String {
+    let mut pasted = EditRecipe::decode(clipboard);
+    pasted.raw_process = if destination_is_raw {
+        EditRecipe::decode(destination).raw_process
+    } else {
+        crate::develop::RawProcess::FOR_NEW_EDITS
+    };
+    pasted.encode()
+}
+
 pub fn paste_layers_only(destination: &str, clipboard: &str) -> String {
     let mut merged = EditRecipe::decode(destination);
     let source = EditRecipe::decode(clipboard);
@@ -951,6 +964,11 @@ pub struct EditRecipe {
     pub text_layers: Vec<TextLayerSpec>,
     /// Non-destructive vector annotations in image-space coordinates.
     pub drawings: Vec<DrawAnnotation>,
+    /// How a RAW photo's sensor data is developed (candidate 45). Under
+    /// Scene2, `exposure`, `temperature`, `tint` and negative `highlights`
+    /// are RAW-stage settings, never also applied to the developed pixels
+    /// (see [`EditRecipe::display_stage`]). Meaningless for other formats.
+    pub raw_process: crate::develop::RawProcess,
 }
 
 impl Default for EditRecipe {
@@ -985,6 +1003,7 @@ impl Default for EditRecipe {
             overlays: Vec::new(),
             text_layers: Vec::new(),
             drawings: Vec::new(),
+            raw_process: crate::develop::RawProcess::FOR_NEW_EDITS,
         }
     }
 }
@@ -995,6 +1014,9 @@ impl EditRecipe {
             return Self::default();
         }
         let mut recipe = Self::default();
+        // A stored edit without a process key predates candidate 45: it
+        // keeps the process it was made with.
+        recipe.raw_process = crate::develop::RawProcess::Legacy1;
         for part in value.split('|') {
             let Some((key, value)) = part.split_once('=') else {
                 continue;
@@ -1045,6 +1067,11 @@ impl EditRecipe {
                 "ov" => recipe.overlays = decode_overlays(value),
                 "tl" => recipe.text_layers = decode_text_layers(value),
                 "dr" => recipe.drawings = decode_draw(value),
+                "rawproc" => {
+                    if let Some(process) = crate::develop::RawProcess::from_key(value) {
+                        recipe.raw_process = process;
+                    }
+                }
                 _ => {}
             }
         }
@@ -1099,7 +1126,27 @@ impl EditRecipe {
             encoded.push_str("|dr=");
             encoded.push_str(&encode_draw(&self.drawings));
         }
+        if let Some(key) = self.raw_process.key() {
+            encoded.push_str("|rawproc=");
+            encoded.push_str(key);
+        }
         encoded
+    }
+
+    /// The recipe the display stages (`apply_recipe`) get when the pixels
+    /// were developed by `self.raw_process`: under Scene2, the RAW-stage
+    /// settings already acted on the sensor data, so they are removed here
+    /// and can never apply twice. Positive highlights stay display-referred.
+    #[allow(dead_code)] // called by render routing, 45.5 step b
+    pub fn display_stage(&self) -> Self {
+        let mut recipe = self.clone();
+        if recipe.raw_process == crate::develop::RawProcess::Scene2 {
+            recipe.exposure = 0.0;
+            recipe.temperature = 0.0;
+            recipe.tint = 0.0;
+            recipe.highlights = recipe.highlights.max(0.0);
+        }
+        recipe
     }
 
     /// One intensity slider controls creative looks and enabled Quick Fixes.
@@ -1121,6 +1168,7 @@ impl EditRecipe {
             && self.overlays.is_empty()
             && self.text_layers.is_empty()
             && self.drawings.is_empty()
+            && self.raw_process == crate::develop::RawProcess::FOR_NEW_EDITS
     }
 }
 
@@ -1846,6 +1894,71 @@ mod tests {
         assert!((landscape_text.bottom() - portrait_text.bottom()).abs() < 1e-6);
         assert!((landscape_text.right() - (1.0 - TextLayerSpec::POSITION_MARGIN)).abs() < 1e-6);
         assert!((landscape_text.bottom() - (1.0 - TextLayerSpec::POSITION_MARGIN)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_raw_process_round_trips_and_old_edits_stay_legacy1() {
+        use crate::develop::RawProcess;
+        // A stored pre-45 edit has no process key: Legacy1, byte for byte.
+        let old = "v=1|exposure=0.3000|temp=0.2000";
+        assert_eq!(EditRecipe::decode(old).raw_process, RawProcess::Legacy1);
+        assert!(!EditRecipe::decode(old).encode().contains("rawproc"));
+        // Unedited photos and new edits get the process for new edits.
+        assert_eq!(EditRecipe::decode("").raw_process, RawProcess::FOR_NEW_EDITS);
+        assert_eq!(EditRecipe::default().raw_process, RawProcess::FOR_NEW_EDITS);
+        // Scene2 is written and read back, even with no other edit.
+        let scene2 = EditRecipe {
+            raw_process: RawProcess::Scene2,
+            exposure: 0.5,
+            ..EditRecipe::default()
+        };
+        assert!(scene2.encode().contains("|rawproc=2"));
+        assert_eq!(EditRecipe::decode(&scene2.encode()), scene2);
+        let bare = EditRecipe {
+            raw_process: RawProcess::Scene2,
+            ..EditRecipe::default()
+        };
+        assert_eq!(bare.is_default(), RawProcess::FOR_NEW_EDITS == RawProcess::Scene2);
+        assert_eq!(EditRecipe::decode(&bare.encode()).raw_process, RawProcess::Scene2);
+    }
+
+    #[test]
+    fn scene2_raw_settings_never_reach_the_display_stages() {
+        let recipe = EditRecipe {
+            raw_process: crate::develop::RawProcess::Scene2,
+            exposure: 1.0,
+            temperature: 0.4,
+            tint: -0.3,
+            highlights: -0.6,
+            contrast: 0.2,
+            ..EditRecipe::default()
+        };
+        let display = recipe.display_stage();
+        assert_eq!((display.exposure, display.temperature, display.tint, display.highlights), (0.0, 0.0, 0.0, 0.0));
+        assert_eq!(display.contrast, 0.2, "other sliders keep their display meaning");
+        let brighter = EditRecipe { highlights: 0.5, ..recipe.clone() }.display_stage();
+        assert_eq!(brighter.highlights, 0.5, "positive highlights stay display-referred");
+        let legacy = EditRecipe { raw_process: crate::develop::RawProcess::Legacy1, ..recipe };
+        assert_eq!(legacy.display_stage(), legacy, "Legacy1 applies everything in the display stages");
+    }
+
+    #[test]
+    fn pasting_never_changes_a_photos_raw_process() {
+        let scene2 = EditRecipe {
+            raw_process: crate::develop::RawProcess::Scene2,
+            exposure: 0.7,
+            ..EditRecipe::default()
+        }
+        .encode();
+        let legacy = "v=1|exposure=0.2000";
+        let onto_legacy = EditRecipe::decode(&paste_all(legacy, &scene2, true));
+        assert_eq!(onto_legacy.raw_process, crate::develop::RawProcess::Legacy1);
+        assert!((onto_legacy.exposure - 0.7).abs() < 1e-4);
+        let onto_scene2 = EditRecipe::decode(&paste_all(&scene2, legacy, true));
+        assert_eq!(onto_scene2.raw_process, crate::develop::RawProcess::Scene2);
+        assert!(!paste_all("", &scene2, false).contains("rawproc"), "a JPEG never carries one");
+        let layers = EditRecipe::decode(&paste_layers_only(&scene2, legacy));
+        assert_eq!(layers.raw_process, crate::develop::RawProcess::Scene2);
     }
 
     #[test]

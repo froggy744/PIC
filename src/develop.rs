@@ -25,6 +25,43 @@ mod pixel;
 #[cfg_attr(not(test), allow(dead_code))]
 mod sensor;
 
+/// How a RAW photo's sensor data becomes pixels; stored in its recipe
+/// (`rawproc`), so an edit always renders with the process it was made with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RawProcess {
+    /// The pre-45 renderer (Nikon sensor develop; other brands' embedded
+    /// preview). Every stored edit without a `rawproc` key.
+    Legacy1,
+    /// The scene-referred engine (candidate 45).
+    Scene2,
+}
+
+impl RawProcess {
+    /// Process for unedited photos and new edits. Stays Legacy1 until Scene2
+    /// is validated on every camera (stage 45.7, owner decision Q1).
+    pub const FOR_NEW_EDITS: RawProcess = RawProcess::Legacy1;
+    /// The newest process: what "Use current RAW processing" switches to
+    /// (the editor button arrives in 45.5 step d).
+    #[allow(dead_code)]
+    pub const CURRENT: RawProcess = RawProcess::Scene2;
+
+    /// The recipe value (`None`: Legacy1 writes no key).
+    pub fn key(self) -> Option<&'static str> {
+        match self {
+            RawProcess::Legacy1 => None,
+            RawProcess::Scene2 => Some("2"),
+        }
+    }
+
+    pub fn from_key(value: &str) -> Option<Self> {
+        match value {
+            "1" => Some(RawProcess::Legacy1),
+            "2" => Some(RawProcess::Scene2),
+            _ => None,
+        }
+    }
+}
+
 /// How much of the sensor to develop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DevelopSize {

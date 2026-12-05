@@ -198,17 +198,12 @@ fn run_bulk_recipe_chunk(work: &mut BulkRecipeState) {
 
     let mut updates: Vec<(i64, String)> = Vec::with_capacity(chunk_ids.len());
     match &work.plan {
-        BulkRecipePlan::Fixed(recipe) => {
-            for id in &chunk_ids {
-                updates.push((*id, recipe.clone()));
-            }
-        }
         BulkRecipePlan::Reset => {
             for id in &chunk_ids {
                 updates.push((*id, String::new()));
             }
         }
-        BulkRecipePlan::LayersOnly(clipboard) => {
+        BulkRecipePlan::Fixed(clipboard) | BulkRecipePlan::LayersOnly(clipboard) => {
             for id in &chunk_ids {
                 // Scope the connection borrow to this statement so a nested
                 // RefCell borrow (thumbnail/gallery refresh) cannot panic.
@@ -223,10 +218,17 @@ fn run_bulk_recipe_chunk(work: &mut BulkRecipeState) {
                                 work.last_filename = name.to_string();
                             }
                         }
-                        updates.push((
-                            *id,
-                            crate::edit::model::paste_layers_only(&item.edit_recipe, clipboard),
-                        ));
+                        let recipe = if matches!(work.plan, BulkRecipePlan::Fixed(_)) {
+                            // Each photo keeps its own RAW process (#282).
+                            let is_raw = crate::image_format::uses(
+                                &item.path,
+                                crate::image_format::DecoderKind::Raw,
+                            );
+                            crate::edit::model::paste_all(&item.edit_recipe, clipboard, is_raw)
+                        } else {
+                            crate::edit::model::paste_layers_only(&item.edit_recipe, clipboard)
+                        };
+                        updates.push((*id, recipe));
                     }
                     Ok(None) => work.failed += 1,
                     Err(_) => work.failed += 1,

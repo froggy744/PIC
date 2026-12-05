@@ -11,6 +11,7 @@
 mod adapter;
 mod frame;
 mod legacy;
+mod profile;
 
 /// How much of the sensor to develop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +30,7 @@ pub fn half_size_long_edge(raw: &rawler::RawImage) -> Option<usize> {
 
 /// Develop decoded sensor data and quantise it once, for `apply_recipe`.
 pub fn develop_rgba8(
-    raw: &mut rawler::RawImage,
+    raw: &rawler::RawImage,
     size: DevelopSize,
 ) -> anyhow::Result<image::RgbaImage> {
     let frame = match size {
@@ -49,6 +50,7 @@ mod tests {
             ("develop.rs", include_str!("develop.rs")),
             ("develop/frame.rs", include_str!("develop/frame.rs")),
             ("develop/legacy.rs", include_str!("develop/legacy.rs")),
+            ("develop/profile.rs", include_str!("develop/profile.rs")),
         ];
         let forbidden = [
             "as u8",

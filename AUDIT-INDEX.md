@@ -232,7 +232,8 @@
 
 | File | Lines | Owns |
 |---|---|---|
-| `develop/legacy.rs` | 657 | **Legacy1**: the pre-45 Nikon scene renderer (formerly `thumbnail/nef_scene.rs`): dual-illuminant as-shot calibration, PPG/superpixel demosaic, post-WB highlight cap, automatic exposure, luminance tone, chroma gain; returns float `DisplayImage`. Must stay byte-identical (A1). |
+| `develop/legacy.rs` | 502 | **Legacy1**: the pre-45 Nikon scene renderer (formerly `thumbnail/nef_scene.rs`): dual-illuminant as-shot calibration, PPG/superpixel demosaic, post-WB highlight cap, automatic exposure, luminance tone, chroma gain; returns float `DisplayImage`. Must stay byte-identical (A1). |
+| `develop/profile.rs` | 570 | **Camera profiles**: `CameraProfile` holds every calibration of the file (illuminant, XYZ→camera, DNG forward-matrix slot), `ProfileId` for cache keys; Legacy1's exact matrix (`legacy1_xyz_to_camera`, `sensor_to_scene_matrix`); Scene2's `scene2_camera_to_working` (WB in camera space first, mired interpolation, Bradford to D65, linear Rec.2020); `neutral_from_wb`. |
 | `develop/frame.rs` | 36 | `DisplayImage` (f32 sRGB-encoded, before quantisation). |
 | `develop/adapter.rs` | 38 | **The one 8-bit boundary** (`to_u16`, `legacy_rgba8`); removed in candidate 47. |
 

@@ -970,6 +970,25 @@ Facts found for it (2026-12-05):
   - the uncached half-size export takes the same time (489/554 ms vs 497/532 ms).
 - *Housekeeping:* running `rustfmt` on `develop.rs` reformatted the moved file too; that was reverted, so its diff is only the type change (39+/43-).
 
+**45.2 Camera profile (2026-12-05).**
+- New `develop/profile.rs`. `CameraProfile` holds *every* calibration the file carries (illuminant + XYZ→camera matrix + a DNG forward-matrix slot, empty until rawler exposes ForwardMatrix), so profiles are not tied to two illuminants or to Nikon. `ProfileId` (blake3 of the sorted calibrations) is for 45.3's cache key.
+- Legacy1's matrix code moved there verbatim (`matrix_from_flat`, `illuminant_a_fraction`, `sensor_to_scene_matrix`, multiply/invert). The as-shot A/D65 blend is now `legacy1_xyz_to_camera`, returned to Legacy1 instead of written into the decoded file's D65 slot. The engine therefore takes `&RawImage`, not `&mut`.
+- *Colour order checked:*
+  - Legacy1 (unchanged) applies WB in camera space, then a matrix normalised to a D65 neutral (dcraw-style; the A/D65 blend is its only illuminant handling).
+  - Scene2 (`scene2_camera_to_working`, used from 45.4): WB in camera space first (the camera neutral becomes 1,1,1); the scene white is found by iterating white ↔ calibration interpolated in mireds between the bracketing illuminants (any number of calibrations; nearest one outside the range); then Bradford adaptation from that white to D65; then linear Rec.2020. Matrices are computed in f64 and applied in f32.
+- *Tests (unit, synthetic matrices):*
+  - `a_camera_neutral_becomes_working_white_under_any_calibrated_light`: lights A, 4000 K, D50, D65, 7500 K, with two and three calibrations; white within 2e-4.
+  - `white_balance_happens_in_camera_space_before_the_matrix`: three colours round-trip camera → Rec.2020 within 2e-4, and balancing after the matrix gives a measurably different result.
+  - `profile_id_follows_the_calibration_data`.
+  - `neutral_comes_from_the_decoders_white_balance`.
+  - The moved `calibration_weights_reach_measured_illuminant_endpoints`.
+- *Checks:*
+  - gate A1: 54/54 byte-identical;
+  - Legacy1 tests and the real-file crop test pass;
+  - the guard test now also covers `profile.rs`; it caught an illuminant-code `as u16`, replaced by `u16::from`, so the guard stays strict;
+  - `cargo check --locked` and `--tests`: no warnings.
+- The Scene2 items are marked allowed-unused until their 45.3/45.4 callers exist.
+
 ### 44 · RAW source module (started 2026-12-05, branch `feature/raw-pipeline-282`, issue #282)
 Owner, 2026-12-05: approved 44 → 45 → 46 → 47 with independent validation gates. Non-negotiable: 47 is part of the final architecture (the 8-bit adapter is temporary); JPEG editing, embedded-JPEG browsing speed and existing RAW recipes preserved, no silent change to edited photos; one rendering architecture with CPU and GPU backends; scene-linear float without premature clipping or quantisation; no mandatory proprietary decoder, HE/HE★ must not block the rest; public RAW fixtures where needed, no ColorChecker required; all work under #282 (reference old issues, do not reopen); baselines, acceptance, decisions and limitations recorded here; verify with real Z 5, Z 5 II and other brands; RAW editing not called complete until high precision, consistency, GPU/CPU parity and export quality are validated. Small reversible commits on this branch; no merge without approval. Owner, 2026-12-05: "if jpg editing can benefit from this it's a plus and can be added or supersede the editing code" → the float renderer of 45/47 is meant to become the renderer for JPEG too, behind a parity gate (existing JPEG edits within ±1/255 or the change is versioned, never silent).
 

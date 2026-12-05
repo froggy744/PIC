@@ -15,144 +15,7 @@ use rayon::prelude::*;
 
 use super::frame::DisplayImage;
 
-use rawler::imgop::chromatic_adaption::adapt_bradford;
-use rawler::imgop::xyz::{Illuminant, CIE_1931_TRISTIMULUS_A, CIE_1931_TRISTIMULUS_D65};
-
-type CameraMatrix = [[f32; 3]; 3];
-
-fn matrix_from_flat(values: &[f32]) -> Option<CameraMatrix> {
-    let values: &[f32; 9] = values.try_into().ok()?;
-    let result = std::array::from_fn(|row| std::array::from_fn(|column| values[row * 3 + column]));
-    values.iter().all(|v| v.is_finite()).then_some(result)
-}
-
-fn sensor_white_ratio(matrix: &CameraMatrix, white_xyz: [f32; 3]) -> Option<[f32; 2]> {
-    let sensor_response = std::array::from_fn::<f32, 3, _>(|row| {
-        (0..3)
-            .map(|column| matrix[row][column] * white_xyz[column])
-            .sum()
-    });
-    let [red, green, blue] = sensor_response;
-    (red > 0.0 && green > 0.0 && blue > 0.0).then_some([red / green, blue / green])
-}
-
-/// Use recorded *as-shot* camera-neutral response as a rough estimator of
-/// where the scene lies between the two camera calibration illuminants.
-/// Endpoints come from the NEF's own colour matrices and published CIE white
-/// tristimulus values. No known photo pixels or camera JPEG are involved.
-///
-/// This interpolation is a guarded engineering candidate, not a claim to
-/// exactly reproduce Adobe DNG dual-illuminant colour calibration.
-fn illuminant_a_fraction(wb: [f32; 4], a: &CameraMatrix, d65: &CameraMatrix) -> Option<f32> {
-    if wb[..3].iter().any(|v| !v.is_finite() || *v <= 0.0) {
-        return None;
-    }
-    let a_response = sensor_white_ratio(a, CIE_1931_TRISTIMULUS_A)?;
-    let d_response = sensor_white_ratio(d65, CIE_1931_TRISTIMULUS_D65)?;
-    let target = [wb[1] / wb[0], wb[1] / wb[2]];
-    if target.iter().any(|v| !v.is_finite() || *v <= 0.0) {
-        return None;
-    }
-    let x = a_response.map(f32::ln);
-    let y = d_response.map(f32::ln);
-    let t = target.map(f32::ln);
-    let direction = [x[0] - y[0], x[1] - y[1]];
-    let denom = direction[0] * direction[0] + direction[1] * direction[1];
-    if denom < 1e-5 || !denom.is_finite() {
-        return None;
-    }
-    let projection = ((t[0] - y[0]) * direction[0] + (t[1] - y[1]) * direction[1]) / denom;
-    projection.is_finite().then_some(projection.clamp(0.0, 1.0))
-}
-
-/// Inject one estimated daylight-adapted matrix into an *ephemeral decoded*
-/// rawler object, then use rawler's existing colour conversion unchanged.
-/// Illuminant-A calibration is adapted to D65 through rawler's already-linked
-/// API. Nothing is saved into a user's file, recipe or global profile.
-fn select_as_shot_calibration(raw: &mut rawler::RawImage) -> Option<f32> {
-    let a = matrix_from_flat(raw.color_matrix.get(&Illuminant::A)?)?;
-    let d65 = matrix_from_flat(raw.color_matrix.get(&Illuminant::D65)?)?;
-    let fraction = illuminant_a_fraction(raw.wb_coeffs, &a, &d65)?;
-    let adapted_a = adapt_bradford(&Illuminant::A, &Illuminant::D65, &a);
-    let blended: CameraMatrix = std::array::from_fn(|i| {
-        std::array::from_fn(|j| d65[i][j] * (1.0 - fraction) + adapted_a[i][j] * fraction)
-    });
-    if blended.iter().flatten().any(|v| !v.is_finite()) {
-        return None;
-    }
-    raw.color_matrix
-        .insert(Illuminant::D65, blended.into_iter().flatten().collect());
-    Some(fraction)
-}
-
-// Published IEC sRGB primary transformation into CIE XYZ with D65 white.
-// The inverse of the camera's XYZ->sensor profile is the physical basis for
-// transforming neutralized camera RGB back into a display colour space.
-const SRGB_TO_XYZ: CameraMatrix = [
-    [0.4124564, 0.3575761, 0.1804375],
-    [0.2126729, 0.7151522, 0.0721750],
-    [0.0193339, 0.1191920, 0.9503041],
-];
-
-fn multiply_matrix(left: &CameraMatrix, right: &CameraMatrix) -> CameraMatrix {
-    std::array::from_fn(|row| {
-        std::array::from_fn(|column| (0..3).map(|k| left[row][k] * right[k][column]).sum())
-    })
-}
-
-fn invert_matrix(m: &CameraMatrix) -> Option<CameraMatrix> {
-    // Cofactors for a real 3x3 linear transform. All terms are evaluated
-    // directly here, independently of any external RAW renderer.
-    let a = m[0][0];
-    let b = m[0][1];
-    let c = m[0][2];
-    let d = m[1][0];
-    let e = m[1][1];
-    let f = m[1][2];
-    let g = m[2][0];
-    let h = m[2][1];
-    let i = m[2][2];
-    let a11 = e * i - f * h;
-    let a12 = c * h - b * i;
-    let a13 = b * f - c * e;
-    let a21 = f * g - d * i;
-    let a22 = a * i - c * g;
-    let a23 = c * d - a * f;
-    let a31 = d * h - e * g;
-    let a32 = b * g - a * h;
-    let a33 = a * e - b * d;
-    let det = a * a11 + b * a21 + c * a31;
-    if !det.is_finite() || det.abs() < 1e-7 {
-        return None;
-    }
-    let adj = [[a11, a12, a13], [a21, a22, a23], [a31, a32, a33]];
-    let inverse = adj.map(|row| row.map(|value| value / det));
-    inverse
-        .iter()
-        .flatten()
-        .all(|v| v.is_finite())
-        .then_some(inverse)
-}
-
-/// Return a matrix that maps white-balanced sensor channels to scene-linear
-/// sRGB. Normalize each camera response to a unit D65 neutral first, so
-/// equal neutralized camera signals yield equal linear display channels.
-///
-/// Unlike the existing renderer this matrix never clips the sensor values;
-/// highlight rolloff happens later and all steps use floating-point buffers.
-fn sensor_to_scene_matrix(xyz_to_camera: &CameraMatrix) -> Option<CameraMatrix> {
-    let mut rgb_to_camera = multiply_matrix(xyz_to_camera, &SRGB_TO_XYZ);
-    for row in &mut rgb_to_camera {
-        let white = row.iter().sum::<f32>();
-        if !white.is_finite() || white <= 0.00001 {
-            return None;
-        }
-        for element in row {
-            *element /= white;
-        }
-    }
-    invert_matrix(&rgb_to_camera)
-}
+use super::profile::{sensor_to_scene_matrix, CameraMatrix, CameraProfile};
 
 fn apply_camera_calibration(camera: [f32; 3], wb: [f32; 4], matrix: &CameraMatrix) -> [f32; 3] {
     let corrected = std::array::from_fn::<f32, 3, _>(|channel| camera[channel] * wb[channel]);
@@ -162,6 +25,7 @@ fn apply_camera_calibration(camera: [f32; 3], wb: [f32; 4], matrix: &CameraMatri
 fn develop_scene_linear(
     raw: &rawler::RawImage,
     half: bool,
+    xyz_to_camera: Result<CameraMatrix>,
 ) -> Result<rawler::pixarray::Color2D<f32, 3>> {
     // Ask the existing RAW decoder only for its standardized, scaled sensor
     // demosaic and geometric cropping. PIC owns this candidate's camera
@@ -192,12 +56,7 @@ fn develop_scene_linear(
             started.elapsed().as_secs_f64() * 1000.0,
         );
     }
-    let raw_matrix = raw
-        .color_matrix
-        .get(&Illuminant::D65)
-        .context("Nikon NEF has no D65 camera colour matrix")?;
-    let matrix = matrix_from_flat(raw_matrix)
-        .context("Nikon NEF contains an invalid D65 camera colour matrix")?;
+    let matrix = xyz_to_camera?;
     let scene_matrix = sensor_to_scene_matrix(&matrix)
         .context("Nikon camera colour matrix is singular or non-neutral")?;
     let wb = if raw.wb_coeffs[..3].iter().all(|v| v.is_finite() && *v > 0.0) {
@@ -371,7 +230,7 @@ fn render_pixel(linear: [f32; 3], exposure: f32) -> [f32; 3] {
 }
 
 /// Develop sensor pixels to full-resolution display pixels, still in float.
-pub(super) fn develop(raw: &mut rawler::RawImage) -> Result<DisplayImage> {
+pub(super) fn develop(raw: &rawler::RawImage) -> Result<DisplayImage> {
     develop_sized(raw, false)
 }
 
@@ -386,7 +245,7 @@ pub(super) fn half_size_long_edge(raw: &rawler::RawImage) -> Option<usize> {
 
 /// [`develop`] at half size: each 2×2 Bayer block becomes one pixel (no
 /// interpolation), for exports that need no more than half the sensor.
-pub(super) fn develop_half(raw: &mut rawler::RawImage) -> Result<DisplayImage> {
+pub(super) fn develop_half(raw: &rawler::RawImage) -> Result<DisplayImage> {
     develop_sized(raw, true)
 }
 
@@ -401,8 +260,8 @@ fn bayer_config(raw: &rawler::RawImage) -> Option<&rawler::rawimage::CFAConfig> 
     }
 }
 
-fn develop_sized(raw: &mut rawler::RawImage, half: bool) -> Result<DisplayImage> {
-    let a_fraction = select_as_shot_calibration(raw);
+fn develop_sized(raw: &rawler::RawImage, half: bool) -> Result<DisplayImage> {
+    let (xyz_to_camera, a_fraction) = CameraProfile::from_raw(raw).legacy1_xyz_to_camera(raw.wb_coeffs);
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
             "PIC_DECODE stage=nef_dual_illuminant_calibration selection={} A_weight={:?} source=NEF_metadata",
@@ -412,7 +271,7 @@ fn develop_sized(raw: &mut rawler::RawImage, half: bool) -> Result<DisplayImage>
     }
     // Preserve float values through tone rendering: never convert rawler's
     // calibrated linear pixels to RGB8 or sRGB-encoded RGB16 first.
-    let linear = develop_scene_linear(raw, half)?;
+    let linear = develop_scene_linear(raw, half, xyz_to_camera)?;
     let width = u32::try_from(linear.width).context("RAW image width exceeds u32")?;
     let height = u32::try_from(linear.height).context("RAW image height exceeds u32")?;
     let gain = scene_exposure_gain(&linear.data);
@@ -436,6 +295,7 @@ fn develop_sized(raw: &mut rawler::RawImage, half: bool) -> Result<DisplayImage>
 
 #[cfg(test)]
 mod tests {
+    use super::super::profile::{invert_matrix, multiply_matrix, SRGB_TO_XYZ};
     use super::*;
 
     /// The former u16 output: the same pixel, quantised by the adapter.
@@ -564,21 +424,6 @@ mod tests {
         assert!((out[0] - 3.0).abs() < 1e-6);
         assert!((out[1] - 0.25).abs() < 1e-6);
         assert!(invert_matrix(&[[0.0; 3]; 3]).is_none());
-    }
-
-    #[test]
-    fn calibration_weights_reach_measured_illuminant_endpoints() {
-        let d65: CameraMatrix = [[0.9, -0.2, 0.0], [-0.4, 1.2, 0.2], [-0.1, 0.2, 0.8]];
-        let a: CameraMatrix = [[1.05, -0.15, 0.0], [-0.3, 1.15, 0.15], [-0.1, 0.16, 1.10]];
-        let camera_neutral_for = |matrix: &CameraMatrix, white: [f32; 3]| {
-            let ratio = sensor_white_ratio(matrix, white).expect("positive white response");
-            [1.0 / ratio[0], 1.0, 1.0 / ratio[1], f32::NAN]
-        };
-        let d_wb = camera_neutral_for(&d65, CIE_1931_TRISTIMULUS_D65);
-        let a_wb = camera_neutral_for(&a, CIE_1931_TRISTIMULUS_A);
-        assert!(illuminant_a_fraction(d_wb, &a, &d65).unwrap() < 0.001);
-        assert!(illuminant_a_fraction(a_wb, &a, &d65).unwrap() > 0.999);
-        assert!(illuminant_a_fraction([f32::NAN; 4], &a, &d65).is_none());
     }
 
     #[test]

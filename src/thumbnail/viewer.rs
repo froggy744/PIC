@@ -539,7 +539,7 @@ fn develop_nef_scene_frame(
         let decoder = rawler::get_decoder(raw_source)?;
         let params = rawler::decoders::RawDecodeParams::default();
         let unpack_started = trace.then(std::time::Instant::now);
-        let mut pixels = decoder.raw_image(raw_source, &params, false)?;
+        let pixels = decoder.raw_image(raw_source, &params, false)?;
         if let (Some(decoder_started), Some(unpack_started)) = (decoder_started, unpack_started) {
             eprintln!(
                 "PIC_DECODE stage=nef_sensor_unpack decoder_ms={:.3} elapsed_ms={:.3}",
@@ -547,7 +547,7 @@ fn develop_nef_scene_frame(
                 unpack_started.elapsed().as_secs_f64() * 1000.0,
             );
         }
-        crate::develop::develop_rgba8(&mut pixels, crate::develop::DevelopSize::Full)
+        crate::develop::develop_rgba8(&pixels, crate::develop::DevelopSize::Full)
             .map(DynamicImage::ImageRgba8)
     })?;
     if std::env::var_os("PICASA_TRACE").is_some() {
@@ -1042,8 +1042,8 @@ fn develop_nef_half_for_export(
         if !covers {
             return Ok(None);
         }
-        let mut pixels = decoder.raw_image(&raw_source, &params, false)?;
-        crate::develop::develop_rgba8(&mut pixels, crate::develop::DevelopSize::Half)
+        let pixels = decoder.raw_image(&raw_source, &params, false)?;
+        crate::develop::develop_rgba8(&pixels, crate::develop::DevelopSize::Half)
             .map(|image| Some(DynamicImage::ImageRgba8(image)))
     })?;
     let Some(image) = image else {

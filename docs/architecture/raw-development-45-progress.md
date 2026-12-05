@@ -13,8 +13,9 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
 |---|---|
 | 45.0 Baselines | **done** (`73327dbc`) |
 | 45.1 Engine skeleton + adapter | **done** (see STATUS; A1 byte-identical) |
-| 45.2 Camera profile | **next** |
-| 45.3-45.8 | not started |
+| 45.2 Camera profile | **done** (A1 byte-identical; WB/colour order tests) |
+| 45.3 Sensor stages, cache, cancellation | **next** |
+| 45.4-45.8 | not started |
 
 ## How to resume
 

@@ -2015,6 +2015,20 @@ mod tests {
         assert!(!session.recipe.offers_current_raw_processing(true));
         assert!(session.undo());
         assert_eq!(session.recipe, edited);
+        // 45.8: fully reversible both ways, down to the stored string (the
+        // Legacy1 string is what gate A1 renders byte-identically).
+        let migrated = {
+            let mut copy = edited.clone();
+            copy.raw_process = RawProcess::CURRENT;
+            copy
+        };
+        assert!(session.redo());
+        assert_eq!(session.recipe, migrated);
+        assert!(session.recipe.encode().contains("rawproc=2"));
+        assert!(session.undo());
+        assert_eq!(session.recipe.encode(), edited.encode());
+        assert!(!edited.encode().contains("rawproc"));
+        assert!(session.recipe.offers_current_raw_processing(true), "offered again after Undo");
     }
 
     /// 45.7: a JPEG's stored recipe (no `rawproc`) must not pin it to

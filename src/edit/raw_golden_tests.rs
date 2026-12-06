@@ -466,3 +466,61 @@ fn half_size_develop_matches_full_size_a8() {
     }
     assert!(failures.is_empty(), "A8 fails: {failures:?}");
 }
+
+/// 45.8: releasing a slider swaps the drag draft for the final frame. The
+/// draft is a lower-resolution preview, so fine detail sharpens on release
+/// by design; a visible jump is a tone or colour shift over an area. Both
+/// are compared over 16×16 px regions (4×4 draft blocks), averaged in
+/// linear light, with the A8 limits. Per-block numbers are printed too.
+#[test]
+#[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
+fn the_drag_draft_matches_the_released_frame() {
+    use crate::develop::{scene2_draft_rgba8, scene2_rgba8, DevelopSize, Scene2Settings};
+    let settings = Scene2Settings {
+        exposure: 0.7,
+        temperature: 0.3,
+        ..Scene2Settings::default()
+    };
+    const STEP: u32 = 4;
+    // Linear-light mean of `image` over `size`×`size` cells, as Lab.
+    let cells = |image: &image::RgbaImage, size: u32, cols: u32, rows: u32| -> Vec<[f64; 3]> {
+        let mut out = Vec::with_capacity((cols * rows) as usize);
+        for cy in 0..rows {
+            for cx in 0..cols {
+                let mut sum = [0.0f64; 3];
+                for y in cy * size..(cy + 1) * size {
+                    for x in cx * size..(cx + 1) * size {
+                        let p = image.get_pixel(x, y).0;
+                        for c in 0..3 {
+                            sum[c] += srgb_to_linear(p[c]);
+                        }
+                    }
+                }
+                let n = f64::from(size * size);
+                out.push(lab(&image::Rgba([0, 1, 2, 3].map(|c| if c == 3 { 255 } else { linear_to_srgb(sum[c] / n) }))));
+            }
+        }
+        out
+    };
+    let stats = |a: &[[f64; 3]], b: &[[f64; 3]]| {
+        let mut d: Vec<f64> = a.iter().zip(b).map(|(a, b)| delta_e2000(*a, *b)).collect();
+        d.sort_unstable_by(f64::total_cmp);
+        (d.iter().sum::<f64>() / d.len() as f64, d[d.len() * 99 / 100])
+    };
+    let mut failures = Vec::new();
+    for name in ["private/DSC_1284.NEF", "Nikon_D800.NEF", "Sony_ILCE-7M3.ARW", "Fujifilm_X-T3.RAF"] {
+        let path = fixture(name);
+        let path = std::path::Path::new(&path);
+        let full = scene2_rgba8(path, DevelopSize::Full, &settings, &|| false).unwrap();
+        let draft = scene2_draft_rgba8(path, &settings, STEP, &|| false).unwrap().unwrap().image;
+        let (bw, bh) = (full.width() / STEP, full.height() / STEP);
+        let (block_mean, block_p99) = stats(&cells(&full, STEP, bw, bh), &cells(&draft, 1, bw, bh));
+        let (rw, rh) = (bw / 4, bh / 4);
+        let (mean, p99) = stats(&cells(&full, 4 * STEP, rw, rh), &cells(&draft, 4, rw, rh));
+        eprintln!("DRAFT {name} per_block mean={block_mean:.3} p99={block_p99:.3} | 16px_regions mean={mean:.3} p99={p99:.3}");
+        if !(mean < 1.0 && p99 < 3.0) {
+            failures.push(format!("{name}: mean {mean:.3}, p99 {p99:.3}"));
+        }
+    }
+    assert!(failures.is_empty(), "draft jumps: {failures:?}");
+}

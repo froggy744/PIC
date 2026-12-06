@@ -255,6 +255,8 @@ fn empty_home_setup_actions_and_transition() {
         labels.iter().any(|l| l.is_mapped() && l.text().as_str() == text)
     };
     wait(&|| visible_label("Welcome to PIC"));
+    home.index_action()();
+    assert!(visible_label("Welcome to PIC"));
     let mut buttons = Vec::<gtk::Button>::new();
     collect(home.root.upcast_ref(), &mut buttons);
     buttons.iter().find(|b| b.tooltip_text().as_deref() == Some("Next introduction")).unwrap().emit_clicked();
@@ -279,6 +281,10 @@ fn empty_home_setup_actions_and_transition() {
     wait(&count_updated);
     assert!(visible_label("Welcome to PIC"));
     back.emit_clicked();
+    assert!(visible_label("Explore your library"));
+    show_setup();
+    assert!(visible_label("Welcome to PIC"));
+    home.index_action()();
     assert!(visible_label("Explore your library"));
     window.destroy();
     drop(home);

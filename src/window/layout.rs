@@ -92,6 +92,7 @@
         let nav_fade_begin = nav_fade_begin.clone();
         let nav_fade_cancel = nav_fade_cancel.clone();
         let enter_destination = enter_destination.clone();
+        let show_index = library_home.index_action();
         Rc::new(move |new_filter, exact_photo_target, center_folder_target| {
             let nav_request = if crate::nav_transition_trace::enabled() {
                 let next = nav_request_sequence.get().wrapping_add(1);
@@ -182,6 +183,7 @@
             });
             enter_destination(new_filter);
             if new_filter == sidebar::SidebarFilter::Library {
+                show_index();
                 gallery.set_selected_photo_ids(&[]);
                 main_stack.set_visible_child_name("library");
                 return None;

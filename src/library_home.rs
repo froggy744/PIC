@@ -327,6 +327,21 @@ impl LibraryHome {
         })
     }
 
+    /// Explicit Index navigation dismisses Help, but never hides empty-library setup.
+    pub fn index_action(&self) -> Rc<dyn Fn()> {
+        let stack = self.presentations.downgrade();
+        let manual = self.manual_setup.clone();
+        let populated = self.has_photos.clone();
+        Rc::new(move || {
+            manual.set(false);
+            if populated.get() == Some(true) {
+                if let Some(stack) = stack.upgrade() {
+                    stack.set_visible_child_name("library");
+                }
+            }
+        })
+    }
+
     pub fn reload(&self, database: std::path::PathBuf) {
         self.scrapbook.reset_album();
         self.manual_setup.set(false);

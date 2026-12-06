@@ -249,7 +249,7 @@ fn every_camera_develops_at_native_size_through_scene2() {
         );
         let viewer = thumbnail::decode_scene2_for_viewer(
             &path,
-            &recipe.scene2_settings().unwrap(),
+            &recipe.scene2_settings(true).unwrap(),
             u32::MAX,
             u32::MAX,
             &|| false,

@@ -301,7 +301,8 @@ pub fn decode_edit_base(
     width: u32,
     height: u32,
 ) -> Result<EditBase> {
-    decode_edit_base_raw(reference, rotation, recipe.scene2_settings(), width, height)
+    let is_raw = crate::image_format::uses(std::path::Path::new(reference), crate::image_format::DecoderKind::Raw);
+    decode_edit_base_raw(reference, rotation, recipe.scene2_settings(is_raw), width, height)
 }
 
 /// [`decode_edit_base`] from the RAW-stage settings alone (`None`: no RAW
@@ -438,7 +439,8 @@ pub fn render_for_export_sourced(
         } else {
             0.0
         };
-        let scene2 = match recipe.scene2_settings() {
+        let is_raw = crate::image_format::uses(std::path::Path::new(reference), crate::image_format::DecoderKind::Raw);
+        let scene2 = match recipe.scene2_settings(is_raw) {
             Some(settings) => {
                 let size =
                     crate::thumbnail::scene2_export_size(reference, max_edge, output_fraction);

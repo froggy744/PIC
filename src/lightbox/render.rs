@@ -1017,7 +1017,11 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
             // A Scene2 RAW (candidate 45.6): where its camera JPEG falls
             // short, the sensor developed with the RAW stage; the display
             // stages then get the recipe without it, so nothing applies twice.
-            let scene2 = recipe.scene2_settings().map(|settings| {
+            let is_raw = crate::image_format::uses(
+                std::path::Path::new(&worker_key.path),
+                crate::image_format::DecoderKind::Raw,
+            );
+            let scene2 = recipe.scene2_settings(is_raw).map(|settings| {
                 crate::thumbnail::decode_scene2_for_viewer(
                     &worker_key.path,
                     &settings,

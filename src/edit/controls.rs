@@ -433,7 +433,7 @@ fn connect_scale(
         let session = session.clone();
         Rc::new(move || {
             update_history();
-            if session.borrow().recipe.scene2_settings().is_some() {
+            if session.borrow().raw_stage().is_some() {
                 queue_preview();
             }
         })

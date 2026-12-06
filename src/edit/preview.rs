@@ -676,7 +676,7 @@ mod tests {
                 target_width: u32::MAX,
                 target_height: u32::MAX,
                 recipe: recipe.clone(),
-                raw: recipe.scene2_settings(),
+                raw: recipe.scene2_settings(true),
                 draft_step,
                 result_sender: sender,
             };

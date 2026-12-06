@@ -655,17 +655,17 @@ pub fn build(
     status.add_css_class("dim-label");
     preview_area.add_overlay(&status);
 
-    let mut recipe = EditRecipe::decode_for_photo(
+    let mut session = EditSession::for_photo(
         &photo.edit_recipe(),
         crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw),
     );
     // Sepia is already a warm monochrome treatment, so presenting B&W and
     // Sepia as simultaneously active is misleading. Preserve old recipes by
     // letting Sepia win when both legacy flags are present.
-    if recipe.sepia {
-        recipe.black_white = false;
+    if session.recipe.sepia {
+        session.recipe.black_white = false;
     }
-    let session = Rc::new(RefCell::new(EditSession::new(recipe)));
+    let session = Rc::new(RefCell::new(session));
     let syncing = Rc::new(Cell::new(false));
     let refresh_missing_overlay_warning: Rc<dyn Fn()> = {
         let session = session.clone();
@@ -1473,7 +1473,7 @@ pub fn build(
                     // Scene2 RAW: the RAW sliders choose the base. While one
                     // is dragged the base is a draft on a coarse grid (owner
                     // decision, 45.5); the native frame follows on release.
-                    let raw = recipe.scene2_settings();
+                    let raw = session.borrow().raw_stage();
                     let draft_step = match (interactive, raw.is_some(), native_one_to_one.get()) {
                         (true, true, true) => 2,
                         (true, true, false) => 4,

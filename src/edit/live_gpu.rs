@@ -401,6 +401,11 @@ struct SourceKey {
     raw: RawStageKey,
 }
 
+/// Whether `reference` is a RAW photo: only a RAW has a RAW stage (45.8).
+fn is_raw_reference(reference: &str) -> bool {
+    crate::image_format::uses(std::path::Path::new(reference), crate::image_format::DecoderKind::Raw)
+}
+
 /// The RAW stage (candidate 45, Scene2) a source texture was built with.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RawStageKey {
@@ -1241,7 +1246,7 @@ impl LiveGpuCanvas {
         state.source.is_some()
             && state.key.as_ref().is_some_and(|key| {
                 key.reference == reference
-                    && key.raw.serves(recipe.scene2_settings())
+                    && key.raw.serves(recipe.scene2_settings(is_raw_reference(reference)))
                     && (state.geometry.is_some()
                         || (key.rotation == rotation
                             && key.crop == recipe.crop
@@ -1266,7 +1271,7 @@ impl LiveGpuCanvas {
             crop: recipe.crop,
             straighten: recipe.straighten,
             raw: RawStageKey {
-                built_for: recipe.scene2_settings(),
+                built_for: recipe.scene2_settings(is_raw_reference(reference)),
                 applied: false,
                 draft: false,
             },

@@ -1163,8 +1163,10 @@ impl EditRecipe {
     /// The RAW-stage settings a Scene2 develop takes from this recipe
     /// (`None` under Legacy1): the same values [`Self::display_stage`]
     /// removes.
-    pub fn scene2_settings(&self) -> Option<crate::develop::Scene2Settings> {
-        (self.raw_process == crate::develop::RawProcess::Scene2).then(|| {
+    pub fn scene2_settings(&self, is_raw: bool) -> Option<crate::develop::Scene2Settings> {
+        // A JPEG's recipe carries the process for new edits too (45.7), but
+        // only a RAW photo has a RAW stage (45.8).
+        (is_raw && self.raw_process == crate::develop::RawProcess::Scene2).then(|| {
             crate::develop::Scene2Settings {
                 exposure: self.exposure,
                 temperature: self.temperature,
@@ -1212,6 +1214,8 @@ pub struct EditSession {
     undo: Vec<EditRecipe>,
     redo: Vec<EditRecipe>,
     active_action: Option<EditRecipe>,
+    /// Whether the photo is a RAW: only a RAW has a RAW stage.
+    is_raw: bool,
 }
 
 impl EditSession {
@@ -1221,7 +1225,22 @@ impl EditSession {
             undo: Vec::new(),
             redo: Vec::new(),
             active_action: None,
+            is_raw: false,
         }
+    }
+
+    /// The session for a photo's stored recipe ([`EditRecipe::decode_for_photo`]).
+    pub fn for_photo(stored: &str, is_raw: bool) -> Self {
+        Self {
+            is_raw,
+            ..Self::new(EditRecipe::decode_for_photo(stored, is_raw))
+        }
+    }
+
+    /// The current recipe's RAW stage, `None` unless the photo is a Scene2
+    /// RAW.
+    pub fn raw_stage(&self) -> Option<crate::develop::Scene2Settings> {
+        self.recipe.scene2_settings(self.is_raw)
     }
 
     /// Re-express every state the session can return to (current, Undo,
@@ -2029,6 +2048,22 @@ mod tests {
         assert_eq!(session.recipe.encode(), edited.encode());
         assert!(!edited.encode().contains("rawproc"));
         assert!(session.recipe.offers_current_raw_processing(true), "offered again after Undo");
+    }
+
+    /// 45.8: a JPEG's recipe takes the process for new edits (Scene2), but
+    /// a JPEG has no RAW stage: its sliders never key the editor's caches.
+    #[test]
+    fn only_a_raw_photo_has_a_raw_stage() {
+        let mut recipe = EditRecipe::decode_for_photo("", false);
+        recipe.exposure = 0.5;
+        assert_eq!(recipe.raw_process, crate::develop::RawProcess::Scene2);
+        assert_eq!(recipe.scene2_settings(false), None);
+        assert!(recipe.scene2_settings(true).is_some());
+        let jpeg = EditSession::for_photo("", false);
+        assert_eq!(jpeg.raw_stage(), None);
+        let mut raw = EditSession::for_photo("", true);
+        raw.recipe.exposure = 0.5;
+        assert_eq!(raw.raw_stage().map(|s| s.exposure), Some(0.5));
     }
 
     /// 45.7: a JPEG's stored recipe (no `rawproc`) must not pin it to

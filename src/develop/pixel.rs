@@ -178,6 +178,56 @@ pub(super) fn render_rgba8(
     Ok(rendered)
 }
 
+/// A drag draft: one pixel per `step`×`step` block, rendered from the
+/// block's mean camera pixel, so the pixel stages run on 1/step² of the
+/// pixels. Ragged edge blocks count; the caller scales it back up.
+pub(super) fn render_rgba8_draft(
+    image: &CameraImage,
+    params: &PixelParams,
+    step: u32,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<image::RgbaImage> {
+    anyhow::ensure!(step > 0, "draft step must be positive");
+    let started = std::time::Instant::now();
+    let step = step as usize;
+    let (width, height) = (image.width as usize, image.height as usize);
+    let (blocks_x, blocks_y) = (width.div_ceil(step), height.div_ceil(step));
+    let rendered = super::adapter::scene2_rgba8(blocks_x as u32, blocks_y as u32, |rows, band| {
+        if cancelled() {
+            anyhow::bail!("cancelled at develop_pixels");
+        }
+        band.par_extend(
+            rows.flat_map(|by| (0..blocks_x).map(move |bx| (bx, by)))
+                .collect::<Vec<_>>()
+                .into_par_iter()
+                .map(|(bx, by)| {
+                    let (left, right) = (bx * step, ((bx + 1) * step).min(width));
+                    let (top, bottom) = (by * step, ((by + 1) * step).min(height));
+                    let mut sum = [0.0f32; 3];
+                    for y in top..bottom {
+                        for camera in &image.pixels[y * width + left..y * width + right] {
+                            for c in 0..3 {
+                                sum[c] += camera[c];
+                            }
+                        }
+                    }
+                    let count = ((bottom - top) * (right - left)) as f32;
+                    params.render_pixel(sum.map(|v| v / count))
+                }),
+        );
+        Ok(())
+    })?;
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!(
+            "PIC_DECODE stage=develop_pixels_draft step={step} output={}x{} elapsed_ms={:.3}",
+            rendered.width(),
+            rendered.height(),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    Ok(rendered)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::profile::{Calibration, CameraProfile};
@@ -307,6 +357,34 @@ mod tests {
             magenta[1] + 0.01 < magenta[0] && magenta[1] + 0.01 < magenta[2],
             "+ tint is magenta: {magenta:?}"
         );
+    }
+
+    #[test]
+    fn a_draft_renders_one_pixel_per_block() {
+        let photo = image(Vec::new(), 5000.0);
+        let neutral = photo.as_shot_neutral;
+        // 9×5: ragged right column and bottom row; every 2×2 block uniform.
+        let (width, height) = (9usize, 5usize);
+        let pixels: Vec<[f32; 3]> = (0..width * height)
+            .map(|i| {
+                let (x, y) = (i % width / 2, i / width / 2);
+                let level = 0.05 + 0.1 * (x + 3 * y) as f32;
+                [neutral[0] * level * 1.2, neutral[1] * level, neutral[2] * level * 0.8]
+            })
+            .collect();
+        let photo = CameraImage {
+            width: width as u32,
+            height: height as u32,
+            pixels,
+            ..photo
+        };
+        let params = PixelParams::new(&photo, &RawParams::default()).unwrap();
+        let full = render_rgba8(&photo, &params, &|| false).unwrap();
+        let draft = render_rgba8_draft(&photo, &params, 2, &|| false).unwrap();
+        assert_eq!(draft.dimensions(), (5, 3), "ragged blocks count too");
+        for (x, y, pixel) in draft.enumerate_pixels() {
+            assert_eq!(pixel, full.get_pixel(2 * x, 2 * y), "block {x},{y}");
+        }
     }
 
     #[test]

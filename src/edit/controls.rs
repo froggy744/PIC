@@ -418,13 +418,24 @@ fn connect_scale(
     assign: impl Fn(&mut EditRecipe, f32) + 'static,
 ) {
     add_scale_default_affordance(scale, default_value);
-    // value_changed already queues the final full-resolution recipe; settling
-    // the drag only closes its undo action.
+    // value_changed already queues the final full-resolution recipe, so
+    // settling the drag only closes its undo action. A Scene2 RAW drag shows
+    // drafts, though (45.5): settling queues its native frame.
     let changed: Rc<dyn Fn()> = {
         let update_history = update_history.clone();
+        let queue_preview = queue_preview.clone();
         Rc::new(move || {
             update_history();
             queue_preview();
+        })
+    };
+    let settled: Rc<dyn Fn()> = {
+        let session = session.clone();
+        Rc::new(move || {
+            update_history();
+            if session.borrow().recipe.scene2_settings().is_some() {
+                queue_preview();
+            }
         })
     };
     super::continuous_edit::bind_scale(
@@ -444,7 +455,7 @@ fn connect_scale(
                 )
             })),
             changed,
-            settled: update_history,
+            settled,
             trace: true,
         },
         move |recipe, value| assign(recipe, value as f32),

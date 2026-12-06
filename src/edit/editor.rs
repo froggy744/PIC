@@ -1455,6 +1455,15 @@ pub fn build(
                     let recipe = session.borrow().recipe.clone();
                     let gpu_recipe = recipe.clone();
                     let interactive = session.borrow().action_active();
+                    // Scene2 RAW: the RAW sliders choose the base. While one
+                    // is dragged the base is a draft on a coarse grid (owner
+                    // decision, 45.5); the native frame follows on release.
+                    let raw = recipe.scene2_settings();
+                    let draft_step = match (interactive, raw.is_some(), native_one_to_one.get()) {
+                        (true, true, true) => 2,
+                        (true, true, false) => 4,
+                        _ => 1,
+                    };
                     let path = photo.path();
                     let gpu_reference = path.clone();
                     let rotation = active_rotation.get();
@@ -1509,6 +1518,8 @@ pub fn build(
                             target_width,
                             target_height,
                             recipe: render_recipe,
+                            raw,
+                            draft_step,
                             result_sender,
                         })
                         .is_err()
@@ -1574,7 +1585,15 @@ pub fn build(
                                     busy.set_visible(false);
                                 }
                                 match result {
-                                    Ok((result_generation, width, height, pixels, provenance)) => {
+                                    Ok((
+                                        result_generation,
+                                        width,
+                                        height,
+                                        pixels,
+                                        provenance,
+                                        raw_stage_applied,
+                                        draft,
+                                    )) => {
                                         if result_generation != current_generation {
                                             return glib::ControlFlow::Break;
                                         }
@@ -1607,6 +1626,7 @@ pub fn build(
                                                     height as i32,
                                                     bytes.clone(),
                                                 );
+                                                gpu_canvas.set_raw_stage(raw_stage_applied, draft);
                                                 gpu_dimensions = gpu_canvas
                                                     .set_untransformed_geometry_for_rotation(
                                                         rotation,

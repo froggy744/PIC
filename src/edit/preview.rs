@@ -4,16 +4,27 @@ struct PreviewBase {
     rotation: i32,
     target_width: u32,
     target_height: u32,
+    /// The RAW-stage settings the base was developed with (Scene2).
+    raw: Option<crate::develop::Scene2Settings>,
     image: image::RgbaImage,
     provenance: crate::thumbnail::SourceProvenance,
+    raw_stage_applied: bool,
 }
 
 impl PreviewBase {
-    fn matches(&self, path: &str, rotation: i32, target_width: u32, target_height: u32) -> bool {
+    fn matches(
+        &self,
+        path: &str,
+        rotation: i32,
+        target_width: u32,
+        target_height: u32,
+        raw: Option<crate::develop::Scene2Settings>,
+    ) -> bool {
         self.path == path
             && self.rotation == rotation
             && self.target_width == target_width
             && self.target_height == target_height
+            && self.raw == raw
     }
 }
 
@@ -60,13 +71,18 @@ fn cached_preview_base(
     rotation: i32,
     target_width: u32,
     target_height: u32,
-) -> Option<(image::RgbaImage, crate::thumbnail::SourceProvenance)> {
+    raw: Option<crate::develop::Scene2Settings>,
+) -> Option<super::render::EditBase> {
     cache
         .lock()
         .ok()?
         .iter()
-        .find(|entry| entry.matches(path, rotation, target_width, target_height))
-        .map(|entry| (copy_preview_image(&entry.image), entry.provenance.clone()))
+        .find(|entry| entry.matches(path, rotation, target_width, target_height, raw))
+        .map(|entry| super::render::EditBase {
+            image: copy_preview_image(&entry.image),
+            provenance: entry.provenance.clone(),
+            raw_stage_applied: entry.raw_stage_applied,
+        })
 }
 
 fn store_preview_base(cache: &Arc<Mutex<Vec<PreviewBase>>>, entry: PreviewBase) {
@@ -79,6 +95,7 @@ fn store_preview_base(cache: &Arc<Mutex<Vec<PreviewBase>>>, entry: PreviewBase) 
             entry.rotation,
             entry.target_width,
             entry.target_height,
+            entry.raw,
         )
     });
     cache.push(entry);
@@ -95,10 +112,12 @@ struct PreviewGeometry {
     target_height: u32,
     crop: CropRect,
     straighten: f32,
+    raw: Option<crate::develop::Scene2Settings>,
     image: image::RgbaImage,
     /// Long edge of the decoded base, for the effect scale on a cache hit.
     base_long_edge: u32,
     provenance: crate::thumbnail::SourceProvenance,
+    raw_stage_applied: bool,
 }
 
 impl PreviewGeometry {
@@ -110,6 +129,7 @@ impl PreviewGeometry {
         target_height: u32,
         crop: CropRect,
         straighten: f32,
+        raw: Option<crate::develop::Scene2Settings>,
     ) -> bool {
         self.path == path
             && self.rotation == rotation
@@ -117,6 +137,7 @@ impl PreviewGeometry {
             && self.target_height == target_height
             && self.crop == crop.normalized()
             && self.straighten == straighten
+            && self.raw == raw
     }
 }
 
@@ -126,9 +147,29 @@ struct PreviewJob {
     rotation: i32,
     target_width: u32,
     target_height: u32,
+    /// The recipe for the display stages (the editor may have removed the
+    /// tone the GPU applies).
     recipe: EditRecipe,
-    result_sender:
-        std::sync::mpsc::Sender<anyhow::Result<(u64, u32, u32, Vec<u8>, crate::thumbnail::SourceProvenance)>>,
+    /// The full recipe's RAW-stage settings (`EditRecipe::scene2_settings`):
+    /// they choose the base, whatever `recipe` keeps.
+    raw: Option<crate::develop::Scene2Settings>,
+    /// 1: the native frame. Larger: a drag draft on a `draft_step` grid
+    /// (45.5, owner decision 2), never cached.
+    draft_step: u32,
+    result_sender: std::sync::mpsc::Sender<anyhow::Result<PreviewResult>>,
+}
+
+/// A finished frame for the editor: generation, size, pixels, where they
+/// came from, whether the RAW stage is already in them, and whether it is a
+/// drag draft.
+type PreviewResult = (u64, u32, u32, Vec<u8>, crate::thumbnail::SourceProvenance, bool, bool);
+
+/// One rendered editor frame.
+struct PreviewFrame {
+    image: image::RgbaImage,
+    provenance: crate::thumbnail::SourceProvenance,
+    raw_stage_applied: bool,
+    draft: bool,
 }
 
 fn spawn_preview_worker(
@@ -154,13 +195,15 @@ fn spawn_preview_worker(
 
 
             let result = render_preview_job_sourced(&job, &base_cache, &mut geometry_cache).map(
-                |(image, provenance)| {
+                |frame| {
                     (
                         job.generation,
-                        image.width(),
-                        image.height(),
-                        image.into_raw(),
-                        provenance,
+                        frame.image.width(),
+                        frame.image.height(),
+                        frame.image.into_raw(),
+                        frame.provenance,
+                        frame.raw_stage_applied,
+                        frame.draft,
                     )
                 },
             );
@@ -189,7 +232,7 @@ fn render_preview_job(
     base_cache: &Arc<Mutex<Vec<PreviewBase>>>,
     geometry_cache: &mut Option<PreviewGeometry>,
 ) -> anyhow::Result<image::RgbaImage> {
-    render_preview_job_sourced(job, base_cache, geometry_cache).map(|(image, _)| image)
+    render_preview_job_sourced(job, base_cache, geometry_cache).map(|frame| frame.image)
 }
 
 /// One editor preview frame plus where its source pixels came from, so the
@@ -198,7 +241,7 @@ fn render_preview_job_sourced(
     job: &PreviewJob,
     base_cache: &Arc<Mutex<Vec<PreviewBase>>>,
     geometry_cache: &mut Option<PreviewGeometry>,
-) -> anyhow::Result<(image::RgbaImage, crate::thumbnail::SourceProvenance)> {
+) -> anyhow::Result<PreviewFrame> {
     let crop = job.recipe.crop.normalized();
     let straighten = job.recipe.straighten;
     let geometry_needed = straighten.abs() >= 0.01 || !crop.is_full();
@@ -212,6 +255,7 @@ fn render_preview_job_sourced(
                 job.target_height,
                 crop,
                 straighten,
+                job.raw,
             )
         });
 
@@ -219,10 +263,14 @@ fn render_preview_job_sourced(
     let render_started = std::time::Instant::now();
     let base_long_edge: u32;
     let provenance;
+    let raw_stage_applied;
+    // Set when this frame is a drag draft rather than the native frame.
+    let mut draft = false;
     let geometry = if geometry_hit {
         let cached = geometry_cache.as_ref().expect("geometry cache matched");
         base_long_edge = cached.base_long_edge;
         provenance = cached.provenance.clone();
+        raw_stage_applied = cached.raw_stage_applied;
         cached.image.clone()
     } else {
         let cached = cached_preview_base(
@@ -231,30 +279,55 @@ fn render_preview_job_sourced(
             job.rotation,
             job.target_width,
             job.target_height,
+            job.raw,
         );
-        let (base, base_provenance, cache_status) = if let Some((image, provenance)) = cached {
-            (image, provenance, "hit")
+        // A native base for these settings beats a draft; a draft only
+        // replaces a develop (the RAW settings moved during a drag).
+        let drafted = match (cached.is_none() && job.draft_step > 1, job.raw) {
+            (true, Some(settings)) => {
+                crate::thumbnail::decode_scene2_draft(&job.path, &settings, job.draft_step)?.map(
+                    |image| super::render::EditBase {
+                        image: super::render::apply_library_rotation(image, job.rotation),
+                        provenance: crate::thumbnail::SourceProvenance::Decoded,
+                        raw_stage_applied: true,
+                    },
+                )
+            }
+            _ => None,
+        };
+        let (base, cache_status) = if let Some(base) = cached {
+            (base, "hit")
+        } else if let Some(base) = drafted {
+            draft = true;
+            (base, "draft")
         } else {
-            let (image, provenance) = super::render::decode_base_for_viewer_sourced(
+            let base = super::render::decode_edit_base_raw(
                 &job.path,
                 job.rotation,
+                job.raw,
                 job.target_width,
                 job.target_height,
             )?;
-            store_preview_base(
-                base_cache,
-                PreviewBase {
-                    path: job.path.clone(),
-                    rotation: job.rotation,
-                    target_width: job.target_width,
-                    target_height: job.target_height,
-                    image: copy_preview_image(&image),
-                    provenance: provenance.clone(),
-                },
-            );
-            (image, provenance, "miss")
+            {
+                store_preview_base(
+                    base_cache,
+                    PreviewBase {
+                        path: job.path.clone(),
+                        rotation: job.rotation,
+                        target_width: job.target_width,
+                        target_height: job.target_height,
+                        raw: job.raw,
+                        image: copy_preview_image(&base.image),
+                        provenance: base.provenance.clone(),
+                        raw_stage_applied: base.raw_stage_applied,
+                    },
+                );
+            }
+            (base, "miss")
         };
-        provenance = base_provenance;
+        provenance = base.provenance;
+        raw_stage_applied = base.raw_stage_applied;
+        let base = base.image;
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!(
                 "PIC_EDIT source_base cache={} target={}x{} decoded={}x{} uri={}",
@@ -268,7 +341,9 @@ fn render_preview_job_sourced(
         }
 
         base_long_edge = base.width().max(base.height());
-        if geometry_needed {
+        if geometry_needed && draft {
+            super::render::apply_geometry(base, &job.recipe)
+        } else if geometry_needed {
             let image = super::render::apply_geometry(base, &job.recipe);
             geometry_cache.replace(PreviewGeometry {
                 path: job.path.clone(),
@@ -277,9 +352,11 @@ fn render_preview_job_sourced(
                 target_height: job.target_height,
                 crop,
                 straighten,
+                raw: job.raw,
                 base_long_edge,
                 image: copy_preview_image(&image),
                 provenance: provenance.clone(),
+                raw_stage_applied,
             });
             image
         } else {
@@ -294,7 +371,13 @@ fn render_preview_job_sourced(
     let effect_scale = crate::thumbnail::source_long_edge(&job.path)
         .filter(|&source| source > 0 && base_long_edge > 0)
         .map_or(1.0, |source| base_long_edge as f32 / source as f32);
-    let rendered = super::render::apply_tone_scaled(geometry, &job.recipe, effect_scale, || false)
+    // The RAW stage is already in a RAW-staged base: never twice.
+    let recipe = if raw_stage_applied {
+        job.recipe.display_stage()
+    } else {
+        job.recipe.clone()
+    };
+    let rendered = super::render::apply_tone_scaled(geometry, &recipe, effect_scale, || false)
         .expect("tone rendering with a non-cancelled request always completes");
     let tone_elapsed_ms = tone_started.elapsed().as_secs_f64() * 1000.0;
     if std::env::var_os("PICASA_TRACE").is_some() {
@@ -316,7 +399,12 @@ fn render_preview_job_sourced(
     }
 
 
-    Ok((rendered, provenance))
+    Ok(PreviewFrame {
+        image: rendered,
+        provenance,
+        raw_stage_applied,
+        draft,
+    })
 }
 
 #[cfg(test)]
@@ -358,6 +446,8 @@ mod tests {
             target_width: 100,
             target_height: 100,
             recipe: EditRecipe::default(),
+            raw: None,
+            draft_step: 1,
             result_sender,
         };
         let before = render_preview_job(&job, &cache, &mut geometry_cache).unwrap();
@@ -400,6 +490,8 @@ mod tests {
                     target_width: 160,
                     target_height: 120,
                     recipe: recipe.clone(),
+                    raw: None,
+                    draft_step: 1,
                     result_sender: sender.clone(),
                 },
                 &cache,
@@ -462,6 +554,8 @@ mod tests {
                 target_width,
                 target_height,
                 recipe: EditRecipe::default(),
+                raw: None,
+                draft_step: 1,
                 result_sender: sender,
             };
             let mut geometry_cache = None;
@@ -508,6 +602,8 @@ mod tests {
                     target_width: WIDTH,
                     target_height: HEIGHT,
                     recipe,
+                    raw: None,
+                    draft_step: 1,
                     result_sender: sender,
                 };
                 render_preview_job(&job, &cache, geometry_cache).unwrap()
@@ -560,6 +656,55 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// 45.5 step c: a RAW slider (Scene2) rebuilds the base from the
+    /// developed frame, a drag draft keeps the frame's size, and the native
+    /// frame on release is the export's picture: the RAW stage once, then
+    /// the display stages without it.
+    #[test]
+    #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
+    fn a_raw_slider_rebuilds_the_preview_base_and_never_applies_twice() {
+        let fixtures = std::path::PathBuf::from(std::env::var("PIC_RAW_FIXTURES").unwrap());
+        let reference = fixtures.join("private/DSC_1255.NEF").to_string_lossy().into_owned();
+        let cache = Arc::new(Mutex::new(Vec::new()));
+        let mut geometry_cache = None;
+        let mut render = |generation, recipe: &EditRecipe, draft_step| {
+            let (sender, _receiver) = std::sync::mpsc::channel();
+            let job = PreviewJob {
+                generation,
+                path: reference.clone(),
+                rotation: 0,
+                target_width: u32::MAX,
+                target_height: u32::MAX,
+                recipe: recipe.clone(),
+                raw: recipe.scene2_settings(),
+                draft_step,
+                result_sender: sender,
+            };
+            render_preview_job_sourced(&job, &cache, &mut geometry_cache).unwrap()
+        };
+        let as_shot = EditRecipe {
+            raw_process: crate::develop::RawProcess::Scene2,
+            contrast: 0.2,
+            ..EditRecipe::default()
+        };
+        let brighter = EditRecipe {
+            exposure: 0.5,
+            ..as_shot.clone()
+        };
+        let first = render(1, &as_shot, 1);
+        assert!(first.raw_stage_applied);
+        let draft = render(2, &brighter, 4);
+        assert!(draft.raw_stage_applied);
+        assert_eq!(draft.image.dimensions(), first.image.dimensions());
+        assert!(draft.image != first.image, "the draft shows the slider");
+        let released = render(3, &brighter, 1);
+        let export =
+            super::super::render::render_for_export(&reference, 0, &brighter.encode(), 0, 0, 0)
+                .unwrap();
+        assert_eq!(released.image.dimensions(), export.dimensions());
+        assert!(released.image == export, "editor frame and export differ");
+    }
+
     #[test]
     #[ignore = "requires PIC_TEST_EDIT_REFERENCE for a real local or NFS photo"]
     fn real_photo_zero_exposure_reset_keep_editor_preview_resolution() {
@@ -589,6 +734,8 @@ mod tests {
                         target_width,
                         target_height,
                         recipe,
+                        raw: None,
+                        draft_step: 1,
                         result_sender: sender,
                     };
                     render_preview_job(&job, &cache, geometry_cache).unwrap()

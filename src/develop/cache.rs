@@ -118,6 +118,11 @@ pub(super) fn get_or_develop(
     get_or_develop_in(&CACHE, key, develop)
 }
 
+/// The cached frame for `key`, never developing one.
+pub(super) fn cached(key: &DevelopKey) -> Option<Arc<CameraImage>> {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(key)
+}
+
 fn get_or_develop_in(
     cache: &Mutex<DevelopCache>,
     key: DevelopKey,

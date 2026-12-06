@@ -1062,6 +1062,51 @@ pub fn decode_scene2(
     Ok(Some(oriented))
 }
 
+/// A Scene2 drag draft of a local RAW (`develop::scene2_draft_rgba8`) at
+/// the native frame's oriented size: the small draft is oriented first
+/// (cheap), then each of its pixels fills its block. `None` when the photo
+/// has no developed full-size frame yet, or for anything [`decode_scene2`]
+/// would not develop.
+pub fn decode_scene2_draft(
+    reference: &str,
+    settings: &crate::develop::Scene2Settings,
+    step: u32,
+) -> Result<Option<image::RgbaImage>> {
+    if reference.contains("://") || !is_raw(reference) {
+        return Ok(None);
+    }
+    let Some(draft) =
+        crate::develop::scene2_draft_rgba8(Path::new(reference), settings, step, &|| false)?
+    else {
+        return Ok(None);
+    };
+    let orientation = exif_orientation(reference);
+    let small = apply_orientation(DynamicImage::ImageRgba8(draft.image), orientation).into_rgba8();
+    let (width, height) = if (5..=8).contains(&orientation) {
+        (draft.height, draft.width)
+    } else {
+        (draft.width, draft.height)
+    };
+    Ok(Some(replicate_blocks(&small, step, width, height)))
+}
+
+/// Each pixel of `small` filling its `step`×`step` block of a
+/// `width`×`height` image (edge blocks cut off).
+fn replicate_blocks(small: &image::RgbaImage, step: u32, width: u32, height: u32) -> image::RgbaImage {
+    use rayon::prelude::*;
+    let (step, row_bytes) = (step.max(1) as usize, width as usize * 4);
+    let mut bytes = vec![0u8; row_bytes * height as usize];
+    bytes.par_chunks_mut(row_bytes).enumerate().for_each(|(y, row)| {
+        let source = (y / step).min(small.height() as usize - 1);
+        let from = &small.as_raw()[source * small.width() as usize * 4..][..small.width() as usize * 4];
+        for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+            let column = (x / step).min(small.width() as usize - 1);
+            pixel.copy_from_slice(&from[column * 4..column * 4 + 4]);
+        }
+    });
+    image::RgbaImage::from_raw(width, height, bytes).expect("replicated draft matches its size")
+}
+
 /// Size of a Scene2 export develop: Half when its long edge × the output
 /// fraction still covers `max_edge` with 1.5× to spare (the Legacy1 rule,
 /// `develop_nef_half_for_export`), otherwise Full.

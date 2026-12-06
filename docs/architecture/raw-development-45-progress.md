@@ -16,7 +16,7 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
 | 45.2 Camera profile | **done** (A1 byte-identical; WB/colour order tests) |
 | 45.3 Sensor stages, cache, cancellation | **done** (A1 byte-identical; A9-A11) |
 | 45.4 Scene2 pixel stages | **done** (A4, A6, A7, A13; A1 byte-identical) |
-| 45.5 Recipe + editor | **in progress**: steps a and b done; c, d next (see "45.5 resume plan") |
+| 45.5 Recipe + editor | **in progress**: steps a, b and c done; d next (see "45.5 resume plan") |
 | 45.6-45.8 | not started |
 
 ## How to resume
@@ -54,12 +54,12 @@ Owner decisions are in STATUS ("45.5 owner decisions"): sliders relative to as s
 - Surfaces that render edited RAW at native size: `render_for_viewer` (editor stand-in `editor.rs:3452`, collage, `export_batch` preview); `controls.rs:103` filter tiles; `editor.rs:1300`; `live_gpu.rs:5484/5764`; `preview.rs:238`. Thumbnails and Fit stay camera JPEG + full recipe (approximate until candidate 46).
 - Gate: A1, plus a test that a Scene2 export differs from Legacy1 and is identical with exposure 0 vs a display-stage-stripped recipe.
 
-**Step c (next): editor.** Start from `render::decode_edit_base` / `EditBase::display_recipe` (step b); `preview.rs:238` still calls `decode_base_for_viewer_sourced`.
+**Step c (done 2026-12-06; details in STATUS): editor.**
 - The preview base is keyed by the RAW settings too.
 - A RAW slider change re-renders the base from the cached `CameraImage`, then LiveGPU applies `display_stage()`.
 - While dragging, use the Half develop (≈ 45 ms debug); native on release. A5: no `develop_sensor` trace line during a drag.
 
-**Step d: "Use current RAW processing" button.**
+**Step d (next): "Use current RAW processing" button.**
 - In the adjustments area, only for a RAW photo with `raw_process == Legacy1` and a non-empty recipe.
 - Sets `CURRENT` through `EditSession::mutate` (undoable).
 

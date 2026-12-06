@@ -398,6 +398,33 @@ struct SourceKey {
     rotation: i32,
     crop: CropRect,
     straighten: f32,
+    raw: RawStageKey,
+}
+
+/// The RAW stage (candidate 45, Scene2) a source texture was built with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RawStageKey {
+    /// The recipe's RAW-stage settings when the texture was requested.
+    built_for: Option<crate::develop::Scene2Settings>,
+    /// The settings are in the pixels (false: no RAW stage, or a RAW shown
+    /// from its camera JPEG).
+    applied: bool,
+    /// A drag draft, replaced by the native frame on release.
+    draft: bool,
+}
+
+impl RawStageKey {
+    /// Whether this texture can show a recipe with these RAW-stage settings
+    /// by uniforms alone.
+    fn serves(&self, wanted: Option<crate::develop::Scene2Settings>) -> bool {
+        if self.draft {
+            false
+        } else if self.applied {
+            self.built_for == wanted
+        } else {
+            self.built_for.is_some() == wanted.is_some()
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1214,6 +1241,7 @@ impl LiveGpuCanvas {
         state.source.is_some()
             && state.key.as_ref().is_some_and(|key| {
                 key.reference == reference
+                    && key.raw.serves(recipe.scene2_settings())
                     && (state.geometry.is_some()
                         || (key.rotation == rotation
                             && key.crop == recipe.crop
@@ -1237,6 +1265,11 @@ impl LiveGpuCanvas {
             rotation,
             crop: recipe.crop,
             straighten: recipe.straighten,
+            raw: RawStageKey {
+                built_for: recipe.scene2_settings(),
+                applied: false,
+                draft: false,
+            },
         });
         state.source = Some((width, height, pixels));
         // Existing editor sources are CPU-transformed; do not transform twice.
@@ -1399,7 +1432,31 @@ impl LiveGpuCanvas {
         state.failure.is_none() && state.source.is_some() && self.area.is_visible()
     }
 
+    /// After [`Self::set_source`]: the source pixels already carry the
+    /// recipe's RAW stage (`applied`), and are a drag draft (`draft`). The
+    /// canvas then applies only the display stages (`display_stage`).
+    pub fn set_raw_stage(&self, applied: bool, draft: bool) {
+        if let Some(key) = self.state.borrow_mut().key.as_mut() {
+            key.raw.applied = applied;
+            key.raw.draft = draft;
+        }
+    }
+
     pub fn set_recipe(&self, recipe: &EditRecipe) {
+        // RAW-staged pixels: the RAW settings are in them already.
+        let raw_applied = self
+            .state
+            .borrow()
+            .key
+            .as_ref()
+            .is_some_and(|key| key.raw.applied);
+        let display;
+        let recipe = if raw_applied {
+            display = recipe.display_stage();
+            &display
+        } else {
+            recipe
+        };
         self.set_overlay_layers(recipe);
         // Returning from CPU fallback may reuse an unchanged GPU recipe.
         // Restore the layer even when no uniform update is needed.
@@ -3598,6 +3655,33 @@ mod tests {
         supported.exposure = 0.2;
         assert!(gpu_tone_supported(&supported));
         assert!(gpu_tone_supported_for_view(&supported, false, 90));
+    }
+
+    /// 45.5 step c: which recipe a texture can still serve with uniforms
+    /// alone, by the RAW stage it was built with.
+    #[test]
+    fn a_raw_slider_needs_a_new_texture_and_a_draft_serves_nothing() {
+        use crate::develop::Scene2Settings;
+        let as_shot = Some(Scene2Settings::default());
+        let brighter = Some(Scene2Settings {
+            exposure: 0.5,
+            ..Scene2Settings::default()
+        });
+        let built = |built_for, applied, draft| RawStageKey {
+            built_for,
+            applied,
+            draft,
+        };
+        // Developed with the RAW stage: only the same settings.
+        assert!(built(as_shot, true, false).serves(as_shot));
+        assert!(!built(as_shot, true, false).serves(brighter));
+        // A drag draft is always replaced (release brings the native frame).
+        assert!(!built(brighter, true, true).serves(brighter));
+        // Camera JPEG fallback (HE★): RAW settings never reach its pixels.
+        assert!(built(as_shot, false, false).serves(brighter));
+        // Legacy1 / JPEG: no RAW stage; switching to Scene2 needs a develop.
+        assert!(built(None, false, false).serves(None));
+        assert!(!built(None, false, false).serves(as_shot));
     }
 
     #[test]

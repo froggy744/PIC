@@ -272,7 +272,6 @@ pub fn decode_base_for_viewer_sourced(
 pub struct EditBase {
     /// Decoded, EXIF-oriented and library-rotated.
     pub image: RgbaImage,
-    #[allow(dead_code)] // read by the editor preview base, 45.5 step c
     pub provenance: crate::thumbnail::SourceProvenance,
     /// The recipe's RAW stage (Scene2 exposure, white balance, recovery)
     /// already acted on the sensor data.
@@ -302,8 +301,20 @@ pub fn decode_edit_base(
     width: u32,
     height: u32,
 ) -> Result<EditBase> {
+    decode_edit_base_raw(reference, rotation, recipe.scene2_settings(), width, height)
+}
+
+/// [`decode_edit_base`] from the RAW-stage settings alone (`None`: no RAW
+/// stage), for the editor, whose display recipe may lack them.
+pub fn decode_edit_base_raw(
+    reference: &str,
+    rotation: i32,
+    raw: Option<crate::develop::Scene2Settings>,
+    width: u32,
+    height: u32,
+) -> Result<EditBase> {
     let (width, height) = (width.max(1), height.max(1));
-    if let Some(settings) = recipe.scene2_settings() {
+    if let Some(settings) = raw {
         let size = if crate::develop::scene2_half_size_long_edge(std::path::Path::new(reference))
             .is_ok_and(|half| half as u64 >= u64::from(width.max(height)))
         {

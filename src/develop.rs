@@ -154,6 +154,37 @@ pub fn scene2_rgba8(
     pixel::render_rgba8(&camera, &pixel_params, cancelled)
 }
 
+/// A drag draft: one pixel per `step`×`step` block of a full-size develop
+/// of `width`×`height` (not EXIF-oriented).
+pub struct Scene2Draft {
+    pub image: image::RgbaImage,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A drag draft (owner decision, 45.5): the pixel stages with `settings`
+/// on a `step`×`step` grid of the photo's full-size frame. Only a frame
+/// that is already developed is used: `None` when there is none, so a drag
+/// never demosaics.
+pub fn scene2_draft_rgba8(
+    path: &std::path::Path,
+    settings: &Scene2Settings,
+    step: u32,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> anyhow::Result<Option<Scene2Draft>> {
+    let key = cache::DevelopKey::for_file(path, DevelopSize::Full, None)?;
+    let Some(camera) = cache::cached(&key) else {
+        return Ok(None);
+    };
+    let pixel_params = pixel::PixelParams::new(&camera, &settings.raw_params())?;
+    let image = pixel::render_rgba8_draft(&camera, &pixel_params, step, cancelled)?;
+    Ok(Some(Scene2Draft {
+        image,
+        width: camera.width,
+        height: camera.height,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,6 +244,35 @@ mod tests {
         assert!(std::sync::Arc::ptr_eq(&first, &second));
         let full = camera_image(&path, DevelopSize::Full, &|| false).unwrap();
         assert!(!std::sync::Arc::ptr_eq(&first, &full), "another size is another frame");
+    }
+
+    /// A drag draft only ever uses a frame already developed at full size:
+    /// before one exists it says so instead of demosaicing (gate A5).
+    #[test]
+    #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
+    fn a_draft_uses_the_developed_frame_and_never_develops() {
+        let fixtures = std::path::PathBuf::from(std::env::var("PIC_RAW_FIXTURES").unwrap());
+        // A private copy: no other test can have developed this path.
+        let path = std::env::temp_dir().join(format!("pic-draft-{}.NEF", std::process::id()));
+        std::fs::copy(fixtures.join("private/DSC_1284.NEF"), &path).unwrap();
+        let settings = Scene2Settings {
+            exposure: 0.7,
+            ..Scene2Settings::default()
+        };
+        assert!(scene2_draft_rgba8(&path, &settings, 4, &|| false).unwrap().is_none());
+        let full = scene2_rgba8(&path, DevelopSize::Full, &settings, &|| false).unwrap();
+        let draft = scene2_draft_rgba8(&path, &settings, 4, &|| false).unwrap().unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!((draft.width, draft.height), full.dimensions());
+        assert_eq!(draft.image.width(), full.width().div_ceil(4));
+        let draft = draft.image;
+        let mean = |image: &image::RgbaImage| {
+            image.pixels().map(|p| f64::from(p[1])).sum::<f64>() / f64::from(image.width() * image.height())
+        };
+        let (full_mean, draft_mean) = (mean(&full), mean(&draft));
+        // Block means of linear light go through a nonlinear look, so the
+        // draft is a little brighter on average (measured 1.1 levels).
+        assert!((full_mean - draft_mean).abs() < 2.0, "{full_mean} vs {draft_mean}");
     }
 
     /// CIE L*a*b* (D65) of an 8-bit sRGB pixel.

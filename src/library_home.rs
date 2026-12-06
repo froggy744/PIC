@@ -21,12 +21,9 @@ type Navigate = Rc<dyn Fn(SidebarFilter)>;
 const HOME_CSS: &str = r#"
 .home-cinema-hero {
   border-radius: 16px;
-  background: @card_bg_color;
+  background: @theme_bg_color;
 }
-.home-cinema-gradient {
-  background-image: linear-gradient(to right, @card_bg_color 0%, @card_bg_color 35%,  @card_bg_color 42%, alpha(@card_bg_color, 0.85) 50%, alpha(@card_bg_color, 0.0) 78%);
-}
-.home-cinema-title { font-size: 26px; font-weight: 700; }
+.home-cinema-title { font-size: 26px; font-weight: 400; }
 .home-cinema-heading { font-size: 20px; font-weight: 700; }
 .home-cinema-action { font-size: 13px; }
 .home-cinema-summary { font-size: 12px; }
@@ -394,9 +391,34 @@ impl CinematicHome {
         backing.attach(&hero, 2, 0, 3, 1);
         hero_frame.set_child(Some(&backing));
 
-        let gradient = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        gradient.add_css_class("home-cinema-gradient");
+        // Draw the fade across the actual hero allocation. A CSS gradient on
+        // an empty overlay box did not reliably cover the photograph.
+        let gradient = gtk::DrawingArea::new();
+        gradient.set_halign(gtk::Align::Fill);
+        gradient.set_valign(gtk::Align::Fill);
+        gradient.set_hexpand(true);
+        gradient.set_vexpand(true);
         gradient.set_can_target(false);
+        gradient.set_draw_func(|area, cr, width, height| {
+            let color = crate::coverflow::lookup_theme_color(area.upcast_ref(), "theme_bg_color")
+                .or_else(|| crate::coverflow::lookup_theme_color(area.upcast_ref(), "window_bg_color"))
+                .unwrap_or_else(|| {
+                    if libadwaita::StyleManager::default().is_dark() {
+                        gtk::gdk::RGBA::new(0.12, 0.12, 0.12, 1.0)
+                    } else {
+                        gtk::gdk::RGBA::new(0.97, 0.97, 0.97, 1.0)
+                    }
+                });
+            let (r, g, b) = (f64::from(color.red()), f64::from(color.green()), f64::from(color.blue()));
+            let fade = gtk::cairo::LinearGradient::new(0.0, 0.0, f64::from(width), 0.0);
+            for (stop, alpha) in [(0.0, 1.0), (0.40, 1.0), (0.49, 0.92), (0.61, 0.38), (0.76, 0.0), (1.0, 0.0)] {
+                fade.add_color_stop_rgba(stop, r, g, b, alpha);
+            }
+            cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
+            if cr.set_source(&fade).is_ok() {
+                let _ = cr.fill();
+            }
+        });
         hero_frame.add_overlay(&gradient);
 
         let copy = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -415,25 +437,15 @@ impl CinematicHome {
             (include_bytes!("../logo/logo-big-SVG.svg").as_slice(), true),
             (include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(), false),
         ] {
-            let loader = gtk::gdk_pixbuf::PixbufLoader::with_type("svg");
-            let pixbuf = loader.ok().and_then(|loader| {
-                loader.set_size(640, 352);
-                loader.write(svg).ok()?;
-                loader.close().ok()?;
-                loader.pixbuf()
-            });
-            let image = if let Some(pixbuf) = pixbuf {
-                let texture = gtk::gdk::Texture::for_pixbuf(&pixbuf);
-                gtk::Picture::for_paintable(&texture)
-            } else {
-                gtk::Picture::new()
-            };
-            image.set_size_request(180, 99);
+            let image = gtk::Picture::new();
+            set_brand_logo(&image, svg, 180);
+            image.set_halign(gtk::Align::Start);
+            image.set_valign(gtk::Align::Center);
             image.set_content_fit(gtk::ContentFit::Contain);
             image.set_can_shrink(true);
             image.set_tooltip_text(Some("PIC — Personal Image Catalogue"));
             brand.append(&image);
-            logos.push(image.clone());
+            logos.push((image.clone(), svg));
             let binding = manager.bind_property("dark", &image, "visible").sync_create();
             if dark {
                 binding.build();
@@ -535,6 +547,7 @@ impl CinematicHome {
         let weak_content = content.downgrade();
         let resume_for_resize = resume.clone();
         let previous = Cell::new((0, 0));
+        let previous_logo_width = Cell::new(180);
         root.add_tick_callback(move |root, _| {
             let Some(content) = weak_content.upgrade() else {
                 return glib::ControlFlow::Break;
@@ -566,8 +579,11 @@ impl CinematicHome {
             copy.set_margin_start(px(32.0));
             copy.set_spacing(px(12.0));
             actions.set_spacing(px(8.0));
-            for logo in &logos {
-                logo.set_size_request(px(180.0), px(99.0));
+            let logo_width = px(180.0).clamp(140, 320);
+            if previous_logo_width.replace(logo_width) != logo_width {
+                for (logo, svg) in &logos {
+                    set_brand_logo(logo, svg, logo_width);
+                }
             }
             browse.set_size_request(-1, px(36.0));
             resume_for_resize.set_size_request(-1, px(36.0));
@@ -586,7 +602,12 @@ impl CinematicHome {
         // Prefer the largest available cached image. Never read the original.
         let featured = data.favorites.iter().chain(&data.added).chain(&data.edited)
             .filter_map(|photo| snapshot.images.get(&photo.id))
-            .max_by_key(|image| (i64::from(image.width) * i64::from(image.height), image.width));
+            .max_by_key(|image| (image.width >= image.height, i64::from(image.width) * i64::from(image.height), image.width));
+        self.hero.set_content_fit(if featured.is_some_and(|image| image.height > image.width) {
+            gtk::ContentFit::Contain
+        } else {
+            gtk::ContentFit::Cover
+        });
         set_picture(&self.hero, featured);
         let latest = data.edited.iter().find(|photo| {
             !photo.history_caption.as_deref().unwrap_or("").starts_with("Collage")
@@ -605,6 +626,23 @@ impl CinematicHome {
         }
         self.summary.set_text(&format!("{} photos   ·   {} favourites   ·   {} folders",
             data.photo_count, data.favorite_count, data.folder_count));
+    }
+}
+
+// Rasterise at the intended logical size, so the texture's natural
+// size cannot override the requested layout geometry.
+fn set_brand_logo(picture: &gtk::Picture, svg: &[u8], width: i32) {
+    let height = (f64::from(width) * 224.793 / 408.171).round() as i32;
+    picture.set_size_request(width, height);
+    let pixbuf = gtk::gdk_pixbuf::PixbufLoader::with_type("svg").ok().and_then(|loader| {
+        loader.set_size(width, height);
+        loader.write(svg).ok()?;
+        loader.close().ok()?;
+        loader.pixbuf()
+    });
+    if let Some(pixbuf) = pixbuf {
+        let texture = gtk::gdk::Texture::for_pixbuf(&pixbuf);
+        picture.set_paintable(Some(&texture));
     }
 }
 

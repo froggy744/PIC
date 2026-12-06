@@ -9,8 +9,12 @@
 //! function. One scalar per pixel scales all three channels in the tone
 //! steps, so hues hold; nothing clips before the final encode.
 //!
-//! Pure functions of `(pixel, LookParams)` with constants here, so candidate
-//! 47 can run the same look on the GPU.
+//! One source of truth for CPU and GPU (candidate 47): the look is written
+//! once, inside [`shared_with_glsl!`], in a small subset of Rust that reads
+//! as GLSL too (typed `let`, `return`, `pick` instead of `if`, free
+//! functions instead of methods). The macro compiles it as Rust and keeps
+//! its text, which [`raw_fragment_shader`] turns into the GPU's shader. Only
+//! the language glue below (`pick`, `max`, …) exists twice.
 
 /// Shoulder knee in display-linear luminance with no recovery (Legacy1's).
 const KNEE: f32 = 0.62;
@@ -29,55 +33,162 @@ const GAMUT_THRESHOLD: f32 = 0.8;
 const GAMUT_LIMIT: f32 = 1.6;
 const GAMUT_POWER: f32 = 1.2;
 
-/// Rec.709/sRGB luminance weights (IEC 61966-2-1).
-pub(super) fn luminance(rgb: [f32; 3]) -> f32 {
-    0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+/// The constants the shared functions read, declared again for GLSL.
+const SHARED_CONSTANTS: [(&str, f32); 8] = [
+    ("KNEE", KNEE),
+    ("RECOVERY_KNEE_SHIFT", RECOVERY_KNEE_SHIFT),
+    ("CONTRAST", CONTRAST),
+    ("CHROMA_GAIN", CHROMA_GAIN),
+    ("WHITE_ROLL_START", WHITE_ROLL_START),
+    ("GAMUT_THRESHOLD", GAMUT_THRESHOLD),
+    ("GAMUT_LIMIT", GAMUT_LIMIT),
+    ("GAMUT_POWER", GAMUT_POWER),
+];
+
+type Rgb = [f32; 3];
+
+// Language glue: the Rust side of what GLSL has built in (or gets from
+// `GLSL_GLUE`). Plain f32 operations, so the CPU look keeps its exact bits.
+fn pick(condition: bool, then: f32, otherwise: f32) -> f32 {
+    if condition {
+        then
+    } else {
+        otherwise
+    }
+}
+fn max(a: f32, b: f32) -> f32 {
+    a.max(b)
+}
+fn clamp(v: f32, low: f32, high: f32) -> f32 {
+    v.clamp(low, high)
+}
+fn pow(base: f32, exponent: f32) -> f32 {
+    base.powf(exponent)
+}
+fn exp(v: f32) -> f32 {
+    v.exp()
+}
+fn finite(v: f32) -> bool {
+    v.is_finite()
+}
+fn rgb(r: f32, g: f32, b: f32) -> Rgb {
+    [r, g, b]
+}
+
+const GLSL_GLUE: &str = "\
+float pick(bool condition, float then, float otherwise) { return condition ? then : otherwise; }
+bool finite(float v) { return !(isnan(v) || isinf(v)); }
+vec3 rgb(float r, float g, float b) { return vec3(r, g, b); }
+";
+
+/// Defines the functions for Rust and records their text for GLSL. Every
+/// parameter, return value and `let` names its type (`f32`, `bool`, `Rgb`).
+macro_rules! shared_with_glsl {
+    ($(
+        $(#[$meta:meta])*
+        $vis:vis fn $name:ident($($arg:ident: $ty:ident),*) -> $ret:ident $body:block
+    )*) => {
+        $(
+            $(#[$meta])*
+            #[allow(clippy::needless_return)]
+            $vis fn $name($($arg: $ty),*) -> $ret $body
+        )*
+
+        /// `(return type, name, parameters, body)` of each shared function.
+        const SHARED_FUNCTIONS: &[(&str, &str, &[(&str, &str)], &str)] = &[$(
+            (
+                stringify!($ret),
+                stringify!($name),
+                &[$((stringify!($arg), stringify!($ty))),*],
+                stringify!($body),
+            )
+        ),*];
+    };
+}
+
+shared_with_glsl! {
+    /// Rec.709/sRGB luminance weights (IEC 61966-2-1).
+    pub(super) fn luminance(c: Rgb) -> f32 {
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    }
+
+    /// Per-channel distance compression toward the achromatic value: the
+    /// published "parametric reference gamut compression" curve (written for
+    /// PIC from the formula, no code copied). Smooth, monotonic, identity
+    /// below the threshold.
+    fn compress_distance(d: f32) -> f32 {
+        let span: f32 = GAMUT_LIMIT - GAMUT_THRESHOLD;
+        let scale: f32 =
+            span / pow(pow((1.0 - GAMUT_THRESHOLD) / span, -GAMUT_POWER) - 1.0, 1.0 / GAMUT_POWER);
+        let x: f32 = (d - GAMUT_THRESHOLD) / scale;
+        return pick(
+            d < GAMUT_THRESHOLD,
+            d,
+            GAMUT_THRESHOLD + scale * x / pow(1.0 + pow(x, GAMUT_POWER), 1.0 / GAMUT_POWER),
+        );
+    }
+
+    /// One channel pulled toward the achromatic value (the brightest channel).
+    fn compress_channel(c: f32, achromatic: f32) -> f32 {
+        return achromatic - compress_distance((achromatic - c) / achromatic) * achromatic;
+    }
+
+    /// Shoulder (C1 at the knee, approaching 1.0) then the S curve.
+    fn tone(y: f32, knee: f32) -> f32 {
+        let range: f32 = 1.0 - knee;
+        let shoulder: f32 = pick(y <= knee, y, knee + range * (1.0 - exp(-(y - knee) / range)));
+        return shoulder + CONTRAST * shoulder * (1.0 - shoulder) * (2.0 * shoulder - 1.0);
+    }
+
+    /// IEC 61966-2-1 transfer function.
+    pub(super) fn encode_srgb(linear: f32) -> f32 {
+        let v: f32 = clamp(linear, 0.0, 1.0);
+        return pick(v <= 0.0031308, v * 12.92, 1.055 * pow(v, 1.0 / 2.4) - 0.055);
+    }
+
+    /// Scene-linear sRGB (after white balance, profile and exposure; may be
+    /// negative or above 1.0) → sRGB-encoded display value in 0..=1. Black
+    /// for non-finite input or no light.
+    fn look(scene: Rgb, recovery: f32) -> Rgb {
+        let lit: bool = finite(scene[0]) && finite(scene[1]) && finite(scene[2]);
+        let y: f32 = luminance(scene);
+        let vivid: Rgb = rgb(
+            y + CHROMA_GAIN * (scene[0] - y),
+            y + CHROMA_GAIN * (scene[1] - y),
+            y + CHROMA_GAIN * (scene[2] - y),
+        );
+        let achromatic: f32 = max(max(vivid[0], vivid[1]), vivid[2]);
+        let inside: Rgb = rgb(
+            max(compress_channel(vivid[0], achromatic), 0.0),
+            max(compress_channel(vivid[1], achromatic), 0.0),
+            max(compress_channel(vivid[2], achromatic), 0.0),
+        );
+        let inside_y: f32 = luminance(inside);
+        let knee: f32 = KNEE * (1.0 - RECOVERY_KNEE_SHIFT * clamp(recovery, 0.0, 1.0));
+        let toned_y: f32 = tone(inside_y, knee);
+        let gain: f32 = toned_y / inside_y;
+        let t: f32 = clamp((toned_y - WHITE_ROLL_START) / (1.0 - WHITE_ROLL_START), 0.0, 1.0);
+        let to_white: f32 = t * t * (3.0 - 2.0 * t);
+        let rolled: Rgb = rgb(
+            inside[0] * gain + to_white * (toned_y - inside[0] * gain),
+            inside[1] * gain + to_white * (toned_y - inside[1] * gain),
+            inside[2] * gain + to_white * (toned_y - inside[2] * gain),
+        );
+        let brightest: f32 = max(max(rolled[0], rolled[1]), rolled[2]);
+        let fit: f32 = pick(brightest > 1.0, 1.0 / brightest, 1.0);
+        let shown: bool = lit && achromatic > 0.0 && inside_y > 0.0;
+        return rgb(
+            pick(shown, encode_srgb(rolled[0] * fit), 0.0),
+            pick(shown, encode_srgb(rolled[1] * fit), 0.0),
+            pick(shown, encode_srgb(rolled[2] * fit), 0.0),
+        );
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct LookParams {
     /// User highlight recovery, 0..=1.
     pub(super) recovery: f32,
-}
-
-impl LookParams {
-    fn knee(&self) -> f32 {
-        KNEE * (1.0 - RECOVERY_KNEE_SHIFT * self.recovery.clamp(0.0, 1.0))
-    }
-}
-
-/// Per-channel distance compression toward the achromatic value: the
-/// published "parametric reference gamut compression" curve (written for
-/// PIC from the formula, no code copied). Smooth, monotonic, identity
-/// below the threshold.
-fn compress_distance(distance: f32) -> f32 {
-    if distance < GAMUT_THRESHOLD {
-        return distance;
-    }
-    let span = GAMUT_LIMIT - GAMUT_THRESHOLD;
-    let scale =
-        span / (((1.0 - GAMUT_THRESHOLD) / span).powf(-GAMUT_POWER) - 1.0).powf(1.0 / GAMUT_POWER);
-    let x = (distance - GAMUT_THRESHOLD) / scale;
-    GAMUT_THRESHOLD + scale * x / (1.0 + x.powf(GAMUT_POWER)).powf(1.0 / GAMUT_POWER)
-}
-
-fn compress_gamut(rgb: [f32; 3]) -> [f32; 3] {
-    let achromatic = rgb[0].max(rgb[1]).max(rgb[2]);
-    if achromatic <= 0.0 {
-        return [0.0; 3];
-    }
-    rgb.map(|c| achromatic - compress_distance((achromatic - c) / achromatic) * achromatic)
-}
-
-/// Shoulder (C1 at the knee, approaching 1.0) then the S curve.
-fn tone(y: f32, knee: f32) -> f32 {
-    let shoulder = if y <= knee {
-        y
-    } else {
-        let range = 1.0 - knee;
-        knee + range * (1.0 - (-(y - knee) / range).exp())
-    };
-    shoulder + CONTRAST * shoulder * (1.0 - shoulder) * (2.0 * shoulder - 1.0)
 }
 
 /// Inverse of [`encode_srgb`].
@@ -89,45 +200,67 @@ pub(super) fn decode_srgb(encoded: f32) -> f32 {
     }
 }
 
-/// IEC 61966-2-1 transfer function.
-pub(super) fn encode_srgb(linear: f32) -> f32 {
-    let v = linear.clamp(0.0, 1.0);
-    if v <= 0.003_130_8 {
-        v * 12.92
-    } else {
-        1.055 * v.powf(1.0 / 2.4) - 0.055
-    }
+pub(super) fn render(scene: [f32; 3], params: &LookParams) -> [f32; 3] {
+    look(scene, params.recovery)
 }
 
-/// Scene-linear sRGB (after white balance, profile and exposure; may be
-/// negative or above 1.0) → sRGB-encoded display value in 0..=1.
-pub(super) fn render(scene: [f32; 3], params: &LookParams) -> [f32; 3] {
-    if scene.iter().any(|v| !v.is_finite()) {
-        return [0.0; 3];
-    }
-    let y = luminance(scene);
-    let vivid = scene.map(|v| y + CHROMA_GAIN * (v - y));
-    let inside = compress_gamut(vivid).map(|v| v.max(0.0));
-    let y = luminance(inside);
-    if y <= 0.0 {
-        return [0.0; 3];
-    }
-    let toned_y = tone(y, params.knee());
-    let toned = inside.map(|v| v * (toned_y / y));
-    let t = ((toned_y - WHITE_ROLL_START) / (1.0 - WHITE_ROLL_START)).clamp(0.0, 1.0);
-    let to_white = t * t * (3.0 - 2.0 * t);
-    let rolled = toned.map(|v| v + to_white * (toned_y - v));
-    let brightest = rolled[0].max(rolled[1]).max(rolled[2]);
-    let fit = if brightest > 1.0 {
-        1.0 / brightest
-    } else {
-        1.0
+/// The shared functions as GLSL: `let x: T = e;` becomes `T' x = e;` with
+/// `f32` → `float`, `Rgb` → `vec3`; everything else is already valid GLSL.
+fn shared_glsl() -> String {
+    let glsl_type = |rust: &str| match rust {
+        "f32" => "float",
+        "Rgb" => "vec3",
+        "bool" => "bool",
+        other => panic!("shared look type {other} has no GLSL spelling"),
     };
-    rolled.map(|v| encode_srgb(v * fit))
+    let mut source = String::from(GLSL_GLUE);
+    for (name, value) in SHARED_CONSTANTS {
+        source += &format!("const float {name} = {value:?};\n");
+    }
+    for (ret, name, args, body) in SHARED_FUNCTIONS {
+        let args: Vec<String> =
+            args.iter().map(|(arg, ty)| format!("{} {arg}", glsl_type(ty))).collect();
+        source += &format!("{} {name}({}) ", glsl_type(ret), args.join(", "));
+        let mut rest = *body;
+        while let Some(at) = find_let(rest) {
+            source += &rest[..at];
+            let after = &rest[at + "let".len()..];
+            let colon = after.find(':').expect("shared `let` names its type");
+            let equals = after.find('=').expect("shared `let` has a value");
+            let name = after[..colon].trim();
+            let ty = after[colon + 1..equals].trim();
+            source += &format!("{} {name} ", glsl_type(ty));
+            rest = &after[equals..];
+        }
+        source += rest;
+        source.push('\n');
+    }
+    // Rust allows a trailing comma in a call; GLSL does not.
+    let mut glsl = String::with_capacity(source.len());
+    for (at, c) in source.char_indices() {
+        if c != ',' || !source[at + 1..].trim_start().starts_with(')') {
+            glsl.push(c);
+        }
+    }
+    glsl
+}
+
+/// Byte offset of the next `let` keyword (not part of a longer word).
+fn find_let(text: &str) -> Option<usize> {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut from = 0;
+    while let Some(found) = text[from..].find("let") {
+        let at = from + found;
+        if !word(text[..at].chars().next_back()) && !word(text[at + 3..].chars().next()) {
+            return Some(at);
+        }
+        from = at + 3;
+    }
+    None
 }
 
 pub(crate) fn raw_fragment_shader() -> String {
-    format!("#version 150\nconst float knee={KNEE}, shift={RECOVERY_KNEE_SHIFT}, contrast={CONTRAST}, chroma={CHROMA_GAIN}, roll={WHITE_ROLL_START}, threshold={GAMUT_THRESHOLD}, limit={GAMUT_LIMIT}, power={GAMUT_POWER};\n{}", include_str!("scene2.frag"))
+    format!("#version 150\n{}{}", shared_glsl(), include_str!("scene2.frag"))
 }
 
 #[cfg(test)]
@@ -135,6 +268,30 @@ mod tests {
     use super::*;
 
     const NONE: LookParams = LookParams { recovery: 0.0 };
+
+    fn compress_gamut(rgb: [f32; 3]) -> [f32; 3] {
+        let achromatic = rgb[0].max(rgb[1]).max(rgb[2]);
+        rgb.map(|c| compress_channel(c, achromatic))
+    }
+
+    #[test]
+    fn the_shader_carries_the_shared_look_as_glsl() {
+        let shader = raw_fragment_shader();
+        for needle in [
+            "const float GAMUT_POWER = 1.2;",
+            "float compress_distance(float d) {",
+            "vec3 look(vec3 scene, float recovery) {",
+            "float span =",
+            "vec3 vivid =",
+            "bool shown =",
+        ] {
+            assert!(shader.contains(needle), "{needle} missing:\n{shader}");
+        }
+        assert!(find_let(&shader).is_none(), "untranslated let:\n{shader}");
+        assert!(!shader.contains("f32") && !shader.contains("Rgb"), "{shader}");
+        let compact: String = shader.split_whitespace().collect();
+        assert!(!compact.contains(",)"), "trailing comma:\n{shader}");
+    }
 
     #[test]
     fn scene_values_above_one_still_reach_the_look() {

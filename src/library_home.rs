@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use gtk::prelude::*;
+use gtk::gdk::prelude::GdkCairoContextExt;
 use gtk4 as gtk;
 
 use crate::{db, photo_object::PhotoObject, sidebar::SidebarFilter, thumbnail_display};
@@ -69,6 +70,8 @@ struct Snapshot {
 
 struct CinematicHome {
     hero: gtk::Picture,
+    portrait: gtk::DrawingArea,
+    portrait_image: Rc<std::cell::RefCell<Option<gtk::gdk_pixbuf::Pixbuf>>>,
     cards: Vec<gtk::Picture>,
     summary: gtk::Label,
     resume: gtk::Button,
@@ -377,19 +380,57 @@ impl CinematicHome {
         hero_frame.set_hexpand(true);
         hero_frame.set_vexpand(false);
 
-        let backing = gtk::Grid::new();
-        let left = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        // The photograph fills the hero instead of occupying a separate tile.
+        // Portraits use a soft extension of the same cached image underneath
+        // a full-height, softly feathered foreground.
+        let backing = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let hero = gtk::Picture::new();
         hero.set_can_shrink(true);
         hero.set_content_fit(gtk::ContentFit::Cover);
         hero.set_size_request(1, 1);
-        left.set_hexpand(true);
         hero.set_hexpand(true);
         hero.set_vexpand(true);
-        backing.set_column_homogeneous(true);
-        backing.attach(&left, 0, 0, 2, 1);
-        backing.attach(&hero, 2, 0, 3, 1);
         hero_frame.set_child(Some(&backing));
+        hero_frame.add_overlay(&hero);
+        hero.set_halign(gtk::Align::Fill);
+        hero.set_valign(gtk::Align::Fill);
+        hero.set_can_target(false);
+
+        let portrait = gtk::DrawingArea::new();
+        portrait.set_halign(gtk::Align::Fill);
+        portrait.set_valign(gtk::Align::Fill);
+        portrait.set_can_target(false);
+        portrait.set_visible(false);
+        let portrait_image = Rc::new(std::cell::RefCell::new(None::<gtk::gdk_pixbuf::Pixbuf>));
+        {
+            let image = portrait_image.clone();
+            portrait.set_draw_func(move |_, cr, width, height| {
+                let image = image.borrow();
+                let Some(pixbuf) = image.as_ref() else { return; };
+                if width <= 0 || height <= 0 { return; }
+                let h = f64::from(height);
+                let w = h * f64::from(pixbuf.width()) / f64::from(pixbuf.height());
+                let x = (f64::from(width) * 0.77 - w * 0.5).clamp(0.0, (f64::from(width) - w).max(0.0));
+                // Paint at native aspect ratio and feather both vertical edges.
+                cr.push_group();
+                if cr.save().is_ok() {
+                    cr.translate(x, 0.0);
+                    cr.scale(w / f64::from(pixbuf.width()), h / f64::from(pixbuf.height()));
+                    cr.set_source_pixbuf(pixbuf, 0.0, 0.0);
+                    cr.rectangle(0.0, 0.0, f64::from(pixbuf.width()), f64::from(pixbuf.height()));
+                    let _ = cr.fill();
+                    let _ = cr.restore();
+                }
+                if let Ok(pattern) = cr.pop_group() {
+                    let mask = gtk::cairo::LinearGradient::new(x, 0.0, x + w, 0.0);
+                    for (stop, alpha) in [(0.0, 0.0), (0.16, 1.0), (0.84, 1.0), (1.0, 0.0)] {
+                        mask.add_color_stop_rgba(stop, 0.0, 0.0, 0.0, alpha);
+                    }
+                    if cr.set_source(&pattern).is_ok() { let _ = cr.mask(&mask); }
+                }
+            });
+        }
+        hero_frame.add_overlay(&portrait);
 
         // Draw the fade across the actual hero allocation. A CSS gradient on
         // an empty overlay box did not reliably cover the photograph.
@@ -411,13 +452,19 @@ impl CinematicHome {
                 });
             let (r, g, b) = (f64::from(color.red()), f64::from(color.green()), f64::from(color.blue()));
             let fade = gtk::cairo::LinearGradient::new(0.0, 0.0, f64::from(width), 0.0);
-            for (stop, alpha) in [(0.0, 1.0), (0.40, 1.0), (0.49, 0.92), (0.61, 0.38), (0.76, 0.0), (1.0, 0.0)] {
+            for (stop, alpha) in [(0.0, 1.0), (0.28, 0.98), (0.43, 0.90), (0.57, 0.48), (0.75, 0.0), (1.0, 0.0)] {
                 fade.add_color_stop_rgba(stop, r, g, b, alpha);
             }
             cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
             if cr.set_source(&fade).is_ok() {
                 let _ = cr.fill();
             }
+            let bottom = gtk::cairo::LinearGradient::new(0.0, 0.0, 0.0, f64::from(height));
+            bottom.add_color_stop_rgba(0.0, r, g, b, 0.0);
+            bottom.add_color_stop_rgba(0.70, r, g, b, 0.0);
+            bottom.add_color_stop_rgba(1.0, r, g, b, 1.0);
+            cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
+            if cr.set_source(&bottom).is_ok() { let _ = cr.fill(); }
         });
         hero_frame.add_overlay(&gradient);
 
@@ -594,7 +641,7 @@ impl CinematicHome {
             hero_frame.set_size_request(-1, px(340.0));
             glib::ControlFlow::Continue
         });
-        Self { hero, cards, summary, resume, latest_edit }
+        Self { hero, portrait, portrait_image, cards, summary, resume, latest_edit }
     }
 
     fn populate(&self, snapshot: &Snapshot) {
@@ -603,12 +650,32 @@ impl CinematicHome {
         let featured = data.favorites.iter().chain(&data.added).chain(&data.edited)
             .filter_map(|photo| snapshot.images.get(&photo.id))
             .max_by_key(|image| (image.width >= image.height, i64::from(image.width) * i64::from(image.height), image.width));
-        self.hero.set_content_fit(if featured.is_some_and(|image| image.height > image.width) {
-            gtk::ContentFit::Contain
+        // A portrait gets a blurred full-width backdrop and a sharp,
+        // feathered foreground. All inputs come from the existing cache.
+        if let Some(image) = featured.filter(|image| image.height > image.width) {
+            let bytes = glib::Bytes::from_owned(image.pixels.clone());
+            let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_bytes(
+                &bytes, gtk::gdk_pixbuf::Colorspace::Rgb, true, 8,
+                image.width, image.height, image.width * 4,
+            );
+            let rgba = image::RgbaImage::from_raw(image.width as u32, image.height as u32, image.pixels.clone());
+            if let Some(rgba) = rgba {
+                // Downsample before blurring: bounded work even on large caches.
+                let small = image::imageops::resize(&rgba, 96, 144, image::imageops::FilterType::Triangle);
+                let soft = image::imageops::blur(&small, 12.0);
+                let preview = Arc::new(PreviewImage { width: 96, height: 144, pixels: soft.into_raw() });
+                set_picture(&self.hero, Some(&preview));
+            } else {
+                set_picture(&self.hero, featured);
+            }
+            self.portrait_image.replace(Some(pixbuf));
+            self.portrait.set_visible(true);
+            self.portrait.queue_draw();
         } else {
-            gtk::ContentFit::Cover
-        });
-        set_picture(&self.hero, featured);
+            self.portrait_image.replace(None);
+            self.portrait.set_visible(false);
+            set_picture(&self.hero, featured);
+        }
         let latest = data.edited.iter().find(|photo| {
             !photo.history_caption.as_deref().unwrap_or("").starts_with("Collage")
         }).map(|photo| photo.id);

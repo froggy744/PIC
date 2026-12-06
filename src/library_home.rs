@@ -24,9 +24,20 @@ const HOME_CSS: &str = r#"
   background: @card_bg_color;
 }
 .home-cinema-gradient {
-  background-image: linear-gradient(to right, @card_bg_color 0%, @card_bg_color 35%, alpha(@card_bg_color, 0.92) 46%, alpha(@card_bg_color, 0.0) 82%);
+  background-image: linear-gradient(to right, @card_bg_color 0%, @card_bg_color 35%,  @card_bg_color 42%, alpha(@card_bg_color, 0.85) 50%, alpha(@card_bg_color, 0.0) 78%);
 }
-.home-cinema-title { font-size: 27px; font-weight: 700; }
+.home-cinema-title { font-size: 26px; font-weight: 700; }
+.home-cinema-heading { font-size: 20px; font-weight: 700; }
+.home-cinema-action { font-size: 13px; }
+.home-cinema-summary { font-size: 12px; }
+.home-cinema-medium .home-cinema-title { font-size: 36px; }
+.home-cinema-medium .home-cinema-heading { font-size: 26px; }
+.home-cinema-medium .home-cinema-action, .home-cinema-medium .home-cinema-caption { font-size: 15px; }
+.home-cinema-medium .home-cinema-summary { font-size: 14px; }
+.home-cinema-large .home-cinema-title { font-size: 46px; }
+.home-cinema-large .home-cinema-heading { font-size: 32px; }
+.home-cinema-large .home-cinema-action, .home-cinema-large .home-cinema-caption { font-size: 18px; }
+.home-cinema-large .home-cinema-summary { font-size: 16px; }
 .home-cinema-card { padding: 0; border-radius: 10px; }
 .home-cinema-thumb { border-radius: 10px; background: @card_bg_color; }
 .home-cinema-caption { font-size: 13px; font-weight: 600; }
@@ -105,7 +116,7 @@ impl LibraryHome {
         content.set_margin_bottom(24);
         content.set_margin_start(28);
         content.set_margin_end(28);
-        let cinematic = CinematicHome::new(&content, &navigate, &edit_photo);
+        let cinematic = CinematicHome::new(&root, &content, &navigate, &edit_photo);
         let status = gtk::Label::new(Some("Loading library…"));
         status.add_css_class("dim-label");
         content.append(&status);
@@ -361,14 +372,15 @@ fn worker(
 }
 
 impl CinematicHome {
-    fn new(content: &gtk::Box, navigate: &Navigate, edit_photo: &PhotoCommand) -> Self {
+    fn new(root: &gtk::ScrolledWindow, content: &gtk::Box, navigate: &Navigate, edit_photo: &PhotoCommand) -> Self {
         let hero_frame = gtk::Overlay::new();
         hero_frame.add_css_class("home-cinema-hero");
         hero_frame.set_overflow(gtk::Overflow::Hidden);
         hero_frame.set_size_request(-1, 360);
         hero_frame.set_hexpand(true);
+        hero_frame.set_vexpand(false);
 
-        let backing = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let backing = gtk::Grid::new();
         let left = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let hero = gtk::Picture::new();
         hero.set_can_shrink(true);
@@ -376,9 +388,10 @@ impl CinematicHome {
         hero.set_size_request(1, 1);
         left.set_hexpand(true);
         hero.set_hexpand(true);
-        backing.set_homogeneous(true);
-        backing.append(&left);
-        backing.append(&hero);
+        hero.set_vexpand(true);
+        backing.set_column_homogeneous(true);
+        backing.attach(&left, 0, 0, 2, 1);
+        backing.attach(&hero, 2, 0, 3, 1);
         hero_frame.set_child(Some(&backing));
 
         let gradient = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -397,13 +410,14 @@ impl CinematicHome {
         let brand = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         brand.set_halign(gtk::Align::Start);
         let manager = libadwaita::StyleManager::default();
+        let mut logos = Vec::new();
         for (svg, dark) in [
             (include_bytes!("../logo/logo-big-SVG.svg").as_slice(), true),
             (include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(), false),
         ] {
             let loader = gtk::gdk_pixbuf::PixbufLoader::with_type("svg");
             let pixbuf = loader.ok().and_then(|loader| {
-                loader.set_size(180, 99);
+                loader.set_size(640, 352);
                 loader.write(svg).ok()?;
                 loader.close().ok()?;
                 loader.pixbuf()
@@ -419,6 +433,7 @@ impl CinematicHome {
             image.set_can_shrink(true);
             image.set_tooltip_text(Some("PIC — Personal Image Catalogue"));
             brand.append(&image);
+            logos.push(image.clone());
             let binding = manager.bind_property("dark", &image, "visible").sync_create();
             if dark {
                 binding.build();
@@ -427,13 +442,16 @@ impl CinematicHome {
             }
         }
         copy.append(&brand);
-        let title = gtk::Label::new(Some("Rediscover your\nphotography."));
+        let title = gtk::Label::new(Some("Rediscover your photography."));
+        title.set_wrap(true);
+        title.set_max_width_chars(26);
         title.add_css_class("home-cinema-title");
         title.set_xalign(0.0);
         copy.append(&title);
         let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let browse = gtk::Button::with_label("Browse Photos");
         browse.add_css_class("suggested-action");
+        browse.add_css_class("home-cinema-action");
         {
             let navigate = navigate.clone();
             browse.connect_clicked(move |_| navigate(SidebarFilter::All));
@@ -441,6 +459,7 @@ impl CinematicHome {
         actions.append(&browse);
         let resume = gtk::Button::with_label("Continue Editing");
         resume.set_sensitive(false);
+        resume.add_css_class("home-cinema-action");
         let latest_edit = Rc::new(Cell::new(None));
         {
             let latest_edit = latest_edit.clone();
@@ -457,17 +476,18 @@ impl CinematicHome {
         content.append(&hero_frame);
 
         let heading = gtk::Label::new(Some("Explore your library"));
-        heading.add_css_class("title-2");
+        heading.add_css_class("home-cinema-heading");
         heading.set_xalign(0.0);
         content.append(&heading);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
         row.set_homogeneous(true);
         let mut cards = Vec::new();
-        for (label, destination) in [
-            ("Recently Added", SidebarFilter::RecentlyAdded),
-            ("Recently Edited", SidebarFilter::History),
-            ("Favourites", SidebarFilter::Favorites),
-            ("Albums", SidebarFilter::Albums),
+        let mut frames = Vec::new();
+        for (label, destination, icon) in [
+            ("Recently Added", SidebarFilter::RecentlyAdded, "image-x-generic-symbolic"),
+            ("Recently Edited", SidebarFilter::History, "document-edit-symbolic"),
+            ("Favourites", SidebarFilter::Favorites, "emblem-favorite-symbolic"),
+            ("Albums", SidebarFilter::Albums, "folder-symbolic"),
         ] {
             let button = gtk::Button::new();
             button.add_css_class("flat");
@@ -482,12 +502,15 @@ impl CinematicHome {
             picture.set_can_shrink(true);
             picture.set_content_fit(gtk::ContentFit::Cover);
             picture.set_size_request(1, 1);
-            let placeholder = gtk::Image::from_icon_name("image-x-generic-symbolic");
+            let placeholder = gtk::Image::from_icon_name(icon);
             placeholder.set_pixel_size(24);
             placeholder.add_css_class("dim-label");
             frame.set_child(Some(&placeholder));
             frame.add_overlay(&picture);
+            picture.set_halign(gtk::Align::Fill);
+            picture.set_valign(gtk::Align::Fill);
             picture.set_can_target(false);
+            frames.push(frame.clone());
             body.append(&frame);
             let caption = gtk::Label::new(Some(label));
             caption.add_css_class("home-cinema-caption");
@@ -504,7 +527,57 @@ impl CinematicHome {
         content.append(&row);
         let summary = gtk::Label::new(None);
         summary.add_css_class("dim-label");
+        summary.add_css_class("home-cinema-summary");
         content.append(&summary);
+
+        // Use the viewport allocation, not physical monitor pixels. Only
+        // change geometry when the viewport actually changes size.
+        let weak_content = content.downgrade();
+        let resume_for_resize = resume.clone();
+        let mut previous = (0, 0);
+        root.add_tick_callback(move |root, _| {
+            let Some(content) = weak_content.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if !content.is_mapped() {
+                return glib::ControlFlow::Continue;
+            }
+            let size = (root.width(), root.height());
+            if size == previous || size.0 <= 0 || size.1 <= 0 {
+                return glib::ControlFlow::Continue;
+            }
+            previous = size;
+            let (w, h) = size;
+            let scale = (f64::from(w) / 1100.0).min(f64::from(h) / 650.0).clamp(0.75, 1.85);
+            let px = |base: f64| (base * scale).round() as i32;
+            content.remove_css_class("home-cinema-medium");
+            content.remove_css_class("home-cinema-large");
+            if scale >= 1.6 {
+                content.add_css_class("home-cinema-large");
+            } else if scale >= 1.2 {
+                content.add_css_class("home-cinema-medium");
+            }
+            let margin = px(24.0);
+            content.set_margin_top(margin);
+            content.set_margin_bottom(margin);
+            content.set_margin_start(margin);
+            content.set_margin_end(margin);
+            content.set_spacing(px(16.0));
+            copy.set_margin_start(px(32.0));
+            copy.set_spacing(px(12.0));
+            actions.set_spacing(px(8.0));
+            for logo in &logos {
+                logo.set_size_request(px(180.0), px(99.0));
+            }
+            browse.set_size_request(-1, px(36.0));
+            resume_for_resize.set_size_request(-1, px(36.0));
+            row.set_spacing(px(14.0));
+            for frame in &frames {
+                frame.set_size_request(1, px(145.0));
+            }
+            hero_frame.set_size_request(-1, px(340.0));
+            glib::ControlFlow::Continue
+        });
         Self { hero, cards, summary, resume, latest_edit }
     }
 

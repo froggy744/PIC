@@ -12,6 +12,9 @@ use gtk4 as gtk;
 use crate::{db, photo_object::PhotoObject, sidebar::SidebarFilter, thumbnail_display};
 
 mod scrapbook;
+mod setup;
+pub(crate) use setup::HomeSetupActions;
+use setup::SetupHome;
 use scrapbook::ScrapbookDashboard;
 
 type OpenPhoto = Rc<dyn Fn(Vec<PhotoObject>, usize, bool)>;
@@ -103,6 +106,7 @@ impl LibraryHome {
         open: OpenPhoto,
         edit_photo: PhotoCommand,
         export_photo: PhotoCommand,
+        setup_actions: HomeSetupActions,
     ) -> Self {
         if let Some(display) = gtk::gdk::Display::default() {
             install_home_css(&display);
@@ -140,7 +144,14 @@ impl LibraryHome {
         let pages = gtk::Box::new(gtk::Orientation::Vertical, 0);
         pages.append(&content);
         pages.append(&scrapbook.root);
-        root.set_child(Some(&pages));
+        let setup = SetupHome::new(setup_actions);
+        let presentations = gtk::Stack::new();
+        presentations.set_hhomogeneous(false);
+        presentations.set_vhomogeneous(false);
+        presentations.add_named(&pages, Some("library"));
+        presentations.add_named(&setup.root, Some("setup"));
+        presentations.set_visible_child_name("library");
+        root.set_child(Some(&presentations));
 
         let database = Rc::new(std::cell::RefCell::new(database));
         let (requests, receiver) = mpsc::sync_channel::<HomeRequest>(1);
@@ -199,7 +210,13 @@ impl LibraryHome {
                 }
                 match result {
                     Ok(Some(snapshot)) => {
-                        cinematic.populate(&snapshot);
+                        if snapshot.data.photo_count == 0 {
+                            setup.activate();
+                            presentations.set_visible_child_name("setup");
+                        } else {
+                            presentations.set_visible_child_name("library");
+                            cinematic.populate(&snapshot);
+                        }
                         if scrapbook_for_tick.accepts_snapshot(&snapshot) {
                             scrapbook_for_tick.populate(&snapshot, &navigate, &open);
                         } else {

@@ -165,6 +165,7 @@ fn home_page_sections_navigation_and_favorite_refresh() {
             Rc::new(move |id| edits.borrow_mut().push(id))
         },
         Rc::new(|_| {}),
+        HomeSetupActions::default(),
     );
     let window = gtk::Window::new();
     window.set_default_size(900, 700);
@@ -218,6 +219,54 @@ fn home_page_sections_navigation_and_favorite_refresh() {
     }
     drop(connection);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn empty_home_setup_actions_and_transition() {
+    libadwaita::init().unwrap();
+    let (path, connection) = fixture();
+    connection.execute("DELETE FROM photos", []).unwrap();
+    let calls = Rc::new(Cell::new(0));
+    let home = LibraryHome::new(path.clone(), Rc::new(|_| {}), Rc::new(|_, _, _| {}),
+        Rc::new(|_| {}), Rc::new(|_| {}), HomeSetupActions {
+            add_folder: {
+                let calls = calls.clone();
+                Rc::new(move || calls.set(calls.get() + 1))
+            },
+            ..HomeSetupActions::default()
+        });
+    let window = gtk::Window::new();
+    window.set_default_size(1100, 700);
+    window.set_child(Some(&home.root));
+    window.present();
+    let context = glib::MainContext::default();
+    let wait = |ready: &dyn Fn() -> bool| {
+        let start = std::time::Instant::now();
+        while !ready() && start.elapsed() < Duration::from_secs(8) {
+            context.iteration(false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(ready());
+    };
+    let visible_label = |text: &str| {
+        let mut labels = Vec::<gtk::Label>::new();
+        collect(home.root.upcast_ref(), &mut labels);
+        labels.iter().any(|l| l.is_mapped() && l.text().as_str() == text)
+    };
+    wait(&|| visible_label("Welcome to PIC"));
+    let mut buttons = Vec::<gtk::Button>::new();
+    collect(home.root.upcast_ref(), &mut buttons);
+    buttons.iter().find(|b| b.tooltip_text().as_deref() == Some("Next introduction")).unwrap().emit_clicked();
+    assert!(visible_label("Bring your photos together"));
+    buttons.iter().find(|b| b.is_mapped() && b.label().as_deref() == Some("Add Folder")).unwrap().emit_clicked();
+    assert_eq!(calls.get(), 1);
+    connection.execute("INSERT INTO photos(id,path) VALUES (10,'/fixture/photo.jpg')", []).unwrap();
+    wait(&|| visible_label("Explore your library"));
+    window.destroy();
+    drop(home);
+    drop(connection);
+    let _ = std::fs::remove_file(path);
 }
 
 /// Visual regression fixture for the actual GTK Scrapbook layout. The test

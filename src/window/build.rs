@@ -79,14 +79,18 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // The sidebar counts whole albums (never under a rating left saved by
     // the last session; it is reset below).
     let albums = AlbumList::sidebar_albums(&connection.borrow());
-    let initial_filter = session.view(SessionEntry::Startup, &folders, &albums);
+    let sidebar_counts = db::sidebar_counts(&connection.borrow()).unwrap_or_default();
+    let initial_filter = if sidebar_counts.photos == 0 {
+        sidebar::SidebarFilter::Library
+    } else {
+        session.view(SessionEntry::Startup, &folders, &albums)
+    };
     let saved_view_photo_id = session.view_anchor;
     // "Activated" means the photo most recently opened in the viewer. Keep
     // that identity separate from ordinary selection and viewport scrolling.
     let last_activated_photo_id = Rc::new(Cell::new(session.activated_photo));
     let saved_view_scroll = session.gallery_scroll;
     let saved_albums_scroll = session.albums_scroll;
-    let sidebar_counts = db::sidebar_counts(&connection.borrow()).unwrap_or_default();
     crate::startup_trace::mark("startup_catalog_metadata", Some(startup_catalog_started));
     let sort = Rc::new(Cell::new(PhotoSort {
         field: SortField::from_key(
@@ -2383,6 +2387,28 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         },
         open_edit.clone(),
         scrapbook_export_photo,
+        crate::library_home::HomeSetupActions {
+            add_folder: {
+                let slot = import_folder_slot.clone();
+                Rc::new(move || {
+                    if let Some(callback) = slot.borrow().as_ref() { callback(); }
+                })
+            },
+            import_photos: {
+                let slot = sd_import_slot.clone();
+                Rc::new(move || {
+                    if let Some(callback) = slot.borrow().as_ref() { callback(); }
+                })
+            },
+            open_library: {
+                let settings = present_settings.clone();
+                Rc::new(move || settings(Some("database")))
+            },
+            appearance: {
+                let settings = present_settings.clone();
+                Rc::new(move || settings(Some("themes")))
+            },
+        },
     );
     crate::startup_trace::mark("library_home_widgets_done", Some(build_started));
     main_stack.add_named(&library_home.root, Some("library"));
@@ -5567,20 +5593,8 @@ fn start_photo_export_single(
     }
     window.add_action(&getting_started);
     open_files::install(&window, &lightbox, &connection, &front);
-    {
-        let owner = Rc::downgrade(&onboarding);
-        let presented = Rc::new(Cell::new(false));
-        window.connect_map(move |_| {
-            if !presented.replace(true) {
-                let owner = owner.clone();
-                glib::idle_add_local_once(move || {
-                    if let Some(owner) = owner.upgrade() {
-                        owner.present_on_startup();
-                    }
-                });
-            }
-        });
-    }
+    // First-launch onboarding is now part of Library Home. The explicit
+    // Getting Started action retains the legacy guided recovery/tour entry.
 
     #[cfg(target_os="linux")]
     add_network_share_slot.replace(Some(Rc::new(move || {
@@ -5867,7 +5881,11 @@ fn start_photo_export_single(
             let albums = db::albums(&new_connection).map_err(|error| error.to_string())?;
             let counts = db::sidebar_counts(&new_connection).unwrap_or_default();
             let new_session = SessionState::load(&new_connection);
-            let new_filter = new_session.view(SessionEntry::LibrarySwitch, &folders, &albums);
+            let new_filter = if counts.photos == 0 {
+                sidebar::SidebarFilter::Library
+            } else {
+                new_session.view(SessionEntry::LibrarySwitch, &folders, &albums)
+            };
             let new_sort = PhotoSort {
                 field: SortField::from_key(
                     &db::setting(&new_connection, SORT_FIELD_SETTING_KEY)

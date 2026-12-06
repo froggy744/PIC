@@ -476,6 +476,8 @@ fn half_size_develop_matches_full_size_a8() {
 #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
 fn the_drag_draft_matches_the_released_frame() {
     use crate::develop::{scene2_draft_rgba8, scene2_rgba8, DevelopSize, Scene2Settings};
+    // The editor is open: developed frames are kept (`crate::full_resolution`).
+    let _editor = crate::full_resolution::FullResolutionUse::acquire();
     let settings = Scene2Settings {
         exposure: 0.7,
         temperature: 0.3,

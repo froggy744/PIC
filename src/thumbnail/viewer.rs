@@ -502,6 +502,17 @@ fn viewer_nef_source_cache_lookup(
     Some((image, target_width, target_height, raw_fallback))
 }
 
+/// Take every frame out of the Legacy1 NEF source cache (the last viewer
+/// pane or editor closed; see `crate::full_resolution`).
+pub fn release_viewer_nef_sources() -> crate::full_resolution::Released {
+    let frames: Vec<ViewerNefSourceCacheEntry> = VIEWER_NEF_SOURCE_CACHE
+        .get()
+        .map(|cache| cache.lock().unwrap_or_else(|e| e.into_inner()).drain(..).collect())
+        .unwrap_or_default();
+    let bytes = frames.iter().map(|entry| entry.bytes).sum();
+    crate::full_resolution::Released::new(frames, bytes)
+}
+
 fn viewer_nef_source_cache_insert(
     path: &Path,
     source_width: u32,

@@ -128,6 +128,12 @@ fn camera_image(
     })
 }
 
+/// Take every developed frame out of the cache (the last viewer pane or
+/// editor closed; see `crate::full_resolution`).
+pub fn release_cached_frames() -> crate::full_resolution::Released {
+    cache::release_all()
+}
+
 /// A RAW file for rawler: a local path is mapped; a remote reference
 /// (`smb://`, `nfs://`, other GIO URIs) is read whole through `source`.
 fn raw_source(path: &std::path::Path) -> anyhow::Result<rawler::rawsource::RawSource> {
@@ -255,6 +261,8 @@ mod tests {
     #[test]
     #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
     fn a_36_and_45_megapixel_frame_is_kept_for_edits_and_drafts() {
+        // The editor is open: developed frames are kept (`crate::full_resolution`).
+        let _editor = crate::full_resolution::FullResolutionUse::acquire();
         let fixtures = std::path::PathBuf::from(std::env::var("PIC_RAW_FIXTURES").unwrap());
         for name in ["Nikon_D800.NEF", "Nikon_D850.NEF"] {
             let path = fixtures.join(name);
@@ -272,6 +280,8 @@ mod tests {
     #[test]
     #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
     fn a_developed_frame_is_reused_not_demosaiced_again() {
+        // The editor is open: developed frames are kept (`crate::full_resolution`).
+        let _editor = crate::full_resolution::FullResolutionUse::acquire();
         let fixtures = std::path::PathBuf::from(std::env::var("PIC_RAW_FIXTURES").unwrap());
         let path = fixtures.join("private/DSC_1255.NEF");
         let first = camera_image(&path, &|| false).unwrap();
@@ -289,6 +299,8 @@ mod tests {
     #[test]
     #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
     fn a_draft_uses_the_developed_frame_and_never_develops() {
+        // The editor is open: developed frames are kept (`crate::full_resolution`).
+        let _editor = crate::full_resolution::FullResolutionUse::acquire();
         let fixtures = std::path::PathBuf::from(std::env::var("PIC_RAW_FIXTURES").unwrap());
         // A private copy: no other test can have developed this path.
         let path = std::env::temp_dir().join(format!("pic-draft-{}.NEF", std::process::id()));

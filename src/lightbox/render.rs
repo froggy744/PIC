@@ -1226,6 +1226,26 @@ fn display_texture_cache_insert(
     }
 }
 
+/// The pane closed: drop its display textures larger than its fit size
+/// (zoomed and 1:1 renders, up to the full photo). Fit-sized ones stay, so
+/// reopening and navigation stay instant. Returns the bytes dropped.
+fn display_texture_cache_release_zoomed(
+    cache: &DisplayTextureCache,
+    fit_width: u32,
+    fit_height: u32,
+) -> usize {
+    let fit_area = u64::from(fit_width) * u64::from(fit_height);
+    let mut released = 0;
+    cache.borrow_mut().retain(|entry| {
+        let zoomed = u64::from(entry.target_width) * u64::from(entry.target_height) > fit_area;
+        if zoomed {
+            released += entry.bytes;
+        }
+        !zoomed
+    });
+    released
+}
+
 /// Restore the processed, fit-sized lightbox texture after leaving 1:1 mode.
 /// Full-resolution effects such as sharpening and grain are scale-sensitive;
 /// scaling the native render in GTK does not match the dedicated fit render.

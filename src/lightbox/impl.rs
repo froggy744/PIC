@@ -25,6 +25,29 @@ impl Lightbox {
             index.clone(),
             display_texture_cache.clone(),
         );
+        // Full-resolution buffers (the developed RAW frame, native and
+        // zoomed textures) live only while the viewer shows a photo
+        // (`crate::full_resolution`); every close path hides the root.
+        {
+            let full_resolution: Rc<RefCell<Option<crate::full_resolution::FullResolutionUse>>> =
+                Rc::default();
+            let native_texture = pane.native_texture.clone();
+            let display_texture_cache = display_texture_cache.clone();
+            root.connect_notify_local(Some("visible"), move |root, _| {
+                if root.is_visible() {
+                    full_resolution
+                        .borrow_mut()
+                        .get_or_insert_with(crate::full_resolution::FullResolutionUse::acquire);
+                    return;
+                }
+                native_texture.borrow_mut().take();
+                let (fit_width, fit_height, ..) = viewer_decode_target(root, 0, false);
+                let released =
+                    display_texture_cache_release_zoomed(&display_texture_cache, fit_width, fit_height);
+                viewer_trace(format!("cache_release_zoomed bytes={released}"));
+                full_resolution.borrow_mut().take();
+            });
+        }
         let pane_id = pane.id;
         let picture = pane.picture.clone();
         let picture_viewport = pane.picture_viewport.clone();

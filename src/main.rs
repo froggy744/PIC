@@ -7,6 +7,7 @@ mod db;
 mod develop;
 mod diagnostics;
 mod edit;
+mod full_resolution;
 mod grid;
 mod image_format;
 mod infobar;

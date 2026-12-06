@@ -19,6 +19,9 @@ use super::model::{
 
 pub struct EditEditor {
     pub root: gtk::Box,
+    /// Keeps the developed RAW frame while the editor is open; dropped with
+    /// the editor (`crate::full_resolution`).
+    _full_resolution: crate::full_resolution::FullResolutionUse,
     photo_id: i64,
     back_button: gtk::Button,
     fit_action: Rc<dyn Fn()>,
@@ -3573,6 +3576,7 @@ pub fn build(
 
     EditEditor {
         root,
+        _full_resolution: crate::full_resolution::FullResolutionUse::acquire(),
         photo_id: photo.id(),
         back_button: back,
         fit_action,

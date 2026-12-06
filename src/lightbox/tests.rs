@@ -36,6 +36,64 @@ mod viewer_presentation_tests {
 
     #[test]
     #[ignore = "requires a GTK display; run individually"]
+    fn closing_the_viewer_releases_its_full_resolution_buffers() {
+        gtk::init().unwrap();
+        let lightbox = Lightbox::new();
+        let window = gtk::Window::new();
+        window.set_default_size(400, 300);
+        window.set_child(Some(&lightbox.root));
+        window.present();
+        let context = glib::MainContext::default();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while lightbox.root.width() == 0 && Instant::now() < deadline {
+            context.iteration(false);
+        }
+        assert!(!crate::full_resolution::active(), "nothing is open yet");
+        lightbox.root.set_visible(true);
+        assert!(crate::full_resolution::active(), "an open viewer keeps full-resolution frames");
+
+        let bytes = glib::Bytes::from_owned(vec![255u8; 4]);
+        let texture = gtk::gdk::MemoryTexture::new(1, 1, gtk::gdk::MemoryFormat::R8g8b8a8, &bytes, 4);
+        let (fit_width, fit_height, ..) = viewer_decode_target(&lightbox.root, 0, false);
+        let cache = &lightbox.pane.display_texture_cache;
+        let insert = |path: &str, width: u32, height: u32| {
+            display_texture_cache_insert(
+                cache, path.into(), 1, 1, 0, String::new(), width, height, texture.clone(),
+            )
+        };
+        insert("/test/fit.jpg", fit_width, fit_height);
+        // A quarter-turned photo's fit target swaps its bounds.
+        insert("/test/turned.jpg", fit_height, fit_width);
+        insert("/test/zoomed.jpg", fit_width * 3, fit_height * 3);
+        insert("/test/native.jpg", u32::MAX, u32::MAX);
+        *lightbox.pane.native_texture.borrow_mut() = Some(NativeTextureCache {
+            path: "/test/native.jpg".into(),
+            mtime: 1,
+            size_bytes: 1,
+            rotation: 0,
+            edit_recipe: String::new(),
+            texture: texture.clone(),
+        });
+
+        lightbox.close();
+        assert!(!crate::full_resolution::active(), "the last viewer closed");
+        assert!(lightbox.pane.native_texture.borrow().is_none());
+        let kept: Vec<String> = cache.borrow().iter().map(|entry| entry.path.clone()).collect();
+        assert_eq!(kept.len(), 2, "fit-sized textures stay for reopening: {kept:?}");
+        assert!(kept.iter().all(|path| path == "/test/fit.jpg" || path == "/test/turned.jpg"));
+
+        // Reopening starts a new use; a second pane (Compare) keeps it alive.
+        lightbox.root.set_visible(true);
+        let other = Lightbox::new();
+        other.root.set_visible(true);
+        lightbox.close();
+        assert!(crate::full_resolution::active(), "the other pane is still open");
+        other.close();
+        assert!(!crate::full_resolution::active());
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run individually"]
     fn changed_source_does_not_reuse_native_texture() {
         gtk::init().unwrap();
         let lightbox = Lightbox::new();

@@ -7,7 +7,9 @@
 //! the develop size or the colour profile changes. Bytes are budgeted (LRU),
 //! except that the newest frame is always kept, alone if it is larger than
 //! the whole budget (45.8: 36–45 MP cameras); a
-//! failed or cancelled develop is never inserted.
+//! failed or cancelled develop is never inserted. Frames are kept only while
+//! a viewer pane or the editor is open, and all are released once the last
+//! one closes (`crate::full_resolution`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -123,6 +125,11 @@ impl DevelopCache {
         Some(image)
     }
 
+    /// Take every frame out (the caller drops them).
+    fn take_all(&mut self) -> Vec<Arc<CameraImage>> {
+        self.entries.drain(..).map(|e| e.image).collect()
+    }
+
     fn insert(&mut self, key: DevelopKey, image: Arc<CameraImage>) {
         self.entries.retain(|e| e.key != key);
         // The newest frame is always kept, even past the budget (a 36–45 MP
@@ -140,12 +147,21 @@ impl DevelopCache {
 static CACHE: Mutex<DevelopCache> = Mutex::new(DevelopCache::new(BUDGET_BYTES));
 
 /// The cached frame for `key`, or develop it with `develop` (outside the
-/// lock, so other photos stay available meanwhile) and keep it.
+/// lock, so other photos stay available meanwhile). The new frame is kept
+/// while a viewer pane or the editor is open; a thumbnail or batch export
+/// develops with nothing open and does not keep it.
 pub(super) fn get_or_develop(
     key: DevelopKey,
     develop: impl FnOnce() -> Result<CameraImage>,
 ) -> Result<Arc<CameraImage>> {
-    get_or_develop_in(&CACHE, key, develop)
+    get_or_develop_in(&CACHE, key, develop, crate::full_resolution::active)
+}
+
+/// Take every frame out of the cache (the last viewer or editor closed).
+pub(super) fn release_all() -> crate::full_resolution::Released {
+    let frames = CACHE.lock().unwrap_or_else(|e| e.into_inner()).take_all();
+    let bytes = frames.iter().map(|f| f.bytes()).sum();
+    crate::full_resolution::Released::new(frames, bytes)
 }
 
 /// The cached frame for `key`, never developing one.
@@ -157,6 +173,7 @@ fn get_or_develop_in(
     cache: &Mutex<DevelopCache>,
     key: DevelopKey,
     develop: impl FnOnce() -> Result<CameraImage>,
+    keep: impl Fn() -> bool,
 ) -> Result<Arc<CameraImage>> {
     if let Some(image) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         if std::env::var_os("PICASA_TRACE").is_some() {
@@ -169,10 +186,13 @@ fn get_or_develop_in(
         return Ok(image);
     }
     let image = Arc::new(develop()?);
-    cache
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key, Arc::clone(&image));
+    // Asked after developing: a viewer that closed meanwhile keeps nothing.
+    if keep() {
+        cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, Arc::clone(&image));
+    }
     Ok(image)
 }
 
@@ -215,26 +235,26 @@ mod tests {
             Ok(frame(10))
         };
         for name in ["a", "b", "c"] {
-            get_or_develop_in(&cache, key(name), develop).unwrap();
+            get_or_develop_in(&cache, key(name), develop, || true).unwrap();
         }
-        get_or_develop_in(&cache, key("a"), develop).unwrap(); // a is now newest
-        get_or_develop_in(&cache, key("d"), develop).unwrap(); // evicts b
+        get_or_develop_in(&cache, key("a"), develop, || true).unwrap(); // a is now newest
+        get_or_develop_in(&cache, key("d"), develop, || true).unwrap(); // evicts b
         assert_eq!(develops.get(), 4);
         assert!(cache.lock().unwrap().bytes() <= 400);
-        get_or_develop_in(&cache, key("a"), develop).unwrap();
-        get_or_develop_in(&cache, key("c"), develop).unwrap();
+        get_or_develop_in(&cache, key("a"), develop, || true).unwrap();
+        get_or_develop_in(&cache, key("c"), develop, || true).unwrap();
         assert_eq!(develops.get(), 4, "a and c stayed");
-        get_or_develop_in(&cache, key("b"), develop).unwrap();
+        get_or_develop_in(&cache, key("b"), develop, || true).unwrap();
         assert_eq!(develops.get(), 5, "b was evicted");
         // Larger than the whole budget (a 36–45 MP frame, 45.8): it is the
         // photo being viewed or edited, so it is kept alone, never
         // developed again while it stays the most recent.
-        let big = get_or_develop_in(&cache, key("big"), || Ok(frame(40))).unwrap();
+        let big = get_or_develop_in(&cache, key("big"), || Ok(frame(40)), || true).unwrap();
         assert_eq!(big.pixels.len(), 40);
         assert_eq!(cache.lock().unwrap().entries.len(), 1);
-        get_or_develop_in(&cache, key("big"), || panic!("kept")).unwrap();
+        get_or_develop_in(&cache, key("big"), || panic!("kept"), || true).unwrap();
         // The next photo replaces it: one oversized frame at most.
-        get_or_develop_in(&cache, key("a"), develop).unwrap();
+        get_or_develop_in(&cache, key("a"), develop, || true).unwrap();
         assert!(cache.lock().unwrap().bytes() <= 400);
     }
 
@@ -273,10 +293,10 @@ mod tests {
             ..base.clone()
         });
         for variant in &variants {
-            get_or_develop_in(&cache, variant.clone(), develop).unwrap();
+            get_or_develop_in(&cache, variant.clone(), develop, || true).unwrap();
         }
         assert_eq!(develops.get(), variants.len(), "every change is a miss");
-        get_or_develop_in(&cache, base, develop).unwrap();
+        get_or_develop_in(&cache, base, develop, || true).unwrap();
         assert_eq!(develops.get(), variants.len(), "the same key hits");
     }
 
@@ -285,7 +305,7 @@ mod tests {
         let cache = Mutex::new(DevelopCache::new(10_000));
         let error = get_or_develop_in(&cache, key("x"), || {
             anyhow::bail!("cancelled at develop_demosaic")
-        })
+        }, || true)
         .err()
         .unwrap();
         assert_eq!(
@@ -297,8 +317,34 @@ mod tests {
         get_or_develop_in(&cache, key("x"), || {
             developed.set(true);
             Ok(frame(1))
-        })
+        }, || true)
         .unwrap();
         assert!(developed.get(), "the next request develops again");
+    }
+
+    #[test]
+    fn frames_are_kept_only_while_a_viewer_or_editor_is_open_and_released_after() {
+        let cache = Mutex::new(DevelopCache::new(10_000));
+        let develops = std::cell::Cell::new(0);
+        let develop = || {
+            develops.set(develops.get() + 1);
+            Ok(frame(10))
+        };
+        // Nothing open (a thumbnail or batch export): not kept.
+        get_or_develop_in(&cache, key("a"), develop, || false).unwrap();
+        get_or_develop_in(&cache, key("a"), develop, || false).unwrap();
+        assert_eq!(develops.get(), 2);
+        assert_eq!(cache.lock().unwrap().bytes(), 0);
+        // A viewer or the editor is open: kept and reused.
+        get_or_develop_in(&cache, key("a"), develop, || true).unwrap();
+        get_or_develop_in(&cache, key("b"), develop, || true).unwrap();
+        get_or_develop_in(&cache, key("a"), develop, || true).unwrap();
+        assert_eq!(develops.get(), 4);
+        // The last one closed: everything goes, and the next open develops.
+        let released = cache.lock().unwrap().take_all();
+        assert_eq!(released.iter().map(|f| f.bytes()).sum::<usize>(), 240);
+        assert_eq!(cache.lock().unwrap().bytes(), 0);
+        get_or_develop_in(&cache, key("a"), develop, || true).unwrap();
+        assert_eq!(develops.get(), 5);
     }
 }

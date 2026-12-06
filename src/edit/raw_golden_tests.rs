@@ -403,15 +403,19 @@ fn scene2_validates_on_real_photos() {
 }
 /// CIE L*a*b* (D65) of an 8-bit sRGB pixel, in f64.
 pub(super) fn lab(p: &image::Rgba<u8>) -> [f64; 3] {
-    let linear = |v: u8| {
-        let v = f64::from(v) / 255.0;
+    lab_encoded([0, 1, 2].map(|c| f64::from(p[c]) / 255.0))
+}
+
+/// CIE L*a*b* (D65) of sRGB-encoded values in 0..=1, unquantised.
+pub(super) fn lab_encoded(rgb: [f64; 3]) -> [f64; 3] {
+    let linear = |v: f64| {
         if v <= 0.04045 {
             v / 12.92
         } else {
             ((v + 0.055) / 1.055).powf(2.4)
         }
     };
-    let (r, g, b) = (linear(p[0]), linear(p[1]), linear(p[2]));
+    let (r, g, b) = (linear(rgb[0]), linear(rgb[1]), linear(rgb[2]));
     let x = (0.412_456_4 * r + 0.357_576_1 * g + 0.180_437_5 * b) / 0.950_47;
     let y = 0.212_672_9 * r + 0.715_152_2 * g + 0.072_175_0 * b;
     let z = (0.019_333_9 * r + 0.119_192_0 * g + 0.950_304_1 * b) / 1.088_83;

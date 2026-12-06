@@ -3849,7 +3849,7 @@ mod tests {
     #[test]
     #[ignore = "requires a GTK OpenGL display"]
     fn raw_sliders_reuse_the_camera_and_match_cpu_colour() {
-        use crate::edit::raw_golden_tests::{delta_e2000, lab};
+        use crate::edit::raw_golden_tests::{delta_e2000, lab, lab_encoded};
         gtk::init().unwrap();
         let size = 48usize;
         let pixels = (0..size * size)
@@ -3923,6 +3923,40 @@ mod tests {
             let p99 = errors[errors.len() * 99 / 100];
             assert!(mean < 0.5 && p99 < 1.5, "EV {ev}: mean {mean}, p99 {p99}");
             eprintln!("RAW EV {ev}: mean ΔE00 {mean:.3}, p99 {p99:.3}");
+
+            // The spec's gate is on the unquantised GPU output: read the
+            // RGBA16F target as float and compare with the CPU's f32 frame.
+            let mut floats = vec![0f32; size * size * 4];
+            unsafe {
+                gl::GetTexImage(
+                    gl::TEXTURE_2D,
+                    0,
+                    gl::RGBA,
+                    gl::FLOAT,
+                    floats.as_mut_ptr().cast(),
+                );
+            }
+            let encoded = |p: &[f32]| [0, 1, 2].map(|c| f64::from(p[c]));
+            let mut errors: Vec<_> = floats
+                .chunks_exact(4)
+                .zip(cpu.pixels())
+                .map(|(p, q)| delta_e2000(lab_encoded(encoded(p)), lab_encoded(encoded(&q.0))))
+                .collect();
+            errors.sort_by(f64::total_cmp);
+            let float_mean = errors.iter().sum::<f64>() / errors.len() as f64;
+            let float_p99 = errors[errors.len() * 99 / 100];
+            let max_levels = floats
+                .chunks_exact(4)
+                .zip(cpu.pixels())
+                .flat_map(|(p, q)| (0..3).map(move |c| (p[c] - q.0[c]).abs() * 255.0))
+                .fold(0f32, f32::max);
+            eprintln!(
+                "RAW EV {ev} float: mean ΔE00 {float_mean:.4}, p99 {float_p99:.4}, max {max_levels:.3} levels"
+            );
+            assert!(
+                float_mean < 0.5 && float_p99 < 1.5 && max_levels < 1.0,
+                "EV {ev} float: mean {float_mean}, p99 {float_p99}, max {max_levels} levels"
+            );
         }
         let context = canvas.area.context().unwrap();
         let (camera, target, fbo, program) = {
@@ -3939,6 +3973,125 @@ mod tests {
             assert_eq!(gl::IsTexture(target), gl::FALSE);
             assert_eq!(gl::IsFramebuffer(fbo), gl::FALSE);
             assert_eq!(gl::IsProgram(program), gl::FALSE);
+        }
+        window.close();
+    }
+
+    /// Candidate 47 Step 2: after the RAW pass the display stages run on
+    /// float data on both sides. The GPU frame at 1:1 against the CPU float
+    /// pipeline (`apply_tone_scaled` on the developed f32 frame), with
+    /// highlights above white in the source so the stage range matters.
+    #[test]
+    #[ignore = "requires a GTK OpenGL display"]
+    fn raw_display_stages_match_the_cpu_float_pipeline() {
+        gtk::init().unwrap();
+        let size = 48usize;
+        let pixels = (0..size * size)
+            .map(|i| {
+                [
+                    (i % size) as f32 / 24.0,
+                    (i / size) as f32 / 48.0,
+                    (i % 13) as f32 / 45.0,
+                ]
+            })
+            .collect();
+        let mut frame = crate::develop::test_camera(pixels, 5000.0);
+        frame.width = size as u32;
+        frame.height = size as u32;
+        let frame = std::sync::Arc::new(frame);
+        let canvas = LiveGpuCanvas::new();
+        let window = gtk::Window::new();
+        canvas.widget().set_size_request(size as i32, size as i32);
+        window.set_default_size(size as i32, size as i32);
+        window.set_child(Some(&canvas.widget()));
+        window.present();
+        let base = EditRecipe {
+            exposure: 0.4,
+            highlights: -0.3,
+            ..Default::default()
+        };
+        canvas.set_camera_source("fixture.nef", 0, &base, frame.clone(), 6);
+        canvas.set_raw_stage(true, false);
+        canvas.set_view(0.0, 0.0, size as f64, size as f64, 1.0, 0.0, 0.0);
+        let tone = EditRecipe {
+            contrast: 0.3,
+            saturation: 0.2,
+            vibrance: 0.2,
+            fill_light: 0.15,
+            shadows: 0.2,
+            whites: 0.15,
+            blacks: -0.1,
+            ..base.clone()
+        };
+        let cases = [
+            ("tone", tone.clone()),
+            (
+                "tone+sharpen",
+                EditRecipe {
+                    sharpen: 0.6,
+                    ..tone.clone()
+                },
+            ),
+            (
+                "clarity",
+                EditRecipe {
+                    clarity: 0.5,
+                    ..base.clone()
+                },
+            ),
+            // Sharpening overshoots white; the later grain must start from
+            // white, not from the overshoot (the GPU clamps every stage).
+            (
+                "bright+sharpen+grain",
+                EditRecipe {
+                    exposure: 1.5,
+                    sharpen: 1.0,
+                    grain: 0.7,
+                    ..base.clone()
+                },
+            ),
+        ];
+        for (name, recipe) in cases {
+            assert!(gpu_tone_supported(&recipe), "{name} must run on the GPU");
+            assert!(canvas.has_source_for("fixture.nef", 0, &recipe), "{name}");
+            canvas.set_recipe(&recipe);
+            canvas.request_readback();
+            let deadline = Instant::now() + std::time::Duration::from_secs(5);
+            let actual = loop {
+                if let Some(pixels) = canvas.take_readback() {
+                    break pixels;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "GL draw timed out: {:?}",
+                    canvas.state.borrow().failure
+                );
+                glib::MainContext::default().iteration(false);
+            };
+            let scale = canvas.widget().scale_factor().max(1) as usize;
+            assert_eq!(scale, 1, "run at device scale 1");
+            let gpu: Vec<u8> = actual.chunks_exact(size * 4).rev().flatten().copied().collect();
+            let developed = image::imageops::rotate90(&crate::develop::test_camera_render_float(
+                &frame,
+                recipe.scene2_settings(true).unwrap(),
+            ));
+            let cpu = super::super::render::apply_tone_scaled(
+                developed,
+                &recipe.display_stage(),
+                1.0,
+                || false,
+            )
+            .unwrap();
+            let cpu = super::super::render::RenderFrame::Float(cpu).into_rgba8();
+            let deltas: Vec<i16> = gpu
+                .chunks_exact(4)
+                .zip(cpu.pixels())
+                .flat_map(|(g, c)| (0..3).map(move |i| (g[i] as i16 - c[i] as i16).abs()))
+                .collect();
+            let max = deltas.iter().copied().max().unwrap();
+            let mean = deltas.iter().map(|d| f64::from(*d)).sum::<f64>() / deltas.len() as f64;
+            eprintln!("RAW display {name}: mean {mean:.3} levels, max {max}");
+            assert!(mean < 0.5 && max <= 2, "{name}: mean {mean:.3}, max {max} levels");
         }
         window.close();
     }

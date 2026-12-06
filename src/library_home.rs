@@ -26,7 +26,6 @@ const HOME_CSS: &str = r#"
 .home-cinema-gradient {
   background-image: linear-gradient(to right, @card_bg_color 0%, @card_bg_color 35%, alpha(@card_bg_color, 0.92) 46%, alpha(@card_bg_color, 0.0) 82%);
 }
-.home-cinema-brand { font-size: 42px; font-weight: 800; }
 .home-cinema-title { font-size: 27px; font-weight: 700; }
 .home-cinema-card { padding: 0; border-radius: 10px; }
 .home-cinema-thumb { border-radius: 10px; background: @card_bg_color; }
@@ -392,9 +391,41 @@ impl CinematicHome {
         copy.set_valign(gtk::Align::Center);
         copy.set_margin_start(32);
         copy.set_margin_end(16);
-        let brand = gtk::Label::new(Some("PIC."));
-        brand.add_css_class("home-cinema-brand");
-        brand.set_xalign(0.0);
+        // Existing brand artwork: white lettering on dark surfaces, black
+        // lettering on light surfaces. Embed the SVGs so packaged builds do
+        // not depend on a source checkout or a runtime logo directory.
+        let brand = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        brand.set_halign(gtk::Align::Start);
+        let manager = libadwaita::StyleManager::default();
+        for (svg, dark) in [
+            (include_bytes!("../logo/logo-big-SVG.svg").as_slice(), true),
+            (include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(), false),
+        ] {
+            let loader = gtk::gdk_pixbuf::PixbufLoader::with_type("svg");
+            let pixbuf = loader.ok().and_then(|loader| {
+                loader.set_size(180, 99);
+                loader.write(svg).ok()?;
+                loader.close().ok()?;
+                loader.pixbuf()
+            });
+            let image = if let Some(pixbuf) = pixbuf {
+                let texture = gtk::gdk::Texture::for_pixbuf(&pixbuf);
+                gtk::Picture::for_paintable(&texture)
+            } else {
+                gtk::Picture::new()
+            };
+            image.set_size_request(180, 99);
+            image.set_content_fit(gtk::ContentFit::Contain);
+            image.set_can_shrink(true);
+            image.set_tooltip_text(Some("PIC — Personal Image Catalogue"));
+            brand.append(&image);
+            let binding = manager.bind_property("dark", &image, "visible").sync_create();
+            if dark {
+                binding.build();
+            } else {
+                binding.invert_boolean().build();
+            }
+        }
         copy.append(&brand);
         let title = gtk::Label::new(Some("Rediscover your\nphotography."));
         title.add_css_class("home-cinema-title");

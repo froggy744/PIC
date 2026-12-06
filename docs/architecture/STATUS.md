@@ -1046,6 +1046,8 @@ Facts found for it (2026-12-05):
   - Not changed: `apply_auto_color` rounds through f32 instead of f64 for byte images (rare ±1 level on JPEG; no JPEG byte-identity test exists); `ToneSample`/`RenderChannel` consolidation deferred.
 - *Steps 1–2 accepted (2026-12-06):* the owner's hardware usability test passed. Step 3, trait consolidation and further CPU float-memory work are deferred by the owner.
 
+**RAW cycle closed for development (2026-12-06, owner):** Candidate 46 and 47 Steps 1–2 are the final scope of this RAW development cycle; the owner runs real-world acceptance tests, then merges `feature/raw-pipeline-282` into `main` (fast-forward, no conflicts at `30cc1576`). Every other candidate and optimisation stays parked unless that testing finds a specific problem.
+
 **Candidate 46 implemented (2026-12-06; owner live check pending):** edited-RAW thumbnails from the sensor develop, built on candidate 47's float pipeline.
 - *Store:* `src/thumbnail/scene2.rs`, same cache directory and shards as plain thumbnails; lossless `<key>.png` (a q98 JPEG alone put p99 ΔE00 past 3 on a detailed photo). Key: path + mtime + size + the four RAW-stage settings (bits) + thumbnail size + `develop::scene2_thumbnail_version()` (decoder, sensor-stage and new `PIXEL_STAGES_VERSION`).
 - *Pixels:* `develop::scene2_thumbnail_float`: the editor's frame and pixel stages on block means at ≥ 8× the thumbnail size, then EXIF orientation and the normal resize. Gallery decode (`thumbnail_display::load_scene2_thumbnail`) applies library rotation and `display_stage()` only, as the editor does on a Scene2 base.

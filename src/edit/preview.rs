@@ -6,7 +6,7 @@ struct PreviewBase {
     target_height: u32,
     /// The RAW-stage settings the base was developed with (Scene2).
     raw: Option<crate::develop::Scene2Settings>,
-    image: image::RgbaImage,
+    image: super::render::RenderFrame,
     provenance: crate::thumbnail::SourceProvenance,
     raw_stage_applied: bool,
 }
@@ -29,22 +29,6 @@ impl PreviewBase {
 }
 
 const PREVIEW_BASE_CACHE_CAPACITY: usize = 2;
-
-/// Copy a source-resolution preview image on the rayon pool. A plain clone of
-/// a 24 MP base (96 MB) took about 50 ms on one thread, all of it before the
-/// editor's first frame. The zeroed allocation is lazily mapped, so the page
-/// faults are spread over the copying threads too.
-fn copy_preview_image(image: &image::RgbaImage) -> image::RgbaImage {
-    use rayon::prelude::*;
-    const BAND: usize = 1 << 20;
-    let mut pixels = vec![0u8; image.as_raw().len()];
-    pixels
-        .par_chunks_mut(BAND)
-        .zip(image.as_raw().par_chunks(BAND))
-        .for_each(|(to, from)| to.copy_from_slice(from));
-    image::RgbaImage::from_raw(image.width(), image.height(), pixels)
-        .expect("copied preview buffer matches its dimensions")
-}
 
 fn preview_target_dimensions(source_width: i64, source_height: i64) -> (u32, u32) {
     // These are decode bounds, so they must stay in the source's unrotated
@@ -79,7 +63,7 @@ fn cached_preview_base(
         .iter()
         .find(|entry| entry.matches(path, rotation, target_width, target_height, raw))
         .map(|entry| super::render::EditBase {
-            image: copy_preview_image(&entry.image),
+            image: entry.image.clone(),
             provenance: entry.provenance.clone(),
             raw_stage_applied: entry.raw_stage_applied,
         })
@@ -113,7 +97,7 @@ struct PreviewGeometry {
     crop: CropRect,
     straighten: f32,
     raw: Option<crate::develop::Scene2Settings>,
-    image: image::RgbaImage,
+    image: super::render::RenderFrame,
     /// Long edge of the decoded base, for the effect scale on a cache hit.
     base_long_edge: u32,
     provenance: crate::thumbnail::SourceProvenance,
@@ -163,7 +147,15 @@ struct PreviewJob {
 /// A finished frame for the editor: generation, size, pixels, where they
 /// came from, whether the RAW stage is already in them, and whether it is a
 /// drag draft.
-type PreviewResult = (u64, u32, u32, PreviewPixels, crate::thumbnail::SourceProvenance, bool, bool);
+type PreviewResult = (
+    u64,
+    u32,
+    u32,
+    PreviewPixels,
+    crate::thumbnail::SourceProvenance,
+    bool,
+    bool,
+);
 
 enum PreviewPixels {
     Display(Vec<u8>),
@@ -239,7 +231,6 @@ fn spawn_preview_worker(
                 job = newer;
             }
 
-
             let result = preview_worker_result(&job, &base_cache, &mut geometry_cache);
 
             // If newer slider requests arrived while this frame was rendering,
@@ -293,7 +284,6 @@ fn render_preview_job_sourced(
             )
         });
 
-
     let render_started = std::time::Instant::now();
     let base_long_edge: u32;
     let provenance;
@@ -319,13 +309,12 @@ fn render_preview_job_sourced(
         // replaces a develop (the RAW settings moved during a drag).
         let drafted = match (cached.is_none() && job.draft_step > 1, job.raw) {
             (true, Some(settings)) => {
-                crate::thumbnail::decode_scene2_draft(&job.path, &settings, job.draft_step)?.map(
-                    |image| super::render::EditBase {
-                        image: super::render::apply_library_rotation(image, job.rotation),
+                crate::thumbnail::decode_scene2_draft_float(&job.path, &settings, job.draft_step)?
+                    .map(|image| super::render::EditBase {
+                        image: super::render::apply_library_rotation(image, job.rotation).into(),
                         provenance: crate::thumbnail::SourceProvenance::Decoded,
                         raw_stage_applied: true,
-                    },
-                )
+                    })
             }
             _ => None,
         };
@@ -351,7 +340,7 @@ fn render_preview_job_sourced(
                         target_width: job.target_width,
                         target_height: job.target_height,
                         raw: job.raw,
-                        image: copy_preview_image(&base.image),
+                        image: base.image.clone(),
                         provenance: base.provenance.clone(),
                         raw_stage_applied: base.raw_stage_applied,
                     },
@@ -376,9 +365,9 @@ fn render_preview_job_sourced(
 
         base_long_edge = base.width().max(base.height());
         if geometry_needed && draft {
-            super::render::apply_geometry(base, &job.recipe)
+            base.clone().geometry(&job.recipe)
         } else if geometry_needed {
-            let image = super::render::apply_geometry(base, &job.recipe);
+            let image = base.clone().geometry(&job.recipe);
             geometry_cache.replace(PreviewGeometry {
                 path: job.path.clone(),
                 rotation: job.rotation,
@@ -388,7 +377,7 @@ fn render_preview_job_sourced(
                 straighten,
                 raw: job.raw,
                 base_long_edge,
-                image: copy_preview_image(&image),
+                image: image.clone(),
                 provenance: provenance.clone(),
                 raw_stage_applied,
             });
@@ -411,7 +400,8 @@ fn render_preview_job_sourced(
     } else {
         job.recipe.clone()
     };
-    let rendered = super::render::apply_tone_scaled(geometry, &recipe, effect_scale, || false)
+    let rendered = geometry
+        .tone(&recipe, effect_scale, || false)
         .expect("tone rendering with a non-cancelled request always completes");
     let tone_elapsed_ms = tone_started.elapsed().as_secs_f64() * 1000.0;
     if std::env::var_os("PICASA_TRACE").is_some() {
@@ -432,9 +422,8 @@ fn render_preview_job_sourced(
         );
     }
 
-
     Ok(PreviewFrame {
-        image: rendered,
+        image: rendered.into_rgba8(),
         provenance,
         raw_stage_applied,
         draft,
@@ -444,15 +433,6 @@ fn render_preview_job_sourced(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn preview_image_copy_is_byte_identical_across_bands() {
-        // Larger than one 1 MiB band with a ragged tail.
-        let image = image::RgbaImage::from_fn(613, 509, |x, y| {
-            image::Rgba([x as u8, y as u8, (x * y) as u8, (x + y) as u8])
-        });
-        assert_eq!(copy_preview_image(&image), image);
-    }
 
     #[test]
     fn auto_brightness_changes_decoded_preview_pixels() {
@@ -465,8 +445,11 @@ mod tests {
                 .as_nanos()
         ));
         let source = image::RgbaImage::from_fn(100, 100, |x, _| {
-            if x < 15 { image::Rgba([60, 65, 70, 255]) }
-            else { image::Rgba([189, 189, 189, 255]) }
+            if x < 15 {
+                image::Rgba([60, 65, 70, 255])
+            } else {
+                image::Rgba([189, 189, 189, 255])
+            }
         });
         source.save(&path).unwrap();
         let reference = path.to_string_lossy().into_owned();
@@ -537,15 +520,9 @@ mod tests {
         };
         let fit = render_preview(1);
         let one_to_one = render_preview(2);
-        let export = super::super::render::render_for_export(
-            &reference,
-            0,
-            &recipe.encode(),
-            160,
-            120,
-            0,
-        )
-        .unwrap();
+        let export =
+            super::super::render::render_for_export(&reference, 0, &recipe.encode(), 160, 120, 0)
+                .unwrap();
         assert_eq!(fit, one_to_one);
         assert_eq!(fit, export);
         std::fs::remove_file(path).unwrap();
@@ -690,7 +667,11 @@ mod tests {
             assert_eq!(adjusted.dimensions(), (WIDTH, HEIGHT));
             assert!(edge_count(&adjusted) >= baseline_edges * 3 / 4);
         }
-        assert_eq!(cache.lock().unwrap().len(), 1, "effects must reuse one decoded source");
+        assert_eq!(
+            cache.lock().unwrap().len(),
+            1,
+            "effects must reuse one decoded source"
+        );
         std::fs::remove_file(path).unwrap();
     }
 
@@ -702,7 +683,10 @@ mod tests {
     #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
     fn a_raw_slider_rebuilds_the_preview_base_and_never_applies_twice() {
         let fixtures = std::path::PathBuf::from(std::env::var("PIC_RAW_FIXTURES").unwrap());
-        let reference = fixtures.join("private/DSC_1255.NEF").to_string_lossy().into_owned();
+        let reference = fixtures
+            .join("private/DSC_1255.NEF")
+            .to_string_lossy()
+            .into_owned();
         let cache = Arc::new(Mutex::new(Vec::new()));
         let mut geometry_cache = None;
         let mut render = |generation, recipe: &EditRecipe, draft_step| {
@@ -735,13 +719,13 @@ mod tests {
         let draft = render(2, &brighter, 4);
         assert!(draft.raw_stage_applied);
         assert_eq!(draft.image.dimensions(), first.image.dimensions());
-        assert!(draft.image != first.image, "the draft shows the slider");
+        assert_ne!(draft.image, first.image, "the draft shows the slider");
         let released = render(3, &brighter, 1);
         let export =
             super::super::render::render_for_export(&reference, 0, &brighter.encode(), 0, 0, 0)
                 .unwrap();
         assert_eq!(released.image.dimensions(), export.dimensions());
-        assert!(released.image == export, "editor frame and export differ");
+        assert_eq!(released.image, export, "editor frame and export differ");
     }
 
     #[test]
@@ -758,10 +742,8 @@ mod tests {
         );
         let cache = Arc::new(Mutex::new(Vec::new()));
         for (index, rotation) in [0, 90, 270].into_iter().enumerate() {
-            let (target_width, target_height) = preview_target_dimensions(
-                source_dimensions.0 as i64,
-                source_dimensions.1 as i64,
-            );
+            let (target_width, target_height) =
+                preview_target_dimensions(source_dimensions.0 as i64, source_dimensions.1 as i64);
             let mut geometry_cache = None;
             let render =
                 |generation, recipe: EditRecipe, geometry_cache: &mut Option<PreviewGeometry>| {
@@ -797,13 +779,25 @@ mod tests {
             } else {
                 source_dimensions
             };
-            assert_eq!(original.dimensions(), expected_dimensions, "rotation {rotation}");
+            assert_eq!(
+                original.dimensions(),
+                expected_dimensions,
+                "rotation {rotation}"
+            );
             assert_eq!(
                 original, expected_original,
                 "neutral CPU preview changed decoded sensor-render pixels at rotation {rotation}"
             );
-            assert_eq!(edited.dimensions(), expected_dimensions, "rotation {rotation}");
-            assert_eq!(reset.dimensions(), expected_dimensions, "rotation {rotation}");
+            assert_eq!(
+                edited.dimensions(),
+                expected_dimensions,
+                "rotation {rotation}"
+            );
+            assert_eq!(
+                reset.dimensions(),
+                expected_dimensions,
+                "rotation {rotation}"
+            );
             assert_eq!(original, reset, "reset after rotation {rotation}");
             eprintln!(
                 "PIC_EDIT real_photo rotation={} source={}x{} exposure={}x{} reset=identical",

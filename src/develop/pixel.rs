@@ -8,7 +8,7 @@
 //! *as-shot* white, so it is the same at every develop size and does not
 //! move while the user drags white balance.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rayon::prelude::*;
 
 use super::look::{self, LookParams};
@@ -146,26 +146,48 @@ impl PixelParams {
     }
 }
 
-/// Render a whole frame into the adapter's 8-bit output, band by band, so
-/// no second full-size f32 frame exists. Stops between bands when
-/// `cancelled`.
-pub(super) fn render_rgba8(
+/// Fill the final sRGB-encoded float frame directly, with cancellable parallel rows.
+fn display_frame(
+    width: u32,
+    height: u32,
+    cancelled: &(dyn Fn() -> bool + Sync),
+    pixel_at: impl Fn(usize, usize) -> [f32; 3] + Sync,
+) -> Result<image::Rgba32FImage> {
+    anyhow::ensure!(
+        width > 0 && height > 0,
+        "RAW development returned an empty frame"
+    );
+    let length = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .context("RAW pixel count overflow")?;
+    let mut channels = vec![0.0; length];
+    channels
+        .par_chunks_exact_mut(width as usize * 4)
+        .enumerate()
+        .try_for_each(|(y, row)| -> Result<()> {
+            if cancelled() {
+                anyhow::bail!("cancelled at develop_pixels");
+            }
+            for (x, rgba) in row.chunks_exact_mut(4).enumerate() {
+                let [r, g, b] = pixel_at(x, y);
+                rgba.copy_from_slice(&[r, g, b, 1.0]);
+            }
+            Ok(())
+        })?;
+    image::Rgba32FImage::from_raw(width, height, channels)
+        .context("RAW development returned an invalid pixel buffer")
+}
+
+pub(super) fn render_float(
     image: &CameraImage,
     params: &PixelParams,
     cancelled: &(dyn Fn() -> bool + Sync),
-) -> Result<image::RgbaImage> {
+) -> Result<image::Rgba32FImage> {
     let started = std::time::Instant::now();
     let width = image.width as usize;
-    let rendered = super::adapter::scene2_rgba8(image.width, image.height, |rows, band| {
-        if cancelled() {
-            anyhow::bail!("cancelled at develop_pixels");
-        }
-        band.par_extend(
-            image.pixels[rows.start * width..rows.end * width]
-                .par_iter()
-                .map(|camera| params.render_pixel(*camera)),
-        );
-        Ok(())
+    let rendered = display_frame(image.width, image.height, cancelled, |x, y| {
+        params.render_pixel(image.pixels[y * width + x])
     })?;
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
@@ -183,32 +205,24 @@ pub(super) fn render_rgba8(
 /// then averaged in linear light. The stages are not linear (shadow tone,
 /// highlight roll-off), so averaging before them darkened noisy shadows
 /// and brightened clipped edges against a downscaled full-size develop.
-pub(super) fn render_rgba8_half(
+pub(super) fn render_float_half(
     image: &CameraImage,
     params: &PixelParams,
     cancelled: &(dyn Fn() -> bool + Sync),
-) -> Result<image::RgbaImage> {
+) -> Result<image::Rgba32FImage> {
     let started = std::time::Instant::now();
     let width = image.width as usize;
     let (half_width, half_height) = (image.width / 2, image.height / 2);
-    let rendered = super::adapter::scene2_rgba8(half_width, half_height, |rows, band| {
-        if cancelled() {
-            anyhow::bail!("cancelled at develop_pixels");
+    let rendered = display_frame(half_width, half_height, cancelled, |x, y| {
+        let mut sum = [0.0; 3];
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let camera = image.pixels[(2 * y + dy) * width + 2 * x + dx];
+            let shown = params.render_pixel(camera);
+            for c in 0..3 {
+                sum[c] += super::look::decode_srgb(shown[c]);
+            }
         }
-        band.par_extend(rows.into_par_iter().flat_map_iter(|y| {
-            (0..half_width as usize).map(move |x| {
-                let mut sum = [0.0f32; 3];
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let camera = image.pixels[(2 * y + dy) * width + 2 * x + dx];
-                    let shown = params.render_pixel(camera);
-                    for c in 0..3 {
-                        sum[c] += super::look::decode_srgb(shown[c]);
-                    }
-                }
-                sum.map(|v| super::look::encode_srgb(v * 0.25))
-            })
-        }));
-        Ok(())
+        sum.map(|v| super::look::encode_srgb(v * 0.25))
     })?;
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
@@ -222,41 +236,30 @@ pub(super) fn render_rgba8_half(
 /// A drag draft: one pixel per `step`×`step` block, rendered from the
 /// block's mean camera pixel, so the pixel stages run on 1/step² of the
 /// pixels. Ragged edge blocks count; the caller scales it back up.
-pub(super) fn render_rgba8_draft(
+pub(super) fn render_float_draft(
     image: &CameraImage,
     params: &PixelParams,
     step: u32,
     cancelled: &(dyn Fn() -> bool + Sync),
-) -> Result<image::RgbaImage> {
+) -> Result<image::Rgba32FImage> {
     anyhow::ensure!(step > 0, "draft step must be positive");
     let started = std::time::Instant::now();
     let step = step as usize;
     let (width, height) = (image.width as usize, image.height as usize);
     let (blocks_x, blocks_y) = (width.div_ceil(step), height.div_ceil(step));
-    let rendered = super::adapter::scene2_rgba8(blocks_x as u32, blocks_y as u32, |rows, band| {
-        if cancelled() {
-            anyhow::bail!("cancelled at develop_pixels");
+    let rendered = display_frame(blocks_x as u32, blocks_y as u32, cancelled, |bx, by| {
+        let (left, right) = (bx * step, ((bx + 1) * step).min(width));
+        let (top, bottom) = (by * step, ((by + 1) * step).min(height));
+        let mut sum = [0.0; 3];
+        for y in top..bottom {
+            for camera in &image.pixels[y * width + left..y * width + right] {
+                for c in 0..3 {
+                    sum[c] += camera[c];
+                }
+            }
         }
-        band.par_extend(
-            rows.flat_map(|by| (0..blocks_x).map(move |bx| (bx, by)))
-                .collect::<Vec<_>>()
-                .into_par_iter()
-                .map(|(bx, by)| {
-                    let (left, right) = (bx * step, ((bx + 1) * step).min(width));
-                    let (top, bottom) = (by * step, ((by + 1) * step).min(height));
-                    let mut sum = [0.0f32; 3];
-                    for y in top..bottom {
-                        for camera in &image.pixels[y * width + left..y * width + right] {
-                            for c in 0..3 {
-                                sum[c] += camera[c];
-                            }
-                        }
-                    }
-                    let count = ((bottom - top) * (right - left)) as f32;
-                    params.render_pixel(sum.map(|v| v / count))
-                }),
-        );
-        Ok(())
+        let count = ((bottom - top) * (right - left)) as f32;
+        params.render_pixel(sum.map(|v| v / count))
     })?;
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
@@ -390,9 +393,15 @@ pub(crate) mod tests {
             .render_pixel(grey);
         assert_eq!(render(0.0, 0.0), as_shot, "centre is as shot");
         let warmer = render(0.5, 0.0);
-        assert!(warmer[0] > warmer[2] + 0.01, "+ temperature is warmer: {warmer:?}");
+        assert!(
+            warmer[0] > warmer[2] + 0.01,
+            "+ temperature is warmer: {warmer:?}"
+        );
         let cooler = render(-0.5, 0.0);
-        assert!(cooler[2] > cooler[0] + 0.01, "- temperature is cooler: {cooler:?}");
+        assert!(
+            cooler[2] > cooler[0] + 0.01,
+            "- temperature is cooler: {cooler:?}"
+        );
         let magenta = render(0.0, 0.5);
         assert!(
             magenta[1] + 0.01 < magenta[0] && magenta[1] + 0.01 < magenta[2],
@@ -410,7 +419,11 @@ pub(crate) mod tests {
             .map(|i| {
                 let (x, y) = (i % width / 2, i / width / 2);
                 let level = 0.05 + 0.1 * (x + 3 * y) as f32;
-                [neutral[0] * level * 1.2, neutral[1] * level, neutral[2] * level * 0.8]
+                [
+                    neutral[0] * level * 1.2,
+                    neutral[1] * level,
+                    neutral[2] * level * 0.8,
+                ]
             })
             .collect();
         let photo = CameraImage {
@@ -420,8 +433,8 @@ pub(crate) mod tests {
             ..photo
         };
         let params = PixelParams::new(&photo, &RawParams::default()).unwrap();
-        let full = render_rgba8(&photo, &params, &|| false).unwrap();
-        let draft = render_rgba8_draft(&photo, &params, 2, &|| false).unwrap();
+        let full = render_float(&photo, &params, &|| false).unwrap();
+        let draft = render_float_draft(&photo, &params, 2, &|| false).unwrap();
         assert_eq!(draft.dimensions(), (5, 3), "ragged blocks count too");
         for (x, y, pixel) in draft.enumerate_pixels() {
             assert_eq!(pixel, full.get_pixel(2 * x, 2 * y), "block {x},{y}");
@@ -442,8 +455,12 @@ pub(crate) mod tests {
             ..photo
         };
         let params = PixelParams::new(&photo, &RawParams::default()).unwrap();
-        let out = render_rgba8(&photo, &params, &|| false).unwrap();
-        let green: Vec<i32> = out.pixels().map(|p| i32::from(p[1])).collect();
+        let out = render_float(&photo, &params, &|| false).unwrap();
+        let mut distinct: Vec<_> = out.pixels().map(|p| p[1].to_bits()).collect();
+        distinct.dedup();
+        assert!(distinct.len() > 256, "Scene2 retained sub-byte gradations");
+        let bytes = image::DynamicImage::ImageRgba32F(out).into_rgba8();
+        let green: Vec<i32> = bytes.pixels().map(|p| i32::from(p[1])).collect();
         assert!(green.windows(2).all(|w| w[1] >= w[0]), "monotonic");
         let largest_mid_step = green
             .windows(2)
@@ -458,7 +475,7 @@ pub(crate) mod tests {
     fn a_cancelled_render_stops() {
         let photo = image(vec![[0.2; 3]; 64], 5000.0);
         let params = PixelParams::new(&photo, &RawParams::default()).unwrap();
-        let error = render_rgba8(&photo, &params, &|| true).err().unwrap();
+        let error = render_float(&photo, &params, &|| true).err().unwrap();
         assert_eq!(
             crate::thumbnail::RawFailure::classify(&error),
             crate::thumbnail::RawFailure::Cancelled

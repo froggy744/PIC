@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use super::render::{Channels, RenderChannel};
 use anyhow::{Context, Result};
 use gio::prelude::FileExt;
 use image::RgbaImage;
@@ -366,7 +367,13 @@ pub fn clear_asset_cache() {
 /// This runs strictly after crop, rotation and tone, so overlays stay upright
 /// and keep their own colours no matter how the photograph was edited. Missing
 /// or corrupted assets are skipped without failing the render.
-pub fn composite_overlays(mut image: RgbaImage, recipe: &EditRecipe) -> RgbaImage {
+pub fn composite_overlays<T: RenderChannel>(
+    mut image: Channels<T>,
+    recipe: &EditRecipe,
+) -> Channels<T>
+where
+    image::Rgba<T>: image::Pixel<Subpixel = T>,
+{
     if (recipe.overlays.is_empty() && recipe.text_layers.is_empty() && recipe.drawings.is_empty())
         || image.width() == 0
         || image.height() == 0
@@ -420,7 +427,12 @@ pub fn composite_overlays(mut image: RgbaImage, recipe: &EditRecipe) -> RgbaImag
 
 /// Rasterize vector annotations with Cairo's antialiased paths at the final
 /// output resolution, then source-over blend them into the rendered photo.
-fn composite_drawings(image: &mut RgbaImage, drawings: &[super::model::DrawAnnotation]) {
+fn composite_drawings<T: RenderChannel>(
+    image: &mut Channels<T>,
+    drawings: &[super::model::DrawAnnotation],
+) where
+    image::Rgba<T>: image::Pixel<Subpixel = T>,
+{
     use super::model::DrawKind;
     use gtk4::cairo::{Context, Format, ImageSurface, LineCap, LineJoin};
     if drawings.is_empty() || image.width() == 0 || image.height() == 0 {
@@ -515,17 +527,17 @@ fn composite_drawings(image: &mut RgbaImage, drawings: &[super::model::DrawAnnot
     #[cfg(target_endian = "little")]
     for (dst, src) in image.as_mut().chunks_exact_mut(4).zip(data.chunks_exact(4)) {
         let sa = src[3] as f32 / 255.;
-        let da = dst[3] as f32 / 255.;
+        let da = dst[3].to_byte_scale() / 255.;
         let out_a = sa + da * (1. - sa);
         if out_a <= 0. {
             continue;
         }
         for (channel, s) in [(0, src[2]), (1, src[1]), (2, src[0])] {
-            dst[channel] = ((s as f32 + dst[channel] as f32 * da * (1. - sa)) / out_a)
-                .round()
-                .clamp(0., 255.) as u8;
+            dst[channel] = T::from_byte_scale(
+                (s as f32 + dst[channel].to_byte_scale() * da * (1. - sa)) / out_a,
+            );
         }
-        dst[3] = (out_a * 255.).round().clamp(0., 255.) as u8;
+        dst[3] = T::from_byte_scale(out_a * 255.);
     }
     #[cfg(target_endian = "big")]
     for (dst, src) in image.as_mut().chunks_exact_mut(4).zip(data.chunks_exact(4)) {
@@ -572,13 +584,15 @@ fn smooth_annotation_path(
 
 /// Source-over blend of `overlay` into `base` inside the normalized `rect`,
 /// honouring the overlay's own alpha channel and the requested opacity.
-fn blend_overlay(
-    base: &mut RgbaImage,
+fn blend_overlay<T: RenderChannel>(
+    base: &mut Channels<T>,
     overlay: &RgbaImage,
     rect: super::model::NormRect,
     opacity: f32,
     cache_key: Option<&str>,
-) {
+) where
+    image::Rgba<T>: image::Pixel<Subpixel = T>,
+{
     let started = Instant::now();
     let base_width = base.width();
     let base_height = base.height();
@@ -655,14 +669,11 @@ fn blend_overlay(
                 let offset = x as usize * 4;
                 let dest = &mut row[offset..offset + 4];
                 for channel in 0..3 {
-                    dest[channel] = (source[channel] as f32 * alpha
-                        + dest[channel] as f32 * inverse)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
+                    dest[channel] = T::from_byte_scale(
+                        source[channel] as f32 * alpha + dest[channel].to_byte_scale() * inverse,
+                    );
                 }
-                dest[3] = (255.0 * alpha + dest[3] as f32 * inverse)
-                    .round()
-                    .clamp(0.0, 255.0) as u8;
+                dest[3] = T::from_byte_scale(255.0 * alpha + dest[3].to_byte_scale() * inverse);
             }
         });
     if overlay_trace() {

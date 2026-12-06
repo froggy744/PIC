@@ -4,7 +4,10 @@
 //! The pipeline is deliberately independent from the editor UI and renderer so
 //! the look of each preset can be tuned without changing recipe plumbing.
 
-use image::{Rgba, RgbaImage};
+use super::render::{ToneImage, ToneSample};
+use image::Rgba;
+#[cfg(test)]
+use image::RgbaImage;
 use rayon::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -504,7 +507,13 @@ pub(crate) fn grain_scale(scale: f32) -> f32 {
 
 /// [`apply_filter`] for pixels at `scale` output pixels per source pixel:
 /// the looks' grain and Newspaper's dither are sized in source pixels.
-pub(crate) fn apply_filter_scaled(image: &mut RgbaImage, preset: FilterPreset, scale: f32) {
+pub(crate) fn apply_filter_scaled<T: ToneSample>(
+    image: &mut ToneImage<T>,
+    preset: FilterPreset,
+    scale: f32,
+) where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     if preset == FilterPreset::None {
         return;
     }
@@ -513,9 +522,10 @@ pub(crate) fn apply_filter_scaled(image: &mut RgbaImage, preset: FilterPreset, s
     }
     if preset == FilterPreset::NeonGradient {
         for pixel in image.pixels_mut() {
-            let y =
-                (0.2126 * pixel[0] as f32 + 0.7152 * pixel[1] as f32 + 0.0722 * pixel[2] as f32)
-                    / 255.0;
+            let y = (0.2126 * pixel[0].byte_scale()
+                + 0.7152 * pixel[1].byte_scale()
+                + 0.0722 * pixel[2].byte_scale())
+                / 255.0;
             let (start, end, amount) = if y < 0.5 {
                 ([10.0, 8.0, 55.0], [235.0, 20.0, 160.0], y * 2.0)
             } else {
@@ -523,7 +533,7 @@ pub(crate) fn apply_filter_scaled(image: &mut RgbaImage, preset: FilterPreset, s
             };
             for channel in 0..3 {
                 pixel[channel] =
-                    (start[channel] + (end[channel] - start[channel]) * amount).round() as u8;
+                    T::from_byte_scale(start[channel] + (end[channel] - start[channel]) * amount);
             }
         }
         return;
@@ -532,9 +542,9 @@ pub(crate) fn apply_filter_scaled(image: &mut RgbaImage, preset: FilterPreset, s
         for pixel in image.pixels_mut() {
             for channel in &mut pixel.0[..3] {
                 *channel = if preset == FilterPreset::Posterize {
-                    (((*channel as u16 * 3 + 127) / 255) * 85) as u8
-                } else if *channel >= 128 {
-                    255 - *channel
+                    T::from_unit((channel.unit() * 3.0).round() / 3.0)
+                } else if channel.unit() >= 0.5 {
+                    T::from_byte_scale(255.0 - channel.byte_scale())
                 } else {
                     *channel
                 };
@@ -552,9 +562,9 @@ pub(crate) fn apply_filter_scaled(image: &mut RgbaImage, preset: FilterPreset, s
     }
     if preset == FilterPreset::Duotone || preset == FilterPreset::InfraredBw {
         image.pixels_mut().for_each(|pixel| {
-            let r = pixel[0] as f32 / 255.0;
-            let g = pixel[1] as f32 / 255.0;
-            let b = pixel[2] as f32 / 255.0;
+            let r = pixel[0].unit();
+            let g = pixel[1].unit();
+            let b = pixel[2].unit();
             let colour = if preset == FilterPreset::Duotone {
                 let y = contrast_curve(0.2126 * r + 0.7152 * g + 0.0722 * b, 0.25);
                 [0.08 + 0.92 * y, 0.14 + 0.59 * y, 0.32 + 0.19 * y]
@@ -563,7 +573,7 @@ pub(crate) fn apply_filter_scaled(image: &mut RgbaImage, preset: FilterPreset, s
                 [y, y, y]
             };
             for channel in 0..3 {
-                pixel[channel] = (colour[channel].clamp(0.0, 1.0) * 255.0).round() as u8;
+                pixel[channel] = T::from_unit(colour[channel]);
             }
         });
         return;
@@ -576,9 +586,9 @@ pub(crate) fn apply_filter_scaled(image: &mut RgbaImage, preset: FilterPreset, s
 
     for (x, y, pixel) in image.enumerate_pixels_mut() {
         let alpha = pixel[3];
-        let mut r = pixel[0] as f32 / 255.0;
-        let mut g = pixel[1] as f32 / 255.0;
-        let mut b = pixel[2] as f32 / 255.0;
+        let mut r = pixel[0].unit();
+        let mut g = pixel[1].unit();
+        let mut b = pixel[2].unit();
         r *= p.exposure;
         g *= p.exposure;
         b *= p.exposure;
@@ -610,12 +620,7 @@ pub(crate) fn apply_filter_scaled(image: &mut RgbaImage, preset: FilterPreset, s
         r *= falloff;
         g *= falloff;
         b *= falloff;
-        *pixel = Rgba([
-            (r.clamp(0.0, 1.0) * 255.0).round() as u8,
-            (g.clamp(0.0, 1.0) * 255.0).round() as u8,
-            (b.clamp(0.0, 1.0) * 255.0).round() as u8,
-            alpha,
-        ]);
+        *pixel = Rgba([T::from_unit(r), T::from_unit(g), T::from_unit(b), alpha]);
     }
     match preset {
         FilterPreset::DisposableFilm => apply_grain(image, 0.035 * grain_scale(scale)),
@@ -629,21 +634,25 @@ pub(crate) fn apply_filter_scaled(image: &mut RgbaImage, preset: FilterPreset, s
 /// Colour-dodge sketch: local luminance differences form graphite strokes,
 /// with a little original shading retained on the paper. Scale the blur with
 /// the image so previews and exports have comparable stroke widths.
-fn apply_pencil_sketch(image: &mut RgbaImage) {
-    let gray = image::GrayImage::from_fn(image.width(), image.height(), |x, y| {
+fn apply_pencil_sketch<T: ToneSample>(image: &mut ToneImage<T>)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
+    let gray = image::ImageBuffer::from_fn(image.width(), image.height(), |x, y| {
         let p = image.get_pixel(x, y);
-        let luma = 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
+        let luma =
+            0.2126 * p[0].byte_scale() + 0.7152 * p[1].byte_scale() + 0.0722 * p[2].byte_scale();
         // Transparent pixels represent paper, avoiding dark hidden-RGB halos.
-        image::Luma([(255.0 + (luma - 255.0) * p[3] as f32 / 255.0).round() as u8])
+        image::Luma([T::from_byte_scale(255.0 + (luma - 255.0) * p[3].unit())])
     });
     let sigma = (image.width().min(image.height()) as f32 * 0.004).max(0.8);
     let blurred = image::imageops::blur(&gray, sigma);
     for (x, y, pixel) in image.enumerate_pixels_mut() {
-        let value = gray.get_pixel(x, y)[0] as f32 / 255.0;
-        let local = blurred.get_pixel(x, y)[0] as f32 / 255.0;
+        let value = gray.get_pixel(x, y)[0].unit();
+        let local = blurred.get_pixel(x, y)[0].unit();
         let dodge = ((value + 0.015) / (local + 0.015)).min(1.0);
         let graphite = dodge.powf(3.0) * (0.88 + 0.12 * value);
-        let shade = (graphite * 255.0).round() as u8;
+        let shade = T::from_byte_scale(graphite * 255.0);
         pixel[0] = shade;
         pixel[1] = shade;
         pixel[2] = shade;
@@ -653,7 +662,10 @@ fn apply_pencil_sketch(image: &mut RgbaImage) {
 /// Vintage press look: warm, lightly mottled newsprint with an ordered
 /// 4x4 halftone screen. The Bayer pattern is deterministic for previews,
 /// exports and repeated edits (no random noise or shifting frame-to-frame).
-fn apply_newspaper(image: &mut RgbaImage, scale: f32) {
+fn apply_newspaper<T: ToneSample>(image: &mut ToneImage<T>, scale: f32)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
     // One output pixel covers 1/scale source pixels each way. Shrinking the
     // full-size screen averages its dots: over a whole 4×4 cell the ink share
@@ -666,10 +678,12 @@ fn apply_newspaper(image: &mut RgbaImage, scale: f32) {
         (1.0 / scale - 1.0).clamp(0.0, 1.0)
     };
     for (x, y, pixel) in image.enumerate_pixels_mut() {
-        if pixel[3] == 0 {
+        if pixel[3].byte_scale() == 0.0 {
             continue;
         }
-        let gray = (0.2126 * pixel[0] as f32 + 0.7152 * pixel[1] as f32 + 0.0722 * pixel[2] as f32)
+        let gray = (0.2126 * pixel[0].byte_scale()
+            + 0.7152 * pixel[1].byte_scale()
+            + 0.0722 * pixel[2].byte_scale())
             / 255.0;
         let ink_coverage = (1.0 - gray).clamp(0.0, 1.0).powf(0.83);
         let threshold = (BAYER[(y % 4) as usize][(x % 4) as usize] as f32 + 0.5) / 16.0;
@@ -678,7 +692,7 @@ fn apply_newspaper(image: &mut RgbaImage, scale: f32) {
         let print = [36_u8, 34, 31];
         if averaged_share <= 0.0 {
             for c in 0..3 {
-                pixel[c] = if ink { print[c] } else { paper[c] };
+                pixel[c] = T::from_byte_scale(if ink { print[c] } else { paper[c] } as f32);
             }
             continue;
         }
@@ -687,13 +701,16 @@ fn apply_newspaper(image: &mut RgbaImage, scale: f32) {
         let share = dot + (cell - dot) * averaged_share;
         for c in 0..3 {
             pixel[c] =
-                (paper[c] as f32 + (print[c] as f32 - paper[c] as f32) * share).round() as u8;
+                T::from_byte_scale(paper[c] as f32 + (print[c] as f32 - paper[c] as f32) * share);
         }
     }
 }
 
 /// Fixed coordinate noise keeps redraws deterministic (no preview flicker).
-pub(crate) fn apply_grain(image: &mut RgbaImage, strength: f32) {
+pub(crate) fn apply_grain<T: ToneSample>(image: &mut ToneImage<T>, strength: f32)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     let row_bytes = image.width() as usize * 4;
     image
         .as_mut()
@@ -708,26 +725,32 @@ pub(crate) fn apply_grain(image: &mut RgbaImage, strength: f32) {
                 hash ^= hash >> 16;
                 let noise = ((hash & 65535) as f32 / 65535.0 - 0.5) * strength * 255.0;
                 for channel in 0..3 {
-                    pixel[channel] =
-                        (pixel[channel] as f32 + noise).round().clamp(0.0, 255.0) as u8;
+                    pixel[channel] = T::from_byte_scale(pixel[channel].byte_scale() + noise);
                 }
             }
         });
 }
 
-fn apply_glow(image: &mut RgbaImage) {
-    let highlights = image::GrayImage::from_fn(image.width(), image.height(), |x, y| {
+fn apply_glow<T: ToneSample>(image: &mut ToneImage<T>)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
+    let highlights = image::ImageBuffer::from_fn(image.width(), image.height(), |x, y| {
         let p = image.get_pixel(x, y);
-        let luma = (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0;
-        image::Luma([(((luma - 0.55) / 0.45).clamp(0.0, 1.0) * p[3] as f32).round() as u8])
+        let luma =
+            (0.2126 * p[0].byte_scale() + 0.7152 * p[1].byte_scale() + 0.0722 * p[2].byte_scale())
+                / 255.0;
+        image::Luma([T::from_byte_scale(
+            ((luma - 0.55) / 0.45).clamp(0.0, 1.0) * p[3].byte_scale(),
+        )])
     });
     let sigma = (image.width().min(image.height()) as f32 * 0.008).max(0.8);
     let bloom = image::imageops::blur(&highlights, sigma);
     for (x, y, pixel) in image.enumerate_pixels_mut() {
-        let glow = bloom.get_pixel(x, y)[0] as f32 / 255.0 * 0.45;
+        let glow = bloom.get_pixel(x, y)[0].unit() * 0.45;
         for channel in 0..3 {
-            let original = pixel[channel] as f32;
-            pixel[channel] = (original + (255.0 - original) * glow).round() as u8;
+            let original = pixel[channel].byte_scale();
+            pixel[channel] = T::from_byte_scale(original + (255.0 - original) * glow);
         }
     }
 }

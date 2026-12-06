@@ -1,22 +1,16 @@
 //! RAW development engine (candidate 45, issue #282;
 //! `docs/architecture/raw-development-45.md`).
 //!
-//! Turns decoded sensor data into display pixels. Callers use only this
-//! file's interface. Today it runs Legacy1, the pre-45 Nikon renderer, byte
-//! for byte. Scene2's camera profile (`profile`), sensor stages (`sensor`,
-//! `highlights`) and developed-frame cache (`cache`) exist; its pixel stages
-//! arrive in 45.4 and take over in 45.7. Engine stages stay in floating point; `adapter` is the
-//! only place pixels become integers. The RAW source module
-//! (`thumbnail/raw_source.rs`) decides whether the sensor is developed at all.
+//! Legacy1 preserves the historical Nikon renderer and its integer output.
+//! Scene2 develops cached camera RGB into sRGB-encoded float pixels.
 
-mod adapter;
-mod frame;
-mod legacy;
-mod profile;
 mod cache;
+mod frame;
 mod highlights;
+mod legacy;
 mod look;
 mod pixel;
+mod profile;
 mod sensor;
 
 pub use sensor::UnsupportedLayout;
@@ -72,7 +66,7 @@ pub fn half_size_long_edge(raw: &rawler::RawImage) -> Option<usize> {
     legacy::half_size_long_edge(raw)
 }
 
-/// Develop decoded sensor data and quantise it once, for `apply_recipe`.
+/// Develop decoded sensor data using Legacy1’s historical 16→8-bit conversion.
 pub fn develop_rgba8(
     raw: &rawler::RawImage,
     size: DevelopSize,
@@ -81,7 +75,7 @@ pub fn develop_rgba8(
         DevelopSize::Full => legacy::develop(raw)?,
         DevelopSize::Half => legacy::develop_half(raw)?,
     };
-    adapter::legacy_rgba8(frame)
+    legacy::legacy_rgba8(frame)
 }
 
 /// The RAW-stage settings of a Scene2 develop, in the editor's slider
@@ -123,7 +117,11 @@ pub(crate) fn camera_image(
     cache::get_or_develop(key, || {
         let source = raw_source(path)?;
         let decoder = rawler::get_decoder(&source)?;
-        let raw = decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false)?;
+        let raw = decoder.raw_image(
+            &source,
+            &rawler::decoders::RawDecodeParams::default(),
+            false,
+        )?;
         sensor::develop_camera(raw, cancelled)
     })
 }
@@ -132,16 +130,22 @@ pub(crate) fn camera_image(
 pub(crate) use pixel::tests::image as test_camera;
 
 #[cfg(test)]
-pub(crate) fn test_camera_render(frame: &CameraImage, settings: Scene2Settings) -> image::RgbaImage {
+pub(crate) fn test_camera_render_float(
+    frame: &CameraImage,
+    settings: Scene2Settings,
+) -> image::Rgba32FImage {
     let params = pixel::PixelParams::new(frame, &settings.raw_params()).unwrap();
-    pixel::render_rgba8(frame, &params, &|| false).unwrap()
+    pixel::render_float(frame, &params, &|| false).unwrap()
 }
 
-pub(crate) use sensor::CameraImage;
 pub(crate) use look::raw_fragment_shader;
+pub(crate) use sensor::CameraImage;
 
 impl CameraImage {
-    pub(crate) fn uniforms(&self, settings: Scene2Settings) -> anyhow::Result<([[f32; 3]; 3], f32)> {
+    pub(crate) fn uniforms(
+        &self,
+        settings: Scene2Settings,
+    ) -> anyhow::Result<([[f32; 3]; 3], f32)> {
         let params = pixel::PixelParams::new(self, &settings.raw_params())?;
         Ok((params.matrix, params.look.recovery))
     }
@@ -161,7 +165,10 @@ fn raw_source(path: &std::path::Path) -> anyhow::Result<rawler::rawsource::RawSo
         return Ok(rawler::rawsource::RawSource::new(path)?);
     }
     let bytes = crate::source::read(&reference)?;
-    Ok(rawler::rawsource::RawSource::new_from_shared_vec(std::sync::Arc::new(bytes)).with_path(path))
+    Ok(
+        rawler::rawsource::RawSource::new_from_shared_vec(std::sync::Arc::new(bytes))
+            .with_path(path),
+    )
 }
 
 /// Long edge of a Scene2 [`DevelopSize::Half`] develop (any sensor layout:
@@ -178,29 +185,28 @@ pub fn scene2_half_size_long_edge(path: &std::path::Path) -> anyhow::Result<usiz
     Ok(sensor::half_size_long_edge(&header))
 }
 
-/// A Scene2 develop of a RAW file to RGBA8 (not yet EXIF-oriented): cached
-/// sensor stages, then the pixel stages with `settings`, then the adapter.
+/// Develop a RAW into sRGB-encoded float pixels, before EXIF orientation.
 /// A sensor layout Scene2 cannot develop fails with [`UnsupportedLayout`].
-pub fn scene2_rgba8(
+pub fn scene2_float(
     path: &std::path::Path,
     size: DevelopSize,
     settings: &Scene2Settings,
     cancelled: &(dyn Fn() -> bool + Sync),
-) -> anyhow::Result<image::RgbaImage> {
+) -> anyhow::Result<image::Rgba32FImage> {
     // Half renders from the full-size frame (gate A8), which the editor
     // and 1:1 viewer share through the develop cache.
     let camera = camera_image(path, cancelled)?;
     let pixel_params = pixel::PixelParams::new(&camera, &settings.raw_params())?;
     match size {
-        DevelopSize::Full => pixel::render_rgba8(&camera, &pixel_params, cancelled),
-        DevelopSize::Half => pixel::render_rgba8_half(&camera, &pixel_params, cancelled),
+        DevelopSize::Full => pixel::render_float(&camera, &pixel_params, cancelled),
+        DevelopSize::Half => pixel::render_float_half(&camera, &pixel_params, cancelled),
     }
 }
 
 /// A drag draft: one pixel per `step`×`step` block of a full-size develop
 /// of `width`×`height` (not EXIF-oriented).
 pub struct Scene2Draft {
-    pub image: image::RgbaImage,
+    pub image: image::Rgba32FImage,
     pub width: u32,
     pub height: u32,
 }
@@ -209,7 +215,7 @@ pub struct Scene2Draft {
 /// on a `step`×`step` grid of the photo's full-size frame. Only a frame
 /// that is already developed is used: `None` when there is none, so a drag
 /// never demosaics.
-pub fn scene2_draft_rgba8(
+pub fn scene2_draft_float(
     path: &std::path::Path,
     settings: &Scene2Settings,
     step: u32,
@@ -220,7 +226,7 @@ pub fn scene2_draft_rgba8(
         return Ok(None);
     };
     let pixel_params = pixel::PixelParams::new(&camera, &settings.raw_params())?;
-    let image = pixel::render_rgba8_draft(&camera, &pixel_params, step, cancelled)?;
+    let image = pixel::render_float_draft(&camera, &pixel_params, step, cancelled)?;
     Ok(Some(Scene2Draft {
         image,
         width: camera.width,
@@ -228,49 +234,21 @@ pub fn scene2_draft_rgba8(
     }))
 }
 
+// Existing fixture gates compare the final 8-bit display output.
+#[cfg(test)]
+pub(crate) fn scene2_rgba8(
+    path: &std::path::Path,
+    size: DevelopSize,
+    settings: &Scene2Settings,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> anyhow::Result<image::RgbaImage> {
+    let image = scene2_float(path, size, settings, cancelled)?;
+    Ok(image::DynamicImage::ImageRgba32F(image).into_rgba8())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Gate A4: inside the engine, only `adapter.rs` turns pixels into
-    /// integers. Test code is exempt.
-    #[test]
-    fn only_the_adapter_quantises() {
-        let sources = [
-            ("develop.rs", include_str!("develop.rs")),
-            ("develop/frame.rs", include_str!("develop/frame.rs")),
-            ("develop/legacy.rs", include_str!("develop/legacy.rs")),
-            ("develop/profile.rs", include_str!("develop/profile.rs")),
-            ("develop/highlights.rs", include_str!("develop/highlights.rs")),
-            ("develop/sensor.rs", include_str!("develop/sensor.rs")),
-            ("develop/cache.rs", include_str!("develop/cache.rs")),
-            ("develop/look.rs", include_str!("develop/look.rs")),
-            ("develop/pixel.rs", include_str!("develop/pixel.rs")),
-        ];
-        let forbidden = [
-            "as u8",
-            "as u16",
-            "Rgb16",
-            "Rgba8",
-            "to_rgba8",
-            "into_rgba8",
-            "u16>",
-            "u8>",
-        ];
-        for (name, source) in sources {
-            let production = source.split("#[cfg(test)]").next().unwrap();
-            for token in forbidden {
-                if name == "develop.rs" && token == "Rgba8" {
-                    // The interface names the adapter's output type.
-                    continue;
-                }
-                assert!(
-                    !production.contains(token),
-                    "{name} quantises (`{token}`) outside adapter.rs"
-                );
-            }
-        }
-    }
 
     /// The second request for the same photo is served from the cache, at
     /// either output size: no decode, no demosaic (what a slider change
@@ -291,7 +269,8 @@ mod tests {
             })
             .unwrap();
             assert!(std::sync::Arc::ptr_eq(&first, &second), "{name}");
-            let draft = scene2_draft_rgba8(&path, &Scene2Settings::default(), 4, &|| false).unwrap();
+            let draft =
+                scene2_draft_float(&path, &Scene2Settings::default(), 4, &|| false).unwrap();
             assert!(draft.is_some(), "{name}: a drag draft has its frame");
         }
     }
@@ -309,8 +288,18 @@ mod tests {
         })
         .unwrap();
         assert!(std::sync::Arc::ptr_eq(&first, &second));
-        let half = scene2_rgba8(&path, DevelopSize::Half, &Scene2Settings::default(), &|| false).unwrap();
-        assert_eq!(half.width(), first.width / 2, "Half renders from the full frame");
+        let half = scene2_float(
+            &path,
+            DevelopSize::Half,
+            &Scene2Settings::default(),
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(
+            half.width(),
+            first.width / 2,
+            "Half renders from the full frame"
+        );
     }
 
     /// A drag draft only ever uses a frame already developed at full size:
@@ -328,20 +317,28 @@ mod tests {
             exposure: 0.7,
             ..Scene2Settings::default()
         };
-        assert!(scene2_draft_rgba8(&path, &settings, 4, &|| false).unwrap().is_none());
-        let full = scene2_rgba8(&path, DevelopSize::Full, &settings, &|| false).unwrap();
-        let draft = scene2_draft_rgba8(&path, &settings, 4, &|| false).unwrap().unwrap();
+        assert!(scene2_draft_float(&path, &settings, 4, &|| false)
+            .unwrap()
+            .is_none());
+        let full = scene2_float(&path, DevelopSize::Full, &settings, &|| false).unwrap();
+        let draft = scene2_draft_float(&path, &settings, 4, &|| false)
+            .unwrap()
+            .unwrap();
         std::fs::remove_file(&path).ok();
         assert_eq!((draft.width, draft.height), full.dimensions());
         assert_eq!(draft.image.width(), full.width().div_ceil(4));
         let draft = draft.image;
-        let mean = |image: &image::RgbaImage| {
-            image.pixels().map(|p| f64::from(p[1])).sum::<f64>() / f64::from(image.width() * image.height())
+        let mean = |image: &image::Rgba32FImage| {
+            image.pixels().map(|p| f64::from(p[1])).sum::<f64>()
+                / f64::from(image.width() * image.height())
         };
         let (full_mean, draft_mean) = (mean(&full), mean(&draft));
         // Block means of linear light go through a nonlinear look, so the
         // draft is a little brighter on average (measured 1.1 levels).
-        assert!((full_mean - draft_mean).abs() < 2.0, "{full_mean} vs {draft_mean}");
+        assert!(
+            (full_mean - draft_mean).abs() < 2.0 / 255.0,
+            "{full_mean} vs {draft_mean}"
+        );
     }
 
     /// CIE L*a*b* (D65) of an 8-bit sRGB pixel.
@@ -360,7 +357,13 @@ mod tests {
             [0.019_333_9, 0.119_192_0, 0.950_304_1],
         ];
         let white = [0.950_47, 1.0, 1.088_83];
-        let f = |t: f32| if t > 0.008_856 { t.cbrt() } else { 7.787 * t + 16.0 / 116.0 };
+        let f = |t: f32| {
+            if t > 0.008_856 {
+                t.cbrt()
+            } else {
+                7.787 * t + 16.0 / 116.0
+            }
+        };
         let xyz: [f32; 3] = std::array::from_fn(|r| {
             (m[r][0] * linear[0] + m[r][1] * linear[1] + m[r][2] * linear[2]) / white[r]
         });
@@ -392,7 +395,13 @@ mod tests {
             let started = std::time::Instant::now();
             // Served from the cache: only the pixel stages run. Full size,
             // so each output pixel is its camera pixel.
-            let out = scene2_rgba8(&path, DevelopSize::Full, &Scene2Settings::default(), &|| false).unwrap();
+            let out = scene2_rgba8(
+                &path,
+                DevelopSize::Full,
+                &Scene2Settings::default(),
+                &|| false,
+            )
+            .unwrap();
             let rendered = started.elapsed();
             // Fully clipped: every camera channel at the sensor's white.
             let mut chroma: Vec<f32> = camera
@@ -407,7 +416,10 @@ mod tests {
                 .collect();
             chroma.sort_unstable_by(f32::total_cmp);
             let p95 = chroma.get(chroma.len() * 95 / 100).copied().unwrap_or(0.0);
-            let mean_l = out.pixels().map(|p| lab([p[0], p[1], p[2]])[0]).sum::<f32>()
+            let mean_l = out
+                .pixels()
+                .map(|p| lab([p[0], p[1], p[2]])[0])
+                .sum::<f32>()
                 / (out.width() * out.height()) as f32;
             eprintln!(
                 "SCENE2 {name} {}x{} sensor {} ms pixels {} ms mean_L {mean_l:.1} clipped {} p95|a*,b*| {p95:.2} max {:.2}",
@@ -421,7 +433,10 @@ mod tests {
             assert!(p95 < 3.0, "{name}: blown areas tinted (p95 {p95})");
             if let Some(dir) = &save {
                 let file = dir.join(format!("{}.jpg", name.replace('/', "_")));
-                image::DynamicImage::ImageRgba8(out).to_rgb8().save(file).unwrap();
+                image::DynamicImage::ImageRgba8(out)
+                    .to_rgb8()
+                    .save(file)
+                    .unwrap();
             }
         }
     }

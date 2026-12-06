@@ -1,12 +1,24 @@
+mod frame;
+pub use frame::{Channels, RenderChannel, RenderFrame};
+
 use anyhow::{Context, Result};
 use image::{Rgba, RgbaImage};
 use rayon::prelude::*;
+
+mod float_tone;
+pub(crate) use float_tone::{apply_float_tone_scaled, ToneImage, ToneSample};
 
 use super::filters;
 use super::model::{CropRect, EditRecipe};
 use super::tone::{AUTO_COLOR_GAIN, AUTO_CONTRAST_RANGE};
 
-pub fn apply_library_rotation(image: RgbaImage, rotation: i32) -> RgbaImage {
+pub fn apply_library_rotation<T: RenderChannel + 'static>(
+    image: Channels<T>,
+    rotation: i32,
+) -> Channels<T>
+where
+    image::Rgba<T>: image::Pixel<Subpixel = T>,
+{
     match rotation.rem_euclid(360) {
         90 => image::imageops::rotate90(&image),
         180 => image::imageops::rotate180(&image),
@@ -15,7 +27,13 @@ pub fn apply_library_rotation(image: RgbaImage, rotation: i32) -> RgbaImage {
     }
 }
 
-pub fn apply_geometry(mut image: RgbaImage, recipe: &EditRecipe) -> RgbaImage {
+pub fn apply_geometry<T: RenderChannel + 'static>(
+    mut image: Channels<T>,
+    recipe: &EditRecipe,
+) -> Channels<T>
+where
+    image::Rgba<T>: image::Pixel<Subpixel = T>,
+{
     if recipe.straighten.abs() >= 0.01 {
         image = rotate_autocrop(&image, recipe.straighten.to_radians());
     }
@@ -83,7 +101,7 @@ pub fn remap_drawings_for_straighten(
 ///
 /// The editor's live preview intentionally skips the overlay step and draws
 /// overlays on a dedicated canvas layer instead, so dragging stays smooth.
-pub fn apply_recipe(image: RgbaImage, recipe: &EditRecipe) -> RgbaImage {
+pub fn apply_recipe(image: impl Into<RenderFrame>, recipe: &EditRecipe) -> RgbaImage {
     render_decoded(image, 0, recipe, &mut NoObserver)
         .expect("a render nobody cancels always completes")
 }
@@ -111,7 +129,7 @@ pub trait RenderObserver {
         &mut self,
         _stage: RenderStage,
         _elapsed: std::time::Duration,
-        _image: &RgbaImage,
+        _dimensions: (u32, u32),
     ) {
     }
 }
@@ -125,7 +143,7 @@ impl RenderObserver for NoObserver {}
 /// surface shows them: PIC library rotation, geometry, tone, then image, text
 /// and drawing overlays. Returns `None` only when the observer cancelled.
 pub fn render_decoded(
-    image: RgbaImage,
+    image: impl Into<RenderFrame>,
     rotation: i32,
     recipe: &EditRecipe,
     observer: &mut dyn RenderObserver,
@@ -157,12 +175,13 @@ impl RenderSize {
 /// export ends with, so the dimensions are unchanged while tone and overlays
 /// run on the output pixels.
 pub fn render_sized(
-    image: RgbaImage,
+    image: impl Into<RenderFrame>,
     rotation: i32,
     recipe: &EditRecipe,
     size: RenderSize,
     observer: &mut dyn RenderObserver,
 ) -> Option<RgbaImage> {
+    let image = image.into();
     // Output pixels per source pixel; rotation and crop keep it.
     let mut scale = if size.source_long_edge > 0 {
         (image.width().max(image.height()) as f32 / size.source_long_edge as f32).min(1.0)
@@ -170,33 +189,40 @@ pub fn render_sized(
         1.0
     };
     let stage_started = std::time::Instant::now();
-    let image = apply_library_rotation(image, rotation);
+    let image = image.rotate(rotation);
     if observer.cancelled() {
         return None;
     }
     observer.stage_done(
         RenderStage::LibraryRotation,
         stage_started.elapsed(),
-        &image,
+        image.dimensions(),
     );
 
     let stage_started = std::time::Instant::now();
-    let image = apply_geometry(image, recipe);
+    let image = image.geometry(recipe);
     if observer.cancelled() {
         return None;
     }
-    observer.stage_done(RenderStage::Geometry, stage_started.elapsed(), &image);
+    observer.stage_done(
+        RenderStage::Geometry,
+        stage_started.elapsed(),
+        image.dimensions(),
+    );
 
     let geometry_long = image.width().max(image.height());
     let image = if size.max_edge > 0 && geometry_long > size.max_edge {
         let stage_started = std::time::Instant::now();
-        let image = super::export_batch::fit_max_edge(image, size.max_edge)
-            .expect("resizing a valid RGBA image cannot fail");
+        let image = image.fit(size.max_edge);
         scale *= image.width().max(image.height()) as f32 / geometry_long as f32;
         if observer.cancelled() {
             return None;
         }
-        observer.stage_done(RenderStage::Fit, stage_started.elapsed(), &image);
+        observer.stage_done(
+            RenderStage::Fit,
+            stage_started.elapsed(),
+            image.dimensions(),
+        );
         image
     } else {
         image
@@ -205,20 +231,28 @@ pub fn render_sized(
     let stage_started = std::time::Instant::now();
     let image = {
         let watcher: &dyn RenderObserver = observer;
-        apply_tone_scaled(image, recipe, scale, || watcher.cancelled())?
+        image.tone(recipe, scale, || watcher.cancelled())?
     };
     if observer.cancelled() {
         return None;
     }
-    observer.stage_done(RenderStage::Tone, stage_started.elapsed(), &image);
+    observer.stage_done(
+        RenderStage::Tone,
+        stage_started.elapsed(),
+        image.dimensions(),
+    );
 
     let stage_started = std::time::Instant::now();
-    let image = super::overlays::composite_overlays(image, recipe);
+    let image = image.overlays(recipe);
     if observer.cancelled() {
         return None;
     }
-    observer.stage_done(RenderStage::Overlays, stage_started.elapsed(), &image);
-    Some(image)
+    observer.stage_done(
+        RenderStage::Overlays,
+        stage_started.elapsed(),
+        image.dimensions(),
+    );
+    Some(image.into_rgba8())
 }
 
 pub fn estimated_output_dimensions(width: u32, height: u32, recipe: &EditRecipe) -> (u32, u32) {
@@ -271,7 +305,7 @@ pub fn decode_base_for_viewer_sourced(
 /// stages.
 pub struct EditBase {
     /// Decoded, EXIF-oriented and library-rotated.
-    pub image: RgbaImage,
+    pub image: RenderFrame,
     pub provenance: crate::thumbnail::SourceProvenance,
     /// The recipe's RAW stage (Scene2 exposure, white balance, recovery)
     /// already acted on the sensor data.
@@ -301,8 +335,17 @@ pub fn decode_edit_base(
     width: u32,
     height: u32,
 ) -> Result<EditBase> {
-    let is_raw = crate::image_format::uses(std::path::Path::new(reference), crate::image_format::DecoderKind::Raw);
-    decode_edit_base_raw(reference, rotation, recipe.scene2_settings(is_raw), width, height)
+    let is_raw = crate::image_format::uses(
+        std::path::Path::new(reference),
+        crate::image_format::DecoderKind::Raw,
+    );
+    decode_edit_base_raw(
+        reference,
+        rotation,
+        recipe.scene2_settings(is_raw),
+        width,
+        height,
+    )
 }
 
 /// [`decode_edit_base`] from the RAW-stage settings alone (`None`: no RAW
@@ -323,16 +366,18 @@ pub fn decode_edit_base_raw(
         } else {
             crate::develop::DevelopSize::Full
         };
-        if let Some(image) = crate::thumbnail::decode_scene2(reference, &settings, size, &|| false)? {
+        if let Some(image) =
+            crate::thumbnail::decode_scene2_float(reference, &settings, size, &|| false)?
+        {
             let image = if image.width() > width || image.height() > height {
-                image::DynamicImage::ImageRgba8(image)
+                image::DynamicImage::ImageRgba32F(image)
                     .resize(width, height, image::imageops::FilterType::Lanczos3)
-                    .into_rgba8()
+                    .into_rgba32f()
             } else {
                 image
             };
             return Ok(EditBase {
-                image: apply_library_rotation(image, rotation),
+                image: apply_library_rotation(image, rotation).into(),
                 provenance: crate::thumbnail::SourceProvenance::Decoded,
                 raw_stage_applied: true,
             });
@@ -340,7 +385,7 @@ pub fn decode_edit_base_raw(
     }
     let (image, provenance) = decode_base_for_viewer_sourced(reference, rotation, width, height)?;
     Ok(EditBase {
-        image,
+        image: image.into(),
         provenance,
         raw_stage_applied: false,
     })
@@ -355,8 +400,10 @@ pub fn render_for_viewer(
 ) -> Result<RgbaImage> {
     let base = decode_edit_base(reference, 0, recipe, width, height)?;
     let recipe = base.display_recipe(recipe);
-    Ok(render_decoded(base.image, rotation, &recipe, &mut NoObserver)
-        .expect("a render nobody cancels always completes"))
+    Ok(
+        render_decoded(base.image, rotation, &recipe, &mut NoObserver)
+            .expect("a render nobody cancels always completes"),
+    )
 }
 
 /// Render a full-quality export from plain Rust values.
@@ -425,51 +472,60 @@ pub fn render_for_export_sourced(
     // distinguishable in one PICASA_TRACE run.
     let decode_started = std::time::Instant::now();
     let mut raw_stage_applied = false;
-    let (decoded, provenance) = if crate::image_format::uses(reference, crate::image_format::DecoderKind::Raw) {
-        // The output long edge is this fraction of the decoded long edge
-        // (straighten and crop shrink it); the aspect comes from the catalog.
-        let output_fraction = if source_width > 0 && source_height > 0 {
-            let (width, height) = (source_width as u32, source_height as u32);
-            let (width, height) = match rotation.rem_euclid(360) {
-                90 | 270 => (height, width),
-                _ => (width, height),
+    let (decoded, provenance) =
+        if crate::image_format::uses(reference, crate::image_format::DecoderKind::Raw) {
+            // The output long edge is this fraction of the decoded long edge
+            // (straighten and crop shrink it); the aspect comes from the catalog.
+            let output_fraction = if source_width > 0 && source_height > 0 {
+                let (width, height) = (source_width as u32, source_height as u32);
+                let (width, height) = match rotation.rem_euclid(360) {
+                    90 | 270 => (height, width),
+                    _ => (width, height),
+                };
+                let (out_width, out_height) = estimated_output_dimensions(width, height, &recipe);
+                out_width.max(out_height) as f32 / width.max(height) as f32
+            } else {
+                0.0
             };
-            let (out_width, out_height) = estimated_output_dimensions(width, height, &recipe);
-            out_width.max(out_height) as f32 / width.max(height) as f32
-        } else {
-            0.0
-        };
-        let is_raw = crate::image_format::uses(std::path::Path::new(reference), crate::image_format::DecoderKind::Raw);
-        let scene2 = match recipe.scene2_settings(is_raw) {
-            Some(settings) => {
-                let size =
-                    crate::thumbnail::scene2_export_size(reference, max_edge, output_fraction);
-                crate::thumbnail::decode_scene2(reference, &settings, size, &|| false)?
+            let is_raw = crate::image_format::uses(
+                std::path::Path::new(reference),
+                crate::image_format::DecoderKind::Raw,
+            );
+            let scene2 = match recipe.scene2_settings(is_raw) {
+                Some(settings) => {
+                    let size =
+                        crate::thumbnail::scene2_export_size(reference, max_edge, output_fraction);
+                    crate::thumbnail::decode_scene2_float(reference, &settings, size, &|| false)?
+                }
+                None => None,
+            };
+            match scene2 {
+                Some(image) => {
+                    raw_stage_applied = true;
+                    (
+                        RenderFrame::Float(image),
+                        crate::thumbnail::SourceProvenance::Decoded,
+                    )
+                }
+                None => crate::thumbnail::decode_raw_source_for_export_sized(
+                    reference,
+                    max_edge,
+                    output_fraction,
+                )
+                .map(|(image, provenance)| (RenderFrame::Bytes(image), provenance))?,
             }
-            None => None,
-        };
-        match scene2 {
-            Some(image) => {
-                raw_stage_applied = true;
-                (image, crate::thumbnail::SourceProvenance::Decoded)
-            }
-            None => crate::thumbnail::decode_raw_source_for_export_sized(
-                reference,
-                max_edge,
-                output_fraction,
-            )?,
-        }
-    } else {
-        let (width, height) = if source_width > 0 && source_height > 0 {
-            // A square decode bound preserves native resolution even when EXIF
-            // orientation and library rotation swap the source axes.
-            let long_edge = (source_width as u32).max(source_height as u32);
-            (long_edge, long_edge)
         } else {
-            (u32::MAX, u32::MAX)
+            let (width, height) = if source_width > 0 && source_height > 0 {
+                // A square decode bound preserves native resolution even when EXIF
+                // orientation and library rotation swap the source axes.
+                let long_edge = (source_width as u32).max(source_height as u32);
+                (long_edge, long_edge)
+            } else {
+                (u32::MAX, u32::MAX)
+            };
+            crate::thumbnail::decode_for_viewer_sourced(reference, width.max(1), height.max(1))
+                .map(|(image, provenance)| (RenderFrame::Bytes(image), provenance))?
         };
-        crate::thumbnail::decode_for_viewer_sourced(reference, width.max(1), height.max(1))?
-    };
     let decode_elapsed = decode_started.elapsed();
     // A Scene2 develop already applied the RAW stage: never twice.
     let recipe = if raw_stage_applied {
@@ -508,12 +564,16 @@ struct ExportTrace<'a> {
 }
 
 impl RenderObserver for ExportTrace<'_> {
-    fn stage_done(&mut self, stage: RenderStage, elapsed: std::time::Duration, image: &RgbaImage) {
+    fn stage_done(
+        &mut self,
+        stage: RenderStage,
+        elapsed: std::time::Duration,
+        (width, height): (u32, u32),
+    ) {
         if !self.trace {
             return;
         }
         let ms = |duration: std::time::Duration| duration.as_secs_f64() * 1000.0;
-        let (width, height) = image.dimensions();
         match stage {
             RenderStage::LibraryRotation => eprintln!(
                 "PIC_EXPORT stage=decode_rotate elapsed_ms={:.3} size={width}x{height} renderer=cpu",
@@ -545,7 +605,10 @@ impl RenderObserver for ExportTrace<'_> {
     }
 }
 
-fn crop_normalized(image: &RgbaImage, crop: CropRect) -> RgbaImage {
+fn crop_normalized<T: RenderChannel + 'static>(image: &Channels<T>, crop: CropRect) -> Channels<T>
+where
+    image::Rgba<T>: image::Pixel<Subpixel = T>,
+{
     let crop = crop.normalized();
     let width = image.width().max(1);
     let height = image.height().max(1);
@@ -561,7 +624,13 @@ fn crop_normalized(image: &RgbaImage, crop: CropRect) -> RgbaImage {
 }
 
 /// Composite a filter at a configurable intensity before manual tone tools.
-fn blend_filter_amount(image: &mut RgbaImage, original: &RgbaImage, amount: f32) {
+fn blend_filter_amount<T: ToneSample>(
+    image: &mut ToneImage<T>,
+    original: &ToneImage<T>,
+    amount: f32,
+) where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     let t = amount.clamp(0.0, 1.0);
     image
         .as_mut()
@@ -569,9 +638,9 @@ fn blend_filter_amount(image: &mut RgbaImage, original: &RgbaImage, amount: f32)
         .zip(original.as_raw().par_chunks(4))
         .for_each(|(processed, base)| {
             for channel in 0..3 {
-                let value =
-                    base[channel] as f32 + (processed[channel] as f32 - base[channel] as f32) * t;
-                processed[channel] = value.round().clamp(0.0, 255.0) as u8;
+                let value = base[channel].byte_scale()
+                    + (processed[channel].byte_scale() - base[channel].byte_scale()) * t;
+                processed[channel] = T::from_byte_scale(value);
             }
             processed[3] = base[3];
         });
@@ -600,13 +669,14 @@ where
 /// smooth's window, grain, Newspaper's dither) are scaled so a shrunk render
 /// looks like the full-size render shrunk. At 1.0 the result is exactly the
 /// full-size tone.
-pub(crate) fn apply_tone_scaled<F>(
-    mut image: RgbaImage,
+pub(crate) fn apply_tone_scaled<T: ToneSample, F>(
+    mut image: ToneImage<T>,
     recipe: &EditRecipe,
     scale: f32,
     cancelled: F,
-) -> Option<RgbaImage>
+) -> Option<ToneImage<T>>
 where
+    Rgba<T>: image::Pixel<Subpixel = T>,
     F: Fn() -> bool,
 {
     let scale = if scale.is_finite() {
@@ -698,9 +768,9 @@ where
     let tone_map_started = std::time::Instant::now();
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
         let alpha = pixel[3];
-        let mut r = pixel[0] as f32 / 255.0;
-        let mut g = pixel[1] as f32 / 255.0;
-        let mut b = pixel[2] as f32 / 255.0;
+        let mut r = pixel[0].unit();
+        let mut g = pixel[1].unit();
+        let mut b = pixel[2].unit();
 
         r *= exposure;
         g *= exposure;
@@ -787,12 +857,7 @@ where
             g = pre_look.1 + (g - pre_look.1) * filter_amount;
             b = pre_look.2 + (b - pre_look.2) * filter_amount;
         }
-        pixel.copy_from_slice(&[
-            (r.clamp(0.0, 1.0) * 255.0).round() as u8,
-            (g.clamp(0.0, 1.0) * 255.0).round() as u8,
-            (b.clamp(0.0, 1.0) * 255.0).round() as u8,
-            alpha,
-        ]);
+        pixel.copy_from_slice(&[T::from_unit(r), T::from_unit(g), T::from_unit(b), alpha]);
     });
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
@@ -933,12 +998,15 @@ fn gaussian_taps(sigma: f32) -> Vec<f32> {
 /// Pass 1 blurs horizontally into a scratch buffer; pass 2 blurs vertically
 /// and writes the sharpened pixel straight back. Both passes run in parallel,
 /// and alpha is left untouched.
-fn sharpen_unsharp(image: &mut RgbaImage, sigma: f32, amount: f32) {
+fn sharpen_unsharp<T: ToneSample>(image: &mut ToneImage<T>, sigma: f32, amount: f32)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     let (w, h) = (image.width() as usize, image.height() as usize);
     let stride = w * 4;
     let taps = gaussian_taps(sigma);
     let r = taps.len() / 2;
-    let mut scratch = vec![0u8; stride * h];
+    let mut scratch = vec![T::from_unit(0.0); stride * h];
 
     image
         .as_raw()
@@ -955,7 +1023,7 @@ fn sharpen_unsharp(image: &mut RgbaImage, sigma: f32, amount: f32) {
                         let start = lo + j * 4 - r * 4;
                         let s = &src[start..start + (hi - lo)];
                         for (a, &v) in acc[lo..hi].iter_mut().zip(s) {
-                            *a += t * v as f32;
+                            *a += t * v.byte_scale();
                         }
                     }
                 }
@@ -964,13 +1032,17 @@ fn sharpen_unsharp(image: &mut RgbaImage, sigma: f32, amount: f32) {
                         let mut sum = 0.0;
                         for (j, &t) in taps.iter().enumerate() {
                             let sx = (x + j).saturating_sub(r).min(w - 1);
-                            sum += t * src[sx * 4 + c] as f32;
+                            sum += t * src[sx * 4 + c].byte_scale();
                         }
                         acc[x * 4 + c] = sum;
                     }
                 }
                 for (i, (d, &a)) in dst.iter_mut().zip(acc.iter()).enumerate() {
-                    *d = if i % 4 == 3 { src[i] } else { (a + 0.5) as u8 };
+                    *d = if i % 4 == 3 {
+                        src[i]
+                    } else {
+                        T::from_byte_scale(a)
+                    };
                 }
             },
         );
@@ -987,17 +1059,15 @@ fn sharpen_unsharp(image: &mut RgbaImage, sigma: f32, amount: f32) {
                     let sy = (y + j).saturating_sub(r).min(h - 1);
                     let s = &scratch[sy * stride..(sy + 1) * stride];
                     for (a, &v) in acc.iter_mut().zip(s) {
-                        *a += t * v as f32;
+                        *a += t * v.byte_scale();
                     }
                 }
                 for (i, (p, &soft)) in row.iter_mut().zip(acc.iter()).enumerate() {
                     if i % 4 == 3 {
                         continue;
                     }
-                    let original = *p as f32;
-                    *p = (original + (original - soft) * amount)
-                        .clamp(0.0, 255.0)
-                        .round() as u8;
+                    let original = p.byte_scale();
+                    *p = T::from_byte_scale(original + (original - soft) * amount);
                 }
             },
         );
@@ -1047,7 +1117,10 @@ fn blur_plane(plane: &mut Vec<f32>, w: usize, h: usize, sigma: f32) {
 /// straight from the source in parallel), blurred there, and sampled
 /// bilinearly inside the final per-pixel pass, so nothing full-size is
 /// allocated, resized or processed single-threaded.
-fn apply_clarity(image: &mut RgbaImage, amount: f32) {
+fn apply_clarity<T: ToneSample>(image: &mut ToneImage<T>, amount: f32)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     let (width, height) = image.dimensions();
     if width < 3 || height < 3 {
         return;
@@ -1068,11 +1141,13 @@ fn apply_clarity(image: &mut RgbaImage, amount: f32) {
             for (sx, o) in out.iter_mut().enumerate() {
                 let x0 = sx * w / sw;
                 let x1 = (((sx + 1) * w / sw).max(x0 + 1)).min(w);
-                let mut sum = 0u32;
+                let mut sum = 0.0f64;
                 for y in y0..y1 {
                     let row = &raw[y * stride + x0 * 4..y * stride + x1 * 4];
                     for p in row.chunks_exact(4) {
-                        sum += 54 * p[0] as u32 + 183 * p[1] as u32 + 19 * p[2] as u32;
+                        sum += 54.0 * p[0].byte_scale() as f64
+                            + 183.0 * p[1].byte_scale() as f64
+                            + 19.0 * p[2].byte_scale() as f64;
                     }
                 }
                 *o = sum as f32 / (256.0 * ((y1 - y0) * (x1 - x0)) as f32);
@@ -1108,19 +1183,19 @@ fn apply_clarity(image: &mut RgbaImage, amount: f32) {
                 &small[y1 * sw..(y1 + 1) * sw],
             );
             for (p, &(x0, x1, fx)) in row.chunks_exact_mut(4).zip(xs.iter()) {
-                if p[3] == 0 {
+                if p[3].byte_scale() == 0.0 {
                     continue;
                 }
                 let top = r0[x0] + (r0[x1] - r0[x0]) * fx;
                 let bottom = r1[x0] + (r1[x1] - r1[x0]) * fx;
                 let local_y = (top + (bottom - top) * fy) / 255.0;
-                let y = rgb_luma(p[0] as f32, p[1] as f32, p[2] as f32) / 255.0;
+                let y = rgb_luma(p[0].byte_scale(), p[1].byte_scale(), p[2].byte_scale()) / 255.0;
                 let midtones = (4.0 * y * (1.0 - y)).clamp(0.0, 1.0);
                 let detail = (y - local_y).clamp(-0.24, 0.24);
                 let target = (y + detail * midtones * amount * 1.85).clamp(0.0, 1.0);
                 let gain = (target / y.max(0.01)).clamp(0.25, 3.0);
                 for channel in &mut p[0..3] {
-                    *channel = (*channel as f32 * gain).round().clamp(0.0, 255.0) as u8;
+                    *channel = T::from_byte_scale(channel.byte_scale() * gain);
                 }
             }
         });
@@ -1128,7 +1203,10 @@ fn apply_clarity(image: &mut RgbaImage, amount: f32) {
 
 /// Edge-aware 5x5 colour average for fine texture. Alpha and strong borders
 /// are preserved, and amount zero takes the unmodified fast path.
-fn smooth_detail(image: &mut RgbaImage, amount: f32, scale: f32) {
+fn smooth_detail<T: ToneSample>(image: &mut ToneImage<T>, amount: f32, scale: f32)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     // The 5×5 window spans 2 source pixels each way; at a smaller scale it
     // spans fewer output pixels, and below half size none.
     let radius = if scale >= 1.0 {
@@ -1151,11 +1229,19 @@ fn smooth_detail(image: &mut RgbaImage, amount: f32, scale: f32) {
         .enumerate()
         .for_each(|(y, row)| {
             for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
-                if pixel[3] < 16 {
+                if pixel[3].byte_scale() < 16.0 {
                     continue;
                 }
-                let center = rgb_luma(pixel[0] as f32, pixel[1] as f32, pixel[2] as f32);
-                let mut sum = [pixel[0] as f32, pixel[1] as f32, pixel[2] as f32];
+                let center = rgb_luma(
+                    pixel[0].byte_scale(),
+                    pixel[1].byte_scale(),
+                    pixel[2].byte_scale(),
+                );
+                let mut sum = [
+                    pixel[0].byte_scale(),
+                    pixel[1].byte_scale(),
+                    pixel[2].byte_scale(),
+                ];
                 let mut total = 1.0_f32;
                 for ny in y.saturating_sub(radius)..=(y + radius).min(height - 1) {
                     for nx in x.saturating_sub(radius)..=(x + radius).min(width - 1) {
@@ -1164,11 +1250,15 @@ fn smooth_detail(image: &mut RgbaImage, amount: f32, scale: f32) {
                         }
                         let offset = ny * row_bytes + nx * 4;
                         let other = &source[offset..offset + 4];
-                        if other[3] < 16 {
+                        if other[3].byte_scale() < 16.0 {
                             continue;
                         }
                         let difference = (center
-                            - rgb_luma(other[0] as f32, other[1] as f32, other[2] as f32))
+                            - rgb_luma(
+                                other[0].byte_scale(),
+                                other[1].byte_scale(),
+                                other[2].byte_scale(),
+                            ))
                         .abs();
                         let range = difference / 32.0;
                         let edge = 1.0 / (1.0 + range * range * range * range);
@@ -1177,17 +1267,17 @@ fn smooth_detail(image: &mut RgbaImage, amount: f32, scale: f32) {
                         let spatial = 1.0 / (1.0 + (dx * dx + dy * dy) / distance_scale);
                         let weight = spatial * edge;
                         for channel in 0..3 {
-                            sum[channel] += other[channel] as f32 * weight;
+                            sum[channel] += other[channel].byte_scale() * weight;
                         }
                         total += weight;
                     }
                 }
                 for channel in 0..3 {
                     let averaged = sum[channel] / total;
-                    pixel[channel] = (pixel[channel] as f32
-                        + (averaged - pixel[channel] as f32) * strength)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
+                    pixel[channel] = T::from_byte_scale(
+                        pixel[channel].byte_scale()
+                            + (averaged - pixel[channel].byte_scale()) * strength,
+                    );
                 }
             }
         });
@@ -1195,7 +1285,10 @@ fn smooth_detail(image: &mut RgbaImage, amount: f32, scale: f32) {
 
 /// Radial edge shading in cropped output coordinates, after all tone/detail
 /// operations so the visible photo edges determine the falloff.
-fn apply_vignette(image: &mut RgbaImage, amount: f32) {
+fn apply_vignette<T: ToneSample>(image: &mut ToneImage<T>, amount: f32)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     let (width, height) = (image.width() as usize, image.height() as usize);
     let row_bytes = width * 4;
     image
@@ -1205,19 +1298,19 @@ fn apply_vignette(image: &mut RgbaImage, amount: f32) {
         .for_each(|(y, row)| {
             let dy = (y as f32 + 0.5) * 2.0 / height as f32 - 1.0;
             for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
-                if pixel[3] < 16 {
+                if pixel[3].byte_scale() < 16.0 {
                     continue;
                 }
                 let dx = (x as f32 + 0.5) * 2.0 / width as f32 - 1.0;
                 let mask = smoothstep(0.15, 1.65, dx * dx + dy * dy);
                 for channel in &mut pixel[..3] {
-                    let value = *channel as f32;
+                    let value = channel.byte_scale();
                     let adjusted = if amount >= 0.0 {
                         value * (1.0 - amount * 0.7 * mask)
                     } else {
                         value + (255.0 - value) * (-amount * 0.5 * mask)
                     };
-                    *channel = adjusted.round().clamp(0.0, 255.0) as u8;
+                    *channel = T::from_byte_scale(adjusted);
                 }
             }
         });
@@ -1238,7 +1331,10 @@ fn apply_contrast_curve(value: f32, contrast: f32) -> f32 {
     (x + amount * curve).clamp(0.0, 1.0)
 }
 
-fn apply_auto_color(image: &mut RgbaImage) {
+fn apply_auto_color<T: ToneSample>(image: &mut ToneImage<T>)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     // Estimate a restrained neutral correction from low-chroma midtones only.
     // Sampling saturated scenery/skin would mistake intentional colour for a
     // cast; when the photo has no reliable neutrals, leave it untouched.
@@ -1246,10 +1342,14 @@ fn apply_auto_color(image: &mut RgbaImage) {
     let mut count = 0.0_f64;
     let step = ((image.width() as u64 * image.height() as u64) / 200_000).max(1) as usize;
     for pixel in image.pixels().step_by(step) {
-        if pixel[3] < 16 {
+        if pixel[3].byte_scale() < 16.0 {
             continue;
         }
-        let [r, g, b] = [pixel[0] as f64, pixel[1] as f64, pixel[2] as f64];
+        let [r, g, b] = [
+            pixel[0].byte_scale() as f64,
+            pixel[1].byte_scale() as f64,
+            pixel[2].byte_scale() as f64,
+        ];
         let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
         if !(0.07..=0.93).contains(&luma) {
             continue;
@@ -1285,26 +1385,33 @@ fn apply_auto_color(image: &mut RgbaImage) {
         );
     }
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
-        if pixel[3] < 16 {
+        if pixel[3].byte_scale() < 16.0 {
             return;
         }
         for c in 0..3 {
-            pixel[c] = (pixel[c] as f64 * gains[c]).clamp(0.0, 255.0).round() as u8;
+            pixel[c] = T::from_byte_scale((pixel[c].byte_scale() as f64 * gains[c]) as f32);
         }
     });
 }
 
-fn apply_auto_contrast(image: &mut RgbaImage) {
+fn apply_auto_contrast<T: ToneSample>(image: &mut ToneImage<T>)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     let mut histogram = [0u64; 256];
     let step = ((image.width() as u64 * image.height() as u64) / 250_000).max(1) as usize;
     let mut samples = 0u64;
     for pixel in image.pixels().step_by(step) {
-        if pixel[3] < 16 {
+        if pixel[3].byte_scale() < 16.0 {
             continue;
         }
-        let bucket = rgb_luma(pixel[0] as f32, pixel[1] as f32, pixel[2] as f32)
-            .round()
-            .clamp(0.0, 255.0) as usize;
+        let bucket = rgb_luma(
+            pixel[0].byte_scale(),
+            pixel[1].byte_scale(),
+            pixel[2].byte_scale(),
+        )
+        .round()
+        .clamp(0.0, 255.0) as usize;
         histogram[bucket] += 1;
         samples += 1;
     }
@@ -1361,10 +1468,14 @@ fn apply_auto_contrast(image: &mut RgbaImage) {
     }
 
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
-        if pixel[3] < 16 {
+        if pixel[3].byte_scale() < 16.0 {
             return;
         }
-        let y = rgb_luma(pixel[0] as f32, pixel[1] as f32, pixel[2] as f32) / 255.0;
+        let y = rgb_luma(
+            pixel[0].byte_scale(),
+            pixel[1].byte_scale(),
+            pixel[2].byte_scale(),
+        ) / 255.0;
         if y <= 0.0001 {
             return;
         }
@@ -1375,7 +1486,7 @@ fn apply_auto_contrast(image: &mut RgbaImage) {
         // rather than adding an RGB offset that desaturates colour.
         let gain = (corrected / y).clamp(0.2, 3.0);
         for c in 0..3 {
-            pixel[c] = (pixel[c] as f32 * gain).clamp(0.0, 255.0).round() as u8;
+            pixel[c] = T::from_byte_scale(pixel[c].byte_scale() * gain);
         }
     });
 }
@@ -1383,17 +1494,24 @@ fn apply_auto_contrast(image: &mut RgbaImage) {
 /// Lift underexposed frames, or just their shadows when the background is
 /// already bright. The lower decile finds dark detail and the median decides
 /// whether the rest of the frame needs brightening too.
-fn apply_auto_brightness(image: &mut RgbaImage) {
+fn apply_auto_brightness<T: ToneSample>(image: &mut ToneImage<T>)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     let mut histogram = [0u64; 256];
     let step = ((image.width() as u64 * image.height() as u64) / 250_000).max(1) as usize;
     let mut samples = 0u64;
     for pixel in image.pixels().step_by(step) {
-        if pixel[3] < 16 {
+        if pixel[3].byte_scale() < 16.0 {
             continue;
         }
-        let bucket = rgb_luma(pixel[0] as f32, pixel[1] as f32, pixel[2] as f32)
-            .round()
-            .clamp(0.0, 255.0) as usize;
+        let bucket = rgb_luma(
+            pixel[0].byte_scale(),
+            pixel[1].byte_scale(),
+            pixel[2].byte_scale(),
+        )
+        .round()
+        .clamp(0.0, 255.0) as usize;
         histogram[bucket] += 1;
         samples += 1;
     }
@@ -1450,10 +1568,14 @@ fn apply_auto_brightness(image: &mut RgbaImage) {
         );
     }
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
-        if pixel[3] < 16 {
+        if pixel[3].byte_scale() < 16.0 {
             return;
         }
-        let y = rgb_luma(pixel[0] as f32, pixel[1] as f32, pixel[2] as f32) / 255.0;
+        let y = rgb_luma(
+            pixel[0].byte_scale(),
+            pixel[1].byte_scale(),
+            pixel[2].byte_scale(),
+        ) / 255.0;
         if y <= 0.0001 {
             return;
         }
@@ -1476,7 +1598,7 @@ fn apply_auto_brightness(image: &mut RgbaImage) {
         // Keep the existing single-gain chroma/headroom safety rule.
         let gain = auto_brightness_colour_safe_gain(pixel, gentle_gain);
         for channel in &mut pixel[..3] {
-            *channel = (*channel as f32 * gain).round().clamp(0.0, 255.0) as u8;
+            *channel = T::from_byte_scale(channel.byte_scale() * gain);
         }
     });
 }
@@ -1485,15 +1607,21 @@ fn apply_auto_brightness(image: &mut RgbaImage) {
 /// channel even when the pixel's luma suggests a dark shadow. Constrain the
 /// positive gain for saturated pixels, preserve a single RGB scalar (hue),
 /// and avoid introducing hard clipping in the 8-bit editor intermediate.
-fn auto_brightness_colour_safe_gain(pixel: &[u8], requested_gain: f32) -> f32 {
+fn auto_brightness_colour_safe_gain<T: ToneSample>(pixel: &[T], requested_gain: f32) -> f32 {
     if requested_gain <= 1.0 {
         return requested_gain;
     }
-    let max = pixel[..3].iter().copied().max().unwrap_or(0) as f32;
+    let max = pixel[0]
+        .byte_scale()
+        .max(pixel[1].byte_scale())
+        .max(pixel[2].byte_scale());
     if max <= 0.0 {
         return requested_gain;
     }
-    let min = pixel[..3].iter().copied().min().unwrap_or(0) as f32;
+    let min = pixel[0]
+        .byte_scale()
+        .min(pixel[1].byte_scale())
+        .min(pixel[2].byte_scale());
     let chroma = (max - min) / max;
     // The automatic shadow boost remains fully effective for neutral pixels.
     // Very saturated colours get just 10% of the lift, not the aggressive
@@ -1504,7 +1632,10 @@ fn auto_brightness_colour_safe_gain(pixel: &[u8], requested_gain: f32) -> f32 {
     lifted.min((253.0 / max).max(1.0))
 }
 
-fn rotate_autocrop(source: &RgbaImage, angle: f32) -> RgbaImage {
+fn rotate_autocrop<T: RenderChannel + 'static>(source: &Channels<T>, angle: f32) -> Channels<T>
+where
+    image::Rgba<T>: image::Pixel<Subpixel = T>,
+{
     if angle.abs() < 0.0001 || source.width() < 2 || source.height() < 2 {
         return source.clone();
     }
@@ -1512,7 +1643,7 @@ fn rotate_autocrop(source: &RgbaImage, angle: f32) -> RgbaImage {
         largest_rotated_rect(source.width() as f32, source.height() as f32, angle);
     let output_width = output_width.floor().max(1.0) as u32;
     let output_height = output_height.floor().max(1.0) as u32;
-    let mut output = RgbaImage::new(output_width, output_height);
+    let mut output = Channels::<T>::new(output_width, output_height);
     let cos = angle.cos();
     let sin = angle.sin();
     let src_cx = (source.width() as f32 - 1.0) * 0.5;
@@ -1540,7 +1671,10 @@ fn rotate_autocrop(source: &RgbaImage, angle: f32) -> RgbaImage {
     output
 }
 
-fn bilinear(image: &RgbaImage, x: f32, y: f32) -> Rgba<u8> {
+fn bilinear<T: RenderChannel + 'static>(image: &Channels<T>, x: f32, y: f32) -> Rgba<T>
+where
+    image::Rgba<T>: image::Pixel<Subpixel = T>,
+{
     let max_x = image.width().saturating_sub(1) as f32;
     let max_y = image.height().saturating_sub(1) as f32;
     let x = x.clamp(0.0, max_x);
@@ -1555,11 +1689,11 @@ fn bilinear(image: &RgbaImage, x: f32, y: f32) -> Rgba<u8> {
     let p10 = image.get_pixel(x1, y0);
     let p01 = image.get_pixel(x0, y1);
     let p11 = image.get_pixel(x1, y1);
-    let mut out = [0u8; 4];
+    let mut out = [T::default(); 4];
     for channel in 0..4 {
-        let top = p00[channel] as f32 * (1.0 - tx) + p10[channel] as f32 * tx;
-        let bottom = p01[channel] as f32 * (1.0 - tx) + p11[channel] as f32 * tx;
-        out[channel] = (top * (1.0 - ty) + bottom * ty).clamp(0.0, 255.0).round() as u8;
+        let top = p00[channel].to_byte_scale() * (1.0 - tx) + p10[channel].to_byte_scale() * tx;
+        let bottom = p01[channel].to_byte_scale() * (1.0 - tx) + p11[channel].to_byte_scale() * tx;
+        out[channel] = T::from_byte_scale(top * (1.0 - ty) + bottom * ty);
     }
     Rgba(out)
 }
@@ -1921,8 +2055,8 @@ mod tests {
             raw_process: crate::develop::RawProcess::Scene2,
             ..EditRecipe::default()
         };
-        let base = decode_edit_base(path.to_str().unwrap(), 0, &recipe, u32::MAX, u32::MAX)
-            .unwrap();
+        let base =
+            decode_edit_base(path.to_str().unwrap(), 0, &recipe, u32::MAX, u32::MAX).unwrap();
         std::fs::remove_file(path).ok();
         assert!(!base.raw_stage_applied);
         assert_eq!(base.image.dimensions(), (40, 30));
@@ -2656,17 +2790,17 @@ mod tests {
 
     #[test]
     fn auto_brightness_gain_preserves_neutrals_and_avoids_new_clips() {
-        assert!((auto_brightness_colour_safe_gain(&[40, 40, 40, 255], 1.6) - 1.6).abs() < 1e-6);
+        assert!((auto_brightness_colour_safe_gain(&[40u8, 40, 40, 255], 1.6) - 1.6).abs() < 1e-6);
         assert_eq!(
-            auto_brightness_colour_safe_gain(&[255, 2, 7, 255], 2.5),
+            auto_brightness_colour_safe_gain(&[255u8, 2, 7, 255], 2.5),
             1.0
         );
-        assert!(auto_brightness_colour_safe_gain(&[245, 7, 9, 255], 2.0) <= 253.0 / 245.0);
+        assert!(auto_brightness_colour_safe_gain(&[245u8, 7, 9, 255], 2.0) <= 253.0 / 245.0);
         assert_eq!(
-            auto_brightness_colour_safe_gain(&[245, 7, 9, 255], 0.75),
+            auto_brightness_colour_safe_gain(&[245u8, 7, 9, 255], 0.75),
             0.75
         );
-        let warm_skin = auto_brightness_colour_safe_gain(&[200, 120, 90, 255], 1.5);
+        let warm_skin = auto_brightness_colour_safe_gain(&[200u8, 120, 90, 255], 1.5);
         assert!(
             warm_skin > 1.0 && warm_skin < 1.5,
             "warm skin should get a restrained lift"

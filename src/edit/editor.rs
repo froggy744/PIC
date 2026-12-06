@@ -489,7 +489,7 @@ pub fn build(
     let overlays_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
     overlays_box.add_css_class("pic-editor-overlay-controls");
     overlays_box.add_css_class("pic-editor-panel");
-        overlays_box.set_valign(gtk::Align::Start);
+    overlays_box.set_valign(gtk::Align::Start);
     overlays_box.set_hexpand(true);
     overlays_box.set_vexpand(true);
     overlays_box.set_margin_top(14);
@@ -499,7 +499,7 @@ pub fn build(
     let text_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
     text_box.add_css_class("pic-editor-text-controls");
     text_box.add_css_class("pic-editor-panel");
-        text_box.set_valign(gtk::Align::Start);
+    text_box.set_valign(gtk::Align::Start);
     text_box.set_hexpand(true);
     text_box.set_vexpand(true);
     text_box.set_halign(gtk::Align::Fill);
@@ -510,7 +510,7 @@ pub fn build(
     let draw_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
     draw_box.add_css_class("pic-editor-draw-controls");
     draw_box.add_css_class("pic-editor-panel");
-        draw_box.set_valign(gtk::Align::Start);
+    draw_box.set_valign(gtk::Align::Start);
     draw_box.set_hexpand(true);
     draw_box.set_vexpand(true);
     draw_box.set_margin_top(14);
@@ -848,8 +848,9 @@ pub fn build(
     // Owned by the editor (`EditEditor::drop` ends it): closures only
     // borrow the sender, so no closure that outlives the editor can keep
     // the worker thread, and the full-size frames it holds, alive.
-    let preview_worker: PreviewWorker =
-        Rc::new(RefCell::new(Some(spawn_preview_worker(preview_base_cache.clone()))));
+    let preview_worker: PreviewWorker = Rc::new(RefCell::new(Some(spawn_preview_worker(
+        preview_base_cache.clone(),
+    ))));
     let gpu_failed = Rc::new(Cell::new(false));
     let sync_gpu_view: Rc<dyn Fn()> = if let Some(gpu_canvas) = gpu_canvas.clone() {
         let gpu_canvas = gpu_canvas.clone();
@@ -1091,7 +1092,9 @@ pub fn build(
             format!("{n:.0}%")
         });
     filter_amount.set_digits(0);
-    filter_amount.set_tooltip_text(Some("Opacity of enabled filters and Quick Fixes (0–100%). Manual adjustments stay unchanged."));
+    filter_amount.set_tooltip_text(Some(
+        "Opacity of enabled filters and Quick Fixes (0–100%). Manual adjustments stay unchanged.",
+    ));
 
     let mut filter_buttons = Vec::new();
     let mut filter_pictures = Vec::new();
@@ -1359,24 +1362,32 @@ pub fn build(
                 )
                 .map(|base| {
                     let display = base.display_recipe(&decode_recipe);
-                    (base.image.width(), base.image.height(), base.image.into_raw(), display)
+                    (base.image.width(), base.image.height(), base.image, display)
                 });
                 let _ = sender.send(image);
             });
             glib::timeout_add_local(Duration::from_millis(25), move || {
                 match receiver.try_recv() {
                     Ok(Ok((width, height, pixels, recipe))) => {
-                        let bytes = glib::Bytes::from_owned(pixels);
                         for (effect, canvas) in &filter_gpu_tiles {
                             let tile_recipe = effect.recipe(&recipe);
-                            canvas.set_source(
-                                &path,
-                                0,
-                                &tile_recipe,
-                                width as i32,
-                                height as i32,
-                                bytes.clone(),
-                            );
+                            match &pixels {
+                                super::render::RenderFrame::Bytes(pixels) => canvas.set_source(
+                                    &path,
+                                    0,
+                                    &tile_recipe,
+                                    width as i32,
+                                    height as i32,
+                                    glib::Bytes::from_owned(pixels.clone().into_raw()),
+                                ),
+                                super::render::RenderFrame::Float(pixels) => canvas
+                                    .set_float_source(
+                                        &path,
+                                        0,
+                                        &tile_recipe,
+                                        std::sync::Arc::new(pixels.clone()),
+                                    ),
+                            }
                             let (out_w, out_h) = canvas
                                 .set_untransformed_geometry_for_rotation(rotation, &tile_recipe)
                                 .unwrap_or((width as i32, height as i32));
@@ -1561,17 +1572,17 @@ pub fn build(
 
                     let (result_sender, receiver) = std::sync::mpsc::channel();
                     let job = PreviewJob {
-                            generation: current_generation,
-                            gpu_raw: gpu_base_requested,
-                            path,
-                            rotation: decode_rotation,
-                            target_width,
-                            target_height,
-                            recipe: render_recipe,
-                            raw,
-                            draft_step,
-                            result_sender,
-                        };
+                        generation: current_generation,
+                        gpu_raw: gpu_base_requested,
+                        path,
+                        rotation: decode_rotation,
+                        target_width,
+                        target_height,
+                        recipe: render_recipe,
+                        raw,
+                        draft_step,
+                        result_sender,
+                    };
                     let sent = preview_worker
                         .borrow()
                         .as_ref()
@@ -1666,18 +1677,35 @@ pub fn build(
                                             PreviewPixels::Display(pixels) => {
                                                 let bytes = glib::Bytes::from_owned(pixels);
                                                 texture = Some(gtk::gdk::MemoryTexture::new(
-                                                    width as i32, height as i32,
+                                                    width as i32,
+                                                    height as i32,
                                                     gtk::gdk::MemoryFormat::R8g8b8a8,
-                                                    &bytes, width as usize * 4,
+                                                    &bytes,
+                                                    width as usize * 4,
                                                 ));
-                                                if let Some(canvas) = gpu_canvas.as_ref().filter(|_| gpu_base_requested) {
-                                                    canvas.set_source(&gpu_reference, rotation, &gpu_recipe,
-                                                        width as i32, height as i32, bytes);
+                                                if let Some(canvas) = gpu_canvas
+                                                    .as_ref()
+                                                    .filter(|_| gpu_base_requested)
+                                                {
+                                                    canvas.set_source(
+                                                        &gpu_reference,
+                                                        rotation,
+                                                        &gpu_recipe,
+                                                        width as i32,
+                                                        height as i32,
+                                                        bytes,
+                                                    );
                                                 }
                                             }
                                             PreviewPixels::Camera(frame, orientation) => {
                                                 if let Some(canvas) = &gpu_canvas {
-                                                    canvas.set_camera_source(&gpu_reference, rotation, &gpu_recipe, frame, orientation);
+                                                    canvas.set_camera_source(
+                                                        &gpu_reference,
+                                                        rotation,
+                                                        &gpu_recipe,
+                                                        frame,
+                                                        orientation,
+                                                    );
                                                 }
                                             }
                                         }
@@ -1728,7 +1756,9 @@ pub fn build(
                                         }
                                         // Under a stand-in the unadjusted GPU base is never
                                         // seen; skip its (large) texture upload.
-                                        if let Some(texture) = texture.filter(|_| !(gpu_base_requested && placeholder_active.get())) {
+                                        if let Some(texture) = texture.filter(|_| {
+                                            !(gpu_base_requested && placeholder_active.get())
+                                        }) {
                                             picture.set_paintable(Some(&texture));
                                             // Keep the CPU preview visible until the first
                                             // verified GPU frame has actually been presented.
@@ -1771,9 +1801,9 @@ pub fn build(
                                         // Only problems are reported here; a RAW
                                         // edited from its camera JPEG is one
                                         // (candidate 44). Any other frame clears it.
-                                        match provenance.notice(
-                                            crate::thumbnail::NoticeSurface::Editor,
-                                        ) {
+                                        match provenance
+                                            .notice(crate::thumbnail::NoticeSurface::Editor)
+                                        {
                                             Some(notice) => {
                                                 status.set_text(&notice);
                                                 status.set_visible(true);
@@ -1926,10 +1956,16 @@ pub fn build(
         // follows the recipe.
         let session = session.clone();
         let row = use_current_raw_row.clone();
-        let is_raw = crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw);
+        let is_raw =
+            crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw);
         Rc::new(move || {
             update_history();
-            row.set_visible(session.borrow().recipe.offers_current_raw_processing(is_raw));
+            row.set_visible(
+                session
+                    .borrow()
+                    .recipe
+                    .offers_current_raw_processing(is_raw),
+            );
         })
     };
     update_history_buttons();
@@ -2939,7 +2975,10 @@ pub fn build(
         Rc::new(move || {
             let unsaved = photo.is_outside_library()
                 && session.borrow().recipe.encode() != photo.edit_recipe()
-                && super::export_batch::recipe_is_edited(&session.borrow().recipe.encode(), &photo.path());
+                && super::export_batch::recipe_is_edited(
+                    &session.borrow().recipe.encode(),
+                    &photo.path(),
+                );
             if !unsaved {
                 on_close();
                 return;
@@ -3357,9 +3396,7 @@ pub fn build(
                     .enumerate()
                     .rev()
                     .filter(|(_, text)| text.visible)
-                    .find(|(_, text)| {
-                        text_norm_rect(text, photo_w, photo_h).is_some_and(contains)
-                    })
+                    .find(|(_, text)| text_norm_rect(text, photo_w, photo_h).is_some_and(contains))
                     .map(|(index, _)| index);
                 let overlay_hit = recipe
                     .recipe
@@ -3618,7 +3655,11 @@ pub fn build(
         _full_resolution: crate::full_resolution::FullResolutionUse::acquire(),
         preview_worker,
         preview_base_cache,
-        closure_slots: vec![sync_overlays_slot, sync_text_slot, forget_drawing_selection_slot],
+        closure_slots: vec![
+            sync_overlays_slot,
+            sync_text_slot,
+            forget_drawing_selection_slot,
+        ],
         picture: picture.clone(),
         gpu_canvas: gpu_canvas.clone(),
         photo_id: photo.id(),

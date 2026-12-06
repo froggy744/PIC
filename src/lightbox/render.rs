@@ -24,8 +24,7 @@ fn ensure_zoom_texture(
     let path = photo.path();
     let rotation = photo.rotation();
     let edit_recipe = photo.edit_recipe();
-    let (target_width, target_height) =
-        viewer_zoom_decode_target(root, rotation, zoom.get());
+    let (target_width, target_height) = viewer_zoom_decode_target(root, rotation, zoom.get());
     let desired_key = ViewerRequestKey {
         path: path.clone(),
         mtime: photo.mtime(),
@@ -62,7 +61,11 @@ fn ensure_zoom_texture(
     );
     viewer_trace(format!(
         "cache_lookup lane=zoom-render result={} elapsed_us={} target={}x{} uri={}",
-        if cached_texture.is_some() { "hit" } else { "miss" },
+        if cached_texture.is_some() {
+            "hit"
+        } else {
+            "miss"
+        },
         cache_lookup_started.elapsed().as_micros(),
         target_width,
         target_height,
@@ -172,8 +175,7 @@ fn start_zoom_texture(
     let path = photo.path();
     let rotation = photo.rotation();
     let edit_recipe = photo.edit_recipe();
-    let (target_width, target_height) =
-        viewer_zoom_decode_target(root, rotation, zoom.get());
+    let (target_width, target_height) = viewer_zoom_decode_target(root, rotation, zoom.get());
     let cache_lookup_started = std::time::Instant::now();
     let cached_texture = display_texture_cache_lookup(
         &display_texture_cache,
@@ -187,7 +189,11 @@ fn start_zoom_texture(
     );
     viewer_trace(format!(
         "cache_lookup lane=zoom-render result={} elapsed_us={} target={}x{} uri={}",
-        if cached_texture.is_some() { "hit" } else { "miss" },
+        if cached_texture.is_some() {
+            "hit"
+        } else {
+            "miss"
+        },
         cache_lookup_started.elapsed().as_micros(),
         target_width,
         target_height,
@@ -239,7 +245,13 @@ fn start_zoom_texture(
     };
     let (request, lease, claim) = claim_viewer_request(&key, true);
     // The newest render of the photo in front may refill its retained pixels.
-    set_viewer_retain_front(pane_id, &path, photo.mtime(), photo.size_bytes(), Some(request.id));
+    set_viewer_retain_front(
+        pane_id,
+        &path,
+        photo.mtime(),
+        photo.size_bytes(),
+        Some(request.id),
+    );
     viewer_trace(format!(
         "request lane=zoom-render action={} uri={} variant={}x{}",
         match claim {
@@ -501,8 +513,16 @@ fn show_photo(
             cancel_lightbox_prefetch_except(None);
             viewer_foreground_set(pane_id, 0);
             show_offline_preview(
-                picture, photo.clone(), root, zoom, generation,
-                expected_generation, offline, true, navigation_ready, navigation_settled,
+                picture,
+                photo.clone(),
+                root,
+                zoom,
+                generation,
+                expected_generation,
+                offline,
+                true,
+                navigation_ready,
+                navigation_settled,
             );
             set_opening_decode_result(&opening_decode_result, &opening_decode_ready, false);
             return;
@@ -550,7 +570,13 @@ fn show_photo(
     viewer_foreground_set(pane_id, expected_generation);
     let (request, lease, claim) = claim_viewer_request(&key, true);
     // A promoted prefetch keeps its id, so it may publish once it finishes.
-    set_viewer_retain_front(pane_id, &path, photo.mtime(), photo.size_bytes(), Some(request.id));
+    set_viewer_retain_front(
+        pane_id,
+        &path,
+        photo.mtime(),
+        photo.size_bytes(),
+        Some(request.id),
+    );
     viewer_trace(format!(
         "request lane=foreground action={} uri={} variant={}x{}",
         match claim {
@@ -717,11 +743,7 @@ fn show_photo(
                             "one-to-one-decode",
                         );
                         if let Some(anchor) = pending_one_to_one_anchor.take() {
-                            apply_viewport_zoom_anchor(
-                                &picture,
-                                &picture_viewport,
-                                anchor,
-                            );
+                            apply_viewport_zoom_anchor(&picture, &picture_viewport, anchor);
                         }
                         picture.queue_resize();
                         picture_viewport.queue_resize();
@@ -740,9 +762,16 @@ fn show_photo(
                     set_raw_loading_spinner(&root, false);
                 }
                 show_offline_preview(
-                    &picture, photo, &root, zoom, generation,
-                    expected_generation, offline, false,
-                    navigation_ready_for_result, navigation_settled_for_result,
+                    &picture,
+                    photo,
+                    &root,
+                    zoom,
+                    generation,
+                    expected_generation,
+                    offline,
+                    false,
+                    navigation_ready_for_result,
+                    navigation_settled_for_result,
                 );
                 set_opening_decode_result(
                     &opening_decode_result_for_result,
@@ -1022,7 +1051,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                 crate::image_format::DecoderKind::Raw,
             );
             let scene2 = recipe.scene2_settings(is_raw).map(|settings| {
-                crate::thumbnail::decode_scene2_for_viewer(
+                crate::thumbnail::decode_scene2_for_viewer_float(
                     &worker_key.path,
                     &settings,
                     worker_key.target_width,
@@ -1035,7 +1064,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                 _ => recipe,
             };
             let result = match scene2 {
-                Some(Ok(Some(image))) => Ok((image, crate::thumbnail::SourceProvenance::Decoded)),
+                Some(Ok(Some(image))) => Ok((crate::edit::render::RenderFrame::Float(image), crate::thumbnail::SourceProvenance::Decoded)),
                 Some(Err(error)) => Err(error),
                 _ => crate::thumbnail::decode_for_viewer_with_provenance(
                     &worker_key.path,
@@ -1044,7 +1073,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                     Some(&read_context),
                     Some(&retention),
                     &cancelled,
-                ),
+                ).map(|(image, provenance)| (crate::edit::render::RenderFrame::Bytes(image), provenance)),
             }
             .and_then(|(image, provenance)| {
                 if cancelled() {
@@ -1269,14 +1298,7 @@ pub(super) fn restore_fit_texture(
     ) else {
         return false;
     };
-    set_fit_geometry_from_intrinsic(
-        picture,
-        photo,
-        root,
-        0.0,
-        texture.width(),
-        texture.height(),
-    );
+    set_fit_geometry_from_intrinsic(picture, photo, root, 0.0, texture.width(), texture.height());
     picture.set_can_shrink(true);
     picture.set_paintable(Some(&texture));
     true
@@ -1710,14 +1732,11 @@ fn presentation_native_dimensions(photo: &PhotoObject) -> (i64, i64) {
 
 #[cfg(test)]
 mod presentation_dimension_tests {
-    use super::{
-        presentation_native_dimensions_from_values, presentation_source_dimensions,
-    };
+    use super::{presentation_native_dimensions_from_values, presentation_source_dimensions};
 
     #[test]
     fn missing_catalog_dimensions_fall_back_to_decoded_texture() {
-        let (native_width, native_height) =
-            presentation_native_dimensions_from_values(0, 0, 0, "");
+        let (native_width, native_height) = presentation_native_dimensions_from_values(0, 0, 0, "");
         assert_eq!((native_width, native_height), (0, 0));
 
         let (source_width, source_height, native_valid) =
@@ -1728,8 +1747,7 @@ mod presentation_dimension_tests {
 
     #[test]
     fn one_by_one_sentinel_is_not_treated_as_real_photo_size() {
-        let (native_width, native_height) =
-            presentation_native_dimensions_from_values(1, 1, 0, "");
+        let (native_width, native_height) = presentation_native_dimensions_from_values(1, 1, 0, "");
         assert_eq!((native_width, native_height), (0, 0));
     }
 }
@@ -1811,13 +1829,22 @@ mod normalised_center_tests {
         assert_eq!(normalised_center(3000.0, 1000.0, 0.0, 4000.0), 0.875);
         // Fitting content has no pan: always the middle.
         assert_eq!(normalised_center(0.0, 1000.0, 0.0, 800.0), 0.5);
-        assert_eq!(value_for_normalised_center(0.5, 1000.0, 0.0, 4000.0), 1500.0);
+        assert_eq!(
+            value_for_normalised_center(0.5, 1000.0, 0.0, 4000.0),
+            1500.0
+        );
         // Clamped to the scrollable range at both ends.
         assert_eq!(value_for_normalised_center(0.0, 1000.0, 0.0, 4000.0), 0.0);
-        assert_eq!(value_for_normalised_center(1.0, 1000.0, 0.0, 4000.0), 3000.0);
+        assert_eq!(
+            value_for_normalised_center(1.0, 1000.0, 0.0, 4000.0),
+            3000.0
+        );
         // The same normalised point in a photo of another size.
         let center = normalised_center(500.0, 1000.0, 0.0, 4000.0);
-        assert_eq!(value_for_normalised_center(center, 1000.0, 0.0, 8000.0), 1500.0);
+        assert_eq!(
+            value_for_normalised_center(center, 1000.0, 0.0, 8000.0),
+            1500.0
+        );
     }
 }
 
@@ -1850,14 +1877,15 @@ fn zoom_axis_value_at_pointer(
     let old_size = old_content_size.max(1.0);
     let source_at_pointer = (old_value - old_lower + pointer
         - zoom_axis_origin(old_size, old_page_size))
-        .clamp(0.0, old_size);
+    .clamp(0.0, old_size);
     let source_fraction = source_at_pointer / old_size;
     let new_size = new_content_size.max(1.0);
-    let wanted = new_lower
-        + source_fraction * new_size
-        + zoom_axis_origin(new_size, new_page_size)
+    let wanted = new_lower + source_fraction * new_size + zoom_axis_origin(new_size, new_page_size)
         - pointer;
-    wanted.clamp(new_lower, (new_lower + new_size - new_page_size).max(new_lower))
+    wanted.clamp(
+        new_lower,
+        (new_lower + new_size - new_page_size).max(new_lower),
+    )
 }
 
 fn capture_viewport_zoom_anchor(
@@ -1866,8 +1894,16 @@ fn capture_viewport_zoom_anchor(
     pointer: Option<(f64, f64)>,
 ) -> ViewportZoomAnchor {
     let (requested_width, requested_height) = picture.size_request();
-    let old_width = if requested_width > 0 { requested_width } else { picture.width() };
-    let old_height = if requested_height > 0 { requested_height } else { picture.height() };
+    let old_width = if requested_width > 0 {
+        requested_width
+    } else {
+        picture.width()
+    };
+    let old_height = if requested_height > 0 {
+        requested_height
+    } else {
+        picture.height()
+    };
     let (pointer_x, pointer_y) = pointer.unwrap_or_else(|| {
         (
             viewport.width().max(1) as f64 * 0.5,
@@ -2087,15 +2123,16 @@ fn viewer_decode_target(
 fn viewer_zoom_decode_target(root: &gtk::Overlay, rotation: i32, zoom: f64) -> (u32, u32) {
     let (base_width, base_height, _, _, _, _) = viewer_decode_target(root, rotation, false);
     let zoom = zoom.max(1.0);
-    let scale = |value: u32| (f64::from(value) * zoom).round().clamp(1.0, u32::MAX as f64) as u32;
+    let scale = |value: u32| {
+        (f64::from(value) * zoom)
+            .round()
+            .clamp(1.0, u32::MAX as f64) as u32
+    };
     (scale(base_width), scale(base_height))
 }
 
 fn ctrl_wheel_next_scale(current_scale: f64, fit_scale: f64, dy: f64) -> f64 {
-    (current_scale * if dy < 0.0 { 1.12 } else { 0.89 }).clamp(
-        fit_scale,
-        LIGHTBOX_MAX_ZOOM_FACTOR,
-    )
+    (current_scale * if dy < 0.0 { 1.12 } else { 0.89 }).clamp(fit_scale, LIGHTBOX_MAX_ZOOM_FACTOR)
 }
 
 fn current_native_zoom_scale(one_to_one: bool, zoom: f64, fit_scale: f64) -> f64 {
@@ -2124,11 +2161,10 @@ impl<C: Fn() -> bool> crate::edit::render::RenderObserver for ViewerRenderTrace<
         &mut self,
         stage: crate::edit::render::RenderStage,
         elapsed: std::time::Duration,
-        image: &image::RgbaImage,
+        (width, height): (u32, u32),
     ) {
         use crate::edit::render::RenderStage;
         let elapsed_ms = elapsed.as_secs_f64() * 1000.0;
-        let (width, height) = image.dimensions();
         let uri = &self.uri;
         match stage {
             RenderStage::LibraryRotation => viewer_trace(format!(

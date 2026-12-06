@@ -4,12 +4,13 @@
 //! Recipes saved before candidate 45 render through this code, so its
 //! output must stay byte-identical (gate A1, `scripts/raw-fixtures/`). Do not
 //! change its arithmetic. It applies the file's camera colour matrix, WB,
-//! scene tone and sRGB encoding in float; [`super::adapter`] quantises.
+//! scene tone and sRGB encoding in float before the historical 16→8-bit conversion.
 //! The embedded JPEG is never read here.
 //!
 //! No third-party rendering algorithm, LUT, profile, or asset is copied.
 
 use anyhow::{Context, Result};
+use image::{DynamicImage, ImageBuffer, Rgb, RgbaImage};
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
 use rayon::prelude::*;
 
@@ -38,13 +39,13 @@ fn develop_scene_linear(
             ProcessingStep::WhiteBalance | ProcessingStep::Calibrate | ProcessingStep::SRgb
         )
     });
-    let demosaic_started = (!half && std::env::var_os("PICASA_TRACE").is_some())
-        .then(std::time::Instant::now);
+    let demosaic_started =
+        (!half && std::env::var_os("PICASA_TRACE").is_some()).then(std::time::Instant::now);
     let mut camera = if half {
         superpixel_camera(raw)?
     } else {
-        let intermediate = RawDevelop::new_with(&steps)
-            .develop_intermediate_with_owned_rgb_crop(raw)?;
+        let intermediate =
+            RawDevelop::new_with(&steps).develop_intermediate_with_owned_rgb_crop(raw)?;
         let Intermediate::ThreeColor(camera) = intermediate else {
             anyhow::bail!("Nikon Bayer demosaic did not return three camera channels");
         };
@@ -261,7 +262,8 @@ fn bayer_config(raw: &rawler::RawImage) -> Option<&rawler::rawimage::CFAConfig> 
 }
 
 fn develop_sized(raw: &rawler::RawImage, half: bool) -> Result<DisplayImage> {
-    let (xyz_to_camera, a_fraction) = CameraProfile::from_raw(raw).legacy1_xyz_to_camera(raw.wb_coeffs);
+    let (xyz_to_camera, a_fraction) =
+        CameraProfile::from_raw(raw).legacy1_xyz_to_camera(raw.wb_coeffs);
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
             "PIC_DECODE stage=nef_dual_illuminant_calibration selection={} A_weight={:?} source=NEF_metadata",
@@ -293,14 +295,40 @@ fn develop_sized(raw: &rawler::RawImage, half: bool) -> Result<DisplayImage> {
     DisplayImage::new(width, height, pixels)
 }
 
+/// One sRGB-encoded channel to 16 bits, exactly as the pre-45 Nikon renderer
+/// wrote its output.
+fn to_u16(encoded: f32) -> u16 {
+    (encoded * 65535.0).round().clamp(0.0, 65535.0) as u16
+}
+
+/// Legacy1 output: 16-bit sRGB, then the image crate's 16→8-bit conversion,
+/// the two steps the viewer and export applied before candidate 45, so the
+/// bytes are unchanged (gate A1).
+pub(super) fn legacy_rgba8(frame: DisplayImage) -> Result<RgbaImage> {
+    let (width, height) = frame.dimensions();
+    let pixels = frame.into_pixels();
+    pixels
+        .len()
+        .checked_mul(3)
+        .context("RAW pixel count overflow")?;
+    let rgb16: Vec<u16> = pixels
+        .par_iter()
+        .flat_map_iter(|pixel| pixel.map(to_u16))
+        .collect();
+    drop(pixels);
+    let rgb16: ImageBuffer<Rgb<u16>, Vec<u16>> = ImageBuffer::from_raw(width, height, rgb16)
+        .context("RAW development returned an invalid pixel buffer")?;
+    Ok(DynamicImage::ImageRgb16(rgb16).into_rgba8())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::profile::{invert_matrix, multiply_matrix, SRGB_TO_XYZ};
     use super::*;
 
-    /// The former u16 output: the same pixel, quantised by the adapter.
+    /// The former u16 output: the same pixel, quantised as in Legacy1.
     fn render_pixel16(linear: [f32; 3], exposure: f32) -> [u16; 3] {
-        render_pixel(linear, exposure).map(super::super::adapter::to_u16)
+        render_pixel(linear, exposure).map(to_u16)
     }
 
     #[test]
@@ -324,10 +352,17 @@ mod tests {
             let actual = image.crop_owned(area);
 
             assert_eq!(actual.data.as_ptr(), original_buffer);
-            assert_eq!((actual.width, actual.height), (expected.width, expected.height));
-            assert!(actual.data.iter().zip(&expected.data).all(|(actual, expected)| {
-                actual.map(f32::to_bits) == expected.map(f32::to_bits)
-            }));
+            assert_eq!(
+                (actual.width, actual.height),
+                (expected.width, expected.height)
+            );
+            assert!(actual
+                .data
+                .iter()
+                .zip(&expected.data)
+                .all(|(actual, expected)| {
+                    actual.map(f32::to_bits) == expected.map(f32::to_bits)
+                }));
             assert_eq!(actual.data.len(), expected.data.len());
         }
     }
@@ -339,7 +374,11 @@ mod tests {
         let source = rawler::rawsource::RawSource::new(std::path::Path::new(&path)).unwrap();
         let raw = rawler::get_decoder(&source)
             .unwrap()
-            .raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false)
+            .raw_image(
+                &source,
+                &rawler::decoders::RawDecodeParams::default(),
+                false,
+            )
             .unwrap();
         let mut steps = RawDevelop::default().steps;
         steps.retain(|step| {
@@ -359,11 +398,16 @@ mod tests {
         else {
             panic!("expected RGB pixels from the owned crop path");
         };
-        assert_eq!((actual.width, actual.height), (expected.width, expected.height));
+        assert_eq!(
+            (actual.width, actual.height),
+            (expected.width, expected.height)
+        );
         assert_eq!(actual.data.len(), expected.data.len());
-        assert!(actual.data.iter().zip(&expected.data).all(|(actual, expected)| {
-            actual.map(f32::to_bits) == expected.map(f32::to_bits)
-        }));
+        assert!(actual
+            .data
+            .iter()
+            .zip(&expected.data)
+            .all(|(actual, expected)| { actual.map(f32::to_bits) == expected.map(f32::to_bits) }));
     }
 
     #[test]

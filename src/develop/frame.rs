@@ -1,11 +1,9 @@
-//! Float frames that travel through the RAW development engine. No integer
-//! pixel type lives here: only [`super::adapter`] quantises.
+//! Legacy1 display frame.
 
 use anyhow::{ensure, Result};
 
 /// Display-referred RGB, sRGB-encoded, before quantisation (nominally
-/// 0..=1). The engine's output; [`super::adapter`] turns it into 8 bits
-/// until candidate 47 lets `apply_recipe` take it directly.
+/// 0..=1). Legacy1 converts these pixels through its historical 16-bit output.
 pub(super) struct DisplayImage {
     width: u32,
     height: u32,

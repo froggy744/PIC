@@ -111,7 +111,7 @@ pub(super) fn half_size_long_edge(raw: &rawler::RawImage) -> usize {
 }
 
 /// Run the sensor stages on decoded RAW data, at full size. A half-size
-/// output renders 2×2 blocks of this frame (`pixel::render_rgba8_half`).
+/// output renders 2×2 blocks of this frame (`pixel::render_float_half`).
 pub(super) fn develop_camera(
     raw: rawler::RawImage,
     cancelled: &dyn Fn() -> bool,

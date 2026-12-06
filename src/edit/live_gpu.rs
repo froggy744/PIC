@@ -403,7 +403,10 @@ struct SourceKey {
 
 /// Whether `reference` is a RAW photo: only a RAW has a RAW stage (45.8).
 fn is_raw_reference(reference: &str) -> bool {
-    crate::image_format::uses(std::path::Path::new(reference), crate::image_format::DecoderKind::Raw)
+    crate::image_format::uses(
+        std::path::Path::new(reference),
+        crate::image_format::DecoderKind::Raw,
+    )
 }
 
 /// The RAW stage (candidate 45, Scene2) a source texture was built with.
@@ -607,6 +610,7 @@ struct GlObjects {
     raw_camera: u32,
     raw_fbo: u32,
     raw_revision: u64,
+    float_source: bool,
     program: u32,
     vao: u32,
     texture: u32,
@@ -657,6 +661,7 @@ struct GlObjects {
 #[derive(Clone)]
 enum SourcePixels {
     Display(glib::Bytes),
+    Float(std::sync::Arc<image::Rgba32FImage>),
     Camera(RawSource),
 }
 
@@ -802,7 +807,9 @@ impl LiveGpuCanvas {
                         gl::DeleteVertexArrays(1, &objects.vao);
                         gl::DeleteTextures(1, &objects.raw_camera);
                         gl::DeleteFramebuffers(1, &objects.raw_fbo);
-                        if objects.raw_program != 0 { gl::DeleteProgram(objects.raw_program); }
+                        if objects.raw_program != 0 {
+                            gl::DeleteProgram(objects.raw_program);
+                        }
                         gl::DeleteProgram(objects.program);
                         gl::DeleteProgram(objects.blur_program);
                         gl::DeleteProgram(objects.auto_color_program);
@@ -940,6 +947,15 @@ impl LiveGpuCanvas {
                     }
                     if let Some((width, height, bytes)) = source.as_ref() {
                         if objects.source_revision != source_revision {
+                            let float_source = !matches!(bytes, SourcePixels::Display(_));
+                            if objects.float_source != float_source {
+                                // Scratch targets may be reused across photos of the same size.
+                                objects.processed_dimensions = (0, 0);
+                                objects.stats_source_dimensions = (0, 0);
+                                objects.clarity_dimensions = (0, 0);
+                                objects.effect_dimensions = (0, 0);
+                                objects.float_source = float_source;
+                            }
                             gl::ActiveTexture(gl::TEXTURE0);
                             gl::BindTexture(gl::TEXTURE_2D, objects.texture);
                             gl::PixelStorei(gl::UNPACK_ALIGNMENT, 1);
@@ -951,6 +967,13 @@ impl LiveGpuCanvas {
                                         fail(area, &render_state, error);
                                         return gtk::glib::Propagation::Stop;
                                     }
+                                }
+                                SourcePixels::Float(pixels) => {
+                                    gl::TexImage2D(
+                                        gl::TEXTURE_2D, 0, gl::RGBA16F as i32,
+                                        *width, *height, 0, gl::RGBA, gl::FLOAT,
+                                        pixels.as_raw().as_ptr().cast(),
+                                    );
                                 }
                                 SourcePixels::Display(bytes) => {
                                     gl::TexImage2D(
@@ -973,7 +996,7 @@ impl LiveGpuCanvas {
                             gl::GenerateMipmap(gl::TEXTURE_2D);
                             let elapsed = upload_started.elapsed().as_secs_f64() * 1000.0;
                             objects.source_revision = source_revision;
-                            if matches!(bytes, SourcePixels::Display(_)) {
+                            if !matches!(bytes, SourcePixels::Camera(_)) {
                                 upload_trace = Some((*width, *height, elapsed));
                             }
                         }
@@ -998,6 +1021,7 @@ impl LiveGpuCanvas {
                     gl::ActiveTexture(gl::TEXTURE0);
                     gl::BindTexture(gl::TEXTURE_2D, objects.texture);
                     uniform_1i(objects.program, "uSource", 0);
+                    uniform_1i(objects.program, "uFloatSource", i32::from(objects.float_source));
                     let source_width = source.as_ref().map_or(1, |s| s.0);
                     let source_height = source.as_ref().map_or(1, |s| s.1);
                     let output_width = geometry.map_or(source_width, |g| g.output_width);
@@ -1301,7 +1325,8 @@ impl LiveGpuCanvas {
                     Some(SourcePixels::Camera(_)) => settings.is_some(),
                     _ => key.raw.serves(settings),
                 };
-                key.reference == reference && serves
+                key.reference == reference
+                    && serves
                     && (state.geometry.is_some()
                         || (key.rotation == rotation
                             && key.crop == recipe.crop
@@ -1327,6 +1352,25 @@ impl LiveGpuCanvas {
             height,
             SourcePixels::Display(pixels),
         );
+    }
+
+    /// Scene2 display RGB with the RAW look already applied, e.g. a filter tile.
+    pub fn set_float_source(
+        &self,
+        reference: &str,
+        rotation: i32,
+        recipe: &EditRecipe,
+        image: std::sync::Arc<image::Rgba32FImage>,
+    ) {
+        self.install_source(
+            reference,
+            rotation,
+            recipe,
+            image.width() as i32,
+            image.height() as i32,
+            SourcePixels::Float(image),
+        );
+        self.set_raw_stage(true, false);
     }
 
     pub fn set_camera_source(
@@ -1912,6 +1956,7 @@ void main() {
 uniform sampler2D uSource;
 uniform sampler2D uProcessedSource;
 uniform int uProcessPass;
+uniform int uFloatSource;
 uniform int uUseProcessedSource;
 uniform vec2 uSourceSize;
 uniform vec2 uOutputSize;
@@ -1995,6 +2040,15 @@ float contrastCurve(float value, float amount) {
     float a = clamp(amount, -1.0, 1.0) * TONE_CONTRAST_STRENGTH;
     return clamp(x + a * 4.0 * (x - 0.5) * x * (1.0 - x), 0.0, 1.0);
 }
+// Legacy display images use the CPU renderer's byte rounding after each
+// operation. Scene2 keeps fractional channel values through those operations.
+vec3 stageBytes(vec3 bytes) {
+    return uFloatSource != 0 ? bytes : round(bytes);
+}
+vec3 stageRgb(vec3 rgb) {
+    vec3 c = clamp(rgb, 0.0, 1.0);
+    return uFloatSource != 0 ? c : round(c * 255.0) / 255.0;
+}
 vec4 tonePixel(vec4 px) {
     vec3 corrected = px.rgb;
     if (uAutoColor != 0 && px.a >= 16.0/255.0) {
@@ -2006,7 +2060,7 @@ vec4 tonePixel(vec4 px) {
             float neutral = luma(means);
             vec3 gains = clamp(vec3(neutral) / max(means,vec3(1.0)),
                                vec3(TONE_AUTO_COLOR_GAIN_LOW), vec3(TONE_AUTO_COLOR_GAIN_HIGH));
-            corrected = round(clamp(corrected * gains, 0.0, 1.0) * 255.0) / 255.0;
+            corrected = stageRgb(corrected * gains);
         }
     }
     // CPU order: Auto Contrast is applied after Auto Colour and any named
@@ -2014,7 +2068,7 @@ vec4 tonePixel(vec4 px) {
     if (uAutoContrast != 0 && px.a >= 16.0/255.0) {
         vec4 limits = texelFetch(uAutoContrastParams, ivec2(0, 0), 0);
         if (limits.a > 0.5) {
-            vec3 correctedBytes = round(corrected * 255.0);
+            vec3 correctedBytes = stageBytes(corrected * 255.0);
             float y = luma(correctedBytes) / 255.0;
             if (y > 0.0001) {
                 float pivot = (limits.r + limits.g) * 0.5;
@@ -2022,7 +2076,7 @@ vec4 tonePixel(vec4 px) {
                                         TONE_AUTO_CONTRAST_LOW, TONE_AUTO_CONTRAST_HIGH);
                 float adjusted = y + (stretched - y) * 0.75;
                 float gain = clamp(adjusted / y, 0.2, 3.0);
-                corrected = round(clamp(correctedBytes * gain, 0.0, 255.0)) / 255.0;
+                corrected = stageBytes(clamp(correctedBytes * gain, 0.0, 255.0)) / 255.0;
             }
         }
     }
@@ -2079,7 +2133,7 @@ vec4 tonePixel(vec4 px) {
     }
     if (uBlackWhite > 0.5 || uSepia > 0.5)
         c = mix(preLook, c, clamp(uFilterAmount, 0.0, 1.0));
-    c = round(clamp(c, 0.0, 1.0) * 255.0) / 255.0;
+    c = stageRgb(c);
     return vec4(c, px.a);
 }
 // Inverse transform in output pixel coordinates: rotate + autocrop first,
@@ -2118,7 +2172,8 @@ vec4 geometryPixelLod(vec2 outputCoord, float lod) {
                      texelFetch(uSource, ivec2(hi.x, lo.y), 0), t.x);
     vec4 lower = mix(texelFetch(uSource, ivec2(lo.x, hi.y), 0),
                      texelFetch(uSource, hi, 0), t.x);
-    return round(clamp(mix(upper, lower, t.y), 0.0, 1.0) * 255.0) / 255.0;
+    vec4 rgba = clamp(mix(upper, lower, t.y), 0.0, 1.0);
+    return uFloatSource != 0 ? rgba : round(rgba * 255.0) / 255.0;
 }
 vec4 geometryPixel(ivec2 outputCoord) { return geometryPixelLod(vec2(outputCoord), 0.0); }
 // Port of filters::apply_filter's parameterized colour presets. The filter
@@ -2137,8 +2192,8 @@ vec4 namedFilterPixel(vec4 px, ivec2 coord) {
         float local = texture(uEffectBlur, (vec2(coord) + vec2(0.5)) / uOutputSize).r;
         float dodge = min((gray + 0.015) / (local + 0.015), 1.0);
         float graphite = pow(dodge, 3.0) * (0.88 + 0.12 * gray);
-        float shade = round(graphite * 255.0) / 255.0;
-        return vec4(round(mix(px.rgb, vec3(shade), clamp(uFilterAmount, 0.0, 1.0)) * 255.0) / 255.0, px.a);
+        float shade = uFloatSource != 0 ? graphite : round(graphite * 255.0) / 255.0;
+        return vec4(stageBytes(mix(px.rgb, vec3(shade), clamp(uFilterAmount, 0.0, 1.0)) * 255.0) / 255.0, px.a);
     }
     if (uNewspaper > 0.5) {
         // Same ordered 4x4 Bayer halftone and source-coordinate phase as CPU.
@@ -2152,23 +2207,23 @@ vec4 namedFilterPixel(vec4 px, ivec2 coord) {
         vec3 halftone = ink >= threshold
             ? vec3(36.0, 34.0, 31.0) / 255.0
             : vec3(231.0, 220.0, 196.0) / 255.0;
-        return vec4(round(mix(px.rgb, halftone, clamp(uFilterAmount, 0.0, 1.0)) * 255.0) / 255.0, px.a);
+        return vec4(stageBytes(mix(px.rgb, halftone, clamp(uFilterAmount, 0.0, 1.0)) * 255.0) / 255.0, px.a);
     }
     if (uNeonGradient > 0.5) {
         float y = clamp(luma(px.rgb), 0.0, 1.0);
         vec3 mapped = y < 0.5
             ? mix(vec3(10.0, 8.0, 55.0), vec3(235.0, 20.0, 160.0), y * 2.0)
             : mix(vec3(235.0, 20.0, 160.0), vec3(255.0, 225.0, 100.0), (y - 0.5) * 2.0);
-        vec3 bytes = round(px.rgb * 255.0);
-        vec3 mixed = round(clamp(bytes + (round(mapped) - bytes) * clamp(uFilterAmount, 0.0, 1.0), 0.0, 255.0));
+        vec3 bytes = stageBytes(px.rgb * 255.0);
+        vec3 mixed = stageBytes(clamp(bytes + (stageBytes(mapped) - bytes) * clamp(uFilterAmount, 0.0, 1.0), 0.0, 255.0));
         return vec4(mixed / 255.0, px.a);
     }
     if (uPosterize > 0.5 || uSolarize > 0.5) {
-        vec3 bytes = round(clamp(px.rgb, 0.0, 1.0) * 255.0);
+        vec3 bytes = stageBytes(clamp(px.rgb, 0.0, 1.0) * 255.0);
         vec3 filtered = uPosterize > 0.5
-            ? floor((bytes * 3.0 + 127.0) / 255.0) * 85.0
-            : mix(bytes, vec3(255.0) - bytes, step(vec3(128.0), bytes));
-        vec3 mixed = round(clamp(bytes + (filtered - bytes) * clamp(uFilterAmount, 0.0, 1.0), 0.0, 255.0));
+            ? floor((bytes * 3.0 + (uFloatSource != 0 ? 127.5 : 127.0)) / 255.0) * 85.0
+            : mix(bytes, vec3(255.0) - bytes, step(vec3(uFloatSource != 0 ? 127.5 : 128.0), bytes));
+        vec3 mixed = stageBytes(clamp(bytes + (filtered - bytes) * clamp(uFilterAmount, 0.0, 1.0), 0.0, 255.0));
         return vec4(mixed / 255.0, px.a);
     }
     if (uDuotone > 0.5 || uInfraredBw > 0.5) {
@@ -2180,9 +2235,9 @@ vec4 namedFilterPixel(vec4 px, ivec2 coord) {
             float y = contrastCurve(clamp(0.55 * px.r + 0.65 * px.g - 0.20 * px.b, 0.0, 1.0), 0.65);
             mapped = vec3(y);
         }
-        vec3 originalBytes = round(px.rgb * 255.0);
-        vec3 filteredBytes = round(clamp(mapped, 0.0, 1.0) * 255.0);
-        vec3 mixed = round(clamp(originalBytes + (filteredBytes - originalBytes) *
+        vec3 originalBytes = stageBytes(px.rgb * 255.0);
+        vec3 filteredBytes = stageBytes(clamp(mapped, 0.0, 1.0) * 255.0);
+        vec3 mixed = stageBytes(clamp(originalBytes + (filteredBytes - originalBytes) *
                          clamp(uFilterAmount, 0.0, 1.0), 0.0, 255.0)) / 255.0;
         return vec4(mixed, px.a);
     }
@@ -2202,23 +2257,23 @@ vec4 namedFilterPixel(vec4 px, ivec2 coord) {
     float maxDistance = max(length(centre), 1.0);
     float falloff = 1.0 - uFilterVignette * dot(d, d) / (maxDistance * maxDistance);
     c *= falloff;
-    c = round(clamp(c, 0.0, 1.0) * 255.0) / 255.0;
+    c = stageRgb(c);
     if (uDreamGlow > 0.5) {
         float glow = texture(uEffectBlur, (vec2(coord) + vec2(0.5)) / uOutputSize).r * 0.45;
-        c = round(clamp(c + (vec3(1.0) - c) * glow, 0.0, 1.0) * 255.0) / 255.0;
+        c = stageRgb(c + (vec3(1.0) - c) * glow);
     }
     if (uNamedGrain > 0.0) {
         // Source-scale grain averages down with the display footprint.
         float noise = stableNoise(coord) * uNamedGrain * min(uPhysicalScale, 1.0) * 255.0;
-        c = round(clamp(c * 255.0 + vec3(noise), 0.0, 255.0)) / 255.0;
+        c = stageBytes(clamp(c * 255.0 + vec3(noise), 0.0, 255.0)) / 255.0;
     }
     // CPU blend_filter_amount mixes two already-quantized byte images using
     // `base + (filtered - base) * amount`, then rounds to u8. Do the same in
     // byte space; normalized `mix()` can land on the opposite side of a half
     // byte and Auto Contrast can amplify that one-level difference.
-    vec3 originalBytes = round(px.rgb * 255.0);
-    vec3 filteredBytes = round(c * 255.0);
-    c = round(clamp(originalBytes + (filteredBytes - originalBytes) *
+    vec3 originalBytes = stageBytes(px.rgb * 255.0);
+    vec3 filteredBytes = stageBytes(c * 255.0);
+    c = stageBytes(clamp(originalBytes + (filteredBytes - originalBytes) *
                     clamp(uFilterAmount, 0.0, 1.0), 0.0, 255.0)) / 255.0;
     return vec4(c, px.a);
 }
@@ -2237,7 +2292,7 @@ vec3 clarified(ivec2 coord) {
     float detail = clamp(y - localY, -0.24, 0.24);
     float target = clamp(y + detail * midtones * uClarity * 1.85, 0.0, 1.0);
     float gain = clamp(target / max(y, 0.01), 0.25, 3.0);
-    return round(clamp(base * gain, 0.0, 1.0) * 255.0) / 255.0;
+    return stageRgb(base * gain);
 }
 vec3 sharpened(ivec2 coord) {
     vec3 center = clarified(coord);
@@ -2259,10 +2314,11 @@ vec3 sharpened(ivec2 coord) {
             horizontal += clarified(coord + ivec2(x, y)) * kernel[x + 4];
         }
         // CPU's horizontal scratch buffer is u8 between the two passes.
-        horizontal = floor(clamp(horizontal, 0.0, 1.0) * 255.0 + 0.5) / 255.0;
+        if (uFloatSource == 0) horizontal = floor(clamp(horizontal, 0.0, 1.0) * 255.0 + 0.5) / 255.0;
         vertical += horizontal * kernel[y + 4];
     }
-    vec3 blurred = floor(clamp(vertical, 0.0, 1.0) * 255.0 + 0.5) / 255.0;
+    vec3 blurred = uFloatSource != 0 ? vertical : floor(clamp(vertical, 0.0, 1.0) * 255.0 + 0.5) / 255.0;
+    if (uFloatSource != 0) return clamp(center + (center - blurred) * (uSharpen * 1.6), 0.0, 1.0);
     return floor(clamp(center + (center - blurred) * (uSharpen * 1.6),
                        0.0, 1.0) * 255.0 + 0.5) / 255.0;
 }
@@ -2272,7 +2328,7 @@ vec3 grainPixel(ivec2 coord, vec3 rgb) {
     if (uGrain <= 0.001) return rgb;
     // Avoid turning source-scale grain into coarse screen-space noise at Fit.
     float noise = stableNoise(coord) * uGrain * min(uPhysicalScale, 1.0) * 0.24 * 255.0;
-    return round(clamp(rgb * 255.0 + vec3(noise), 0.0, 255.0)) / 255.0;
+    return stageBytes(clamp(rgb * 255.0 + vec3(noise), 0.0, 255.0)) / 255.0;
 }
 vec3 processedPixel(ivec2 coord) {
     return grainPixel(coord, sharpened(coord));
@@ -2325,7 +2381,7 @@ void main() {
                      + texelFetch(uProcessedSource, first + ivec2(1, 0), 0)
                      + texelFetch(uProcessedSource, first + ivec2(0, 1), 0)
                      + texelFetch(uProcessedSource, first + ivec2(1, 1), 0);
-            color = floor(sum * (255.0 / 4.0) + vec4(0.5)) / 255.0;
+            color = uFloatSource != 0 ? sum * 0.25 : floor(sum * (255.0 / 4.0) + vec4(0.5)) / 255.0;
             return;
         }
         color = textureLod(uProcessedSource, sourcePos / uOutputSize, uMinificationLod);
@@ -2421,6 +2477,7 @@ void main() {
         gl::FRAGMENT_SHADER,
         r#"#version 150
 uniform sampler2D uSource;
+uniform int uFloatSource;
 uniform sampler2D uPartials;
 uniform int uWidth;
 uniform int uSampleStep;
@@ -2438,8 +2495,8 @@ void main() {
             if (sample >= uSampleCount) break;
             int index = sample * uSampleStep;
             ivec2 at = ivec2(index % uWidth, index / uWidth);
-    vec4 px = texelFetch(uSource, at, 0);
-            vec3 bytes = round(px.rgb * 255.0);
+            vec4 px = texelFetch(uSource, at, 0);
+            vec3 bytes = uFloatSource != 0 ? px.rgb * 255.0 : round(px.rgb * 255.0);
             int hi = int(max(bytes.r, max(bytes.g, bytes.b)));
             int lo = int(min(bytes.r, min(bytes.g, bytes.b)));
             int denominator = max(hi, 1);
@@ -2449,6 +2506,14 @@ void main() {
             // Exact integer form of CPU's inclusive 0.07..=0.93 test:
             // coefficients are in 1/5000 units and luma is divided by 255.
             bool outsideMidtones = lumaScore < 89250 || lumaScore > 1185750;
+            if (uFloatSource != 0) {
+                float high = max(bytes.r, max(bytes.g, bytes.b));
+                float low = min(bytes.r, min(bytes.g, bytes.b));
+                chroma = (high - low) / max(high, 1.0);
+                tooChromatic = chroma > 0.32;
+                float y = dot(px.rgb, vec3(0.2126, 0.7152, 0.0722));
+                outsideMidtones = y < 0.07 || y > 0.93;
+            }
             float weight = (px.a < 16.0/255.0 || outsideMidtones || tooChromatic)
         ? 0.0 : pow(1.0 - chroma / 0.32, 2.0);
             vec4 value = vec4(bytes * weight, weight);
@@ -2481,6 +2546,7 @@ uniform sampler2D uSource;
 uniform int uWidth;
 uniform int uSampleStep;
 uniform int uAutoColor;
+uniform int uFloatSource;
 uniform sampler2D uAutoColorStats;
 float luma(vec3 c) {
     float y = 0.2126 * c.r;
@@ -2498,10 +2564,11 @@ void main() {
             vec3 means = sums.rgb / sums.a;
             float neutral = luma(means);
             vec3 gains = clamp(vec3(neutral) / max(means,vec3(1.0)),vec3(0.75),vec3(1.35));
-            px.rgb = round(clamp(px.rgb*gains,0.0,1.0)*255.0)/255.0;
+            px.rgb = clamp(px.rgb * gains, 0.0, 1.0);
+            if (uFloatSource == 0) px.rgb = round(px.rgb * 255.0) / 255.0;
         }
     }
-    float luminance = luma(round(px.rgb * 255.0));
+    float luminance = luma(uFloatSource != 0 ? px.rgb * 255.0 : round(px.rgb * 255.0));
     float bucket = floor(luminance + 0.5);
     float pos = ((bucket + 0.5) / 256.0) * 2.0 - 1.0;
     gl_Position = vec4(pos, 0.0, 0.0, 1.0);
@@ -2668,6 +2735,7 @@ void main() {
         raw_camera: 0,
         raw_fbo: 0,
         raw_revision: 0,
+        float_source: false,
         program,
         vao,
         texture,
@@ -2766,7 +2834,11 @@ unsafe fn render_processed_source(
         gl::TexImage2D(
             gl::TEXTURE_2D,
             0,
-            gl::RGBA8 as i32,
+            (if objects.float_source {
+                gl::RGBA16F
+            } else {
+                gl::RGBA8
+            }) as i32,
             width,
             height,
             0,
@@ -2988,7 +3060,11 @@ unsafe fn draw_stats_source(
         gl::TexImage2D(
             gl::TEXTURE_2D,
             0,
-            gl::RGBA8 as i32,
+            (if objects.float_source {
+                gl::RGBA16F
+            } else {
+                gl::RGBA8
+            }) as i32,
             width,
             height,
             0,
@@ -3112,6 +3188,11 @@ unsafe fn draw_auto_contrast_stats(
     gl::BlendEquation(gl::FUNC_ADD);
     gl::BlendFunc(gl::ONE, gl::ONE);
     gl::UseProgram(objects.histogram_program);
+    uniform_1i(
+        objects.histogram_program,
+        "uFloatSource",
+        i32::from(objects.float_source),
+    );
     gl::ActiveTexture(gl::TEXTURE0);
     gl::BindTexture(gl::TEXTURE_2D, stats_source);
     uniform_1i(objects.histogram_program, "uSource", 0);
@@ -3252,6 +3333,11 @@ unsafe fn draw_auto_color_stats(
 
     gl::Disable(gl::BLEND);
     gl::UseProgram(objects.auto_color_program);
+    uniform_1i(
+        objects.auto_color_program,
+        "uFloatSource",
+        i32::from(objects.float_source),
+    );
     gl::ActiveTexture(gl::TEXTURE0);
     gl::BindTexture(gl::TEXTURE_2D, stats_source);
     uniform_1i(objects.auto_color_program, "uSource", 0);
@@ -3327,7 +3413,11 @@ unsafe fn draw_clarity_luminance(
             gl::TexImage2D(
                 gl::TEXTURE_2D,
                 0,
-                gl::R8 as i32,
+                (if objects.float_source {
+                    gl::R16F
+                } else {
+                    gl::R8
+                }) as i32,
                 width,
                 height,
                 0,
@@ -3436,7 +3526,11 @@ unsafe fn draw_effect_luminance(
             gl::TexImage2D(
                 gl::TEXTURE_2D,
                 0,
-                gl::R8 as i32,
+                (if objects.float_source {
+                    gl::R16F
+                } else {
+                    gl::R8
+                }) as i32,
                 width,
                 height,
                 0,
@@ -3582,7 +3676,9 @@ unsafe fn render_raw(
             std::ptr::null(),
         );
         #[cfg(test)]
-        { objects.camera_uploads += 1; }
+        {
+            objects.camera_uploads += 1;
+        }
         objects.raw_revision = raw.revision;
         trace_gpu(format_args!(
             "raw_camera_upload dimensions={width}x{height}"
@@ -3812,13 +3908,18 @@ mod tests {
                     bytes.as_mut_ptr().cast(),
                 );
             }
-            let cpu =
-                crate::develop::test_camera_render(&frame, recipe.scene2_settings(true).unwrap());
+            let cpu = crate::develop::test_camera_render_float(
+                &frame,
+                recipe.scene2_settings(true).unwrap(),
+            );
             let cpu = image::imageops::rotate90(&cpu);
             let mut errors: Vec<_> = bytes
                 .chunks_exact(4)
                 .zip(cpu.pixels())
-                .map(|(p, q)| delta_e2000(lab(&image::Rgba(p.try_into().unwrap())), lab(q)))
+                .map(|(p, q)| {
+                    let q = image::Rgba(q.0.map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8));
+                    delta_e2000(lab(&image::Rgba(p.try_into().unwrap())), lab(&q))
+                })
                 .collect();
             errors.sort_by(f64::total_cmp);
             let mean = errors.iter().sum::<f64>() / errors.len() as f64;
@@ -5949,7 +6050,10 @@ mod tests {
         while context.pending() {
             context.iteration(false);
         }
-        assert!(state.upgrade().is_none(), "the window's frame clock kept the canvas state");
+        assert!(
+            state.upgrade().is_none(),
+            "the window's frame clock kept the canvas state"
+        );
         window.close();
     }
 

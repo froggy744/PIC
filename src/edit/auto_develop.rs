@@ -5,6 +5,9 @@
 //! This is deliberately not a replacement for RAW-scene white balance or a
 //! learned subject-aware model; it protects the source's highlight/chroma data.
 
+use super::render::{ToneImage, ToneSample};
+use image::Rgba;
+#[cfg(test)]
 use image::RgbaImage;
 use rayon::prelude::*;
 
@@ -141,7 +144,10 @@ fn percentile(histogram: &[u64; HIST_BINS], total: u64, fraction: f32) -> f32 {
 }
 
 impl Analysis {
-    fn measure(image: &RgbaImage) -> Option<Self> {
+    fn measure<T: ToneSample>(image: &ToneImage<T>) -> Option<Self>
+    where
+        Rgba<T>: image::Pixel<Subpixel = T>,
+    {
         let width = image.width() as usize;
         let height = image.height() as usize;
         if width == 0 || height == 0 {
@@ -161,10 +167,14 @@ impl Analysis {
         for y in (0..height).step_by(sy) {
             for x in (0..width).step_by(sx) {
                 let i = (y * width + x) * 4;
-                if data[i + 3] < 16 {
+                if data[i + 3].byte_scale() < 16.0 {
                     continue;
                 }
-                let rgb = [data[i] as f32, data[i + 1] as f32, data[i + 2] as f32];
+                let rgb = [
+                    data[i].byte_scale(),
+                    data[i + 1].byte_scale(),
+                    data[i + 2].byte_scale(),
+                ];
                 let lum = luma(rgb) / 255.0;
                 hist[(lum * 255.0).round().clamp(0.0, 255.0) as usize] += 1;
                 count += 1;
@@ -339,7 +349,10 @@ fn map_luminance(y: f32, plan: Plan) -> f32 {
 /// Apply all enabled automatic edits together from one set of source statistics.
 /// Auto adjustments are always recomputed from the *unedited* decoded frame;
 /// they are not baked into the photo, and toggles preserve alpha and dimensions.
-pub fn apply(image: &mut RgbaImage, color: bool, contrast: bool, brightness: bool) {
+pub fn apply<T: ToneSample>(image: &mut ToneImage<T>, color: bool, contrast: bool, brightness: bool)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     if !(color || contrast || brightness) {
         return;
     }
@@ -370,14 +383,10 @@ pub fn apply(image: &mut RgbaImage, color: bool, contrast: bool, brightness: boo
         );
     }
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
-        if pixel[3] < 16 {
+        if pixel[3].byte_scale() < 16.0 {
             return;
         }
-        let src = [
-            pixel[0] as f32 / 255.0,
-            pixel[1] as f32 / 255.0,
-            pixel[2] as f32 / 255.0,
-        ];
+        let src = [pixel[0].unit(), pixel[1].unit(), pixel[2].unit()];
         let y_before = luma(src);
         if y_before < 0.000_001 {
             return;
@@ -394,7 +403,12 @@ pub fn apply(image: &mut RgbaImage, color: bool, contrast: bool, brightness: boo
             rgb[c] *= neutralize_gain;
         }
         let mut pixel_plan = plan;
-        if plan.portrait_guard && is_skin_tone([pixel[0] as f32, pixel[1] as f32, pixel[2] as f32])
+        if plan.portrait_guard
+            && is_skin_tone([
+                pixel[0].byte_scale(),
+                pixel[1].byte_scale(),
+                pixel[2].byte_scale(),
+            ])
         {
             pixel_plan.exposure = 1.0 + (plan.exposure - 1.0) * 0.25;
             pixel_plan.shadow_lift *= 0.15;
@@ -408,7 +422,7 @@ pub fn apply(image: &mut RgbaImage, color: bool, contrast: bool, brightness: boo
         let channel_max = rgb[0].max(rgb[1]).max(rgb[2]);
         let safe_gain = intended_gain.min(1.0 / channel_max.max(0.000_001));
         for c in 0..3 {
-            pixel[c] = (rgb[c] * safe_gain * 255.0).round().clamp(0.0, 255.0) as u8;
+            pixel[c] = T::from_unit(rgb[c] * safe_gain);
         }
     });
 }

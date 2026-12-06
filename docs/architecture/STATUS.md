@@ -991,7 +991,7 @@ Facts found for it (2026-12-05):
 
 **45.3 Sensor stages, cache, cancellation (2026-12-05).**
 - `develop/sensor.rs`: `develop_camera` normalises (rawler `apply_scaling`, white = 1.0), reconstructs clipped photosites, demosaics and crops, giving demosaiced camera RGB (not white-balanced, values may exceed 1.0) plus the as-shot neutral and the `CameraProfile`.
-  - Layouts are checked, not assumed: RGB Bayer (PPG; 2×2 superpixel at half size) and X-Trans (rawler's X-Trans demosaic; half size averages 2×2). Anything else is an error, never rawler's `todo!()` panic.
+  - Layouts are checked, not assumed (*45.8: half size moved to the pixel stages, see there*): RGB Bayer (PPG; 2×2 superpixel at half size) and X-Trans (rawler's X-Trans demosaic; half size averages 2×2). Anything else is an error, never rawler's `todo!()` panic.
   - It takes the decoded RAW by value, so the photosites are not copied.
 - `develop/highlights.rs`: sensor highlight reconstruction in the CFA domain, separate from the user's Highlights slider (45.4, scene-linear).
   - A clipped photosite (≥ 0.98 of white) is estimated from the unclipped other colours in a 5×5 window, times each colour's ratio measured along the clip border.
@@ -1015,7 +1015,14 @@ Facts found for it (2026-12-05):
   - Reconstructed photosites: DSC_1255 76, DSC_1284 91, Canon 6D 34,983, Sony 119,523, Canon RP 4,758.
 - *Checks:* gate A1 54/54 byte-identical; 43 targeted tests pass; `cargo check --locked` and `--tests` give no warnings.
 
-**45.8 Validation (in progress, 2026-12-06): gate A8 FAILS. Stopped for the owner.**
+**45.8 Validation (in progress, 2026-12-06): gate A8 fixed and passing.**
+- *A8 decision (owner, 2026-12-06): "Demosaic, then halve" for Bayer, as X-Trans.* Applied, it was not enough, and measuring showed why:
+  1. Bayer demosaic + 2×2 average brought DSC_1284 from mean 7.93 to 0.56 against an exact 2×2 reference. The rest of the first table's gap was the test's Triangle resampler: it differs from an exact 2×2 average of the same frame by up to 2.3 ΔE00 on its own. The gate now compares against Full averaged 2×2 in linear light, the exact 2× downscale.
+  2. A p99 tail stayed (DSC_1284 3.29, Sony 3.04). DSC_1284's tail was all deep shadow (L\* < 20, Half 0.86 L\* darker); Sony's was 75 % highlights (Half 2.1 L\* brighter). Cause: the pixel stages are nonlinear (shadow tone, highlight roll-off), and Half averaged *before* them. That is inherent to any sensor-level half develop.
+  3. Root fix, within the decision: Scene2 Half no longer exists at the sensor stage. `sensor::develop_camera` always develops full size; Half is `pixel::render_rgba8_half`, which renders the four full-size pixels of each block and averages them in linear light. Half and Full share one cached frame (the editor's and 1:1's), so a half-size export after editing never demosaics again. `SENSOR_STAGES_VERSION` 1 → 2.
+  - *Result (gate A8, `half_size_develop_matches_full_size_a8`):* mean / p99 ΔE00 — DSC_1255 0.22 / 1.17, DSC_1284 0.18 / 1.06, Z 5 DX 0.22 / 1.10, Canon 6D 0.08 / 0.40, Sony 0.19 / 1.01, Fujifilm 0.16 / 1.03, Ricoh 0.22 / 1.07 (the residual is the reference's 8-bit rounding).
+  - *Cost (debug build, Z 5 24 MP):* Half's pixel stages 48 → 242–306 ms (four pixels per output pixel); its sensor stages are the full develop (436 ms, previously a 513 ms full demosaic + halve). Memory: one cached full frame (24 MP f32 RGB ≈ 290 MB, within the 384 MiB develop budget) instead of a 72 MB half frame; the transient peak is unchanged (the full demosaic already ran). Legacy1's half export (A1) is untouched.
+- *First measurement (before the fix), for the record:*
 - *A8 (half-size develop against full size, PIC against PIC):* fails for Bayer sensors. Measured with CIEDE2000 (checked against Sharma et al. 2005 pairs), every 3rd pixel; limit mean < 1, p99 < 3:
 
   | Photo | at half size: mean / p99 | 1.5× below half (Export's rule): mean / p99 | at 1/8: mean | mean ΔL\* / Δa\* / Δb\* |
@@ -1028,10 +1035,10 @@ Facts found for it (2026-12-05):
   | Fujifilm X-T3 (X-Trans) | **0.17 / 1.08** | 0.17 / 1.09 | 0.07 | 0.00 |
   | Ricoh GR III DNG | 5.43 / 23.8 | 2.57 / 11.9 | 0.65 | 0.05 / 0.09 / 0.20 |
 
-  Tone and colour match (mean offsets ≤ 0.45, small at 1/8). The difference is detail. Bayer Half is a superpixel develop (each 2×2 block one pixel, red and blue from different photosites): half-pixel colour misregistration and aliasing against a demosaiced, downscaled frame, worst on detailed scenes. X-Trans Half (full demosaic, then 2×2 average) passes. Legacy1's half export (gate A1) is not affected. Test `half_size_develop_matches_full_size_a8` is kept out of the branch until the owner decides.
+  Tone and colour match (mean offsets ≤ 0.45, small at 1/8). The difference is detail. Bayer Half is a superpixel develop (each 2×2 block one pixel, red and blue from different photosites): half-pixel colour misregistration and aliasing against a demosaiced, downscaled frame, worst on detailed scenes. X-Trans Half (full demosaic, then 2×2 average) passes. Legacy1's half export (gate A1) is not affected.
 - *Passed:* HE★ (Z 5 II, `DSC_0034`) under Scene2, unedited and edited, falls back to the camera JPEG with its notice, byte-identical to the same edit under Legacy1, and the 1:1 viewer declines Scene2. Z 5 DX at native through Scene2: 3936×2624, the same frame as Legacy1. Test `scene2_validates_on_real_photos`.
 - *A3 fix:* after the switch every unedited RAW has Scene2 settings, so each lightbox Fit first asked whether the camera JPEG covers the request, and that read the whole embedded JPEG (0.88 ms, about 4.4 % of the 20 ms Fit baseline). `nef_embedded_preview_dimensions` reads only the stream's first 128 KiB: 0.32 ms (about 1.6 %).
-- *Not done yet:* A9 re-measure, A3/A5 live-app timings, the live-app check (button, drag, release, Undo), PIC-vs-PIC editor preview vs export (byte-identical by test since 45.5c).
+- *Not done yet:* A9 re-measure (the cached full frame above), A3/A5 live-app timings, the live-app check (button, drag, release, Undo), PIC-vs-PIC editor preview vs export (byte-identical by test since 45.5c).
 
 **45.7 Default switch + removals (2026-12-06).**
 - *Owner decisions (2026-12-06):*

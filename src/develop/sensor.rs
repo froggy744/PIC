@@ -3,9 +3,8 @@
 //! crop. CPU only; the result ([`CameraImage`]) is cached, and every slider
 //! works after it, so no slider change ever demosaics again.
 //!
-//! Supported layouts are checked, not assumed: RGB Bayer (PPG, or a 2×2
-//! superpixel at half size) and Fujifilm X-Trans (rawler's X-Trans
-//! demosaic; half size averages 2×2 after it). Any other layout is an
+//! Supported layouts are checked, not assumed: RGB Bayer (PPG) and Fujifilm
+//! X-Trans (rawler's X-Trans demosaic), always at full size (gate A8). Any other layout is an
 //! error, never a panic inside rawler.
 
 use anyhow::{bail, Context, Result};
@@ -16,7 +15,6 @@ use rayon::prelude::*;
 
 use super::highlights;
 use super::profile::{neutral_from_wb, CameraProfile};
-use super::DevelopSize;
 
 /// Developed sensor data: demosaiced camera RGB (not white-balanced),
 /// normalised so the sensor's white is 1.0, clipped photosites rebuilt
@@ -102,7 +100,7 @@ impl std::fmt::Display for UnsupportedLayout {
 impl std::error::Error for UnsupportedLayout {}
 
 /// Long edge of a half-size develop: half the cropped picture, whatever
-/// the layout (superpixel for Bayer, 2×2 averaging otherwise).
+/// the layout (2×2 averaging of the full demosaic).
 pub(super) fn half_size_long_edge(raw: &rawler::RawImage) -> usize {
     let area = raw
         .crop_area
@@ -112,10 +110,10 @@ pub(super) fn half_size_long_edge(raw: &rawler::RawImage) -> usize {
     area.0.max(area.1) / 2
 }
 
-/// Run the sensor stages on decoded RAW data.
+/// Run the sensor stages on decoded RAW data, at full size. A half-size
+/// output renders 2×2 blocks of this frame (`pixel::render_rgba8_half`).
 pub(super) fn develop_camera(
     raw: rawler::RawImage,
-    size: DevelopSize,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<CameraImage> {
     let started = std::time::Instant::now();
@@ -184,22 +182,17 @@ pub(super) fn develop_camera(
             _ => bail!("demosaic did not return three colours"),
         }
     };
-    let camera = match (size, layout) {
-        (DevelopSize::Full, _) => demosaic(&scaled)?,
-        (DevelopSize::Half, SensorType::Bayer) => superpixel(&scaled, &config)?,
-        (DevelopSize::Half, _) => {
-            let full = demosaic(&scaled)?;
-            check(cancelled, "demosaic")?;
-            halve(&full)
-        }
-    };
+    // Always full size (gate A8, 2026-12-06): a half-size sensor develop
+    // (a Bayer superpixel, or 2×2 averages before the nonlinear pixel
+    // stages) did not match the full-size develop scaled down.
+    let camera = demosaic(&scaled)?;
     drop(scaled);
     check(cancelled, "demosaic")?;
     let width = u32::try_from(camera.width).context("RAW image width exceeds u32")?;
     let height = u32::try_from(camera.height).context("RAW image height exceeds u32")?;
     if trace() {
         eprintln!(
-            "PIC_DECODE stage=develop_sensor layout={layout:?} size={size:?} output={width}x{height} reconstructed={reconstructed} elapsed_ms={:.3}",
+            "PIC_DECODE stage=develop_sensor layout={layout:?} output={width}x{height} reconstructed={reconstructed} elapsed_ms={:.3}",
             started.elapsed().as_secs_f64() * 1000.0
         );
     }
@@ -213,46 +206,6 @@ pub(super) fn develop_camera(
         profile,
         reconstructed,
     })
-}
-
-/// Half size for Bayer: each 2×2 block becomes one pixel (no interpolation),
-/// over the active area, then the default crop at half scale.
-fn superpixel(
-    scaled: &rawler::RawImage,
-    config: &rawler::rawimage::CFAConfig,
-) -> Result<rawler::pixarray::Color2D<f32, 3>> {
-    use rawler::imgop::sensor::{bayer::superpixel::Superpixel3Channel, Demosaic};
-    let RawImageData::Float(data) = &scaled.data else {
-        bail!("superpixel develop needs float photosites");
-    };
-    let pixels = rawler::pixarray::PixF32::new_with(data.clone(), scaled.width, scaled.height);
-    let roi = scaled.active_area.unwrap_or(pixels.rect());
-    let mut camera = Superpixel3Channel::new().demosaic(&pixels, &config.cfa, &config.colors, roi);
-    if let Some(mut crop) = scaled.crop_area.or(scaled.active_area) {
-        if let Some(active_area) = &scaled.active_area {
-            crop = crop.adapt(active_area);
-        }
-        crop.scale(0.5);
-        if crop.d != camera.dim() {
-            camera = camera.crop(crop);
-        }
-    }
-    Ok(camera)
-}
-
-/// Average 2×2 blocks of a demosaiced image (half size for layouts without
-/// a superpixel develop).
-fn halve(full: &rawler::pixarray::Color2D<f32, 3>) -> rawler::pixarray::Color2D<f32, 3> {
-    let (width, height) = (full.width / 2, full.height / 2);
-    let data = (0..width * height)
-        .map(|i| {
-            let (x, y) = (2 * (i % width), 2 * (i / width));
-            let at = |dx: usize, dy: usize| full.data[(y + dy) * full.width + x + dx];
-            let (a, b, c, d) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
-            std::array::from_fn(|k| (a[k] + b[k] + c[k] + d[k]) * 0.25)
-        })
-        .collect();
-    rawler::pixarray::Color2D::new_with(data, width, height)
 }
 
 #[cfg(test)]
@@ -284,7 +237,7 @@ mod tests {
     }
 
     /// Every fixture develops through the sensor stages, Bayer and X-Trans,
-    /// full and half size, with finite camera RGB and its headroom kept.
+    /// with finite camera RGB and its headroom kept.
     #[test]
     #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
     fn fixtures_develop_through_the_sensor_stages() {
@@ -300,14 +253,14 @@ mod tests {
             "Panasonic_DC-G9.RW2",
         ] {
             let raw = decode(&fixtures.join(name).to_string_lossy());
-            for size in [DevelopSize::Full, DevelopSize::Half] {
+            {
                 let started = std::time::Instant::now();
-                let image = develop_camera(raw.clone(), size, &|| false)
+                let image = develop_camera(raw.clone(), &|| false)
                     .unwrap_or_else(|e| panic!("{name}: {e:#}"));
                 let finite = image.pixels.iter().flatten().all(|v| v.is_finite());
                 let peak = image.pixels.iter().flatten().fold(0.0f32, |a, v| a.max(*v));
                 eprintln!(
-                    "DEVELOP_SENSOR {name} {size:?} {}x{} {} ms reconstructed={} peak={peak:.3} rss_peak={} MB",
+                    "DEVELOP_SENSOR {name} {}x{} {} ms reconstructed={} peak={peak:.3} rss_peak={} MB",
                     image.width,
                     image.height,
                     started.elapsed().as_millis(),
@@ -334,7 +287,7 @@ mod tests {
                 calls.set(calls.get() + 1);
                 calls.get() > stop_after
             };
-            let error = develop_camera(raw.clone(), DevelopSize::Full, &cancelled)
+            let error = develop_camera(raw.clone(), &cancelled)
                 .err()
                 .expect("cancelled");
             let failure = crate::thumbnail::RawFailure::classify(&error);

@@ -297,6 +297,20 @@ fn an_unedited_raw_develops_through_scene2_as_shot() {
     assert!(unedited != legacy1, "and no longer Legacy1");
 }
 
+fn srgb_to_linear(v: u8) -> f64 {
+    let v = f64::from(v) / 255.0;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(v: f64) -> u8 {
+    let v = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    (v * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
 /// CIEDE2000 colour difference (Sharma, Wu and Dalal 2005).
 fn delta_e2000([l1, a1, b1]: [f64; 3], [l2, a2, b2]: [f64; 3]) -> f64 {
     use std::f64::consts::PI;
@@ -380,4 +394,75 @@ fn scene2_validates_on_real_photos() {
     let (s, l) = (scene2.image.dimensions(), legacy1.dimensions());
     eprintln!("DX scene2={}x{} legacy1={}x{}", s.0, s.1, l.0, l.1);
     assert!(s.0.abs_diff(l.0) <= 16 && s.1.abs_diff(l.1) <= 16, "DX frame {s:?} vs {l:?}");
+}
+/// CIE L*a*b* (D65) of an 8-bit sRGB pixel, in f64.
+fn lab(p: &image::Rgba<u8>) -> [f64; 3] {
+    let linear = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let (r, g, b) = (linear(p[0]), linear(p[1]), linear(p[2]));
+    let x = (0.412_456_4 * r + 0.357_576_1 * g + 0.180_437_5 * b) / 0.950_47;
+    let y = 0.212_672_9 * r + 0.715_152_2 * g + 0.072_175_0 * b;
+    let z = (0.019_333_9 * r + 0.119_192_0 * g + 0.950_304_1 * b) / 1.088_83;
+    let f = |t: f64| if t > 216.0 / 24389.0 { t.cbrt() } else { (24389.0 / 27.0 * t + 16.0) / 116.0 };
+    let (fx, fy, fz) = (f(x), f(y), f(z));
+    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+}
+
+
+/// 45.8, gate A8: a half-size develop is the full-size develop scaled down
+/// (owner decision 2026-12-06: Bayer halves a full demosaic, as X-Trans).
+/// CIEDE2000 on every 3rd pixel against Full's 2×2 averages; limit
+/// mean < 1, p99 < 3.
+#[test]
+#[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
+fn half_size_develop_matches_full_size_a8() {
+    use crate::develop::{scene2_rgba8, DevelopSize, Scene2Settings};
+    let settings = Scene2Settings::default();
+    let mut failures = Vec::new();
+    for name in [
+        "private/DSC_1255.NEF",
+        "private/DSC_1284.NEF",
+        "private/Z5_DX_lossless.NEF",
+        "Canon_EOS_6D.CR2",
+        "Sony_ILCE-7M3.ARW",
+        "Fujifilm_X-T3.RAF",
+        "Ricoh_GR_III.DNG",
+    ] {
+        let path = fixture(name);
+        let path = std::path::Path::new(&path);
+        let half = scene2_rgba8(path, DevelopSize::Half, &settings, &|| false).unwrap();
+        let full = scene2_rgba8(path, DevelopSize::Full, &settings, &|| false).unwrap();
+        // Full scaled down by exactly 2: each 2×2 block averaged in linear
+        // light (averaging gamma-encoded values darkens edges). A wider
+        // resampler (Triangle) differs from this by up to 2.3 ΔE00 on its
+        // own on detailed photos, which measured the filter, not the develop.
+        let scaled = image::RgbaImage::from_fn(half.width(), half.height(), |x, y| {
+            let p = |dx, dy| full.get_pixel(2 * x + dx, 2 * y + dy).0;
+            let (a, b, c, d) = (p(0, 0), p(1, 0), p(0, 1), p(1, 1));
+            image::Rgba(std::array::from_fn(|k| {
+                let linear = (srgb_to_linear(a[k]) + srgb_to_linear(b[k]) + srgb_to_linear(c[k]) + srgb_to_linear(d[k])) / 4.0;
+                linear_to_srgb(linear)
+            }))
+        });
+        let mut differences: Vec<f64> = half
+            .pixels()
+            .zip(scaled.pixels())
+            .step_by(3)
+            .map(|(a, b)| delta_e2000(lab(a), lab(b)))
+            .collect();
+        differences.sort_unstable_by(f64::total_cmp);
+        let mean = differences.iter().sum::<f64>() / differences.len() as f64;
+        let p99 = differences[differences.len() * 99 / 100];
+        eprintln!("A8 {name} half={}x{} mean_dE00={mean:.3} p99={p99:.3}", half.width(), half.height());
+        if !(mean < 1.0 && p99 < 3.0) {
+            failures.push(format!("{name}: mean {mean:.3}, p99 {p99:.3}"));
+        }
+    }
+    assert!(failures.is_empty(), "A8 fails: {failures:?}");
 }

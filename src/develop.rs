@@ -117,15 +117,14 @@ impl Scene2Settings {
 /// changes reuse it: they never demosaic again.
 fn camera_image(
     path: &std::path::Path,
-    size: DevelopSize,
     cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<std::sync::Arc<sensor::CameraImage>> {
-    let key = cache::DevelopKey::for_file(path, size, None)?;
+    let key = cache::DevelopKey::for_file(path, DevelopSize::Full, None)?;
     cache::get_or_develop(key, || {
         let source = raw_source(path)?;
         let decoder = rawler::get_decoder(&source)?;
         let raw = decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false)?;
-        sensor::develop_camera(raw, size, cancelled)
+        sensor::develop_camera(raw, cancelled)
     })
 }
 
@@ -163,9 +162,14 @@ pub fn scene2_rgba8(
     settings: &Scene2Settings,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> anyhow::Result<image::RgbaImage> {
-    let camera = camera_image(path, size, cancelled)?;
+    // Half renders from the full-size frame (gate A8), which the editor
+    // and 1:1 viewer share through the develop cache.
+    let camera = camera_image(path, cancelled)?;
     let pixel_params = pixel::PixelParams::new(&camera, &settings.raw_params())?;
-    pixel::render_rgba8(&camera, &pixel_params, cancelled)
+    match size {
+        DevelopSize::Full => pixel::render_rgba8(&camera, &pixel_params, cancelled),
+        DevelopSize::Half => pixel::render_rgba8_half(&camera, &pixel_params, cancelled),
+    }
 }
 
 /// A drag draft: one pixel per `step`×`step` block of a full-size develop
@@ -243,21 +247,22 @@ mod tests {
         }
     }
 
-    /// The second request for the same photo and size is served from the
-    /// cache: no decode, no demosaic (what a slider change relies on).
+    /// The second request for the same photo is served from the cache, at
+    /// either output size: no decode, no demosaic (what a slider change
+    /// and a half-size export after the editor rely on).
     #[test]
     #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
     fn a_developed_frame_is_reused_not_demosaiced_again() {
         let fixtures = std::path::PathBuf::from(std::env::var("PIC_RAW_FIXTURES").unwrap());
         let path = fixtures.join("private/DSC_1255.NEF");
-        let first = camera_image(&path, DevelopSize::Half, &|| false).unwrap();
-        let second = camera_image(&path, DevelopSize::Half, &|| -> bool {
+        let first = camera_image(&path, &|| false).unwrap();
+        let second = camera_image(&path, &|| -> bool {
             panic!("a cached frame never runs the sensor stages")
         })
         .unwrap();
         assert!(std::sync::Arc::ptr_eq(&first, &second));
-        let full = camera_image(&path, DevelopSize::Full, &|| false).unwrap();
-        assert!(!std::sync::Arc::ptr_eq(&first, &full), "another size is another frame");
+        let half = scene2_rgba8(&path, DevelopSize::Half, &Scene2Settings::default(), &|| false).unwrap();
+        assert_eq!(half.width(), first.width / 2, "Half renders from the full frame");
     }
 
     /// A drag draft only ever uses a frame already developed at full size:
@@ -313,7 +318,7 @@ mod tests {
         [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
     }
 
-    /// Gate A6 on real photos, and every fixture through Scene2 (half size,
+    /// Gate A6 on real photos, and every fixture through Scene2 (full size,
     /// as shot). `PIC_DEVELOP_SAVE=dir` writes the renders for a visual check.
     #[test]
     #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
@@ -332,11 +337,12 @@ mod tests {
         ] {
             let path = fixtures.join(name);
             let started = std::time::Instant::now();
-            let camera = camera_image(&path, DevelopSize::Half, &|| false).unwrap();
+            let camera = camera_image(&path, &|| false).unwrap();
             let developed = started.elapsed();
             let started = std::time::Instant::now();
-            // Served from the cache: only the pixel stages run.
-            let out = scene2_rgba8(&path, DevelopSize::Half, &Scene2Settings::default(), &|| false).unwrap();
+            // Served from the cache: only the pixel stages run. Full size,
+            // so each output pixel is its camera pixel.
+            let out = scene2_rgba8(&path, DevelopSize::Full, &Scene2Settings::default(), &|| false).unwrap();
             let rendered = started.elapsed();
             // Fully clipped: every camera channel at the sensor's white.
             let mut chroma: Vec<f32> = camera

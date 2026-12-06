@@ -80,8 +80,17 @@ fn tone(y: f32, knee: f32) -> f32 {
     shoulder + CONTRAST * shoulder * (1.0 - shoulder) * (2.0 * shoulder - 1.0)
 }
 
+/// Inverse of [`encode_srgb`].
+pub(super) fn decode_srgb(encoded: f32) -> f32 {
+    if encoded <= 0.040_45 {
+        encoded / 12.92
+    } else {
+        ((encoded + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 /// IEC 61966-2-1 transfer function.
-fn encode_srgb(linear: f32) -> f32 {
+pub(super) fn encode_srgb(linear: f32) -> f32 {
     let v = linear.clamp(0.0, 1.0);
     if v <= 0.003_130_8 {
         v * 12.92

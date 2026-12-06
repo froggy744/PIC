@@ -6,7 +6,7 @@ Status: **approved 2026-12-05 (Q1-Q4 as recommended); 45.0 done.** It replaces n
 
 - **Nikon sensor develop** (`thumbnail/nef_scene.rs`, "V2", renderer mode 2, default):
   1. rawler decode, then `apply_scaling` (black/white normalisation; clamps negatives to 0, **no** upper clip);
-  2. rawler PPG demosaic (full) or superpixel (half), then the default crop;
+  2. rawler PPG demosaic (always full size; *45.8: half size is a 2×2 linear-light average after the pixel stages, gate A8*), then the default crop;
   3. a post-demosaic highlight cap (`clip_saturated_highlights`, a neutral cap from 0.90 to 0.98);
   4. as-shot WB, then a dual-illuminant (A/D65) camera matrix to linear sRGB;
   5. automatic scene exposure (`scene_exposure_gain`), a luminance tone curve, chroma gain ×1.12 and a gamut scale;
@@ -47,7 +47,7 @@ New feature area `src/develop.rs` + `src/develop/` (the `thumbnail`/`grid` layou
 | `develop.rs` | the engine's whole interface; nothing else is `pub` | `develop(&DevelopRequest) -> Result<DisplayImage>`; `develop_rgba8(&DevelopRequest) -> Result<RgbaImage>` (engine + adapter); `CameraImage` access for the editor (§6) |
 | `develop/process.rs` | `RawProcess::{Legacy1, Scene2}`; `RawParams { exposure_ev, white_balance: AsShot \| Kelvin{k, tint}, highlight_recovery }`; parsing from `EditRecipe` | `RawProcess::of(&EditRecipe, is_edited)`, `RawParams::from_recipe` |
 | `develop/image.rs` | `SceneImage` (f32 RGB, interleaved, `WorkingSpace::{CameraRgb, LinearRec2020, LinearSrgb}`, `Encoding::{Linear, Srgb}`), `DisplayImage` (f32, display-referred, sRGB-encoded) | constructors check length/size; no `u8`/`u16` fields |
-| `develop/sensor.rs` | sensor stages: rawler decode → `apply_scaling` → highlight reconstruction → demosaic (rawler PPG / superpixel / X-Trans bilinear) → default crop; checks cancellation between stages | `develop_camera(&RawSource, DevelopSize, &Cancel) -> Result<CameraImage>` |
+| `develop/sensor.rs` | sensor stages: rawler decode → `apply_scaling` → highlight reconstruction → demosaic (rawler PPG / X-Trans; full size only since 45.8) → default crop; checks cancellation between stages | `develop_camera(&RawSource, DevelopSize, &Cancel) -> Result<CameraImage>` |
 | `develop/highlights.rs` | raw-domain (CFA) highlight reconstruction, before demosaic | `reconstruct(cfa, clip_white, reference_wb, method)`; methods `NeutralCap` (Legacy1, post-demosaic, today's math) and `Opposed` (Scene2, CFA) |
 | `develop/profile.rs` | `CameraProfile` from the file's matrices: dual-illuminant (A/D65) interpolation by as-shot white (lifted from `nef_scene`); DNG `ForwardMatrix`/`ColorMatrix1/2` slots; Bradford adaptation (rawler `adapt_bradford`) into the working space | `CameraProfile::from_raw(&RawImage) -> Result<Self>`, `camera_to_working(white) -> Mat3`, `wb_multipliers(Kelvin) -> [f32; 3]`, `id() -> ProfileId` |
 | `develop/pixel.rs` | per-pixel stages and their constants: WB, profile matrix, exposure (2^EV, linear), highlight recovery, look, output transform | pure `fn(pixel, &PixelParams) -> pixel`; constants in one table for the GLSL generator (47) |
@@ -67,7 +67,7 @@ New feature area `src/develop.rs` + `src/develop/` (the `thumbnail`/`grid` layou
 | 1 | decode | u16 CFA | rawler | rawler |
 | 2 | normalise black/white | f32 CFA, 0..≥1 | rawler `apply_scaling` (negatives → 0) | same (the black clamp is the one known early clamp; documented, not changed in 45) |
 | 3 | highlight reconstruction | f32 CFA | none here | `Opposed`: a photosite ≥ its channel white is rebuilt from unclipped neighbours of the other channels, with the **camera's D65 reference WB** (from the profile), not the user's WB, so a WB change never re-runs stages 1-5 |
-| 4 | demosaic | f32 camera RGB | PPG full / superpixel half | same; X-Trans bilinear |
+| 4 | demosaic | f32 camera RGB | PPG full / superpixel half | full size only (45.8); X-Trans; Half = 2×2 average after stage 11 |
 | 5 | default crop | camera RGB | rawler crop | same |
 | *cache* | `CameraImage` | | | (§5) |
 | 6 | white balance | camera RGB | as-shot | as-shot, or user Kelvin/tint through the profile |

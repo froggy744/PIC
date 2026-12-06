@@ -28,7 +28,7 @@ pub(super) const BUDGET_BYTES: usize = 384 * 1024 * 1024;
 const DECODER_VERSION: &str = "rawler-0.8.0+pic1";
 /// Version of the sensor-stage arithmetic (normalise, highlight
 /// reconstruction, demosaic, crop). Bump on any change to their output.
-const SENSOR_STAGES_VERSION: u32 = 1;
+const SENSOR_STAGES_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct DevelopKey {

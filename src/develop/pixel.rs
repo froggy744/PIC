@@ -178,6 +178,47 @@ pub(super) fn render_rgba8(
     Ok(rendered)
 }
 
+/// Half size (gate A8, 2026-12-06): each output pixel is its 2×2 block of
+/// the full-size frame, every photosite rendered through the pixel stages,
+/// then averaged in linear light. The stages are not linear (shadow tone,
+/// highlight roll-off), so averaging before them darkened noisy shadows
+/// and brightened clipped edges against a downscaled full-size develop.
+pub(super) fn render_rgba8_half(
+    image: &CameraImage,
+    params: &PixelParams,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<image::RgbaImage> {
+    let started = std::time::Instant::now();
+    let width = image.width as usize;
+    let (half_width, half_height) = (image.width / 2, image.height / 2);
+    let rendered = super::adapter::scene2_rgba8(half_width, half_height, |rows, band| {
+        if cancelled() {
+            anyhow::bail!("cancelled at develop_pixels");
+        }
+        band.par_extend(rows.into_par_iter().flat_map_iter(|y| {
+            (0..half_width as usize).map(move |x| {
+                let mut sum = [0.0f32; 3];
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let camera = image.pixels[(2 * y + dy) * width + 2 * x + dx];
+                    let shown = params.render_pixel(camera);
+                    for c in 0..3 {
+                        sum[c] += super::look::decode_srgb(shown[c]);
+                    }
+                }
+                sum.map(|v| super::look::encode_srgb(v * 0.25))
+            })
+        }));
+        Ok(())
+    })?;
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!(
+            "PIC_DECODE stage=develop_pixels output={half_width}x{half_height} supersampled=2 elapsed_ms={:.3}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    Ok(rendered)
+}
+
 /// A drag draft: one pixel per `step`×`step` block, rendered from the
 /// block's mean camera pixel, so the pixel stages run on 1/step² of the
 /// pixels. Ragged edge blocks count; the caller scales it back up.

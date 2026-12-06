@@ -216,3 +216,63 @@ fn a_scene2_edit_base_is_the_export_before_the_display_stages() {
     assert_eq!(base.image.dimensions(), export.dimensions());
     assert!(base.image.as_raw() == export.as_raw(), "editor base and export differ");
 }
+
+/// 45.6, gate A12: every brand's sensor data develops at native size
+/// through Scene2 (not its embedded preview), for the editor and 1:1.
+#[test]
+#[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
+fn every_camera_develops_at_native_size_through_scene2() {
+    let recipe = crate::edit::model::EditRecipe {
+        raw_process: crate::develop::RawProcess::Scene2,
+        ..Default::default()
+    };
+    for (name, long_edge) in [
+        ("Canon_EOS_6D.CR2", 5472),
+        ("Canon_EOS_RP.CR3", 6240),
+        ("Sony_ILCE-7M3.ARW", 6000),
+        ("Fujifilm_X-T3.RAF", 6240),
+        ("Ricoh_GR_III.DNG", 6000),
+        ("Panasonic_DC-G9.RW2", 5184),
+    ] {
+        let path = fixture(name);
+        let base = render::decode_edit_base(&path, 0, &recipe, u32::MAX, u32::MAX)
+            .unwrap_or_else(|error| panic!("{name}: {error:#}"));
+        assert!(base.raw_stage_applied, "{name}");
+        let (width, height) = base.image.dimensions();
+        eprintln!("A12 {name} {width}x{height}");
+        assert!(
+            width.max(height) + 64 >= long_edge,
+            "{name}: {width}x{height} is not the sensor's native size"
+        );
+        let viewer = thumbnail::decode_scene2_for_viewer(
+            &path,
+            &recipe.scene2_settings().unwrap(),
+            u32::MAX,
+            u32::MAX,
+            &|| false,
+        )
+        .unwrap()
+        .expect("1:1 develops the sensor");
+        assert!(viewer == base.image, "{name}: 1:1 and the editor differ");
+    }
+}
+
+/// 45.6: the viewer keeps the camera JPEG while it covers the request (no
+/// engine call at Fit, A3) and develops the sensor once it does not.
+#[test]
+#[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
+fn the_viewer_develops_scene2_only_where_the_camera_jpeg_falls_short() {
+    let settings = crate::develop::Scene2Settings::default();
+    // Z 5: a full-size camera JPEG covers a 1920×1080 Fit.
+    let nikon = fixture("private/DSC_1255.NEF");
+    assert!(thumbnail::decode_scene2_for_viewer(&nikon, &settings, 1920, 1080, &|| false)
+        .unwrap()
+        .is_none());
+    // Canon 6D: a 160×120 preview does not; the sensor fills the Fit.
+    let canon = fixture("Canon_EOS_6D.CR2");
+    let fit = thumbnail::decode_scene2_for_viewer(&canon, &settings, 1920, 1080, &|| false)
+        .unwrap()
+        .expect("Scene2 develops what the preview cannot show");
+    let (width, height) = fit.dimensions();
+    assert!(width <= 1920 && height <= 1080 && (width == 1920 || height == 1080), "{width}x{height}");
+}

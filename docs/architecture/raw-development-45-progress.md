@@ -17,8 +17,9 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
 | 45.3 Sensor stages, cache, cancellation | **done** (A1 byte-identical; A9-A11) |
 | 45.4 Scene2 pixel stages | **done** (A4, A6, A7, A13; A1 byte-identical) |
 | 45.5 Recipe + editor | **done** (steps a-d; see STATUS "45.5 closed") |
-| 45.6 Every rawler camera | next |
-| 45.7-45.8 | not started |
+| 45.6 Every rawler camera | **done** (see STATUS) |
+| 45.7 Default switch + removals | next: **stop for the owner** before the switch and removals |
+| 45.8 Validation | not started |
 
 ## How to resume
 

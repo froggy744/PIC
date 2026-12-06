@@ -1021,10 +1021,10 @@ pub fn decode_raw_source_for_export_sized(
     decode_for_viewer_sourced(reference, u32::MAX, u32::MAX)
 }
 
-/// A Scene2 develop of a local RAW (candidate 45): the recipe's RAW-stage
-/// `settings` act on the sensor data. Oriented like every viewer decode.
-/// `Ok(None)` means "show it the way Legacy1 does": a remote file (45.6),
-/// a sensor layout Scene2 cannot develop, or unsupported sensor data that
+/// A Scene2 develop of a RAW, local or remote (candidate 45): the recipe's
+/// RAW-stage `settings` act on the sensor data. Oriented like every viewer
+/// decode. `Ok(None)` means "show it the way Legacy1 does": not a RAW, a
+/// sensor layout Scene2 cannot develop, or unsupported sensor data that
 /// falls back to the camera JPEG (candidate 44). Malformed files and
 /// cancellation are errors and never fall back.
 pub fn decode_scene2(
@@ -1033,7 +1033,7 @@ pub fn decode_scene2(
     size: crate::develop::DevelopSize,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<Option<image::RgbaImage>> {
-    if reference.contains("://") || !is_raw(reference) {
+    if !is_raw(reference) {
         return Ok(None);
     }
     let started = std::time::Instant::now();
@@ -1062,7 +1062,7 @@ pub fn decode_scene2(
     Ok(Some(oriented))
 }
 
-/// A Scene2 drag draft of a local RAW (`develop::scene2_draft_rgba8`) at
+/// A Scene2 drag draft of a RAW (`develop::scene2_draft_rgba8`) at
 /// the native frame's oriented size: the small draft is oriented first
 /// (cheap), then each of its pixels fills its block. `None` when the photo
 /// has no developed full-size frame yet, or for anything [`decode_scene2`]
@@ -1072,7 +1072,7 @@ pub fn decode_scene2_draft(
     settings: &crate::develop::Scene2Settings,
     step: u32,
 ) -> Result<Option<image::RgbaImage>> {
-    if reference.contains("://") || !is_raw(reference) {
+    if !is_raw(reference) {
         return Ok(None);
     }
     let Some(draft) =
@@ -1105,6 +1105,61 @@ fn replicate_blocks(small: &image::RgbaImage, step: u32, width: u32, height: u32
         }
     });
     image::RgbaImage::from_raw(width, height, bytes).expect("replicated draft matches its size")
+}
+
+/// The viewer's picture of a Scene2 RAW at `viewport_width`×`viewport_height`
+/// (candidate 45.6): `None` while the camera JPEG covers the request (the
+/// same rule as Legacy1's Nikon sensor frame; a bounded remote request
+/// always keeps the camera JPEG), otherwise the sensor developed with the
+/// RAW stage (half size when that covers the request), fitted to it.
+/// `None` too for anything [`decode_scene2`] would not develop.
+pub fn decode_scene2_for_viewer(
+    reference: &str,
+    settings: &crate::develop::Scene2Settings,
+    viewport_width: u32,
+    viewport_height: u32,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<Option<image::RgbaImage>> {
+    if !is_raw(reference) {
+        return Ok(None);
+    }
+    let (width, height) = (viewport_width.max(1), viewport_height.max(1));
+    let native = (width, height) == (u32::MAX, u32::MAX);
+    if !native {
+        if reference.contains("://") {
+            return Ok(None);
+        }
+        let preview = nef_embedded_preview(Path::new(reference)).ok().flatten();
+        if let Some(bytes) = preview {
+            let (preview_width, preview_height) = jpeg_dimensions(&bytes)?;
+            if !viewer_requests_native_pixels(
+                preview_width,
+                preview_height,
+                exif_orientation(reference),
+                width,
+                height,
+            ) {
+                return Ok(None);
+            }
+        }
+    }
+    let size = if crate::develop::scene2_half_size_long_edge(Path::new(reference))
+        .is_ok_and(|half| half as u64 >= u64::from(width.max(height)))
+    {
+        crate::develop::DevelopSize::Half
+    } else {
+        crate::develop::DevelopSize::Full
+    };
+    let Some(image) = decode_scene2(reference, settings, size, cancelled)? else {
+        return Ok(None);
+    };
+    Ok(Some(if image.width() > width || image.height() > height {
+        DynamicImage::ImageRgba8(image)
+            .resize(width, height, image::imageops::FilterType::Lanczos3)
+            .into_rgba8()
+    } else {
+        image
+    }))
 }
 
 /// Size of a Scene2 export develop: Half when its long edge × the output

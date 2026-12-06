@@ -122,16 +122,32 @@ fn camera_image(
 ) -> anyhow::Result<std::sync::Arc<sensor::CameraImage>> {
     let key = cache::DevelopKey::for_file(path, size, None)?;
     cache::get_or_develop(key, || {
-        let source = rawler::rawsource::RawSource::new(path)?;
+        let source = raw_source(path)?;
         let decoder = rawler::get_decoder(&source)?;
         let raw = decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false)?;
         sensor::develop_camera(raw, size, cancelled)
     })
 }
 
+/// A RAW file for rawler: a local path is mapped; a remote reference
+/// (`smb://`, `nfs://`, other GIO URIs) is read whole through `source`.
+fn raw_source(path: &std::path::Path) -> anyhow::Result<rawler::rawsource::RawSource> {
+    let reference = path.to_string_lossy();
+    if !reference.contains("://") {
+        return Ok(rawler::rawsource::RawSource::new(path)?);
+    }
+    let bytes = crate::source::read(&reference)?;
+    Ok(rawler::rawsource::RawSource::new_from_shared_vec(std::sync::Arc::new(bytes)).with_path(path))
+}
+
 /// Long edge of a Scene2 [`DevelopSize::Half`] develop (any sensor layout:
-/// half the cropped picture), from the file's headers only.
+/// half the cropped picture), from a local file's headers only. A remote
+/// file is an error: its headers would cost a whole read.
 pub fn scene2_half_size_long_edge(path: &std::path::Path) -> anyhow::Result<usize> {
+    anyhow::ensure!(
+        !path.to_string_lossy().contains("://"),
+        "remote RAW: no header-only read"
+    );
     let source = rawler::rawsource::RawSource::new(path)?;
     let decoder = rawler::get_decoder(&source)?;
     let header = decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), true)?;

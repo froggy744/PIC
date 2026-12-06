@@ -1014,14 +1014,34 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                 owner: request_for_worker.id,
                 active: &active,
             };
-            let result = crate::thumbnail::decode_for_viewer_with_provenance(
-                &worker_key.path,
-                worker_key.target_width,
-                worker_key.target_height,
-                Some(&read_context),
-                Some(&retention),
-                &cancelled,
-            )
+            // A Scene2 RAW (candidate 45.6): where its camera JPEG falls
+            // short, the sensor developed with the RAW stage; the display
+            // stages then get the recipe without it, so nothing applies twice.
+            let scene2 = recipe.scene2_settings().map(|settings| {
+                crate::thumbnail::decode_scene2_for_viewer(
+                    &worker_key.path,
+                    &settings,
+                    worker_key.target_width,
+                    worker_key.target_height,
+                    &cancelled,
+                )
+            });
+            let recipe = match &scene2 {
+                Some(Ok(Some(_))) => recipe.display_stage(),
+                _ => recipe,
+            };
+            let result = match scene2 {
+                Some(Ok(Some(image))) => Ok((image, crate::thumbnail::SourceProvenance::Decoded)),
+                Some(Err(error)) => Err(error),
+                _ => crate::thumbnail::decode_for_viewer_with_provenance(
+                    &worker_key.path,
+                    worker_key.target_width,
+                    worker_key.target_height,
+                    Some(&read_context),
+                    Some(&retention),
+                    &cancelled,
+                ),
+            }
             .and_then(|(image, provenance)| {
                 if cancelled() {
                     anyhow::bail!("viewer request cancelled after base decode");

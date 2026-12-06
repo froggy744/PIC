@@ -43,18 +43,45 @@ pub(super) struct DevelopKey {
     profile: Option<ProfileId>,
 }
 
+/// Modification time and length of a RAW file: a local path, or a remote
+/// reference (`smb://`, `nfs://` or another GIO URI), stat-ed without
+/// reading it.
+fn fingerprint(path: &Path) -> Result<(Option<SystemTime>, u64)> {
+    let reference = path.to_string_lossy();
+    if !reference.contains("://") {
+        let metadata =
+            std::fs::metadata(path).with_context(|| format!("RAW file {}", path.display()))?;
+        return Ok((metadata.modified().ok(), metadata.len()));
+    }
+    let seconds = |s: i64| u64::try_from(s).ok().map(|s| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(s));
+    #[cfg(target_os = "linux")]
+    if crate::network_shares::private(&reference) {
+        let metadata = crate::network_shares::stat(&reference)?;
+        return Ok((metadata.mtime.and_then(seconds), metadata.size));
+    }
+    use gtk4::gio::prelude::FileExt;
+    let info = crate::source::file(&reference)
+        .query_info(
+            "standard::size,time::modified",
+            gtk4::gio::FileQueryInfoFlags::NONE,
+            gtk4::gio::Cancellable::NONE,
+        )
+        .with_context(|| format!("RAW file {reference}"))?;
+    let modified = info.modification_date_time().and_then(|time| seconds(time.to_unix()));
+    Ok((modified, u64::try_from(info.size()).unwrap_or(0)))
+}
+
 impl DevelopKey {
     pub(super) fn for_file(
         path: &Path,
         size: DevelopSize,
         profile: Option<ProfileId>,
     ) -> Result<Self> {
-        let metadata =
-            std::fs::metadata(path).with_context(|| format!("RAW file {}", path.display()))?;
+        let (modified, file_len) = fingerprint(path)?;
         Ok(Self {
             path: path.to_owned(),
-            modified: metadata.modified().ok(),
-            file_len: metadata.len(),
+            modified,
+            file_len,
             decoder: DECODER_VERSION,
             sensor_stages: SENSOR_STAGES_VERSION,
             size,

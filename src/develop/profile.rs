@@ -387,7 +387,6 @@ pub(super) fn white_xy(kelvin: f32, tint: f32) -> [f64; 2] {
 
 /// Colour temperature and tint of a white chromaticity: the nearest point
 /// of the locus (searched in mireds), and the signed distance from it.
-#[cfg_attr(not(test), allow(dead_code))] // the editor shows it from 45.5
 pub(super) fn kelvin_tint(xy: [f64; 2]) -> (f32, f32) {
     let uv = xy_to_uv(xy);
     let distance = |mired: f64| {

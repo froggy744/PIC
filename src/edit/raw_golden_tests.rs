@@ -134,3 +134,85 @@ fn raw_renders_match_the_recorded_baseline() {
         differences.join("\n")
     );
 }
+
+fn fixture(name: &str) -> String {
+    std::path::PathBuf::from(
+        std::env::var("PIC_RAW_FIXTURES").expect("set PIC_RAW_FIXTURES to the fixture folder"),
+    )
+    .join(name)
+    .to_string_lossy()
+    .into_owned()
+}
+
+fn export_1600(path: &str, recipe: &str) -> (image::RgbaImage, SourceProvenance) {
+    let bytes = std::fs::read(path).expect("read RAW");
+    let (width, height) = thumbnail::dimensions(path, &bytes).expect("RAW dimensions");
+    render::render_for_export_sourced(path, 0, recipe, width as i64, height as i64, 1600)
+        .expect("export")
+}
+
+/// Median scene-linear luminance and mean R/B of an 8-bit sRGB image.
+fn linear_median_and_warmth(image: &image::RgbaImage) -> (f32, f32) {
+    let linear = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let mut luminance: Vec<f32> = image
+        .pixels()
+        .map(|p| 0.2126 * linear(p[0]) + 0.7152 * linear(p[1]) + 0.0722 * linear(p[2]))
+        .collect();
+    luminance.sort_unstable_by(f32::total_cmp);
+    let (r, b) = image.pixels().fold((0.0f64, 0.0f64), |(r, b), p| {
+        (r + f64::from(p[0]), b + f64::from(p[2]))
+    });
+    (luminance[luminance.len() / 2], (r / b.max(1.0)) as f32)
+}
+
+/// 45.5 step b: a Scene2 recipe's Exposure and Temperature act on the sensor
+/// data (scene-linear) and are not applied a second time by the display
+/// stages; a Legacy1 recipe keeps today's display-referred meaning.
+#[test]
+#[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
+fn a_scene2_export_develops_the_raw_settings_once() {
+    let path = fixture("private/DSC_1255.NEF");
+    let (base, provenance) = export_1600(&path, "v=1|rawproc=2");
+    assert!(!provenance.is_camera_jpeg_fallback());
+    let (brighter, _) = export_1600(&path, "v=1|exposure=1.0000|rawproc=2");
+    let (legacy, _) = export_1600(&path, "v=1|exposure=1.0000");
+    assert!(brighter.as_raw() != legacy.as_raw(), "Scene2 is another process");
+    let (base_median, base_warmth) = linear_median_and_warmth(&base);
+    let (brighter_median, _) = linear_median_and_warmth(&brighter);
+    // +1 EV doubles scene light; the look's shoulder may take a little off.
+    // Applied again on encoded values it would be about 4.6×.
+    let ratio = brighter_median / base_median;
+    assert!((1.5..=2.6).contains(&ratio), "+1 EV gave {ratio}× the mid-tone light");
+    let (warmer, _) = export_1600(&path, "v=1|temp=0.5000|rawproc=2");
+    let (_, warmer_warmth) = linear_median_and_warmth(&warmer);
+    assert!(warmer_warmth > base_warmth * 1.05, "{warmer_warmth} vs {base_warmth}");
+}
+
+/// 45.5 step b: the editor's base of a Scene2 RAW already carries the RAW
+/// stage, so the display stages get the recipe without it; at native size
+/// it is the same picture a full-size export makes.
+#[test]
+#[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
+fn a_scene2_edit_base_is_the_export_before_the_display_stages() {
+    let path = fixture("private/DSC_1255.NEF");
+    let encoded = "v=1|exposure=0.5000|temp=0.3000|rawproc=2";
+    let recipe = crate::edit::model::EditRecipe::decode(encoded);
+    let base = render::decode_edit_base(&path, 0, &recipe, u32::MAX, u32::MAX).expect("base");
+    assert!(base.raw_stage_applied);
+    let display = base.display_recipe(&recipe);
+    assert_eq!((display.exposure, display.temperature), (0.0, 0.0));
+    let bytes = std::fs::read(&path).expect("read RAW");
+    let (width, height) = thumbnail::dimensions(&path, &bytes).expect("RAW dimensions");
+    let (export, _) =
+        render::render_for_export_sourced(&path, 0, encoded, width as i64, height as i64, 0)
+            .expect("export");
+    assert_eq!(base.image.dimensions(), export.dimensions());
+    assert!(base.image.as_raw() == export.as_raw(), "editor base and export differ");
+}

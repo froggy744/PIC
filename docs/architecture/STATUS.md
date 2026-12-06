@@ -1015,6 +1015,16 @@ Facts found for it (2026-12-05):
   - Reconstructed photosites: DSC_1255 76, DSC_1284 91, Canon 6D 34,983, Sony 119,523, Canon RP 4,758.
 - *Checks:* gate A1 54/54 byte-identical; 43 targeted tests pass; `cargo check --locked` and `--tests` give no warnings.
 
+**45.5 step b, render routing (2026-12-06).** A Scene2 recipe now reaches the engine; Legacy1 recipes take today's path unchanged.
+- `develop` interface: `Scene2Settings { exposure, temperature, tint, recovery }` (the recipe's slider values, relative to as shot), `scene2_rgba8(path, size, &settings, cancelled)`, `scene2_half_size_long_edge` (half the cropped picture, any layout), and the error type `UnsupportedLayout` (not an RGB Bayer/X-Trans CFA).
+- `pixel.rs`: `WhiteBalance::RelativeToAsShot { temperature, tint }`. Temperature moves the white by 100 mired per unit (+ = warmer picture), Tint by 25 per unit (+ = magenta). The as-shot K/tint come from `white_of_neutral` + `kelvin_tint`; centre returns the as-shot neutral exactly.
+- `EditRecipe::scene2_settings()` (`None` under Legacy1) takes the values `display_stage()` removes; recovery = max(−highlights, 0).
+- `thumbnail::decode_scene2` (viewer.rs) orients the develop. It returns `None` for remote files (45.6), `UnsupportedLayout`, or a failure that falls back to the camera JPEG (HE★); the caller then uses today's path with the *full* recipe and 44's provenance. Malformed and cancelled stay errors.
+- `render::decode_edit_base(reference, rotation, recipe, w, h) -> EditBase { image, provenance, raw_stage_applied }` plus `display_recipe(recipe)`: the one place that decides which recipe the display stages get. Half develop when half the long edge covers the bounds; otherwise full, fitted to the bounds.
+- Routed: `render_for_export_sourced` (Scene2 → `decode_scene2` at `scene2_export_size`, Legacy1's 1.5× half rule, then `display_stage()`); `render_for_viewer` (editor stand-in, `export_batch` preview, collage editor); collage export (`collage/render.rs`); CPU and GPU filter tiles. The editor preview base (`preview.rs`) is step c. Thumbnails and Fit stay camera JPEG + full recipe (approximate until 46). `decode_base_for_viewer` and `decode_for_viewer` are now test-only.
+- *Tests (each seen red first):* `white_balance_sliders_move_away_from_as_shot` (synthetic; caught a tint sign error); `a_non_raw_edit_base_never_takes_the_raw_stage`; ignored fixture tests `a_scene2_export_develops_the_raw_settings_once` (+1 EV gives about 2× the mid-tone light, not about 4.6×; + temperature is warmer; Scene2 differs from Legacy1) and `a_scene2_edit_base_is_the_export_before_the_display_stages` (native editor base = full export, byte for byte).
+- *Checks:* gate A1 byte-identical; `develop::` 49, `edit::model` 52, `collage::render` 7 pass; `cargo check --locked` clean.
+
 **45.5 owner decisions (2026-12-05, all as recommended).**
 1. *RAW sliders, relative to as shot:*
    - Exposure ±2 = ±2 EV of scene light;

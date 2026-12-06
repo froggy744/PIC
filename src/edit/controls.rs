@@ -100,12 +100,15 @@ fn render_filter_thumbnails(
     // size_request (FILTER_TILE_PREVIEW_*) owns the tile's natural size, so the
     // larger decode cannot inflate the grid; ContentFit::Cover then minifies
     // the texture ~2:1 with the GPU's mipmapped filtering.
-    let base = super::render::decode_base_for_viewer(
+    let base = super::render::decode_edit_base(
         path,
         rotation,
+        recipe,
         (FILTER_TILE_PREVIEW_WIDTH.max(1) as u32) * FILTER_TILE_SUPERSAMPLE,
         (FILTER_TILE_PREVIEW_HEIGHT.max(1) as u32) * FILTER_TILE_SUPERSAMPLE,
     )?;
+    let recipe = &base.display_recipe(recipe);
+    let base = base.image;
     Ok(FilterTileEffect::all()
         .into_iter()
         .map(|effect| {

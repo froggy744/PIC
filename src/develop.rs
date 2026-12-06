@@ -13,17 +13,13 @@ mod adapter;
 mod frame;
 mod legacy;
 mod profile;
-// Scene2 stages: no caller in the app until 45.5 routes recipes to them.
-#[cfg_attr(not(test), allow(dead_code))]
 mod cache;
-#[cfg_attr(not(test), allow(dead_code))]
 mod highlights;
-#[cfg_attr(not(test), allow(dead_code))]
 mod look;
-#[cfg_attr(not(test), allow(dead_code))]
 mod pixel;
-#[cfg_attr(not(test), allow(dead_code))]
 mod sensor;
+
+pub use sensor::UnsupportedLayout;
 
 /// How a RAW photo's sensor data becomes pixels; stored in its recipe
 /// (`rawproc`), so an edit always renders with the process it was made with.
@@ -90,10 +86,37 @@ pub fn develop_rgba8(
     adapter::legacy_rgba8(frame)
 }
 
+/// The RAW-stage settings of a Scene2 develop, in the editor's slider
+/// units (the recipe's `exposure`, `temp`, `tint` and negative
+/// `highlights`): all relative to the photo as shot, 0 = as shot.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Scene2Settings {
+    /// Scene-linear exposure in EV.
+    pub exposure: f32,
+    /// -1..=1, + = warmer.
+    pub temperature: f32,
+    /// -1..=1, + = magenta.
+    pub tint: f32,
+    /// Highlight recovery, 0..=1.
+    pub recovery: f32,
+}
+
+impl Scene2Settings {
+    fn raw_params(&self) -> pixel::RawParams {
+        pixel::RawParams {
+            exposure_ev: self.exposure,
+            white_balance: pixel::WhiteBalance::RelativeToAsShot {
+                temperature: self.temperature,
+                tint: self.tint,
+            },
+            recovery: self.recovery,
+        }
+    }
+}
+
 /// The developed sensor frame of a RAW file (Scene2 sensor stages), from
 /// the cache when the file, decoder, stages and size are unchanged. Slider
 /// changes reuse it: they never demosaic again.
-#[cfg_attr(not(test), allow(dead_code))]
 fn camera_image(
     path: &std::path::Path,
     size: DevelopSize,
@@ -108,17 +131,26 @@ fn camera_image(
     })
 }
 
-/// A Scene2 develop of a RAW file to RGBA8: cached sensor stages, then the
-/// pixel stages and the adapter.
-#[cfg_attr(not(test), allow(dead_code))]
-fn scene2_rgba8(
+/// Long edge of a Scene2 [`DevelopSize::Half`] develop (any sensor layout:
+/// half the cropped picture), from the file's headers only.
+pub fn scene2_half_size_long_edge(path: &std::path::Path) -> anyhow::Result<usize> {
+    let source = rawler::rawsource::RawSource::new(path)?;
+    let decoder = rawler::get_decoder(&source)?;
+    let header = decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), true)?;
+    Ok(sensor::half_size_long_edge(&header))
+}
+
+/// A Scene2 develop of a RAW file to RGBA8 (not yet EXIF-oriented): cached
+/// sensor stages, then the pixel stages with `settings`, then the adapter.
+/// A sensor layout Scene2 cannot develop fails with [`UnsupportedLayout`].
+pub fn scene2_rgba8(
     path: &std::path::Path,
     size: DevelopSize,
-    params: &pixel::RawParams,
+    settings: &Scene2Settings,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> anyhow::Result<image::RgbaImage> {
     let camera = camera_image(path, size, cancelled)?;
-    let pixel_params = pixel::PixelParams::new(&camera, params)?;
+    let pixel_params = pixel::PixelParams::new(&camera, &settings.raw_params())?;
     pixel::render_rgba8(&camera, &pixel_params, cancelled)
 }
 
@@ -230,7 +262,7 @@ mod tests {
             let developed = started.elapsed();
             let started = std::time::Instant::now();
             // Served from the cache: only the pixel stages run.
-            let out = scene2_rgba8(&path, DevelopSize::Half, &pixel::RawParams::default(), &|| false).unwrap();
+            let out = scene2_rgba8(&path, DevelopSize::Half, &Scene2Settings::default(), &|| false).unwrap();
             let rendered = started.elapsed();
             // Fully clipped: every camera channel at the sensor's white.
             let mut chroma: Vec<f32> = camera

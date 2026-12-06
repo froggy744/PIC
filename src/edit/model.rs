@@ -1137,7 +1137,6 @@ impl EditRecipe {
     /// were developed by `self.raw_process`: under Scene2, the RAW-stage
     /// settings already acted on the sensor data, so they are removed here
     /// and can never apply twice. Positive highlights stay display-referred.
-    #[allow(dead_code)] // called by render routing, 45.5 step b
     pub fn display_stage(&self) -> Self {
         let mut recipe = self.clone();
         if recipe.raw_process == crate::develop::RawProcess::Scene2 {
@@ -1147,6 +1146,20 @@ impl EditRecipe {
             recipe.highlights = recipe.highlights.max(0.0);
         }
         recipe
+    }
+
+    /// The RAW-stage settings a Scene2 develop takes from this recipe
+    /// (`None` under Legacy1): the same values [`Self::display_stage`]
+    /// removes.
+    pub fn scene2_settings(&self) -> Option<crate::develop::Scene2Settings> {
+        (self.raw_process == crate::develop::RawProcess::Scene2).then(|| {
+            crate::develop::Scene2Settings {
+                exposure: self.exposure,
+                temperature: self.temperature,
+                tint: self.tint,
+                recovery: (-self.highlights).max(0.0),
+            }
+        })
     }
 
     /// One intensity slider controls creative looks and enabled Quick Fixes.

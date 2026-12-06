@@ -93,12 +93,17 @@ pub fn export(project: &CollageProject, destination: &Path, options: &ExportOpti
                     && project.keep_photo_aspect,
             );
         }
-        let decoded = match crate::thumbnail::decode_for_viewer(
+        let recipe = crate::edit::EditRecipe::decode(&item.photo.edit_recipe);
+        // A Scene2 RAW is developed with its RAW stage; the display stages
+        // below then get the recipe without it.
+        let base = match crate::edit::render::decode_edit_base(
             &item.photo.path,
+            item.photo.library_rotation,
+            &recipe,
             target_width.max(1),
             target_height.max(1),
         ) {
-            Ok(decoded) => decoded,
+            Ok(base) => base,
             Err(error) => {
                 return Err(error).with_context(|| {
                     format!(
@@ -108,13 +113,12 @@ pub fn export(project: &CollageProject, destination: &Path, options: &ExportOpti
                 });
             }
         };
-        // decode_for_viewer has already applied source EXIF orientation. The
-        // database rotation is PIC presentation metadata and is applied once
-        // here, before the collage's own placement rotation.
-        let source =
-            crate::edit::render::apply_library_rotation(decoded, item.photo.library_rotation);
+        // decode_edit_base has applied source EXIF orientation and the
+        // database rotation (PIC presentation metadata), once, before the
+        // collage's own placement rotation.
+        let recipe = base.display_recipe(&recipe);
+        let source = base.image;
         let decoded_size = source.dimensions();
-        let recipe = crate::edit::EditRecipe::decode(&item.photo.edit_recipe);
         let size = crate::edit::render::RenderSize {
             source_long_edge: crate::thumbnail::source_long_edge(&item.photo.path).unwrap_or(0),
             max_edge: 0,

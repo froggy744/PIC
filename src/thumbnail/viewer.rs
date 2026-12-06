@@ -969,6 +969,7 @@ fn decode_dng_sensor_thumbnail_with_max(
 /// user rotation. Nikon Fit uses the embedded JPEG; native detail uses the
 /// sensor-derived scene renderer with the per-file camera colour calibration.
 /// JPEG sources retain TurboJPEG's native DCT scaling.
+#[cfg_attr(not(test), allow(dead_code))] // tests; the app decodes with a source or a recipe
 pub fn decode_for_viewer(
     reference: &str,
     viewport_width: u32,
@@ -1018,6 +1019,68 @@ pub fn decode_raw_source_for_export_sized(
     }
     anyhow::ensure!(is_raw(reference), "not a supported RAW source: {reference}");
     decode_for_viewer_sourced(reference, u32::MAX, u32::MAX)
+}
+
+/// A Scene2 develop of a local RAW (candidate 45): the recipe's RAW-stage
+/// `settings` act on the sensor data. Oriented like every viewer decode.
+/// `Ok(None)` means "show it the way Legacy1 does": a remote file (45.6),
+/// a sensor layout Scene2 cannot develop, or unsupported sensor data that
+/// falls back to the camera JPEG (candidate 44). Malformed files and
+/// cancellation are errors and never fall back.
+pub fn decode_scene2(
+    reference: &str,
+    settings: &crate::develop::Scene2Settings,
+    size: crate::develop::DevelopSize,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<Option<image::RgbaImage>> {
+    if reference.contains("://") || !is_raw(reference) {
+        return Ok(None);
+    }
+    let started = std::time::Instant::now();
+    let image = match crate::develop::scene2_rgba8(Path::new(reference), size, settings, cancelled) {
+        Ok(image) => image,
+        Err(error) if error.downcast_ref::<crate::develop::UnsupportedLayout>().is_some() => {
+            return Ok(None)
+        }
+        Err(error)
+            if raw_source::RawFailure::classify(&error).falls_back_to_camera_jpeg(true) =>
+        {
+            return Ok(None)
+        }
+        Err(error) => return Err(error),
+    };
+    let oriented = apply_orientation(DynamicImage::ImageRgba8(image), exif_orientation(reference))
+        .into_rgba8();
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!(
+            "PIC_DECODE stage=scene2 size={size:?} elapsed_ms={:.3} output={}x{}",
+            started.elapsed().as_secs_f64() * 1000.0,
+            oriented.width(),
+            oriented.height(),
+        );
+    }
+    Ok(Some(oriented))
+}
+
+/// Size of a Scene2 export develop: Half when its long edge × the output
+/// fraction still covers `max_edge` with 1.5× to spare (the Legacy1 rule,
+/// `develop_nef_half_for_export`), otherwise Full.
+pub fn scene2_export_size(
+    reference: &str,
+    max_edge: u32,
+    output_fraction: f32,
+) -> crate::develop::DevelopSize {
+    let half_covers = max_edge > 0
+        && output_fraction > 0.0
+        && !reference.contains("://")
+        && crate::develop::scene2_half_size_long_edge(Path::new(reference)).is_ok_and(
+            |long_edge| long_edge as f32 * output_fraction >= max_edge as f32 * 1.5,
+        );
+    if half_covers {
+        crate::develop::DevelopSize::Half
+    } else {
+        crate::develop::DevelopSize::Full
+    }
 }
 
 fn develop_nef_half_for_export(

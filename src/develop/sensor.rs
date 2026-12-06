@@ -30,6 +30,7 @@ pub(super) struct CameraImage {
     pub(super) as_shot_neutral: [f32; 3],
     pub(super) profile: CameraProfile,
     /// Photosites rebuilt by highlight reconstruction.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) reconstructed: usize,
     /// Mean camera RGB of a fixed grid of blocks, [`SUMMARY_COLUMNS`] wide,
     /// rows in proportion: the same picture at any develop size, so the
@@ -87,6 +88,30 @@ fn trace() -> bool {
     std::env::var_os("PICASA_TRACE").is_some()
 }
 
+/// A sensor Scene2 cannot develop (not an RGB Bayer or X-Trans colour
+/// filter array): the caller shows the photo the way Legacy1 does.
+#[derive(Debug)]
+pub struct UnsupportedLayout(String);
+
+impl std::fmt::Display for UnsupportedLayout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unsupported sensor layout: {}", self.0)
+    }
+}
+
+impl std::error::Error for UnsupportedLayout {}
+
+/// Long edge of a half-size develop: half the cropped picture, whatever
+/// the layout (superpixel for Bayer, 2×2 averaging otherwise).
+pub(super) fn half_size_long_edge(raw: &rawler::RawImage) -> usize {
+    let area = raw
+        .crop_area
+        .or(raw.active_area)
+        .map(|rect| (rect.d.w, rect.d.h))
+        .unwrap_or((raw.width, raw.height));
+    area.0.max(area.1) / 2
+}
+
 /// Run the sensor stages on decoded RAW data.
 pub(super) fn develop_camera(
     raw: rawler::RawImage,
@@ -96,17 +121,18 @@ pub(super) fn develop_camera(
     let started = std::time::Instant::now();
     check(cancelled, "start")?;
     let RawPhotometricInterpretation::Cfa(config) = &raw.photometric else {
-        bail!("unsupported sensor layout: not a colour filter array");
+        return Err(UnsupportedLayout("not a colour filter array".into()).into());
     };
     let layout = config.sensor;
     if raw.cpp != 1
         || !config.cfa.is_rgb()
         || !matches!(layout, SensorType::Bayer | SensorType::Xtrans)
     {
-        bail!(
-            "unsupported sensor layout: {layout:?} with {} colours",
+        return Err(UnsupportedLayout(format!(
+            "{layout:?} with {} colours",
             config.cfa.unique_colors()
-        );
+        ))
+        .into());
     }
     let profile = CameraProfile::from_raw(&raw);
     // Reconstruction compares colours under the file's own (as-shot) white

@@ -245,6 +245,7 @@ pub fn render_thumbnail(path: &str, rotation: i32, recipe: &EditRecipe) -> Resul
         .expect("a render nobody cancels always completes"))
 }
 
+#[cfg_attr(not(test), allow(dead_code))] // tests; the app uses decode_edit_base
 pub fn decode_base_for_viewer(
     reference: &str,
     rotation: i32,
@@ -266,6 +267,73 @@ pub fn decode_base_for_viewer_sourced(
     Ok((apply_library_rotation(image, rotation), provenance))
 }
 
+/// The pixels an edit starts from, before [`apply_recipe`]'s display
+/// stages.
+pub struct EditBase {
+    /// Decoded, EXIF-oriented and library-rotated.
+    pub image: RgbaImage,
+    #[allow(dead_code)] // read by the editor preview base, 45.5 step c
+    pub provenance: crate::thumbnail::SourceProvenance,
+    /// The recipe's RAW stage (Scene2 exposure, white balance, recovery)
+    /// already acted on the sensor data.
+    pub raw_stage_applied: bool,
+}
+
+impl EditBase {
+    /// The recipe the display stages get for this base: without the RAW
+    /// stage when it was applied, so nothing applies twice.
+    pub fn display_recipe(&self, recipe: &EditRecipe) -> EditRecipe {
+        if self.raw_stage_applied {
+            recipe.display_stage()
+        } else {
+            recipe.clone()
+        }
+    }
+}
+
+/// The base of an edited render no larger than `width`×`height`: a Scene2
+/// RAW is developed with the recipe's RAW stage (half size when that still
+/// covers the bounds); anything else, or a RAW Scene2 cannot develop, is
+/// [`decode_base_for_viewer_sourced`].
+pub fn decode_edit_base(
+    reference: &str,
+    rotation: i32,
+    recipe: &EditRecipe,
+    width: u32,
+    height: u32,
+) -> Result<EditBase> {
+    let (width, height) = (width.max(1), height.max(1));
+    if let Some(settings) = recipe.scene2_settings() {
+        let size = if crate::develop::scene2_half_size_long_edge(std::path::Path::new(reference))
+            .is_ok_and(|half| half as u64 >= u64::from(width.max(height)))
+        {
+            crate::develop::DevelopSize::Half
+        } else {
+            crate::develop::DevelopSize::Full
+        };
+        if let Some(image) = crate::thumbnail::decode_scene2(reference, &settings, size, &|| false)? {
+            let image = if image.width() > width || image.height() > height {
+                image::DynamicImage::ImageRgba8(image)
+                    .resize(width, height, image::imageops::FilterType::Lanczos3)
+                    .into_rgba8()
+            } else {
+                image
+            };
+            return Ok(EditBase {
+                image: apply_library_rotation(image, rotation),
+                provenance: crate::thumbnail::SourceProvenance::Decoded,
+                raw_stage_applied: true,
+            });
+        }
+    }
+    let (image, provenance) = decode_base_for_viewer_sourced(reference, rotation, width, height)?;
+    Ok(EditBase {
+        image,
+        provenance,
+        raw_stage_applied: false,
+    })
+}
+
 pub fn render_for_viewer(
     reference: &str,
     rotation: i32,
@@ -273,8 +341,9 @@ pub fn render_for_viewer(
     width: u32,
     height: u32,
 ) -> Result<RgbaImage> {
-    let image = crate::thumbnail::decode_for_viewer(reference, width.max(1), height.max(1))?;
-    Ok(render_decoded(image, rotation, recipe, &mut NoObserver)
+    let base = decode_edit_base(reference, 0, recipe, width, height)?;
+    let recipe = base.display_recipe(recipe);
+    Ok(render_decoded(base.image, rotation, &recipe, &mut NoObserver)
         .expect("a render nobody cancels always completes"))
 }
 
@@ -343,6 +412,7 @@ pub fn render_for_export_sourced(
     // independently so slow decode, pixel processing, and overlay work are
     // distinguishable in one PICASA_TRACE run.
     let decode_started = std::time::Instant::now();
+    let mut raw_stage_applied = false;
     let (decoded, provenance) = if crate::image_format::uses(reference, crate::image_format::DecoderKind::Raw) {
         // The output long edge is this fraction of the decoded long edge
         // (straighten and crop shrink it); the aspect comes from the catalog.
@@ -357,7 +427,25 @@ pub fn render_for_export_sourced(
         } else {
             0.0
         };
-        crate::thumbnail::decode_raw_source_for_export_sized(reference, max_edge, output_fraction)?
+        let scene2 = match recipe.scene2_settings() {
+            Some(settings) => {
+                let size =
+                    crate::thumbnail::scene2_export_size(reference, max_edge, output_fraction);
+                crate::thumbnail::decode_scene2(reference, &settings, size, &|| false)?
+            }
+            None => None,
+        };
+        match scene2 {
+            Some(image) => {
+                raw_stage_applied = true;
+                (image, crate::thumbnail::SourceProvenance::Decoded)
+            }
+            None => crate::thumbnail::decode_raw_source_for_export_sized(
+                reference,
+                max_edge,
+                output_fraction,
+            )?,
+        }
     } else {
         let (width, height) = if source_width > 0 && source_height > 0 {
             // A square decode bound preserves native resolution even when EXIF
@@ -370,6 +458,12 @@ pub fn render_for_export_sourced(
         crate::thumbnail::decode_for_viewer_sourced(reference, width.max(1), height.max(1))?
     };
     let decode_elapsed = decode_started.elapsed();
+    // A Scene2 develop already applied the RAW stage: never twice.
+    let recipe = if raw_stage_applied {
+        recipe.display_stage()
+    } else {
+        recipe
+    };
     let mut observer = ExportTrace {
         trace,
         recipe: &recipe,
@@ -1792,6 +1886,34 @@ mod tests {
                 .unwrap_err()
                 .to_string();
         assert!(!hidden_error.contains("required image overlay asset"));
+    }
+
+    #[test]
+    fn a_non_raw_edit_base_never_takes_the_raw_stage() {
+        let path = std::env::temp_dir().join(format!(
+            "pic-edit-base-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        DynamicImage::ImageRgba8(RgbaImage::from_pixel(40, 30, Rgba([90, 120, 150, 255])))
+            .save(&path)
+            .unwrap();
+        // A Scene2 recipe can only reach a JPEG by mistake; its exposure
+        // must still act, through the display stages.
+        let recipe = EditRecipe {
+            exposure: 0.5,
+            raw_process: crate::develop::RawProcess::Scene2,
+            ..EditRecipe::default()
+        };
+        let base = decode_edit_base(path.to_str().unwrap(), 0, &recipe, u32::MAX, u32::MAX)
+            .unwrap();
+        std::fs::remove_file(path).ok();
+        assert!(!base.raw_stage_applied);
+        assert_eq!(base.image.dimensions(), (40, 30));
+        assert_eq!(base.display_recipe(&recipe).exposure, 0.5);
     }
 
     #[test]

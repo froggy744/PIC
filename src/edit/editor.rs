@@ -1296,19 +1296,25 @@ pub fn build(
             }
             let (sender, receiver) = std::sync::mpsc::channel();
             let decode_path = path.clone();
+            let decode_recipe = recipe.clone();
             std::thread::spawn(move || {
-                let image = super::render::decode_base_for_viewer(
+                // A Scene2 RAW's tiles start from its RAW-stage develop.
+                let image = super::render::decode_edit_base(
                     &decode_path,
                     0,
+                    &decode_recipe,
                     FILTER_TILE_PREVIEW_WIDTH as u32 * FILTER_TILE_SUPERSAMPLE,
                     FILTER_TILE_PREVIEW_HEIGHT as u32 * FILTER_TILE_SUPERSAMPLE,
                 )
-                .map(|image| (image.width(), image.height(), image.into_raw()));
+                .map(|base| {
+                    let display = base.display_recipe(&decode_recipe);
+                    (base.image.width(), base.image.height(), base.image.into_raw(), display)
+                });
                 let _ = sender.send(image);
             });
             glib::timeout_add_local(Duration::from_millis(25), move || {
                 match receiver.try_recv() {
-                    Ok(Ok((width, height, pixels))) => {
+                    Ok(Ok((width, height, pixels, recipe))) => {
                         let bytes = glib::Bytes::from_owned(pixels);
                         for (effect, canvas) in &filter_gpu_tiles {
                             let tile_recipe = effect.recipe(&recipe);

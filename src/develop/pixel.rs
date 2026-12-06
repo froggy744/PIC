@@ -12,7 +12,7 @@ use anyhow::Result;
 use rayon::prelude::*;
 
 use super::look::{self, LookParams};
-use super::profile::{white_xy, CameraMatrix};
+use super::profile::{kelvin_tint, white_xy, CameraMatrix};
 use super::sensor::CameraImage;
 
 /// White balance of a Scene2 develop.
@@ -21,8 +21,19 @@ pub(super) enum WhiteBalance {
     /// The camera's recorded white.
     AsShot,
     /// A colour temperature (K) and tint (Duv × 1000, + = magenta).
+    #[cfg_attr(not(test), allow(dead_code))] // absolute white balance: no editor control yet
     Kelvin { kelvin: f32, tint: f32 },
+    /// The editor's Temperature and Tint sliders (-1..=1, 0 = as shot):
+    /// temperature moves the white by 100 mired per unit (+ = warmer
+    /// picture), tint by 25 tint units (+ = magenta), the display sliders'
+    /// directions.
+    RelativeToAsShot { temperature: f32, tint: f32 },
 }
+
+/// Mired per unit of the Temperature slider.
+const MIRED_PER_TEMPERATURE: f32 = 100.0;
+/// Tint units (Duv × 1000) per unit of the Tint slider.
+const TINT_PER_SLIDER: f32 = 25.0;
 
 /// The RAW-stage settings of a Scene2 develop (recipe keys arrive in 45.5).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,6 +109,25 @@ impl PixelParams {
             WhiteBalance::AsShot => image.as_shot_neutral,
             WhiteBalance::Kelvin { kelvin, tint } => {
                 image.profile.neutral_for_white(white_xy(kelvin, tint))?
+            }
+            WhiteBalance::RelativeToAsShot { temperature, tint }
+                if temperature == 0.0 && tint == 0.0 =>
+            {
+                image.as_shot_neutral
+            }
+            WhiteBalance::RelativeToAsShot { temperature, tint } => {
+                let (kelvin, as_shot_tint) =
+                    kelvin_tint(image.profile.white_of_neutral(image.as_shot_neutral)?);
+                // A warmer picture means telling the engine the light was
+                // bluer (higher white temperature, lower mired); a magenta
+                // picture, that it was greener.
+                let mired = (1e6 / kelvin - MIRED_PER_TEMPERATURE * temperature.clamp(-1.0, 1.0))
+                    .max(1e6 / 25000.0);
+                let white = white_xy(
+                    1e6 / mired,
+                    as_shot_tint - TINT_PER_SLIDER * tint.clamp(-1.0, 1.0),
+                );
+                image.profile.neutral_for_white(white)?
             }
         };
         let gain = exposure_anchor(image)? * params.exposure_ev.clamp(-10.0, 10.0).exp2();
@@ -247,6 +277,36 @@ mod tests {
             .render_pixel(greys[1]);
             assert!(warmer[0] > warmer[2] + 0.01, "{kelvin} K: {warmer:?}");
         }
+    }
+
+    #[test]
+    fn white_balance_sliders_move_away_from_as_shot() {
+        let photo = image(Vec::new(), 4300.0);
+        let grey = photo.as_shot_neutral.map(|n| n * 0.2);
+        let render = |temperature: f32, tint: f32| {
+            PixelParams::new(
+                &photo,
+                &RawParams {
+                    white_balance: WhiteBalance::RelativeToAsShot { temperature, tint },
+                    ..RawParams::default()
+                },
+            )
+            .unwrap()
+            .render_pixel(grey)
+        };
+        let as_shot = PixelParams::new(&photo, &RawParams::default())
+            .unwrap()
+            .render_pixel(grey);
+        assert_eq!(render(0.0, 0.0), as_shot, "centre is as shot");
+        let warmer = render(0.5, 0.0);
+        assert!(warmer[0] > warmer[2] + 0.01, "+ temperature is warmer: {warmer:?}");
+        let cooler = render(-0.5, 0.0);
+        assert!(cooler[2] > cooler[0] + 0.01, "- temperature is cooler: {cooler:?}");
+        let magenta = render(0.0, 0.5);
+        assert!(
+            magenta[1] + 0.01 < magenta[0] && magenta[1] + 0.01 < magenta[2],
+            "+ tint is magenta: {magenta:?}"
+        );
     }
 
     #[test]

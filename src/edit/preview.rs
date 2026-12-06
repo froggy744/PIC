@@ -284,6 +284,7 @@ fn render_preview_job_sourced(
             )
         });
 
+
     let render_started = std::time::Instant::now();
     let base_long_edge: u32;
     let provenance;
@@ -314,7 +315,8 @@ fn render_preview_job_sourced(
                         image: super::render::apply_library_rotation(image, job.rotation).into(),
                         provenance: crate::thumbnail::SourceProvenance::Decoded,
                         raw_stage_applied: true,
-                    })
+                    },
+                )
             }
             _ => None,
         };
@@ -422,6 +424,7 @@ fn render_preview_job_sourced(
         );
     }
 
+
     Ok(PreviewFrame {
         image: rendered.into_rgba8(),
         provenance,
@@ -445,11 +448,8 @@ mod tests {
                 .as_nanos()
         ));
         let source = image::RgbaImage::from_fn(100, 100, |x, _| {
-            if x < 15 {
-                image::Rgba([60, 65, 70, 255])
-            } else {
-                image::Rgba([189, 189, 189, 255])
-            }
+            if x < 15 { image::Rgba([60, 65, 70, 255]) }
+            else { image::Rgba([189, 189, 189, 255]) }
         });
         source.save(&path).unwrap();
         let reference = path.to_string_lossy().into_owned();
@@ -520,9 +520,15 @@ mod tests {
         };
         let fit = render_preview(1);
         let one_to_one = render_preview(2);
-        let export =
-            super::super::render::render_for_export(&reference, 0, &recipe.encode(), 160, 120, 0)
-                .unwrap();
+        let export = super::super::render::render_for_export(
+            &reference,
+            0,
+            &recipe.encode(),
+            160,
+            120,
+            0,
+        )
+        .unwrap();
         assert_eq!(fit, one_to_one);
         assert_eq!(fit, export);
         std::fs::remove_file(path).unwrap();
@@ -667,11 +673,7 @@ mod tests {
             assert_eq!(adjusted.dimensions(), (WIDTH, HEIGHT));
             assert!(edge_count(&adjusted) >= baseline_edges * 3 / 4);
         }
-        assert_eq!(
-            cache.lock().unwrap().len(),
-            1,
-            "effects must reuse one decoded source"
-        );
+        assert_eq!(cache.lock().unwrap().len(), 1, "effects must reuse one decoded source");
         std::fs::remove_file(path).unwrap();
     }
 
@@ -683,10 +685,7 @@ mod tests {
     #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
     fn a_raw_slider_rebuilds_the_preview_base_and_never_applies_twice() {
         let fixtures = std::path::PathBuf::from(std::env::var("PIC_RAW_FIXTURES").unwrap());
-        let reference = fixtures
-            .join("private/DSC_1255.NEF")
-            .to_string_lossy()
-            .into_owned();
+        let reference = fixtures.join("private/DSC_1255.NEF").to_string_lossy().into_owned();
         let cache = Arc::new(Mutex::new(Vec::new()));
         let mut geometry_cache = None;
         let mut render = |generation, recipe: &EditRecipe, draft_step| {
@@ -742,8 +741,10 @@ mod tests {
         );
         let cache = Arc::new(Mutex::new(Vec::new()));
         for (index, rotation) in [0, 90, 270].into_iter().enumerate() {
-            let (target_width, target_height) =
-                preview_target_dimensions(source_dimensions.0 as i64, source_dimensions.1 as i64);
+            let (target_width, target_height) = preview_target_dimensions(
+                source_dimensions.0 as i64,
+                source_dimensions.1 as i64,
+            );
             let mut geometry_cache = None;
             let render =
                 |generation, recipe: EditRecipe, geometry_cache: &mut Option<PreviewGeometry>| {
@@ -779,25 +780,13 @@ mod tests {
             } else {
                 source_dimensions
             };
-            assert_eq!(
-                original.dimensions(),
-                expected_dimensions,
-                "rotation {rotation}"
-            );
+            assert_eq!(original.dimensions(), expected_dimensions, "rotation {rotation}");
             assert_eq!(
                 original, expected_original,
                 "neutral CPU preview changed decoded sensor-render pixels at rotation {rotation}"
             );
-            assert_eq!(
-                edited.dimensions(),
-                expected_dimensions,
-                "rotation {rotation}"
-            );
-            assert_eq!(
-                reset.dimensions(),
-                expected_dimensions,
-                "rotation {rotation}"
-            );
+            assert_eq!(edited.dimensions(), expected_dimensions, "rotation {rotation}");
+            assert_eq!(reset.dimensions(), expected_dimensions, "rotation {rotation}");
             assert_eq!(original, reset, "reset after rotation {rotation}");
             eprintln!(
                 "PIC_EDIT real_photo rotation={} source={}x{} exposure={}x{} reset=identical",

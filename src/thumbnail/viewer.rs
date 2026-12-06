@@ -154,9 +154,7 @@ pub fn viewer_retain_front(
     let dropped = {
         let mut state = VIEWER_RETAIN.lock().unwrap();
         let dropped = state.take_slot_if(pane, |slot| slot.photo != photo);
-        state
-            .fronts
-            .retain(|(front_pane, _, _)| *front_pane != pane);
+        state.fronts.retain(|(front_pane, _, _)| *front_pane != pane);
         state.fronts.push((pane, photo, owner));
         dropped
     };
@@ -170,9 +168,7 @@ pub fn viewer_retain_front(
 pub fn release_viewer_full_decode(pane: ViewerPaneId) {
     let dropped = {
         let mut state = VIEWER_RETAIN.lock().unwrap();
-        state
-            .fronts
-            .retain(|(front_pane, _, _)| *front_pane != pane);
+        state.fronts.retain(|(front_pane, _, _)| *front_pane != pane);
         state.take_slot_if(pane, |_| true)
     };
     if let Some(slot) = dropped {
@@ -337,8 +333,8 @@ fn decode_nef_jpeg_thumbnail(
     max_edge: u32,
     reference: &str,
 ) -> Result<DecodedThumbnailSource> {
-    let mut decoded =
-        decode_jpeg_turbo_with_max(bytes, max_edge).or_else(|_| decode_with_image(bytes))?;
+    let mut decoded = decode_jpeg_turbo_with_max(bytes, max_edge)
+        .or_else(|_| decode_with_image(bytes))?;
     decoded.image = color::color_manage_jpeg_rgb(bytes, decoded.image, reference);
     Ok(decoded)
 }
@@ -438,35 +434,24 @@ mod nef_high_precision_cache_tests {
     #[test]
     fn accurately_counts_high_precision_frame_bytes() {
         let rgb = DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(
-            6016,
-            4016,
-            image::Rgb([0u16; 3]),
+            6016, 4016, image::Rgb([0u16; 3])
         ));
         let bytes = viewer_nef_cached_image_bytes(&rgb).expect("RGB16 supported");
         assert_eq!(bytes, 6016 * 4016 * 3 * 2);
-        assert!(
-            bytes <= VIEWER_NEF_SOURCE_CACHE_BYTES,
-            "24MP 16-bit sensor frame should be cacheable"
-        );
+        assert!(bytes <= VIEWER_NEF_SOURCE_CACHE_BYTES,
+            "24MP 16-bit sensor frame should be cacheable");
     }
 
     #[test]
     fn embedded_nef_fit_never_reuses_sensor_cache_frame() {
         assert!(!viewer_requests_native_pixels(6016, 4016, 1, 1440, 900));
-        assert!(viewer_requests_native_pixels(
-            6016,
-            4016,
-            1,
-            u32::MAX,
-            u32::MAX
-        ));
+        assert!(viewer_requests_native_pixels(6016, 4016, 1, u32::MAX, u32::MAX));
     }
 
     #[test]
     fn counts_8bit_and_16bit_buffers_using_actual_storage() {
         let rgb8 = DynamicImage::ImageRgb8(image::RgbImage::new(2, 3));
-        let rgb16 =
-            DynamicImage::ImageRgb16(image::ImageBuffer::<image::Rgb<u16>, Vec<u16>>::new(2, 3));
+        let rgb16 = DynamicImage::ImageRgb16(image::ImageBuffer::<image::Rgb<u16>, Vec<u16>>::new(2, 3));
         assert_eq!(viewer_nef_cached_image_bytes(&rgb8), Some(18));
         assert_eq!(viewer_nef_cached_image_bytes(&rgb16), Some(36));
     }
@@ -482,7 +467,9 @@ fn viewer_nef_source_cache_lookup(
     let cache = VIEWER_NEF_SOURCE_CACHE.get_or_init(|| Mutex::new(VecDeque::new()));
     let mut cache = cache.lock().ok()?;
     let position = cache.iter().position(|entry| {
-        entry.path == path && entry.modified_ns == modified_ns && entry.file_size == file_size
+        entry.path == path
+            && entry.modified_ns == modified_ns
+            && entry.file_size == file_size
     })?;
     let entry = cache.remove(position)?;
     // A cached full-resolution sensor frame must never replace Nikon's
@@ -520,13 +507,7 @@ fn viewer_nef_source_cache_lookup(
 pub fn release_viewer_nef_sources() -> crate::full_resolution::Released {
     let frames: Vec<ViewerNefSourceCacheEntry> = VIEWER_NEF_SOURCE_CACHE
         .get()
-        .map(|cache| {
-            cache
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .drain(..)
-                .collect()
-        })
+        .map(|cache| cache.lock().unwrap_or_else(|e| e.into_inner()).drain(..).collect())
         .unwrap_or_default();
     let bytes = frames.iter().map(|entry| entry.bytes).sum();
     crate::full_resolution::Released::new(frames, bytes)
@@ -601,7 +582,7 @@ fn decode_raw_thumbnail_inner(reference: &str, max_edge: u32) -> Result<DecodedT
             dng_embedded_preview(&local_path)
         }) {
             Ok(Some(preview)) => return Ok(preview),
-            Ok(None) => {}
+            Ok(None) => {},
             Err(error) => failures.push(format!("Samsung embedded preview: {error}")),
         }
     }
@@ -822,14 +803,12 @@ pub fn decode_scene2_float(
     let image = match crate::develop::scene2_float(Path::new(reference), size, settings, cancelled)
     {
         Ok(image) => image,
-        Err(error)
-            if error
-                .downcast_ref::<crate::develop::UnsupportedLayout>()
-                .is_some() =>
-        {
+        Err(error) if error.downcast_ref::<crate::develop::UnsupportedLayout>().is_some() => {
             return Ok(None)
         }
-        Err(error) if raw_source::RawFailure::classify(&error).falls_back_to_camera_jpeg(true) => {
+        Err(error)
+            if raw_source::RawFailure::classify(&error).falls_back_to_camera_jpeg(true) =>
+        {
             return Ok(None)
         }
         Err(error) => return Err(error),
@@ -928,9 +907,7 @@ pub fn decode_scene2_for_viewer_float(
         if reference.contains("://") {
             return Ok(None);
         }
-        let preview = nef_embedded_preview_dimensions(Path::new(reference))
-            .ok()
-            .flatten();
+        let preview = nef_embedded_preview_dimensions(Path::new(reference)).ok().flatten();
         if let Some((preview_width, preview_height)) = preview {
             if !viewer_requests_native_pixels(
                 preview_width,
@@ -991,8 +968,9 @@ pub fn scene2_export_size(
     let half_covers = max_edge > 0
         && output_fraction > 0.0
         && !reference.contains("://")
-        && crate::develop::scene2_half_size_long_edge(Path::new(reference))
-            .is_ok_and(|long_edge| long_edge as f32 * output_fraction >= max_edge as f32 * 1.5);
+        && crate::develop::scene2_half_size_long_edge(Path::new(reference)).is_ok_and(
+            |long_edge| long_edge as f32 * output_fraction >= max_edge as f32 * 1.5,
+        );
     if half_covers {
         crate::develop::DevelopSize::Half
     } else {
@@ -1127,8 +1105,11 @@ where
     if needs_full_resolution_frame {
         check_viewer_cancelled(cancelled, "before_nef_camera_frame_decode")?;
         let raw_source = rawler::rawsource::RawSource::new(&local_path)?;
-        let (image, fallback) =
-            develop_nef_or_camera_jpeg(&raw_source, reference, embedded_preview.as_deref())?;
+        let (image, fallback) = develop_nef_or_camera_jpeg(
+            &raw_source,
+            reference,
+            embedded_preview.as_deref(),
+        )?;
         check_viewer_cancelled(cancelled, "after_nef_camera_frame_decode")?;
         let source_width = image.width();
         let source_height = image.height();
@@ -1234,10 +1215,7 @@ where
 }
 
 #[cfg(target_os = "linux")]
-fn decode_remote_raw_thumbnail(
-    reference: &str,
-    max_edge: u32,
-) -> Result<(DecodedThumbnailSource, u16)> {
+fn decode_remote_raw_thumbnail(reference: &str, max_edge: u32) -> Result<(DecodedThumbnailSource, u16)> {
     if is_nikon_raw(reference) {
         let bytes = remote_nef_embedded_jpeg(reference, false)?
             .context("Remote NEF has no embedded JPEG thumbnail")?;
@@ -1249,9 +1227,9 @@ fn decode_remote_raw_thumbnail(
         let preview = rawler_decode(reference, "thumbnail_dng_range", || {
             let mut reader = RemoteNefReader::open(reference)?;
             let size = reader.size;
-            let Some(mut decoded) =
-                dng_embedded_preview_from_reader_with_max(&mut reader, size, max_edge)?
-            else {
+            let Some(mut decoded) = dng_embedded_preview_from_reader_with_max(
+                &mut reader, size, max_edge,
+            )? else {
                 return Ok(None);
             };
             reader.seek(SeekFrom::Start(0))?;
@@ -1267,19 +1245,11 @@ fn decode_remote_raw_thumbnail(
 
     // One dedicated worker bounds simultaneous downloads and sensor development.
     // Blocking receive avoids Rayon callers stealing another task under the lock.
-    static POOL: OnceLock<Result<Mutex<rayon::ThreadPool>, rayon::ThreadPoolBuildError>> =
-        OnceLock::new();
-    let pool = POOL.get_or_init(|| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .map(Mutex::new)
-    });
-    let pool = pool
-        .as_ref()
-        .map_err(|error| anyhow::anyhow!("{error}"))?
-        .lock()
-        .map_err(|_| anyhow::anyhow!("Remote RAW thumbnail pool poisoned"))?;
+    static POOL: OnceLock<Result<Mutex<rayon::ThreadPool>, rayon::ThreadPoolBuildError>> = OnceLock::new();
+    let pool = POOL.get_or_init(|| rayon::ThreadPoolBuilder::new()
+        .num_threads(1).build().map(Mutex::new));
+    let pool = pool.as_ref().map_err(|error| anyhow::anyhow!("{error}"))?
+        .lock().map_err(|_| anyhow::anyhow!("Remote RAW thumbnail pool poisoned"))?;
     let reference = reference.to_owned();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     pool.spawn(move || {
@@ -1289,29 +1259,20 @@ fn decode_remote_raw_thumbnail(
         })();
         let _ = send.send(result);
     });
-    receive
-        .recv()
-        .context("Remote RAW thumbnail worker disconnected")?
+    receive.recv().context("Remote RAW thumbnail worker disconnected")?
 }
 
 #[cfg(target_os = "linux")]
-fn decode_remote_raw_thumbnail_bytes(
-    reference: &str,
-    bytes: &[u8],
-    max_edge: u32,
-) -> Result<(DecodedThumbnailSource, u16)> {
+fn decode_remote_raw_thumbnail_bytes(reference: &str, bytes: &[u8], max_edge: u32) -> Result<(DecodedThumbnailSource, u16)> {
     let orientation = orientation_from_container(&mut Cursor::new(bytes));
     let image = decode_remote_raw_image(reference, bytes, true)?;
     let (source_width, source_height) = (image.width(), image.height());
-    Ok((
-        DecodedThumbnailSource {
-            image: resize_with_max(image.into_rgb8(), max_edge)?,
-            source_width,
-            source_height,
-            scale: "remote RAW preview",
-        },
-        orientation,
-    ))
+    Ok((DecodedThumbnailSource {
+        image: resize_with_max(image.into_rgb8(), max_edge)?,
+        source_width,
+        source_height,
+        scale: "remote RAW preview",
+    }, orientation))
 }
 
 #[cfg(target_os = "linux")]
@@ -1324,49 +1285,40 @@ fn decode_remote_raw_image(reference: &str, bytes: &[u8], thumbnail: bool) -> Re
     let required_dimensions = if !thumbnail && is_dng(reference) {
         use rawler::formats::tiff::{reader::TiffReader, GenericTiffReader};
         let mut reader = Cursor::new(bytes);
-        GenericTiffReader::new(&mut reader, 0, 0, Some(16), &[])
-            .ok()
-            .and_then(|tiff| {
-                tiff.find_ifds_with_filter(|ifd| {
-                    ifd.get_entry(254u16)
-                        .and_then(|entry| entry.get_u32(0).ok().flatten())
-                        .unwrap_or(0)
-                        == 0
-                })
-                .into_iter()
-                .filter_map(|ifd| dng_ifd_dimensions(ifd).ok())
-                .max_by_key(|&(w, h)| u64::from(w) * u64::from(h))
-            })
+        GenericTiffReader::new(&mut reader, 0, 0, Some(16), &[]).ok()
+            .and_then(|tiff| tiff.find_ifds_with_filter(|ifd| {
+                ifd.get_entry(254u16)
+                    .and_then(|entry| entry.get_u32(0).ok().flatten())
+                    .unwrap_or(0) == 0
+            }).into_iter().filter_map(|ifd| dng_ifd_dimensions(ifd).ok())
+                .max_by_key(|&(w, h)| u64::from(w) * u64::from(h)))
     } else {
         None
     };
-    let sufficient = |width: u32, height: u32| {
-        required_dimensions.is_none_or(|(w, h)| width >= w && height >= h)
-    };
+    let sufficient = |width: u32, height: u32| required_dimensions
+        .is_none_or(|(w, h)| width >= w && height >= h);
     let embedded_failure = match if is_dng(reference) {
         dng_embedded_preview_from_bytes(bytes)
     } else {
         Ok(None)
     } {
-        Ok(Some(preview)) if sufficient(preview.image.width(), preview.image.height()) => {
-            return Ok(DynamicImage::ImageRgb8(preview.image))
-        }
+        Ok(Some(preview)) if sufficient(preview.image.width(), preview.image.height()) =>
+            return Ok(DynamicImage::ImageRgb8(preview.image)),
         Ok(Some(_)) => Some("embedded preview is smaller than the DNG sensor image".into()),
         Ok(None) => None,
         Err(error) => Some(format!("DNG embedded preview: {error:#}")),
     };
 
     rawler_decode(reference, "viewer_preview", || {
-        let rawfile =
-            rawler::rawsource::RawSource::new_from_shared_vec(std::sync::Arc::new(bytes.to_vec()))
-                .with_path(Path::new(reference));
+        let rawfile = rawler::rawsource::RawSource::new_from_shared_vec(std::sync::Arc::new(
+            bytes.to_vec(),
+        ))
+        .with_path(Path::new(reference));
         let decoder = rawler::get_decoder(&rawfile)?;
         let params = rawler::decoders::RawDecodeParams::default();
         let mut failures = Vec::new();
         match decoder.preview_image(&rawfile, &params) {
-            Ok(Some(preview)) if sufficient(preview.width(), preview.height()) => {
-                return Ok(preview)
-            }
+            Ok(Some(preview)) if sufficient(preview.width(), preview.height()) => return Ok(preview),
             Ok(Some(_)) => failures.push("embedded preview is thumbnail-sized".into()),
             Ok(None) => failures.push("RAW decoder has no embedded preview".into()),
             Err(error) => failures.push(format!("embedded preview: {error:#}")),
@@ -1385,7 +1337,10 @@ fn decode_remote_raw_image(reference: &str, bytes: &[u8], thumbnail: bool) -> Re
         }
         let raw = match decoder.raw_image(&rawfile, &params, false) {
             Ok(raw) => raw,
-            Err(error) => anyhow::bail!("{}; sensor decode: {error:#}", failures.join("; ")),
+            Err(error) => anyhow::bail!(
+                "{}; sensor decode: {error:#}",
+                failures.join("; ")
+            ),
         };
         rawler::imgop::develop::RawDevelop::default()
             .develop_intermediate(&raw)
@@ -1396,9 +1351,7 @@ fn decode_remote_raw_image(reference: &str, bytes: &[u8], thumbnail: bool) -> Re
     .map_err(|error| {
         anyhow::anyhow!(
             "Remote RAW strategies failed: {}; raw decode: {error:#}",
-            embedded_failure
-                .as_deref()
-                .unwrap_or("embedded DNG preview unavailable")
+            embedded_failure.as_deref().unwrap_or("embedded DNG preview unavailable")
         )
     })
 }
@@ -1453,14 +1406,9 @@ pub fn decode_for_viewer_sourced(
     viewport_width: u32,
     viewport_height: u32,
 ) -> Result<(image::RgbaImage, SourceProvenance)> {
-    decode_for_viewer_with_provenance(
-        reference,
-        viewport_width,
-        viewport_height,
-        None,
-        None,
-        || false,
-    )
+    decode_for_viewer_with_provenance(reference, viewport_width, viewport_height, None, None, || {
+        false
+    })
 }
 
 /// [`decode_for_viewer_retaining`] plus where the pixels came from: a RAW
@@ -1502,7 +1450,8 @@ where
         #[cfg(target_os = "linux")]
         if crate::network_shares::private(reference) {
             if is_nikon_raw(reference) {
-                let camera_reference = if (viewport_width, viewport_height) == (u32::MAX, u32::MAX)
+                let camera_reference = if (viewport_width, viewport_height)
+                    == (u32::MAX, u32::MAX)
                 {
                     None
                 } else {
@@ -1539,9 +1488,9 @@ where
                     let bytes = read_viewer_source(reference, read_context)?;
                     source_read_ms += source_started.elapsed().as_secs_f64() * 1000.0;
                     check_viewer_cancelled(&cancelled, "after_remote_nef_camera_frame_read")?;
-                    let raw_source = rawler::rawsource::RawSource::new_from_shared_vec(Arc::new(
-                        bytes.as_ref().to_vec(),
-                    ))
+                    let raw_source = rawler::rawsource::RawSource::new_from_shared_vec(
+                        Arc::new(bytes.as_ref().to_vec()),
+                    )
                     .with_path(Path::new(reference));
                     let embedded_reference = match camera_reference {
                         Some(jpeg) => Some(jpeg),
@@ -1579,7 +1528,12 @@ where
                         viewport_width,
                         viewport_height,
                     );
-                    let image = decode_viewer_jpeg(&bytes, target_width, target_height, reference)?;
+                    let image = decode_viewer_jpeg(
+                        &bytes,
+                        target_width,
+                        target_height,
+                        reference,
+                    )?;
                     check_viewer_cancelled(&cancelled, "after_remote_nef_jpeg_decode")?;
                     (Arc::new(image), target_width, target_height)
                 }
@@ -1682,13 +1636,12 @@ where
         );
         (Arc::new(image), target_width, target_height)
     } else {
-        let retain_photo =
-            read_context
-                .and_then(|context| context.fingerprint())
-                .map(|fingerprint| ViewerRetainPhoto {
-                    reference: reference.to_owned(),
-                    fingerprint,
-                });
+        let retain_photo = read_context
+            .and_then(|context| context.fingerprint())
+            .map(|fingerprint| ViewerRetainPhoto {
+                reference: reference.to_owned(),
+                fingerprint,
+            });
         let retained = retain_photo.as_ref().and_then(viewer_retain_lookup);
         let reused = retained.is_some();
         let image = if let Some(image) = retained {
@@ -1726,11 +1679,7 @@ where
             // Only worth keeping when this request discards pixels a zoom needs.
             let downscaled = target_width < source_width || target_height < source_height;
             if !reused && downscaled {
-                viewer_retain_trace(
-                    viewer_retain_publish(photo, retention, &image),
-                    bytes,
-                    reference,
-                );
+                viewer_retain_trace(viewer_retain_publish(photo, retention, &image), bytes, reference);
             } else if reused && native && viewer_retain_take(photo, retention, &image) {
                 viewer_retain_trace("take_native", bytes, reference);
             }
@@ -1799,10 +1748,7 @@ where
     }
     Ok((
         oriented,
-        raw_fallback.map_or(
-            SourceProvenance::Decoded,
-            SourceProvenance::CameraJpegFallback,
-        ),
+        raw_fallback.map_or(SourceProvenance::Decoded, SourceProvenance::CameraJpegFallback),
     ))
 }
 
@@ -2035,18 +1981,16 @@ fn resize_viewer_image(
                     started.elapsed().as_secs_f64() * 1000.0,
                     destination_width,
                     destination_height,
-                    if same_size {
-                        "rgb_direct"
-                    } else {
-                        "rgb_resized"
-                    },
+                    if same_size { "rgb_direct" } else { "rgb_resized" },
                 );
             }
             Ok(rgba)
         }
-        DynamicImage::ImageRgba8(source) => {
-            resize_viewer_rgba(source, destination_width, destination_height)
-        }
+        DynamicImage::ImageRgba8(source) => resize_viewer_rgba(
+            source,
+            destination_width,
+            destination_height,
+        ),
         _ => {
             let started = std::time::Instant::now();
             let rgba = source.to_rgba8();
@@ -2179,8 +2123,8 @@ mod tests {
 
     impl RetainFixture {
         fn new(name: &str, image: DynamicImage) -> Self {
-            let path =
-                std::env::temp_dir().join(format!("pic-retain-{}-{name}.png", std::process::id()));
+            let path = std::env::temp_dir()
+                .join(format!("pic-retain-{}-{name}.png", std::process::id()));
             image.save(&path).unwrap();
             let size_bytes = std::fs::metadata(&path).unwrap().len() as i64;
             Self {
@@ -2334,11 +2278,7 @@ mod tests {
         // The viewer closes while the worker is decoding.
         a.front(Some(1));
         a.decode_with(64, 64, 1, true, || release_viewer_full_decode(TEST_PANE));
-        assert_eq!(
-            viewer_retained_bytes(),
-            0,
-            "late worker refilled a closed viewer"
-        );
+        assert_eq!(viewer_retained_bytes(), 0, "late worker refilled a closed viewer");
         reset_retention();
     }
 
@@ -2362,11 +2302,7 @@ mod tests {
         let kept = viewer_retained_bytes();
         assert!(kept > 0);
         a.native(1);
-        assert_eq!(
-            viewer_retained_bytes(),
-            kept,
-            "stale 1:1 decode took a newer slot"
-        );
+        assert_eq!(viewer_retained_bytes(), kept, "stale 1:1 decode took a newer slot");
         reset_retention();
     }
 
@@ -2414,11 +2350,7 @@ mod tests {
 
         // One pane moving to another photo leaves the other pane's pixels.
         c.front_in(OTHER_TEST_PANE, None);
-        assert_eq!(
-            viewer_retained_bytes(),
-            decoded,
-            "navigation dropped another pane"
-        );
+        assert_eq!(viewer_retained_bytes(), decoded, "navigation dropped another pane");
         assert!(viewer_retain_lookup(&ViewerRetainPhoto {
             reference: a.reference().to_owned(),
             fingerprint: a.fingerprint,
@@ -2442,11 +2374,7 @@ mod tests {
         b.fit(3);
         assert_eq!(viewer_retained_bytes(), 2 * decoded);
         release_viewer_full_decode(OTHER_TEST_PANE);
-        assert_eq!(
-            viewer_retained_bytes(),
-            decoded,
-            "closing a pane dropped the other"
-        );
+        assert_eq!(viewer_retained_bytes(), decoded, "closing a pane dropped the other");
         reset_retention();
     }
 
@@ -2578,28 +2506,19 @@ mod raw_thumbnail_tests {
         let path = std::env::var("PICASA_TEST_RAW").expect("PICASA_TEST_RAW must name a fixture");
         let started = std::time::Instant::now();
         let decoded = decode_raw_thumbnail(&path).unwrap();
-        eprintln!(
-            "RAW thumbnail strategy={} elapsed_ms={} source={}x{} output={}x{}",
-            decoded.scale,
-            started.elapsed().as_millis(),
-            decoded.source_width,
-            decoded.source_height,
-            decoded.image.width(),
-            decoded.image.height()
-        );
+        eprintln!("RAW thumbnail strategy={} elapsed_ms={} source={}x{} output={}x{}",
+            decoded.scale, started.elapsed().as_millis(), decoded.source_width,
+            decoded.source_height, decoded.image.width(), decoded.image.height());
         assert!(decoded.image.width() > 0);
         assert!(decoded.image.height() > 0);
-        let destination =
-            std::env::temp_dir().join(format!("pic-profile-thumbnail-{}.jpg", std::process::id()));
+        let destination = std::env::temp_dir().join(format!(
+            "pic-profile-thumbnail-{}.jpg", std::process::id()
+        ));
         let started = std::time::Instant::now();
         create_uncached(&path, &destination).unwrap();
         let thumbnail = image::open(&destination).unwrap();
-        eprintln!(
-            "RAW thumbnail cache_generation_ms={} cached_dimensions={}x{}",
-            started.elapsed().as_millis(),
-            thumbnail.width(),
-            thumbnail.height()
-        );
+        eprintln!("RAW thumbnail cache_generation_ms={} cached_dimensions={}x{}",
+            started.elapsed().as_millis(), thumbnail.width(), thumbnail.height());
         assert!(thumbnail.width().max(thumbnail.height()) <= thumbnail_size());
         fs::remove_file(destination).unwrap();
     }
@@ -2694,6 +2613,7 @@ mod raw_thumbnail_tests {
     }
 }
 
+
 #[cfg(test)]
 mod embedded_nef_color_profile_tests {
     use super::*;
@@ -2708,18 +2628,16 @@ mod embedded_nef_color_profile_tests {
             Blue: xy(0.0366, 0.0001),
         };
         let gamma = lcms2::ToneCurve::new(1.8);
-        let icc =
-            lcms2::Profile::new_rgb(&xy(0.3457, 0.3585), &primaries, &[&gamma, &gamma, &gamma])
-                .unwrap()
-                .icc()
-                .unwrap();
+        let icc = lcms2::Profile::new_rgb(
+            &xy(0.3457, 0.3585), &primaries, &[&gamma, &gamma, &gamma],
+        ).unwrap().icc().unwrap();
         let source_rgb = image::RgbImage::from_pixel(128, 96, image::Rgb([128, 64, 32]));
         let mut jpeg = Vec::new();
         let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 100);
         encoder.set_icc_profile(icc).unwrap();
-        encoder
-            .write_image(source_rgb.as_raw(), 128, 96, image::ExtendedColorType::Rgb8)
-            .unwrap();
+        encoder.write_image(
+            source_rgb.as_raw(), 128, 96, image::ExtendedColorType::Rgb8,
+        ).unwrap();
 
         // A classic little-endian TIFF root IFD pointing to one embedded JPEG,
         // matching the Nikon NEF JPEGInterchangeFormat tags. No private photo.
@@ -2740,25 +2658,23 @@ mod embedded_nef_color_profile_tests {
             "remote bounded viewer must find the same embedded camera JPEG"
         );
         let path = std::env::temp_dir().join(format!(
-            "pic-nef-icc-{}-{}.NEF",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
+            "pic-nef-icc-{}-{}.NEF", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap().as_nanos(),
         ));
         std::fs::write(&path, &nef).unwrap();
         let reference = path.to_str().unwrap();
         let thumbnail = decode_raw_thumbnail_inner(reference, 64).unwrap();
         assert_eq!(thumbnail.scale, "embedded JPEG preview");
-        assert_eq!((thumbnail.source_width, thumbnail.source_height), (128, 96));
+        assert_eq!(
+            (thumbnail.source_width, thumbnail.source_height),
+            (128, 96)
+        );
         assert_eq!(thumbnail.image.dimensions(), (64, 48));
         let thumbnail_pixel = thumbnail.image.get_pixel(16, 16).0;
         for (actual, expected) in thumbnail_pixel.into_iter().zip([191u8, 53, 29]) {
-            assert!(
-                actual.abs_diff(expected) <= 8,
-                "cached NEF thumbnail lost its embedded JPEG ICC transform: {thumbnail_pixel:?}"
-            );
+            assert!(actual.abs_diff(expected) <= 8,
+                "cached NEF thumbnail lost its embedded JPEG ICC transform: {thumbnail_pixel:?}");
         }
 
         let decoded = decode_viewer_jpeg(&jpeg, 128, 96, reference).unwrap();
@@ -2766,10 +2682,8 @@ mod embedded_nef_color_profile_tests {
         // This is the calibrated camera-look reference consumed by the sensor
         // renderer. Independently verified ProPhoto RGB -> sRGB transform.
         for (actual, expected) in pixel.into_iter().zip([191u8, 53, 29]) {
-            assert!(
-                actual.abs_diff(expected) <= 8,
-                "embedded NEF camera reference lost its ICC transform: {pixel:?}"
-            );
+            assert!(actual.abs_diff(expected) <= 8,
+                "embedded NEF camera reference lost its ICC transform: {pixel:?}");
         }
         std::fs::remove_file(path).unwrap();
     }
@@ -2780,8 +2694,8 @@ mod embedded_nef_color_profile_tests {
     #[test]
     #[ignore = "requires PIC_TEST_RAW pointing to a local Nikon NEF"]
     fn real_nef_half_export_checks_size_before_unpacking() {
-        let reference =
-            std::env::var("PIC_TEST_RAW").expect("set PIC_TEST_RAW to a local Nikon NEF");
+        let reference = std::env::var("PIC_TEST_RAW")
+            .expect("set PIC_TEST_RAW to a local Nikon NEF");
         let raw_source =
             rawler::rawsource::RawSource::new(std::path::Path::new(&reference)).unwrap();
         let decoder = rawler::get_decoder(&raw_source).unwrap();
@@ -2790,11 +2704,8 @@ mod embedded_nef_color_profile_tests {
         let unpacked = decoder.raw_image(&raw_source, &params, false).unwrap();
         let half_edge = crate::develop::half_size_long_edge(&header)
             .expect("dummy decode should expose a Bayer CFA");
-        assert_eq!(
-            Some(half_edge),
-            crate::develop::half_size_long_edge(&unpacked),
-            "header-only geometry must match the unpacked image"
-        );
+        assert_eq!(Some(half_edge), crate::develop::half_size_long_edge(&unpacked),
+            "header-only geometry must match the unpacked image");
         drop(unpacked);
 
         let largest_eligible = (half_edge as f32 / 1.5).floor() as u32;
@@ -2802,12 +2713,9 @@ mod embedded_nef_color_profile_tests {
             .unwrap()
             .expect("half size covers an export at exactly 1.5x oversampling");
         assert_eq!(image.width().max(image.height()) as usize, half_edge);
-        assert!(
-            develop_nef_half_for_export(&reference, largest_eligible + 1, 1.0)
-                .unwrap()
-                .is_none(),
-            "half size must be rejected below 1.5x oversampling"
-        );
+        assert!(develop_nef_half_for_export(&reference, largest_eligible + 1, 1.0)
+            .unwrap()
+            .is_none(), "half size must be rejected below 1.5x oversampling");
     }
 
     /// Run with PIC_TEST_RAW pointing at a local NEF to prove the detailed
@@ -2815,8 +2723,8 @@ mod embedded_nef_color_profile_tests {
     #[test]
     #[ignore = "requires PIC_TEST_RAW pointing to a local Nikon NEF"]
     fn real_nef_sensor_render_uses_full_source_and_camera_look_reference() {
-        let reference =
-            std::env::var("PIC_TEST_RAW").expect("set PIC_TEST_RAW to a local Nikon NEF");
+        let reference = std::env::var("PIC_TEST_RAW")
+            .expect("set PIC_TEST_RAW to a local Nikon NEF");
         let source = std::path::Path::new(&reference);
         let source_bytes = std::fs::read(source).unwrap();
         let source_hash = blake3::hash(&source_bytes);
@@ -2825,20 +2733,25 @@ mod embedded_nef_color_profile_tests {
         let orientation = exif_orientation(&reference);
         let (fit_target_width, fit_target_height) =
             viewer_target_dimensions(width, height, orientation, 128, 96);
-        let fit_reference =
-            decode_viewer_jpeg(&embedded, fit_target_width, fit_target_height, &reference).unwrap();
-        let (fit, fit_width, fit_height) =
-            decode_local_raw_for_viewer(&reference, orientation, 128, 96, &|| false, &mut None)
-                .expect("decode the fast embedded-JPEG Fit path");
-        assert_eq!(
-            (fit_width, fit_height),
-            (fit_target_width, fit_target_height)
-        );
-        assert_eq!(
-            fit.to_rgb8(),
-            fit_reference.to_rgb8(),
-            "bounded Fit requests should retain Nikon's camera-rendered JPEG"
-        );
+        let fit_reference = decode_viewer_jpeg(
+            &embedded,
+            fit_target_width,
+            fit_target_height,
+            &reference,
+        )
+        .unwrap();
+        let (fit, fit_width, fit_height) = decode_local_raw_for_viewer(
+            &reference,
+            orientation,
+            128,
+            96,
+            &|| false,
+            &mut None,
+        )
+        .expect("decode the fast embedded-JPEG Fit path");
+        assert_eq!((fit_width, fit_height), (fit_target_width, fit_target_height));
+        assert_eq!(fit.to_rgb8(), fit_reference.to_rgb8(),
+            "bounded Fit requests should retain Nikon's camera-rendered JPEG");
 
         let (image, target_width, target_height) = decode_local_raw_for_viewer(
             &reference,
@@ -2849,16 +2762,9 @@ mod embedded_nef_color_profile_tests {
             &mut None,
         )
         .expect("develop NEF sensor pixels for the detailed viewer");
-        assert_eq!(
-            (target_width, target_height),
-            (image.width(), image.height())
-        );
-        assert!(
-            image.width() >= 5000 && image.height() >= 3000,
-            "sensor render is not full resolution: {}x{}",
-            image.width(),
-            image.height()
-        );
+        assert_eq!((target_width, target_height), (image.width(), image.height()));
+        assert!(image.width() >= 5000 && image.height() >= 3000,
+            "sensor render is not full resolution: {}x{}", image.width(), image.height());
 
         assert_eq!((image.width(), image.height()), (width, height));
         let camera = decode_viewer_jpeg(&embedded, width, height, &reference)
@@ -2889,16 +2795,11 @@ mod embedded_nef_color_profile_tests {
             "viewer is still copying embedded JPEG pixels: {different}/{samples} sample pixels differ");
         for (channel, total) in channel_delta.into_iter().enumerate() {
             let mean_delta = total as f64 / samples as f64;
-            assert!(
-                mean_delta < 25.0,
-                "camera look has a channel cast: channel={channel} mean_abs_delta={mean_delta:.2}"
-            );
+            assert!(mean_delta < 25.0,
+                "camera look has a channel cast: channel={channel} mean_abs_delta={mean_delta:.2}");
         }
-        assert_eq!(
-            blake3::hash(&std::fs::read(source).unwrap()),
-            source_hash,
-            "sensor development must leave the original NEF unchanged"
-        );
+        assert_eq!(blake3::hash(&std::fs::read(source).unwrap()), source_hash,
+            "sensor development must leave the original NEF unchanged");
         if let Some(output) = std::env::var_os("PIC_TEST_OUTPUT") {
             image
                 .to_rgb8()

@@ -403,10 +403,7 @@ struct SourceKey {
 
 /// Whether `reference` is a RAW photo: only a RAW has a RAW stage (45.8).
 fn is_raw_reference(reference: &str) -> bool {
-    crate::image_format::uses(
-        std::path::Path::new(reference),
-        crate::image_format::DecoderKind::Raw,
-    )
+    crate::image_format::uses(std::path::Path::new(reference), crate::image_format::DecoderKind::Raw)
 }
 
 /// The RAW stage (candidate 45, Scene2) a source texture was built with.
@@ -6050,10 +6047,7 @@ mod tests {
         while context.pending() {
             context.iteration(false);
         }
-        assert!(
-            state.upgrade().is_none(),
-            "the window's frame clock kept the canvas state"
-        );
+        assert!(state.upgrade().is_none(), "the window's frame clock kept the canvas state");
         window.close();
     }
 

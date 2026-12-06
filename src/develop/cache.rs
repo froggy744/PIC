@@ -4,8 +4,9 @@
 //!
 //! Recipe values are not in the key (every slider applies after this cache).
 //! The key changes when the file, the decoder, the sensor-stage arithmetic,
-//! the develop size or the colour profile changes. Bytes are budgeted (LRU);
-//! a frame larger than the whole budget is returned but not kept, and a
+//! the develop size or the colour profile changes. Bytes are budgeted (LRU),
+//! except that the newest frame is always kept, alone if it is larger than
+//! the whole budget (45.8: 36–45 MP cameras); a
 //! failed or cancelled develop is never inserted.
 
 use std::path::{Path, PathBuf};
@@ -19,7 +20,8 @@ use super::sensor::CameraImage;
 use super::DevelopSize;
 
 /// The cache's byte budget: one full-size 24 MP frame (6048×4032×12 B ≈
-/// 293 MB) plus a half-size one or two (≈ 73 MB each).
+/// 293 MB) and a smaller one. Half size renders from the full frame (45.8),
+/// so a photo has one frame; a larger frame is kept alone (see `insert`).
 pub(super) const BUDGET_BYTES: usize = 384 * 1024 * 1024;
 
 /// Version of the decoder: rawler's crate version and PIC's patch revision
@@ -123,10 +125,11 @@ impl DevelopCache {
 
     fn insert(&mut self, key: DevelopKey, image: Arc<CameraImage>) {
         self.entries.retain(|e| e.key != key);
-        if image.bytes() > self.budget {
-            return;
-        }
-        while self.bytes() + image.bytes() > self.budget {
+        // The newest frame is always kept, even past the budget (a 36–45 MP
+        // frame is 418–523 MiB): it is the one being viewed or edited, and
+        // dropping it would demosaic again on every slider change. Older
+        // frames give way, so at most one frame ever exceeds the budget.
+        while !self.entries.is_empty() && self.bytes() + image.bytes() > self.budget {
             self.entries.remove(0);
         }
         self.entries.push(Entry { key, image });
@@ -223,10 +226,16 @@ mod tests {
         assert_eq!(develops.get(), 4, "a and c stayed");
         get_or_develop_in(&cache, key("b"), develop).unwrap();
         assert_eq!(develops.get(), 5, "b was evicted");
-        // Larger than the whole budget: returned, not kept, nothing evicted.
+        // Larger than the whole budget (a 36–45 MP frame, 45.8): it is the
+        // photo being viewed or edited, so it is kept alone, never
+        // developed again while it stays the most recent.
         let big = get_or_develop_in(&cache, key("big"), || Ok(frame(40))).unwrap();
         assert_eq!(big.pixels.len(), 40);
-        assert_eq!(cache.lock().unwrap().entries.len(), 3);
+        assert_eq!(cache.lock().unwrap().entries.len(), 1);
+        get_or_develop_in(&cache, key("big"), || panic!("kept")).unwrap();
+        // The next photo replaces it: one oversized frame at most.
+        get_or_develop_in(&cache, key("a"), develop).unwrap();
+        assert!(cache.lock().unwrap().bytes() <= 400);
     }
 
     #[test]

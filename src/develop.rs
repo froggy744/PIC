@@ -250,6 +250,25 @@ mod tests {
     /// The second request for the same photo is served from the cache, at
     /// either output size: no decode, no demosaic (what a slider change
     /// and a half-size export after the editor rely on).
+    /// 45.8: every camera the owner shoots keeps its developed frame, up
+    /// to 45 MP: a second render and a drag draft never demosaic again.
+    #[test]
+    #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
+    fn a_36_and_45_megapixel_frame_is_kept_for_edits_and_drafts() {
+        let fixtures = std::path::PathBuf::from(std::env::var("PIC_RAW_FIXTURES").unwrap());
+        for name in ["Nikon_D800.NEF", "Nikon_D850.NEF"] {
+            let path = fixtures.join(name);
+            let first = camera_image(&path, &|| false).unwrap();
+            let second = camera_image(&path, &|| -> bool {
+                panic!("{name}: a kept frame never runs the sensor stages")
+            })
+            .unwrap();
+            assert!(std::sync::Arc::ptr_eq(&first, &second), "{name}");
+            let draft = scene2_draft_rgba8(&path, &Scene2Settings::default(), 4, &|| false).unwrap();
+            assert!(draft.is_some(), "{name}: a drag draft has its frame");
+        }
+    }
+
     #[test]
     #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
     fn a_developed_frame_is_reused_not_demosaiced_again() {

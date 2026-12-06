@@ -22,7 +22,7 @@ impl RenderChannel for f32 {
         self * 255.0
     }
     fn from_byte_scale(value: f32) -> Self {
-        value / 255.0
+        super::float_tone::display_range(value / 255.0)
     }
 }
 

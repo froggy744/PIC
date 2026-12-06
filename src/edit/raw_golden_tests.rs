@@ -65,7 +65,10 @@ fn surfaces(path: &str) -> Vec<(String, String)> {
         started,
         render::decode_base_for_viewer_sourced(path, 0, u32::MAX, u32::MAX),
     );
-    for (recipe_name, recipe) in [("neutral", ""), ("sample", SAMPLE_RECIPE)] {
+    // "v=1" is a stored, untouched Legacy1 edit. The empty recipe (an
+    // unedited photo) takes the process for new edits, Scene2 since 45.7,
+    // so it no longer belongs to this gate (owner decision 2026-12-06).
+    for (recipe_name, recipe) in [("neutral", "v=1"), ("sample", SAMPLE_RECIPE)] {
         for (size_name, max_edge) in [("full", 0), ("1600", 1600)] {
             let started = std::time::Instant::now();
             record(
@@ -275,4 +278,18 @@ fn the_viewer_develops_scene2_only_where_the_camera_jpeg_falls_short() {
         .expect("Scene2 develops what the preview cannot show");
     let (width, height) = fit.dimensions();
     assert!(width <= 1920 && height <= 1080 && (width == 1920 || height == 1080), "{width}x{height}");
+}
+
+/// 45.7 (owner decision 2026-12-06): an unedited RAW photo, and every new
+/// edit, develops through Scene2; a stored edit without `rawproc` stays
+/// Legacy1 (gate A1 above).
+#[test]
+#[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
+fn an_unedited_raw_develops_through_scene2_as_shot() {
+    let path = fixture("private/DSC_1255.NEF");
+    let (unedited, _) = export_1600(&path, "");
+    let (scene2, _) = export_1600(&path, "v=1|rawproc=2");
+    let (legacy1, _) = export_1600(&path, "v=1");
+    assert!(unedited == scene2, "an unedited RAW is Scene2 as shot");
+    assert!(unedited != legacy1, "and no longer Legacy1");
 }

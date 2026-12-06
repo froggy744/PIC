@@ -1078,6 +1078,18 @@ impl EditRecipe {
         recipe
     }
 
+    /// [`Self::decode`] for a photo: a non-RAW photo has no RAW process of
+    /// its own, so it always takes the one for new edits; otherwise a stored
+    /// JPEG recipe (no `rawproc`) would read as a pinned Legacy1 edit and
+    /// never be unedited again.
+    pub fn decode_for_photo(value: &str, is_raw: bool) -> Self {
+        let mut recipe = Self::decode(value);
+        if !is_raw {
+            recipe.raw_process = crate::develop::RawProcess::FOR_NEW_EDITS;
+        }
+        recipe
+    }
+
     pub fn encode(&self) -> String {
         if self.is_default() {
             return String::new();
@@ -2005,6 +2017,19 @@ mod tests {
         assert_eq!(session.recipe, edited);
     }
 
+    /// 45.7: a JPEG's stored recipe (no `rawproc`) must not pin it to
+    /// Legacy1, or resetting it would leave it "edited" for ever.
+    #[test]
+    fn a_reset_jpeg_is_unedited_whatever_its_stored_recipe_said() {
+        let mut jpeg = EditRecipe::decode_for_photo("v=1|exposure=0.3000", false);
+        jpeg.exposure = 0.0;
+        assert!(jpeg.is_default());
+        assert_eq!(jpeg.encode(), "");
+        // A RAW keeps its stored process: Legacy1 stays pinned.
+        let raw = EditRecipe::decode_for_photo("v=1|exposure=0.3000", true);
+        assert_eq!(raw.raw_process, crate::develop::RawProcess::Legacy1);
+    }
+
     #[test]
     fn pasting_never_changes_a_photos_raw_process() {
         let scene2 = EditRecipe {
@@ -2019,7 +2044,17 @@ mod tests {
         assert!((onto_legacy.exposure - 0.7).abs() < 1e-4);
         let onto_scene2 = EditRecipe::decode(&paste_all(&scene2, legacy, true));
         assert_eq!(onto_scene2.raw_process, crate::develop::RawProcess::Scene2);
-        assert!(!paste_all("", &scene2, false).contains("rawproc"), "a JPEG never carries one");
+        // A non-RAW photo has no RAW process of its own: it takes the one
+        // for new edits, so a neutral paste still clears it.
+        let onto_jpeg = EditRecipe::decode(&paste_all("", &scene2, false));
+        assert_eq!(onto_jpeg.raw_process, crate::develop::RawProcess::FOR_NEW_EDITS);
+        let neutral = EditRecipe {
+            raw_process: crate::develop::RawProcess::Legacy1,
+            ..EditRecipe::default()
+        }
+        .encode();
+        assert!(!neutral.is_empty(), "a pinned Legacy1 RAW stays pinned");
+        assert_eq!(paste_all("", &neutral, false), "", "a JPEG pasted neutral is unedited");
         let layers = EditRecipe::decode(&paste_layers_only(&scene2, legacy));
         assert_eq!(layers.raw_process, crate::develop::RawProcess::Scene2);
     }

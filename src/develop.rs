@@ -33,9 +33,9 @@ pub enum RawProcess {
 }
 
 impl RawProcess {
-    /// Process for unedited photos and new edits. Stays Legacy1 until Scene2
-    /// is validated on every camera (stage 45.7, owner decision Q1).
-    pub const FOR_NEW_EDITS: RawProcess = RawProcess::Legacy1;
+    /// Process for unedited photos and new edits: Scene2 since 45.7 (owner
+    /// decision Q1, switch approved 2026-12-06). Stored edits keep theirs.
+    pub const FOR_NEW_EDITS: RawProcess = RawProcess::Scene2;
     /// The newest process: what "Use current RAW processing" switches to.
     pub const CURRENT: RawProcess = RawProcess::Scene2;
 

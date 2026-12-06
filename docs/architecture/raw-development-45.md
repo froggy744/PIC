@@ -129,6 +129,8 @@ The automatic exposure anchor is computed on the half-size image whatever the ou
 
 ## 7. Removed (superseded)
 
+*Done in 45.7 (2026-12-06), owner's choice:* only renderer modes 0/1 and their switches. The other items below stay, as Legacy1's pixels for stored edits (see STATUS).
+
 `nef_scene.rs` (moved into `develop/`); renderer modes 0/1 and their code (`develop_nef_sensor`, `match_nef_sensor_to_camera_jpeg`, `nef_camera_color_matrix`, `nef_camera_render_pixel`) and switches `PIC_NEF_SCENE_RENDER` / `PIC_NEF_EVALUATION_SENSOR_ONLY` (renderer switches, not tracing; every `PICASA_TRACE` line stays); `develop_nef_half_for_export` (now `DevelopSize::Half`); the remote non-Nikon `RawDevelop::default()` 8-bit path; the sensor role of `ViewerNefSourceCacheEntry`. `thumbnail/raw_quality.rs` (diagnostic harness) is reviewed in stage 45.7 and kept only if a test still needs it. Owner decision Q3.
 
 ## 8. Candidate 47 integration (designed now, built later)

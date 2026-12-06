@@ -3,6 +3,12 @@
 **Branch:** `feature/nef-raw-quality-harness` (based on `release/v1.0.1-rc1`).
 **Status:** Diagnostic only. No release renderer replacement, no new dependencies.
 
+> **Superseded (2026-12-06, candidate 45.7, issue #282):** the renderer modes
+> this note evaluates (the JPEG-matched mode 0, the plain-rawler mode 1) and
+> their switches `PIC_NEF_SCENE_RENDER` and `PIC_NEF_EVALUATION_SENSOR_ONLY`
+> are removed. Nikon Legacy1 is the scene renderer in `src/develop/legacy.rs`;
+> new edits use Scene2 (`docs/architecture/raw-development-45.md`).
+
 ## No copied RAW engines or code
 
 This work follows the PIC author's instruction: read other editors' publicly

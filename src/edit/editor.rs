@@ -655,7 +655,10 @@ pub fn build(
     status.add_css_class("dim-label");
     preview_area.add_overlay(&status);
 
-    let mut recipe = EditRecipe::decode(&photo.edit_recipe());
+    let mut recipe = EditRecipe::decode_for_photo(
+        &photo.edit_recipe(),
+        crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw),
+    );
     // Sepia is already a warm monochrome treatment, so presenting B&W and
     // Sepia as simultaneously active is misleading. Preserve old recipes by
     // letting Sepia win when both legacy flags are present.

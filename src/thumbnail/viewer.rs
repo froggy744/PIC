@@ -15,9 +15,6 @@ struct ViewerNefSourceCacheEntry {
     path: PathBuf,
     modified_ns: u128,
     file_size: u64,
-    // Avoid serving a source frame developed under a different opt-in
-    // experimental renderer when a test switches env modes within a process.
-    renderer_mode: u8,
     source_width: u32,
     source_height: u32,
     image: Arc<DynamicImage>,
@@ -342,192 +339,9 @@ fn decode_nef_jpeg_thumbnail(
     Ok(decoded)
 }
 
-const NEF_CAMERA_MATCH_SAMPLE_STRIDE: usize = 8;
-
-/// Fit a small colour matrix from the sensor-developed image
-/// to Nikon's embedded full-size JPEG. The JPEG supplies the camera look; the
-/// output pixels still come from demosaiced sensor data.
-fn nef_camera_color_matrix(
-    sensor: &image::ImageBuffer<image::Rgb<u16>, Vec<u16>>,
-    camera: &image::RgbImage,
-) -> Option<[[f64; 4]; 3]> {
-    if sensor.dimensions() != camera.dimensions() {
-        return None;
-    }
-
-    let mut gram = [[0.0f64; 4]; 4];
-    let mut right_hand = [[0.0f64; 3]; 4];
-    let mut sample_count = 0usize;
-    for y in (0..sensor.height()).step_by(NEF_CAMERA_MATCH_SAMPLE_STRIDE) {
-        for x in (0..sensor.width()).step_by(NEF_CAMERA_MATCH_SAMPLE_STRIDE) {
-            let raw = sensor.get_pixel(x, y).0;
-            let target = camera.get_pixel(x, y).0;
-            let feature = [
-                f64::from(raw[0]) / f64::from(u16::MAX),
-                f64::from(raw[1]) / f64::from(u16::MAX),
-                f64::from(raw[2]) / f64::from(u16::MAX),
-                1.0,
-            ];
-            for row in 0..4 {
-                for column in 0..4 {
-                    gram[row][column] += feature[row] * feature[column];
-                }
-                for channel in 0..3 {
-                    right_hand[row][channel] += feature[row] * f64::from(target[channel]);
-                }
-            }
-            sample_count += 1;
-        }
-    }
-    if sample_count < 64 {
-        return None;
-    }
-
-    // Keep uniform and near-monochrome scenes well-conditioned. The prior is
-    // the identity sRGB mapping; the image samples supply the camera-specific
-    // correction when the scene contains enough colour variation.
-    let regularization = sample_count as f64 * 0.001;
-    for (index, row) in gram.iter_mut().enumerate() {
-        row[index] += regularization;
-    }
-    let mut matrix = [[0.0f64; 4]; 3];
-    for channel in 0..3 {
-        matrix[channel] = solve_nef_camera_channel(
-            gram,
-            std::array::from_fn(|row| {
-                let identity_prior = if row == channel { 255.0 } else { 0.0 };
-                right_hand[row][channel] + regularization * identity_prior
-            }),
-        )?;
-    }
-
-    Some(matrix)
-}
-
-fn solve_nef_camera_channel(
-    matrix: [[f64; 4]; 4],
-    values: [f64; 4],
-) -> Option<[f64; 4]> {
-    let mut augmented = [[0.0f64; 5]; 4];
-    for row in 0..4 {
-        augmented[row][..4].copy_from_slice(&matrix[row]);
-        augmented[row][4] = values[row];
-    }
-    for column in 0..4 {
-        let pivot = (column..4).max_by(|&left, &right| {
-            augmented[left][column]
-                .abs()
-                .total_cmp(&augmented[right][column].abs())
-        })?;
-        if augmented[pivot][column].abs() < 1e-12 {
-            return None;
-        }
-        augmented.swap(column, pivot);
-        let divisor = augmented[column][column];
-        for index in column..5 {
-            augmented[column][index] /= divisor;
-        }
-        for row in 0..4 {
-            if row == column {
-                continue;
-            }
-            let factor = augmented[row][column];
-            for index in column..5 {
-                augmented[row][index] -= factor * augmented[column][index];
-            }
-        }
-    }
-    Some(std::array::from_fn(|row| augmented[row][4]))
-}
-
-fn nef_camera_render_pixel(
-    raw: [u16; 3],
-    matrix: &[[f64; 4]; 3],
-) -> image::Rgb<u8> {
-    let feature = [
-        f64::from(raw[0]) / f64::from(u16::MAX),
-        f64::from(raw[1]) / f64::from(u16::MAX),
-        f64::from(raw[2]) / f64::from(u16::MAX),
-        1.0,
-    ];
-    image::Rgb(std::array::from_fn(|channel| {
-        let predicted = (0..4)
-            .map(|index| matrix[channel][index] * feature[index])
-            .sum::<f64>();
-        predicted.round().clamp(0.0, 255.0) as u8
-    }))
-}
-
-fn match_nef_sensor_to_camera_jpeg(
-    sensor: DynamicImage,
-    camera_jpeg: &[u8],
-    reference: &str,
-) -> Result<DynamicImage> {
-    let started = std::time::Instant::now();
-    let sensor = sensor.to_rgb16();
-    let (camera_width, camera_height) = jpeg_dimensions(camera_jpeg)?;
-    let camera = decode_jpeg_turbo_with_target(camera_jpeg, camera_width, camera_height)
-        .or_else(|_| decode_with_image(camera_jpeg))?;
-    let camera = color::color_manage_jpeg_rgb(camera_jpeg, camera.image, reference);
-    if sensor.dimensions() != camera.dimensions() {
-        if std::env::var_os("PICASA_TRACE").is_some() {
-            eprintln!(
-                "PIC_DECODE stage=nef_camera_render_match skipped=sensor_jpeg_dimensions sensor={}x{} jpeg={}x{}",
-                sensor.width(), sensor.height(), camera.width(), camera.height(),
-            );
-        }
-        return Ok(DynamicImage::ImageRgb16(sensor));
-    }
-
-    let Some(matrix) = nef_camera_color_matrix(&sensor, &camera) else {
-        return Ok(DynamicImage::ImageRgb16(sensor));
-    };
-    if std::env::var_os("PICASA_TRACE").is_some() {
-        eprintln!("PIC_DECODE stage=nef_camera_render_profile matrix={matrix:?}");
-    }
-    let output = image::RgbImage::from_fn(sensor.width(), sensor.height(), |x, y| {
-        nef_camera_render_pixel(sensor.get_pixel(x, y).0, &matrix)
-    });
-    if std::env::var_os("PICASA_TRACE").is_some() {
-        eprintln!(
-            "PIC_DECODE stage=nef_camera_render_match elapsed_ms={:.3} samples={} pixels=sensor_render camera_reference=embedded_jpeg output={}x{}",
-            started.elapsed().as_secs_f64() * 1000.0,
-            (sensor.width() as usize / NEF_CAMERA_MATCH_SAMPLE_STRIDE)
-                * (sensor.height() as usize / NEF_CAMERA_MATCH_SAMPLE_STRIDE),
-            output.width(),
-            output.height(),
-        );
-    }
-    Ok(DynamicImage::ImageRgb8(output))
-}
-
-fn develop_nef_sensor(raw_source: &rawler::rawsource::RawSource, reference: &str) -> Result<DynamicImage> {
-    let started = std::time::Instant::now();
-    let image = rawler_decode(reference, "nef_sensor_demosaic", || {
-        let decoder = rawler::get_decoder(raw_source)?;
-        let params = rawler::decoders::RawDecodeParams::default();
-        let pixels = decoder.raw_image(raw_source, &params, false)?;
-        rawler::imgop::develop::RawDevelop::default()
-            .develop_intermediate(&pixels)?
-            .to_dynamic_image()
-            .ok_or_else(|| anyhow::anyhow!("Nikon RAW developer returned no RGB image"))
-    })?;
-    if std::env::var_os("PICASA_TRACE").is_some() {
-        eprintln!(
-            "PIC_DECODE stage=nef_sensor_demosaic elapsed_ms={:.3} output={}x{} color={:?}",
-            started.elapsed().as_secs_f64() * 1000.0,
-            image.width(),
-            image.height(),
-            image.color(),
-        );
-    }
-    Ok(image)
-}
-
 /// Nikon sensor-to-display rendering (native detail, Edit, full-size Export).
 /// The embedded JPEG is not examined or blended into this sensor-derived
 /// output. PIC applies the file's calibration and its own tone/colour stage.
-/// The older JPEG-matched renderer remains an explicit diagnostic fallback.
 fn develop_nef_scene_frame(
     raw_source: &rawler::rawsource::RawSource,
     reference: &str,
@@ -561,38 +375,7 @@ fn develop_nef_scene_frame(
     Ok(image)
 }
 
-fn develop_nef_sensor_frame(
-    raw_source: &rawler::rawsource::RawSource,
-    reference: &str,
-    camera_jpeg: Option<&[u8]>,
-) -> Result<DynamicImage> {
-    // The owner accepted the colour and export of this exact scene renderer
-    // on real Nikon photos. Make it the default for full-resolution RAW only,
-    // leaving thumbnail/Fit browsing on Nikon's fast embedded preview.
-    // PIC_NEF_SCENE_RENDER=0 restores the former JPEG-match path.
-    if viewer_nef_renderer_mode() == 2 {
-        return develop_nef_scene_frame(raw_source, reference);
-    }
-    let sensor = develop_nef_sensor(raw_source, reference)?;
-    // Diagnostic only: view the existing rawler pipeline with no
-    // photo-specific JPEG fit. Never enable this automatically. It isolates
-    // sensor development from PIC's experimental Nikon colour matching.
-    // Note: the legacy viewer/export interfaces still quantize to RGBA8.
-    if viewer_nef_renderer_mode() == 1 {
-        if std::env::var_os("PICASA_TRACE").is_some() {
-            eprintln!(
-                "PIC_DECODE stage=nef_camera_render_match evaluation=sensor_only source=rawler_default no_jpeg_matching=true"
-            );
-        }
-        return Ok(sensor);
-    }
-    match camera_jpeg {
-        Some(bytes) => match_nef_sensor_to_camera_jpeg(sensor, bytes, reference),
-        None => Ok(sensor),
-    }
-}
-
-/// [`develop_nef_sensor_frame`], or the full-size camera JPEG when the RAW
+/// [`develop_nef_scene_frame`], or the full-size camera JPEG when the RAW
 /// source says the sensor data is unsupported (e.g. Nikon High
 /// Efficiency★). Returns the failure that caused a fallback, so callers can
 /// say so instead of calling the photo corrupt. Candidate 44, issue #282.
@@ -601,7 +384,7 @@ fn develop_nef_or_camera_jpeg(
     reference: &str,
     camera_jpeg: Option<&[u8]>,
 ) -> Result<(DynamicImage, Option<raw_source::RawFailure>)> {
-    let error = match develop_nef_sensor_frame(raw_source, reference, camera_jpeg) {
+    let error = match develop_nef_scene_frame(raw_source, reference) {
         Ok(image) => return Ok((image, None)),
         Err(error) => error,
     };
@@ -620,23 +403,6 @@ fn develop_nef_or_camera_jpeg(
         );
     }
     Ok((image, Some(failure)))
-}
-
-/// 2 = accepted scene renderer; 1 = unmodified rawler diagnostic;
-/// 0 = previous JPEG-matched fallback. No renderer setting persists in photos.
-fn resolve_nef_renderer_mode(scene: Option<&str>, rawler_only: Option<&str>) -> u8 {
-    match scene {
-        Some("0") => 0, // Explicit recovery switch if a scene regresses.
-        Some("1") => 2, // Preserves compatibility with the approved test run.
-        _ if rawler_only == Some("1") => 1,
-        _ => 2, // Approved sensor renderer is now the default for native RAW.
-    }
-}
-
-fn viewer_nef_renderer_mode() -> u8 {
-    let scene = std::env::var("PIC_NEF_SCENE_RENDER").ok();
-    let rawler_only = std::env::var("PIC_NEF_EVALUATION_SENSOR_ONLY").ok();
-    resolve_nef_renderer_mode(scene.as_deref(), rawler_only.as_deref())
 }
 
 /// Account for the real pixel storage, not the 8-bit display representation.
@@ -677,16 +443,6 @@ mod nef_high_precision_cache_tests {
     }
 
     #[test]
-    fn approved_scene_renderer_is_default_and_fallback_is_explicit() {
-        assert_eq!(resolve_nef_renderer_mode(None, None), 2);
-        assert_eq!(resolve_nef_renderer_mode(Some("1"), None), 2);
-        assert_eq!(resolve_nef_renderer_mode(Some("0"), None), 0);
-        assert_eq!(resolve_nef_renderer_mode(None, Some("1")), 1);
-        assert_eq!(resolve_nef_renderer_mode(Some("1"), Some("1")), 2);
-        assert_eq!(resolve_nef_renderer_mode(Some("0"), Some("1")), 0);
-    }
-
-    #[test]
     fn embedded_nef_fit_never_reuses_sensor_cache_frame() {
         assert!(!viewer_requests_native_pixels(6016, 4016, 1, 1440, 900));
         assert!(viewer_requests_native_pixels(6016, 4016, 1, u32::MAX, u32::MAX));
@@ -710,12 +466,10 @@ fn viewer_nef_source_cache_lookup(
     let (modified_ns, file_size) = viewer_nef_source_fingerprint(path)?;
     let cache = VIEWER_NEF_SOURCE_CACHE.get_or_init(|| Mutex::new(VecDeque::new()));
     let mut cache = cache.lock().ok()?;
-    let renderer_mode = viewer_nef_renderer_mode();
     let position = cache.iter().position(|entry| {
         entry.path == path
             && entry.modified_ns == modified_ns
             && entry.file_size == file_size
-            && entry.renderer_mode == renderer_mode
     })?;
     let entry = cache.remove(position)?;
     // A cached full-resolution sensor frame must never replace Nikon's
@@ -771,7 +525,6 @@ fn viewer_nef_source_cache_insert(
         path: path.to_path_buf(),
         modified_ns,
         file_size,
-        renderer_mode: viewer_nef_renderer_mode(),
         source_width,
         source_height,
         image,
@@ -1005,7 +758,6 @@ pub fn decode_raw_source_for_export_sized(
         && output_fraction > 0.0
         && is_nikon_raw(reference)
         && !reference.contains("://")
-        && viewer_nef_renderer_mode() == 2
         && std::env::var_os("PIC_NEF_HALF_EXPORT").is_none_or(|value| value != "0");
     if eligible {
         match develop_nef_half_for_export(reference, max_edge, output_fraction) {

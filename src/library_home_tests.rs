@@ -263,6 +263,23 @@ fn empty_home_setup_actions_and_transition() {
     assert_eq!(calls.get(), 1);
     connection.execute("INSERT INTO photos(id,path) VALUES (10,'/fixture/photo.jpg')", []).unwrap();
     wait(&|| visible_label("Explore your library"));
+    let show_setup = home.setup_action();
+    show_setup();
+    assert!(visible_label("Welcome to PIC"));
+    let back = buttons.iter().find(|b| b.label().as_deref() == Some("Back to Library")).unwrap();
+    assert!(back.is_mapped());
+    connection.execute("UPDATE photos SET favorite=1 WHERE id=10", []).unwrap();
+    // Wait for a real snapshot to update the hidden normal Home without
+    // dismissing the manually opened onboarding.
+    let count_updated = || {
+        let mut labels = Vec::<gtk::Label>::new();
+        collect(home.root.upcast_ref(), &mut labels);
+        labels.iter().any(|l| l.text().contains("1 favourites"))
+    };
+    wait(&count_updated);
+    assert!(visible_label("Welcome to PIC"));
+    back.emit_clicked();
+    assert!(visible_label("Explore your library"));
     window.destroy();
     drop(home);
     drop(connection);

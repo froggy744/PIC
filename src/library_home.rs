@@ -87,6 +87,10 @@ pub struct LibraryHome {
     requests: mpsc::SyncSender<HomeRequest>,
     pending: Rc<Cell<bool>>,
     scrapbook: ScrapbookDashboard,
+    setup: Rc<SetupHome>,
+    presentations: gtk::Stack,
+    manual_setup: Rc<Cell<bool>>,
+    has_photos: Rc<Cell<Option<bool>>>,
 }
 
 struct HomeRequest {
@@ -144,7 +148,7 @@ impl LibraryHome {
         let pages = gtk::Box::new(gtk::Orientation::Vertical, 0);
         pages.append(&content);
         pages.append(&scrapbook.root);
-        let setup = SetupHome::new(setup_actions);
+        let setup = Rc::new(SetupHome::new(setup_actions));
         let presentations = gtk::Stack::new();
         presentations.set_hhomogeneous(false);
         presentations.set_vhomogeneous(false);
@@ -152,6 +156,21 @@ impl LibraryHome {
         presentations.add_named(&setup.root, Some("setup"));
         presentations.set_visible_child_name("library");
         root.set_child(Some(&presentations));
+        let manual_setup = Rc::new(Cell::new(false));
+        let has_photos = Rc::new(Cell::new(None::<bool>));
+        {
+            let stack = presentations.downgrade();
+            let manual = manual_setup.clone();
+            let populated = has_photos.clone();
+            setup.close.connect_clicked(move |_| {
+                manual.set(false);
+                if populated.get() == Some(true) {
+                    if let Some(stack) = stack.upgrade() {
+                        stack.set_visible_child_name("library");
+                    }
+                }
+            });
+        }
 
         let database = Rc::new(std::cell::RefCell::new(database));
         let (requests, receiver) = mpsc::sync_channel::<HomeRequest>(1);
@@ -199,6 +218,10 @@ impl LibraryHome {
         let pending_for_tick = pending.clone();
         let mut ticks = 0;
         let scrapbook_for_tick = scrapbook.clone();
+        let setup_for_tick = setup.clone();
+        let presentations_for_tick = presentations.clone();
+        let manual_for_tick = manual_setup.clone();
+        let has_photos_for_tick = has_photos.clone();
         glib::timeout_add_local(Duration::from_millis(100), move || {
             let Some(root) = weak_root.upgrade() else {
                 return glib::ControlFlow::Break;
@@ -210,12 +233,20 @@ impl LibraryHome {
                 }
                 match result {
                     Ok(Some(snapshot)) => {
-                        if snapshot.data.photo_count == 0 {
-                            setup.activate();
-                            presentations.set_visible_child_name("setup");
+                        let populated = snapshot.data.photo_count > 0;
+                        has_photos_for_tick.set(Some(populated));
+                        setup_for_tick.close.set_visible(populated);
+                        if !populated {
+                            // Empty libraries always advance automatically when
+                            // the first photos arrive, even if opened via Help.
+                            manual_for_tick.set(false);
+                            setup_for_tick.activate();
+                            presentations_for_tick.set_visible_child_name("setup");
                         } else {
-                            presentations.set_visible_child_name("library");
                             cinematic.populate(&snapshot);
+                            if !manual_for_tick.get() {
+                                presentations_for_tick.set_visible_child_name("library");
+                            }
                         }
                         if scrapbook_for_tick.accepts_snapshot(&snapshot) {
                             scrapbook_for_tick.populate(&snapshot, &navigate, &open);
@@ -274,11 +305,34 @@ impl LibraryHome {
             requests,
             pending,
             scrapbook,
+            setup,
+            presentations,
+            manual_setup,
+            has_photos,
         }
+    }
+
+    /// Reopen the same inline onboarding from the Getting Started action.
+    pub fn setup_action(&self) -> Rc<dyn Fn()> {
+        let setup = self.setup.clone();
+        let stack = self.presentations.downgrade();
+        let manual = self.manual_setup.clone();
+        let populated = self.has_photos.clone();
+        Rc::new(move || {
+            let Some(stack) = stack.upgrade() else { return; };
+            manual.set(populated.get() != Some(false));
+            setup.close.set_visible(populated.get() == Some(true));
+            setup.restart();
+            stack.set_visible_child_name("setup");
+        })
     }
 
     pub fn reload(&self, database: std::path::PathBuf) {
         self.scrapbook.reset_album();
+        self.manual_setup.set(false);
+        self.has_photos.set(None);
+        self.setup.close.set_visible(false);
+        self.presentations.set_visible_child_name("library");
         self.database.replace(database.clone());
         let request = HomeRequest {
             database,

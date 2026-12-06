@@ -5584,17 +5584,18 @@ fn start_photo_export_single(
     }
     let getting_started = gio::SimpleAction::new("getting-started", None);
     {
-        let owner = Rc::downgrade(&onboarding);
+        let show_setup = library_home.setup_action();
+        let slot = library_navigation_slot.clone();
         getting_started.connect_activate(move |_, _| {
-            if let Some(owner) = owner.upgrade() {
-                owner.present_manually();
+            if let Some(navigate) = slot.borrow().as_ref() {
+                navigate(sidebar::SidebarFilter::Library);
+                show_setup();
             }
         });
     }
     window.add_action(&getting_started);
     open_files::install(&window, &lightbox, &connection, &front);
-    // First-launch onboarding is now part of Library Home. The explicit
-    // Getting Started action retains the legacy guided recovery/tour entry.
+    // First launch and Getting Started share the inline Library onboarding.
 
     #[cfg(target_os="linux")]
     add_network_share_slot.replace(Some(Rc::new(move || {

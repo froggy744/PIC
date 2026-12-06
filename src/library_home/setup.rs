@@ -37,6 +37,7 @@ const STEPS: [(&str, &str, &[u8]); 4] = [
 
 pub(super) struct SetupHome {
     pub root: gtk::Box,
+    pub(super) close: gtk::Button,
     active: Cell<bool>,
     render: Rc<dyn Fn(usize)>,
 }
@@ -103,6 +104,10 @@ impl SetupHome {
         controls.append(&previous);
         controls.append(&position);
         controls.append(&next);
+        let close = gtk::Button::with_label("Back to Library");
+        close.add_css_class("flat");
+        close.set_visible(false);
+        controls.append(&close);
         copy.append(&controls);
         hero.append(&copy);
 
@@ -187,7 +192,12 @@ impl SetupHome {
             let render = render.clone();
             next.connect_clicked(move |_| render(index.get() + 1));
         }
-        Self { root, active: Cell::new(false), render }
+        Self { root, close, active: Cell::new(false), render }
+    }
+
+    pub fn restart(&self) {
+        self.active.set(true);
+        (self.render)(0);
     }
 
     pub fn activate(&self) {

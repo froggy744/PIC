@@ -30,6 +30,37 @@ impl PreviewBase {
 
 const PREVIEW_BASE_CACHE_CAPACITY: usize = 2;
 
+/// Copy a source-resolution preview image on the rayon pool. A plain clone of
+/// a 24 MP base (96 MB) took about 50 ms on one thread, all of it before the
+/// editor's first frame. The zeroed allocation is lazily mapped, so the page
+/// faults are spread over the copying threads too. Scene2 float frames are
+/// four times larger, so they take the same path.
+fn copy_preview_image(image: &super::render::RenderFrame) -> super::render::RenderFrame {
+    use super::render::RenderFrame;
+    match image {
+        RenderFrame::Bytes(image) => RenderFrame::Bytes(copy_preview_channels(image)),
+        RenderFrame::Float(image) => RenderFrame::Float(copy_preview_channels(image)),
+    }
+}
+
+fn copy_preview_channels<T: super::render::RenderChannel + 'static>(
+    image: &super::render::Channels<T>,
+) -> super::render::Channels<T>
+where
+    image::Rgba<T>: image::Pixel<Subpixel = T>,
+{
+    use rayon::prelude::*;
+    const BAND_BYTES: usize = 1 << 20;
+    let band = BAND_BYTES / std::mem::size_of::<T>();
+    let mut pixels = vec![T::default(); image.as_raw().len()];
+    pixels
+        .par_chunks_mut(band)
+        .zip(image.as_raw().par_chunks(band))
+        .for_each(|(to, from)| to.copy_from_slice(from));
+    image::ImageBuffer::from_raw(image.width(), image.height(), pixels)
+        .expect("copied preview buffer matches its dimensions")
+}
+
 fn preview_target_dimensions(source_width: i64, source_height: i64) -> (u32, u32) {
     // These are decode bounds, so they must stay in the source's unrotated
     // coordinate system. decode_base_for_viewer applies the library rotation
@@ -63,7 +94,7 @@ fn cached_preview_base(
         .iter()
         .find(|entry| entry.matches(path, rotation, target_width, target_height, raw))
         .map(|entry| super::render::EditBase {
-            image: entry.image.clone(),
+            image: copy_preview_image(&entry.image),
             provenance: entry.provenance.clone(),
             raw_stage_applied: entry.raw_stage_applied,
         })
@@ -342,7 +373,7 @@ fn render_preview_job_sourced(
                         target_width: job.target_width,
                         target_height: job.target_height,
                         raw: job.raw,
-                        image: base.image.clone(),
+                        image: copy_preview_image(&base.image),
                         provenance: base.provenance.clone(),
                         raw_stage_applied: base.raw_stage_applied,
                     },
@@ -367,9 +398,9 @@ fn render_preview_job_sourced(
 
         base_long_edge = base.width().max(base.height());
         if geometry_needed && draft {
-            base.clone().geometry(&job.recipe)
+            base.geometry(&job.recipe)
         } else if geometry_needed {
-            let image = base.clone().geometry(&job.recipe);
+            let image = base.geometry(&job.recipe);
             geometry_cache.replace(PreviewGeometry {
                 path: job.path.clone(),
                 rotation: job.rotation,
@@ -379,7 +410,7 @@ fn render_preview_job_sourced(
                 straighten,
                 raw: job.raw,
                 base_long_edge,
-                image: image.clone(),
+                image: copy_preview_image(&image),
                 provenance: provenance.clone(),
                 raw_stage_applied,
             });
@@ -436,6 +467,18 @@ fn render_preview_job_sourced(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_image_copy_is_identical_across_bands() {
+        // Larger than one 1 MiB band with a ragged tail, in both precisions.
+        let image = image::RgbaImage::from_fn(613, 509, |x, y| {
+            image::Rgba([x as u8, y as u8, (x * y) as u8, (x + y) as u8])
+        });
+        let float = image::DynamicImage::ImageRgba8(image.clone()).into_rgba32f();
+        let copy = |frame: super::super::render::RenderFrame| copy_preview_image(&frame);
+        assert_eq!(copy(image.clone().into()).into_rgba8(), image);
+        assert_eq!(copy(float.clone().into()).into_rgba32f(), float);
+    }
 
     #[test]
     fn auto_brightness_changes_decoded_preview_pixels() {

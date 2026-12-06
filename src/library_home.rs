@@ -22,9 +22,12 @@ type Navigate = Rc<dyn Fn(SidebarFilter)>;
 const HOME_CSS: &str = r#"
 .home-cinema-hero {
   border-radius: 16px;
-  background: @theme_bg_color;
+  background: #14171b;
 }
-.home-cinema-title { font-size: 26px; font-weight: 400; }
+.home-cinema-title { font-size: 26px; font-weight: 400; color: #ffffff; }
+.home-cinema-hero button.home-cinema-secondary { background: rgba(255,255,255,0.16); color: #ffffff; }
+.home-cinema-hero button.home-cinema-secondary:hover { background: rgba(255,255,255,0.26); }
+.home-cinema-hero button.home-cinema-secondary:disabled { color: rgba(255,255,255,0.45); }
 .home-cinema-heading { font-size: 20px; font-weight: 700; }
 .home-cinema-action { font-size: 13px; }
 .home-cinema-summary { font-size: 12px; }
@@ -38,7 +41,7 @@ const HOME_CSS: &str = r#"
 .home-cinema-large .home-cinema-summary { font-size: 16px; }
 .home-cinema-card { padding: 0; border-radius: 10px; }
 .home-cinema-thumb { border-radius: 10px; background: @card_bg_color; }
-.home-cinema-caption { font-size: 13px; font-weight: 600; }
+.home-cinema-caption { font-size: 14px; font-weight: 600; }
 "#;
 
 fn install_home_css(display: &gtk::gdk::Display) {
@@ -440,19 +443,12 @@ impl CinematicHome {
         gradient.set_hexpand(true);
         gradient.set_vexpand(true);
         gradient.set_can_target(false);
-        gradient.set_draw_func(|area, cr, width, height| {
-            let color = crate::coverflow::lookup_theme_color(area.upcast_ref(), "theme_bg_color")
-                .or_else(|| crate::coverflow::lookup_theme_color(area.upcast_ref(), "window_bg_color"))
-                .unwrap_or_else(|| {
-                    if libadwaita::StyleManager::default().is_dark() {
-                        gtk::gdk::RGBA::new(0.12, 0.12, 0.12, 1.0)
-                    } else {
-                        gtk::gdk::RGBA::new(0.97, 0.97, 0.97, 1.0)
-                    }
-                });
-            let (r, g, b) = (f64::from(color.red()), f64::from(color.green()), f64::from(color.blue()));
+        gradient.set_draw_func(|_, cr, width, height| {
+            // A dark photographic surface is intentional in both appearances.
+            // Do not tint the photograph with the surrounding light theme.
+            let (r, g, b) = (20.0 / 255.0, 23.0 / 255.0, 27.0 / 255.0);
             let fade = gtk::cairo::LinearGradient::new(0.0, 0.0, f64::from(width), 0.0);
-            for (stop, alpha) in [(0.0, 1.0), (0.28, 0.98), (0.43, 0.90), (0.57, 0.48), (0.75, 0.0), (1.0, 0.0)] {
+            for (stop, alpha) in [(0.0, 0.99), (0.25, 0.96), (0.39, 0.86), (0.54, 0.38), (0.69, 0.0), (1.0, 0.0)] {
                 fade.add_color_stop_rgba(stop, r, g, b, alpha);
             }
             cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
@@ -461,8 +457,8 @@ impl CinematicHome {
             }
             let bottom = gtk::cairo::LinearGradient::new(0.0, 0.0, 0.0, f64::from(height));
             bottom.add_color_stop_rgba(0.0, r, g, b, 0.0);
-            bottom.add_color_stop_rgba(0.70, r, g, b, 0.0);
-            bottom.add_color_stop_rgba(1.0, r, g, b, 1.0);
+            bottom.add_color_stop_rgba(0.84, r, g, b, 0.0);
+            bottom.add_color_stop_rgba(1.0, r, g, b, 0.28);
             cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
             if cr.set_source(&bottom).is_ok() { let _ = cr.fill(); }
         });
@@ -473,33 +469,20 @@ impl CinematicHome {
         copy.set_valign(gtk::Align::Center);
         copy.set_margin_start(32);
         copy.set_margin_end(16);
-        // Existing brand artwork: white lettering on dark surfaces, black
-        // lettering on light surfaces. Embed the SVGs so packaged builds do
-        // not depend on a source checkout or a runtime logo directory.
+        // Use the original white SVG on the dedicated dark hero, including
+        // when the surrounding application uses a light theme.
         let brand = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         brand.set_halign(gtk::Align::Start);
-        let manager = libadwaita::StyleManager::default();
-        let mut logos = Vec::new();
-        for (svg, dark) in [
-            (include_bytes!("../logo/logo-big-SVG.svg").as_slice(), true),
-            (include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(), false),
-        ] {
-            let image = gtk::Picture::new();
-            set_brand_logo(&image, svg, 180);
-            image.set_halign(gtk::Align::Start);
-            image.set_valign(gtk::Align::Center);
-            image.set_content_fit(gtk::ContentFit::Contain);
-            image.set_can_shrink(true);
-            image.set_tooltip_text(Some("PIC — Personal Image Catalogue"));
-            brand.append(&image);
-            logos.push((image.clone(), svg));
-            let binding = manager.bind_property("dark", &image, "visible").sync_create();
-            if dark {
-                binding.build();
-            } else {
-                binding.invert_boolean().build();
-            }
-        }
+        let svg = include_bytes!("../logo/logo-big-SVG.svg").as_slice();
+        let image = gtk::Picture::new();
+        set_brand_logo(&image, svg, 180);
+        image.set_halign(gtk::Align::Start);
+        image.set_valign(gtk::Align::Center);
+        image.set_content_fit(gtk::ContentFit::Contain);
+        image.set_can_shrink(true);
+        image.set_tooltip_text(Some("PIC — Personal Image Catalogue"));
+        brand.append(&image);
+        let logos = [(image, svg)];
         copy.append(&brand);
         let title = gtk::Label::new(Some("Rediscover your photography."));
         title.set_wrap(true);
@@ -519,6 +502,7 @@ impl CinematicHome {
         let resume = gtk::Button::with_label("Continue Editing");
         resume.set_sensitive(false);
         resume.add_css_class("home-cinema-action");
+        resume.add_css_class("home-cinema-secondary");
         let latest_edit = Rc::new(Cell::new(None));
         {
             let latest_edit = latest_edit.clone();
@@ -646,10 +630,23 @@ impl CinematicHome {
 
     fn populate(&self, snapshot: &Snapshot) {
         let data = &snapshot.data;
-        // Prefer the largest available cached image. Never read the original.
-        let featured = data.favorites.iter().chain(&data.added).chain(&data.edited)
-            .filter_map(|photo| snapshot.images.get(&photo.id))
-            .max_by_key(|image| (image.width >= image.height, i64::from(image.width) * i64::from(image.height), image.width));
+        // Prefer landscape compositions close to the wide hero aspect ratio.
+        // A favourite wins among similarly suitable images. Never read originals.
+        let featured = data.favorites.iter().map(|photo| (photo, true))
+            .chain(data.added.iter().map(|photo| (photo, false)))
+            .chain(data.edited.iter().map(|photo| (photo, false)))
+            .filter_map(|(photo, favorite)| {
+                snapshot.images.get(&photo.id).map(|image| (image, favorite))
+            })
+            .max_by_key(|(image, favorite)| {
+                let aspect = f64::from(image.width) / f64::from(image.height.max(1));
+                let suitability = if aspect >= 1.65 && aspect <= 3.8 { 3 }
+                    else if aspect >= 1.3 { 2 }
+                    else if aspect >= 1.0 { 1 } else { 0 };
+                (suitability, *favorite, -((aspect - 2.5).abs() * 100.0) as i64,
+                    i64::from(image.width) * i64::from(image.height))
+            })
+            .map(|(image, _)| image);
         // A portrait gets a blurred full-width backdrop and a sharp,
         // feathered foreground. All inputs come from the existing cache.
         if let Some(image) = featured.filter(|image| image.height > image.width) {

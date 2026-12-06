@@ -1273,7 +1273,7 @@ impl SquareTile {
             return;
         };
         let marks = StatusMarks {
-            edited: !crate::edit::EditRecipe::decode(&photo.edit_recipe()).is_default(),
+            edited: crate::edit::export_batch::recipe_is_edited(&photo.edit_recipe(), &photo.path()),
             rating: photo.rating().clamp(0, 5),
             favorite: self.imp().favorite_indicators_visible.get() && photo.favorite(),
         };

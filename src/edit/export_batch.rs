@@ -54,8 +54,9 @@ impl ExportFormat {
     }
 }
 
-pub fn recipe_is_edited(recipe: &str) -> bool {
-    !EditRecipe::decode(recipe).is_default()
+pub fn recipe_is_edited(recipe: &str, path: &str) -> bool {
+    let is_raw = crate::image_format::uses(std::path::Path::new(path), crate::image_format::DecoderKind::Raw);
+    !EditRecipe::decode_for_photo(recipe, is_raw).is_default()
 }
 
 /// Force `file_name` to end with `format`'s extension (stem and any
@@ -199,7 +200,7 @@ impl ExportJob {
         source_height: i64,
         original_name: &str,
     ) -> Self {
-        let edited = recipe_is_edited(&edit_recipe);
+        let edited = recipe_is_edited(&edit_recipe, &path);
         Self {
             source_path: path,
             rotation,
@@ -883,13 +884,22 @@ mod tests {
         );
     }
 
+    /// 45.7: older PIC versions stored some neutral recipes in full. A
+    /// JPEG's is unedited; a RAW's pins the old RAW process, so it is not.
+    #[test]
+    fn a_stored_neutral_recipe_leaves_a_jpeg_unedited() {
+        let stored = "v=1|exposure=0.0000|contrast=0.0000";
+        assert!(!recipe_is_edited(stored, "/photos/a.jpg"));
+        assert!(recipe_is_edited(stored, "/photos/a.NEF"));
+    }
+
     #[test]
     fn recipe_detection_uses_edit_recipe_defaults() {
-        assert!(!recipe_is_edited(""));
-        assert!(!recipe_is_edited(&EditRecipe::default().encode()));
+        assert!(!recipe_is_edited("", "/photos/a.jpg"));
+        assert!(!recipe_is_edited(&EditRecipe::default().encode(), "/photos/a.jpg"));
         let mut recipe = EditRecipe::default();
         recipe.exposure = 0.5;
-        assert!(recipe_is_edited(&recipe.encode()));
+        assert!(recipe_is_edited(&recipe.encode(), "/photos/a.jpg"));
         let mut recipe = EditRecipe::default();
         recipe.crop = CropRect {
             left: 0.1,
@@ -897,17 +907,17 @@ mod tests {
             right: 0.9,
             bottom: 0.9,
         };
-        assert!(recipe_is_edited(&recipe.encode()));
+        assert!(recipe_is_edited(&recipe.encode(), "/photos/a.jpg"));
         let mut recipe = EditRecipe::default();
         recipe
             .text_layers
             .push(crate::edit::model::TextLayerSpec::new_default());
-        assert!(recipe_is_edited(&recipe.encode()));
+        assert!(recipe_is_edited(&recipe.encode(), "/photos/a.jpg"));
         let mut recipe = EditRecipe::default();
         recipe
             .overlays
             .push(crate::edit::model::OverlaySpec::new_centered("asset"));
-        assert!(recipe_is_edited(&recipe.encode()));
+        assert!(recipe_is_edited(&recipe.encode(), "/photos/a.jpg"));
     }
 
     #[test]

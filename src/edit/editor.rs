@@ -2897,7 +2897,7 @@ pub fn build(
         Rc::new(move || {
             let unsaved = photo.is_outside_library()
                 && session.borrow().recipe.encode() != photo.edit_recipe()
-                && super::export_batch::recipe_is_edited(&session.borrow().recipe.encode());
+                && super::export_batch::recipe_is_edited(&session.borrow().recipe.encode(), &photo.path());
             if !unsaved {
                 on_close();
                 return;

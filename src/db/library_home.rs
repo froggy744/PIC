@@ -1,8 +1,10 @@
 pub const HOME_PREVIEW_LIMIT: i64 = 20;
+pub const LIBRARY_HERO_SETTING_KEY: &str = "library-hero-photo-id";
 pub const SCRAPBOOK_ALBUM_LIMIT: i64 = 200;
 pub const SCRAPBOOK_STRIP_LIMIT: i64 = 100;
 
 pub struct LibraryHomeData {
+    pub hero_photo: Option<Photo>,
     pub photo_count: i64,
     pub favorite_count: i64,
     pub folder_count: i64,
@@ -101,7 +103,14 @@ pub fn library_home_data_for_album(
         } else {
             (added.clone(), "Recently Added".to_string(), added.len() as i64)
         };
+    let hero_photo = setting(connection, LIBRARY_HERO_SETTING_KEY)?
+        .and_then(|value| value.parse::<i64>().ok())
+        .map(|id| photo(connection, id))
+        .transpose()?
+        .flatten()
+        .filter(|photo| !photo.trashed);
     Ok(LibraryHomeData {
+        hero_photo,
         scrapbook_albums,
         scrapbook_album_id,
         photo_count: connection.query_row("SELECT COUNT(*) FROM photos WHERE trashed=0", [], |r| r.get(0))?,
@@ -120,6 +129,22 @@ pub fn library_home_data_for_album(
 #[cfg(test)]
 mod home_tests {
     use super::*;
+
+    #[test]
+    fn library_hero_setting_resolves_outside_recent_previews_and_ignores_trashed() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        for id in 1..=25_i64 {
+            c.execute("INSERT INTO photos(id,path,added_at) VALUES (?1,?2,?1)",
+                params![id, format!("/tmp/hero-{id}.jpg")]).unwrap();
+        }
+        set_setting(&c, LIBRARY_HERO_SETTING_KEY, "1").unwrap();
+        assert_eq!(library_home_data(&c).unwrap().hero_photo.unwrap().id, 1);
+        c.execute("UPDATE photos SET trashed=1 WHERE id=1", []).unwrap();
+        assert!(library_home_data(&c).unwrap().hero_photo.is_none());
+        delete_setting(&c, LIBRARY_HERO_SETTING_KEY).unwrap();
+        assert!(library_home_data(&c).unwrap().hero_photo.is_none());
+    }
 
     #[test]
     fn home_previews_are_bounded_ordered_and_follow_favorite_changes() {

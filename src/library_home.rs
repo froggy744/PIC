@@ -22,12 +22,9 @@ type Navigate = Rc<dyn Fn(SidebarFilter)>;
 const HOME_CSS: &str = r#"
 .home-cinema-hero {
   border-radius: 16px;
-  background: #14171b;
+  background: @theme_bg_color;
 }
-.home-cinema-title { font-size: 26px; font-weight: 400; color: #ffffff; }
-.home-cinema-hero button.home-cinema-secondary { background: rgba(255,255,255,0.16); color: #ffffff; }
-.home-cinema-hero button.home-cinema-secondary:hover { background: rgba(255,255,255,0.26); }
-.home-cinema-hero button.home-cinema-secondary:disabled { color: rgba(255,255,255,0.45); }
+.home-cinema-title { font-size: 26px; font-weight: 400; }
 .home-cinema-heading { font-size: 20px; font-weight: 700; }
 .home-cinema-action { font-size: 13px; }
 .home-cinema-summary { font-size: 12px; }
@@ -323,6 +320,7 @@ fn worker(
                 .chain(data.albums.iter().filter_map(|(_, cover)| cover.as_ref()))
                 .chain(data.scrapbook_albums.iter().filter_map(|(_, cover)| cover.as_ref()))
                 .chain(&data.scrapbook_photos)
+                .chain(data.hero_photo.iter())
             {
                 let path =
                     crate::thumbnail::cache_path(&photo.path, photo.mtime, photo.size_bytes)?;
@@ -443,12 +441,21 @@ impl CinematicHome {
         gradient.set_hexpand(true);
         gradient.set_vexpand(true);
         gradient.set_can_target(false);
-        gradient.set_draw_func(|_, cr, width, height| {
-            // A dark photographic surface is intentional in both appearances.
-            // Do not tint the photograph with the surrounding light theme.
-            let (r, g, b) = (20.0 / 255.0, 23.0 / 255.0, 27.0 / 255.0);
+        gradient.set_draw_func(|area, cr, width, height| {
+            // The left copy area follows PIC's page colour. The photograph
+            // remains untouched on the right, with only a narrow transition.
+            let color = crate::coverflow::lookup_theme_color(area.upcast_ref(), "theme_bg_color")
+                .or_else(|| crate::coverflow::lookup_theme_color(area.upcast_ref(), "window_bg_color"))
+                .unwrap_or_else(|| {
+                    if libadwaita::StyleManager::default().is_dark() {
+                        gtk::gdk::RGBA::new(0.12, 0.12, 0.12, 1.0)
+                    } else {
+                        gtk::gdk::RGBA::new(0.97, 0.97, 0.97, 1.0)
+                    }
+                });
+            let (r, g, b) = (f64::from(color.red()), f64::from(color.green()), f64::from(color.blue()));
             let fade = gtk::cairo::LinearGradient::new(0.0, 0.0, f64::from(width), 0.0);
-            for (stop, alpha) in [(0.0, 0.99), (0.25, 0.96), (0.39, 0.86), (0.54, 0.38), (0.69, 0.0), (1.0, 0.0)] {
+            for (stop, alpha) in [(0.0, 1.0), (0.36, 1.0), (0.43, 0.92), (0.52, 0.38), (0.62, 0.0), (1.0, 0.0)] {
                 fade.add_color_stop_rgba(stop, r, g, b, alpha);
             }
             cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
@@ -458,7 +465,7 @@ impl CinematicHome {
             let bottom = gtk::cairo::LinearGradient::new(0.0, 0.0, 0.0, f64::from(height));
             bottom.add_color_stop_rgba(0.0, r, g, b, 0.0);
             bottom.add_color_stop_rgba(0.84, r, g, b, 0.0);
-            bottom.add_color_stop_rgba(1.0, r, g, b, 0.28);
+            bottom.add_color_stop_rgba(1.0, r, g, b, 0.10);
             cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
             if cr.set_source(&bottom).is_ok() { let _ = cr.fill(); }
         });
@@ -469,20 +476,26 @@ impl CinematicHome {
         copy.set_valign(gtk::Align::Center);
         copy.set_margin_start(32);
         copy.set_margin_end(16);
-        // Use the original white SVG on the dedicated dark hero, including
-        // when the surrounding application uses a light theme.
         let brand = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         brand.set_halign(gtk::Align::Start);
-        let svg = include_bytes!("../logo/logo-big-SVG.svg").as_slice();
-        let image = gtk::Picture::new();
-        set_brand_logo(&image, svg, 180);
-        image.set_halign(gtk::Align::Start);
-        image.set_valign(gtk::Align::Center);
-        image.set_content_fit(gtk::ContentFit::Contain);
-        image.set_can_shrink(true);
-        image.set_tooltip_text(Some("PIC — Personal Image Catalogue"));
-        brand.append(&image);
-        let logos = [(image, svg)];
+        let manager = libadwaita::StyleManager::default();
+        let mut logos = Vec::new();
+        for (svg, dark) in [
+            (include_bytes!("../logo/logo-big-SVG.svg").as_slice(), true),
+            (include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(), false),
+        ] {
+            let image = gtk::Picture::new();
+            set_brand_logo(&image, svg, 180);
+            image.set_halign(gtk::Align::Start);
+            image.set_valign(gtk::Align::Center);
+            image.set_content_fit(gtk::ContentFit::Contain);
+            image.set_can_shrink(true);
+            image.set_tooltip_text(Some("PIC — Personal Image Catalogue"));
+            brand.append(&image);
+            logos.push((image.clone(), svg));
+            let binding = manager.bind_property("dark", &image, "visible").sync_create();
+            if dark { binding.build(); } else { binding.invert_boolean().build(); }
+        }
         copy.append(&brand);
         let title = gtk::Label::new(Some("Rediscover your photography."));
         title.set_wrap(true);
@@ -502,7 +515,6 @@ impl CinematicHome {
         let resume = gtk::Button::with_label("Continue Editing");
         resume.set_sensitive(false);
         resume.add_css_class("home-cinema-action");
-        resume.add_css_class("home-cinema-secondary");
         let latest_edit = Rc::new(Cell::new(None));
         {
             let latest_edit = latest_edit.clone();
@@ -632,7 +644,7 @@ impl CinematicHome {
         let data = &snapshot.data;
         // Prefer landscape compositions close to the wide hero aspect ratio.
         // A favourite wins among similarly suitable images. Never read originals.
-        let featured = data.favorites.iter().map(|photo| (photo, true))
+        let automatic = data.favorites.iter().map(|photo| (photo, true))
             .chain(data.added.iter().map(|photo| (photo, false)))
             .chain(data.edited.iter().map(|photo| (photo, false)))
             .filter_map(|(photo, favorite)| {
@@ -643,10 +655,13 @@ impl CinematicHome {
                 let suitability = if aspect >= 1.65 && aspect <= 3.8 { 3 }
                     else if aspect >= 1.3 { 2 }
                     else if aspect >= 1.0 { 1 } else { 0 };
-                (suitability, *favorite, -((aspect - 2.5).abs() * 100.0) as i64,
+                (!strong_magenta_cast(image), suitability, *favorite, -((aspect - 2.5).abs() * 100.0) as i64,
                     i64::from(image.width) * i64::from(image.height))
             })
             .map(|(image, _)| image);
+        let featured = data.hero_photo.as_ref()
+            .and_then(|photo| snapshot.images.get(&photo.id))
+            .or(automatic);
         // A portrait gets a blurred full-width backdrop and a sharp,
         // feathered foreground. All inputs come from the existing cache.
         if let Some(image) = featured.filter(|image| image.height > image.width) {
@@ -691,6 +706,23 @@ impl CinematicHome {
         self.summary.set_text(&format!("{} photos   ·   {} favourites   ·   {} folders",
             data.photo_count, data.favorite_count, data.folder_count));
     }
+}
+
+// Conservative automatic-selection heuristic only: never alter image pixels,
+// and never override a manually selected image. Sample a bounded number of
+// RGBA pixels to avoid choosing strongly magenta-dominated previews.
+fn strong_magenta_cast(image: &PreviewImage) -> bool {
+    let pixels = image.pixels.chunks_exact(4);
+    let stride = (pixels.len() / 512).max(1);
+    let mut total = 0;
+    let mut magenta = 0;
+    for pixel in pixels.step_by(stride) {
+        let (r, g, b) = (i32::from(pixel[0]), i32::from(pixel[1]), i32::from(pixel[2]));
+        if pixel[3] == 0 { continue; }
+        total += 1;
+        if r > 50 && b > 50 && r - g > 30 && b - g > 30 { magenta += 1; }
+    }
+    total > 0 && magenta * 2 > total
 }
 
 // Rasterise at the intended logical size, so the texture's natural

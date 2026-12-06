@@ -59,6 +59,26 @@
    "url": "https://raw.pixls.us/getfile.php/3219/nice/Panasonic - DC-G9 - 4:3.RW2",
    "licence": "CC0-1.0",
    "source": "raw.pixls.us"
+  },
+  {
+   "file": "Nikon_D800.NEF",
+   "camera": "Nikon D800",
+   "mode": "14bit 14bit compressed (Lossless) (3:2)",
+   "role": "Nikon 36 MP, frame over the develop cache budget (45.8)",
+   "sha256": "26d58c21ed3019af5a22ef6bc02f017b863aad9eafcf84252ed375cd495c0efb",
+   "url": "https://raw.pixls.us/getfile.php/750/nice/Nikon - D800 - 14bit 14bit compressed (Lossless) (3:2).NEF",
+   "licence": "CC0-1.0",
+   "source": "raw.pixls.us"
+  },
+  {
+   "file": "Nikon_D850.NEF",
+   "camera": "Nikon D850",
+   "mode": "14bit 14bit compressed (Lossless) (3:2)",
+   "role": "Nikon 45 MP, largest frame kept by the develop cache (45.8)",
+   "sha256": "0c9438258ddae5260b9f5a1aace6658a723f1cb1acace3a6cb507116dc6da4f2",
+   "url": "https://raw.pixls.us/getfile.php/1840/nice/Nikon - D850 - 14bit 14bit compressed (Lossless) (3:2).NEF",
+   "licence": "CC0-1.0",
+   "source": "raw.pixls.us"
   }
  ],
  "private": [

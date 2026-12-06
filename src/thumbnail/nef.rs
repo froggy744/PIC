@@ -89,6 +89,35 @@ fn read_nef_jpeg(path: &std::path::Path, largest: bool) -> Result<Option<Vec<u8>
     read_nef_jpeg_from_reader(&mut file, file_size, largest)
 }
 
+/// Width and height of the largest embedded camera JPEG, from its header
+/// alone (the stream's first 128 KiB; the whole stream only when its header
+/// runs longer). The viewer's Scene2 size rule asks this on every Fit, so
+/// it must not read the preview twice (gate A3).
+fn nef_embedded_preview_dimensions(path: &std::path::Path) -> Result<Option<(u32, u32)>> {
+    const HEADER_BYTES: usize = 128 * 1024;
+    let mut file = fs::File::open(path)?;
+    let file_size = file.metadata()?.len();
+    let Some((offset, length)) = nef_jpeg_stream(&mut file, file_size, true)? else {
+        return Ok(None);
+    };
+    if length == 0 || u64::from(offset) + u64::from(length) > file_size {
+        return Ok(None);
+    }
+    file.seek(SeekFrom::Start(u64::from(offset)))?;
+    let mut head = vec![0; (length as usize).min(HEADER_BYTES)];
+    file.read_exact(&mut head)?;
+    if !head.starts_with(&[0xff, 0xd8]) {
+        return Ok(None);
+    }
+    match jpeg_dimensions(&head) {
+        Ok(dimensions) => Ok(Some(dimensions)),
+        Err(_) if length as usize > head.len() => nef_embedded_preview(path)?
+            .map(|bytes| jpeg_dimensions(&bytes))
+            .transpose(),
+        Err(error) => Err(error),
+    }
+}
+
 fn nef_embedded_preview_from_bytes(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
     let mut cursor = Cursor::new(bytes);
     read_nef_jpeg_from_reader(&mut cursor, bytes.len() as u64, true)

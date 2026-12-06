@@ -19,7 +19,7 @@ Last updated 2026-12-05. Read with [`raw-development-45.md`](raw-development-45.
 | 45.5 Recipe + editor | **done** (steps a-d; see STATUS "45.5 closed") |
 | 45.6 Every rawler camera | **done** (see STATUS) |
 | 45.7 Default switch + removals | **done** (owner decisions in STATUS) |
-| 45.8 Validation | next |
+| 45.8 Validation | **in progress: gate A8 fails for Bayer half size; waiting for the owner** (STATUS) |
 
 ## How to resume
 

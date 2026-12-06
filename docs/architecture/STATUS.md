@@ -1015,6 +1015,24 @@ Facts found for it (2026-12-05):
   - Reconstructed photosites: DSC_1255 76, DSC_1284 91, Canon 6D 34,983, Sony 119,523, Canon RP 4,758.
 - *Checks:* gate A1 54/54 byte-identical; 43 targeted tests pass; `cargo check --locked` and `--tests` give no warnings.
 
+**45.8 Validation (in progress, 2026-12-06): gate A8 FAILS. Stopped for the owner.**
+- *A8 (half-size develop against full size, PIC against PIC):* fails for Bayer sensors. Measured with CIEDE2000 (checked against Sharma et al. 2005 pairs), every 3rd pixel; limit mean < 1, p99 < 3:
+
+  | Photo | at half size: mean / p99 | 1.5× below half (Export's rule): mean / p99 | at 1/8: mean | mean ΔL\* / Δa\* / Δb\* |
+  |---|---|---|---|---|
+  | DSC_1255 (Z 5) | 3.64 / 12.8 | 1.40 / 5.9 | 0.43 | 0.06 / 0.00 / 0.09 |
+  | DSC_1284 (Z 5) | 7.93 / 22.9 | 3.15 / 10.8 | 0.83 | 0.32 / 0.11 / 0.38 |
+  | Z 5 DX | 1.91 / 10.2 | 0.85 / 5.2 | 0.29 | 0.01 / −0.01 / 0.03 |
+  | Canon 6D | 0.89 / 5.5 | 0.65 / 4.7 | 0.36 | 0.00 / −0.04 / 0.06 |
+  | Sony A7 III | 7.54 / 25.7 | 3.92 / 15.0 | 1.25 | −0.01 / −0.02 / 0.45 |
+  | Fujifilm X-T3 (X-Trans) | **0.17 / 1.08** | 0.17 / 1.09 | 0.07 | 0.00 |
+  | Ricoh GR III DNG | 5.43 / 23.8 | 2.57 / 11.9 | 0.65 | 0.05 / 0.09 / 0.20 |
+
+  Tone and colour match (mean offsets ≤ 0.45, small at 1/8). The difference is detail. Bayer Half is a superpixel develop (each 2×2 block one pixel, red and blue from different photosites): half-pixel colour misregistration and aliasing against a demosaiced, downscaled frame, worst on detailed scenes. X-Trans Half (full demosaic, then 2×2 average) passes. Legacy1's half export (gate A1) is not affected. Test `half_size_develop_matches_full_size_a8` is kept out of the branch until the owner decides.
+- *Passed:* HE★ (Z 5 II, `DSC_0034`) under Scene2, unedited and edited, falls back to the camera JPEG with its notice, byte-identical to the same edit under Legacy1, and the 1:1 viewer declines Scene2. Z 5 DX at native through Scene2: 3936×2624, the same frame as Legacy1. Test `scene2_validates_on_real_photos`.
+- *A3 fix:* after the switch every unedited RAW has Scene2 settings, so each lightbox Fit first asked whether the camera JPEG covers the request, and that read the whole embedded JPEG (0.88 ms, about 4.4 % of the 20 ms Fit baseline). `nef_embedded_preview_dimensions` reads only the stream's first 128 KiB: 0.32 ms (about 1.6 %).
+- *Not done yet:* A9 re-measure, A3/A5 live-app timings, the live-app check (button, drag, release, Undo), PIC-vs-PIC editor preview vs export (byte-identical by test since 45.5c).
+
 **45.7 Default switch + removals (2026-12-06).**
 - *Owner decisions (2026-12-06):*
   1. Switch now: `RawProcess::FOR_NEW_EDITS = Scene2`. Unedited RAW photos and new edits develop through Scene2 at 1:1, Edit and Export; thumbnails and Fit keep the camera JPEG (candidate 46). Stored edits stay Legacy1 until "Use current RAW processing".

@@ -268,9 +268,12 @@ fn the_viewer_develops_scene2_only_where_the_camera_jpeg_falls_short() {
     let settings = crate::develop::Scene2Settings::default();
     // Z 5: a full-size camera JPEG covers a 1920×1080 Fit.
     let nikon = fixture("private/DSC_1255.NEF");
+    let started = std::time::Instant::now();
     assert!(thumbnail::decode_scene2_for_viewer(&nikon, &settings, 1920, 1080, &|| false)
         .unwrap()
         .is_none());
+    // A3: what deciding "camera JPEG" costs on every Fit of a Scene2 RAW.
+    eprintln!("A3 scene2_fit_check_ms={:.3}", started.elapsed().as_secs_f64() * 1000.0);
     // Canon 6D: a 160×120 preview does not; the sensor fills the Fit.
     let canon = fixture("Canon_EOS_6D.CR2");
     let fit = thumbnail::decode_scene2_for_viewer(&canon, &settings, 1920, 1080, &|| false)
@@ -292,4 +295,89 @@ fn an_unedited_raw_develops_through_scene2_as_shot() {
     let (legacy1, _) = export_1600(&path, "v=1");
     assert!(unedited == scene2, "an unedited RAW is Scene2 as shot");
     assert!(unedited != legacy1, "and no longer Legacy1");
+}
+
+/// CIEDE2000 colour difference (Sharma, Wu and Dalal 2005).
+fn delta_e2000([l1, a1, b1]: [f64; 3], [l2, a2, b2]: [f64; 3]) -> f64 {
+    use std::f64::consts::PI;
+    let c_bar = ((a1 * a1 + b1 * b1).sqrt() + (a2 * a2 + b2 * b2).sqrt()) / 2.0;
+    let g = 0.5 * (1.0 - (c_bar.powi(7) / (c_bar.powi(7) + 25f64.powi(7))).sqrt());
+    let (a1p, a2p) = ((1.0 + g) * a1, (1.0 + g) * a2);
+    let (c1p, c2p) = ((a1p * a1p + b1 * b1).sqrt(), (a2p * a2p + b2 * b2).sqrt());
+    let hue = |b: f64, a: f64| if a == 0.0 && b == 0.0 { 0.0 } else { b.atan2(a).rem_euclid(2.0 * PI) };
+    let (h1p, h2p) = (hue(b1, a1p), hue(b2, a2p));
+    let dl = l2 - l1;
+    let dc = c2p - c1p;
+    let dh = if c1p * c2p == 0.0 {
+        0.0
+    } else {
+        let d = h2p - h1p;
+        if d.abs() <= PI { d } else if d > PI { d - 2.0 * PI } else { d + 2.0 * PI }
+    };
+    let dhh = 2.0 * (c1p * c2p).sqrt() * (dh / 2.0).sin();
+    let l_bar = (l1 + l2) / 2.0;
+    let c_bar_p = (c1p + c2p) / 2.0;
+    let h_bar = if c1p * c2p == 0.0 {
+        h1p + h2p
+    } else if (h1p - h2p).abs() <= PI {
+        (h1p + h2p) / 2.0
+    } else if h1p + h2p < 2.0 * PI {
+        (h1p + h2p + 2.0 * PI) / 2.0
+    } else {
+        (h1p + h2p - 2.0 * PI) / 2.0
+    };
+    let t = 1.0 - 0.17 * (h_bar - PI / 6.0).cos() + 0.24 * (2.0 * h_bar).cos()
+        + 0.32 * (3.0 * h_bar + PI / 30.0).cos()
+        - 0.20 * (4.0 * h_bar - 63.0 * PI / 180.0).cos();
+    let sl = 1.0 + 0.015 * (l_bar - 50.0).powi(2) / (20.0 + (l_bar - 50.0).powi(2)).sqrt();
+    let sc = 1.0 + 0.045 * c_bar_p;
+    let sh = 1.0 + 0.015 * c_bar_p * t;
+    let d_theta = (30.0 * PI / 180.0) * (-((h_bar * 180.0 / PI - 275.0) / 25.0).powi(2)).exp();
+    let rc = 2.0 * (c_bar_p.powi(7) / (c_bar_p.powi(7) + 25f64.powi(7))).sqrt();
+    let rt = -rc * (2.0 * d_theta).sin();
+    ((dl / sl).powi(2) + (dc / sc).powi(2) + (dhh / sh).powi(2) + rt * (dc / sc) * (dhh / sh)).sqrt()
+}
+
+#[test]
+fn delta_e2000_matches_the_published_test_pairs() {
+    // Sharma, Wu and Dalal (2005), table 1, pairs 1, 7 and 17.
+    for (first, second, expected) in [
+        ([50.0, 2.6772, -79.7751], [50.0, 0.0, -82.7485], 2.0425),
+        ([50.0, 0.0, 0.0], [50.0, -1.0, 2.0], 2.3669),
+        ([50.0, 2.5, 0.0], [73.0, 25.0, -18.0], 27.1492),
+    ] {
+        let actual = delta_e2000(first, second);
+        assert!((actual - expected).abs() < 1e-3, "{actual} vs {expected}");
+    }
+}
+
+/// 45.8 validation on real photos: the HE★ fallback under Scene2 and the
+/// DX crop at native size.
+#[test]
+#[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
+fn scene2_validates_on_real_photos() {
+    let settings = crate::develop::Scene2Settings::default();
+    // HE★ (Z 5 II): Scene2 cannot read its sensor data, so it falls back to
+    // the camera JPEG with its notice, and the edit renders exactly as it
+    // would under Legacy1 (the display stages get the whole recipe).
+    let he_star = fixture("private/DSC_0034.NEF");
+    for (scene2, legacy1) in [("", "v=1"), ("v=1|exposure=0.5000|rawproc=2", "v=1|exposure=0.5000")] {
+        let (image, provenance) = export_1600(&he_star, scene2);
+        assert!(provenance.is_camera_jpeg_fallback(), "HE★ {scene2:?}");
+        let (expected, _) = export_1600(&he_star, legacy1);
+        assert!(image == expected, "HE★ {scene2:?} differs from Legacy1");
+    }
+    assert!(thumbnail::decode_scene2_for_viewer(&he_star, &settings, u32::MAX, u32::MAX, &|| false)
+        .unwrap()
+        .is_none());
+
+    // DX crop: Scene2 at native keeps the camera's DX frame, as Legacy1 does.
+    let dx = fixture("private/Z5_DX_lossless.NEF");
+    let recipe = crate::edit::model::EditRecipe::default();
+    let scene2 = render::decode_edit_base(&dx, 0, &recipe, u32::MAX, u32::MAX).unwrap();
+    let legacy1 = render::decode_base_for_viewer(&dx, 0, u32::MAX, u32::MAX).unwrap();
+    assert!(scene2.raw_stage_applied);
+    let (s, l) = (scene2.image.dimensions(), legacy1.dimensions());
+    eprintln!("DX scene2={}x{} legacy1={}x{}", s.0, s.1, l.0, l.1);
+    assert!(s.0.abs_diff(l.0) <= 16 && s.1.abs_diff(l.1) <= 16, "DX frame {s:?} vs {l:?}");
 }

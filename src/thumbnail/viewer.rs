@@ -881,9 +881,8 @@ pub fn decode_scene2_for_viewer(
         if reference.contains("://") {
             return Ok(None);
         }
-        let preview = nef_embedded_preview(Path::new(reference)).ok().flatten();
-        if let Some(bytes) = preview {
-            let (preview_width, preview_height) = jpeg_dimensions(&bytes)?;
+        let preview = nef_embedded_preview_dimensions(Path::new(reference)).ok().flatten();
+        if let Some((preview_width, preview_height)) = preview {
             if !viewer_requests_native_pixels(
                 preview_width,
                 preview_height,

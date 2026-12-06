@@ -355,6 +355,36 @@ def set_accessible_slider(value: float, timeout: float = 5) -> float:
     raise TimeoutError("Could not find exactly one showing slider through AT-SPI")
 
 
+def slider_track(name: str, timeout: float = 5) -> tuple[int, int, int]:
+    """Window geometry (left, right, centre y) of the slider labelled `name`
+    (an editor adjustment), read through AT-SPI so a gesture lands on the
+    real track wherever the window manager placed the window and whatever
+    sits above it. Replaces fixed screen points that drifted."""
+    if pyatspi is None:
+        raise RuntimeError("pyatspi is required to locate a slider")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        node = find_accessible("slider", name)
+        if node is not None:
+            try:
+                # Window-relative (GTK 4 reports no desktop positions), like
+                # every harness gesture: command() adds the window
+                # manager's offset to each mousemove.
+                extents = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
+                if extents.width > 0 and extents.height > 0:
+                    return extents.x, extents.x + extents.width, extents.y + extents.height // 2
+            except Exception:
+                pass
+        time.sleep(0.2)
+    raise TimeoutError(f"Could not find the {name} slider through AT-SPI")
+
+
+def click_slider(name: str, fraction: float, button: int = 1) -> None:
+    """Click the `name` slider's track at `fraction` of its width."""
+    left, right, y = slider_track(name)
+    click_at(round(left + fraction * (right - left)), y, button=button)
+
+
 def accessible_exists(role: str, name: str) -> bool:
     wanted = name.casefold()
     for node in accessible_nodes() or ():
@@ -914,7 +944,7 @@ def smoke_test() -> None:
 
         # The Exposure track is at this stable position in the 1600x1000
         # test window. Verify the context click resets the active slider.
-        click_at(570, 199)
+        click_slider("Exposure", 0.9)
         try:
             wait_for(lambda: center_delta(editor_center(
                 screenshot("edit-slider-change-wait.png"))) > 20,
@@ -924,7 +954,7 @@ def smoke_test() -> None:
         except TimeoutError:
             changed_path = None
             change_delta = None
-        click_at(570, 199, button=3)
+        click_slider("Exposure", 0.9, button=3)
         reset_path = screenshot("edit-slider-right-click-reset.png")
         try:
             wait_for(lambda: center_delta(editor_center(
@@ -944,10 +974,13 @@ def smoke_test() -> None:
 
         # Drag through the zero detent and release within one screen pixel of
         # its marker. The preview must settle back to the neutral rendering.
-        command(["xdotool", "mousemove", "350", "199"])
+        left, right, track_y = slider_track("Exposure")
+        centre = (left + right) // 2
+        command(["xdotool", "mousemove", str(left + (right - left) // 5), str(track_y)])
         command(["xdotool", "mousedown", "1"])
-        for x in range(365, 501, 15):
-            command(["xdotool", "mousemove", str(x), "199"])
+        for x in range(left + (right - left) // 5, centre + 1, 15):
+            command(["xdotool", "mousemove", str(x), str(track_y)])
+        command(["xdotool", "mousemove", str(centre), str(track_y)])
         command(["xdotool", "mouseup", "1"])
         try:
             wait_for(lambda: center_delta(editor_center(
@@ -1312,7 +1345,7 @@ def smoke_test() -> None:
 
         empty_undo_ink = toolbar_ink(empty_undo_shot, "Undo")
         empty_redo_ink = toolbar_ink(empty_redo_shot, "Redo")
-        click_at(570, 199)
+        click_slider("Exposure", 0.9)
         wait_for(lambda: sum(abs(a - b) for a, b in zip(
             Image.open(screenshot("11-editor-exposure-wait.png")).convert("RGB").getpixel((1050 + MOUSE_OFFSET_X, 450 + MOUSE_OFFSET_Y)),
             center_before)) > 20,
@@ -1455,7 +1488,7 @@ def smoke_test() -> None:
                f"discarded-branch={branch_redo_ink}; "
                f"screenshots={undo_shot.name}, {redo_shot.name}, {multi_shot.name}, "
                f"{multi_undo_one.name}, {multi_undo_two.name}, {multi_redo.name}")
-        click_at(570, 199)
+        click_slider("Exposure", 0.9)
         wait_for(lambda: sum(abs(a - b) for a, b in zip(
             Image.open(screenshot("11b-editor-reset-adjusted-wait.png")).convert("RGB").getpixel((1050 + MOUSE_OFFSET_X, 450 + MOUSE_OFFSET_Y)),
             center_before)) > 20, "second Exposure change to render", timeout=10)
@@ -1471,7 +1504,7 @@ def smoke_test() -> None:
         reset_delta = sum(abs(center_before[i] - reset_center[i]) for i in range(3))
         record(add_case("Editor Reset", "Reset all edits restores the original rendered pixels"),
                reset_delta <= 16, f"preview center RGB delta from original={reset_delta}; screenshot={reset_shot.name}")
-        click_at(570, 199)
+        click_slider("Exposure", 0.9)
         wait_for(lambda: sum(abs(a - b) for a, b in zip(
             Image.open(screenshot("11c-editor-saved-adjustment-wait.png")).convert("RGB").getpixel((1050 + MOUSE_OFFSET_X, 450 + MOUSE_OFFSET_Y)),
             center_before)) > 20, "saved Exposure change to render", timeout=10)

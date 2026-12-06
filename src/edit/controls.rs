@@ -345,6 +345,9 @@ fn add_slider(
     scale.set_draw_value(false);
     scale.set_hexpand(true);
     scale.add_css_class("edit-adjustment-scale");
+    // Assistive technology (and the GUI harness) name the slider by its
+    // visible label, e.g. "Exposure", instead of a bare "slider".
+    scale.update_relation(&[gtk::accessible::Relation::LabelledBy(&[label.upcast_ref()])]);
 
     // Two-sided sliders show a sign so "+0.35" and "-0.35" read at a glance.
     let precision = digits.max(0) as usize;

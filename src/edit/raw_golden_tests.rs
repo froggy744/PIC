@@ -253,6 +253,7 @@ fn every_camera_develops_at_native_size_through_scene2() {
         let viewer = thumbnail::decode_scene2_for_viewer_float(
             &path,
             &recipe.scene2_settings(true).unwrap(),
+            false,
             u32::MAX,
             u32::MAX,
             &|| false,
@@ -541,4 +542,89 @@ fn the_drag_draft_matches_the_released_frame() {
         }
     }
     assert!(failures.is_empty(), "draft jumps: {failures:?}");
+}
+
+/// Candidate 46: an edited Scene2 RAW looks the same in the gallery, at Fit
+/// and in the editor. Right after Done (editor frame in memory) the gallery
+/// tile comes from the stored develop, made without developing; Fit
+/// develops instead of showing the camera JPEG. Each against the editor
+/// frame scaled to its size: mean ΔE00 < 1, p99 < 3.
+#[test]
+#[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
+fn an_edited_raw_matches_across_gallery_fit_and_editor() {
+    // Keep the stored thumbnail out of the user's real cache.
+    let cache = std::env::temp_dir().join(format!("pic-scene2-thumbs-{}", std::process::id()));
+    std::env::set_var("XDG_CACHE_HOME", &cache);
+    assert!(crate::thumbnail::cache_dir().unwrap().starts_with(&cache));
+    let path = fixture("private/DSC_1255.NEF");
+    let size_bytes = std::fs::metadata(&path).unwrap().len() as i64;
+    let recipe = crate::edit::EditRecipe {
+        exposure: 0.7,
+        temperature: 0.2,
+        highlights: -0.4,
+        contrast: 0.2,
+        ..Default::default()
+    };
+    let settings = recipe.scene2_settings(true).unwrap();
+    let _editor = crate::full_resolution::FullResolutionUse::acquire();
+    let base = render::decode_edit_base_raw(&path, 0, Some(settings), u32::MAX, u32::MAX).unwrap();
+    assert!(base.raw_stage_applied);
+    let editor = match base.image {
+        render::RenderFrame::Float(image) => {
+            render::apply_tone_scaled(image, &recipe.display_stage(), 1.0, || false).unwrap()
+        }
+        render::RenderFrame::Bytes(_) => panic!("Scene2 develops to float"),
+    };
+    let scaled_editor = |width: u32, height: u32| {
+        image::DynamicImage::ImageRgba32F(editor.clone())
+            .resize_exact(width, height, image::imageops::FilterType::Lanczos3)
+            .into_rgba8()
+    };
+    let compare = |what: &str, shown: &image::RgbaImage| {
+        let expected = scaled_editor(shown.width(), shown.height());
+        let mut errors: Vec<f64> = shown
+            .pixels()
+            .zip(expected.pixels())
+            .map(|(a, b)| delta_e2000(lab(a), lab(b)))
+            .collect();
+        errors.sort_unstable_by(f64::total_cmp);
+        let mean = errors.iter().sum::<f64>() / errors.len() as f64;
+        let p99 = errors[errors.len() * 99 / 100];
+        eprintln!("{what} {}x{}: mean ΔE00 {mean:.3}, p99 {p99:.3}", shown.width(), shown.height());
+        assert!(mean < 1.0 && p99 < 3.0, "{what}: mean {mean}, p99 {p99}");
+    };
+
+    // Gallery, right after Done.
+    let started = std::time::Instant::now();
+    let request = crate::thumbnail_display::request_for(
+        crate::thumbnail::cache_path(&path, Some(1), Some(size_bytes))
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+        path.clone(),
+        1,
+        size_bytes,
+        0,
+        recipe.encode(),
+        6016,
+        4016,
+        true,
+    );
+    assert!(crate::thumbnail::scene2_thumbnail_ready(&path, Some(1), Some(size_bytes), &settings)
+        .is_some_and(|stored| stored.starts_with(&cache)));
+    eprintln!("stored from the editor frame in {} ms", started.elapsed().as_millis());
+    let crate::thumbnail_display::DisplayOutcome::Loaded { width, height, pixels } =
+        crate::thumbnail_display::load_cached_display_thumbnail(&request)
+    else {
+        panic!("the stored thumbnail is shown");
+    };
+    compare("gallery", &image::RgbaImage::from_raw(width as u32, height as u32, pixels).unwrap());
+
+    // Fit: the develop, not the camera JPEG.
+    let fit = thumbnail::decode_scene2_for_viewer_float(&path, &settings, true, 1920, 1080, &|| false)
+        .unwrap()
+        .expect("an edited RAW develops at Fit");
+    let fit = render::apply_tone_scaled(fit, &recipe.display_stage(), 1.0, || false).unwrap();
+    compare("fit", &image::DynamicImage::ImageRgba32F(fit).into_rgba8());
+    let _ = std::fs::remove_dir_all(&cache);
 }

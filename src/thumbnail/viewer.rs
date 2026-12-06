@@ -891,9 +891,12 @@ fn replicate_blocks(
 /// always keeps the camera JPEG), otherwise the sensor developed with the
 /// RAW stage (half size when that covers the request), fitted to it.
 /// `None` too for anything [`decode_scene2_float`] would not develop.
+/// An `edited` photo always develops (candidate 46): its thumbnail and
+/// editor show the develop, so Fit must not show the camera JPEG instead.
 pub fn decode_scene2_for_viewer_float(
     reference: &str,
     settings: &crate::develop::Scene2Settings,
+    edited: bool,
     viewport_width: u32,
     viewport_height: u32,
     cancelled: &(dyn Fn() -> bool + Sync),
@@ -907,7 +910,11 @@ pub fn decode_scene2_for_viewer_float(
         if reference.contains("://") {
             return Ok(None);
         }
-        let preview = nef_embedded_preview_dimensions(Path::new(reference)).ok().flatten();
+        let preview = if edited {
+            None
+        } else {
+            nef_embedded_preview_dimensions(Path::new(reference)).ok().flatten()
+        };
         if let Some((preview_width, preview_height)) = preview {
             if !viewer_requests_native_pixels(
                 preview_width,
@@ -950,6 +957,7 @@ pub(crate) fn decode_scene2_for_viewer(
     Ok(decode_scene2_for_viewer_float(
         reference,
         settings,
+        false,
         viewport_width,
         viewport_height,
         cancelled,

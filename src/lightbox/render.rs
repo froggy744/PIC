@@ -1025,6 +1025,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                 crate::thumbnail::decode_scene2_for_viewer_float(
                     &worker_key.path,
                     &settings,
+                    !recipe.is_default(),
                     worker_key.target_width,
                     worker_key.target_height,
                     &cancelled,

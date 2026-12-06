@@ -227,6 +227,42 @@ pub fn scene2_draft_float(
     }))
 }
 
+/// Version of the pixel stages (`pixel`, `look`). Bump on any change to
+/// their output, so stored Scene2 thumbnails are developed again.
+const PIXEL_STAGES_VERSION: u32 = 1;
+
+/// Everything a stored Scene2 thumbnail depends on besides the file and the
+/// RAW settings (candidate 46): decoder, sensor stages and pixel stages.
+pub fn scene2_thumbnail_version() -> String {
+    format!("{}/{PIXEL_STAGES_VERSION}", cache::version())
+}
+
+/// A Scene2 thumbnail (candidate 46): the drag draft's pixel stages, run on
+/// block means of the full-size frame, with blocks small enough for at
+/// least eight times `long_edge` (not EXIF-oriented). The same frame and stages as
+/// the editor, so only the scale differs. `cached_only`: use a frame the
+/// editor or viewer already developed, never develop (`None` without one).
+pub fn scene2_thumbnail_float(
+    path: &std::path::Path,
+    settings: &Scene2Settings,
+    long_edge: u32,
+    cached_only: bool,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> anyhow::Result<Option<image::Rgba32FImage>> {
+    let camera = if cached_only {
+        let key = cache::DevelopKey::for_file(path, DevelopSize::Full, None)?;
+        match cache::cached(&key) {
+            Some(camera) => camera,
+            None => return Ok(None),
+        }
+    } else {
+        camera_image(path, cancelled)?
+    };
+    let step = (camera.width.max(camera.height) / (8 * long_edge.max(1))).max(1);
+    let pixel_params = pixel::PixelParams::new(&camera, &settings.raw_params())?;
+    pixel::render_float_draft(&camera, &pixel_params, step, cancelled).map(Some)
+}
+
 // Existing fixture gates compare the final 8-bit display output.
 #[cfg(test)]
 pub(crate) fn scene2_rgba8(

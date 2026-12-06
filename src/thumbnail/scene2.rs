@@ -1,0 +1,347 @@
+// Stored thumbnails of Scene2-edited RAW photos (candidate 46, #282).
+//
+// The gallery's thumbnail of an unedited RAW is the camera JPEG. Once a RAW
+// is edited under Scene2, the editor, Fit, 1:1 and export all start from the
+// sensor develop with the recipe's RAW stage, so its thumbnail does too: an
+// extra entry in the same cache directory, holding the develop with the RAW
+// stage only. The display stages (every other slider, crop, rotation) still
+// apply on top at thumbnail size, so they never develop.
+//
+// Filled from the editor's own frame when it is still in memory (right after
+// Done: no develop at all), otherwise by one low-priority background worker
+// that develops after the visible plain thumbnails are done and keeps no
+// frame afterwards. The key carries everything the pixels depend on, so a
+// changed file, RAW setting, size or engine version simply misses; cache
+// cleanup removes entries no current recipe references.
+
+/// Background develops waiting at most; the newest requests win.
+const SCENE2_QUEUE_LIMIT: usize = 32;
+
+#[derive(Clone)]
+struct Scene2ThumbnailJob {
+    path: String,
+    mtime: Option<i64>,
+    size_bytes: Option<i64>,
+    settings: crate::develop::Scene2Settings,
+}
+
+#[derive(Default)]
+struct Scene2Queue {
+    jobs: VecDeque<Scene2ThumbnailJob>,
+    queued: HashSet<String>,
+    /// Entries that could not be developed (unsupported layout, camera-JPEG
+    /// fallback, errors): not retried this session.
+    failed: HashSet<String>,
+}
+
+static SCENE2_QUEUE: OnceLock<Arc<(Mutex<Scene2Queue>, Condvar)>> = OnceLock::new();
+
+/// The stored Scene2 thumbnail's file name: the photo, its fingerprint, the
+/// RAW-stage settings, the size and the develop engine's versions.
+pub fn scene2_cache_file_name(
+    path: &str,
+    mtime: Option<i64>,
+    size_bytes: Option<i64>,
+    settings: &crate::develop::Scene2Settings,
+    max_edge: u32,
+) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"scene2-thumbnail\0");
+    hasher.update(path.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(mtime.unwrap_or_default().to_string().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(size_bytes.unwrap_or_default().to_string().as_bytes());
+    hasher.update(b"\0");
+    for value in [
+        settings.exposure,
+        settings.temperature,
+        settings.tint,
+        settings.recovery,
+    ] {
+        hasher.update(&value.to_bits().to_le_bytes());
+    }
+    hasher.update(&max_edge.to_le_bytes());
+    hasher.update(crate::develop::scene2_thumbnail_version().as_bytes());
+    // Lossless: on detailed photos even a quality-98 JPEG moved p99 ΔE00
+    // past 3 against the editor frame, the gate this cache is held to.
+    format!("{}.png", hasher.finalize().to_hex())
+}
+
+fn scene2_cache_path_in(
+    thumbs: &Path,
+    path: &str,
+    mtime: Option<i64>,
+    size_bytes: Option<i64>,
+    settings: &crate::develop::Scene2Settings,
+    max_edge: u32,
+) -> PathBuf {
+    let name = scene2_cache_file_name(path, mtime, size_bytes, settings, max_edge);
+    shard_dir_in(&thumbs.join("files"), &name).join(name)
+}
+
+/// Where the stored Scene2 thumbnail for the current thumbnail size lives.
+pub fn scene2_cache_path(
+    path: &str,
+    mtime: Option<i64>,
+    size_bytes: Option<i64>,
+    settings: &crate::develop::Scene2Settings,
+) -> Result<PathBuf> {
+    Ok(scene2_cache_path_in(
+        &cache_dir()?,
+        path,
+        mtime,
+        size_bytes,
+        settings,
+        thumbnail_size(),
+    ))
+}
+
+/// The RAW-stage settings whose thumbnail the gallery should show for this
+/// photo: `Some` only for a local RAW with a Scene2 edit. Unedited RAWs and
+/// Legacy1 edits keep the camera-JPEG thumbnail.
+pub(crate) fn scene2_thumbnail_settings(
+    path: &str,
+    recipe: &crate::edit::EditRecipe,
+) -> Option<crate::develop::Scene2Settings> {
+    if recipe.is_default() || path.contains("://") {
+        return None;
+    }
+    recipe.scene2_settings(is_raw(path))
+}
+
+/// The stored thumbnail, creating it from a frame already in memory when
+/// there is one. `None`: not stored yet and no frame to make it from.
+pub(crate) fn scene2_thumbnail_ready(
+    path: &str,
+    mtime: Option<i64>,
+    size_bytes: Option<i64>,
+    settings: &crate::develop::Scene2Settings,
+) -> Option<PathBuf> {
+    let destination = scene2_cache_path(path, mtime, size_bytes, settings).ok()?;
+    if destination.is_file() {
+        return Some(destination);
+    }
+    match create_scene2_thumbnail(path, settings, &destination, true) {
+        Ok(true) => Some(destination),
+        _ => None,
+    }
+}
+
+/// Develop and store the thumbnail. `Ok(false)`: nothing written (no frame
+/// in memory with `cached_only`, or a RAW Scene2 does not develop).
+fn create_scene2_thumbnail(
+    path: &str,
+    settings: &crate::develop::Scene2Settings,
+    destination: &Path,
+    cached_only: bool,
+) -> Result<bool> {
+    let _cache_guard = cache_generation_guard()?;
+    let started = std::time::Instant::now();
+    let max_edge = thumbnail_size();
+    let developed = match crate::develop::scene2_thumbnail_float(
+        Path::new(path),
+        settings,
+        max_edge,
+        cached_only,
+        &|| false,
+    ) {
+        Ok(Some(image)) => image,
+        Ok(None) => return Ok(false),
+        Err(error)
+            if error
+                .downcast_ref::<crate::develop::UnsupportedLayout>()
+                .is_some() =>
+        {
+            return Ok(false)
+        }
+        Err(error) if raw_source::RawFailure::classify(&error).falls_back_to_camera_jpeg(true) => {
+            return Ok(false)
+        }
+        Err(error) => return Err(error),
+    };
+    let oriented = apply_orientation(
+        DynamicImage::ImageRgba32F(developed),
+        exif_orientation(path),
+    );
+    let resized = resize_with_max(oriented.to_rgb8(), max_edge)?;
+    let mut encoded = Cursor::new(Vec::new());
+    resized.write_to(&mut encoded, image::ImageFormat::Png)?;
+    let encoded = encoded.into_inner();
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    // Beside the destination, then renamed: a reader never sees half a file.
+    let temporary = destination.with_extension("thumb-tmp");
+    if let Err(error) =
+        fs::write(&temporary, encoded).and_then(|_| fs::rename(&temporary, destination))
+    {
+        let _ = fs::remove_file(&temporary);
+        return Err(error.into());
+    }
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!(
+            "PIC_THUMBNAIL scene2_write cached_only={cached_only} output={}x{} elapsed_ms={} uri={path}",
+            resized.width(),
+            resized.height(),
+            started.elapsed().as_millis()
+        );
+    }
+    Ok(true)
+}
+
+/// Queue a background develop of the stored thumbnail; the tile refreshes
+/// when it lands (through the priority completions).
+pub(crate) fn request_scene2_thumbnail(
+    path: String,
+    mtime: Option<i64>,
+    size_bytes: Option<i64>,
+    settings: crate::develop::Scene2Settings,
+) {
+    let queue = SCENE2_QUEUE.get_or_init(|| {
+        let queue = Arc::new((Mutex::new(Scene2Queue::default()), Condvar::new()));
+        let worker = Arc::clone(&queue);
+        let _ = std::thread::Builder::new()
+            .name("pic-scene2-thumbnails".into())
+            .spawn(move || scene2_thumbnail_worker(&worker));
+        queue
+    });
+    let Ok(destination) = scene2_cache_path(&path, mtime, size_bytes, &settings) else {
+        return;
+    };
+    let key = destination.to_string_lossy().into_owned();
+    let Ok(mut state) = queue.0.lock() else {
+        return;
+    };
+    if state.failed.contains(&key) || !state.queued.insert(key) {
+        return;
+    }
+    state.jobs.push_front(Scene2ThumbnailJob {
+        path,
+        mtime,
+        size_bytes,
+        settings,
+    });
+    while state.jobs.len() > SCENE2_QUEUE_LIMIT {
+        if let Some(dropped) = state.jobs.pop_back() {
+            if let Ok(destination) = scene2_cache_path(
+                &dropped.path,
+                dropped.mtime,
+                dropped.size_bytes,
+                &dropped.settings,
+            ) {
+                state.queued.remove(destination.to_string_lossy().as_ref());
+            }
+        }
+    }
+    queue.1.notify_one();
+}
+
+fn scene2_thumbnail_worker(queue: &(Mutex<Scene2Queue>, Condvar)) {
+    loop {
+        let job = {
+            let Ok(mut state) = queue.0.lock() else {
+                return;
+            };
+            loop {
+                if let Some(job) = state.jobs.pop_front() {
+                    break job;
+                }
+                state = match queue.1.wait(state) {
+                    Ok(state) => state,
+                    Err(_) => return,
+                };
+            }
+        };
+        // Low priority: plain thumbnails and scrolling go first.
+        while priority_pending_count() > 0 || crate::grid::gallery_scrolling() {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        let Ok(destination) =
+            scene2_cache_path(&job.path, job.mtime, job.size_bytes, &job.settings)
+        else {
+            continue;
+        };
+        let key = destination.to_string_lossy().into_owned();
+        let written = destination.is_file()
+            || match create_scene2_thumbnail(&job.path, &job.settings, &destination, false) {
+                Ok(written) => written,
+                Err(error) => {
+                    if std::env::var_os("PICASA_TRACE").is_some() {
+                        eprintln!(
+                            "PIC_THUMBNAIL scene2_failed uri={} error={error:#}",
+                            job.path
+                        );
+                    }
+                    false
+                }
+            };
+        if let Ok(mut state) = queue.0.lock() {
+            state.queued.remove(&key);
+            if !written {
+                state.failed.insert(key);
+            }
+        }
+        if written {
+            if let Ok(mut completions) = PRIORITY_COMPLETIONS
+                .get_or_init(|| Mutex::new(Vec::new()))
+                .lock()
+            {
+                completions.push(PathBuf::from(&job.path));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod scene2_thumbnail_tests {
+    use super::*;
+
+    fn settings(exposure: f32) -> crate::develop::Scene2Settings {
+        crate::develop::Scene2Settings {
+            exposure,
+            temperature: 0.0,
+            tint: 0.0,
+            recovery: 0.0,
+        }
+    }
+
+    #[test]
+    fn the_stored_thumbnail_key_follows_file_settings_and_size() {
+        let name = |path: &str, mtime, exposure, size| {
+            scene2_cache_file_name(path, Some(mtime), Some(10), &settings(exposure), size)
+        };
+        let base = name("/p/a.nef", 1, 0.5, 320);
+        assert_eq!(base, name("/p/a.nef", 1, 0.5, 320));
+        assert_ne!(base, name("/p/b.nef", 1, 0.5, 320), "another photo");
+        assert_ne!(base, name("/p/a.nef", 2, 0.5, 320), "the file changed");
+        assert_ne!(base, name("/p/a.nef", 1, 0.6, 320), "a RAW setting changed");
+        assert_ne!(
+            base,
+            name("/p/a.nef", 1, 0.5, 640),
+            "thumbnail quality changed"
+        );
+        assert_ne!(
+            base,
+            cache_file_name("/p/a.nef", Some(1), Some(10)),
+            "never the plain entry"
+        );
+    }
+
+    #[test]
+    fn only_local_scene2_edits_of_raw_photos_get_a_stored_thumbnail() {
+        let edited = crate::edit::EditRecipe {
+            exposure: 0.5,
+            ..Default::default()
+        };
+        assert!(scene2_thumbnail_settings("/p/a.nef", &edited).is_some());
+        assert!(scene2_thumbnail_settings("/p/a.nef", &Default::default()).is_none());
+        assert!(scene2_thumbnail_settings("/p/a.jpg", &edited).is_none());
+        assert!(scene2_thumbnail_settings("smb://host/a.nef", &edited).is_none());
+        let legacy = crate::edit::EditRecipe {
+            raw_process: crate::develop::RawProcess::Legacy1,
+            ..edited
+        };
+        assert!(scene2_thumbnail_settings("/p/a.nef", &legacy).is_none());
+    }
+}

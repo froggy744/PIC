@@ -485,6 +485,7 @@ pub use raw_source::{NoticeSurface, SourceProvenance};
 pub use raw_source::RawFailure;
 include!("thumbnail/decoders.rs");
 include!("thumbnail/batch.rs");
+include!("thumbnail/scene2.rs");
 
 #[cfg(test)]
 mod priority_queue_tests {

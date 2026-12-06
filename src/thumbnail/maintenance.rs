@@ -45,24 +45,33 @@ pub fn valid_cache_paths(connection: &Connection) -> Result<HashSet<PathBuf>> {
 }
 
 fn valid_cache_paths_in(directory: &Path, connection: &Connection) -> Result<HashSet<PathBuf>> {
-    let mut statement =
-        connection.prepare("SELECT path, mtime, size_bytes FROM photos WHERE trashed = 0")?;
+    let mut statement = connection
+        .prepare("SELECT path, mtime, size_bytes, edit_recipe FROM photos WHERE trashed = 0")?;
     let rows = statement.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, Option<i64>>(1)?,
             row.get::<_, Option<i64>>(2)?,
+            row.get::<_, Option<String>>(3)?,
         ))
     })?;
     let mut valid = HashSet::new();
-    for row in rows {
-        let (path, mtime, size_bytes) = row?;
-        let name = cache_file_name(&path, mtime, size_bytes);
+    let mut keep = |name: String| {
         // Preserve selected-quality thumbnails in both cache layouts.
-        let flat = directory.join(&name);
-        let sharded = shard_dir_in(&directory.join("files"), &name).join(name);
-        valid.insert(flat);
-        valid.insert(sharded);
+        valid.insert(directory.join(&name));
+        valid.insert(shard_dir_in(&directory.join("files"), &name).join(name));
+    };
+    for row in rows {
+        let (path, mtime, size_bytes, recipe) = row?;
+        keep(cache_file_name(&path, mtime, size_bytes));
+        // A Scene2 edit's stored thumbnail (candidate 46), at either quality;
+        // entries for earlier RAW settings are no longer referenced.
+        let recipe = crate::edit::EditRecipe::decode(recipe.as_deref().unwrap_or_default());
+        if let Some(settings) = scene2_thumbnail_settings(&path, &recipe) {
+            for max_edge in [NORMAL_THUMBNAIL_SIZE, HIGH_QUALITY_THUMBNAIL_SIZE] {
+                keep(scene2_cache_file_name(&path, mtime, size_bytes, &settings, max_edge));
+            }
+        }
     }
     Ok(valid)
 }
@@ -103,7 +112,8 @@ fn cleanup_cache_in(
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if name.ends_with(".jpg") {
+        // `.png`: stored Scene2 thumbnails (candidate 46), kept lossless.
+        if name.ends_with(".jpg") || name.ends_with(".png") {
             if valid.contains(&path) || reserved.contains(&path) {
                 cleanup.valid += 1;
             } else {
@@ -290,7 +300,8 @@ mod cleanup_tests {
                        path TEXT UNIQUE NOT NULL,
                        mtime INTEGER,
                        size_bytes INTEGER,
-                       trashed BOOLEAN DEFAULT 0
+                       trashed BOOLEAN DEFAULT 0,
+                       edit_recipe TEXT NOT NULL DEFAULT ''
                      );",
                 )
                 .unwrap();
@@ -394,6 +405,36 @@ mod cleanup_tests {
                 bytes_freed: 0
             }
         );
+    }
+
+    /// Candidate 46: a Scene2 edit's stored thumbnail stays; the one made for
+    /// the RAW settings before the latest edit goes.
+    #[test]
+    fn only_the_current_scene2_thumbnail_is_preserved() {
+        let fixture = Fixture::new();
+        let (path, mtime, size) = ("/photos/edited.nef", Some(1000), Some(2000));
+        let recipe = |exposure| crate::edit::EditRecipe {
+            exposure,
+            ..Default::default()
+        };
+        fixture
+            .connection
+            .execute(
+                "INSERT INTO photos(path, mtime, size_bytes, edit_recipe) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![path, mtime, size, recipe(0.5).encode()],
+            )
+            .unwrap();
+        let stored = |exposure| {
+            let settings = scene2_thumbnail_settings(path, &recipe(exposure)).unwrap();
+            scene2_cache_file_name(path, mtime, size, &settings, NORMAL_THUMBNAIL_SIZE)
+        };
+        let current = fixture.write(&stored(0.5), b"current");
+        let earlier = fixture.write(&stored(0.2), b"earlier");
+
+        fixture.clean();
+
+        assert!(current.is_file());
+        assert!(!earlier.exists());
     }
 
     #[test]

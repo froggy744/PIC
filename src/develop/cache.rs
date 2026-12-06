@@ -34,6 +34,12 @@ const DECODER_VERSION: &str = "rawler-0.8.0+pic1";
 /// reconstruction, demosaic, crop). Bump on any change to their output.
 const SENSOR_STAGES_VERSION: u32 = 2;
 
+/// The decoder and sensor-stage versions, for caches of developed output
+/// kept outside this one (candidate 46 thumbnails).
+pub(super) fn version() -> String {
+    format!("{DECODER_VERSION}/{SENSOR_STAGES_VERSION}")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct DevelopKey {
     path: PathBuf,

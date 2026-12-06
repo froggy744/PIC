@@ -534,7 +534,7 @@ impl CinematicHome {
         // change geometry when the viewport actually changes size.
         let weak_content = content.downgrade();
         let resume_for_resize = resume.clone();
-        let mut previous = (0, 0);
+        let previous = Cell::new((0, 0));
         root.add_tick_callback(move |root, _| {
             let Some(content) = weak_content.upgrade() else {
                 return glib::ControlFlow::Break;
@@ -543,10 +543,10 @@ impl CinematicHome {
                 return glib::ControlFlow::Continue;
             }
             let size = (root.width(), root.height());
-            if size == previous || size.0 <= 0 || size.1 <= 0 {
+            if size == previous.get() || size.0 <= 0 || size.1 <= 0 {
                 return glib::ControlFlow::Continue;
             }
-            previous = size;
+            previous.set(size);
             let (w, h) = size;
             let scale = (f64::from(w) / 1100.0).min(f64::from(h) / 650.0).clamp(0.75, 1.85);
             let px = |base: f64| (base * scale).round() as i32;

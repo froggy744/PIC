@@ -1165,6 +1165,18 @@ pub fn build(
         row
     };
 
+    // "Use current RAW processing" (candidate 45, owner decision Q1): only on
+    // a RAW photo edited with an older process; one Undo step.
+    let use_current_raw = gtk::Button::with_label("Use current RAW processing");
+    use_current_raw.set_tooltip_text(Some(
+        "Develop this photo with PIC's current RAW engine. Your adjustments stay; Undo returns to the old processing",
+    ));
+    editor_neutral_button(&use_current_raw);
+    let use_current_raw_row = editor_button_group(1, &[&use_current_raw]);
+    use_current_raw_row.add_css_class("editor-action-row");
+    use_current_raw_row.set_visible(false);
+    tools_box.append(&use_current_raw_row);
+
     editor_section_heading(&tools_box, "LIGHT");
     let light_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
     tools_box.append(&light_box);
@@ -1863,8 +1875,18 @@ pub fn build(
         });
     }
 
-    let update_history_buttons =
-        history_button_updater(session.clone(), undo.clone(), redo.clone());
+    let update_history_buttons: Rc<dyn Fn()> = {
+        let update_history = history_button_updater(session.clone(), undo.clone(), redo.clone());
+        // Every edit, Undo and Redo passes here: the RAW processing offer
+        // follows the recipe.
+        let session = session.clone();
+        let row = use_current_raw_row.clone();
+        let is_raw = crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw);
+        Rc::new(move || {
+            update_history();
+            row.set_visible(session.borrow().recipe.offers_current_raw_processing(is_raw));
+        })
+    };
     update_history_buttons();
 
     {
@@ -2327,6 +2349,19 @@ pub fn build(
             draw_layer.queue_draw();
         })
     };
+
+    {
+        let session = session.clone();
+        let sync_controls = sync_controls.clone();
+        let queue_preview = queue_preview.clone();
+        let update_history_buttons = update_history_buttons.clone();
+        use_current_raw.connect_clicked(move |_| {
+            session.borrow_mut().use_current_raw_processing();
+            sync_controls();
+            update_history_buttons();
+            queue_preview();
+        });
+    }
 
     // Reset adjustments: one undo step that returns every Tools slider to
     // neutral, leaving filters, crop and layers untouched.

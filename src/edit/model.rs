@@ -1162,6 +1162,15 @@ impl EditRecipe {
         })
     }
 
+    /// Whether the editor offers "Use current RAW processing": a RAW photo
+    /// edited with an older process (owner decision Q1; an unedited photo
+    /// already gets [`RawProcess::FOR_NEW_EDITS`]).
+    ///
+    /// [`RawProcess::FOR_NEW_EDITS`]: crate::develop::RawProcess::FOR_NEW_EDITS
+    pub fn offers_current_raw_processing(&self, is_raw: bool) -> bool {
+        is_raw && self.raw_process != crate::develop::RawProcess::CURRENT && !self.is_default()
+    }
+
     /// One intensity slider controls creative looks and enabled Quick Fixes.
     /// Manual exposure/colour sliders are intentionally independent.
     pub fn has_adjustable_effect(&self) -> bool {
@@ -1233,6 +1242,13 @@ impl EditSession {
         let mut next = self.recipe.clone();
         update(&mut next);
         self.replace(next);
+    }
+
+    /// "Use current RAW processing": the only way an old edit changes
+    /// process (owner decision Q1). One Undo step; slider values stay and
+    /// take the new process's meaning.
+    pub fn use_current_raw_processing(&mut self) {
+        self.mutate(|recipe| recipe.raw_process = crate::develop::RawProcess::CURRENT);
     }
 
     /// Begin one continuous UI action, such as dragging a slider. Intermediate
@@ -1953,6 +1969,40 @@ mod tests {
         assert_eq!(brighter.highlights, 0.5, "positive highlights stay display-referred");
         let legacy = EditRecipe { raw_process: crate::develop::RawProcess::Legacy1, ..recipe };
         assert_eq!(legacy.display_stage(), legacy, "Legacy1 applies everything in the display stages");
+    }
+
+    /// 45.5 step d: the button shows only on an edited RAW photo still on
+    /// the old process; using it switches the process and Undo reverts it.
+    #[test]
+    fn use_current_raw_processing_is_offered_once_and_undoable() {
+        use crate::develop::RawProcess;
+        let edited = EditRecipe {
+            exposure: 0.3,
+            raw_process: RawProcess::Legacy1,
+            ..EditRecipe::default()
+        };
+        assert!(edited.offers_current_raw_processing(true));
+        assert!(!edited.offers_current_raw_processing(false), "never on a JPEG");
+        let unedited = EditRecipe {
+            raw_process: RawProcess::Legacy1,
+            ..EditRecipe::default()
+        };
+        assert_eq!(
+            unedited.offers_current_raw_processing(true),
+            RawProcess::FOR_NEW_EDITS != RawProcess::Legacy1,
+            "an unedited photo already gets the process for new edits"
+        );
+
+        let mut session = EditSession {
+            recipe: edited.clone(),
+            ..EditSession::default()
+        };
+        session.use_current_raw_processing();
+        assert_eq!(session.recipe.raw_process, RawProcess::CURRENT);
+        assert_eq!(session.recipe.exposure, 0.3, "slider values stay");
+        assert!(!session.recipe.offers_current_raw_processing(true));
+        assert!(session.undo());
+        assert_eq!(session.recipe, edited);
     }
 
     #[test]

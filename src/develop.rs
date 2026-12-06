@@ -36,9 +36,7 @@ impl RawProcess {
     /// Process for unedited photos and new edits. Stays Legacy1 until Scene2
     /// is validated on every camera (stage 45.7, owner decision Q1).
     pub const FOR_NEW_EDITS: RawProcess = RawProcess::Legacy1;
-    /// The newest process: what "Use current RAW processing" switches to
-    /// (the editor button arrives in 45.5 step d).
-    #[allow(dead_code)]
+    /// The newest process: what "Use current RAW processing" switches to.
     pub const CURRENT: RawProcess = RawProcess::Scene2;
 
     /// The recipe value (`None`: Legacy1 writes no key).

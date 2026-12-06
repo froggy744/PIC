@@ -590,7 +590,23 @@ struct GpuOverlayKey {
     size: (i32, i32),
 }
 
+#[derive(Clone)]
+struct RawSource {
+    frame: std::sync::Arc<crate::develop::CameraImage>,
+    orientation: u16,
+    settings: Option<crate::develop::Scene2Settings>,
+    matrix: [[f32; 3]; 3],
+    recovery: f32,
+    revision: u64,
+}
+
 struct GlObjects {
+    #[cfg(test)]
+    camera_uploads: usize,
+    raw_program: u32,
+    raw_camera: u32,
+    raw_fbo: u32,
+    raw_revision: u64,
     program: u32,
     vao: u32,
     texture: u32,
@@ -638,10 +654,16 @@ struct GlObjects {
     gpu_timer_query: u32,
 }
 
+#[derive(Clone)]
+enum SourcePixels {
+    Display(glib::Bytes),
+    Camera(RawSource),
+}
+
 struct GpuState {
     renderer_mode: EditRendererMode,
     key: Option<SourceKey>,
-    source: Option<(i32, i32, glib::Bytes)>,
+    source: Option<(i32, i32, SourcePixels)>,
     source_revision: u64,
     stats_revision: u64,
     tone: GpuTone,
@@ -778,6 +800,9 @@ impl LiveGpuCanvas {
                         gl::DeleteFramebuffers(1, &objects.stats_source_fbo);
                         gl::DeleteFramebuffers(1, &objects.processed_fbo);
                         gl::DeleteVertexArrays(1, &objects.vao);
+                        gl::DeleteTextures(1, &objects.raw_camera);
+                        gl::DeleteFramebuffers(1, &objects.raw_fbo);
+                        if objects.raw_program != 0 { gl::DeleteProgram(objects.raw_program); }
                         gl::DeleteProgram(objects.program);
                         gl::DeleteProgram(objects.blur_program);
                         gl::DeleteProgram(objects.auto_color_program);
@@ -919,17 +944,28 @@ impl LiveGpuCanvas {
                             gl::BindTexture(gl::TEXTURE_2D, objects.texture);
                             gl::PixelStorei(gl::UNPACK_ALIGNMENT, 1);
                             let upload_started = Instant::now();
-                            gl::TexImage2D(
-                                gl::TEXTURE_2D,
-                                0,
-                                gl::RGBA8 as i32,
-                                *width,
-                                *height,
-                                0,
-                                gl::RGBA,
-                                gl::UNSIGNED_BYTE,
-                                bytes.as_ref().as_ptr().cast(),
-                            );
+                            match bytes {
+                                SourcePixels::Camera(raw) => {
+                                    if let Err(error) = render_raw(objects, raw, *width, *height) {
+                                        drop(state);
+                                        fail(area, &render_state, error);
+                                        return gtk::glib::Propagation::Stop;
+                                    }
+                                }
+                                SourcePixels::Display(bytes) => {
+                                    gl::TexImage2D(
+                                        gl::TEXTURE_2D,
+                                        0,
+                                        gl::RGBA8 as i32,
+                                        *width,
+                                        *height,
+                                        0,
+                                        gl::RGBA,
+                                        gl::UNSIGNED_BYTE,
+                                        bytes.as_ref().as_ptr().cast(),
+                                    );
+                                }
+                            }
                             // Build the source pyramid once per decoded image.
                             // Sampling this pyramid at the view's footprint avoids
                             // aliasing at Fit without a CPU resize/readback or a
@@ -937,7 +973,9 @@ impl LiveGpuCanvas {
                             gl::GenerateMipmap(gl::TEXTURE_2D);
                             let elapsed = upload_started.elapsed().as_secs_f64() * 1000.0;
                             objects.source_revision = source_revision;
-                            upload_trace = Some((*width, *height, elapsed));
+                            if matches!(bytes, SourcePixels::Display(_)) {
+                                upload_trace = Some((*width, *height, elapsed));
+                            }
                         }
                     }
 
@@ -1258,8 +1296,12 @@ impl LiveGpuCanvas {
         let state = self.state.borrow();
         state.source.is_some()
             && state.key.as_ref().is_some_and(|key| {
-                key.reference == reference
-                    && key.raw.serves(recipe.scene2_settings(is_raw_reference(reference)))
+                let settings = recipe.scene2_settings(is_raw_reference(reference));
+                let serves = match state.source.as_ref().map(|source| &source.2) {
+                    Some(SourcePixels::Camera(_)) => settings.is_some(),
+                    _ => key.raw.serves(settings),
+                };
+                key.reference == reference && serves
                     && (state.geometry.is_some()
                         || (key.rotation == rotation
                             && key.crop == recipe.crop
@@ -1276,6 +1318,57 @@ impl LiveGpuCanvas {
         width: i32,
         height: i32,
         pixels: glib::Bytes,
+    ) {
+        self.install_source(
+            reference,
+            rotation,
+            recipe,
+            width,
+            height,
+            SourcePixels::Display(pixels),
+        );
+    }
+
+    pub fn set_camera_source(
+        &self,
+        reference: &str,
+        rotation: i32,
+        recipe: &EditRecipe,
+        frame: std::sync::Arc<crate::develop::CameraImage>,
+        orientation: u16,
+    ) {
+        let (width, height) = if (5..=8).contains(&orientation) {
+            (frame.height, frame.width)
+        } else {
+            (frame.width, frame.height)
+        };
+        let revision = self.state.borrow().source_revision.wrapping_add(1);
+        let raw = RawSource {
+            frame,
+            orientation,
+            settings: None,
+            matrix: [[0.0; 3]; 3],
+            recovery: 0.0,
+            revision,
+        };
+        self.install_source(
+            reference,
+            rotation,
+            recipe,
+            width as i32,
+            height as i32,
+            SourcePixels::Camera(raw),
+        );
+    }
+
+    fn install_source(
+        &self,
+        reference: &str,
+        rotation: i32,
+        recipe: &EditRecipe,
+        width: i32,
+        height: i32,
+        pixels: SourcePixels,
     ) {
         let mut state = self.state.borrow_mut();
         state.key = Some(SourceKey {
@@ -1472,6 +1565,31 @@ impl LiveGpuCanvas {
     }
 
     pub fn set_recipe(&self, recipe: &EditRecipe) {
+        {
+            let mut state = self.state.borrow_mut();
+            if let Some((_, _, SourcePixels::Camera(raw))) = state.source.as_mut() {
+                if let Some(settings) = recipe.scene2_settings(true) {
+                    if raw.settings != Some(settings) {
+                        match raw.frame.uniforms(settings) {
+                            Ok((matrix, recovery)) => {
+                                raw.matrix = matrix;
+                                raw.recovery = recovery;
+                            }
+                            Err(error) => {
+                                drop(state);
+                                fail(&self.area, &self.state, error.to_string());
+                                return;
+                            }
+                        }
+                        raw.settings = Some(settings);
+                        state.source_revision = state.source_revision.wrapping_add(1);
+                        state.stats_revision = state.stats_revision.wrapping_add(1);
+                        state.last_queued = Some(Instant::now());
+                        self.area.queue_render();
+                    }
+                }
+            }
+        }
         // RAW-staged pixels: the RAW settings are in them already.
         let raw_applied = self
             .state
@@ -2544,6 +2662,12 @@ void main() {
         gl::BindVertexArray(0);
     }
     let objects = GlObjects {
+        #[cfg(test)]
+        camera_uploads: 0,
+        raw_program: 0,
+        raw_camera: 0,
+        raw_fbo: 0,
+        raw_revision: 0,
         program,
         vao,
         texture,
@@ -3396,6 +3520,113 @@ fn gl_library() -> Result<&'static Library, String> {
         .map_err(Clone::clone)
 }
 
+unsafe fn render_raw(
+    objects: &mut GlObjects,
+    raw: &RawSource,
+    width: i32,
+    height: i32,
+) -> Result<(), String> {
+    if objects.raw_program == 0 {
+        let fragment = compile_shader(gl::FRAGMENT_SHADER, &crate::develop::raw_fragment_shader())?;
+        let vertex = compile_shader(gl::VERTEX_SHADER, "#version 150\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position=vec4(p*2.0-1.0,0,1);}");
+        let vertex = match vertex {
+            Ok(vertex) => vertex,
+            Err(error) => {
+                gl::DeleteShader(fragment);
+                return Err(error);
+            }
+        };
+        let program = gl::CreateProgram();
+        gl::AttachShader(program, fragment);
+        gl::AttachShader(program, vertex);
+        gl::LinkProgram(program);
+        gl::DeleteShader(vertex);
+        gl::DeleteShader(fragment);
+        let mut linked = 0;
+        gl::GetProgramiv(program, gl::LINK_STATUS, &mut linked);
+        if linked == 0 {
+            let message = program_log(program);
+            gl::DeleteProgram(program);
+            return Err(message);
+        }
+        objects.raw_program = program;
+        gl::GenTextures(1, &mut objects.raw_camera);
+        gl::GenFramebuffers(1, &mut objects.raw_fbo);
+    }
+    gl::ActiveTexture(gl::TEXTURE0);
+    if objects.raw_revision != raw.revision {
+        gl::BindTexture(gl::TEXTURE_2D, objects.raw_camera);
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST as i32);
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST as i32);
+        gl::TexImage2D(
+            gl::TEXTURE_2D,
+            0,
+            gl::RGB16F as i32,
+            raw.frame.width as i32,
+            raw.frame.height as i32,
+            0,
+            gl::RGB,
+            gl::FLOAT,
+            raw.frame.pixels.as_ptr().cast(),
+        );
+        gl::BindTexture(gl::TEXTURE_2D, objects.texture);
+        gl::TexImage2D(
+            gl::TEXTURE_2D,
+            0,
+            gl::RGBA16F as i32,
+            width,
+            height,
+            0,
+            gl::RGBA,
+            gl::FLOAT,
+            std::ptr::null(),
+        );
+        #[cfg(test)]
+        { objects.camera_uploads += 1; }
+        objects.raw_revision = raw.revision;
+        trace_gpu(format_args!(
+            "raw_camera_upload dimensions={width}x{height}"
+        ));
+    }
+    let mut prior = 0;
+    let mut viewport = [0; 4];
+    gl::GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut prior);
+    gl::GetIntegerv(gl::VIEWPORT, viewport.as_mut_ptr());
+    gl::BindFramebuffer(gl::DRAW_FRAMEBUFFER, objects.raw_fbo);
+    gl::FramebufferTexture2D(
+        gl::DRAW_FRAMEBUFFER,
+        gl::COLOR_ATTACHMENT0,
+        gl::TEXTURE_2D,
+        objects.texture,
+        0,
+    );
+    if gl::CheckFramebufferStatus(gl::DRAW_FRAMEBUFFER) != gl::FRAMEBUFFER_COMPLETE {
+        gl::BindFramebuffer(gl::DRAW_FRAMEBUFFER, prior as u32);
+        return Err("incomplete GPU RAW framebuffer".into());
+    }
+    gl::Viewport(0, 0, width, height);
+    gl::BindTexture(gl::TEXTURE_2D, objects.raw_camera);
+    let program = objects.raw_program;
+    gl::UseProgram(program);
+    gl::UniformMatrix3fv(
+        uniform_location(program, "transform"),
+        1,
+        gl::TRUE,
+        raw.matrix.as_ptr().cast(),
+    );
+    gl::Uniform1f(uniform_location(program, "recovery"), raw.recovery);
+    gl::Uniform1i(
+        uniform_location(program, "orientation"),
+        i32::from(raw.orientation),
+    );
+    gl::BindVertexArray(objects.vao);
+    gl::DrawArrays(gl::TRIANGLES, 0, 3);
+    gl::BindFramebuffer(gl::DRAW_FRAMEBUFFER, prior as u32);
+    gl::Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    gl::BindTexture(gl::TEXTURE_2D, objects.texture);
+    Ok(())
+}
+
 fn compile_shader(kind: u32, source: &str) -> Result<u32, String> {
     let source = CString::new(source).map_err(|error| error.to_string())?;
     let shader;
@@ -3520,6 +3751,98 @@ mod tests {
             assert!(gpu_uses_minification(half_size_physical_scale));
             assert_eq!(gpu_minification_lod(half_size_physical_scale), 1.0);
         }
+    }
+
+    #[test]
+    #[ignore = "requires a GTK OpenGL display"]
+    fn raw_sliders_reuse_the_camera_and_match_cpu_colour() {
+        use crate::edit::raw_golden_tests::{delta_e2000, lab};
+        gtk::init().unwrap();
+        let size = 48usize;
+        let pixels = (0..size * size)
+            .map(|i| {
+                [
+                    (i % size) as f32 / 24.0,
+                    (i / size) as f32 / 48.0,
+                    (i % 13) as f32 / 45.0,
+                ]
+            })
+            .collect();
+        let mut frame = crate::develop::test_camera(pixels, 5000.0);
+        frame.width = size as u32;
+        frame.height = size as u32;
+        let frame = std::sync::Arc::new(frame);
+        let canvas = LiveGpuCanvas::new();
+        let window = gtk::Window::new();
+        canvas.widget().set_size_request(size as i32, size as i32);
+        window.set_child(Some(&canvas.widget()));
+        window.present();
+        let mut recipe = EditRecipe::default();
+        canvas.set_camera_source("fixture.nef", 0, &recipe, frame.clone(), 6);
+        canvas.set_raw_stage(true, false);
+        for ev in [0.0, 1.0] {
+            recipe.exposure = ev;
+            recipe.temperature = ev * 0.3;
+            recipe.tint = -ev * 0.2;
+            recipe.highlights = -ev * 0.5;
+            assert!(canvas.has_source_for("fixture.nef", 0, &recipe));
+            canvas.set_recipe(&recipe);
+            canvas.request_readback();
+            let deadline = Instant::now() + std::time::Duration::from_secs(5);
+            while canvas.take_readback().is_none() {
+                assert!(
+                    Instant::now() < deadline,
+                    "GL draw timed out: {:?}",
+                    canvas.state.borrow().failure
+                );
+                glib::MainContext::default().iteration(false);
+            }
+            let state = canvas.state.borrow();
+            let objects = state.objects.as_ref().unwrap();
+            assert_eq!(objects.camera_uploads, 1);
+            let mut bytes = vec![0u8; size * size * 4];
+            canvas.area.make_current();
+            unsafe {
+                gl::BindTexture(gl::TEXTURE_2D, objects.texture);
+                gl::GetTexImage(
+                    gl::TEXTURE_2D,
+                    0,
+                    gl::RGBA,
+                    gl::UNSIGNED_BYTE,
+                    bytes.as_mut_ptr().cast(),
+                );
+            }
+            let cpu =
+                crate::develop::test_camera_render(&frame, recipe.scene2_settings(true).unwrap());
+            let cpu = image::imageops::rotate90(&cpu);
+            let mut errors: Vec<_> = bytes
+                .chunks_exact(4)
+                .zip(cpu.pixels())
+                .map(|(p, q)| delta_e2000(lab(&image::Rgba(p.try_into().unwrap())), lab(q)))
+                .collect();
+            errors.sort_by(f64::total_cmp);
+            let mean = errors.iter().sum::<f64>() / errors.len() as f64;
+            let p99 = errors[errors.len() * 99 / 100];
+            assert!(mean < 0.5 && p99 < 1.5, "EV {ev}: mean {mean}, p99 {p99}");
+            eprintln!("RAW EV {ev}: mean ΔE00 {mean:.3}, p99 {p99:.3}");
+        }
+        let context = canvas.area.context().unwrap();
+        let (camera, target, fbo, program) = {
+            let state = canvas.state.borrow();
+            let gl = state.objects.as_ref().unwrap();
+            (gl.raw_camera, gl.texture, gl.raw_fbo, gl.raw_program)
+        };
+        canvas.release_source();
+        assert_eq!(std::sync::Arc::strong_count(&frame), 1);
+        window.set_child(None::<&gtk::Widget>);
+        context.make_current();
+        unsafe {
+            assert_eq!(gl::IsTexture(camera), gl::FALSE);
+            assert_eq!(gl::IsTexture(target), gl::FALSE);
+            assert_eq!(gl::IsFramebuffer(fbo), gl::FALSE);
+            assert_eq!(gl::IsProgram(program), gl::FALSE);
+        }
+        window.close();
     }
 
     #[test]

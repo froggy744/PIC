@@ -142,6 +142,7 @@ impl PreviewGeometry {
 }
 
 struct PreviewJob {
+    gpu_raw: bool,
     generation: u64,
     path: String,
     rotation: i32,
@@ -162,7 +163,12 @@ struct PreviewJob {
 /// A finished frame for the editor: generation, size, pixels, where they
 /// came from, whether the RAW stage is already in them, and whether it is a
 /// drag draft.
-type PreviewResult = (u64, u32, u32, Vec<u8>, crate::thumbnail::SourceProvenance, bool, bool);
+type PreviewResult = (u64, u32, u32, PreviewPixels, crate::thumbnail::SourceProvenance, bool, bool);
+
+enum PreviewPixels {
+    Display(Vec<u8>),
+    Camera(Arc<crate::develop::CameraImage>, u16),
+}
 
 /// One rendered editor frame.
 struct PreviewFrame {
@@ -170,6 +176,43 @@ struct PreviewFrame {
     provenance: crate::thumbnail::SourceProvenance,
     raw_stage_applied: bool,
     draft: bool,
+}
+
+fn preview_worker_result(
+    job: &PreviewJob,
+    base_cache: &Arc<Mutex<Vec<PreviewBase>>>,
+    geometry_cache: &mut Option<PreviewGeometry>,
+) -> anyhow::Result<PreviewResult> {
+    if job.gpu_raw && job.raw.is_some() {
+        if let Ok(frame) = crate::develop::camera_image(std::path::Path::new(&job.path), &|| false)
+        {
+            let orientation = crate::thumbnail::exif_orientation(&job.path);
+            let (width, height) = if (5..=8).contains(&orientation) {
+                (frame.height, frame.width)
+            } else {
+                (frame.width, frame.height)
+            };
+            return Ok((
+                job.generation,
+                width,
+                height,
+                PreviewPixels::Camera(frame, orientation),
+                crate::thumbnail::SourceProvenance::Decoded,
+                true,
+                false,
+            ));
+        }
+    }
+    let frame = render_preview_job_sourced(job, base_cache, geometry_cache)?;
+    Ok((
+        job.generation,
+        frame.image.width(),
+        frame.image.height(),
+        PreviewPixels::Display(frame.image.into_raw()),
+        frame.provenance,
+        frame.raw_stage_applied,
+        frame.draft,
+    ))
 }
 
 /// The editor's handle on its preview worker; `None` once the editor closed.
@@ -197,19 +240,7 @@ fn spawn_preview_worker(
             }
 
 
-            let result = render_preview_job_sourced(&job, &base_cache, &mut geometry_cache).map(
-                |frame| {
-                    (
-                        job.generation,
-                        frame.image.width(),
-                        frame.image.height(),
-                        frame.image.into_raw(),
-                        frame.provenance,
-                        frame.raw_stage_applied,
-                        frame.draft,
-                    )
-                },
-            );
+            let result = preview_worker_result(&job, &base_cache, &mut geometry_cache);
 
             // If newer slider requests arrived while this frame was rendering,
             // keep only the newest one. The just-completed frame is stale, but
@@ -450,6 +481,7 @@ mod tests {
             target_height: 100,
             recipe: EditRecipe::default(),
             raw: None,
+            gpu_raw: false,
             draft_step: 1,
             result_sender,
         };
@@ -494,6 +526,7 @@ mod tests {
                     target_height: 120,
                     recipe: recipe.clone(),
                     raw: None,
+                    gpu_raw: false,
                     draft_step: 1,
                     result_sender: sender.clone(),
                 },
@@ -558,6 +591,7 @@ mod tests {
                 target_height,
                 recipe: EditRecipe::default(),
                 raw: None,
+                gpu_raw: false,
                 draft_step: 1,
                 result_sender: sender,
             };
@@ -606,6 +640,7 @@ mod tests {
                     target_height: HEIGHT,
                     recipe,
                     raw: None,
+                    gpu_raw: false,
                     draft_step: 1,
                     result_sender: sender,
                 };
@@ -680,6 +715,7 @@ mod tests {
                 target_height: u32::MAX,
                 recipe: recipe.clone(),
                 raw: recipe.scene2_settings(true),
+                gpu_raw: false,
                 draft_step,
                 result_sender: sender,
             };
@@ -738,6 +774,7 @@ mod tests {
                         target_height,
                         recipe,
                         raw: None,
+                        gpu_raw: false,
                         draft_step: 1,
                         result_sender: sender,
                     };

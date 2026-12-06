@@ -270,7 +270,7 @@ pub(super) fn render_rgba8_draft(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::profile::{Calibration, CameraProfile};
     use super::*;
     use rawler::imgop::xyz::Illuminant;
@@ -278,7 +278,7 @@ mod tests {
     const D65_CAL: CameraMatrix = [[0.9, -0.2, 0.0], [-0.4, 1.2, 0.2], [-0.1, 0.2, 0.8]];
     const A_CAL: CameraMatrix = [[1.05, -0.15, 0.0], [-0.3, 1.15, 0.15], [-0.1, 0.16, 1.10]];
 
-    fn image(pixels: Vec<[f32; 3]>, as_shot_kelvin: f32) -> CameraImage {
+    pub(crate) fn image(pixels: Vec<[f32; 3]>, as_shot_kelvin: f32) -> CameraImage {
         let profile = CameraProfile::new(
             [(Illuminant::A, A_CAL), (Illuminant::D65, D65_CAL)]
                 .into_iter()

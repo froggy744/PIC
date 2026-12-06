@@ -126,6 +126,10 @@ pub(super) fn render(scene: [f32; 3], params: &LookParams) -> [f32; 3] {
     rolled.map(|v| encode_srgb(v * fit))
 }
 
+pub(crate) fn raw_fragment_shader() -> String {
+    format!("#version 150\nconst float knee={KNEE}, shift={RECOVERY_KNEE_SHIFT}, contrast={CONTRAST}, chroma={CHROMA_GAIN}, roll={WHITE_ROLL_START}, threshold={GAMUT_THRESHOLD}, limit={GAMUT_LIMIT}, power={GAMUT_POWER};\n{}", include_str!("scene2.frag"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -115,7 +115,7 @@ impl Scene2Settings {
 /// The developed sensor frame of a RAW file (Scene2 sensor stages), from
 /// the cache when the file, decoder, stages and size are unchanged. Slider
 /// changes reuse it: they never demosaic again.
-fn camera_image(
+pub(crate) fn camera_image(
     path: &std::path::Path,
     cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<std::sync::Arc<sensor::CameraImage>> {
@@ -126,6 +126,25 @@ fn camera_image(
         let raw = decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false)?;
         sensor::develop_camera(raw, cancelled)
     })
+}
+
+#[cfg(test)]
+pub(crate) use pixel::tests::image as test_camera;
+
+#[cfg(test)]
+pub(crate) fn test_camera_render(frame: &CameraImage, settings: Scene2Settings) -> image::RgbaImage {
+    let params = pixel::PixelParams::new(frame, &settings.raw_params()).unwrap();
+    pixel::render_rgba8(frame, &params, &|| false).unwrap()
+}
+
+pub(crate) use sensor::CameraImage;
+pub(crate) use look::raw_fragment_shader;
+
+impl CameraImage {
+    pub(crate) fn uniforms(&self, settings: Scene2Settings) -> anyhow::Result<([[f32; 3]; 3], f32)> {
+        let params = pixel::PixelParams::new(self, &settings.raw_params())?;
+        Ok((params.matrix, params.look.recovery))
+    }
 }
 
 /// Take every developed frame out of the cache (the last viewer pane or

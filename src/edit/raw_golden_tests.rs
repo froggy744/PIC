@@ -312,7 +312,7 @@ fn linear_to_srgb(v: f64) -> u8 {
 }
 
 /// CIEDE2000 colour difference (Sharma, Wu and Dalal 2005).
-fn delta_e2000([l1, a1, b1]: [f64; 3], [l2, a2, b2]: [f64; 3]) -> f64 {
+pub(super) fn delta_e2000([l1, a1, b1]: [f64; 3], [l2, a2, b2]: [f64; 3]) -> f64 {
     use std::f64::consts::PI;
     let c_bar = ((a1 * a1 + b1 * b1).sqrt() + (a2 * a2 + b2 * b2).sqrt()) / 2.0;
     let g = 0.5 * (1.0 - (c_bar.powi(7) / (c_bar.powi(7) + 25f64.powi(7))).sqrt());
@@ -396,7 +396,7 @@ fn scene2_validates_on_real_photos() {
     assert!(s.0.abs_diff(l.0) <= 16 && s.1.abs_diff(l.1) <= 16, "DX frame {s:?} vs {l:?}");
 }
 /// CIE L*a*b* (D65) of an 8-bit sRGB pixel, in f64.
-fn lab(p: &image::Rgba<u8>) -> [f64; 3] {
+pub(super) fn lab(p: &image::Rgba<u8>) -> [f64; 3] {
     let linear = |v: u8| {
         let v = f64::from(v) / 255.0;
         if v <= 0.04045 {

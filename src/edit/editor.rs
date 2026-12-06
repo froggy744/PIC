@@ -1562,6 +1562,7 @@ pub fn build(
                     let (result_sender, receiver) = std::sync::mpsc::channel();
                     let job = PreviewJob {
                             generation: current_generation,
+                            gpu_raw: gpu_base_requested,
                             path,
                             rotation: decode_rotation,
                             target_width,
@@ -1659,25 +1660,29 @@ pub fn build(
                                                 height,
                                             );
                                         }
-                                        let bytes = glib::Bytes::from_owned(pixels);
-                                        let texture = gtk::gdk::MemoryTexture::new(
-                                            width as i32,
-                                            height as i32,
-                                            gtk::gdk::MemoryFormat::R8g8b8a8,
-                                            &bytes,
-                                            width as usize * 4,
-                                        );
+                                        let mut texture = None;
                                         let mut gpu_dimensions = None;
+                                        match pixels {
+                                            PreviewPixels::Display(pixels) => {
+                                                let bytes = glib::Bytes::from_owned(pixels);
+                                                texture = Some(gtk::gdk::MemoryTexture::new(
+                                                    width as i32, height as i32,
+                                                    gtk::gdk::MemoryFormat::R8g8b8a8,
+                                                    &bytes, width as usize * 4,
+                                                ));
+                                                if let Some(canvas) = gpu_canvas.as_ref().filter(|_| gpu_base_requested) {
+                                                    canvas.set_source(&gpu_reference, rotation, &gpu_recipe,
+                                                        width as i32, height as i32, bytes);
+                                                }
+                                            }
+                                            PreviewPixels::Camera(frame, orientation) => {
+                                                if let Some(canvas) = &gpu_canvas {
+                                                    canvas.set_camera_source(&gpu_reference, rotation, &gpu_recipe, frame, orientation);
+                                                }
+                                            }
+                                        }
                                         if let Some(gpu_canvas) = &gpu_canvas {
                                             if gpu_base_requested {
-                                                gpu_canvas.set_source(
-                                                    &gpu_reference,
-                                                    rotation,
-                                                    &gpu_recipe,
-                                                    width as i32,
-                                                    height as i32,
-                                                    bytes.clone(),
-                                                );
                                                 gpu_canvas.set_raw_stage(raw_stage_applied, draft);
                                                 gpu_dimensions = gpu_canvas
                                                     .set_untransformed_geometry_for_rotation(
@@ -1723,7 +1728,7 @@ pub fn build(
                                         }
                                         // Under a stand-in the unadjusted GPU base is never
                                         // seen; skip its (large) texture upload.
-                                        if !(gpu_base_requested && placeholder_active.get()) {
+                                        if let Some(texture) = texture.filter(|_| !(gpu_base_requested && placeholder_active.get())) {
                                             picture.set_paintable(Some(&texture));
                                             // Keep the CPU preview visible until the first
                                             // verified GPU frame has actually been presented.

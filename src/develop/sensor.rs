@@ -19,10 +19,10 @@ use super::profile::{neutral_from_wb, CameraProfile};
 /// Developed sensor data: demosaiced camera RGB (not white-balanced),
 /// normalised so the sensor's white is 1.0, clipped photosites rebuilt
 /// (values may exceed 1.0). Everything a pixel stage needs comes with it.
-pub(super) struct CameraImage {
-    pub(super) width: u32,
-    pub(super) height: u32,
-    pub(super) pixels: Vec<[f32; 3]>,
+pub(crate) struct CameraImage {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pixels: Vec<[f32; 3]>,
     /// The camera neutral the photo was taken with (green = 1); the
     /// camera's D65 white when the file records none.
     pub(super) as_shot_neutral: [f32; 3],

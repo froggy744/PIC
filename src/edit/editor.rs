@@ -22,6 +22,15 @@ pub struct EditEditor {
     /// Keeps the developed RAW frame while the editor is open; dropped with
     /// the editor (`crate::full_resolution`).
     _full_resolution: crate::full_resolution::FullResolutionUse,
+    /// The preview worker and its full-size base frames: the thread ends
+    /// and the frames are freed when the editor drops.
+    preview_worker: PreviewWorker,
+    preview_base_cache: Arc<Mutex<Vec<PreviewBase>>>,
+    /// Closure slots that close `Rc` cycles (a panel's sync closure reaches
+    /// `sync_controls`, which reads the slot); emptied on drop.
+    closure_slots: Vec<Rc<RefCell<Option<Rc<dyn Fn()>>>>>,
+    picture: gtk::Picture,
+    gpu_canvas: Option<LiveGpuCanvas>,
     photo_id: i64,
     back_button: gtk::Button,
     fit_action: Rc<dyn Fn()>,
@@ -40,6 +49,26 @@ pub struct EditEditor {
     preview_ready: Rc<Cell<bool>>,
     placeholder_active: Rc<Cell<bool>>,
     show_placeholder_action: Rc<dyn Fn(&gtk::gdk::Paintable)>,
+}
+
+impl Drop for EditEditor {
+    fn drop(&mut self) {
+        self.preview_worker.borrow_mut().take();
+        self.preview_base_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        for slot in &self.closure_slots {
+            slot.borrow_mut().take();
+        }
+        // Closures that outlive the editor (cycles among its signal
+        // handlers) must not keep its pixels: release the displayed frame
+        // and the GPU source.
+        self.picture.set_paintable(None::<&gtk::gdk::Paintable>);
+        if let Some(gpu_canvas) = &self.gpu_canvas {
+            gpu_canvas.release_source();
+        }
+    }
 }
 
 impl EditEditor {
@@ -816,7 +845,11 @@ pub fn build(
     // reuse the decoded pixels instead of rereading the original.
     let preview_base_cache: Arc<Mutex<Vec<PreviewBase>>> = Arc::new(Mutex::new(Vec::new()));
     // Edit rendering keeps source resolution at every zoom level.
-    let preview_worker = spawn_preview_worker(preview_base_cache.clone());
+    // Owned by the editor (`EditEditor::drop` ends it): closures only
+    // borrow the sender, so no closure that outlives the editor can keep
+    // the worker thread, and the full-size frames it holds, alive.
+    let preview_worker: PreviewWorker =
+        Rc::new(RefCell::new(Some(spawn_preview_worker(preview_base_cache.clone()))));
     let gpu_failed = Rc::new(Cell::new(false));
     let sync_gpu_view: Rc<dyn Fn()> = if let Some(gpu_canvas) = gpu_canvas.clone() {
         let gpu_canvas = gpu_canvas.clone();
@@ -1527,9 +1560,7 @@ pub fn build(
                     }
 
                     let (result_sender, receiver) = std::sync::mpsc::channel();
-                    let worker = &preview_worker;
-                    if worker
-                        .send(PreviewJob {
+                    let job = PreviewJob {
                             generation: current_generation,
                             path,
                             rotation: decode_rotation,
@@ -1539,9 +1570,12 @@ pub fn build(
                             raw,
                             draft_step,
                             result_sender,
-                        })
-                        .is_err()
-                    {
+                        };
+                    let sent = preview_worker
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|worker| worker.send(job).is_ok());
+                    if !sent {
                         busy.stop();
                         busy.set_visible(false);
                         status.set_text("Preview worker stopped");
@@ -3577,6 +3611,11 @@ pub fn build(
     EditEditor {
         root,
         _full_resolution: crate::full_resolution::FullResolutionUse::acquire(),
+        preview_worker,
+        preview_base_cache,
+        closure_slots: vec![sync_overlays_slot, sync_text_slot, forget_drawing_selection_slot],
+        picture: picture.clone(),
+        gpu_canvas: gpu_canvas.clone(),
         photo_id: photo.id(),
         back_button: back,
         fit_action,

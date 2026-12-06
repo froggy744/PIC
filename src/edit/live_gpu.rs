@@ -735,8 +735,18 @@ impl LiveGpuCanvas {
             }
         });
 
+        // The after-paint handler sits on the window's frame clock, which
+        // outlives this canvas: it is disconnected on unrealize, or it would
+        // keep the canvas state (source pixels, the editor's callbacks)
+        // alive for the life of the window.
+        let after_paint: Rc<RefCell<Option<(gtk::gdk::FrameClock, glib::SignalHandlerId)>>> =
+            Rc::default();
         let dispose_state = state.clone();
+        let dispose_after_paint = after_paint.clone();
         area.connect_unrealize(move |area| {
+            if let Some((clock, handler)) = dispose_after_paint.borrow_mut().take() {
+                clock.disconnect(handler);
+            }
             area.make_current();
             if area.error().is_none() {
                 if let Some(objects) = dispose_state.borrow_mut().objects.take() {
@@ -784,7 +794,7 @@ impl LiveGpuCanvas {
         area.connect_realize(move |area| {
             if let Some(clock) = area.frame_clock() {
                 let state = paint_state.clone();
-                clock.connect_after_paint(move |_| {
+                let handler = clock.connect_after_paint(move |_| {
                     let (frame, first_presented) = {
                         let mut state = state.borrow_mut();
                         let frame = state.frame_after_paint.take();
@@ -812,6 +822,9 @@ impl LiveGpuCanvas {
                         }
                     }
                 });
+                if let Some((clock, handler)) = after_paint.borrow_mut().replace((clock, handler)) {
+                    clock.disconnect(handler);
+                }
             }
         });
         area.connect_render(move |area, _context| {
@@ -1288,6 +1301,17 @@ impl LiveGpuCanvas {
         state.last_queued = Some(Instant::now());
         self.area.set_visible(true);
         self.area.queue_render();
+    }
+
+    /// The editor closed: drop the source pixels and overlays (the GL
+    /// objects go on unrealize).
+    pub fn release_source(&self) {
+        let mut state = self.state.borrow_mut();
+        state.source = None;
+        state.key = None;
+        state.overlays.clear();
+        state.overlay_key = None;
+        state.source_revision = state.source_revision.wrapping_add(1);
     }
 
     /// Source pixels are RAW decoded source data, not a CPU cropped image.
@@ -5564,6 +5588,48 @@ mod tests {
     ///
     /// With no reference, CI generates an anonymous high-frequency 3936x2624
     /// fixture instead. Never commit personal photographs to the public repo.
+    /// The editor closes while the window stays open: its canvas, with the
+    /// source pixels and the editor callbacks it holds, must be freed.
+    #[test]
+    #[ignore = "requires a GTK display + OpenGL; run under xvfb-run"]
+    fn a_removed_canvas_frees_its_state_while_the_window_stays_open() {
+        gtk::init().expect("GTK initialization");
+        let window = gtk::Window::new();
+        let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        window.set_child(Some(&holder));
+        window.set_default_size(64, 64);
+        let canvas = LiveGpuCanvas::new();
+        canvas.widget().set_size_request(32, 32);
+        canvas.widget().set_visible(true);
+        holder.append(&canvas.widget());
+        window.present();
+        let context = glib::MainContext::default();
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while !canvas.widget().is_realized() {
+            while context.pending() {
+                context.iteration(false);
+            }
+            assert!(Instant::now() < deadline, "GLArea did not realize");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        canvas.set_source(
+            "test://lifecycle",
+            0,
+            &EditRecipe::default(),
+            2,
+            2,
+            glib::Bytes::from_owned(vec![255u8; 16]),
+        );
+        let state = Rc::downgrade(&canvas.state);
+        holder.remove(&canvas.widget());
+        drop(canvas);
+        while context.pending() {
+            context.iteration(false);
+        }
+        assert!(state.upgrade().is_none(), "the window's frame clock kept the canvas state");
+        window.close();
+    }
+
     #[test]
     #[ignore = "requires a GTK display + OpenGL; run under xvfb-run"]
     fn gtk_gl_area_full_resolution_sharpness_regression() {

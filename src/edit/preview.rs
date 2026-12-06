@@ -172,6 +172,9 @@ struct PreviewFrame {
     draft: bool,
 }
 
+/// The editor's handle on its preview worker; `None` once the editor closed.
+type PreviewWorker = Rc<RefCell<Option<std::sync::mpsc::Sender<PreviewJob>>>>;
+
 fn spawn_preview_worker(
     base_cache: Arc<Mutex<Vec<PreviewBase>>>,
 ) -> std::sync::mpsc::Sender<PreviewJob> {

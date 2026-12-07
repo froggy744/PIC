@@ -397,6 +397,7 @@ mod tests {
             cover_frame: None,
             cover_photo_id: None,
             rules: None,
+            system: None,
         }
     }
 

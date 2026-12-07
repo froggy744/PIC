@@ -2437,6 +2437,38 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         }));
     }
     settings_window_for_home.connect_start_on_home(sync_home_start_pin);
+    // Hero options on Home: per-library settings and the Library Hero album.
+    {
+        use crate::library_home::HeroCommand;
+        let context = action_context.clone();
+        let window = window.downgrade();
+        library_home.connect_hero_command(Rc::new(move |command| {
+            let connection = context.connection.borrow();
+            match command {
+                HeroCommand::Pin(ids) => db::set_library_hero_pin(&connection, &ids),
+                HeroCommand::Unpin => db::set_library_hero_pin(&connection, &[]),
+                HeroCommand::Shuffle => db::shuffle_library_hero(&connection).map(|_| ()),
+                HeroCommand::Reset => db::reset_library_hero(&connection),
+                HeroCommand::OpenAlbum => {
+                    let created = db::library_hero_album_id(&connection)
+                        .map_err(|error| error.to_string())?
+                        .is_none();
+                    let album_id = db::ensure_library_hero_album(&connection)
+                        .map_err(|error| error.to_string())?;
+                    drop(connection);
+                    if created {
+                        albums_edited(&context);
+                    }
+                    if let Some(window) = window.upgrade() {
+                        let _ = gtk::prelude::WidgetExt::activate_action(
+                            &window, OPEN_ALBUM_ACTION, Some(&album_id.to_variant()));
+                    }
+                    return Ok(());
+                }
+            }
+            .map_err(|error| error.to_string())
+        }));
+    }
     main_stack.set_visible_child_name(if initial_filter == sidebar::SidebarFilter::Library {
         "library"
     } else if initial_filter == sidebar::SidebarFilter::Albums {

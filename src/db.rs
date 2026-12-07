@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS albums (
   created_at INTEGER NOT NULL DEFAULT 0,
   cover_frame TEXT,
   cover_photo_id INTEGER REFERENCES photos(id) ON DELETE SET NULL,
-  rules TEXT
+  rules TEXT,
+  system TEXT
 );
 CREATE TABLE IF NOT EXISTS album_photos (
   album_id INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
@@ -182,9 +183,16 @@ pub struct Album {
     /// Smart Album rules (`filters::AlbumRules` JSON). `None` is a manual
     /// album with explicit `album_photos` membership.
     pub rules: Option<String>,
+    /// A system album PIC owns (`LIBRARY_HERO_ALBUM`): photos come and go
+    /// normally, but it can never be renamed or deleted.
+    pub system: Option<String>,
 }
 
 impl Album {
+    pub fn is_system(&self) -> bool {
+        self.system.is_some()
+    }
+
     /// A Smart Album is a read-only photo source: its rules choose its
     /// photos, which can never be added by hand.
     pub fn is_smart(&self) -> bool {

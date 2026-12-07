@@ -3501,6 +3501,11 @@ fn append_album_filter(list: &gtk::ListBox, album: &Album, on_delete: &Rc<dyn Fn
         row.add_css_class("smart-album-row");
         row.set_tooltip_text(Some("Smart Album"));
     }
+    // PIC's own albums (Library Hero) cannot be deleted, so have no menu.
+    if album.is_system() {
+        row.set_tooltip_text(Some("Photos chosen for the Library Hero on Home"));
+        return;
+    }
     let album_id = album.id;
     let smart = album.is_smart();
     let on_delete = on_delete.clone();
@@ -4025,6 +4030,7 @@ mod tests {
                 cover_frame: None,
                 cover_photo_id: None,
                 rules: None,
+                system: None,
             },
             &on_delete,
         );

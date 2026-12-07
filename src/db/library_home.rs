@@ -1,10 +1,28 @@
 pub const HOME_PREVIEW_LIMIT: i64 = 20;
+/// The pinned Library Hero: one photo id (the original "Set as Library
+/// Hero" format, still read as-is) or up to three comma-separated ids, the
+/// first being the primary photo.
 pub const LIBRARY_HERO_SETTING_KEY: &str = "library-hero-photo-id";
+/// Shuffle Hero's seed; absent or 0 is the default automatic choice.
+pub const LIBRARY_HERO_SHUFFLE_KEY: &str = "library-hero-shuffle";
+/// `albums.system` of the Library Hero album.
+pub const LIBRARY_HERO_ALBUM: &str = "library-hero";
+pub const LIBRARY_HERO_ALBUM_NAME: &str = "Library Hero";
+/// A hero shows at most three photos.
+pub const LIBRARY_HERO_MAX_PHOTOS: usize = 3;
+/// Hero album photos whose cached previews Home loads per refresh. The
+/// album itself is unbounded; Shuffle Hero draws a different sample.
+pub const HERO_ALBUM_SAMPLE: i64 = 16;
 pub const SCRAPBOOK_ALBUM_LIMIT: i64 = 200;
 pub const SCRAPBOOK_STRIP_LIMIT: i64 = 100;
 
 pub struct LibraryHomeData {
-    pub hero_photo: Option<Photo>,
+    /// Pinned hero photos (Set as Hero, Pin Hero), primary first; missing
+    /// and trashed photos are already dropped.
+    pub hero_pinned: Vec<Photo>,
+    /// A bounded sample of the Library Hero album, in Shuffle Hero order.
+    pub hero_album: Vec<Photo>,
+    pub hero_shuffle: u64,
     pub photo_count: i64,
     pub favorite_count: i64,
     pub folder_count: i64,
@@ -103,14 +121,21 @@ pub fn library_home_data_for_album(
         } else {
             (added.clone(), "Recently Added".to_string(), added.len() as i64)
         };
-    let hero_photo = setting(connection, LIBRARY_HERO_SETTING_KEY)?
-        .and_then(|value| value.parse::<i64>().ok())
-        .map(|id| photo(connection, id))
-        .transpose()?
-        .flatten()
-        .filter(|photo| !photo.trashed);
+    let mut hero_pinned = Vec::new();
+    for id in library_hero_pin(connection)? {
+        if let Some(photo) = photo(connection, id)?.filter(|photo| !photo.trashed) {
+            hero_pinned.push(photo);
+        }
+    }
+    let hero_shuffle = library_hero_shuffle(connection)?;
+    let hero_album = match library_hero_album_id(connection)? {
+        Some(album_id) => hero_album_sample(connection, album_id, hero_shuffle)?,
+        None => Vec::new(),
+    };
     Ok(LibraryHomeData {
-        hero_photo,
+        hero_pinned,
+        hero_album,
+        hero_shuffle,
         scrapbook_albums,
         scrapbook_album_id,
         photo_count: connection.query_row("SELECT COUNT(*) FROM photos WHERE trashed=0", [], |r| r.get(0))?,
@@ -126,6 +151,126 @@ pub fn library_home_data_for_album(
     })
 }
 
+/// The Library Hero album of this library, if it was ever created.
+pub fn library_hero_album_id(connection: &Connection) -> Result<Option<i64>> {
+    Ok(connection
+        .query_row(
+            "SELECT id FROM albums WHERE system = ?1 ORDER BY id LIMIT 1",
+            [LIBRARY_HERO_ALBUM],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// The Library Hero album, created the first time it is needed. A user
+/// album that already has the name keeps it; the system album then takes
+/// the first free numbered name instead.
+pub fn ensure_library_hero_album(connection: &Connection) -> Result<i64> {
+    if let Some(id) = library_hero_album_id(connection)? {
+        return Ok(id);
+    }
+    let name = (1..)
+        .map(|n| if n == 1 {
+            LIBRARY_HERO_ALBUM_NAME.to_string()
+        } else {
+            format!("{LIBRARY_HERO_ALBUM_NAME} ({n})")
+        })
+        .find(|name| check_new_album_name(connection, name).is_ok())
+        .expect("an unused album name exists");
+    connection.execute(
+        "INSERT INTO albums(name, created_at, system)
+         VALUES (?1, CAST(strftime('%s', 'now') AS INTEGER), ?2)",
+        params![name, LIBRARY_HERO_ALBUM],
+    )?;
+    Ok(connection.last_insert_rowid())
+}
+
+/// Add photos to the Library Hero album, creating it if needed. Returns the
+/// album id and how many photos were new to it.
+pub fn add_photos_to_library_hero(connection: &Connection, photo_ids: &[i64]) -> Result<(i64, usize)> {
+    let album_id = ensure_library_hero_album(connection)?;
+    let added = add_photos_to_album(connection, album_id, photo_ids)?;
+    Ok((album_id, added))
+}
+
+/// The pinned hero photo ids, primary first, without duplicates. Reads the
+/// original single-id value unchanged.
+pub fn library_hero_pin(connection: &Connection) -> Result<Vec<i64>> {
+    Ok(setting(connection, LIBRARY_HERO_SETTING_KEY)?
+        .map(|value| parse_hero_pin(&value))
+        .unwrap_or_default())
+}
+
+fn parse_hero_pin(value: &str) -> Vec<i64> {
+    let mut ids = Vec::new();
+    for id in value.split(',').filter_map(|part| part.trim().parse::<i64>().ok()) {
+        if !ids.contains(&id) && ids.len() < LIBRARY_HERO_MAX_PHOTOS {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+/// Pin these photos as the hero, primary first (at most three are kept).
+/// An empty list unpins.
+pub fn set_library_hero_pin(connection: &Connection, photo_ids: &[i64]) -> Result<()> {
+    let value = photo_ids
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let ids = parse_hero_pin(&value);
+    if ids.is_empty() {
+        return delete_setting(connection, LIBRARY_HERO_SETTING_KEY);
+    }
+    let value = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    set_setting(connection, LIBRARY_HERO_SETTING_KEY, &value)
+}
+
+pub fn library_hero_shuffle(connection: &Connection) -> Result<u64> {
+    Ok(setting(connection, LIBRARY_HERO_SHUFFLE_KEY)?
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0))
+}
+
+/// Shuffle Hero: the next seed, which draws a different album sample and a
+/// different automatic choice.
+pub fn shuffle_library_hero(connection: &Connection) -> Result<u64> {
+    // Stays far below SQLite's integer range in the sample ordering.
+    let next = library_hero_shuffle(connection)? % 1_000_000 + 1;
+    set_setting(connection, LIBRARY_HERO_SHUFFLE_KEY, &next.to_string())?;
+    Ok(next)
+}
+
+/// Reset to Automatic: no pin, no shuffle. The album keeps its photos.
+pub fn reset_library_hero(connection: &Connection) -> Result<()> {
+    delete_setting(connection, LIBRARY_HERO_SETTING_KEY)?;
+    delete_setting(connection, LIBRARY_HERO_SHUFFLE_KEY)
+}
+
+/// Up to `HERO_ALBUM_SAMPLE` non-trashed album photos: the most recently
+/// added first, or a seeded permutation after Shuffle Hero.
+fn hero_album_sample(connection: &Connection, album_id: i64, seed: u64) -> Result<Vec<Photo>> {
+    // SQLite has no XOR: (h | k) - (h & k). The hash mixes the id so each
+    // seed is a different permutation, not a rotation of one order.
+    let order = if seed == 0 {
+        "ap.rowid DESC".to_string()
+    } else {
+        let key = (seed.wrapping_mul(2_654_435_761) % 4_294_967_291) as i64;
+        format!(
+            "(((p.id * 2246822519) % 4294967291) | {key}) - (((p.id * 2246822519) % 4294967291) & {key}), p.id"
+        )
+    };
+    let mut query = connection.prepare(&format!(
+        "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias
+         FROM album_photos ap JOIN photos p ON p.id=ap.photo_id
+         LEFT JOIN folders f ON f.id=p.folder_id
+         WHERE ap.album_id=?1 AND p.trashed=0 ORDER BY {order} LIMIT ?2"
+    ))?;
+    let rows = query.query_map(params![album_id, HERO_ALBUM_SAMPLE], photo_from_row)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 #[cfg(test)]
 mod home_tests {
     use super::*;
@@ -138,12 +283,63 @@ mod home_tests {
             c.execute("INSERT INTO photos(id,path,added_at) VALUES (?1,?2,?1)",
                 params![id, format!("/tmp/hero-{id}.jpg")]).unwrap();
         }
+        let pinned = |c: &Connection| {
+            library_home_data(c).unwrap().hero_pinned.iter().map(|p| p.id).collect::<Vec<_>>()
+        };
+        // The original single-id value is read unchanged.
         set_setting(&c, LIBRARY_HERO_SETTING_KEY, "1").unwrap();
-        assert_eq!(library_home_data(&c).unwrap().hero_photo.unwrap().id, 1);
+        assert_eq!(pinned(&c), vec![1]);
         c.execute("UPDATE photos SET trashed=1 WHERE id=1", []).unwrap();
-        assert!(library_home_data(&c).unwrap().hero_photo.is_none());
+        assert!(pinned(&c).is_empty());
         delete_setting(&c, LIBRARY_HERO_SETTING_KEY).unwrap();
-        assert!(library_home_data(&c).unwrap().hero_photo.is_none());
+        assert!(pinned(&c).is_empty());
+        // A pinned composition: primary first, duplicates and extras dropped,
+        // missing photos skipped.
+        set_library_hero_pin(&c, &[3, 2, 3, 999, 4, 5]).unwrap();
+        assert_eq!(setting(&c, LIBRARY_HERO_SETTING_KEY).unwrap().as_deref(), Some("3,2,999"));
+        assert_eq!(pinned(&c), vec![3, 2]);
+        set_library_hero_pin(&c, &[]).unwrap();
+        assert!(setting(&c, LIBRARY_HERO_SETTING_KEY).unwrap().is_none());
+    }
+
+    #[test]
+    fn library_hero_album_is_created_once_protected_and_sampled() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        for id in 1..=30_i64 {
+            c.execute("INSERT INTO photos(id,path,added_at) VALUES (?1,?2,?1)",
+                params![id, format!("/tmp/hero-{id}.jpg")]).unwrap();
+        }
+        // A user album already holding the name keeps it.
+        create_album(&c, "Library Hero").unwrap();
+        assert!(library_hero_album_id(&c).unwrap().is_none());
+        let (album_id, added) = add_photos_to_library_hero(&c, &(1..=20).collect::<Vec<_>>()).unwrap();
+        assert_eq!(added, 20);
+        let (again, added) = add_photos_to_library_hero(&c, &[1, 21]).unwrap();
+        assert_eq!((again, added), (album_id, 1));
+        let album = albums(&c).unwrap().into_iter().find(|a| a.id == album_id).unwrap();
+        assert_eq!(album.name, "Library Hero (2)");
+        assert!(album.is_system());
+        assert_eq!(album.photo_count, 21);
+        assert!(rename_album(&c, album_id, "Mine").is_err());
+        assert!(delete_album(&c, album_id).is_err());
+        assert!(library_hero_album_id(&c).unwrap() == Some(album_id));
+        // Photos are removed normally; trashed ones never reach the hero.
+        remove_photos_from_album(&c, album_id, &[2]).unwrap();
+        c.execute("UPDATE photos SET trashed=1 WHERE id=3", []).unwrap();
+        let data = library_home_data(&c).unwrap();
+        assert_eq!(data.hero_album.len(), HERO_ALBUM_SAMPLE as usize);
+        assert_eq!(data.hero_album[0].id, 21, "most recently added first");
+        assert!(!data.hero_album.iter().any(|p| p.id == 2 || p.id == 3));
+        // Shuffle draws another sample of the whole album; Reset restores it.
+        let first: Vec<_> = data.hero_album.iter().map(|p| p.id).collect();
+        shuffle_library_hero(&c).unwrap();
+        let shuffled: Vec<_> = library_home_data(&c).unwrap().hero_album.iter().map(|p| p.id).collect();
+        assert_eq!(shuffled.len(), first.len());
+        assert_ne!(shuffled, first);
+        reset_library_hero(&c).unwrap();
+        let reset: Vec<_> = library_home_data(&c).unwrap().hero_album.iter().map(|p| p.id).collect();
+        assert_eq!(reset, first);
     }
 
     #[test]

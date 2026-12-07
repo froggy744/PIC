@@ -1,6 +1,6 @@
 /// Columns `album_from_row` reads, for a query over `albums a` whose fourth
 /// column is the manual membership count.
-const ALBUM_COLUMNS: &str = "a.id,a.name,a.created_at,COUNT(p.id),a.cover_frame,a.cover_photo_id,a.rules";
+const ALBUM_COLUMNS: &str = "a.id,a.name,a.created_at,COUNT(p.id),a.cover_frame,a.cover_photo_id,a.rules,a.system";
 
 fn album_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Album> {
     Ok(Album {
@@ -11,6 +11,7 @@ fn album_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Album> {
         cover_frame: row.get(4)?,
         cover_photo_id: row.get(5)?,
         rules: row.get(6)?,
+        system: row.get(7)?,
     })
 }
 
@@ -263,6 +264,7 @@ fn insert_album(connection: &Connection, name: &str, rules: Option<String>) -> R
         cover_frame: None,
         cover_photo_id: None,
         rules,
+        system: None,
     })
 }
 
@@ -333,6 +335,7 @@ pub fn rename_album(connection: &Connection, album_id: i64, name: &str) -> Resul
     if name.is_empty() {
         anyhow::bail!("album name cannot be blank");
     }
+    ensure_user_album(connection, album_id)?;
     let updated = connection.execute(
         "UPDATE albums SET name = ?1 WHERE id = ?2",
         params![name, album_id],
@@ -399,7 +402,22 @@ pub fn clear_all_album_cover_photos(connection: &Connection) -> Result<usize> {
     )?)
 }
 
+/// System albums (Library Hero) belong to PIC: never renamed or deleted.
+fn ensure_user_album(connection: &Connection, album_id: i64) -> Result<()> {
+    let system = connection
+        .query_row("SELECT system FROM albums WHERE id = ?1", [album_id], |row| {
+            row.get::<_, Option<String>>(0)
+        })
+        .optional()?
+        .flatten();
+    if system.is_some() {
+        anyhow::bail!("this album belongs to PIC and cannot be renamed or deleted");
+    }
+    Ok(())
+}
+
 pub fn delete_album(connection: &Connection, album_id: i64) -> Result<()> {
+    ensure_user_album(connection, album_id)?;
     connection.execute("DELETE FROM albums WHERE id = ?1", [album_id])?;
     Ok(())
 }

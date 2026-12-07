@@ -202,6 +202,29 @@ fn home_page_sections_navigation_and_favorite_refresh() {
         SidebarFilter::All, SidebarFilter::RecentlyAdded, SidebarFilter::History,
         SidebarFilter::Favorites, SidebarFilter::Albums,
     ]);
+    // Hero options reach the window's handler; Shuffle is offered unpinned.
+    let commands = Rc::new(std::cell::RefCell::new(Vec::new()));
+    {
+        let commands = commands.clone();
+        home.connect_hero_command(Rc::new(move |command| {
+            commands.borrow_mut().push(match command {
+                HeroCommand::Pin(_) => "pin",
+                HeroCommand::Unpin => "unpin",
+                HeroCommand::Shuffle => "shuffle",
+                HeroCommand::OpenAlbum => "open-album",
+                HeroCommand::Reset => "reset",
+            });
+            Ok(())
+        }));
+    }
+    let hero_menu = buttons.iter().find(|b| b.has_css_class("home-cinema-hero-menu")).unwrap();
+    hero_menu.emit_clicked();
+    for action in ["hero.shuffle", "hero.open-album", "hero.pin"] {
+        WidgetExt::activate_action(hero_menu, action, None).unwrap();
+    }
+    // The fixture's photos are offline (no cached previews), so the hero is
+    // empty and there is nothing to pin.
+    assert_eq!(*commands.borrow(), vec!["shuffle", "open-album"]);
     db::set_favorite(&connection, 2, true).unwrap();
     wait_for(&|| summary_contains("2 favourites"));
     if let Some(path) = std::env::var_os("PIC_HOME_SCREENSHOT") {

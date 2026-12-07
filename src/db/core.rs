@@ -323,6 +323,10 @@ fn migrate_album_schema(connection: &Connection) -> Result<()> {
     if !columns.iter().any(|column| column == "rules") {
         connection.execute("ALTER TABLE albums ADD COLUMN rules TEXT", [])?;
     }
+    // System albums (Library Hero): NULL keeps every existing album the user's.
+    if !columns.iter().any(|column| column == "system") {
+        connection.execute("ALTER TABLE albums ADD COLUMN system TEXT", [])?;
+    }
 
     let foreign_key_count: i64 = connection.query_row(
         "SELECT COUNT(*) FROM pragma_foreign_key_list('album_photos')",

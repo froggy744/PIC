@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use anyhow::Context;
 use gtk::prelude::*;
-use gtk::gdk::prelude::GdkCairoContextExt;
 use gtk4 as gtk;
 
 use crate::{db, photo_object::PhotoObject, sidebar::SidebarFilter, thumbnail_display};
 
+mod hero;
 mod scrapbook;
 mod setup;
 pub(crate) use setup::HomeSetupActions;
@@ -72,15 +72,42 @@ struct Snapshot {
 }
 
 struct CinematicHome {
-    hero: gtk::Picture,
-    portrait: gtk::DrawingArea,
-    portrait_image: Rc<std::cell::RefCell<Option<gtk::gdk_pixbuf::Pixbuf>>>,
+    /// Draws the hero photographs: one cinematic photo or a diagonal collage.
+    hero: gtk::DrawingArea,
+    hero_photos: Rc<std::cell::RefCell<Vec<gtk::gdk_pixbuf::Pixbuf>>>,
+    /// What the hero shows now, with the preview each photo was drawn from,
+    /// so an unchanged refresh does not rebuild it.
+    shown: std::cell::RefCell<Vec<(i64, usize)>>,
+    hero_state: Rc<HeroState>,
+    hero_menu: gtk::Button,
     cards: Vec<gtk::Picture>,
     summary: gtk::Label,
     resume: gtk::Button,
     latest_edit: Rc<Cell<Option<i64>>>,
     start_on_home: gtk::Button,
 }
+
+/// What the hero options menu needs from the last snapshot.
+#[derive(Default)]
+struct HeroState {
+    pinned: Cell<bool>,
+    shuffled: Cell<bool>,
+    shown: std::cell::RefCell<Vec<i64>>,
+}
+
+/// A hero options command, carried out by the window with the library's
+/// own connection; Home refreshes afterwards.
+pub enum HeroCommand {
+    /// Keep these photos (primary first) as the hero.
+    Pin(Vec<i64>),
+    Unpin,
+    Shuffle,
+    /// Open the Library Hero album, creating it if needed.
+    OpenAlbum,
+    Reset,
+}
+
+pub type HeroCommandHandler = Rc<dyn Fn(HeroCommand) -> Result<(), String>>;
 
 pub struct LibraryHome {
     pub root: gtk::ScrolledWindow,
@@ -96,6 +123,7 @@ pub struct LibraryHome {
     help_return: Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>>,
     start_on_home: gtk::Button,
     start_on_home_changed: Rc<std::cell::RefCell<Option<StartOnHomeChanged>>>,
+    hero_command: Rc<std::cell::RefCell<Option<HeroCommandHandler>>>,
 }
 
 struct HomeRequest {
@@ -131,6 +159,8 @@ impl LibraryHome {
         content.set_margin_end(28);
         let cinematic = CinematicHome::new(&root, &content, &navigate, &edit_photo);
         let start_on_home = cinematic.start_on_home.clone();
+        let hero_menu = cinematic.hero_menu.clone();
+        let hero_state = cinematic.hero_state.clone();
         let start_on_home_changed: Rc<std::cell::RefCell<Option<StartOnHomeChanged>>> =
             Rc::new(std::cell::RefCell::new(None));
         {
@@ -240,6 +270,24 @@ impl LibraryHome {
                 }
             });
         }
+        let hero_command: Rc<std::cell::RefCell<Option<HeroCommandHandler>>> = Rc::default();
+        {
+            let pending = pending.clone();
+            let requests = requests.clone();
+            let database = database.clone();
+            let scrapbook = scrapbook.clone();
+            let refresh: Rc<dyn Fn()> = Rc::new(move || {
+                let request = HomeRequest {
+                    database: database.borrow().clone(),
+                    force: true,
+                    scrapbook_album_id: scrapbook.active_album(),
+                };
+                if requests.try_send(request).is_ok() {
+                    pending.set(true);
+                }
+            });
+            install_hero_menu(&hero_menu, hero_state, hero_command.clone(), refresh);
+        }
         let weak_root = root.downgrade();
         let database_for_tick = database.clone();
         let requests_for_tick = requests.clone();
@@ -340,7 +388,14 @@ impl LibraryHome {
             has_photos,
             start_on_home,
             start_on_home_changed,
+            hero_command,
         }
+    }
+
+    /// Carries out the hero options menu (Pin, Shuffle, Open Hero Album,
+    /// Reset); an error is shown and nothing changes.
+    pub fn connect_hero_command(&self, handler: HeroCommandHandler) {
+        self.hero_command.replace(Some(handler));
     }
 
     /// Called when the user pins or unpins Home as this library's start
@@ -494,7 +549,8 @@ fn worker(
                 .chain(data.albums.iter().filter_map(|(_, cover)| cover.as_ref()))
                 .chain(data.scrapbook_albums.iter().filter_map(|(_, cover)| cover.as_ref()))
                 .chain(&data.scrapbook_photos)
-                .chain(data.hero_photo.iter())
+                .chain(&data.hero_pinned)
+                .chain(&data.hero_album)
             {
                 let path =
                     crate::thumbnail::cache_path(&photo.path, photo.mtime, photo.size_bytes)?;
@@ -555,57 +611,26 @@ impl CinematicHome {
         hero_frame.set_hexpand(true);
         hero_frame.set_vexpand(false);
 
-        // The photograph fills the hero instead of occupying a separate tile.
-        // Portraits use a soft extension of the same cached image underneath
-        // a full-height, softly feathered foreground.
+        // The photographs fill the hero's right side at their own
+        // proportions (cropped to cover, never padded or blurred); see
+        // `hero`. Everything comes from the existing preview cache.
         let backing = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let hero = gtk::Picture::new();
-        hero.set_can_shrink(true);
-        hero.set_content_fit(gtk::ContentFit::Cover);
-        hero.set_size_request(1, 1);
+        hero_frame.set_child(Some(&backing));
+        let hero = gtk::DrawingArea::new();
         hero.set_hexpand(true);
         hero.set_vexpand(true);
-        hero_frame.set_child(Some(&backing));
-        hero_frame.add_overlay(&hero);
         hero.set_halign(gtk::Align::Fill);
         hero.set_valign(gtk::Align::Fill);
         hero.set_can_target(false);
-
-        let portrait = gtk::DrawingArea::new();
-        portrait.set_halign(gtk::Align::Fill);
-        portrait.set_valign(gtk::Align::Fill);
-        portrait.set_can_target(false);
-        portrait.set_visible(false);
-        let portrait_image = Rc::new(std::cell::RefCell::new(None::<gtk::gdk_pixbuf::Pixbuf>));
+        let hero_photos = Rc::new(std::cell::RefCell::new(Vec::<gtk::gdk_pixbuf::Pixbuf>::new()));
         {
-            let image = portrait_image.clone();
-            portrait.set_draw_func(move |_, cr, width, height| {
-                let image = image.borrow();
-                let Some(pixbuf) = image.as_ref() else { return; };
-                if width <= 0 || height <= 0 { return; }
-                let h = f64::from(height);
-                let w = h * f64::from(pixbuf.width()) / f64::from(pixbuf.height());
-                let x = (f64::from(width) * 0.77 - w * 0.5).clamp(0.0, (f64::from(width) - w).max(0.0));
-                // Paint at native aspect ratio and feather both vertical edges.
-                cr.push_group();
-                if cr.save().is_ok() {
-                    cr.translate(x, 0.0);
-                    cr.scale(w / f64::from(pixbuf.width()), h / f64::from(pixbuf.height()));
-                    cr.set_source_pixbuf(pixbuf, 0.0, 0.0);
-                    cr.rectangle(0.0, 0.0, f64::from(pixbuf.width()), f64::from(pixbuf.height()));
-                    let _ = cr.fill();
-                    let _ = cr.restore();
-                }
-                if let Ok(pattern) = cr.pop_group() {
-                    let mask = gtk::cairo::LinearGradient::new(x, 0.0, x + w, 0.0);
-                    for (stop, alpha) in [(0.0, 0.0), (0.16, 1.0), (0.84, 1.0), (1.0, 0.0)] {
-                        mask.add_color_stop_rgba(stop, 0.0, 0.0, 0.0, alpha);
-                    }
-                    if cr.set_source(&pattern).is_ok() { let _ = cr.mask(&mask); }
-                }
+            let photos = hero_photos.clone();
+            hero.set_draw_func(move |area, cr, width, height| {
+                let page = page_color(area.upcast_ref());
+                hero::draw(cr, f64::from(width), f64::from(height), page, &photos.borrow());
             });
         }
-        hero_frame.add_overlay(&portrait);
+        hero_frame.add_overlay(&hero);
 
         // Draw the fade across the actual hero allocation. A CSS gradient on
         // an empty overlay box did not reliably cover the photograph.
@@ -618,16 +643,7 @@ impl CinematicHome {
         gradient.set_draw_func(|area, cr, width, height| {
             // The left copy area follows PIC's page colour. The photograph
             // remains untouched on the right, with only a narrow transition.
-            let color = crate::coverflow::lookup_theme_color(area.upcast_ref(), "theme_bg_color")
-                .or_else(|| crate::coverflow::lookup_theme_color(area.upcast_ref(), "window_bg_color"))
-                .unwrap_or_else(|| {
-                    if libadwaita::StyleManager::default().is_dark() {
-                        gtk::gdk::RGBA::new(0.12, 0.12, 0.12, 1.0)
-                    } else {
-                        gtk::gdk::RGBA::new(0.97, 0.97, 0.97, 1.0)
-                    }
-                });
-            let (r, g, b) = (f64::from(color.red()), f64::from(color.green()), f64::from(color.blue()));
+            let (r, g, b) = page_color(area.upcast_ref());
             let fade = gtk::cairo::LinearGradient::new(0.0, 0.0, f64::from(width), 0.0);
             for (stop, alpha) in [(0.0, 1.0), (0.36, 1.0), (0.43, 0.92), (0.52, 0.38), (0.62, 0.0), (1.0, 0.0)] {
                 fade.add_color_stop_rgba(stop, r, g, b, alpha);
@@ -712,6 +728,15 @@ impl CinematicHome {
         start_on_home.set_valign(gtk::Align::Center);
         show_start_on_home(&start_on_home, false);
         actions.append(&start_on_home);
+        // Hero options: a plain button like the pin, opening a menu.
+        let hero_menu = gtk::Button::new();
+        hero_menu.set_child(Some(&gtk::Image::from_icon_name("image-x-generic-symbolic")));
+        hero_menu.add_css_class("home-cinema-action");
+        hero_menu.add_css_class("home-cinema-hero-menu");
+        hero_menu.set_valign(gtk::Align::Center);
+        hero_menu.set_tooltip_text(Some("Hero options"));
+        hero_menu.update_property(&[gtk::accessible::Property::Label("Hero options")]);
+        actions.append(&hero_menu);
         copy.append(&actions);
         hero_frame.add_overlay(&copy);
         content.append(&hero_frame);
@@ -776,6 +801,7 @@ impl CinematicHome {
         let weak_content = content.downgrade();
         let resume_for_resize = resume.clone();
         let pin_for_resize = start_on_home.clone();
+        let hero_menu_for_resize = hero_menu.clone();
         let previous = Cell::new((0, 0));
         let previous_logo_width = Cell::new(180);
         let previous_dark_page = Cell::new(dark_page);
@@ -826,6 +852,7 @@ impl CinematicHome {
             browse.set_size_request(-1, px(36.0));
             resume_for_resize.set_size_request(-1, px(36.0));
             pin_for_resize.set_size_request(px(36.0), px(36.0));
+            hero_menu_for_resize.set_size_request(px(36.0), px(36.0));
             row.set_spacing(px(14.0));
             for frame in &frames {
                 frame.set_size_request(1, px(145.0));
@@ -833,57 +860,23 @@ impl CinematicHome {
             hero_frame.set_size_request(-1, px(340.0));
             glib::ControlFlow::Continue
         });
-        Self { hero, portrait, portrait_image, cards, summary, resume, latest_edit, start_on_home }
+        Self {
+            hero,
+            hero_photos,
+            shown: Default::default(),
+            hero_state: Default::default(),
+            hero_menu,
+            cards,
+            summary,
+            resume,
+            latest_edit,
+            start_on_home,
+        }
     }
 
     fn populate(&self, snapshot: &Snapshot) {
         let data = &snapshot.data;
-        // Prefer landscape compositions close to the wide hero aspect ratio.
-        // A favourite wins among similarly suitable images. Never read originals.
-        let automatic = data.favorites.iter().map(|photo| (photo, true))
-            .chain(data.added.iter().map(|photo| (photo, false)))
-            .chain(data.edited.iter().map(|photo| (photo, false)))
-            .filter_map(|(photo, favorite)| {
-                snapshot.images.get(&photo.id).map(|image| (image, favorite))
-            })
-            .max_by_key(|(image, favorite)| {
-                let aspect = f64::from(image.width) / f64::from(image.height.max(1));
-                let suitability = if aspect >= 1.65 && aspect <= 3.8 { 3 }
-                    else if aspect >= 1.3 { 2 }
-                    else if aspect >= 1.0 { 1 } else { 0 };
-                (!strong_magenta_cast(image), suitability, *favorite, -((aspect - 2.5).abs() * 100.0) as i64,
-                    i64::from(image.width) * i64::from(image.height))
-            })
-            .map(|(image, _)| image);
-        let featured = data.hero_photo.as_ref()
-            .and_then(|photo| snapshot.images.get(&photo.id))
-            .or(automatic);
-        // A portrait gets a blurred full-width backdrop and a sharp,
-        // feathered foreground. All inputs come from the existing cache.
-        if let Some(image) = featured.filter(|image| image.height > image.width) {
-            let bytes = glib::Bytes::from_owned(image.pixels.clone());
-            let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_bytes(
-                &bytes, gtk::gdk_pixbuf::Colorspace::Rgb, true, 8,
-                image.width, image.height, image.width * 4,
-            );
-            let rgba = image::RgbaImage::from_raw(image.width as u32, image.height as u32, image.pixels.clone());
-            if let Some(rgba) = rgba {
-                // Downsample before blurring: bounded work even on large caches.
-                let small = image::imageops::resize(&rgba, 96, 144, image::imageops::FilterType::Triangle);
-                let soft = image::imageops::blur(&small, 12.0);
-                let preview = Arc::new(PreviewImage { width: 96, height: 144, pixels: soft.into_raw() });
-                set_picture(&self.hero, Some(&preview));
-            } else {
-                set_picture(&self.hero, featured);
-            }
-            self.portrait_image.replace(Some(pixbuf));
-            self.portrait.set_visible(true);
-            self.portrait.queue_draw();
-        } else {
-            self.portrait_image.replace(None);
-            self.portrait.set_visible(false);
-            set_picture(&self.hero, featured);
-        }
+        self.show_hero(snapshot);
         let latest = data.edited.iter().find(|photo| {
             !photo.history_caption.as_deref().unwrap_or("").starts_with("Collage")
         }).map(|photo| photo.id);
@@ -902,6 +895,158 @@ impl CinematicHome {
         self.summary.set_text(&format!("{} photos   ·   {} favourites   ·   {} folders",
             data.photo_count, data.favorite_count, data.folder_count));
     }
+}
+
+impl CinematicHome {
+    /// Choose and draw the hero from the snapshot's cached previews: pinned
+    /// photos, then the Library Hero album, then the automatic choice.
+    fn show_hero(&self, snapshot: &Snapshot) {
+        let data = &snapshot.data;
+        let candidate = |photo: &db::Photo| {
+            snapshot.images.get(&photo.id).map(|image| hero::Candidate {
+                id: photo.id,
+                aspect: f64::from(image.width) / f64::from(image.height.max(1)),
+                favorite: photo.favorite,
+                clean: !strong_magenta_cast(image),
+                pixels: i64::from(image.width) * i64::from(image.height),
+            })
+        };
+        let pinned: Vec<_> = data.hero_pinned.iter().filter_map(candidate).collect();
+        let album: Vec<_> = data.hero_album.iter().filter_map(candidate).collect();
+        let library: Vec<_> = data
+            .favorites
+            .iter()
+            .chain(&data.added)
+            .chain(&data.edited)
+            .filter_map(candidate)
+            .collect();
+        let composition = hero::compose(&pinned, &album, &library, data.hero_shuffle);
+        let ids = composition.ids();
+        self.hero_state.pinned.set(!data.hero_pinned.is_empty());
+        self.hero_state.shuffled.set(data.hero_shuffle != 0);
+        self.hero_state.shown.replace(ids.clone());
+        let shown: Vec<(i64, usize)> = ids
+            .iter()
+            .filter_map(|id| snapshot.images.get(id).map(|image| (*id, Arc::as_ptr(image) as usize)))
+            .collect();
+        if *self.shown.borrow() == shown {
+            return;
+        }
+        let photos = ids
+            .iter()
+            .filter_map(|id| snapshot.images.get(id))
+            .map(|image| {
+                gtk::gdk_pixbuf::Pixbuf::from_bytes(
+                    &glib::Bytes::from(&image.pixels[..]),
+                    gtk::gdk_pixbuf::Colorspace::Rgb,
+                    true,
+                    8,
+                    image.width,
+                    image.height,
+                    image.width * 4,
+                )
+            })
+            .collect();
+        self.hero_photos.replace(photos);
+        self.shown.replace(shown);
+        self.hero.queue_draw();
+    }
+}
+
+/// The hero options menu on its button. The labels and enabled actions
+/// follow the last snapshot each time it opens.
+fn install_hero_menu(
+    button: &gtk::Button,
+    state: Rc<HeroState>,
+    handler: Rc<std::cell::RefCell<Option<HeroCommandHandler>>>,
+    refresh: Rc<dyn Fn()>,
+) {
+    let actions = gtk::gio::SimpleActionGroup::new();
+    let run: Rc<dyn Fn(&gtk::Button, HeroCommand)> = Rc::new(move |button, command| {
+        let Some(handler) = handler.borrow().clone() else { return };
+        match handler(command) {
+            Ok(()) => refresh(),
+            Err(error) => {
+                use libadwaita::prelude::{AdwDialogExt, AlertDialogExt};
+                let dialog = libadwaita::AlertDialog::builder()
+                    .heading("Could not change the Library Hero")
+                    .body(error)
+                    .build();
+                dialog.add_response("close", "Close");
+                dialog.present(Some(button));
+            }
+        }
+    });
+    let weak_button = button.downgrade();
+    let add = |name: &str, command: Rc<dyn Fn(&HeroState) -> HeroCommand>| {
+        let action = gtk::gio::SimpleAction::new(name, None);
+        let state = state.clone();
+        let run = run.clone();
+        let weak_button = weak_button.clone();
+        action.connect_activate(move |_, _| {
+            if let Some(button) = weak_button.upgrade() {
+                run(&button, command(&state));
+            }
+        });
+        actions.add_action(&action);
+        action
+    };
+    let pin = add("pin", Rc::new(|state| {
+        if state.pinned.get() {
+            HeroCommand::Unpin
+        } else {
+            HeroCommand::Pin(state.shown.borrow().clone())
+        }
+    }));
+    let shuffle = add("shuffle", Rc::new(|_| HeroCommand::Shuffle));
+    add("open-album", Rc::new(|_| HeroCommand::OpenAlbum));
+    let reset = add("reset", Rc::new(|_| HeroCommand::Reset));
+    button.insert_action_group("hero", Some(&actions));
+
+    let popover = gtk::PopoverMenu::from_model(None::<&gtk::gio::MenuModel>);
+    popover.set_has_arrow(true);
+    popover.set_parent(button);
+    {
+        let weak = popover.downgrade();
+        button.connect_destroy(move |_| {
+            if let Some(popover) = weak.upgrade() {
+                popover.unparent();
+            }
+        });
+    }
+    button.connect_clicked(move |_| {
+        let pinned = state.pinned.get();
+        let has_photos = !state.shown.borrow().is_empty();
+        pin.set_enabled(pinned || has_photos);
+        // A pinned hero stays put: unpin first to shuffle.
+        shuffle.set_enabled(!pinned);
+        reset.set_enabled(pinned || state.shuffled.get());
+        let menu = gtk::gio::Menu::new();
+        let first = gtk::gio::Menu::new();
+        first.append(Some(if pinned { "Unpin Hero" } else { "Pin Hero" }), Some("hero.pin"));
+        first.append(Some("Shuffle Hero"), Some("hero.shuffle"));
+        menu.append_section(None, &first);
+        let second = gtk::gio::Menu::new();
+        second.append(Some("Open Hero Album"), Some("hero.open-album"));
+        second.append(Some("Reset to Automatic"), Some("hero.reset"));
+        menu.append_section(None, &second);
+        popover.set_menu_model(Some(&menu));
+        popover.popup();
+    });
+}
+
+/// The page colour Home is drawn on, as the hero's fade and collage gaps use it.
+fn page_color(widget: &gtk::Widget) -> (f64, f64, f64) {
+    let color = crate::coverflow::lookup_theme_color(widget, "theme_bg_color")
+        .or_else(|| crate::coverflow::lookup_theme_color(widget, "window_bg_color"))
+        .unwrap_or_else(|| {
+            if libadwaita::StyleManager::default().is_dark() {
+                gtk::gdk::RGBA::new(0.12, 0.12, 0.12, 1.0)
+            } else {
+                gtk::gdk::RGBA::new(0.97, 0.97, 0.97, 1.0)
+            }
+        });
+    (f64::from(color.red()), f64::from(color.green()), f64::from(color.blue()))
 }
 
 // Conservative automatic-selection heuristic only: never alter image pixels,

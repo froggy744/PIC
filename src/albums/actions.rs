@@ -164,6 +164,8 @@ fn show_album_context_menu(
             rename_changed.clone(),
         );
     });
+    // PIC's own albums (Library Hero) keep their name.
+    rename.set_visible(!album.is_system());
     menu.append(&rename);
     if album.is_smart() {
         let edit_rules = gtk::Button::with_label("Edit Rules…");

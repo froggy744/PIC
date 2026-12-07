@@ -697,27 +697,48 @@ fn show_photo_context_menu(
     let rename = add_action("Rename…");
     let file_manager = add_action("Open in File Manager");
     let wallpaper = add_action("Set as Wallpaper");
-    let hero = add_action("Set as Library Hero");
+    // Library Hero: both act on the selection, the clicked photo first.
+    let hero_ids: Vec<i64> = std::iter::once(photo.id())
+        .chain(selection_ids.iter().copied().filter(|id| *id != photo.id()))
+        .collect();
+    let add_to_hero = add_action("Add to Library Hero");
     {
         let context = context.clone();
         let dismiss = dismiss_menu.clone();
-        let photo_id = photo.id();
+        let ids = hero_ids.clone();
+        add_to_hero.connect_clicked(move |button| {
+            if let Err(error) = db::add_photos_to_library_hero(&context.connection.borrow(), &ids) {
+                show_error(button.upcast_ref(), "Could not add to Library Hero", &error.to_string());
+                return;
+            }
+            dismiss();
+            albums_edited(&context);
+        });
+    }
+    // Pins the clicked photo (with up to two more selected ones). A photo
+    // that is not 16:9 is shown in a three-photo collage.
+    let hero = add_action("Set as Hero");
+    {
+        let context = context.clone();
+        let dismiss = dismiss_menu.clone();
+        let ids = hero_ids.clone();
         hero.connect_clicked(move |button| {
-            if let Err(error) = db::set_setting(&context.connection.borrow(),
-                db::LIBRARY_HERO_SETTING_KEY, &photo_id.to_string()) {
+            if let Err(error) = db::set_library_hero_pin(&context.connection.borrow(), &ids) {
                 show_error(button.upcast_ref(), "Could not set Library Hero", &error.to_string());
                 return;
             }
             dismiss();
         });
     }
-    if db::setting(&context.connection.borrow(), db::LIBRARY_HERO_SETTING_KEY)
-        .ok().flatten().is_some() {
-        let automatic = add_action("Use Automatic Library Hero");
+    let hero_customised = db::setting(&context.connection.borrow(), db::LIBRARY_HERO_SETTING_KEY)
+        .ok().flatten().is_some()
+        || db::library_hero_shuffle(&context.connection.borrow()).unwrap_or(0) != 0;
+    let automatic = hero_customised.then(|| add_action("Use Automatic Library Hero"));
+    if let Some(automatic) = &automatic {
         let context = context.clone();
         let dismiss = dismiss_menu.clone();
         automatic.connect_clicked(move |button| {
-            if let Err(error) = db::delete_setting(&context.connection.borrow(), db::LIBRARY_HERO_SETTING_KEY) {
+            if let Err(error) = db::reset_library_hero(&context.connection.borrow()) {
                 show_error(button.upcast_ref(), "Could not reset Library Hero", &error.to_string());
                 return;
             }
@@ -982,6 +1003,9 @@ fn show_photo_context_menu(
 
     let allowed = [
         (Some(&add_to_album), can.albums),
+        // The hero needs a catalogue photo of this library.
+        (Some(&add_to_hero), can.albums),
+        (Some(&hero), can.albums),
         (Some(&collage), can.collage),
         (Some(&copy_edits), can.recipe),
         (Some(&paste_edits), can.recipe),

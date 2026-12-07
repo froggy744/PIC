@@ -127,6 +127,28 @@ pub(super) fn spec(name: &str) -> Option<&'static PageSpec> {
 
 /// The default window size: large enough for the Library Manager's three
 /// panels, never larger than 92 % of the main window it belongs to.
+/// The Settings window's size, saved in the open library's settings table
+/// when the window is hidden or closed.
+pub(super) const SIZE_WIDTH_SETTING_KEY: &str = "settings-window-width";
+pub(super) const SIZE_HEIGHT_SETTING_KEY: &str = "settings-window-height";
+/// The smallest size the window allows (its size request).
+pub(super) const MIN_SIZE: (i32, i32) = (760, 520);
+
+/// The size to open at: the saved one (never below the minimum), else the
+/// default for the main window's size.
+pub(super) fn window_size(
+    saved: Option<(i32, i32)>,
+    parent_width: i32,
+    parent_height: i32,
+) -> (i32, i32) {
+    match saved {
+        Some((width, height)) if width > 0 && height > 0 => {
+            (width.max(MIN_SIZE.0), height.max(MIN_SIZE.1))
+        }
+        _ => default_size(parent_width, parent_height),
+    }
+}
+
 pub(super) fn default_size(parent_width: i32, parent_height: i32) -> (i32, i32) {
     let fit = |parent: i32, preferred: i32, minimum: i32| {
         if parent <= 0 {
@@ -650,6 +672,14 @@ mod tests {
         assert!(found
             .iter()
             .any(|&i| fixed[i].page == "database" && fixed[i].text == "Remove Library"));
+    }
+
+    #[test]
+    fn a_saved_size_wins_but_never_below_the_minimum() {
+        assert_eq!(window_size(Some((1500, 900)), 2560, 1440), (1500, 900));
+        assert_eq!(window_size(Some((300, 200)), 2560, 1440), MIN_SIZE);
+        assert_eq!(window_size(Some((0, 0)), 2560, 1440), (1440, 900));
+        assert_eq!(window_size(None, 1366, 740), (1256, 680));
     }
 
     #[test]

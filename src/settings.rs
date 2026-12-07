@@ -223,6 +223,7 @@ impl SettingsWindow {
         theme_engine: Rc<crate::window::theme::ThemeEngine>,
         initial_page: Option<&str>,
     ) {
+        let started = std::time::Instant::now();
         if let Some(window) = self.window.borrow().upgrade() {
             theme_engine.effective_corner_style().apply(&window);
             if let (Some(page), Some(stack)) = (initial_page, self.stack.borrow().upgrade()) {
@@ -240,6 +241,13 @@ impl SettingsWindow {
             }
             self.set_start_on_home(crate::db::start_on_home_enabled(&connection.borrow()));
             window.present();
+            if settings_trace_enabled() {
+                eprintln!(
+                    "PIC_SETTINGS stage=present open=warm ms={:.1}",
+                    started.elapsed().as_secs_f64() * 1000.0
+                );
+                trace_first_frame(&window, started, "warm");
+            }
             return;
         }
 
@@ -247,16 +255,54 @@ impl SettingsWindow {
         window.add_css_class("settings-window");
         theme_engine.effective_corner_style().apply(&window);
         window.set_title(Some("Settings"));
-        let (width, height) = shell::default_size(parent.width(), parent.height());
+        let saved_size = {
+            let connection = connection.borrow();
+            let read = |key| {
+                crate::db::setting(&connection, key)
+                    .ok()
+                    .flatten()
+                    .and_then(|value| value.parse::<i32>().ok())
+            };
+            read(shell::SIZE_WIDTH_SETTING_KEY).zip(read(shell::SIZE_HEIGHT_SETTING_KEY))
+        };
+        let (width, height) = shell::window_size(saved_size, parent.width(), parent.height());
         window.set_default_size(width, height);
-        window.set_size_request(760, 520);
+        window.set_size_request(shell::MIN_SIZE.0, shell::MIN_SIZE.1);
         window.set_transient_for(Some(parent));
         window.set_destroy_with_parent(true);
         window.set_modal(false);
+        // GTK keeps the default size at the window's current (unmaximised)
+        // size, so saving it when the window hides or goes away is enough.
+        let save_size = {
+            let connection = connection.clone();
+            move |window: &adw::Window| {
+                let (width, height) = window.default_size();
+                if width <= 0 || height <= 0 {
+                    return;
+                }
+                if let Ok(connection) = connection.try_borrow() {
+                    let _ = crate::db::set_setting(
+                        &connection,
+                        shell::SIZE_WIDTH_SETTING_KEY,
+                        &width.to_string(),
+                    );
+                    let _ = crate::db::set_setting(
+                        &connection,
+                        shell::SIZE_HEIGHT_SETTING_KEY,
+                        &height.to_string(),
+                    );
+                }
+            }
+        };
+        {
+            let save_size = save_size.clone();
+            window.connect_unrealize(move |window| save_size(window));
+        }
         // Hide instead of destroy: closing settings must never depend on
         // widget teardown order, and reopening reuses the built pages.
         window.connect_close_request(move |window| {
             crate::window::debug_log("SETTINGS: close requested -> hiding");
+            save_size(window);
             window.set_visible(false);
             glib::Propagation::Stop
         });
@@ -348,7 +394,12 @@ impl SettingsWindow {
             })
         };
         stack.add_titled(
-            &library_manager_widgets::page(&window, database_management, open_maintenance),
+            &library_manager_widgets::page(
+                &window,
+                database_management,
+                open_maintenance,
+                connection.clone(),
+            ),
             Some("database"),
             "Libraries",
         );
@@ -366,7 +417,15 @@ impl SettingsWindow {
 
         self.window.borrow_mut().set(Some(&window));
         self.stack.borrow_mut().set(Some(&stack));
+        let built_ms = started.elapsed().as_secs_f64() * 1000.0;
         window.present();
+        if settings_trace_enabled() {
+            eprintln!(
+                "PIC_SETTINGS stage=present open=cold build_ms={built_ms:.1} ms={:.1}",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            trace_first_frame(&window, started, "cold");
+        }
     }
 }
 
@@ -1651,6 +1710,32 @@ pub(crate) fn album_view_style(connection: &Connection) -> AlbumViewStyle {
         }
         _ => AlbumViewStyle::Default,
     }
+}
+
+/// `PIC_SETTINGS_TRACE` (or the `PICASA_TRACE` master switch): Settings
+/// opening times, cold (pages built) and warm (window reused).
+pub(crate) fn settings_trace_enabled() -> bool {
+    std::env::var_os("PIC_SETTINGS_TRACE").is_some() || std::env::var_os("PICASA_TRACE").is_some()
+}
+
+/// Log the time from `started` to the window's first painted frame.
+fn trace_first_frame(window: &adw::Window, started: std::time::Instant, kind: &'static str) {
+    let Some(clock) = window.frame_clock() else {
+        return;
+    };
+    let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::new(RefCell::new(None));
+    let handler_for_paint = handler.clone();
+    let clock_for_paint = clock.clone();
+    let id = clock.connect_after_paint(move |_| {
+        eprintln!(
+            "PIC_SETTINGS stage=first_frame open={kind} ms={:.1}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        if let Some(id) = handler_for_paint.borrow_mut().take() {
+            clock_for_paint.disconnect(id);
+        }
+    });
+    handler.replace(Some(id));
 }
 
 pub(crate) fn saved_bool(connection: &Connection, key: &str) -> Option<bool> {

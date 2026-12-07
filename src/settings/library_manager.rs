@@ -147,6 +147,63 @@ pub enum SortColumn {
     Status,
 }
 
+impl SortColumn {
+    const KEYS: [(SortColumn, &'static str); 5] = [
+        (SortColumn::Name, "name"),
+        (SortColumn::Description, "description"),
+        (SortColumn::Photos, "photos"),
+        (SortColumn::Folders, "folders"),
+        (SortColumn::Status, "status"),
+    ];
+
+    fn key(self) -> &'static str {
+        Self::KEYS
+            .iter()
+            .find(|(column, _)| *column == self)
+            .map(|(_, key)| *key)
+            .unwrap_or("name")
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Self::KEYS
+            .iter()
+            .find(|(_, candidate)| *candidate == key)
+            .map(|(column, _)| *column)
+    }
+}
+
+/// Library Manager view preferences, saved in the open library's settings
+/// table like the main window's own view state. Each records only what the
+/// user chose; responsive hiding is applied on top and never saved.
+pub const DESCRIPTION_COLUMN_SETTING_KEY: &str = "library-manager-description-column";
+pub const SORT_SETTING_KEY: &str = "library-manager-sort";
+pub const INSPECTOR_SETTING_KEY: &str = "library-manager-inspector";
+
+/// The stored form of a table sort, e.g. "photos descending".
+pub fn sort_setting(view: &TableView) -> String {
+    format!(
+        "{} {}",
+        view.sort.key(),
+        if view.descending {
+            "descending"
+        } else {
+            "ascending"
+        }
+    )
+}
+
+/// The sort column and direction a stored value names; `None` for anything
+/// else, so a damaged value falls back to the default order.
+pub fn parse_sort_setting(value: &str) -> Option<(SortColumn, bool)> {
+    let (column, direction) = value.trim().split_once(' ')?;
+    let descending = match direction {
+        "ascending" => false,
+        "descending" => true,
+        _ => return None,
+    };
+    Some((SortColumn::from_key(column)?, descending))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TableView {
     pub search: String,
@@ -478,6 +535,30 @@ mod tests {
         assert!((shares[0].2 - 0.6).abs() < 1e-9);
         assert_eq!(file_type_shares(&types, 4).len(), 4);
         assert!(file_type_shares(&[], 4).is_empty());
+    }
+
+    #[test]
+    fn sort_settings_round_trip_and_reject_damaged_values() {
+        for (sort, descending) in [
+            (SortColumn::Name, false),
+            (SortColumn::Description, true),
+            (SortColumn::Photos, true),
+            (SortColumn::Folders, false),
+            (SortColumn::Status, true),
+        ] {
+            let view = TableView {
+                sort,
+                descending,
+                ..TableView::default()
+            };
+            assert_eq!(
+                parse_sort_setting(&sort_setting(&view)),
+                Some((sort, descending))
+            );
+        }
+        assert_eq!(parse_sort_setting(""), None);
+        assert_eq!(parse_sort_setting("photos sideways"), None);
+        assert_eq!(parse_sort_setting("colour ascending"), None);
     }
 
     #[test]

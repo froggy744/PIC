@@ -20,7 +20,9 @@ use libadwaita::prelude::*;
 use super::library_manager::{
     command_label, commands, date_range_text, file_type_shares, segment_spans, share_text, totals,
     visible_rows, LibraryRow, LibraryScope, LibraryStatus, SortColumn, StatsState, TableView,
+    DESCRIPTION_COLUMN_SETTING_KEY, INSPECTOR_SETTING_KEY, SORT_SETTING_KEY,
 };
+use super::library_manager::{parse_sort_setting, sort_setting};
 use super::DatabaseManagement;
 use crate::db::library_stats::{LibraryProbe, StatsLoader};
 use crate::db::{LibraryAvailability, LibraryEntry, LibraryMark};
@@ -77,6 +79,17 @@ struct Manager {
     empty: adw::StatusPage,
     table_stack: gtk::Stack,
     inspector: Inspector,
+    /// The open library's settings table, for the saved view preferences.
+    connection: Rc<RefCell<rusqlite::Connection>>,
+    /// What the user chose; the narrow layouts hide on top of it.
+    description_wanted: Cell<bool>,
+    inspector_wanted: Cell<bool>,
+    /// A responsive breakpoint is hiding the Description column / floating
+    /// the inspector.
+    compact: Cell<bool>,
+    narrow: Cell<bool>,
+    /// The page itself is changing the inspector, not the user.
+    placing_inspector: Cell<bool>,
 }
 
 /// Build the page. `open_maintenance` shows Settings > Maintenance.
@@ -84,7 +97,15 @@ pub(super) fn page(
     parent: &adw::Window,
     management: DatabaseManagement,
     open_maintenance: Rc<dyn Fn()>,
+    connection: Rc<RefCell<rusqlite::Connection>>,
 ) -> gtk::Widget {
+    let saved_bool = |key| super::saved_bool(&connection.borrow(), key);
+    let description_wanted = saved_bool(DESCRIPTION_COLUMN_SETTING_KEY).unwrap_or(true);
+    let inspector_wanted = saved_bool(INSPECTOR_SETTING_KEY).unwrap_or(true);
+    let saved_sort = crate::db::setting(&connection.borrow(), SORT_SETTING_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| parse_sort_setting(&value));
     let store = gio::ListStore::new::<glib::BoxedAnyObject>();
     let selection = gtk::SingleSelection::new(Some(store.clone()));
     selection.set_autoselect(false);
@@ -133,7 +154,10 @@ pub(super) fn page(
     split.set_min_sidebar_width(300.0);
     split.set_max_sidebar_width(340.0);
     split.set_sidebar_width_fraction(0.28);
-    split.set_show_sidebar(true);
+    // Pinned: the page alone decides when the inspector shows, so a layout
+    // change never looks like the user's choice.
+    split.set_pin_sidebar(true);
+    split.set_show_sidebar(inspector_wanted);
     split.set_collapsed(false);
 
     // The row context menu is built once with the page: a popover built at
@@ -166,11 +190,13 @@ pub(super) fn page(
     context_menu.set_has_arrow(false);
     context_menu.set_position(gtk::PositionType::Bottom);
     context_menu.set_halign(gtk::Align::Start);
-    context_menu.set_parent(&table_stack);
-    {
-        let context_menu = context_menu.clone();
-        table_stack.connect_destroy(move |_| context_menu.unparent());
-    }
+    // Parented to a plain box around the table, never to the GtkStack: a
+    // stack's dispose removes children only through its pages and spins
+    // forever on a popover child. A box unparents it like any child.
+    let table_area = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    table_area.set_vexpand(true);
+    table_area.append(&table_stack);
+    context_menu.set_parent(&table_area);
     let manager = Rc::new_cyclic(|weak: &Weak<Manager>| {
         let columns = COLUMNS
             .iter()
@@ -203,6 +229,12 @@ pub(super) fn page(
             empty,
             table_stack: table_stack.clone(),
             inspector: Inspector::new(weak.clone(), open_maintenance),
+            connection: connection.clone(),
+            description_wanted: Cell::new(description_wanted),
+            inspector_wanted: Cell::new(inspector_wanted),
+            compact: Cell::new(false),
+            narrow: Cell::new(false),
+            placing_inspector: Cell::new(false),
         }
     });
     let star = favourite_column(Rc::downgrade(&manager));
@@ -384,12 +416,18 @@ pub(super) fn page(
     // Only messages use the footer; with none it takes no room.
     footer.set_visible(false);
     {
-        let footer = footer.clone();
-        status.connect_label_notify(move |status| footer.set_visible(!status.label().is_empty()));
+        // Weak: the footer owns the label, so a strong capture would keep
+        // both alive after the page goes.
+        let footer = footer.downgrade();
+        status.connect_label_notify(move |status| {
+            if let Some(footer) = footer.upgrade() {
+                footer.set_visible(!status.label().is_empty());
+            }
+        });
     }
 
     let table_column = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    table_column.append(&table_stack);
+    table_column.append(&table_area);
     table_column.append(&footer);
     split.set_content(Some(&table_column));
     split.set_sidebar(Some(&manager.inspector.root));
@@ -419,12 +457,25 @@ pub(super) fn page(
     // Beside the inspector a narrow page has no room for every column:
     // Description, the optional one the inspector repeats, steps aside so
     // Status stays visible.
-    if let Some((_, description)) = manager
-        .columns
-        .iter()
-        .find(|(sort, _)| *sort == SortColumn::Description)
+    // It comes back on its own when the page widens, unless the user turned
+    // it off.
     {
-        icons_only.add_setter(description, "visible", Some(&false.to_value()));
+        let manager = Rc::downgrade(&manager);
+        icons_only.connect_apply(move |_| {
+            if let Some(manager) = manager.upgrade() {
+                manager.compact.set(true);
+                manager.place_description();
+            }
+        });
+    }
+    {
+        let manager = Rc::downgrade(&manager);
+        icons_only.connect_unapply(move |_| {
+            if let Some(manager) = manager.upgrade() {
+                manager.compact.set(false);
+                manager.place_description();
+            }
+        });
     }
     bin.add_breakpoint(icons_only);
     let narrow = adw::Breakpoint::new(
@@ -437,8 +488,43 @@ pub(super) fn page(
     narrow.add_setter(&metrics_strip, "visible", Some(&false.to_value()));
     narrow.add_setter(&subtitle, "visible", Some(&false.to_value()));
     narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
-    narrow.add_setter(&split, "show-sidebar", Some(&false.to_value()));
+    // Narrow pages float the inspector, closed until asked for; widening
+    // restores what the user chose.
+    {
+        let manager = Rc::downgrade(&manager);
+        narrow.connect_apply(move |_| {
+            if let Some(manager) = manager.upgrade() {
+                manager.narrow.set(true);
+                manager.place_inspector();
+            }
+        });
+    }
+    {
+        let manager = Rc::downgrade(&manager);
+        narrow.connect_unapply(move |_| {
+            if let Some(manager) = manager.upgrade() {
+                manager.narrow.set(false);
+                manager.place_inspector();
+            }
+        });
+    }
     bin.add_breakpoint(narrow);
+    // Only the user's own show or hide on a wide page is saved.
+    {
+        let manager = Rc::downgrade(&manager);
+        split.connect_show_sidebar_notify(move |split| {
+            let Some(manager) = manager.upgrade() else {
+                return;
+            };
+            if manager.placing_inspector.get() || manager.narrow.get() {
+                return;
+            }
+            let shown = split.shows_sidebar();
+            if manager.inspector_wanted.replace(shown) != shown {
+                manager.save(INSPECTOR_SETTING_KEY, if shown { "true" } else { "false" });
+            }
+        });
+    }
 
     {
         let manager = Rc::downgrade(&manager);
@@ -477,6 +563,19 @@ pub(super) fn page(
     if let Some(open) = manager.rows.borrow().iter().find(|row| row.open) {
         manager.selected.replace(Some(open.entry.id.clone()));
     }
+    if let Some((sort, descending)) = saved_sort {
+        let mut view = manager.view.borrow_mut();
+        view.sort = sort;
+        view.descending = descending;
+    }
+    if let Some(action) = manager
+        .actions
+        .lookup_action("show-description")
+        .and_downcast::<gio::SimpleAction>()
+    {
+        action.set_state(&description_wanted.to_variant());
+    }
+    manager.place_description();
     manager.sync_sort_indicator();
     manager.redraw();
     // Keep the manager alive as long as the page.
@@ -641,7 +740,10 @@ fn cell_box(manager: Weak<Manager>, orientation: gtk::Orientation) -> gtk::Box {
         manager.select_id(&id);
         let point = cell
             .compute_point(
-                &manager.table_stack,
+                &manager
+                    .context_menu
+                    .parent()
+                    .unwrap_or_else(|| manager.table_stack.clone().upcast()),
                 &gtk::graphene::Point::new(x as f32, y as f32),
             )
             .unwrap_or_else(|| gtk::graphene::Point::new(x as f32, y as f32));
@@ -1208,6 +1310,39 @@ impl Manager {
         }
         self.sync_sort_indicator();
         self.redraw();
+        let value = sort_setting(&self.view.borrow());
+        self.save(SORT_SETTING_KEY, &value);
+    }
+
+    /// Save a view preference; a busy or closed connection skips it.
+    fn save(&self, key: &str, value: &str) {
+        if let Ok(connection) = self.connection.try_borrow() {
+            if let Err(error) = crate::db::set_setting(&connection, key, value) {
+                crate::window::debug_log(&format!(
+                    "LIBRARY MANAGER: could not save {key}: {error:#}"
+                ));
+            }
+        }
+    }
+
+    /// Description shows when the user wants it and the page has room.
+    fn place_description(&self) {
+        if let Some((_, column)) = self
+            .columns
+            .iter()
+            .find(|(sort, _)| *sort == SortColumn::Description)
+        {
+            column.set_visible(self.description_wanted.get() && !self.compact.get());
+        }
+    }
+
+    /// Wide pages show the inspector as the user chose; narrow pages start
+    /// with it closed (it floats when opened).
+    fn place_inspector(&self) {
+        self.placing_inspector.set(true);
+        self.split
+            .set_show_sidebar(self.inspector_wanted.get() && !self.narrow.get());
+        self.placing_inspector.set(false);
     }
 
     /// Show the pure module's sort on the column header arrows.
@@ -1284,18 +1419,14 @@ impl Manager {
                 else {
                     return;
                 };
-                let shown = !action
-                    .state()
-                    .and_then(|state| state.get::<bool>())
-                    .unwrap_or(true);
+                let shown = !self.description_wanted.get();
+                self.description_wanted.set(shown);
                 action.set_state(&shown.to_variant());
-                if let Some((_, column)) = self
-                    .columns
-                    .iter()
-                    .find(|(sort, _)| *sort == SortColumn::Description)
-                {
-                    column.set_visible(shown);
-                }
+                self.save(
+                    DESCRIPTION_COLUMN_SETTING_KEY,
+                    if shown { "true" } else { "false" },
+                );
+                self.place_description();
             }
             _ => {
                 if let Some(row) = self.selected_row() {
@@ -1550,21 +1681,22 @@ impl InlineEdit {
                 }
             });
         }
-        let keys = gtk::EventControllerKey::new();
+        // Escape cancels: a shortcut local to the entry.
+        let escape = gtk::ShortcutController::new();
         {
             let weak = Rc::downgrade(&edit);
             let commit = commit.clone();
-            keys.connect_key_pressed(move |_, key, _, _| {
-                if key != gtk::gdk::Key::Escape {
-                    return glib::Propagation::Proceed;
-                }
-                if let Some(edit) = weak.upgrade() {
-                    edit.finish(false, &commit);
-                }
-                glib::Propagation::Stop
-            });
+            escape.add_shortcut(gtk::Shortcut::new(
+                gtk::ShortcutTrigger::parse_string("Escape"),
+                Some(gtk::CallbackAction::new(move |_, _| {
+                    if let Some(edit) = weak.upgrade() {
+                        edit.finish(false, &commit);
+                    }
+                    glib::Propagation::Stop
+                })),
+            ));
         }
-        edit.entry.add_controller(keys);
+        edit.entry.add_controller(escape);
         let focus = gtk::EventControllerFocus::new();
         {
             let weak = Rc::downgrade(&edit);
@@ -2087,4 +2219,147 @@ fn path_fact(parent: &gtk::Box, caption: &str) -> gtk::Label {
     group.append(&value);
     parent.append(&group);
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manager_of(page: &gtk::Widget) -> Rc<Manager> {
+        unsafe {
+            page.data::<Rc<Manager>>("library-manager")
+                .expect("page keeps its manager")
+                .as_ref()
+                .clone()
+        }
+    }
+
+    fn saved(connection: &Rc<RefCell<rusqlite::Connection>>, key: &str) -> Option<String> {
+        crate::db::setting(&connection.borrow(), key).unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn view_preferences_persist_and_responsive_hiding_never_overwrites_them() {
+        let home = std::env::temp_dir().join(format!("pic-library-manager-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let saved_env = ["HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]
+            .map(|key| (key, std::env::var_os(key)));
+        std::env::set_var("HOME", &home);
+        std::env::set_var("XDG_DATA_HOME", home.join("data"));
+        std::env::set_var("XDG_CONFIG_HOME", home.join("config"));
+        std::env::set_var("XDG_CACHE_HOME", home.join("cache"));
+
+        gtk::init().unwrap();
+        adw::init().unwrap();
+        let connection = Rc::new(RefCell::new(
+            rusqlite::Connection::open_in_memory().unwrap(),
+        ));
+        connection
+            .borrow()
+            .execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .unwrap();
+        let build = || {
+            let parent = adw::Window::new();
+            let management = DatabaseManagement {
+                switch_library: Rc::new(|_| Ok(())),
+            };
+            page(&parent, management, Rc::new(|| {}), connection.clone())
+        };
+        let description_visible = |manager: &Manager| {
+            manager
+                .columns
+                .iter()
+                .find(|(sort, _)| *sort == SortColumn::Description)
+                .map(|(_, column)| column.is_visible())
+                .unwrap()
+        };
+
+        let manager = manager_of(&build());
+        assert!(
+            description_visible(&manager),
+            "Description shows by default"
+        );
+        assert!(
+            manager.split.shows_sidebar(),
+            "the inspector shows by default"
+        );
+
+        // The user hides Description: hidden and saved.
+        manager.activate("show-description");
+        assert!(!description_visible(&manager));
+        assert_eq!(
+            saved(&connection, DESCRIPTION_COLUMN_SETTING_KEY).as_deref(),
+            Some("false")
+        );
+        // A compact page hides it whatever the choice, and saves nothing.
+        manager.activate("show-description");
+        manager.compact.set(true);
+        manager.place_description();
+        assert!(!description_visible(&manager));
+        assert_eq!(
+            saved(&connection, DESCRIPTION_COLUMN_SETTING_KEY).as_deref(),
+            Some("true")
+        );
+        // Room again: it comes back.
+        manager.compact.set(false);
+        manager.place_description();
+        assert!(description_visible(&manager));
+
+        // A narrow page closes the inspector without saving; widening
+        // restores it.
+        manager.narrow.set(true);
+        manager.place_inspector();
+        assert!(!manager.split.shows_sidebar());
+        assert_eq!(saved(&connection, INSPECTOR_SETTING_KEY), None);
+        manager.narrow.set(false);
+        manager.place_inspector();
+        assert!(manager.split.shows_sidebar());
+        // The user hides it on a wide page: saved.
+        manager.activate("toggle-inspector");
+        assert_eq!(
+            saved(&connection, INSPECTOR_SETTING_KEY).as_deref(),
+            Some("false")
+        );
+
+        // A sort chosen by the user survives a rebuild, as do the others.
+        manager.view.borrow_mut().sort_by(SortColumn::Photos);
+        manager.save(SORT_SETTING_KEY, &sort_setting(&manager.view.borrow()));
+        let rebuilt = manager_of(&build());
+        assert_eq!(rebuilt.view.borrow().sort, SortColumn::Photos);
+        assert!(rebuilt.view.borrow().descending);
+        assert!(!rebuilt.split.shows_sidebar());
+        assert!(description_visible(&rebuilt));
+
+        // Dropping the page frees the manager (Settings drops its pages after
+        // a library switch): no reference cycle keeps it, and disposing
+        // the table never spins on the context menu.
+        let weak = Rc::downgrade(&rebuilt);
+        drop(rebuilt);
+        drop(manager);
+        let window = adw::Window::new();
+        window.set_content(Some(&build()));
+        let latest = Rc::downgrade(&manager_of(&window.content().unwrap()));
+        window.set_content(None::<&gtk::Widget>);
+        window.destroy();
+        drop(window);
+        let context = glib::MainContext::default();
+        for _ in 0..50 {
+            context.iteration(false);
+        }
+        assert!(latest.upgrade().is_none(), "the page's manager was freed");
+        assert!(
+            weak.upgrade().is_none(),
+            "an earlier page's manager was freed"
+        );
+
+        for (key, value) in saved_env {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

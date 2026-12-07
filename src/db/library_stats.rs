@@ -230,21 +230,51 @@ pub struct LibraryProbe {
 /// One probe: a `stat`, then cached stats when the signature still matches,
 /// else one read-only open. Plain values only; runs on the loader's thread.
 fn probe_library(cache: &mut StatsCache, id: &str, database: &Path) -> LibraryProbe {
+    let started = std::time::Instant::now();
+    let (probe, cached) = probe_library_untraced(cache, id, database);
+    // PIC_SETTINGS_TRACE: each probe's outcome and time, and the thread it
+    // ran on (never the GTK thread).
+    if std::env::var_os("PIC_SETTINGS_TRACE").is_some()
+        || std::env::var_os("PICASA_TRACE").is_some()
+    {
+        let outcome = match &probe.stats {
+            None => "absent",
+            Some(Err(_)) => "failed",
+            Some(Ok(_)) if cached => "cache",
+            Some(Ok(_)) => "read",
+        };
+        eprintln!(
+            "PIC_SETTINGS stage=library_probe id={id} outcome={outcome} ms={:.1} thread={}",
+            started.elapsed().as_secs_f64() * 1000.0,
+            std::thread::current().name().unwrap_or("unnamed")
+        );
+    }
+    probe
+}
+
+/// The probe, and whether the cache answered it.
+fn probe_library_untraced(
+    cache: &mut StatsCache,
+    id: &str,
+    database: &Path,
+) -> (LibraryProbe, bool) {
     let availability = library_availability(database);
     if availability != LibraryAvailability::Present {
-        return LibraryProbe {
+        let probe = LibraryProbe {
             id: id.to_owned(),
             availability,
             stats: None,
         };
+        return (probe, false);
     }
     let signature = file_signature(database).unwrap_or_default();
     if let Some(stats) = cache.fresh(id, &signature) {
-        return LibraryProbe {
+        let probe = LibraryProbe {
             id: id.to_owned(),
             availability,
             stats: Some(Ok(stats.clone())),
         };
+        return (probe, true);
     }
     let stats = read_library_stats(database)
         .map(|stats| {
@@ -252,11 +282,12 @@ fn probe_library(cache: &mut StatsCache, id: &str, database: &Path) -> LibraryPr
             stats
         })
         .map_err(|error| format!("{error:#}"));
-    LibraryProbe {
+    let probe = LibraryProbe {
         id: id.to_owned(),
         availability,
         stats: Some(stats),
-    }
+    };
+    (probe, false)
 }
 
 #[derive(Default)]

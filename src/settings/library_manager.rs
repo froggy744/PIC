@@ -1,0 +1,435 @@
+//! Library Manager decisions (issue #284), with no GTK.
+//!
+//! The Library Manager page in Settings shows every registered library as a
+//! table. This module decides what the table shows: each row's status
+//! (the **open** library, available, offline, missing), its counts, which
+//! rows a search and a view (all, favourites, archived) keep, their order for
+//! a sort column, and which commands the selection allows. The GTK adapter in
+//! `library_manager_widgets.rs` only draws these values and forwards clicks.
+//!
+//! Two different libraries matter at once: the **open** library (the one PIC
+//! is browsing, `LibraryRow::open`) and the **selected** row (what the
+//! toolbar and the inspector act on). Commands that would close the open
+//! library's catalogue under it (Remove Library) are refused for the open row.
+
+use std::cmp::Ordering;
+
+use crate::db::library_stats::LibraryStats;
+use crate::db::{LibraryAvailability, LibraryEntry};
+
+/// What is known about one library's catalogue so far.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatsState {
+    /// Not probed yet, or a probe is queued.
+    Loading,
+    /// Read now, or from the cache at an unchanged file signature.
+    Ready(LibraryStats),
+    /// The database is there but could not be read.
+    Failed(String),
+    /// The database is not present (offline or missing).
+    Unavailable,
+}
+
+/// One row of the library table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryRow {
+    pub entry: LibraryEntry,
+    /// The library PIC is browsing now.
+    pub open: bool,
+    /// `None` until the first probe answers.
+    pub availability: Option<LibraryAvailability>,
+    pub stats: StatsState,
+}
+
+/// The single status a row shows, in its Status column and inspector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LibraryStatus {
+    Open,
+    Available,
+    Checking,
+    Unreadable,
+    Offline,
+    Missing,
+}
+
+impl LibraryStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Open => "Open",
+            Self::Available => "Available",
+            Self::Checking => "Checking…",
+            Self::Unreadable => "Unreadable",
+            Self::Offline => "Offline",
+            Self::Missing => "Missing",
+        }
+    }
+
+    /// One sentence for the inspector and the row tooltip.
+    pub fn explanation(self) -> &'static str {
+        match self {
+            Self::Open => "PIC is browsing this library now.",
+            Self::Available => "Ready to open.",
+            Self::Checking => "Checking the database…",
+            Self::Unreadable => "The database file is there but could not be read.",
+            Self::Offline => {
+                "The drive or network folder that holds this database is not connected."
+            }
+            Self::Missing => "The database file was moved or deleted.",
+        }
+    }
+
+    /// CSS class for the status pill; the colours come from the theme.
+    pub fn css_class(self) -> &'static str {
+        match self {
+            Self::Open => "library-status-open",
+            Self::Available => "library-status-available",
+            Self::Checking => "library-status-checking",
+            Self::Unreadable | Self::Missing => "library-status-error",
+            Self::Offline => "library-status-offline",
+        }
+    }
+}
+
+impl LibraryRow {
+    pub fn new(entry: LibraryEntry, open: bool) -> Self {
+        Self {
+            entry,
+            open,
+            availability: None,
+            stats: StatsState::Loading,
+        }
+    }
+
+    pub fn status(&self) -> LibraryStatus {
+        match self.availability {
+            Some(LibraryAvailability::Offline) => LibraryStatus::Offline,
+            Some(LibraryAvailability::Missing) => LibraryStatus::Missing,
+            _ if matches!(self.stats, StatsState::Failed(_)) => LibraryStatus::Unreadable,
+            _ if self.open => LibraryStatus::Open,
+            Some(LibraryAvailability::Present) => LibraryStatus::Available,
+            None => LibraryStatus::Checking,
+        }
+    }
+
+    pub fn stats(&self) -> Option<&LibraryStats> {
+        match &self.stats {
+            StatsState::Ready(stats) => Some(stats),
+            _ => None,
+        }
+    }
+
+    pub fn photos(&self) -> Option<u64> {
+        self.stats().map(|stats| stats.photos)
+    }
+
+    pub fn folders(&self) -> Option<u64> {
+        self.stats().map(|stats| stats.folders)
+    }
+}
+
+/// Which libraries the table lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LibraryScope {
+    /// Every library that is not archived, plus the open one.
+    #[default]
+    Libraries,
+    Favorites,
+    Archived,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortColumn {
+    #[default]
+    Name,
+    Description,
+    Photos,
+    Folders,
+    Status,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TableView {
+    pub search: String,
+    pub scope: LibraryScope,
+    pub sort: SortColumn,
+    pub descending: bool,
+}
+
+impl TableView {
+    /// A click on a column header: the same column flips the direction, a
+    /// new column sorts ascending (counts sort largest first).
+    pub fn sort_by(&mut self, column: SortColumn) {
+        if self.sort == column {
+            self.descending = !self.descending;
+        } else {
+            self.sort = column;
+            self.descending = matches!(column, SortColumn::Photos | SortColumn::Folders);
+        }
+    }
+}
+
+fn in_scope(row: &LibraryRow, scope: LibraryScope) -> bool {
+    match scope {
+        LibraryScope::Libraries => !row.entry.archived || row.open,
+        LibraryScope::Favorites => row.entry.favorite,
+        LibraryScope::Archived => row.entry.archived,
+    }
+}
+
+fn matches_search(row: &LibraryRow, search: &str) -> bool {
+    let words: Vec<String> = search.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return true;
+    }
+    let haystack = format!(
+        "{}\n{}\n{}",
+        row.entry.name,
+        row.entry.description,
+        row.entry.path.display()
+    )
+    .to_lowercase();
+    words.iter().all(|word| haystack.contains(word.as_str()))
+}
+
+fn compare(a: &LibraryRow, b: &LibraryRow, column: SortColumn) -> Ordering {
+    let name = |row: &LibraryRow| row.entry.name.to_lowercase();
+    match column {
+        SortColumn::Name => Ordering::Equal,
+        SortColumn::Description => a
+            .entry
+            .description
+            .to_lowercase()
+            .cmp(&b.entry.description.to_lowercase()),
+        SortColumn::Photos => a.photos().cmp(&b.photos()),
+        SortColumn::Folders => a.folders().cmp(&b.folders()),
+        SortColumn::Status => a.status().cmp(&b.status()),
+    }
+    .then_with(|| name(a).cmp(&name(b)))
+    .then_with(|| a.entry.path.cmp(&b.entry.path))
+}
+
+/// The indexes of `rows` the table shows, in display order.
+pub fn visible_rows(rows: &[LibraryRow], view: &TableView) -> Vec<usize> {
+    let mut shown: Vec<usize> = (0..rows.len())
+        .filter(|&index| in_scope(&rows[index], view.scope))
+        .filter(|&index| matches_search(&rows[index], &view.search))
+        .collect();
+    shown.sort_by(|&a, &b| {
+        let order = compare(&rows[a], &rows[b], view.sort);
+        if view.descending {
+            order.reverse()
+        } else {
+            order
+        }
+    });
+    shown
+}
+
+/// Which toolbar, menu and keyboard commands the selection allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RowCommands {
+    pub open: bool,
+    pub rename: bool,
+    pub remove: bool,
+    pub backup: bool,
+    pub show_in_files: bool,
+    pub favorite: bool,
+    pub archive: bool,
+}
+
+pub fn commands(row: Option<&LibraryRow>) -> RowCommands {
+    let Some(row) = row else {
+        return RowCommands::default();
+    };
+    let status = row.status();
+    let present = row.availability == Some(LibraryAvailability::Present);
+    RowCommands {
+        open: !row.open && present && status != LibraryStatus::Unreadable,
+        rename: true,
+        remove: !row.open,
+        backup: present && status != LibraryStatus::Unreadable,
+        show_in_files: row.availability != Some(LibraryAvailability::Offline),
+        favorite: true,
+        archive: !row.open,
+    }
+}
+
+/// The libraries the toolbar's quick switcher lists: favourites first, then
+/// the rest in registry order; archived libraries are left out unless open.
+pub fn switcher_entries(libraries: Vec<LibraryEntry>, open_id: Option<&str>) -> Vec<LibraryEntry> {
+    let (mut favourites, others): (Vec<_>, Vec<_>) = libraries
+        .into_iter()
+        .filter(|library| !library.archived || open_id == Some(library.id.as_str()))
+        .partition(|library| library.favorite);
+    favourites.extend(others);
+    favourites
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn entry(name: &str, description: &str) -> LibraryEntry {
+        LibraryEntry {
+            id: name.to_lowercase(),
+            name: name.to_owned(),
+            description: description.to_owned(),
+            path: PathBuf::from(format!("/libraries/{}.db", name.to_lowercase())),
+            last_automatic_backup: None,
+            last_backup_signature: None,
+            favorite: false,
+            archived: false,
+        }
+    }
+
+    fn ready(entry: LibraryEntry, photos: u64, folders: u64) -> LibraryRow {
+        LibraryRow {
+            entry,
+            open: false,
+            availability: Some(LibraryAvailability::Present),
+            stats: StatsState::Ready(LibraryStats {
+                photos,
+                folders,
+                ..LibraryStats::default()
+            }),
+        }
+    }
+
+    fn names(rows: &[LibraryRow], view: &TableView) -> Vec<String> {
+        visible_rows(rows, view)
+            .into_iter()
+            .map(|index| rows[index].entry.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn status_distinguishes_open_available_offline_missing_and_unreadable() {
+        let mut row = LibraryRow::new(entry("Family", ""), false);
+        assert_eq!(row.status(), LibraryStatus::Checking);
+        row.availability = Some(LibraryAvailability::Present);
+        assert_eq!(row.status(), LibraryStatus::Available);
+        row.open = true;
+        assert_eq!(row.status(), LibraryStatus::Open);
+        row.open = false;
+        row.stats = StatsState::Failed("not a database".into());
+        assert_eq!(row.status(), LibraryStatus::Unreadable);
+        row.availability = Some(LibraryAvailability::Offline);
+        assert_eq!(row.status(), LibraryStatus::Offline);
+        row.availability = Some(LibraryAvailability::Missing);
+        assert_eq!(row.status(), LibraryStatus::Missing);
+    }
+
+    #[test]
+    fn search_matches_every_word_in_name_description_or_path() {
+        let rows = vec![
+            ready(entry("Family", "Holidays and birthdays"), 10, 1),
+            ready(entry("Work", "Client shoots"), 20, 2),
+            ready(entry("Archive2010", "Scans"), 5, 1),
+        ];
+        let mut view = TableView {
+            search: "HOLI birth".into(),
+            ..TableView::default()
+        };
+        assert_eq!(names(&rows, &view), ["Family"]);
+        view.search = "archive2010.db".into();
+        assert_eq!(names(&rows, &view), ["Archive2010"]);
+        view.search = "  ".into();
+        assert_eq!(names(&rows, &view).len(), 3);
+    }
+
+    #[test]
+    fn sorting_by_a_column_and_flipping_it() {
+        let rows = vec![
+            ready(entry("beta", "b"), 30, 1),
+            ready(entry("Alpha", "c"), 10, 3),
+            ready(entry("Gamma", "a"), 20, 2),
+        ];
+        let mut view = TableView::default();
+        assert_eq!(names(&rows, &view), ["Alpha", "beta", "Gamma"]);
+        view.sort_by(SortColumn::Name);
+        assert_eq!(names(&rows, &view), ["Gamma", "beta", "Alpha"]);
+        view.sort_by(SortColumn::Photos);
+        assert!(view.descending, "counts sort largest first");
+        assert_eq!(names(&rows, &view), ["beta", "Gamma", "Alpha"]);
+        view.sort_by(SortColumn::Folders);
+        assert_eq!(names(&rows, &view), ["Alpha", "Gamma", "beta"]);
+        view.sort_by(SortColumn::Description);
+        assert_eq!(names(&rows, &view), ["Gamma", "beta", "Alpha"]);
+    }
+
+    #[test]
+    fn libraries_without_counts_sort_after_counted_ones_when_largest_first() {
+        let mut checking = LibraryRow::new(entry("Unknown", ""), false);
+        checking.availability = Some(LibraryAvailability::Offline);
+        checking.stats = StatsState::Unavailable;
+        let rows = vec![checking, ready(entry("Counted", ""), 1, 1)];
+        let mut view = TableView::default();
+        view.sort_by(SortColumn::Photos);
+        assert_eq!(names(&rows, &view), ["Counted", "Unknown"]);
+    }
+
+    #[test]
+    fn archived_libraries_leave_the_default_view_except_the_open_one() {
+        let mut archived = entry("Old", "");
+        archived.archived = true;
+        let mut open_archived = entry("Current", "");
+        open_archived.archived = true;
+        let mut favourite = entry("Best", "");
+        favourite.favorite = true;
+        let mut open_row = ready(open_archived, 1, 1);
+        open_row.open = true;
+        let rows = vec![
+            ready(archived, 1, 1),
+            open_row,
+            ready(favourite, 1, 1),
+            ready(entry("Plain", ""), 1, 1),
+        ];
+        let mut view = TableView::default();
+        assert_eq!(names(&rows, &view), ["Best", "Current", "Plain"]);
+        view.scope = LibraryScope::Archived;
+        assert_eq!(names(&rows, &view), ["Current", "Old"]);
+        view.scope = LibraryScope::Favorites;
+        assert_eq!(names(&rows, &view), ["Best"]);
+    }
+
+    #[test]
+    fn the_open_library_cannot_be_removed_archived_or_reopened() {
+        let mut open_row = ready(entry("Open", ""), 1, 1);
+        open_row.open = true;
+        let open = commands(Some(&open_row));
+        assert!(!open.open && !open.remove && !open.archive);
+        assert!(open.rename && open.backup && open.favorite);
+
+        let other = commands(Some(&ready(entry("Other", ""), 1, 1)));
+        assert!(other.open && other.remove && other.archive && other.backup);
+
+        let mut offline = LibraryRow::new(entry("Drive", ""), false);
+        offline.availability = Some(LibraryAvailability::Offline);
+        offline.stats = StatsState::Unavailable;
+        let offline = commands(Some(&offline));
+        assert!(!offline.open && !offline.backup && !offline.show_in_files);
+        assert!(
+            offline.remove && offline.rename,
+            "an offline library can still be tidied"
+        );
+
+        assert_eq!(commands(None), RowCommands::default());
+    }
+
+    #[test]
+    fn the_switcher_lists_favourites_first_and_hides_archived_ones() {
+        let mut favourite = entry("Fav", "");
+        favourite.favorite = true;
+        let mut archived = entry("Old", "");
+        archived.archived = true;
+        let mut open_archived = entry("Now", "");
+        open_archived.archived = true;
+        let listed = switcher_entries(
+            vec![entry("Plain", ""), archived, favourite, open_archived],
+            Some("now"),
+        );
+        let names: Vec<&str> = listed.iter().map(|library| library.name.as_str()).collect();
+        assert_eq!(names, ["Fav", "Plain", "Now"]);
+    }
+}

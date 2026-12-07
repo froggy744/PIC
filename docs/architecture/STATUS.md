@@ -84,6 +84,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 | 45 | Scene-linear high-bit develop for every rawler camera: f32 image type with an explicit colour space, camera-profile abstraction, raw-domain highlight handling before demosaic, recipe RAW stage (EV, WB); one 8-bit compatibility adapter into `apply_recipe` | Strong | design proposed 2026-12-05 ([`raw-development-45.md`](raw-development-45.md)), awaiting owner approval; 44 closed | | `src/thumbnail/nef_scene.rs`, `src/thumbnail/viewer.rs`, `src/edit/model.rs`, `src/edit/auto_develop.rs` |
 | 46 | Edited RAW looks the same at every size (developed-source cache) | Worth exploring | proposed 2026-12-05 | | `src/thumbnail/viewer.rs`, `src/thumbnail/cache.rs`, `src/lightbox/render.rs`, `src/edit/preview.rs`, `src/collage/render.rs` |
 | 47 | Remove the 8-bit compatibility adapter: float tone in `apply_recipe`, RGBA16F in LiveGPU | Worth exploring | proposed 2026-12-05; after 45-46, once parity tests pass | | `src/edit/render.rs`, `src/edit/tone.rs`, `src/edit/live_gpu.rs` |
+| 48 | Settings 2.0 and the Library Manager (issue #284) | Strong | in progress on `feature/settings-revamp-284` | | `src/settings/library_manager.rs` (pure), `src/db/library_stats.rs` (stats, cache, loader), `src/db/libraries.rs` (marks, Remove Library), `src/settings/library_manager_widgets.rs` (GTK adapter) |
 
 ## Outstanding work
 
@@ -902,6 +903,28 @@ Context: `layout.rs`, `toolbar.rs`, `immersive.rs` and `shortcuts.rs` are `inclu
 - **27 · Export/Print targets.** Target choice written 3 times with different outside-library rules (`build.rs:4548-4653`, `photo_actions.rs:950-958`); `ExportJob::from_record(path, rotation, …)` 4 times. Suspected: Export does nothing when the anchor is not in the gallery model.
 - **28 · Look choice and layer selection.** Exclusive look rule written 4 times (`controls.rs:74-89`, `editor.rs:2081, 2138, 2196`); overlay/text/drawing selection lives outside `EditSession`, undo and Reset don't revalidate it.
 - **29 · Render from a cached preview.** RAW aspect fix → rotation → `apply_recipe` repeated in 6 callers; the lightbox worker and `render_for_export` repeat `apply_recipe`'s stage order inline. Copies agree today.
+
+### 48 · Settings 2.0 and the Library Manager (started 2026-12-07, branch `feature/settings-revamp-284`, issue #284)
+
+The owner approved the audit and the five-stage plan on 2026-12-07 and asked for decisions to be made without a grilling round. The mockup (`errors/settings-284/mockup.png`) was not on disk when the work started; the UI follows the owner's written requirements (three panels, compact toolbar, sortable table, collapsible inspector) until it is.
+
+Audit (at `main` @ `f54b5584`): `SettingsWindow` (`src/settings.rs`) is an 860×620 `adw::Window` with a `GtkStackSidebar` over ten pages, all built on first open and reused; `reset()` drops them after a library switch. The Libraries page (`src/settings/database.rs`) is one scrolled column: details of the open library, four action buttons, a "Known libraries" list with Open buttons, thumbnail cache, overlays and Clear actions. The registry (`db/libraries.rs`, `libraries.json`) has no marks; "Clean Old DBs" was the only way to unregister. The Stats page counts availability on the GTK thread in 100 ms pages.
+
+Decisions:
+1. **Modules.** Pure decisions in `settings::library_manager` (rows, status, search, scopes, sort, the commands the selection allows, the switcher order); catalogue facts in `db::library_stats` (read-only SQL counts, file-signature cache, one worker); registry writes in `db::libraries` (`mark_library`, `remove_library_from_registry`); GTK in `settings/library_manager_widgets.rs`.
+2. **Open vs selected.** The *open* library is the one PIC browses (status "Open", accent pill, bold name); the *selected* row is what the toolbar and inspector act on. Remove Library and Archive are refused for the open row; Open is refused for it, for offline, missing and unreadable rows.
+3. **Remove Library, never Delete.** Removing only drops the registry entry; the database and the photos stay on disk and Open Existing adds it back (`removing_a_library_keeps_its_file_and_refuses_the_open_one`).
+4. **Status.** One `stat` per library on the worker: file there = Available (or Open); folder missing = Offline (unmounted drive or share); folder there, file gone = Missing; file there but SQL fails = Unreadable.
+5. **Stats without load spikes.** One worker thread opens one database at a time, read-only, never migrating; the selected row is probed first. Results are cached in `~/.cache/pic-rs/library-stats.json` by the database and WAL size and mtime (an empty WAL, left by any reader, counts as none), so an unchanged library is never reopened. No folder walks: file types come from `photo_metadata.file_type`, else the stored path's extension.
+6. **Marks.** `favorite` and `archived` are optional registry fields written only when set, so an unmarked registry stays byte-equal and older PIC versions read the file (they drop the marks when they save it). Favourites are listed first in the toolbar switcher; archived libraries leave the switcher and the default table view (the Archived view lists them).
+7. **Settings preserved.** Every existing page, control and callback is kept; the page builders are reused inside the new shell.
+
+Stages:
+1. Library logic (registry marks, status, stats, cache, loader, pure table decisions; switcher order). Tests: `db::library_tests`, `db::library_stats::tests`, `settings::library_manager::tests`.
+2. Settings shell: larger resizable window, permanent sidebar with icons and groups.
+3. Library Manager page: toolbar, table, context menu, shortcuts, inspector.
+4. Restyle the other pages; theme CSS through the existing theme variables.
+5. Verification: `cargo check`, targeted tests, Xvfb screenshots at 1366×768, 1920×1080 and 2560×1440 in light, dark and custom themes.
 
 ### 45 · RAW development engine (design proposed 2026-12-05, no code yet)
 Owner's brief: close 44's manual checks, then define the permanent RAW development architecture before any code: module ownership and interfaces; scene-linear float working image; camera profiles and colour spaces; sensor and highlight-reconstruction order; WB, exposure and highlight recovery; cache ownership, invalidation and cancellation; recipe compatibility and rendering versions; 47's CPU/GPU integration. Reuse proven parts, delete superseded ones, one controlled 8-bit boundary, no early clipping or quantisation, supported sensor formats only (HE/HE★ separate), baselines before the engine changes.

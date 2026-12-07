@@ -10,6 +10,7 @@ use rusqlite::Connection;
 
 mod database;
 mod honeycomb;
+pub(crate) mod library_manager;
 pub(crate) use honeycomb::saved_width as honeycomb_border_width;
 pub(crate) mod menus;
 

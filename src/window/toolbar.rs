@@ -825,6 +825,10 @@
                 let active_id = db::active_library().ok().map(|library| library.id);
                 match db::known_libraries() {
                     Ok(known) => {
+                        let known = crate::settings::library_manager::switcher_entries(
+                            known,
+                            active_id.as_deref(),
+                        );
                         for library in known {
                             let current = active_id.as_deref() == Some(library.id.as_str());
                             let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);

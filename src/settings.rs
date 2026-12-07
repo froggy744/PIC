@@ -1375,6 +1375,88 @@ fn cleanup_result_text(cleanup: &crate::thumbnail::CacheCleanup) -> String {
     }
 }
 
+/// Progress of an availability count, as the worker reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AvailabilityCount {
+    Progress {
+        available: i64,
+        unavailable: i64,
+    },
+    Done {
+        available: i64,
+        unavailable: i64,
+        updated: String,
+    },
+    Failed(String),
+}
+
+/// Count which photos of the library at `database` can be reached, a page at
+/// a time, reporting after every page, then save the totals as the library's
+/// availability stats. Call it on a worker thread: one check can block for a
+/// long time on removable or network storage. Settings > Stats > Update and
+/// the refresh after an import both use it.
+fn count_library_availability(
+    database: &std::path::Path,
+    is_available: impl Fn(&str) -> bool,
+    report: impl Fn(AvailabilityCount),
+) {
+    const PAGE_SIZE: usize = 512;
+    let connection = match crate::db::open_existing(database) {
+        Ok(connection) => connection,
+        Err(error) => {
+            report(AvailabilityCount::Failed(format!("{error:#}")));
+            return;
+        }
+    };
+    let mut offset = 0usize;
+    let mut available = 0i64;
+    let mut unavailable = 0i64;
+    loop {
+        let page = match crate::db::photo_availability_page(&connection, PAGE_SIZE, offset) {
+            Ok(page) => page,
+            Err(error) => {
+                report(AvailabilityCount::Failed(format!("{error:#}")));
+                return;
+            }
+        };
+        if page.is_empty() {
+            break;
+        }
+        for (path, _folder_path) in &page {
+            if is_available(path) {
+                available += 1;
+            } else {
+                unavailable += 1;
+            }
+        }
+        offset += page.len();
+        report(AvailabilityCount::Progress {
+            available,
+            unavailable,
+        });
+    }
+    let updated = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    for (key, value) in [
+        (crate::db::LIBRARY_AVAILABLE_SETTING_KEY, available.to_string()),
+        (
+            crate::db::LIBRARY_UNAVAILABLE_SETTING_KEY,
+            unavailable.to_string(),
+        ),
+        (crate::db::LIBRARY_STATS_UPDATED_SETTING_KEY, updated.clone()),
+    ] {
+        if let Err(error) = crate::db::set_setting(&connection, key, &value) {
+            eprintln!("Could not save library stat {key}: {error}");
+        }
+    }
+    report(AvailabilityCount::Done {
+        available,
+        unavailable,
+        updated,
+    });
+}
+
+/// Settings > Stats > Update: count on a worker and show its progress. The
+/// labels are polled only while the count runs.
 fn schedule_availability_stats(
     connection: Rc<RefCell<Connection>>,
     available_label: gtk::Label,
@@ -1383,63 +1465,57 @@ fn schedule_availability_stats(
     update_button: gtk::Button,
     stats_running: Rc<Cell<bool>>,
 ) {
-    const PAGE_SIZE: usize = 256;
-    let mut offset = 0usize;
-    let mut available = 0i64;
-    let mut unavailable = 0i64;
-    glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
-        let page = match crate::db::photo_availability_page(&connection.borrow(), PAGE_SIZE, offset)
-        {
-            Ok(page) => page,
-            Err(error) => {
-                eprintln!("Could not update library availability stats: {error}");
-                stats_running.set(false);
-                update_button.set_sensitive(true);
+    let finish = move |button: &gtk::Button| {
+        stats_running.set(false);
+        button.set_sensitive(true);
+    };
+    let database = match crate::db::connection_path(&connection.borrow()) {
+        Ok(database) => database,
+        Err(error) => {
+            eprintln!("Could not update library availability stats: {error:#}");
+            updated.set_text("Could not update");
+            finish(&update_button);
+            return;
+        }
+    };
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        count_library_availability(&database, crate::source::cached_file_available, |count| {
+            let _ = sender.send(count);
+        });
+    });
+    glib::timeout_add_local(std::time::Duration::from_millis(100), move || loop {
+        match receiver.try_recv() {
+            Ok(AvailabilityCount::Progress {
+                available,
+                unavailable,
+            }) => {
+                available_label.set_text(&available.to_string());
+                unavailable_label.set_text(&unavailable.to_string());
+            }
+            Ok(AvailabilityCount::Done {
+                available,
+                unavailable,
+                updated: timestamp,
+            }) => {
+                available_label.set_text(&available.to_string());
+                unavailable_label.set_text(&unavailable.to_string());
+                updated.set_text(&timestamp);
+                finish(&update_button);
                 return glib::ControlFlow::Break;
             }
-        };
-        if page.is_empty() {
-            let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-            if let Err(error) = crate::db::set_setting(
-                &connection.borrow(),
-                crate::db::LIBRARY_AVAILABLE_SETTING_KEY,
-                &available.to_string(),
-            ) {
-                eprintln!("Could not save available library stat: {error}");
+            Ok(AvailabilityCount::Failed(error)) => {
+                eprintln!("Could not update library availability stats: {error}");
+                updated.set_text("Could not update");
+                finish(&update_button);
+                return glib::ControlFlow::Break;
             }
-            if let Err(error) = crate::db::set_setting(
-                &connection.borrow(),
-                crate::db::LIBRARY_UNAVAILABLE_SETTING_KEY,
-                &unavailable.to_string(),
-            ) {
-                eprintln!("Could not save unavailable library stat: {error}");
-            }
-            if let Err(error) = crate::db::set_setting(
-                &connection.borrow(),
-                crate::db::LIBRARY_STATS_UPDATED_SETTING_KEY,
-                &timestamp,
-            ) {
-                eprintln!("Could not save library stats timestamp: {error}");
-            }
-            updated.set_text(&timestamp);
-            stats_running.set(false);
-            update_button.set_sensitive(true);
-            return glib::ControlFlow::Break;
-        }
-
-        for (path, _folder_path) in &page {
-            let is_available = crate::source::cached_file_available(path);
-            if is_available {
-                available += 1;
-            } else {
-                unavailable += 1;
+            Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                finish(&update_button);
+                return glib::ControlFlow::Break;
             }
         }
-        offset += page.len();
-        available_label.set_text(&available.to_string());
-        unavailable_label.set_text(&unavailable.to_string());
-        updated.set_text("Updating…");
-        glib::ControlFlow::Continue
     });
 }
 
@@ -1447,65 +1523,20 @@ fn schedule_availability_stats(
 /// requiring the Settings window to be open. Filesystem/GIO probing is done on
 /// a worker thread; doing even paginated existence checks on GTK can hang when
 /// removable or network sources are slow.
-pub fn refresh_library_availability_stats(_connection: Rc<RefCell<Connection>>) {
-    let database = crate::db::connection_path(&_connection.borrow()).ok();
+pub fn refresh_library_availability_stats(connection: Rc<RefCell<Connection>>) {
+    let database = match crate::db::connection_path(&connection.borrow()) {
+        Ok(database) => database,
+        Err(error) => {
+            eprintln!("Could not open database for library availability stats: {error:#}");
+            return;
+        }
+    };
     std::thread::spawn(move || {
-        const PAGE_SIZE: usize = 512;
-        let connection = match database
-            .ok_or_else(|| anyhow::anyhow!("active library has no database path"))
-            .and_then(|database| crate::db::open_existing(&database))
-        {
-            Ok(connection) => connection,
-            Err(error) => {
-                eprintln!("Could not open database for library availability stats: {error}");
-                return;
+        count_library_availability(&database, crate::source::cached_file_available, |count| {
+            if let AvailabilityCount::Failed(error) = count {
+                eprintln!("Could not refresh library availability stats: {error}");
             }
-        };
-        let mut offset = 0usize;
-        let mut available = 0i64;
-        let mut unavailable = 0i64;
-        loop {
-            let page = match crate::db::photo_availability_page(&connection, PAGE_SIZE, offset) {
-                Ok(page) => page,
-                Err(error) => {
-                    eprintln!("Could not refresh library availability stats: {error}");
-                    return;
-                }
-            };
-            if page.is_empty() {
-                break;
-            }
-            for (path, _folder_path) in &page {
-                if crate::source::cached_file_available(path) {
-                    available += 1;
-                } else {
-                    unavailable += 1;
-                }
-            }
-            offset += page.len();
-        }
-        let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-        if let Err(error) = crate::db::set_setting(
-            &connection,
-            crate::db::LIBRARY_AVAILABLE_SETTING_KEY,
-            &available.to_string(),
-        ) {
-            eprintln!("Could not save available library stat: {error}");
-        }
-        if let Err(error) = crate::db::set_setting(
-            &connection,
-            crate::db::LIBRARY_UNAVAILABLE_SETTING_KEY,
-            &unavailable.to_string(),
-        ) {
-            eprintln!("Could not save unavailable library stat: {error}");
-        }
-        if let Err(error) = crate::db::set_setting(
-            &connection,
-            crate::db::LIBRARY_STATS_UPDATED_SETTING_KEY,
-            &timestamp,
-        ) {
-            eprintln!("Could not save library stats timestamp: {error}");
-        }
+        });
     });
 }
 
@@ -2479,7 +2510,94 @@ fn format_count(value: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{cleanup_result_text, format_bytes, format_count};
+    use super::{
+        cleanup_result_text, count_library_availability, format_bytes, format_count,
+        AvailabilityCount,
+    };
+    use std::cell::RefCell;
+
+    #[test]
+    fn availability_count_reports_each_page_and_saves_the_totals() {
+        let database = std::env::temp_dir().join(format!(
+            "pic-availability-count-{}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&database);
+        {
+            let connection = crate::db::open(&database).unwrap();
+            for index in 0..600 {
+                let path = format!("/photos/{index}.jpg");
+                crate::db::upsert_photo(
+                    &connection,
+                    std::path::Path::new(&path),
+                    None,
+                    &Default::default(),
+                )
+                .unwrap();
+            }
+        }
+        let reports = RefCell::new(Vec::new());
+        // Every third photo is "offline".
+        count_library_availability(
+            &database,
+            |path| {
+                let number: u32 = path
+                    .trim_start_matches("/photos/")
+                    .trim_end_matches(".jpg")
+                    .parse()
+                    .unwrap();
+                number % 3 != 0
+            },
+            |count| reports.borrow_mut().push(count),
+        );
+        let reports = reports.into_inner();
+        assert_eq!(
+            reports[0],
+            AvailabilityCount::Progress {
+                available: 341,
+                unavailable: 171
+            },
+            "first page of 512"
+        );
+        let Some(AvailabilityCount::Done {
+            available,
+            unavailable,
+            ..
+        }) = reports.last().cloned()
+        else {
+            panic!("count did not finish: {reports:?}");
+        };
+        assert_eq!((available, unavailable), (400, 200));
+        let connection = crate::db::open_existing(&database).unwrap();
+        assert_eq!(
+            crate::db::setting(&connection, crate::db::LIBRARY_AVAILABLE_SETTING_KEY)
+                .unwrap()
+                .as_deref(),
+            Some("400")
+        );
+        assert_eq!(
+            crate::db::setting(&connection, crate::db::LIBRARY_UNAVAILABLE_SETTING_KEY)
+                .unwrap()
+                .as_deref(),
+            Some("200")
+        );
+        drop(connection);
+        let _ = std::fs::remove_file(&database);
+    }
+
+    #[test]
+    fn availability_count_reports_a_missing_library_as_failed() {
+        let reports = RefCell::new(Vec::new());
+        count_library_availability(
+            std::path::Path::new("/nonexistent/pic-library.db"),
+            |_| true,
+            |count| reports.borrow_mut().push(count),
+        );
+        assert!(matches!(
+            reports.into_inner().as_slice(),
+            [AvailabilityCount::Failed(_)]
+        ));
+    }
 
     #[test]
     fn byte_sizes_are_human_readable() {

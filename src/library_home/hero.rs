@@ -4,7 +4,7 @@
 //! photo keeps its proportions: it is scaled to cover its area and cropped,
 //! never stretched, padded or blurred.
 //!
-//! Selection order: the pinned photos (Set as Hero, Pin Hero), then the
+//! Selection order: the pinned photos (Set as Hero), then the
 //! Library Hero album, then the automatic library choice. Only photos with
 //! a cached preview take part, so missing, offline and corrupt files drop
 //! out without a decode.

@@ -83,7 +83,6 @@ struct CinematicHome {
     summary: gtk::Label,
     resume: gtk::Button,
     latest_edit: Rc<Cell<Option<i64>>>,
-    start_on_home: gtk::Button,
 }
 
 /// The hero's photographs. Cached thumbnails show at once; sharper
@@ -159,15 +158,11 @@ impl HeroView {
 struct HeroState {
     pinned: Cell<bool>,
     shuffled: Cell<bool>,
-    shown: std::cell::RefCell<Vec<i64>>,
 }
 
 /// A hero options command, carried out by the window with the library's
 /// own connection; Home refreshes afterwards.
 pub enum HeroCommand {
-    /// Keep these photos (primary first) as the hero.
-    Pin(Vec<i64>),
-    Unpin,
     Shuffle,
     /// Open the Library Hero album, creating it if needed.
     OpenAlbum,
@@ -188,8 +183,6 @@ pub struct LibraryHome {
     has_photos: Rc<Cell<Option<bool>>>,
     /// Where closing Help returns: the view Help was opened from.
     help_return: Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>>,
-    start_on_home: gtk::Button,
-    start_on_home_changed: Rc<std::cell::RefCell<Option<StartOnHomeChanged>>>,
     hero_command: Rc<std::cell::RefCell<Option<HeroCommandHandler>>>,
 }
 
@@ -225,24 +218,8 @@ impl LibraryHome {
         content.set_margin_start(28);
         content.set_margin_end(28);
         let cinematic = CinematicHome::new(&root, &content, &navigate, &edit_photo);
-        let start_on_home = cinematic.start_on_home.clone();
         let hero_menu = cinematic.hero_menu.clone();
         let hero_state = cinematic.hero_state.clone();
-        let start_on_home_changed: Rc<std::cell::RefCell<Option<StartOnHomeChanged>>> =
-            Rc::new(std::cell::RefCell::new(None));
-        {
-            let changed = start_on_home_changed.clone();
-            start_on_home.connect_clicked(move |button| {
-                let pinned = !start_on_home_pinned(button);
-                show_start_on_home(button, pinned);
-                let callback = changed.borrow().clone();
-                let Some(callback) = callback else { return };
-                if let Err(error) = callback(pinned) {
-                    eprintln!("Could not save Start on Home: {error}");
-                    show_start_on_home(button, !pinned);
-                }
-            });
-        }
         let status = gtk::Label::new(Some("Loading library…"));
         status.add_css_class("dim-label");
         content.append(&status);
@@ -453,33 +430,14 @@ impl LibraryHome {
             manual_setup,
             help_return,
             has_photos,
-            start_on_home,
-            start_on_home_changed,
             hero_command,
         }
     }
 
-    /// Carries out the hero options menu (Pin, Shuffle, Open Hero Album,
-    /// Reset); an error is shown and nothing changes.
+    /// Carries out the hero options menu (Shuffle, Open Hero Album, Reset);
+    /// an error is shown and nothing changes.
     pub fn connect_hero_command(&self, handler: HeroCommandHandler) {
         self.hero_command.replace(Some(handler));
-    }
-
-    /// Called when the user pins or unpins Home as this library's start
-    /// page. An error puts the pin back.
-    pub fn connect_start_on_home(&self, callback: StartOnHomeChanged) {
-        self.start_on_home_changed.replace(Some(callback));
-    }
-
-    /// Shows a saved pin without reporting it as a user change; for
-    /// startup, library switches and the Settings switch.
-    pub fn start_on_home_sync(&self) -> Rc<dyn Fn(bool)> {
-        let button = self.start_on_home.downgrade();
-        Rc::new(move |pinned| {
-            if let Some(button) = button.upgrade() {
-                show_start_on_home(&button, pinned);
-            }
-        })
     }
 
     /// Reopen the same inline onboarding from the Getting Started action.
@@ -799,18 +757,9 @@ impl CinematicHome {
             });
         }
         actions.append(&resume);
-        // A plain button beside its siblings, never a toggle: every theme
-        // styles it like Continue Editing, and like Browse Photos (its
-        // suggested action) while pinned. An image child, not an icon name,
-        // keeps GTK's icon-only .image-button styling off it.
-        let start_on_home = gtk::Button::new();
-        start_on_home.set_child(Some(&gtk::Image::from_icon_name("view-pin-symbolic")));
-        start_on_home.add_css_class("home-cinema-action");
-        start_on_home.add_css_class("home-cinema-pin");
-        start_on_home.set_valign(gtk::Align::Center);
-        show_start_on_home(&start_on_home, false);
-        actions.append(&start_on_home);
-        // Hero options: a plain button like the pin, opening a menu.
+        // Hero options: a plain button beside its siblings, opening a menu.
+        // An image child, not an icon name, keeps GTK's icon-only
+        // .image-button styling off it.
         let hero_menu = gtk::Button::new();
         hero_menu.set_child(Some(&gtk::Image::from_icon_name("image-x-generic-symbolic")));
         hero_menu.add_css_class("home-cinema-action");
@@ -883,7 +832,6 @@ impl CinematicHome {
         // change geometry when the viewport actually changes size.
         let weak_content = content.downgrade();
         let resume_for_resize = resume.clone();
-        let pin_for_resize = start_on_home.clone();
         let hero_menu_for_resize = hero_menu.clone();
         let previous = Cell::new((0, 0));
         let previous_logo_width = Cell::new(180);
@@ -934,7 +882,6 @@ impl CinematicHome {
             }
             browse.set_size_request(-1, px(36.0));
             resume_for_resize.set_size_request(-1, px(36.0));
-            pin_for_resize.set_size_request(px(36.0), px(36.0));
             hero_menu_for_resize.set_size_request(px(36.0), px(36.0));
             row.set_spacing(px(14.0));
             for frame in &frames {
@@ -952,7 +899,6 @@ impl CinematicHome {
             summary,
             resume,
             latest_edit,
-            start_on_home,
         }
     }
 
@@ -1006,7 +952,6 @@ impl CinematicHome {
         let ids = composition.ids();
         self.hero_state.pinned.set(!data.hero_pinned.is_empty());
         self.hero_state.shuffled.set(data.hero_shuffle != 0);
-        self.hero_state.shown.replace(ids.clone());
         let shown: Vec<(i64, usize)> = ids
             .iter()
             .filter_map(|id| snapshot.images.get(id).map(|image| (*id, Arc::as_ptr(image) as usize)))
@@ -1086,13 +1031,6 @@ fn install_hero_menu(
         actions.add_action(&action);
         action
     };
-    let pin = add("pin", Rc::new(|state| {
-        if state.pinned.get() {
-            HeroCommand::Unpin
-        } else {
-            HeroCommand::Pin(state.shown.borrow().clone())
-        }
-    }));
     let shuffle = add("shuffle", Rc::new(|_| HeroCommand::Shuffle));
     add("open-album", Rc::new(|_| HeroCommand::OpenAlbum));
     let reset = add("reset", Rc::new(|_| HeroCommand::Reset));
@@ -1111,14 +1049,11 @@ fn install_hero_menu(
     }
     button.connect_clicked(move |_| {
         let pinned = state.pinned.get();
-        let has_photos = !state.shown.borrow().is_empty();
-        pin.set_enabled(pinned || has_photos);
-        // A pinned hero stays put: unpin first to shuffle.
+        // A pinned hero (Set as Hero) stays put: Reset first to shuffle.
         shuffle.set_enabled(!pinned);
         reset.set_enabled(pinned || state.shuffled.get());
         let menu = gtk::gio::Menu::new();
         let first = gtk::gio::Menu::new();
-        first.append(Some(if pinned { "Unpin Hero" } else { "Pin Hero" }), Some("hero.pin"));
         first.append(Some("Shuffle Hero"), Some("hero.shuffle"));
         menu.append_section(None, &first);
         let second = gtk::gio::Menu::new();
@@ -1163,30 +1098,6 @@ fn strong_magenta_cast(image: &PreviewImage) -> bool {
 
 // Rasterise at the intended logical size, so the texture's natural
 // size cannot override the requested layout geometry.
-/// Saves Home's "Start on Home" pin; see [`LibraryHome::connect_start_on_home`].
-pub type StartOnHomeChanged = Rc<dyn Fn(bool) -> Result<(), String>>;
-
-fn start_on_home_pinned(button: &gtk::Button) -> bool {
-    button.has_css_class("suggested-action")
-}
-
-fn show_start_on_home(button: &gtk::Button, pinned: bool) {
-    let text = if pinned {
-        button.add_css_class("suggested-action");
-        "PIC opens this library on Home. Click to reopen the last view instead."
-    } else {
-        button.remove_css_class("suggested-action");
-        "Open this library on Home at startup"
-    };
-    button.set_tooltip_text(Some(text));
-    button.update_property(&[gtk::accessible::Property::Label("Start on Home")]);
-    button.update_state(&[gtk::accessible::State::Pressed(if pinned {
-        gtk::AccessibleTristate::True
-    } else {
-        gtk::AccessibleTristate::False
-    })]);
-}
-
 /// Whether the page colour Home is drawn on is dark, by its luminance; the
 /// libadwaita scheme only when the theme names no page colour.
 fn page_is_dark(widget: &gtk::Widget) -> bool {

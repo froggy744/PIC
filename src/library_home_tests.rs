@@ -208,8 +208,6 @@ fn home_page_sections_navigation_and_favorite_refresh() {
         let commands = commands.clone();
         home.connect_hero_command(Rc::new(move |command| {
             commands.borrow_mut().push(match command {
-                HeroCommand::Pin(_) => "pin",
-                HeroCommand::Unpin => "unpin",
                 HeroCommand::Shuffle => "shuffle",
                 HeroCommand::OpenAlbum => "open-album",
                 HeroCommand::Reset => "reset",
@@ -219,11 +217,12 @@ fn home_page_sections_navigation_and_favorite_refresh() {
     }
     let hero_menu = buttons.iter().find(|b| b.has_css_class("home-cinema-hero-menu")).unwrap();
     hero_menu.emit_clicked();
-    for action in ["hero.shuffle", "hero.open-album", "hero.pin"] {
+    for action in ["hero.shuffle", "hero.open-album"] {
         WidgetExt::activate_action(hero_menu, action, None).unwrap();
     }
-    // The fixture's photos are offline (no cached previews), so the hero is
-    // empty and there is nothing to pin.
+    // Hero options no longer offer pinning, nor Home a Start on Home pin.
+    assert!(WidgetExt::activate_action(hero_menu, "hero.pin", None).is_err());
+    assert!(!buttons.iter().any(|b| b.has_css_class("home-cinema-pin")));
     assert_eq!(*commands.borrow(), vec!["shuffle", "open-album"]);
     db::set_favorite(&connection, 2, true).unwrap();
     wait_for(&|| summary_contains("2 favourites"));
@@ -531,39 +530,4 @@ fn scrapbook_reference_capture_layout() {
     window.destroy();
     drop(conn);
     let _ = std::fs::remove_file(path);
-}
-
-#[test]
-#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
-fn start_on_home_pin_reports_clicks_not_syncs_and_reverts_on_error() {
-    libadwaita::init().unwrap();
-    let (path, _connection) = fixture();
-    let home = LibraryHome::new(path, Rc::new(|_| {}), Rc::new(|_, _, _| {}),
-        Rc::new(|_| {}), Rc::new(|_| {}), HomeSetupActions::default());
-    let mut buttons = Vec::<gtk::Button>::new();
-    collect(home.root.upcast_ref(), &mut buttons);
-    let pin = buttons
-        .into_iter()
-        .find(|button| button.has_css_class("home-cinema-pin"))
-        .expect("Home has a Start on Home pin");
-    let reported = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let fail = Rc::new(Cell::new(false));
-    {
-        let reported = reported.clone();
-        let fail = fail.clone();
-        home.connect_start_on_home(Rc::new(move |pinned| {
-            reported.borrow_mut().push(pinned);
-            if fail.get() { Err("read-only".into()) } else { Ok(()) }
-        }));
-    }
-    home.start_on_home_sync()(true);
-    assert!(pin.has_css_class("suggested-action"));
-    assert!(reported.borrow().is_empty(), "a sync is not a user change");
-    pin.emit_clicked();
-    assert!(!pin.has_css_class("suggested-action"));
-    assert_eq!(*reported.borrow(), [false]);
-    fail.set(true);
-    pin.emit_clicked();
-    assert!(!pin.has_css_class("suggested-action"), "a failed save puts the pin back");
-    assert_eq!(*reported.borrow(), [false, true]);
 }

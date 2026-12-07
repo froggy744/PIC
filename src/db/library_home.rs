@@ -17,7 +17,7 @@ pub const SCRAPBOOK_ALBUM_LIMIT: i64 = 200;
 pub const SCRAPBOOK_STRIP_LIMIT: i64 = 100;
 
 pub struct LibraryHomeData {
-    /// Pinned hero photos (Set as Hero, Pin Hero), primary first; missing
+    /// Pinned hero photos (Set as Hero), primary first; missing
     /// and trashed photos are already dropped.
     pub hero_pinned: Vec<Photo>,
     /// A bounded sample of the Library Hero album, in Shuffle Hero order.

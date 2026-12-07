@@ -2,7 +2,7 @@
 
 The hero is the wide photograph area at the top of the cinematic Library
 Home, behind the PIC logo, the title and the Browse Photos / Continue
-Editing / Start on Home buttons. Code: `src/library_home/hero.rs` (choice
+Editing / Hero options buttons. Code: `src/library_home/hero.rs` (choice
 and drawing), `CinematicHome::show_hero` in `src/library_home.rs`, and the
 data in `src/db/library_home.rs`.
 
@@ -41,7 +41,7 @@ that cannot be read. At most three panel-sized images are held.
 
 `hero::compose`, in order:
 
-1. **Pinned** (Set as Hero, Pin Hero): exactly the pinned photos: one
+1. **Pinned** (Set as Hero): exactly the pinned photos: one
    alone (cropped to fill, whatever its shape), two or three side by side.
 2. **Library Hero album**: with one to three photos, exactly those photos,
    the same way. With more, its first cinematic photo alone, otherwise three
@@ -86,15 +86,16 @@ of the whole album after Shuffle Hero.
 
 ## Controls
 
-- Photo menu: **Add to Library Hero** (the selection), **Set as Hero** (pins
-  the clicked photo plus up to two more selected ones), and **Use Automatic
-  Library Hero** when a pin or shuffle is set. Both hero entries are hidden
-  for photos opened from outside the library.
-- Hero options button (image icon, beside the Start on Home pin): **Pin
-  Hero / Unpin Hero** (keeps exactly what is shown), **Shuffle Hero**
-  (disabled while pinned), **Open Hero Album** (creates it if needed), and
-  **Reset to Automatic** (clears pin and shuffle; the album keeps its
-  photos).
+- Photo menu, in its own section: **Add to Library Hero** (the selection)
+  and **Set as Hero** (pins the clicked photo plus up to two more selected
+  ones). Both are hidden for photos opened from outside the library. To
+  undo a pin, use **Reset to Automatic** in the hero options.
+- Hero options button (image icon, beside Continue Editing): **Shuffle
+  Hero** (disabled while pinned), **Open Hero Album** (creates it if
+  needed), and **Reset to Automatic** (clears pin and shuffle; the album
+  keeps its photos). There is no Pin Hero entry and no Start on Home pin
+  button on Home (removed 2026-12-07); Start on Home is in Settings ▸
+  Interface.
 
 ## Tests
 

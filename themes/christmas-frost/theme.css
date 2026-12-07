@@ -1182,8 +1182,7 @@ button.home-card:hover { background: alpha(@pic_photo_text, 0.06); }
 button.home-card.home-selected { background: alpha(@pic_accent, 0.28); }
 /* Cinematic Library home: the same ivory page and ink. Its hero sits on
    @theme_bg_color (the ivory), so text must not take the chrome's light
-   @pic_text. A pinned "Start on Home" is a suggested action like
-   Browse Photos. */
+   @pic_text. */
 .home-cinema-title,
 .home-cinema-heading,
 .home-cinema-caption { color: @pic_photo_text; }

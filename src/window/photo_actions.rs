@@ -697,7 +697,13 @@ fn show_photo_context_menu(
     let rename = add_action("Rename…");
     let file_manager = add_action("Open in File Manager");
     let wallpaper = add_action("Set as Wallpaper");
-    // Library Hero: both act on the selection, the clicked photo first.
+    {
+        let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        separator.add_css_class("photo-context-separator");
+        menu.append(&separator);
+    }
+    // Library Hero, its own section: both act on the selection, the
+    // clicked photo first.
     let hero_ids: Vec<i64> = std::iter::once(photo.id())
         .chain(selection_ids.iter().copied().filter(|id| *id != photo.id()))
         .collect();
@@ -730,20 +736,10 @@ fn show_photo_context_menu(
             dismiss();
         });
     }
-    let hero_customised = db::setting(&context.connection.borrow(), db::LIBRARY_HERO_SETTING_KEY)
-        .ok().flatten().is_some()
-        || db::library_hero_shuffle(&context.connection.borrow()).unwrap_or(0) != 0;
-    let automatic = hero_customised.then(|| add_action("Use Automatic Library Hero"));
-    if let Some(automatic) = &automatic {
-        let context = context.clone();
-        let dismiss = dismiss_menu.clone();
-        automatic.connect_clicked(move |button| {
-            if let Err(error) = db::reset_library_hero(&context.connection.borrow()) {
-                show_error(button.upcast_ref(), "Could not reset Library Hero", &error.to_string());
-                return;
-            }
-            dismiss();
-        });
+    {
+        let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        separator.add_css_class("photo-context-separator");
+        menu.append(&separator);
     }
     let export = add_action("Export…");
     let print = add_action("Print");

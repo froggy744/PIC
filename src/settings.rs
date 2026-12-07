@@ -160,22 +160,16 @@ pub struct SettingsWindow {
     start_on_home: StartOnHomeControl,
 }
 
-/// The Interface page's "Start on Home" switch. Home's pin writes the same
-/// setting, so each side tells the other through this control.
+/// The Interface page's "Start on Home" switch, kept so a reopened Settings
+/// window shows the active library's value.
 #[derive(Clone, Default)]
 struct StartOnHomeControl {
     switch: Rc<RefCell<glib::WeakRef<gtk::Switch>>>,
-    changed: Rc<RefCell<Option<Rc<dyn Fn(bool)>>>>,
 }
 
 impl SettingsWindow {
-    /// Called after the Settings switch saves a new "Start on Home" value.
-    pub fn connect_start_on_home(&self, callback: Rc<dyn Fn(bool)>) {
-        self.start_on_home.changed.replace(Some(callback));
-    }
-
-    /// Show a value saved elsewhere (Home's pin) on an open Settings page.
-    pub fn set_start_on_home(&self, pinned: bool) {
+    /// Show the saved value on the cached Settings page.
+    fn set_start_on_home(&self, pinned: bool) {
         if let Some(switch) = self.start_on_home.switch.borrow().upgrade() {
             switch.set_active(pinned);
         }
@@ -2284,7 +2278,6 @@ fn interface_page_with_corner_style(
         control.switch.borrow_mut().set(Some(&start_switch));
         {
             let connection = connection.clone();
-            let changed = control.changed.clone();
             start_switch.connect_active_notify(move |toggle| {
                 let pinned = toggle.is_active();
                 if crate::db::start_on_home_enabled(&connection.borrow()) == pinned {
@@ -2292,18 +2285,13 @@ fn interface_page_with_corner_style(
                 }
                 if let Err(error) = crate::db::set_start_on_home(&connection.borrow(), pinned) {
                     eprintln!("Could not save Start on Home: {error}");
-                    return;
-                }
-                let callback = changed.borrow().clone();
-                if let Some(callback) = callback {
-                    callback(pinned);
                 }
             });
         }
         append_row(
             &start_list,
             "Start on Home",
-            Some("Open this library on Home instead of the last view. The pin on Home does the same."),
+            Some("Open this library on Home instead of the last view."),
             Some(start_switch.upcast_ref()),
         );
         content.append(&start_list);

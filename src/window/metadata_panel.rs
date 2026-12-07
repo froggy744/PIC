@@ -1213,7 +1213,7 @@ impl MetadataPanel {
         while let Some(child) = content.first_child() {
             content.remove(&child);
         }
-        if field.numeric() || field == Field::CaptureDate {
+        if field.ranged() {
             let range = gtk::Box::new(gtk::Orientation::Horizontal, 4);
             let min = gtk::Entry::new();
             let max = gtk::Entry::new();
@@ -1223,6 +1223,8 @@ impl MetadataPanel {
             max.set_placeholder_text(Some("Maximum"));
             let tooltip = if field == Field::CaptureDate {
                 "YYYY-MM-DD (inclusive)"
+            } else if field == Field::CaptureTime {
+                "HH:MM, any date (inclusive); 22:00 to 02:00 passes midnight"
             } else if field == Field::Shutter {
                 "Seconds, e.g. 0.001 for 1/1000"
             } else {

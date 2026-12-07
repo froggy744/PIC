@@ -18,6 +18,8 @@ pub enum Field {
     Shutter,
     FocalLength,
     CaptureDate,
+    /// Time of day the photo was taken, whatever the date.
+    CaptureTime,
     FileType,
     Rating,
     Files,
@@ -37,7 +39,7 @@ pub enum Field {
     Tags,
 }
 impl Field {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Camera,
         Self::CameraMake,
         Self::Lens,
@@ -47,6 +49,7 @@ impl Field {
         Self::Shutter,
         Self::FocalLength,
         Self::CaptureDate,
+        Self::CaptureTime,
         Self::FileType,
         Self::Rating,
         Self::Files,
@@ -74,6 +77,7 @@ impl Field {
             Self::Shutter => "Shutter speed",
             Self::FocalLength => "Focal length",
             Self::CaptureDate => "Capture date",
+            Self::CaptureTime => "Capture time",
             Self::FileType => "File type",
             Self::Rating => "Rating",
             Self::Files => "Files",
@@ -114,6 +118,9 @@ impl Field {
             Self::Shutter => "NULLIF(mp.shutter_speed,0)",
             Self::FocalLength => "NULLIF(mp.focal_length,0)",
             Self::CaptureDate => "substr(m.captured_at,1,10)",
+            // Values and facets are whole hours ("00".."23"); ranges compare
+            // `range_expression`'s "HH:MM".
+            Self::CaptureTime => "CASE WHEN substr(m.captured_at,12,2) GLOB '[0-2][0-9]' THEN substr(m.captured_at,12,2) END",
             Self::FileType => "m.file_type",
             Self::Rating => "mp.rating",
             Self::Files => "NULL",
@@ -134,6 +141,18 @@ impl Field {
             Self::Tags => "NULL",
         }
     }
+    /// Whether the field takes min/max bounds.
+    pub fn ranged(self) -> bool {
+        self.numeric() || matches!(self, Self::CaptureDate | Self::CaptureTime)
+    }
+    /// What min/max bounds compare against. Capture time compares "HH:MM"
+    /// (EXIF times are stored as "HH-MM-SS"), every other field its value.
+    fn range_expression(self) -> &'static str {
+        match self {
+            Self::CaptureTime => "CASE WHEN substr(m.captured_at,12,5) GLOB '[0-2][0-9][-:][0-5][0-9]' THEN replace(substr(m.captured_at,12,5),'-',':') END",
+            _ => self.expression(),
+        }
+    }
     pub fn display(self, value: &str) -> String {
         if value == MISSING {
             return if matches!(self, Self::Metadata | Self::Gps) {
@@ -151,6 +170,12 @@ impl Field {
                 "3" => "3 stars".into(),
                 "4" => "4 stars".into(),
                 "5" => "5 stars".into(),
+                _ => value.into(),
+            };
+        }
+        if self == Self::CaptureTime {
+            return match value.parse::<u8>() {
+                Ok(hour) if hour < 24 => format!("{hour:02}:00 – {hour:02}:59"),
                 _ => value.into(),
             };
         }
@@ -179,6 +204,20 @@ impl Field {
         }
         value.into()
     }
+}
+
+/// A time-of-day bound as "HH:MM": accepts "6", "06", "6:30" or "06:30".
+fn parse_time_of_day(input: &str) -> Result<String> {
+    let (hour, minute) = input.split_once(':').unwrap_or((input, "0"));
+    let parsed = hour
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .zip(minute.trim().parse::<u32>().ok())
+        .filter(|(h, m)| *h < 24 && *m < 60 && !minute.trim().is_empty());
+    let (hour, minute) =
+        parsed.ok_or_else(|| anyhow::anyhow!("Enter a time as HH:MM, e.g. 06:30"))?;
+    Ok(format!("{hour:02}:{minute:02}"))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -222,23 +261,23 @@ impl Filters {
         }
     }
     pub fn range(&mut self, field: Field, min: &str, max: &str) -> Result<()> {
-        anyhow::ensure!(
-            field.numeric() || field == Field::CaptureDate,
-            "This field has no range"
-        );
+        anyhow::ensure!(field.ranged(), "This field has no range");
         let mut values = Vec::new();
         for input in [min, max] {
-            let value = input.trim();
+            let mut value = input.trim().to_owned();
             if !value.is_empty() {
                 if field == Field::CaptureDate {
-                    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")?;
+                    chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d")?;
+                } else if field == Field::CaptureTime {
+                    value = parse_time_of_day(&value)?;
                 } else {
                     anyhow::ensure!(value.parse::<f64>()?.is_finite(), "Enter a finite number");
                 }
             }
-            values.push((!value.is_empty()).then(|| value.to_owned()));
+            values.push((!value.is_empty()).then_some(value));
         }
-        if let (Some(a), Some(b)) = (&values[0], &values[1]) {
+        // A time range may pass midnight (22:00 to 02:00); others may not.
+        if let (Some(a), Some(b), false) = (&values[0], &values[1], field == Field::CaptureTime) {
             anyhow::ensure!(
                 if field.numeric() {
                     a.parse::<f64>()? <= b.parse::<f64>()?
@@ -295,6 +334,8 @@ impl Filters {
             if !or.is_empty() {
                 and.push(format!("({})", or.join(" OR ")));
             }
+            let range_expr = field.range_expression();
+            let mut bounds = Vec::new();
             for (value, op) in [(&selection.min, ">="), (&selection.max, "<=")] {
                 if let Some(value) = value {
                     let n = first + args.len();
@@ -304,8 +345,15 @@ impl Filters {
                     } else {
                         format!("?{n}")
                     };
-                    and.push(format!("{expr} {op} {bound}"));
+                    bounds.push(format!("{range_expr} {op} {bound}"));
                 }
+            }
+            let overnight = *field == Field::CaptureTime
+                && matches!((&selection.min, &selection.max), (Some(a), Some(b)) if a > b);
+            if overnight {
+                and.push(format!("({})", bounds.join(" OR ")));
+            } else {
+                and.extend(bounds);
             }
         }
         (
@@ -561,6 +609,53 @@ mod tests {
         f.toggle(Field::Tags, "Family".into(), false);
         assert_eq!(ids(&c, &f), vec![1]);
         assert_eq!(count_matching(&c, &BrowseScope::default().with_filters(f.clone())).unwrap(), 1);
+    }
+
+    #[test]
+    fn capture_time_filters_by_hour_and_time_range_across_midnight() {
+        let c = catalog();
+        c.execute_batch(
+            "UPDATE photo_metadata SET captured_at='2025-06-12 06-15-00' WHERE photo_id=1;
+             UPDATE photo_metadata SET captured_at='2024-01-03 08-59-59' WHERE photo_id=2;
+             UPDATE photo_metadata SET captured_at='2026-11-30 23-30-10' WHERE photo_id=3;",
+        )
+        .unwrap();
+        let rows = facets(&c, &BrowseScope::default(), Field::CaptureTime).unwrap();
+        let hours: Vec<_> = rows.iter().map(|r| (r.value.as_str(), r.count)).collect();
+        for hour in [("06", 1), ("08", 1), ("23", 1)] {
+            assert!(hours.contains(&hour), "{hours:?}");
+        }
+        assert_eq!(Field::CaptureTime.display("06"), "06:00 – 06:59");
+
+        let mut f = Filters::default();
+        f.toggle(Field::CaptureTime, "08".into(), true);
+        assert_eq!(ids(&c, &f), vec![2]);
+
+        // Inclusive "HH:MM" bounds, any date; "6" reads as 06:00.
+        let mut f = Filters::default();
+        f.range(Field::CaptureTime, "6", "08:59").unwrap();
+        assert_eq!(f.categories[&Field::CaptureTime].min.as_deref(), Some("06:00"));
+        assert_eq!(ids(&c, &f), vec![1, 2]);
+        f.range(Field::CaptureTime, "08:00", "").unwrap();
+        assert_eq!(ids(&c, &f), vec![2, 3]);
+        // Overnight: 22:00 to 07:00 wraps past midnight.
+        f.range(Field::CaptureTime, "22:00", "07:00").unwrap();
+        assert_eq!(ids(&c, &f), vec![1, 3]);
+        assert!(f.range(Field::CaptureTime, "24:00", "").is_err());
+        assert!(f.range(Field::CaptureTime, "6:75", "").is_err());
+
+        // Smart Album rules keep it, combined with a capture date.
+        let mut rules = AlbumRules::default();
+        rules.categories.insert(
+            Field::CaptureTime,
+            Selection { min: Some("06:00".into()), max: Some("09:00".into()), ..Default::default() },
+        );
+        rules.categories.insert(
+            Field::CaptureDate,
+            Selection { min: Some("2025-01-01".into()), ..Default::default() },
+        );
+        let rules = AlbumRules::parse(&rules.to_json().unwrap()).unwrap();
+        assert_eq!(ids(&c, &rules.to_filters()), vec![1]);
     }
 
     #[test]

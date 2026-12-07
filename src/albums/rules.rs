@@ -33,8 +33,10 @@ impl RuleOp {
             Self::AnyOf => "is any of",
             Self::Between => "between",
             Self::AtLeast if field == Field::CaptureDate => "on or after",
+            Self::AtLeast if field == Field::CaptureTime => "at or after",
             Self::AtLeast => "at least",
             Self::AtMost if field == Field::CaptureDate => "on or before",
+            Self::AtMost if field == Field::CaptureTime => "at or before",
             Self::AtMost => "at most",
         }
     }
@@ -60,7 +62,7 @@ pub fn rule_fields() -> Vec<Field> {
 }
 
 pub fn operators(field: Field) -> &'static [RuleOp] {
-    if field.numeric() || field == Field::CaptureDate {
+    if field.ranged() {
         &[RuleOp::AnyOf, RuleOp::Between, RuleOp::AtLeast, RuleOp::AtMost]
     } else {
         &[RuleOp::AnyOf]
@@ -500,6 +502,7 @@ impl Editor {
     fn range_widget(self: &Rc<Self>, index: usize, condition: &Condition) -> gtk::Widget {
         let placeholder = match condition.field {
             Field::CaptureDate => "YYYY-MM-DD",
+            Field::CaptureTime => "HH:MM",
             Field::Shutter => "Seconds",
             _ => "Value",
         };

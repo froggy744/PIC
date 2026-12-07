@@ -822,6 +822,16 @@
                 heading.set_margin_bottom(4);
                 heading.add_css_class("heading");
                 list.append(&heading);
+                // A long registry scrolls: GTK closes a popover that cannot
+                // get its minimum height above the InfoBar.
+                let rows = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                let scroll = gtk::ScrolledWindow::new();
+                scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+                scroll.set_propagate_natural_width(true);
+                scroll.set_propagate_natural_height(true);
+                scroll.set_max_content_height(360);
+                scroll.set_child(Some(&rows));
+                list.append(&scroll);
                 let active_id = db::active_library().ok().map(|library| library.id);
                 match db::known_libraries() {
                     Ok(known) => {
@@ -884,14 +894,14 @@
                                     }
                                 });
                             }
-                            list.append(&entry);
+                            rows.append(&entry);
                         }
                     }
                     Err(error) => {
                         let label = gtk::Label::new(Some(&format!("Could not list libraries: {error:#}")));
                         label.set_wrap(true);
                         label.add_css_class("dim-label");
-                        list.append(&label);
+                        rows.append(&label);
                     }
                 }
                 list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));

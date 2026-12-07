@@ -1950,7 +1950,7 @@ fn themes_page(
     // Appearance: one radio row per theme folder found in the themes folder. The
     // section is rebuilt from a fresh scan every time the settings window is
     // presented, so new folders appear without a restart.
-    let appearance_section = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    let appearance_section = gtk::Box::new(gtk::Orientation::Vertical, 6);
     appearance_section.set_hexpand(true);
     content.append(&appearance_section);
     let rebuild_appearance: Rc<dyn Fn()> = {
@@ -2001,35 +2001,34 @@ fn themes_page(
                 ("Dark", dark_themes),
             ];
             let has_themes = groups.iter().any(|(_, themes)| !themes.is_empty());
-            let list = settings_list();
-            list.set_selection_mode(gtk::SelectionMode::Single);
-            list.add_css_class("settings-theme-list");
+            // Compact selector: per category a heading over a flow of small
+            // tiles, two columns where they fit and one when narrow.
             let mut group_leader: Option<gtk::CheckButton> = None;
-            let mut theme_rows = Vec::new();
             for (title, themes) in groups {
                 if themes.is_empty() {
                     continue;
                 }
-                let heading_row = gtk::ListBoxRow::new();
-                heading_row.set_selectable(false);
-                heading_row.set_focusable(false);
                 let heading = gtk::Label::new(Some(title));
                 heading.set_halign(gtk::Align::Start);
-                heading.set_margin_start(12);
-                heading.set_margin_top(12);
-                heading.set_margin_bottom(4);
-                heading.add_css_class("heading");
-                heading_row.set_child(Some(&heading));
-                list.append(&heading_row);
-
+                heading.add_css_class("theme-category");
+                section.append(&heading);
+                let flow = gtk::FlowBox::new();
+                flow.add_css_class("settings-theme-list");
+                flow.set_selection_mode(gtk::SelectionMode::None);
+                flow.set_homogeneous(true);
+                flow.set_min_children_per_line(1);
+                flow.set_max_children_per_line(2);
+                flow.set_column_spacing(6);
+                flow.set_row_spacing(6);
+                flow.set_activate_on_single_click(true);
+                let mut tiles = Vec::new();
                 for theme in &themes {
-                    // Radio indicator only: the row title already shows the name.
-                    // A second label here doubles the row min-width and overflows
-                    // the Settings window on long theme names.
+                    // Radio indicator only: the tile already shows the name.
                     let check = gtk::CheckButton::new();
                     check.set_valign(gtk::Align::Center);
-                    // Keep one keyboard stop per theme, on the full row.
+                    // One keyboard stop per theme, on the tile.
                     check.set_focusable(false);
+                    check.set_can_target(false);
                     check.set_tooltip_text(Some(&theme.id));
                     if let Some(leader) = group_leader.as_ref() {
                         check.set_group(Some(leader));
@@ -2039,32 +2038,36 @@ fn themes_page(
                     // Set the active state before connecting the handler so a
                     // rebuild never re-applies the already-active theme.
                     check.set_active(theme.id == engine.active_id());
-                    append_row(&list, &theme.name, None, Some(check.upcast_ref()));
-                    let row = list
-                        .last_child()
-                        .and_then(|child| child.downcast::<gtk::ListBoxRow>().ok())
-                        .expect("theme row was just appended");
-                    row.add_css_class("theme-option-row");
+                    let name = gtk::Label::new(Some(&theme.name));
+                    name.set_xalign(0.0);
+                    name.set_hexpand(true);
+                    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    // A capped natural width: every category then switches
+                    // between two columns and one at the same page width.
+                    name.set_max_width_chars(14);
+                    let tile = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+                    tile.append(&theme_swatch(&theme.css, theme.dark));
+                    tile.append(&name);
+                    tile.append(&check);
+                    let child = gtk::FlowBoxChild::new();
+                    child.set_child(Some(&tile));
+                    child.add_css_class("theme-option-row");
+                    child.set_size_request(240, -1);
+                    child.update_property(&[gtk::accessible::Property::Label(&theme.name)]);
                     if check.is_active() {
-                        row.add_css_class("theme-active");
+                        child.add_css_class("theme-active");
                     }
-                    row.set_activatable(true);
-                    row.set_focusable(true);
                     {
                         let engine = engine.clone();
                         let theme = theme.clone();
-                        let row = row.downgrade();
-                        let list = list.downgrade();
+                        let child = child.downgrade();
                         let refresh_corner_style = refresh_corner_style.clone();
                         check.connect_toggled(move |button| {
-                            if let Some(row) = row.upgrade() {
+                            if let Some(child) = child.upgrade() {
                                 if button.is_active() {
-                                    row.add_css_class("theme-active");
-                                    if let Some(list) = list.upgrade() {
-                                        list.select_row(Some(&row));
-                                    }
+                                    child.add_css_class("theme-active");
                                 } else {
-                                    row.remove_css_class("theme-active");
+                                    child.remove_css_class("theme-active");
                                 }
                             }
                             if button.is_active() {
@@ -2073,40 +2076,105 @@ fn themes_page(
                             }
                         });
                     }
-                    let row_check = check.clone();
-                    row.connect_activate(move |_| row_check.set_active(true));
-
-                    // Treat Enter as the row's explicit activation key. The
-                    // controller is on the row so it works regardless of which
-                    // child GTK has focused inside the theme row.
-                    let enter_check = check.clone();
-                    let keys = gtk::EventControllerKey::new();
-                    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-                    keys.connect_key_pressed(move |_, key, _, _| {
-                        if matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter) {
-                            enter_check.set_active(true);
-                            gtk::glib::Propagation::Stop
-                        } else {
-                            gtk::glib::Propagation::Proceed
-                        }
-                    });
-                    row.add_controller(keys);
-                    theme_rows.push((row, check));
+                    flow.append(&child);
+                    tiles.push((child, check));
                 }
+                // Click, Enter or Space on a tile chooses its theme.
+                flow.connect_child_activated(move |_, activated| {
+                    if let Some((_, check)) = tiles.iter().find(|(child, _)| child == activated) {
+                        check.set_active(true);
+                    }
+                });
+                section.append(&flow);
             }
-            list.connect_row_selected(move |_, selected| {
-                if let Some((_, check)) = theme_rows.iter().find(|(row, _)| Some(row) == selected) {
-                    check.set_active(true);
-                }
-            });
-            append_empty_state(&list, "No themes found in the themes folder", !has_themes);
-
-            section.append(&list);
+            if !has_themes {
+                let empty = gtk::Label::new(Some("No themes found in the themes folder"));
+                empty.set_halign(gtk::Align::Start);
+                empty.add_css_class("dim-label");
+                section.append(&empty);
+            }
         })
     };
     rebuild_appearance();
 
     (scroll_page(content), rebuild_appearance)
+}
+
+/// A theme's preview colours from its own `@define-color` lines: accent,
+/// header bar and window background. Neutral defaults stand in for any the
+/// theme leaves to GTK.
+fn theme_swatch_colors(css: &str, dark: bool) -> [gtk::gdk::RGBA; 3] {
+    let mut defined = std::collections::HashMap::new();
+    for line in css.lines() {
+        let Some(rest) = line.trim().strip_prefix("@define-color ") else {
+            continue;
+        };
+        let mut parts = rest.splitn(2, char::is_whitespace);
+        if let (Some(name), Some(value)) = (parts.next(), parts.next()) {
+            defined.insert(name, value.trim().trim_end_matches(';').trim());
+        }
+    }
+    let resolve = |names: &[&str]| {
+        names.iter().find_map(|name| {
+            let mut value = *defined.get(name)?;
+            for _ in 0..6 {
+                match value.strip_prefix('@') {
+                    Some(next) => value = defined.get(next)?,
+                    None => return gtk::gdk::RGBA::parse(value).ok(),
+                }
+            }
+            None
+        })
+    };
+    let fallback = |light: &str, dark_value: &str| {
+        gtk::gdk::RGBA::parse(if dark { dark_value } else { light }).expect("valid colour")
+    };
+    [
+        resolve(&["accent_bg_color", "pic_button_color", "accent_color"])
+            .unwrap_or_else(|| fallback("#3584e4", "#3584e4")),
+        resolve(&["headerbar_bg_color", "pic_bar_color"])
+            .unwrap_or_else(|| fallback("#ebebeb", "#303030")),
+        resolve(&["window_bg_color", "pic_background_color", "view_bg_color"])
+            .unwrap_or_else(|| fallback("#fafafa", "#242424")),
+    ]
+}
+
+/// A small rounded preview: an accent band beside the bar and window colours.
+fn theme_swatch(css: &str, dark: bool) -> gtk::DrawingArea {
+    let [accent, bar, window] = theme_swatch_colors(css, dark);
+    let swatch = gtk::DrawingArea::new();
+    swatch.set_content_width(26);
+    swatch.set_content_height(18);
+    swatch.set_valign(gtk::Align::Center);
+    swatch.add_css_class("theme-swatch");
+    swatch.set_draw_func(move |_, cr, width, height| {
+        let (w, h) = (f64::from(width), f64::from(height));
+        let r = 4.0;
+        cr.new_sub_path();
+        cr.arc(w - r, r, r, -std::f64::consts::FRAC_PI_2, 0.0);
+        cr.arc(w - r, h - r, r, 0.0, std::f64::consts::FRAC_PI_2);
+        cr.arc(r, h - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+        cr.arc(r, r, r, std::f64::consts::PI, 1.5 * std::f64::consts::PI);
+        cr.close_path();
+        cr.clip_preserve();
+        let band = |color: &gtk::gdk::RGBA, x: f64, width: f64, y: f64, height: f64| {
+            cr.set_source_rgba(
+                f64::from(color.red()),
+                f64::from(color.green()),
+                f64::from(color.blue()),
+                f64::from(color.alpha()),
+            );
+            cr.rectangle(x, y, width, height);
+            let _ = cr.fill();
+        };
+        band(&window, 0.0, w, 0.0, h);
+        band(&bar, w * 0.38, w, 0.0, h * 0.34);
+        band(&accent, 0.0, w * 0.38, 0.0, h);
+        cr.set_source_rgba(0.5, 0.5, 0.5, 0.35);
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+    });
+    swatch
 }
 
 fn apply_coverflow_corner_style(widget: &gtk::Widget, style: CornerStyle) {

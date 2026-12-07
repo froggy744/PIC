@@ -19,11 +19,23 @@ data in `src/db/library_home.rs`.
 
 Every photo is scaled to *cover* its area and centred, so it keeps its
 proportions and is cropped, never stretched, padded or blurred (the old
-blurred portrait backdrop is gone). The left 38% behind the logo, title and
-buttons is plain page colour, and the photographs start there with a
-straight edge: there is no left-to-right fade (removed on the owner's
-request). Only the faint bottom shade remains. The hero height, outer corner
-radius, branding and buttons are unchanged.
+blurred portrait backdrop is gone). The left block behind the logo, title
+and buttons is plain page colour with no fade. The photo block starts at
+38% of the hero width, or 40 px after the text block if that ends later
+(but the photos always keep at least 40% of the width), and has the hero's
+16 px rounded corners on all four sides. Only the faint bottom shade
+remains. The hero height, branding and buttons are unchanged.
+
+### Sharpness
+
+The cached thumbnails (320 or 640 px) show at once, then a sharper preview
+of each hero photo replaces its thumbnail: the original decoded off the GTK
+thread (`gio::spawn_blocking`) at reduced scale (TurboJPEG DCT scaling for
+JPEG), oriented, rotated and edited exactly like the thumbnail, and reduced
+to just cover its panel in physical pixels (HiDPI included). It is decoded
+again only when the hero grows by more than 20%. RAW (no extra RAW
+development), HEIF, SVG and network photos keep the thumbnail, as do files
+that cannot be read. At most three panel-sized images are held.
 
 ## How it is chosen
 

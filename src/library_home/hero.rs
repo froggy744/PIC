@@ -16,10 +16,15 @@ use gtk4 as gtk;
 /// panorama. 16:9 sits in the middle.
 const CINEMATIC_ASPECT: std::ops::RangeInclusive<f64> = 1.6..=2.8;
 
-/// Where the photographs start, as a fraction of the hero width, with a
-/// straight edge. Left of it is plain page colour behind the logo, title
-/// and buttons.
+/// Where the photographs start, as a fraction of the hero width, at the
+/// least. Left of it is plain page colour behind the logo, title and buttons.
 const PHOTO_START: f64 = 0.38;
+/// Clear space between the text block and the photographs.
+const TEXT_GAP: f64 = 40.0;
+/// The photographs keep at least this share of the hero width.
+const PHOTO_MIN_SHARE: f64 = 0.40;
+/// Corner radius of the photo block, the hero's own (`.home-cinema-hero`).
+const PHOTO_RADIUS: f64 = 16.0;
 /// Gap between collage panels: a thin vertical line of page colour, so it
 /// follows the theme.
 const GAP: f64 = 2.0;
@@ -166,16 +171,24 @@ fn collage(sources: &[&[Candidate]]) -> Composition {
 /// A convex panel: top-left, top-right, bottom-right, bottom-left.
 pub(super) type Panel = [(f64, f64); 4];
 
-/// The photo areas of a hero `width` × `height` for `count` photos, in
-/// drawing order left to right. A single photo takes one rectangle; a
-/// collage splits the right side with straight vertical dividers, on whole
+/// Where the photo block starts in a hero `width` wide whose text block
+/// (logo, title, buttons) ends at `text_right`: clear of the text, but
+/// never so far right that the photographs get less than 40% of the hero.
+pub(super) fn photo_start(width: f64, text_right: f64) -> f64 {
+    (width * PHOTO_START)
+        .max(text_right + TEXT_GAP)
+        .min(width * (1.0 - PHOTO_MIN_SHARE))
+        .round()
+}
+
+/// The photo areas of a hero `width` × `height` for `count` photos from
+/// `start`, in drawing order left to right. A single photo takes one
+/// rectangle; a collage splits it with straight vertical dividers, on whole
 /// pixels so each gap is crisp.
-pub(super) fn panels(width: f64, height: f64, count: usize) -> Vec<Panel> {
+pub(super) fn panels(width: f64, height: f64, count: usize, start: f64) -> Vec<Panel> {
     if count <= 1 {
-        let x = (width * PHOTO_START).round();
-        return vec![[(x, 0.0), (width, 0.0), (width, height), (x, height)]];
+        return vec![[(start, 0.0), (width, 0.0), (width, height), (start, height)]];
     }
-    let start = (width * PHOTO_START).round();
     // Equal panels: nothing covers any of them.
     let edges: Vec<f64> = (0..=count)
         .map(|index| (start + (width - start) * index as f64 / count as f64).round())
@@ -208,12 +221,14 @@ pub(super) fn panel_order(count: usize) -> Vec<usize> {
     }
 }
 
-/// Paint the photos (primary first) into the hero. The page colour fills
-/// the rest and the collage gaps.
+/// Paint the photos (primary first) into the hero from `start`, as one
+/// block with the hero's rounded corners. The page colour fills the rest
+/// and the collage gaps.
 pub(super) fn draw(
     cr: &gtk::cairo::Context,
     width: f64,
     height: f64,
+    start: f64,
     page: (f64, f64, f64),
     photos: &[gtk::gdk_pixbuf::Pixbuf],
 ) {
@@ -226,7 +241,12 @@ pub(super) fn draw(
     if photos.is_empty() {
         return;
     }
-    let areas = panels(width, height, photos.len());
+    if cr.save().is_err() {
+        return;
+    }
+    rounded_rectangle(cr, start, 0.0, width - start, height, PHOTO_RADIUS);
+    cr.clip();
+    let areas = panels(width, height, photos.len(), start);
     let order = panel_order(photos.len());
     for (area, photo_index) in areas.iter().zip(order) {
         let Some(pixbuf) = photos.get(photo_index) else {
@@ -234,6 +254,92 @@ pub(super) fn draw(
         };
         draw_cover(cr, area, pixbuf);
     }
+    let _ = cr.restore();
+}
+
+fn rounded_rectangle(cr: &gtk::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    let quarter = std::f64::consts::FRAC_PI_2;
+    cr.new_sub_path();
+    cr.arc(x + w - r, y + r, r, -quarter, 0.0);
+    cr.arc(x + w - r, y + h - r, r, 0.0, quarter);
+    cr.arc(x + r, y + h - r, r, quarter, 2.0 * quarter);
+    cr.arc(x + r, y + r, r, 2.0 * quarter, 3.0 * quarter);
+    cr.close_path();
+}
+
+/// A sharper preview of `photo` for a hero panel of `box_width` ×
+/// `box_height` physical pixels: the original decoded at a reduced scale
+/// (TurboJPEG DCT scaling for JPEG), oriented, rotated and edited like its
+/// thumbnail, then reduced to just cover the panel. `None` keeps the cached
+/// thumbnail: RAW (no extra RAW development), HEIF, SVG and network photos,
+/// and anything unreadable (missing, offline, corrupt). Runs off the GTK
+/// thread.
+pub(super) fn sharp_preview(
+    photo: &crate::db::Photo,
+    box_width: u32,
+    box_height: u32,
+) -> Option<image::RgbaImage> {
+    use crate::image_format::{uses, DecoderKind};
+    let path = photo.path.as_str();
+    if path.contains("://") || box_width == 0 || box_height == 0 {
+        return None;
+    }
+    let jpeg = uses(path, DecoderKind::TurboJpeg);
+    if !jpeg && !uses(path, DecoderKind::Image) {
+        return None;
+    }
+    // A quarter turn swaps which way the panel must be covered.
+    let quarter = photo.rotation.rem_euclid(180) == 90;
+    let (cover_w, cover_h) = if quarter {
+        (box_height, box_width)
+    } else {
+        (box_width, box_height)
+    };
+    let long = cover_w.max(cover_h);
+    let bytes = std::fs::read(path).ok()?;
+    let decoded = if jpeg {
+        crate::thumbnail::decode_jpeg_turbo_rgba_with_target(&bytes, long, long).ok()?
+    } else {
+        image::load_from_memory(&bytes).ok()?.to_rgba8()
+    };
+    let oriented = crate::thumbnail::apply_orientation(
+        image::DynamicImage::ImageRgba8(decoded),
+        crate::thumbnail::exif_orientation(path),
+    )
+    .to_rgba8();
+    let (w, h) = (f64::from(oriented.width()), f64::from(oriented.height()));
+    let scale = (f64::from(cover_w) / w).max(f64::from(cover_h) / h);
+    let image = if scale < 0.8 {
+        image::imageops::resize(
+            &oriented,
+            (w * scale).round().max(1.0) as u32,
+            (h * scale).round().max(1.0) as u32,
+            image::imageops::FilterType::CatmullRom,
+        )
+    } else {
+        oriented
+    };
+    let image = crate::edit::render::apply_library_rotation(image, photo.rotation);
+    let recipe = crate::edit::EditRecipe::decode(&photo.edit_recipe);
+    if recipe.is_default() {
+        return Some(image);
+    }
+    let size = crate::edit::render::RenderSize {
+        source_long_edge: photo
+            .width
+            .unwrap_or(0)
+            .max(photo.height.unwrap_or(0))
+            .max(0) as u32,
+        max_edge: 0,
+    };
+    crate::edit::render::render_sized(
+        image,
+        0,
+        &recipe,
+        size,
+        &mut crate::edit::render::NoObserver,
+    )
 }
 
 /// Scale the photo to cover the panel's bounding box, centred, and clip it
@@ -401,11 +507,11 @@ mod tests {
     #[test]
     fn panels_cover_the_photo_side_without_overlap() {
         let (w, h) = (1200.0, 340.0);
-        let single = panels(w, h, 1);
+        let single = panels(w, h, 1, photo_start(w, 0.0));
         assert_eq!(single[0][1], (w, 0.0));
         assert_eq!(single[0][2], (w, h));
         for count in [2, 3] {
-            let areas = panels(w, h, count);
+            let areas = panels(w, h, count, photo_start(w, 0.0));
             assert_eq!(areas.len(), count);
             assert_eq!(
                 areas[count - 1][1].0,
@@ -428,7 +534,7 @@ mod tests {
             }
         }
         // Narrow windows keep every panel non-empty.
-        for area in panels(360.0, 340.0, 3) {
+        for area in panels(360.0, 340.0, 3, photo_start(360.0, 300.0)) {
             assert!(area[1].0 > area[0].0 && area[2].0 > area[3].0);
         }
     }
@@ -446,7 +552,7 @@ mod tests {
             gtk::cairo::ImageSurface::create(gtk::cairo::Format::Rgb24, 1000, 340).unwrap();
         {
             let cr = gtk::cairo::Context::new(&surface).unwrap();
-            draw(&cr, 1000.0, 340.0, (0.0, 0.0, 0.0), photos);
+            draw(&cr, 1000.0, 340.0, 380.0, (0.0, 0.0, 0.0), photos);
         }
         surface
     }
@@ -467,7 +573,7 @@ mod tests {
         const PAGE: [u8; 3] = [0, 0, 0];
         // A portrait photo in the single area is cropped to cover it.
         let mut single = render(&[solid(RED, 90, 160)]);
-        for (x, y) in [(390, 0), (999, 0), (999, 339), (650, 170)] {
+        for (x, y) in [(390, 170), (700, 0), (700, 339), (999, 170), (650, 170)] {
             assert_eq!(pixel(&mut single, x, y), RED, "({x},{y})");
         }
         assert_eq!(
@@ -482,7 +588,7 @@ mod tests {
             solid(BLUE, 120, 90),
         ];
         let mut collage = render(&photos);
-        let areas = panels(1000.0, 340.0, 3);
+        let areas = panels(1000.0, 340.0, 3, 380.0);
         let expected = [GREEN, RED, BLUE];
         for (area, colour) in areas.iter().zip(expected) {
             for (x, y) in [
@@ -497,5 +603,76 @@ mod tests {
         let gap = ((areas[0][1].0 + areas[1][0].0) / 2.0) as i32;
         assert_eq!(pixel(&mut collage, gap, 1), PAGE);
         render(&photos[..2]);
+    }
+
+    #[test]
+    fn photos_start_clear_of_the_text_and_keep_their_share() {
+        assert_eq!(photo_start(1000.0, 0.0), 380.0);
+        assert_eq!(photo_start(1000.0, 420.0), 460.0, "40 px after the text");
+        assert_eq!(
+            photo_start(1000.0, 900.0),
+            600.0,
+            "photos keep 40% of the hero"
+        );
+    }
+
+    #[test]
+    fn the_photo_block_has_rounded_corners() {
+        let mut single = render(&[solid([200, 0, 0], 90, 160)]);
+        for (x, y) in [(380, 0), (380, 339), (999, 0), (999, 339)] {
+            assert_eq!(pixel(&mut single, x, y), [0, 0, 0], "corner ({x},{y})");
+        }
+    }
+
+    #[test]
+    fn sharp_previews_cover_the_panel_and_skip_raw_and_network_files() {
+        let dir = std::env::temp_dir().join(format!("pic-hero-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("wide.png");
+        image::RgbaImage::from_pixel(3000, 2000, image::Rgba([10, 20, 30, 255]))
+            .save(&path)
+            .unwrap();
+        let photo = crate::db::Photo {
+            id: 1,
+            path: path.to_string_lossy().into_owned(),
+            width: Some(3000),
+            height: Some(2000),
+            ..Default::default()
+        };
+        // Reduced to just cover the panel, far above a 640 px thumbnail.
+        let image = sharp_preview(&photo, 1200, 700).unwrap();
+        assert!(
+            image.width() >= 1200 && image.height() >= 700,
+            "{:?}",
+            image.dimensions()
+        );
+        assert!(image.width() < 1500, "{:?}", image.dimensions());
+        // A quarter turn covers the panel the other way round.
+        let turned = sharp_preview(
+            &crate::db::Photo {
+                rotation: 90,
+                ..photo.clone()
+            },
+            600,
+            900,
+        )
+        .unwrap();
+        assert!(
+            turned.width() >= 600 && turned.height() >= 900,
+            "{:?}",
+            turned.dimensions()
+        );
+        for path in [
+            "/nowhere/missing.jpg",
+            "smb://host/share/a.jpg",
+            "/tmp/a.NEF",
+        ] {
+            let other = crate::db::Photo {
+                path: path.into(),
+                ..photo.clone()
+            };
+            assert!(sharp_preview(&other, 1200, 700).is_none(), "{path}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

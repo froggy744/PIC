@@ -72,9 +72,8 @@ struct Snapshot {
 }
 
 struct CinematicHome {
-    /// Draws the hero photographs: one cinematic photo or a collage.
-    hero: gtk::DrawingArea,
-    hero_photos: Rc<std::cell::RefCell<Vec<gtk::gdk_pixbuf::Pixbuf>>>,
+    /// The hero photographs: one cinematic photo or a collage.
+    hero_view: Rc<HeroView>,
     /// What the hero shows now, with the preview each photo was drawn from,
     /// so an unchanged refresh does not rebuild it.
     shown: std::cell::RefCell<Vec<(i64, usize)>>,
@@ -85,6 +84,74 @@ struct CinematicHome {
     resume: gtk::Button,
     latest_edit: Rc<Cell<Option<i64>>>,
     start_on_home: gtk::Button,
+}
+
+/// The hero's photographs. Cached thumbnails show at once; sharper
+/// previews sized to the panels replace them as they finish decoding off
+/// the GTK thread, and again when the hero grows.
+#[derive(Default)]
+struct HeroView {
+    area: glib::WeakRef<gtk::DrawingArea>,
+    pixbufs: std::cell::RefCell<Vec<gtk::gdk_pixbuf::Pixbuf>>,
+    /// The photos behind `pixbufs`, in the same order.
+    sources: std::cell::RefCell<Vec<db::Photo>>,
+    /// Bumped whenever the photos change, so late decodes are dropped.
+    generation: Cell<u64>,
+    /// The largest panel (physical pixels) sharp previews were asked for.
+    requested: Cell<(u32, u32)>,
+}
+
+impl HeroView {
+    fn show(&self, sources: Vec<db::Photo>, pixbufs: Vec<gtk::gdk_pixbuf::Pixbuf>) {
+        self.generation.set(self.generation.get() + 1);
+        self.requested.set((0, 0));
+        self.sources.replace(sources);
+        self.pixbufs.replace(pixbufs);
+        if let Some(area) = self.area.upgrade() {
+            area.queue_draw();
+        }
+    }
+
+    /// After a draw: ask for sharper previews when the panels need more
+    /// pixels than were last asked for.
+    fn panels_drawn(self: &Rc<Self>, panel: (u32, u32)) {
+        let (w, h) = self.requested.get();
+        let grown = panel.0 as f64 > w as f64 * 1.2 || panel.1 as f64 > h as f64 * 1.2;
+        if !grown || self.sources.borrow().is_empty() {
+            return;
+        }
+        self.requested.set(panel);
+        let generation = self.generation.get();
+        for (index, photo) in self.sources.borrow().iter().enumerate() {
+            let photo = photo.clone();
+            let task = gtk::gio::spawn_blocking(move || {
+                hero::sharp_preview(&photo, panel.0, panel.1)
+                    .map(|image| (image.width() as i32, image.height() as i32, image.into_raw()))
+            });
+            let view = Rc::downgrade(self);
+            glib::spawn_future_local(async move {
+                let Ok(Some((width, height, pixels))) = task.await else { return };
+                let Some(view) = view.upgrade() else { return };
+                if view.generation.get() != generation {
+                    return;
+                }
+                if let Some(slot) = view.pixbufs.borrow_mut().get_mut(index) {
+                    *slot = gtk::gdk_pixbuf::Pixbuf::from_bytes(
+                        &glib::Bytes::from_owned(pixels),
+                        gtk::gdk_pixbuf::Colorspace::Rgb,
+                        true,
+                        8,
+                        width,
+                        height,
+                        width * 4,
+                    );
+                }
+                if let Some(area) = view.area.upgrade() {
+                    area.queue_draw();
+                }
+            });
+        }
+    }
 }
 
 /// What the hero options menu needs from the last snapshot.
@@ -622,12 +689,35 @@ impl CinematicHome {
         hero.set_halign(gtk::Align::Fill);
         hero.set_valign(gtk::Align::Fill);
         hero.set_can_target(false);
-        let hero_photos = Rc::new(std::cell::RefCell::new(Vec::<gtk::gdk_pixbuf::Pixbuf>::new()));
+        let hero_view = Rc::new(HeroView::default());
+        hero_view.area.set(Some(&hero));
+        // The text block (logo, title, buttons): the photographs start clear of it.
+        let copy_slot: Rc<std::cell::RefCell<glib::WeakRef<gtk::Box>>> = Rc::default();
         {
-            let photos = hero_photos.clone();
+            let view = hero_view.clone();
+            let copy_slot = copy_slot.clone();
             hero.set_draw_func(move |area, cr, width, height| {
                 let page = page_color(area.upcast_ref());
-                hero::draw(cr, f64::from(width), f64::from(height), page, &photos.borrow());
+                let (width, height) = (f64::from(width), f64::from(height));
+                let text_right = copy_slot
+                    .borrow()
+                    .upgrade()
+                    .and_then(|copy| copy.compute_bounds(area))
+                    .map(|bounds| f64::from(bounds.x() + bounds.width()))
+                    .unwrap_or(0.0);
+                let start = hero::photo_start(width, text_right);
+                let pixbufs = view.pixbufs.borrow().clone();
+                hero::draw(cr, width, height, start, page, &pixbufs);
+                if pixbufs.is_empty() {
+                    return;
+                }
+                let scale = f64::from(area.scale_factor());
+                let panel = hero::panels(width, height, pixbufs.len(), start)
+                    .iter()
+                    .map(|p| (((p[1].0 - p[0].0).max(p[2].0 - p[3].0) * scale).ceil() as u32, (height * scale).ceil() as u32))
+                    .fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)));
+                let view = view.clone();
+                glib::idle_add_local_once(move || view.panels_drawn(panel));
             });
         }
         hero_frame.add_overlay(&hero);
@@ -730,6 +820,7 @@ impl CinematicHome {
         hero_menu.update_property(&[gtk::accessible::Property::Label("Hero options")]);
         actions.append(&hero_menu);
         copy.append(&actions);
+        copy_slot.borrow().set(Some(&copy));
         hero_frame.add_overlay(&copy);
         content.append(&hero_frame);
 
@@ -853,8 +944,7 @@ impl CinematicHome {
             glib::ControlFlow::Continue
         });
         Self {
-            hero,
-            hero_photos,
+            hero_view,
             shown: Default::default(),
             hero_state: Default::default(),
             hero_menu,
@@ -924,9 +1014,23 @@ impl CinematicHome {
         if *self.shown.borrow() == shown {
             return;
         }
-        let photos = ids
+        let sources: Vec<db::Photo> = ids
             .iter()
-            .filter_map(|id| snapshot.images.get(id))
+            .filter(|id| snapshot.images.contains_key(id))
+            .filter_map(|id| {
+                data.hero_pinned
+                    .iter()
+                    .chain(&data.hero_album)
+                    .chain(&data.favorites)
+                    .chain(&data.added)
+                    .chain(&data.edited)
+                    .find(|photo| photo.id == *id)
+                    .cloned()
+            })
+            .collect();
+        let photos: Vec<_> = sources
+            .iter()
+            .filter_map(|photo| snapshot.images.get(&photo.id))
             .map(|image| {
                 gtk::gdk_pixbuf::Pixbuf::from_bytes(
                     &glib::Bytes::from(&image.pixels[..]),
@@ -939,9 +1043,8 @@ impl CinematicHome {
                 )
             })
             .collect();
-        self.hero_photos.replace(photos);
+        self.hero_view.show(sources, photos);
         self.shown.replace(shown);
-        self.hero.queue_draw();
     }
 }
 

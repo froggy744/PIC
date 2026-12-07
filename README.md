@@ -23,9 +23,9 @@
 
 ## Download PIC
 
-**[Get PIC v1.0.5](https://github.com/froggy744/PIC/releases/tag/v1.0.5)** · [AppImage and Flatpak downloads](https://github.com/froggy744/PIC/releases/tag/v1.0.5) · [Source (tar.gz)](https://github.com/froggy744/PIC/archive/refs/tags/v1.0.5.tar.gz) · [Source (zip)](https://github.com/froggy744/PIC/archive/refs/tags/v1.0.5.zip) · [Installation guide](docs/build/linux.md)
+**[Get the latest PIC release](https://github.com/froggy744/PIC/releases/latest)** · [AppImage and Flatpak downloads](https://github.com/froggy744/PIC/releases/latest) · [Installation guide](docs/build/linux.md)
 
-The latest release is **v1.0.5**. Find available packages on the [GitHub release page](https://github.com/froggy744/PIC/releases/tag/v1.0.5). PIC is Linux-focused; Windows builds are experimental and are not a supported V1 download.
+The [latest release page](https://github.com/froggy744/PIC/releases/latest) has the current version, available packages and source archives. PIC is Linux-focused; Windows builds are experimental and are not a supported V1 download.
 
 <p align="center">
   <img src="docs/assets/github/pic-hero.jpg" alt="PIC photo library and editing experience" width="100%">
@@ -79,7 +79,7 @@ Explore the [full screenshot gallery](docs/SHOWCASE.md) for albums, editing, col
 
 ## Install
 
-Download the available Linux packages from the [v1.0.5 release](https://github.com/froggy744/PIC/releases/tag/v1.0.5). See the [Linux installation guide](docs/build/linux.md) for setup details, or download the [source code](https://github.com/froggy744/PIC/archive/refs/tags/v1.0.5.tar.gz) to build it yourself.
+Download the available Linux packages and source code from the [latest release](https://github.com/froggy744/PIC/releases/latest). See the [Linux installation guide](docs/build/linux.md) for setup details.
 
 New to PIC? Start with the [getting started guide](docs/guides/getting-started.md) for first launch, import and browsing.
 

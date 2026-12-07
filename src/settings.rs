@@ -2616,7 +2616,7 @@ fn about_page() -> gtk::ScrolledWindow {
     )]);
     identity.append(&brand);
     identity.append(&centred(
-        "A modern home for your photo collection.",
+        "Rediscover your photography.",
         &["dim-label"],
     ));
     let version = gtk::Label::new(Some(&format!("Version {}", env!("CARGO_PKG_VERSION"))));

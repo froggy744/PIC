@@ -7,7 +7,7 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/github/pic-logo-dark-mode.png">
     <img src="docs/assets/github/pic-logo-light-mode.png" alt="PIC — Personal Image Catalogue" width="380">
   </picture>
-  <h3>Your photos. Your folders. Your way.</h3>
+  <h3>Rediscover your photography.</h3>
   <p><strong>The classic photo-library experience, reimagined for Linux.</strong></p>
   <p>PIC (Personal Image Catalogue) is a free, open-source photo manager and editor for Linux. Browse and organise photos where they already live, make non-destructive edits, and create collages — all in a native Rust and GTK4/libadwaita app.</p>
   <p><strong>Local-first. No cloud account. No subscription.</strong> Your originals stay in their folders.</p>

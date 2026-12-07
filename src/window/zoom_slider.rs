@@ -78,6 +78,12 @@ pub(super) fn wheel_step(mode: SliderMode) -> f64 {
     }
 }
 
+/// The Thumbnails range's upper end when the gallery's layout offers
+/// `levels` (a prefix of `ZOOM_LEVELS`: the wall layouts stop earlier).
+pub(super) fn thumbnail_upper(levels: &[i32]) -> f64 {
+    levels.len().saturating_sub(1) as f64
+}
+
 /// The slider value (a `ZOOM_LEVELS` index) for a thumbnail width.
 pub(super) fn thumbnail_value(width: i32) -> f64 {
     let level = grid::nearest_zoom_level(width);
@@ -159,7 +165,7 @@ mod tests {
     #[test]
     fn each_mode_has_its_range_steps_and_tooltip() {
         assert_eq!(spec(SliderMode::Thumbnails), SliderSpec {
-            lower: 0.0, upper: 7.0, step: 1.0, page: 1.0, round_digits: 0,
+            lower: 0.0, upper: 10.0, step: 1.0, page: 1.0, round_digits: 0,
             tooltip: "Thumbnail size (Ctrl + wheel)",
         });
         assert_eq!(spec(SliderMode::Photo), SliderSpec {
@@ -172,6 +178,8 @@ mod tests {
         });
         // The thumbnail range has one stop per zoom level.
         assert_eq!(spec(SliderMode::Thumbnails).upper as usize, grid::ZOOM_LEVELS.len() - 1);
+        assert_eq!(thumbnail_upper(&grid::ZOOM_LEVELS), spec(SliderMode::Thumbnails).upper);
+        assert_eq!(thumbnail_upper(grid::zoom_levels(grid::PhotoLayout::Masonry)), 7.0);
         assert_eq!(wheel_step(SliderMode::Thumbnails), 1.0);
         assert_eq!(wheel_step(SliderMode::Photo), 20.0);
         assert_eq!(wheel_step(SliderMode::Edit), 10.0);
@@ -179,11 +187,11 @@ mod tests {
 
     #[test]
     fn thumbnail_widths_map_to_zoom_level_stops() {
-        // ZOOM_LEVELS = [100, 117, 137, 160, 187, 219, 256, 300]
-        for (width, value) in [(100, 0.0), (117, 1.0), (160, 3.0), (300, 7.0)] {
+        // ZOOM_LEVELS = [100, 117, 137, 160, 187, 219, 256, 300, 350, 405, 470]
+        for (width, value) in [(100, 0.0), (117, 1.0), (160, 3.0), (300, 7.0), (470, 10.0)] {
             assert_eq!(thumbnail_value(width), value, "width {width}");
         }
-        for (value, width) in [(0.0, 100), (3.4, 160), (3.5, 187), (7.0, 300), (12.0, 300), (-1.0, 100)] {
+        for (value, width) in [(0.0, 100), (3.4, 160), (3.5, 187), (7.0, 300), (10.0, 470), (12.0, 470), (-1.0, 100)] {
             assert_eq!(thumbnail_width(value), width, "value {value}");
         }
     }

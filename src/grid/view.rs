@@ -61,6 +61,9 @@ pub struct Gallery {
     // descendant.
     folder_catalog: Rc<RefCell<Vec<FolderCatalogEntry>>>,
     folder_view_changed: Rc<RefCell<Option<Rc<dyn Fn(bool, bool)>>>>,
+    /// The Grid's thumbnail width while a wall layout, which stops at a
+    /// smaller maximum, is shown; restored on the way back to the Grid.
+    grid_zoom_width: Cell<Option<i32>>,
     date_browser_invalidate: RefCell<Option<Rc<dyn Fn()>>>,
     selected: Rc<dyn Fn(Option<PhotoObject>)>,
     store: gio::ListStore,
@@ -904,6 +907,7 @@ impl Gallery {
             folder_order: Rc::new(RefCell::new(Vec::new())),
             folder_catalog: Rc::new(RefCell::new(Vec::new())),
             folder_view_changed: Rc::new(RefCell::new(None)),
+            grid_zoom_width: Cell::new(None),
             date_browser_invalidate: RefCell::new(None),
             selected,
             store,
@@ -1042,15 +1046,10 @@ impl Gallery {
         }
     }
 
-    /// Column count a content width produces for the current tile size.
-    /// The ceiling exists so absurdly narrow tiles cannot appear, not to
-    /// limit wide monitors: on 2K/4K surfaces the default 300px tiles fill
-    /// 9-11 columns, and capping below that leaves dead space on the right.
+    /// Column count a content width produces for the current tile size
+    /// (see `grid_columns`).
     fn columns_for_width(&self, width: i32) -> u32 {
-        let available = (width - 48).max(200);
-        ((available as f64) / (self.tile_width.get() as f64 + 30.0))
-            .floor()
-            .clamp(1.0, 12.0) as u32
+        grid_columns(width, self.tile_width.get())
     }
 
     pub fn update_width(&self, width: i32) {

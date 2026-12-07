@@ -64,7 +64,14 @@ const DEFAULT_TILE_HEIGHT: i32 = 120;
 // Existing +/- zoom remains enabled. Height scales by the same factor as the
 // width change, preserving the custom shape above.
 const MIN_TILE_WIDTH: i32 = 100;
-const MAX_TILE_WIDTH: i32 = 300;
+const MAX_TILE_WIDTH: i32 = 470;
+// Largest size the automatic ~4-per-row default may pick. The levels above
+// it are reached only by zooming in, so wide monitors keep their many-column
+// default instead of jumping to huge tiles.
+const AUTO_DEFAULT_MAX_TILE_WIDTH: i32 = 300;
+// Photo Wall, Masonry and Honeycomb stop here: their geometry and the
+// Honeycomb masks do not hold up at the Grid's 3 x 3 sizes (#285).
+const WALL_MAX_TILE_WIDTH: i32 = 300;
 
 // Perceptually uniform zoom ladder. Every level is ~17% wider than the one
 // before (a fixed pixel step feels huge on small thumbnails and invisible on
@@ -72,7 +79,31 @@ const MAX_TILE_WIDTH: i32 = 300;
 // levels are pinned to MIN/MAX_TILE_WIDTH. All zoom input snaps to these
 // levels so +/-, Ctrl+wheel and Reset always land on the same canonical
 // sizes instead of drifting with the starting width.
-pub(crate) const ZOOM_LEVELS: [i32; 8] = [100, 117, 137, 160, 187, 219, 256, 300];
+// The top levels give a 3 x 3 page in the Grid (#285): 405 shows 3 columns
+// at 1080p with the sidebar open, 470 shows 3 columns and 3 rows on a
+// fullscreen 1920 x 1080 gallery.
+// Only the Grid uses them; the wall layouts stop at WALL_MAX_TILE_WIDTH.
+pub(crate) const ZOOM_LEVELS: [i32; 11] = [100, 117, 137, 160, 187, 219, 256, 300, 350, 405, 470];
+
+/// The zoom levels `layout` offers: the whole ladder for the Grid, up to
+/// `WALL_MAX_TILE_WIDTH` for the wall layouts.
+pub(crate) fn zoom_levels(layout: PhotoLayout) -> &'static [i32] {
+    if layout == PhotoLayout::Grid {
+        &ZOOM_LEVELS
+    } else {
+        let end = ZOOM_LEVELS
+            .iter()
+            .position(|&level| level == WALL_MAX_TILE_WIDTH)
+            .map_or(ZOOM_LEVELS.len(), |index| index + 1);
+        &ZOOM_LEVELS[..end]
+    }
+}
+
+/// `width` limited to the largest zoom level `layout` offers.
+fn clamp_zoom_for_layout(layout: PhotoLayout, width: i32) -> i32 {
+    let levels = zoom_levels(layout);
+    width.clamp(levels[0], levels[levels.len() - 1])
+}
 
 /// Gallery-v2 default: render Folder mode through the shared photo GtkGridView.
 ///
@@ -121,13 +152,24 @@ pub(crate) fn prev_zoom_level(width: i32) -> i32 {
 pub(crate) fn zoom_level_for_four_columns(surface_width: i32) -> i32 {
     let available = (surface_width - 48).max(200);
     let ideal = (available as f64 / 4.0 - 30.0).round() as i32;
-    let ideal = ideal.clamp(MIN_TILE_WIDTH, MAX_TILE_WIDTH);
+    let ideal = ideal.clamp(MIN_TILE_WIDTH, AUTO_DEFAULT_MAX_TILE_WIDTH);
     ZOOM_LEVELS
         .iter()
         .rev()
         .copied()
         .find(|&level| level <= ideal)
         .unwrap_or(MIN_TILE_WIDTH)
+}
+
+/// Grid column count for a content `width` and `tile_width`: 48px gutters,
+/// +30px per-tile allowance. The ceiling exists so absurdly narrow tiles
+/// cannot appear, not to limit wide monitors: on 2K/4K surfaces the default
+/// 300px tiles fill 9-11 columns, and capping below that leaves dead space.
+fn grid_columns(width: i32, tile_width: i32) -> u32 {
+    let available = (width - 48).max(200);
+    ((available as f64) / (tile_width as f64 + 30.0))
+        .floor()
+        .clamp(1.0, 12.0) as u32
 }
 
 /// Cubic ease-in-out in `t ∈ [0, 1]`. Symmetric, no overshoot.
@@ -204,7 +246,8 @@ include!("grid/selection.rs");
 mod zoom_ladder_tests {
     use super::{
         ease_in_out_cubic, in_cell_zoom_start_scale, nearest_zoom_level, next_zoom_level,
-        prev_zoom_level, zoom_level_for_four_columns, ZOOM_LEVELS,
+        grid_columns, folder_line_height, prev_zoom_level, zoom_level_for_four_columns, ZOOM_LEVELS,
+        DEFAULT_TILE_HEIGHT, DEFAULT_TILE_WIDTH, clamp_zoom_for_layout, zoom_levels, PhotoLayout,
     };
 
     #[test]
@@ -227,7 +270,8 @@ mod zoom_ladder_tests {
         assert_eq!(next_zoom_level(180), 219);
         assert_eq!(prev_zoom_level(180), 160);
         // Ends clamp.
-        assert_eq!(next_zoom_level(300), 300);
+        assert_eq!(next_zoom_level(300), 350);
+        assert_eq!(next_zoom_level(470), 470);
         assert_eq!(prev_zoom_level(100), 100);
         assert_eq!(nearest_zoom_level(136), 137);
     }
@@ -244,6 +288,36 @@ mod zoom_ladder_tests {
         assert_eq!(zoom_level_for_four_columns(2560), 300);
         // Tiny surfaces clamp to the minimum.
         assert_eq!(zoom_level_for_four_columns(320), 100);
+    }
+
+    #[test]
+    fn largest_levels_give_a_three_by_three_grid_page() {
+        // #285. Fullscreen 1920 x 1080 hides the sidebar; the gallery is the
+        // whole width less a scrollbar.
+        let top = *ZOOM_LEVELS.last().unwrap();
+        for width in [1880, 1920] {
+            assert_eq!(grid_columns(width, top), 3, "fullscreen width {width}");
+        }
+        // Three photo rows (tile plus row spacing, filenames hidden as by
+        // default) fit in the fullscreen gallery height below the toolbar.
+        let tile_height = (DEFAULT_TILE_HEIGHT as f64 * top as f64 / DEFAULT_TILE_WIDTH as f64).round() as i32;
+        assert!(3 * folder_line_height(tile_height, false) <= 1000);
+        // 1080p with the sidebar open: the level below the top shows 3 columns.
+        assert_eq!(grid_columns(1498, 405), 3);
+        // The old maximum still shows 4 columns there, and more when wider.
+        assert_eq!(grid_columns(1498, 300), 4);
+        assert_eq!(grid_columns(1920, 300), 5);
+    }
+
+    #[test]
+    fn wall_layouts_stop_at_the_old_maximum() {
+        assert_eq!(zoom_levels(PhotoLayout::Grid), &ZOOM_LEVELS);
+        for layout in [PhotoLayout::PhotoWall, PhotoLayout::Masonry, PhotoLayout::Honeycomb] {
+            assert_eq!(zoom_levels(layout), &ZOOM_LEVELS[..8], "{layout:?}");
+            assert_eq!(clamp_zoom_for_layout(layout, 470), 300, "{layout:?}");
+            assert_eq!(clamp_zoom_for_layout(layout, 187), 187, "{layout:?}");
+        }
+        assert_eq!(clamp_zoom_for_layout(PhotoLayout::Grid, 470), 470);
     }
 
     #[test]

@@ -258,7 +258,7 @@ fn grid_thumbnail_size_from_setting(connection: &Connection) -> Option<i32> {
         .ok()
         .flatten()
         .and_then(|value| value.parse::<i32>().ok())
-        .map(|size| size.clamp(100, 300))
+        .map(|size| size.clamp(grid::ZOOM_LEVELS[0], grid::ZOOM_LEVELS[grid::ZOOM_LEVELS.len() - 1]))
         // The untouched legacy default is not a real preference.
         .filter(|size| *size != LEGACY_GRID_THUMBNAIL_SIZE)
 }

@@ -1385,7 +1385,12 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let gallery_scroll_stack = gallery_scroll_stack.clone();
         let gallery_for_folder_view = gallery.clone();
         let folder_scroll_for_layout = folder_scroll.clone();
+        let zoom_slider_for_layout = zoom_slider.clone();
         gallery.set_folder_view_changed_handler(move |folder_mode, layout_changed| {
+            if layout_changed {
+                // Grid and the wall layouts offer different zoom ranges.
+                zoom_slider_for_layout.show_thumbnail_width(gallery_for_folder_view.current_zoom_width());
+            }
             crate::nav_transition_trace!(
                 "stage=folder_view_present folder_mode={folder_mode} layout_changed={layout_changed} layout={:?} visible_before={:?}",
                 gallery_for_folder_view.layout(),
@@ -4050,6 +4055,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // gallery, photo zoom over the viewer, edit zoom in the editor.
     {
         let gallery = Rc::downgrade(&gallery);
+        let gallery_for_levels = gallery.clone();
         let lightbox = Rc::downgrade(&lightbox);
         let compare = Rc::downgrade(&compare);
         let front_for_source = front.clone();
@@ -4059,6 +4065,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             ZoomSources {
                 thumbnail_width: Box::new(move || {
                     gallery.upgrade().map_or(DEFAULT_GRID_THUMBNAIL_SIZE, |gallery| gallery.current_zoom_width())
+                }),
+                thumbnail_levels: Box::new(move || {
+                    gallery_for_levels
+                        .upgrade()
+                        .map_or(&grid::ZOOM_LEVELS[..], |gallery| gallery.zoom_levels())
                 }),
                 photo_zoom: Box::new(move || {
                     // The photo surface in front decides, as for the slider's

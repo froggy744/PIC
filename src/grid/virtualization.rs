@@ -704,6 +704,11 @@ impl Gallery {
         });
     }
 
+    /// The zoom levels the current layout offers (the slider's stops).
+    pub fn zoom_levels(&self) -> &'static [i32] {
+        zoom_levels(self.layout())
+    }
+
     pub fn current_zoom_width(&self) -> i32 {
         self.pending_zoom_width
             .get()

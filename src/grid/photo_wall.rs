@@ -641,7 +641,19 @@ impl Gallery {
             self.group_mode.get()
         );
         let anchor = self.capture_view_anchor();
-        let chosen_width = self.current_zoom_width();
+        // The wall layouts stop at a smaller maximum than the Grid; keep the
+        // Grid's larger size and give it back when the Grid returns.
+        let current_width = self.current_zoom_width();
+        let chosen_width = if layout == PhotoLayout::Grid {
+            self.grid_zoom_width.take().unwrap_or(current_width)
+        } else {
+            if self.layout() == PhotoLayout::Grid
+                && clamp_zoom_for_layout(layout, current_width) != current_width
+            {
+                self.grid_zoom_width.set(Some(current_width));
+            }
+            clamp_zoom_for_layout(layout, current_width)
+        };
         let layout_generation = self
             .sectioned_folder
             .layout_switch_generation
@@ -878,10 +890,12 @@ impl Gallery {
         } else {
             None
         };
-        let width = nearest_zoom_level(width);
+        let width = clamp_zoom_for_layout(self.layout(), nearest_zoom_level(width));
         if width == self.tile_width.get() {
             return;
         }
+        // A real zoom in a wall layout replaces any Grid size kept from before.
+        self.grid_zoom_width.set(None);
         // Calculate final Wall/Masonry positions exactly once. Ease a clipped,
         // fully opaque image from 103% to 100% within each destination cell;
         // never interpolate X/Y or row/column membership.

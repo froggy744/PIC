@@ -21,6 +21,8 @@ use super::zoom_slider::{self, SliderMode};
 pub(super) struct ZoomSources {
     /// The gallery's thumbnail width.
     pub(super) thumbnail_width: Box<dyn Fn() -> i32>,
+    /// The zoom levels the gallery's current layout offers.
+    pub(super) thumbnail_levels: Box<dyn Fn() -> &'static [i32]>,
     /// The viewer's zoom and fit scale.
     pub(super) photo_zoom: Box<dyn Fn() -> (f64, f64)>,
     /// The editor's zoom and fit scale, while an editor is open.
@@ -35,8 +37,8 @@ pub(super) struct ZoomSliderWidgets {
 }
 
 impl ZoomSliderWidgets {
-    /// The slider starts in Thumbnails mode, showing `thumbnail_width`. Its
-    /// range and tooltip are the InfoBar's construction defaults.
+    /// The slider starts in Thumbnails mode, showing `thumbnail_width` on
+    /// the whole thumbnail range until `connect` names the gallery's layout.
     pub(super) fn new(scale: &gtk::Scale, syncing: Rc<Cell<bool>>, thumbnail_width: i32) -> Rc<Self> {
         let slider = Rc::new(Self {
             scale: scale.clone(),
@@ -44,6 +46,13 @@ impl ZoomSliderWidgets {
             mode: Cell::new(SliderMode::Thumbnails),
             sources: RefCell::new(None),
         });
+        let spec = zoom_slider::spec(SliderMode::Thumbnails);
+        slider.syncing.set(true);
+        slider.scale.set_range(spec.lower, spec.upper);
+        slider.scale.set_increments(spec.step, spec.page);
+        slider.scale.set_round_digits(spec.round_digits);
+        slider.scale.set_tooltip_text(Some(spec.tooltip));
+        slider.syncing.set(false);
         slider.write_value(zoom_slider::thumbnail_value(thumbnail_width));
         slider
     }
@@ -59,11 +68,24 @@ impl ZoomSliderWidgets {
         });
     }
 
-    /// The gallery's thumbnail width changed (zoom finished, library switch).
+    /// The gallery's thumbnail width or layout changed (zoom finished,
+    /// library switch, Grid <-> wall). The range follows the layout's levels.
     pub(super) fn show_thumbnail_width(&self, width: i32) {
         if self.mode.get() == SliderMode::Thumbnails {
+            if let Some(upper) = self.thumbnail_upper() {
+                self.syncing.set(true);
+                self.scale.set_range(0.0, upper);
+                self.syncing.set(false);
+            }
             self.write_value(zoom_slider::thumbnail_value(width));
         }
+    }
+
+    fn thumbnail_upper(&self) -> Option<f64> {
+        let sources = self.sources.borrow();
+        sources
+            .as_ref()
+            .map(|sources| zoom_slider::thumbnail_upper((sources.thumbnail_levels)()))
     }
 
     /// The viewer's zoom changed (Ctrl+wheel, 1:1).
@@ -101,8 +123,12 @@ impl ZoomSliderWidgets {
             }
         };
         let spec = zoom_slider::spec(mode);
+        let upper = match mode {
+            SliderMode::Thumbnails => self.thumbnail_upper().unwrap_or(spec.upper),
+            _ => spec.upper,
+        };
         self.syncing.set(true);
-        self.scale.set_range(spec.lower, spec.upper);
+        self.scale.set_range(spec.lower, upper);
         self.scale.set_increments(spec.step, spec.page);
         self.scale.set_round_digits(spec.round_digits);
         self.scale.clear_marks();
@@ -152,6 +178,7 @@ mod tests {
         assert_eq!(scale.value(), 3.0, "starts on the saved thumbnail size");
         slider.connect(&front, ZoomSources {
             thumbnail_width: Box::new(|| 187),
+            thumbnail_levels: Box::new(|| &crate::grid::ZOOM_LEVELS),
             photo_zoom: Box::new(|| (1.0, 0.5)),
             edit_zoom: Box::new(|| Some((1.5, 0.5))),
         });
@@ -167,7 +194,7 @@ mod tests {
         assert_eq!(scale.value(), 100.0);
 
         lightbox.root.set_visible(false);
-        assert_eq!((range(), scale.value()), ((0.0, 7.0), 4.0), "back on thumbnails (187)");
+        assert_eq!((range(), scale.value()), ((0.0, 10.0), 4.0), "back on thumbnails (187)");
         assert_eq!(tooltip(), "Thumbnail size (Ctrl + wheel)");
         slider.show_photo_zoom(1.0, 0.5);
         assert_eq!(scale.value(), 4.0, "a viewer zoom does not move the gallery's slider");
@@ -181,7 +208,7 @@ mod tests {
         assert_eq!(scale.value(), 50.0);
 
         stack.set_visible_child_name("collage");
-        assert_eq!(range(), (0.0, 7.0), "Collage takes the thumbnail range at once");
+        assert_eq!(range(), (0.0, 10.0), "Collage takes the thumbnail range at once");
         slider.show_thumbnail_width(100);
         assert_eq!(scale.value(), 0.0);
 

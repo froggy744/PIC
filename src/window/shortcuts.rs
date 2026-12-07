@@ -24,6 +24,7 @@
     let immersive_toggle_for_keys = immersive_toggle_slot.clone();
     let gallery_keys_for_keys = gallery_keys_slot.clone();
     let compare_keys_for_keys = compare_keys_slot.clone();
+    let help_keys_for_keys = help_keys_slot.clone();
     // Keys and the mouse's Back/Forward buttons (issue #275) share this one
     // dispatcher, so mouse Back closes exactly what Escape closes. `button`
     // is 0 for a key press.
@@ -66,6 +67,10 @@
             focus_in_gallery: gallery_keys
                 .as_ref()
                 .is_some_and(|keys| (keys.focus_in_gallery)()),
+            help_open: help_keys_for_keys
+                .borrow()
+                .as_ref()
+                .is_some_and(|(open, _)| open()),
         };
         let handled = |done: bool| {
             if done {
@@ -126,6 +131,10 @@
                 // Switch widget parenting after key dispatch; GTK may still
                 // be snapshotting the gallery during a capture-phase handler.
                 handled(toggle.map(|toggle| glib::idle_add_local_once(move || toggle())).is_some())
+            }
+            Command::CloseHelp => {
+                let close = help_keys_for_keys.borrow().as_ref().map(|(_, close)| close.clone());
+                handled(close.map(|close| close()).is_some())
             }
             Command::DateBrowserBack => handled(
                 date_browser_back_for_keys

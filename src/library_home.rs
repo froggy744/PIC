@@ -92,6 +92,8 @@ pub struct LibraryHome {
     presentations: gtk::Stack,
     manual_setup: Rc<Cell<bool>>,
     has_photos: Rc<Cell<Option<bool>>>,
+    /// Where closing Help returns: the view Help was opened from.
+    help_return: Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>>,
     start_on_home: gtk::Button,
     start_on_home_changed: Rc<std::cell::RefCell<Option<StartOnHomeChanged>>>,
 }
@@ -177,16 +179,23 @@ impl LibraryHome {
         root.set_child(Some(&presentations));
         let manual_setup = Rc::new(Cell::new(false));
         let has_photos = Rc::new(Cell::new(None::<bool>));
+        let help_return: Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
         {
             let stack = presentations.downgrade();
             let manual = manual_setup.clone();
             let populated = has_photos.clone();
+            let help_return = help_return.clone();
             setup.close.connect_clicked(move |_| {
                 manual.set(false);
                 if populated.get() == Some(true) {
                     if let Some(stack) = stack.upgrade() {
                         stack.set_visible_child_name("library");
                     }
+                }
+                // Back to the view Help was opened from, if any.
+                let back = help_return.borrow_mut().take();
+                if let Some(back) = back {
+                    back();
                 }
             });
         }
@@ -327,6 +336,7 @@ impl LibraryHome {
             setup,
             presentations,
             manual_setup,
+            help_return,
             has_photos,
             start_on_home,
             start_on_home_changed,
@@ -365,13 +375,53 @@ impl LibraryHome {
         })
     }
 
+    /// Where closing Help returns (`None`: stay on the Library home). Set
+    /// just before Help opens; the close button says which.
+    pub fn help_return_setter(&self) -> Rc<dyn Fn(Option<Rc<dyn Fn()>>)> {
+        let close = self.setup.close.downgrade();
+        let help_return = self.help_return.clone();
+        Rc::new(move |back| {
+            if let Some(close) = close.upgrade() {
+                close.set_label(if back.is_some() { "Back" } else { "Back to Library" });
+            }
+            help_return.replace(back);
+        })
+    }
+
+    /// Whether Help (opened on a library with photos) is showing, so Escape
+    /// can close it.
+    pub fn help_open(&self) -> Rc<dyn Fn() -> bool> {
+        let stack = self.presentations.downgrade();
+        let manual = self.manual_setup.clone();
+        let populated = self.has_photos.clone();
+        Rc::new(move || {
+            manual.get()
+                && populated.get() == Some(true)
+                && stack
+                    .upgrade()
+                    .is_some_and(|stack| stack.visible_child_name().as_deref() == Some("setup"))
+        })
+    }
+
+    /// Close Help exactly as its Back button does.
+    pub fn close_help_action(&self) -> Rc<dyn Fn()> {
+        let close = self.setup.close.downgrade();
+        Rc::new(move || {
+            if let Some(close) = close.upgrade() {
+                close.emit_clicked();
+            }
+        })
+    }
+
     /// Explicit Index navigation dismisses Help, but never hides empty-library setup.
     pub fn index_action(&self) -> Rc<dyn Fn()> {
         let stack = self.presentations.downgrade();
         let manual = self.manual_setup.clone();
         let populated = self.has_photos.clone();
+        let help_return = self.help_return.clone();
         Rc::new(move || {
             manual.set(false);
+            help_return.replace(None);
             if populated.get() == Some(true) {
                 if let Some(stack) = stack.upgrade() {
                     stack.set_visible_child_name("library");

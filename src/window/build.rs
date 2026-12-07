@@ -239,6 +239,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // Compare Mode's key commands, filled once its adapter exists.
     let compare_keys_slot: Rc<RefCell<Option<Rc<dyn Fn(key_dispatch::KeyCommand) -> bool>>>> =
         Rc::new(RefCell::new(None));
+    // Help's Escape: whether it is open, and how to close it. Filled once the
+    // Library home exists.
+    #[allow(clippy::type_complexity)]
+    let help_keys_slot: Rc<RefCell<Option<(Rc<dyn Fn() -> bool>, Rc<dyn Fn()>)>>> =
+        Rc::new(RefCell::new(None));
 
     let search_entry_slot: Rc<RefCell<Option<gtk::SearchEntry>>> = Rc::new(RefCell::new(None));
     include!("shortcuts.rs");
@@ -5547,9 +5552,25 @@ fn start_photo_export_single(
     {
         let show_setup = library_home.setup_action();
         let slot = library_navigation_slot.clone();
+        let filter = filter.clone();
+        let set_help_return = library_home.help_return_setter();
+        help_keys_slot.replace(Some((library_home.help_open(), library_home.close_help_action())));
         getting_started.connect_activate(move |_, _| {
+            // Closing Help (Back, Escape, mouse Back) returns to this view.
+            let previous = filter.get();
+            let back = (previous != sidebar::SidebarFilter::Library).then(|| {
+                let slot = slot.clone();
+                Rc::new(move || {
+                    if let Some(navigate) = slot.borrow().as_ref() {
+                        navigate(previous);
+                    }
+                }) as Rc<dyn Fn()>
+            });
             if let Some(navigate) = slot.borrow().as_ref() {
                 navigate(sidebar::SidebarFilter::Library);
+                // After the navigation: entering the Library home clears
+                // any earlier return.
+                set_help_return(back);
                 show_setup();
             }
         });

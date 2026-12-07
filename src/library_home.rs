@@ -908,7 +908,7 @@ fn page_is_dark(widget: &gtk::Widget) -> bool {
         .unwrap_or_else(|| libadwaita::StyleManager::default().is_dark())
 }
 
-fn set_brand_logo(picture: &gtk::Picture, svg: &[u8], width: i32) {
+pub(crate) fn set_brand_logo(picture: &gtk::Picture, svg: &[u8], width: i32) {
     let height = (f64::from(width) * 224.793 / 408.171).round() as i32;
     picture.set_size_request(width, height);
     let pixbuf = gtk::gdk_pixbuf::PixbufLoader::with_type("svg").ok().and_then(|loader| {

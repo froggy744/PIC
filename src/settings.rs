@@ -156,7 +156,7 @@ pub struct SettingsWindow {
     /// of the themes folder, so themes dropped into the folder appear the next time
     /// the window is presented. Set when the page is first built.
     refresh_appearance: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
-    sidebar_mode_control: Rc<RefCell<glib::WeakRef<gtk::Switch>>>,
+    sidebar_mode_control: Rc<RefCell<glib::WeakRef<gtk::DropDown>>>,
     start_on_home: StartOnHomeControl,
 }
 
@@ -193,7 +193,7 @@ impl SettingsWindow {
         self.refresh_appearance.borrow_mut().take();
         self.sidebar_mode_control
             .borrow_mut()
-            .set(None::<&gtk::Switch>);
+            .set(None::<&gtk::DropDown>);
         self.start_on_home
             .switch
             .borrow_mut()
@@ -227,10 +227,8 @@ impl SettingsWindow {
             if let Some(refresh) = self.refresh_appearance.borrow().as_ref() {
                 refresh();
             }
-            if let Some(toggle) = self.sidebar_mode_control.borrow().upgrade() {
-                toggle.set_active(
-                    saved_bool(&connection.borrow(), "compact-sidebar-enabled").unwrap_or(false),
-                );
+            if let Some(style) = self.sidebar_mode_control.borrow().upgrade() {
+                style.set_selected(sidebar_style_index(&connection.borrow()));
             }
             self.set_start_on_home(crate::db::start_on_home_enabled(&connection.borrow()));
             window.present();
@@ -505,31 +503,57 @@ fn formats_page(
     scroll_page(content)
 }
 
+/// The Sidebar style picker's position for the saved mode and rail width.
+fn sidebar_style_index(connection: &Connection) -> u32 {
+    if !saved_bool(connection, "compact-sidebar-enabled").unwrap_or(false) {
+        0
+    } else if crate::window::compact_sidebar_shows_titles(connection) {
+        1
+    } else {
+        2
+    }
+}
+
 fn sidebar_page(
     connection: Rc<RefCell<Connection>>,
     sidebar_changed: Rc<dyn Fn()>,
-    sidebar_mode_control: Rc<RefCell<glib::WeakRef<gtk::Switch>>>,
+    sidebar_mode_control: Rc<RefCell<glib::WeakRef<gtk::DropDown>>>,
 ) -> gtk::ScrolledWindow {
     let content = page_content(
         "Sidebar",
         "Choose which sections and destinations are shown in the sidebar.",
     );
     let list = settings_list();
-    let compact_toggle = gtk::Switch::new();
-    compact_toggle.set_valign(gtk::Align::Center);
-    sidebar_mode_control.borrow_mut().set(Some(&compact_toggle));
-    compact_toggle
-        .set_active(saved_bool(&connection.borrow(), "compact-sidebar-enabled").unwrap_or(false));
+    // Standard, or the compact rail with titles or icons only (the rail's
+    // width decides which; dragging it switches between the two too).
+    let style = gtk::DropDown::from_strings(&["Standard", "Compact with titles", "Compact icons only"]);
+    style.set_valign(gtk::Align::Center);
+    sidebar_mode_control.borrow_mut().set(Some(&style));
+    style.set_selected(sidebar_style_index(&connection.borrow()));
     {
         let connection = connection.clone();
         let sidebar_changed = sidebar_changed.clone();
-        compact_toggle.connect_active_notify(move |toggle| {
-            if let Err(error) = crate::db::set_setting(
-                &connection.borrow(),
+        style.connect_selected_notify(move |style| {
+            let chosen = style.selected();
+            // Programmatic syncs on reopening change nothing.
+            if chosen == sidebar_style_index(&connection.borrow()) {
+                return;
+            }
+            let connection = connection.borrow();
+            let saved = crate::db::set_setting(
+                &connection,
                 "compact-sidebar-enabled",
-                &toggle.is_active().to_string(),
-            ) {
-                eprintln!("Could not save compact sidebar preference: {error}");
+                if chosen == 0 { "false" } else { "true" },
+            )
+            .map_err(|error| error.to_string())
+            .and_then(|()| match chosen {
+                1 => crate::window::choose_compact_sidebar_titles(&connection, true),
+                2 => crate::window::choose_compact_sidebar_titles(&connection, false),
+                _ => Ok(()),
+            });
+            drop(connection);
+            if let Err(error) = saved {
+                eprintln!("Could not save the sidebar style: {error}");
                 return;
             }
             sidebar_changed();
@@ -537,9 +561,9 @@ fn sidebar_page(
     }
     append_row(
         &list,
-        "Compact sidebar",
-        Some("Use the compact navigation rail; each mode remembers its own width."),
-        Some(compact_toggle.upcast_ref()),
+        "Sidebar style",
+        Some("Standard sidebar, or the compact rail with titles or icons only."),
+        Some(style.upcast_ref()),
     );
     prepend_row_icon(&list, Some("sidebar-show-symbolic"));
     // Each option shows the icon the sidebar itself uses for it.
@@ -2422,6 +2446,36 @@ fn about_page() -> gtk::ScrolledWindow {
         "PIC — Personal Image Catalogue",
         "Miss Picasa or classic iPhoto? PIC brings that familiar photo-library experience to Linux.",
     );
+
+    // The PIC logo, in the variant that suits the page colour (as on Home).
+    let brand = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    brand.set_halign(gtk::Align::Start);
+    brand.set_margin_bottom(4);
+    let mut logos = Vec::new();
+    for (svg, white) in [
+        (include_bytes!("../logo/logo-big-SVG.svg").as_slice(), true),
+        (include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(), false),
+    ] {
+        let picture = gtk::Picture::new();
+        crate::library_home::set_brand_logo(&picture, svg, 160);
+        picture.set_can_shrink(false);
+        picture.set_tooltip_text(Some("PIC — Personal Image Catalogue"));
+        picture.set_visible(white == libadwaita::StyleManager::default().is_dark());
+        brand.append(&picture);
+        logos.push((picture.downgrade(), white));
+    }
+    brand.connect_map(move |brand| {
+        // Light text means a dark page. Settings sits on the window colour,
+        // not the photo page colour Home checks.
+        let text = brand.color();
+        let dark = 0.2126 * text.red() + 0.7152 * text.green() + 0.0722 * text.blue() > 0.5;
+        for (picture, white) in &logos {
+            if let Some(picture) = picture.upgrade() {
+                picture.set_visible(*white == dark);
+            }
+        }
+    });
+    content.prepend(&brand);
 
     let description = gtk::Label::new(Some(
         "A free, open-source photo manager and editor built with Rust, GTK4 and libadwaita. \

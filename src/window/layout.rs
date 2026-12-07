@@ -1293,10 +1293,28 @@
     sidebar_mode_changed_slot.replace(Some({
         let connection = connection.clone();
         let set_mode = set_sidebar_expanded.clone();
+        let width = compact_width.clone();
+        let dock = compact_dock.clone();
+        let labels = compact_labels.clone();
+        let details = compact_details.clone();
+        let update_inset = option_inset.clone();
+        let widgets = sidebar_widgets.clone();
         Rc::new(move || {
             let mode = SidebarMode::from_setting(
                 db::setting(&connection.borrow(), COMPACT_SIDEBAR_MODE_KEY).ok().flatten().as_deref(),
             );
+            // Settings may have chosen icons only or titles: apply the saved
+            // compact width as a drag would.
+            let saved = SessionState::load(&*connection.borrow()).compact_width;
+            if (saved - width.get()).abs() > 0.5 {
+                width.set(saved);
+                dock.set_width_request(saved.round() as i32);
+                update_inset(saved);
+                let labelled = compact_rail_shows_labels(saved);
+                for label in labels.borrow().iter() { label.set_visible(labelled); }
+                if !labelled { for detail in details.borrow().iter() { detail.set_reveal_child(false); } }
+                widgets.dispatch(SidebarEvent::CompactWidthChanged(saved));
+            }
             set_mode(mode.is_normal());
         })
     }));

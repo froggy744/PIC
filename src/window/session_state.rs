@@ -10,7 +10,9 @@
 
 use rusqlite::Connection;
 
-use super::sidebar_presentation::{clamp_compact_rail_width, COMPACT_RAIL_MIN_WIDTH};
+use super::sidebar_presentation::{
+    clamp_compact_rail_width, compact_rail_shows_labels, COMPACT_RAIL_MIN_WIDTH,
+};
 use super::{SIDEBAR_COLLAPSED_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH};
 use crate::{db, sidebar::SidebarFilter};
 
@@ -28,6 +30,10 @@ pub(super) const SIDEBAR_COLLAPSED_WIDTH_SETTING_KEY: &str = "sidebar-collapsed-
 // v2 reset the former 120 px default once; thereafter the chosen compact
 // width persists independently from the normal sidebar.
 const COMPACT_SIDEBAR_WIDTH_SETTING_KEY: &str = "compact-sidebar-width-v2";
+
+/// The compact rail's width when Settings asks for titles and the saved
+/// width shows icons only.
+const COMPACT_TITLED_DEFAULT_WIDTH: f64 = 150.0;
 
 const DEFAULT_WINDOW_WIDTH: i32 = 1440;
 const DEFAULT_WINDOW_HEIGHT: i32 = 900;
@@ -219,6 +225,28 @@ impl SessionState {
 
 /// Save one change. A leave snapshot writes every value even if one fails,
 /// and returns the first error.
+/// Settings > Sidebar: whether the saved compact rail shows titles (its
+/// width decides; dragging the rail changes it too).
+pub(crate) fn compact_sidebar_shows_titles(connection: &Connection) -> bool {
+    compact_rail_shows_labels(SessionState::load(connection).compact_width)
+}
+
+/// Settings > Sidebar chose a compact style. Icons only is the narrowest
+/// rail; titles keep a titled width the user dragged to, else a default.
+/// The window applies the saved width when Settings reports the change.
+pub(crate) fn choose_compact_sidebar_titles(
+    connection: &Connection,
+    titles: bool,
+) -> Result<(), String> {
+    let current = SessionState::load(connection).compact_width;
+    let width = match (titles, compact_rail_shows_labels(current)) {
+        (true, true) => return Ok(()),
+        (true, false) => COMPACT_TITLED_DEFAULT_WIDTH,
+        (false, _) => COMPACT_RAIL_MIN_WIDTH,
+    };
+    record(connection, SessionChange::CompactWidth(width))
+}
+
 pub(super) fn record(store: &impl SessionStore, change: SessionChange) -> Result<(), String> {
     match change {
         SessionChange::View(filter) => store.set(LAST_VIEW_SETTING_KEY, &view_setting(filter)),

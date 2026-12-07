@@ -805,13 +805,8 @@ fn table_column(manager: Weak<Manager>, column: SortColumn, title: &str) -> gtk:
                         container.last_child().and_downcast::<gtk::Label>(),
                     ) {
                         set_status(&dot, &label, &container, status);
-                        // The list shows only what needs attention.
-                        if matches!(
-                            status,
-                            LibraryStatus::Open
-                                | LibraryStatus::Available
-                                | LibraryStatus::Checking
-                        ) {
+                        // Working libraries read "Available"; only the brief check stays blank.
+                        if matches!(status, LibraryStatus::Open | LibraryStatus::Checking) {
                             label.set_text("");
                         }
                     }

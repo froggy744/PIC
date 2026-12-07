@@ -385,6 +385,15 @@ pub(super) fn page(
     for (content, _) in &labelled {
         icons_only.add_setter(content, "label", Some(&"".to_value()));
     }
+    // Beside the inspector there is no room for every column; Description
+    // is the one the inspector repeats, so Status stays visible.
+    if let Some((_, description)) = manager
+        .columns
+        .iter()
+        .find(|(sort, _)| *sort == SortColumn::Description)
+    {
+        icons_only.add_setter(description, "visible", Some(&false.to_value()));
+    }
     bin.add_breakpoint(icons_only);
     let narrow = adw::Breakpoint::new(
         adw::BreakpointCondition::parse("max-width: 860sp").expect("valid breakpoint"),

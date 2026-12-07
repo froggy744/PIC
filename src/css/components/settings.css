@@ -69,8 +69,13 @@
 }
 
 /* Library Manager: table */
-.settings-window .library-manager-table {
-  background: @view_bg_color;
+/* Card colours, not view colours: some themes keep view_bg_color for the
+   photo surface (Cranberry's cream) without a matching text colour, while
+   card background and text are a readable pair in every theme. */
+.settings-window .library-manager-table,
+.settings-window .library-manager-table > listview {
+  background: @card_bg_color;
+  color: @card_fg_color;
 }
 
 .settings-window .library-manager-table > header > button {

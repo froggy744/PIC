@@ -388,6 +388,7 @@ pub(super) fn build(stack: &gtk::Stack) -> gtk::Widget {
 
     let index: Rc<RefCell<Vec<(SearchEntry, Option<glib::WeakRef<gtk::Widget>>)>>> = Rc::default();
     let hits: Rc<RefCell<Vec<usize>>> = Rc::default();
+    let refresh_now: Rc<dyn Fn(&gtk::SearchEntry)>;
     {
         let (stack, index, hits, results, nav_stack) = (
             stack.clone(),
@@ -396,9 +397,12 @@ pub(super) fn build(stack: &gtk::Stack) -> gtk::Widget {
             results.clone(),
             nav_stack.clone(),
         );
-        search_entry.connect_search_changed(move |entry| {
+        // Shared by search-changed (delayed while typing) and Enter, so Enter
+        // never opens a result of the previous query.
+        let refresh = move |entry: &gtk::SearchEntry| {
             let query = entry.text();
             if query.trim().is_empty() {
+                hits.borrow_mut().clear();
                 nav_stack.set_visible_child_name("pages");
                 return;
             }
@@ -433,7 +437,13 @@ pub(super) fn build(stack: &gtk::Stack) -> gtk::Widget {
             }
             *hits.borrow_mut() = found.clone();
             nav_stack.set_visible_child_name(if found.is_empty() { "empty" } else { "results" });
-        });
+        };
+        let refresh = Rc::new(refresh);
+        {
+            let refresh = refresh.clone();
+            search_entry.connect_search_changed(move |entry| refresh(entry));
+        }
+        refresh_now = refresh;
     }
     let open_hit = {
         let (stack, index, hits) = (stack.clone(), index.clone(), hits.clone());
@@ -456,12 +466,20 @@ pub(super) fn build(stack: &gtk::Stack) -> gtk::Widget {
         let open_hit = open_hit.clone();
         results.connect_row_activated(move |_, row| open_hit(row.index().max(0) as usize));
     }
-    search_entry.connect_activate(move |_| open_hit(0));
+    search_entry.connect_activate(move |entry| {
+        refresh_now(entry);
+        open_hit(0);
+    });
     {
         let search_entry = search_entry.clone();
+        let list = list.clone();
         search_bar.connect_search_mode_enabled_notify(move |bar| {
             if !bar.is_search_mode() {
                 search_entry.set_text("");
+                // Keep keyboard focus in the window: back on the page list.
+                if let Some(row) = list.selected_row() {
+                    row.grab_focus();
+                }
             }
         });
     }
@@ -523,7 +541,10 @@ pub(super) fn build(stack: &gtk::Stack) -> gtk::Widget {
     }
     // Ctrl+F searches Settings; the Library Manager's own Ctrl+F (deeper in
     // the tree) still searches libraries while it has focus.
+    // Managed: the window runs it even when nothing has focus, after the
+    // focused widget's own local shortcuts.
     let shortcuts = gtk::ShortcutController::new();
+    shortcuts.set_scope(gtk::ShortcutScope::Managed);
     shortcuts.add_shortcut(gtk::Shortcut::new(
         gtk::ShortcutTrigger::parse_string("<Control>f"),
         Some(gtk::CallbackAction::new(move |_, _| {

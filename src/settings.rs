@@ -259,6 +259,20 @@ impl SettingsWindow {
         let (width, height) = shell::window_size(saved_size, parent.width(), parent.height());
         window.set_default_size(width, height);
         window.set_size_request(shell::MIN_SIZE.0, shell::MIN_SIZE.1);
+        // Escape closes Settings. Bubble phase: a focused search field, an
+        // inline rename, an open menu or a dialog uses Escape first.
+        let escape = gtk::ShortcutController::new();
+        escape.set_propagation_phase(gtk::PropagationPhase::Bubble);
+        escape.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("Escape"),
+            Some(gtk::CallbackAction::new(|widget, _| {
+                if let Some(window) = widget.downcast_ref::<gtk::Window>() {
+                    window.close();
+                }
+                glib::Propagation::Stop
+            })),
+        ));
+        window.add_controller(escape);
         window.set_transient_for(Some(parent));
         window.set_destroy_with_parent(true);
         window.set_modal(false);

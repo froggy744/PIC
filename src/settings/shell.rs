@@ -14,6 +14,8 @@ use gtk4::glib;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
+use super::library_manager::COMMAND_LABELS;
+
 /// One Settings page as listed in the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PageSpec {
@@ -23,6 +25,9 @@ pub(super) struct PageSpec {
     pub subtitle: &'static str,
     pub icon: &'static str,
     pub group: &'static str,
+    /// Its content is data (library names, counts), not settings: Settings
+    /// search finds it by title and keywords only.
+    pub data: bool,
 }
 
 pub(super) const PAGES: &[PageSpec] = &[
@@ -31,6 +36,7 @@ pub(super) const PAGES: &[PageSpec] = &[
         title: "Interface",
         subtitle: "Thumbnails, start page and interface effects",
         icon: "preferences-desktop-display-symbolic",
+        data: false,
         group: "General",
     },
     PageSpec {
@@ -38,6 +44,7 @@ pub(super) const PAGES: &[PageSpec] = &[
         title: "Menus",
         subtitle: "Choose which features appear in menus",
         icon: "open-menu-symbolic",
+        data: false,
         group: "General",
     },
     PageSpec {
@@ -45,6 +52,7 @@ pub(super) const PAGES: &[PageSpec] = &[
         title: "Sidebar",
         subtitle: "Sidebar sections and layout",
         icon: "sidebar-show-symbolic",
+        data: false,
         group: "General",
     },
     PageSpec {
@@ -52,6 +60,7 @@ pub(super) const PAGES: &[PageSpec] = &[
         title: "Themes",
         subtitle: "Colours, corners and album designs",
         icon: "preferences-desktop-appearance-symbolic",
+        data: false,
         group: "Appearance",
     },
     PageSpec {
@@ -59,6 +68,7 @@ pub(super) const PAGES: &[PageSpec] = &[
         title: "Albums",
         subtitle: "Album layout and covers",
         icon: "view-grid-symbolic",
+        data: false,
         group: "Appearance",
     },
     PageSpec {
@@ -66,6 +76,7 @@ pub(super) const PAGES: &[PageSpec] = &[
         title: "Libraries",
         subtitle: "Manage PIC libraries, backups and maintenance",
         icon: "x-office-address-book-symbolic",
+        data: true,
         group: "Library",
     },
     PageSpec {
@@ -73,6 +84,7 @@ pub(super) const PAGES: &[PageSpec] = &[
         title: "Folders",
         subtitle: "Watched and excluded folders",
         icon: "folder-pictures-symbolic",
+        data: false,
         group: "Library",
     },
     PageSpec {
@@ -80,6 +92,7 @@ pub(super) const PAGES: &[PageSpec] = &[
         title: "File Formats",
         subtitle: "Which file types PIC shows and how RAW pairs appear",
         icon: "image-x-generic-symbolic",
+        data: false,
         group: "Library",
     },
     PageSpec {
@@ -87,6 +100,7 @@ pub(super) const PAGES: &[PageSpec] = &[
         title: "Stats",
         subtitle: "An overview of the open library",
         icon: "document-properties-symbolic",
+        data: true,
         group: "Library",
     },
     PageSpec {
@@ -94,6 +108,7 @@ pub(super) const PAGES: &[PageSpec] = &[
         title: "Maintenance",
         subtitle: "Thumbnail cache, overlay copies and clearing a library",
         icon: "edit-clear-all-symbolic",
+        data: false,
         group: "Library",
     },
     PageSpec {
@@ -101,6 +116,7 @@ pub(super) const PAGES: &[PageSpec] = &[
         title: "About",
         subtitle: "Version and package",
         icon: "help-about-symbolic",
+        data: false,
         group: "PIC",
     },
 ];
@@ -128,25 +144,6 @@ pub(super) struct SearchEntry {
     pub page: &'static str,
     pub text: String,
 }
-
-/// Words that find the Libraries page, whose live table is not indexed (it
-/// shows library names, not settings).
-const LIBRARY_ACTIONS: &[&str] = &[
-    "New Library",
-    "Add Existing Library",
-    "Restore From Backup",
-    "Back Up Library",
-    "Remove Library",
-    "Rename Library",
-    "Favourite Libraries",
-    "Archive Libraries",
-    "Remove Other Libraries",
-    "Show Database Files",
-];
-
-/// Pages whose content is data rather than settings: only their title and
-/// fixed keywords are searchable.
-const DATA_PAGES: &[&str] = &["database", "library"];
 
 /// The hits for `query`, best first: page names, then settings whose text
 /// starts with the query, then any setting with a word starting with each
@@ -213,9 +210,10 @@ fn fixed_entries() -> Vec<SearchEntry> {
             text: page.subtitle.to_string(),
         });
     }
-    entries.extend(LIBRARY_ACTIONS.iter().map(|text| SearchEntry {
+    // The Libraries page's live table is not indexed; its commands are.
+    entries.extend(COMMAND_LABELS.iter().map(|(_, label)| SearchEntry {
         page: "database",
-        text: (*text).to_string(),
+        text: label.trim_end_matches('…').to_string(),
     }));
     entries
 }
@@ -245,7 +243,7 @@ fn index_pages(stack: &gtk::Stack) -> Vec<(SearchEntry, Option<glib::WeakRef<gtk
         .map(|entry| (entry, None))
         .collect();
     for page in PAGES {
-        if DATA_PAGES.contains(&page.name) {
+        if page.data {
             continue;
         }
         if let Some(child) = stack.child_by_name(page.name) {
@@ -581,6 +579,16 @@ mod tests {
                 "themes"
             ]
         );
+    }
+
+    #[test]
+    fn only_the_libraries_table_and_stats_are_data_pages() {
+        let data: Vec<&str> = PAGES
+            .iter()
+            .filter(|page| page.data)
+            .map(|page| page.name)
+            .collect();
+        assert_eq!(data, ["database", "library"]);
     }
 
     #[test]

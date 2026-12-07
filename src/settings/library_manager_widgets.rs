@@ -18,8 +18,8 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 
 use super::library_manager::{
-    commands, date_range_text, file_type_shares, visible_rows, LibraryRow, LibraryScope,
-    LibraryStatus, SortColumn, StatsState, TableView,
+    command_label, commands, date_range_text, file_type_shares, visible_rows, LibraryRow,
+    LibraryScope, LibraryStatus, SortColumn, StatsState, TableView,
 };
 use super::DatabaseManagement;
 use crate::db::library_stats::{LibraryProbe, StatsLoader};
@@ -147,20 +147,26 @@ pub(super) fn page(
     // X11, never grows to show its last items.
     let context_model = gio::Menu::new();
     let open_section = gio::Menu::new();
-    open_section.append(Some("Open Library"), Some("libraries.open"));
-    open_section.append(Some("Rename…"), Some("libraries.rename"));
+    open_section.append(Some(command_label("open")), Some("libraries.open"));
+    open_section.append(Some(command_label("rename")), Some("libraries.rename"));
     context_model.append_section(None, &open_section);
     let marks_section = gio::Menu::new();
-    marks_section.append(Some("Favourite"), Some("libraries.favorite"));
-    marks_section.append(Some("Archived"), Some("libraries.archive"));
+    marks_section.append(Some(command_label("favorite")), Some("libraries.favorite"));
+    marks_section.append(Some(command_label("archive")), Some("libraries.archive"));
     context_model.append_section(None, &marks_section);
     let files_section = gio::Menu::new();
-    files_section.append(Some("Back Up…"), Some("libraries.backup"));
-    files_section.append(Some("Show in Files"), Some("libraries.show-in-files"));
-    files_section.append(Some("Copy Database Path"), Some("libraries.copy-path"));
+    files_section.append(Some(command_label("backup")), Some("libraries.backup"));
+    files_section.append(
+        Some(command_label("show-in-files")),
+        Some("libraries.show-in-files"),
+    );
+    files_section.append(
+        Some(command_label("copy-path")),
+        Some("libraries.copy-path"),
+    );
     context_model.append_section(None, &files_section);
     let remove_section = gio::Menu::new();
-    remove_section.append(Some("Remove Library…"), Some("libraries.remove"));
+    remove_section.append(Some(command_label("remove")), Some("libraries.remove"));
     context_model.append_section(None, &remove_section);
     let context_menu = gtk::PopoverMenu::from_model(Some(&context_model));
     context_menu.set_has_arrow(false);
@@ -222,12 +228,12 @@ pub(super) fn page(
     new_content.set_icon_name("document-new-symbolic");
     new_content.set_label("New");
     let new_menu = gio::Menu::new();
-    new_menu.append(Some("New Library…"), Some("libraries.new"));
+    new_menu.append(Some(command_label("new")), Some("libraries.new"));
     new_menu.append(
-        Some("Add Existing Library…"),
+        Some(command_label("add-existing")),
         Some("libraries.add-existing"),
     );
-    new_menu.append(Some("Restore From Backup…"), Some("libraries.restore"));
+    new_menu.append(Some(command_label("restore")), Some("libraries.restore"));
     let new = adw::SplitButton::new();
     new.set_child(Some(&new_content));
     new.set_menu_model(Some(&new_menu));
@@ -277,20 +283,29 @@ pub(super) fn page(
     let more_menu = gio::Menu::new();
     let file_section = gio::Menu::new();
     file_section.append(
-        Some("Show Database Files…"),
+        Some(command_label("show-db-files")),
         Some("libraries.show-db-files"),
     );
     more_menu.append_section(None, &file_section);
     let selection_section = gio::Menu::new();
-    selection_section.append(Some("Show in Files"), Some("libraries.show-in-files"));
-    selection_section.append(Some("Copy Database Path"), Some("libraries.copy-path"));
+    selection_section.append(
+        Some(command_label("show-in-files")),
+        Some("libraries.show-in-files"),
+    );
+    selection_section.append(
+        Some(command_label("copy-path")),
+        Some("libraries.copy-path"),
+    );
     more_menu.append_section(None, &selection_section);
     let tidy_section = gio::Menu::new();
     tidy_section.append(
-        Some("Remove Other Libraries…"),
+        Some(command_label("remove-others")),
         Some("libraries.remove-others"),
     );
-    tidy_section.append(Some("Library Maintenance…"), Some("libraries.maintenance"));
+    tidy_section.append(
+        Some(command_label("maintenance")),
+        Some("libraries.maintenance"),
+    );
     more_menu.append_section(None, &tidy_section);
     let more = gtk::MenuButton::new();
     more.set_icon_name("view-more-symbolic");
@@ -1539,15 +1554,15 @@ impl Inspector {
         // Commands for the selected library.
         let commands_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         commands_box.set_homogeneous(true);
-        let open_button = gtk::Button::with_label("Open Library");
+        let open_button = gtk::Button::with_label(command_label("open"));
         open_button.set_action_name(Some("libraries.open"));
         open_button.add_css_class("suggested-action");
-        let backup = gtk::Button::with_label("Back Up…");
+        let backup = gtk::Button::with_label(command_label("backup"));
         backup.set_action_name(Some("libraries.backup"));
         commands_box.append(&open_button);
         commands_box.append(&backup);
         body.append(&commands_box);
-        let remove = gtk::Button::with_label("Remove Library…");
+        let remove = gtk::Button::with_label(command_label("remove"));
         remove.set_action_name(Some("libraries.remove"));
         remove.add_css_class("destructive-action");
         remove.set_tooltip_text(Some(
@@ -1765,8 +1780,11 @@ impl Inspector {
                 .map(|dir| format!("Shared by all libraries\n{}", dir.display()))
                 .unwrap_or_else(|_| "Shared by all libraries".to_owned()),
         );
-        self.open_button
-            .set_label(if row.open { "Open Now" } else { "Open Library" });
+        self.open_button.set_label(if row.open {
+            "Open Now"
+        } else {
+            command_label("open")
+        });
         if status == LibraryStatus::Open {
             self.open_button
                 .set_tooltip_text(Some("PIC is browsing this library now"));

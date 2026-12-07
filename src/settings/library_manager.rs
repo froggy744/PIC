@@ -269,6 +269,35 @@ pub fn file_type_shares(types: &[(String, u64)], limit: usize) -> Vec<(String, u
 }
 
 /// Which toolbar, menu and keyboard commands the selection allows.
+/// The Library Manager's commands: action name (in the `libraries` action
+/// group) and the label menus and buttons show. Settings search finds the
+/// Libraries page by these labels, so a rename here reaches both.
+pub const COMMAND_LABELS: &[(&str, &str)] = &[
+    ("new", "New Library…"),
+    ("add-existing", "Add Existing Library…"),
+    ("restore", "Restore From Backup…"),
+    ("open", "Open Library"),
+    ("rename", "Rename…"),
+    ("favorite", "Favourite"),
+    ("archive", "Archived"),
+    ("backup", "Back Up…"),
+    ("show-in-files", "Show in Files"),
+    ("copy-path", "Copy Database Path"),
+    ("show-db-files", "Show Database Files…"),
+    ("remove", "Remove Library…"),
+    ("remove-others", "Remove Other Libraries…"),
+    ("maintenance", "Library Maintenance…"),
+];
+
+/// The label for a command in [`COMMAND_LABELS`].
+pub fn command_label(action: &str) -> &'static str {
+    COMMAND_LABELS
+        .iter()
+        .find(|(name, _)| *name == action)
+        .map(|(_, label)| *label)
+        .unwrap_or_else(|| panic!("no label for library command {action}"))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RowCommands {
     pub open: bool,

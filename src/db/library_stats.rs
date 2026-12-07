@@ -41,7 +41,7 @@ pub struct LibraryStats {
 
 /// Size and modification time of a database and its WAL. Equal signatures
 /// mean the catalogue has not been written since the stats were read.
-pub fn file_signature(database: &Path) -> Option<String> {
+fn file_signature(database: &Path) -> Option<String> {
     let part = |path: &Path| {
         std::fs::metadata(path).ok().map(|meta| {
             let modified = meta
@@ -70,7 +70,7 @@ fn wal_path(database: &Path) -> PathBuf {
 
 /// Read the statistics of one catalogue through a read-only connection. The
 /// database is never migrated or written.
-pub fn read_library_stats(database: &Path) -> Result<LibraryStats> {
+fn read_library_stats(database: &Path) -> Result<LibraryStats> {
     let connection = Connection::open_with_flags(
         database,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -167,7 +167,7 @@ fn stats_from_connection(connection: &Connection) -> Result<LibraryStats> {
 
 /// Stats read earlier, each with the file signature it was read at.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-pub struct StatsCache {
+struct StatsCache {
     entries: HashMap<String, CachedStats>,
 }
 
@@ -179,26 +179,26 @@ struct CachedStats {
 
 impl StatsCache {
     /// The cached stats for `id`, only if they were read at `signature`.
-    pub fn fresh(&self, id: &str, signature: &str) -> Option<&LibraryStats> {
+    fn fresh(&self, id: &str, signature: &str) -> Option<&LibraryStats> {
         self.entries
             .get(id)
             .filter(|cached| cached.signature == signature)
             .map(|cached| &cached.stats)
     }
 
-    pub fn store(&mut self, id: &str, signature: String, stats: LibraryStats) {
+    fn store(&mut self, id: &str, signature: String, stats: LibraryStats) {
         self.entries
             .insert(id.to_owned(), CachedStats { signature, stats });
     }
 
-    pub fn load(path: &Path) -> Self {
+    fn load(path: &Path) -> Self {
         std::fs::read(path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default()
     }
 
-    pub fn save(&self, path: &Path) -> Result<()> {
+    fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -229,7 +229,7 @@ pub struct LibraryProbe {
 
 /// One probe: a `stat`, then cached stats when the signature still matches,
 /// else one read-only open. Plain values only; runs on the loader's thread.
-pub fn probe_library(cache: &mut StatsCache, id: &str, database: &Path) -> LibraryProbe {
+fn probe_library(cache: &mut StatsCache, id: &str, database: &Path) -> LibraryProbe {
     let availability = library_availability(database);
     if availability != LibraryAvailability::Present {
         return LibraryProbe {

@@ -108,12 +108,11 @@ impl CornerStyle {
 #[derive(Default)]
 struct CornerStylePickers {
     interface: RefCell<Option<gtk::glib::WeakRef<gtk::DropDown>>>,
-    themes: RefCell<Option<gtk::glib::WeakRef<gtk::DropDown>>>,
     syncing: Cell<bool>,
 }
 
 impl CornerStylePickers {
-    fn refresh(&self, connection: &Connection, engine: &crate::window::theme::ThemeEngine) {
+    fn refresh(&self, _connection: &Connection, engine: &crate::window::theme::ThemeEngine) {
         self.syncing.set(true);
         if let Some(dropdown) = self
             .interface
@@ -121,14 +120,8 @@ impl CornerStylePickers {
             .as_ref()
             .and_then(|item| item.upgrade())
         {
-            dropdown.set_selected(CornerStyle::saved(connection).index());
-        }
-        if let Some(dropdown) = self
-            .themes
-            .borrow()
-            .as_ref()
-            .and_then(|item| item.upgrade())
-        {
+            // A theme with its own corner style decides; the saved default
+            // returns when another theme is chosen.
             dropdown.set_selected(engine.effective_corner_style().index());
             let theme_controls_corners = engine.active_corner_style().is_some();
             dropdown.set_sensitive(!theme_controls_corners);
@@ -328,6 +321,7 @@ impl SettingsWindow {
                 zoom_animations_changed,
                 clear_saved_views,
                 Some(self.start_on_home.clone()),
+                Some(formats_changed.clone()),
             ),
             Some("interface"),
             "Interface",
@@ -342,8 +336,6 @@ impl SettingsWindow {
         let (themes_page, refresh_appearance) = themes_page(
             theme_engine,
             connection.clone(),
-            window.clone(),
-            thumbnail_changed,
             corner_pickers,
         );
         self.refresh_appearance
@@ -429,6 +421,40 @@ impl SettingsWindow {
     }
 }
 
+/// RAW + JPEG pair display: both files, or only one of each pair.
+fn raw_jpeg_pair_picker(
+    connection: Rc<RefCell<Connection>>,
+    pairs_changed: Rc<dyn Fn()>,
+) -> gtk::DropDown {
+    let pair_mode = gtk::DropDown::from_strings(&["Show both", "Prefer JPEG", "Prefer RAW"]);
+    let selected = match crate::image_format::raw_jpeg_pair_mode(&connection.borrow()).key() {
+        "jpeg" => 1,
+        "raw" => 2,
+        _ => 0,
+    };
+    pair_mode.set_selected(selected);
+    pair_mode.set_valign(gtk::Align::Center);
+    {
+        let connection = connection.clone();
+        let formats_changed = pairs_changed;
+        pair_mode.connect_selected_notify(move |dropdown| {
+            let mode = match dropdown.selected() {
+                1 => crate::image_format::RawJpegPairMode::PreferJpeg,
+                2 => crate::image_format::RawJpegPairMode::PreferRaw,
+                _ => crate::image_format::RawJpegPairMode::Both,
+            };
+            if let Err(error) =
+                crate::image_format::set_raw_jpeg_pair_mode(&connection.borrow(), mode)
+            {
+                eprintln!("Could not save RAW + JPEG pair preference: {error}");
+                return;
+            }
+            formats_changed();
+        });
+    }
+    pair_mode
+}
+
 fn formats_page(
     connection: Rc<RefCell<Connection>>,
     formats_changed: Rc<dyn Fn()>,
@@ -437,8 +463,14 @@ fn formats_page(
         "File Formats",
         "Choose which indexed image formats are visible in the library.",
     );
-    let list = settings_list();
+    let standard = settings_list();
+    let raw = settings_list();
     for format in crate::image_format::all() {
+        let list = if format.decoder == crate::image_format::DecoderKind::Raw {
+            &raw
+        } else {
+            &standard
+        };
         let extensions = format
             .extensions
             .iter()
@@ -461,48 +493,15 @@ fn formats_page(
             }
             formats_changed();
         });
-        append_row(
-            &list,
-            format.name,
-            Some(&extensions),
-            Some(toggle.upcast_ref()),
-        );
+        append_row(list, format.name, Some(&extensions), Some(toggle.upcast_ref()));
     }
-
-    let pair_mode = gtk::DropDown::from_strings(&["Show both", "Prefer JPEG", "Prefer RAW"]);
-    let selected = match crate::image_format::raw_jpeg_pair_mode(&connection.borrow()).key() {
-        "jpeg" => 1,
-        "raw" => 2,
-        _ => 0,
-    };
-    pair_mode.set_selected(selected);
-    pair_mode.set_valign(gtk::Align::Center);
-    {
-        let connection = connection.clone();
-        let formats_changed = formats_changed.clone();
-        pair_mode.connect_selected_notify(move |dropdown| {
-            let mode = match dropdown.selected() {
-                1 => crate::image_format::RawJpegPairMode::PreferJpeg,
-                2 => crate::image_format::RawJpegPairMode::PreferRaw,
-                _ => crate::image_format::RawJpegPairMode::Both,
-            };
-            if let Err(error) =
-                crate::image_format::set_raw_jpeg_pair_mode(&connection.borrow(), mode)
-            {
-                eprintln!("Could not save RAW + JPEG pair preference: {error}");
-                return;
-            }
-            formats_changed();
-        });
+    for (title, list) in [("Standard images", &standard), ("RAW formats", &raw)] {
+        let heading = gtk::Label::new(Some(title));
+        heading.set_halign(gtk::Align::Start);
+        heading.add_css_class("heading");
+        content.append(&heading);
+        content.append(list);
     }
-    append_row(
-        &list,
-        "RAW + JPEG pairs",
-        Some("When both files share the same folder and filename stem."),
-        Some(pair_mode.upcast_ref()),
-    );
-
-    content.append(&list);
     scroll_page(content)
 }
 
@@ -1911,48 +1910,18 @@ fn christmas_theme_rank(id: &str) -> Option<u8> {
 fn themes_page(
     theme_engine: Rc<crate::window::theme::ThemeEngine>,
     connection: Rc<RefCell<Connection>>,
-    settings_window: adw::Window,
-    thumbnail_changed: Rc<dyn Fn()>,
     corner_pickers: Rc<CornerStylePickers>,
 ) -> (gtk::ScrolledWindow, Rc<dyn Fn()>) {
     let content = page_content("Themes", "Customize theme options.");
 
-    let corner_style = gtk::DropDown::from_strings(&["Rounded", "Balanced", "Square"]);
-    corner_style.set_valign(gtk::Align::Center);
-    *corner_pickers.themes.borrow_mut() = Some(corner_style.downgrade());
-    corner_pickers.refresh(&connection.borrow(), &theme_engine);
+    // Corner style lives in Interface > Thumbnails; a theme change only
+    // refreshes that picker.
     let refresh_corner_style: Rc<dyn Fn()> = {
         let engine = theme_engine.clone();
         let connection = connection.clone();
         let pickers = corner_pickers.clone();
         Rc::new(move || pickers.refresh(&connection.borrow(), &engine))
     };
-    {
-        let connection = connection.clone();
-        let settings_window = settings_window.clone();
-        let engine = theme_engine.clone();
-        let pickers = corner_pickers.clone();
-        corner_style.connect_selected_notify(move |dropdown| {
-            if pickers.syncing.get() {
-                return;
-            }
-            let style = CornerStyle::from_index(dropdown.selected());
-            if let Err(error) = crate::db::set_setting(
-                &connection.borrow(),
-                crate::db::CORNER_STYLE_SETTING_KEY,
-                style.setting_value(),
-            ) {
-                eprintln!("Could not save corner style: {error}");
-                return;
-            }
-            style.apply(&settings_window);
-            if let Some(parent) = settings_window.transient_for() {
-                apply_coverflow_corner_style(parent.upcast_ref(), style);
-            }
-            pickers.refresh(&connection.borrow(), &engine);
-            thumbnail_changed();
-        });
-    }
 
     // Appearance: one radio row per theme folder found in the themes folder. The
     // section is rebuilt from a fresh scan every time the settings window is
@@ -2113,15 +2082,6 @@ fn themes_page(
     };
     rebuild_appearance();
 
-    let corner_list = settings_list();
-    append_row(
-        &corner_list,
-        "Corner style",
-        Some("Choose the shape for themes without a corner preference. Terminal uses Square automatically."),
-        Some(corner_style.upcast_ref()),
-    );
-    content.append(&corner_list);
-
     (scroll_page(content), rebuild_appearance)
 }
 
@@ -2152,6 +2112,7 @@ fn interface_page(
         zoom_animations_changed,
         clear_saved_views,
         None,
+        None,
     )
 }
 
@@ -2167,9 +2128,12 @@ fn interface_page_with_corner_style(
     zoom_animations_changed: Rc<dyn Fn()>,
     clear_saved_views: Rc<dyn Fn()>,
     start_on_home: Option<StartOnHomeControl>,
+    pairs_changed: Option<Rc<dyn Fn()>>,
 ) -> gtk::ScrolledWindow {
     let content = page_content("Interface", "Customize thumbnails and interface effects.");
 
+    // Shown in the Thumbnails section below.
+    let mut corner_row: Option<gtk::DropDown> = None;
     if let Some((settings_window, theme_engine, corner_pickers)) = corner_context {
         let corner_style = gtk::DropDown::from_strings(&["Rounded", "Balanced", "Square"]);
         corner_style.set_valign(gtk::Align::Center);
@@ -2194,21 +2158,16 @@ fn interface_page_with_corner_style(
                     eprintln!("Could not save corner style: {error}");
                     return;
                 }
-                theme_engine
-                    .effective_corner_style()
-                    .apply(&settings_window);
+                let effective = theme_engine.effective_corner_style();
+                effective.apply(&settings_window);
+                if let Some(parent) = settings_window.transient_for() {
+                    apply_coverflow_corner_style(parent.upcast_ref(), effective);
+                }
                 pickers.refresh(&connection.borrow(), &theme_engine);
                 thumbnail_changed();
             });
         }
-        let corner_list = settings_list();
-        append_row(
-            &corner_list,
-            "Corner style",
-            Some("Default shape for themes without a corner preference."),
-            Some(corner_style.upcast_ref()),
-        );
-        content.append(&corner_list);
+        corner_row = Some(corner_style);
     }
 
     if let Some(control) = start_on_home {
@@ -2253,6 +2212,22 @@ fn interface_page_with_corner_style(
     content.append(&thumbnail_heading);
 
     let thumbnail_list = settings_list();
+    if let Some(corner_style) = &corner_row {
+        append_row(
+            &thumbnail_list,
+            "Corner style",
+            Some("Shape of thumbnails and panels for themes without a corner preference. Terminal uses Square."),
+            Some(corner_style.upcast_ref()),
+        );
+    }
+    if let Some(pairs_changed) = pairs_changed {
+        append_row(
+            &thumbnail_list,
+            "RAW + JPEG pairs",
+            Some("When both files share the same folder and filename stem."),
+            Some(raw_jpeg_pair_picker(connection.clone(), pairs_changed).upcast_ref()),
+        );
+    }
     let fit_whole_photo = gtk::Switch::new();
     fit_whole_photo.set_valign(gtk::Align::Center);
     fit_whole_photo.set_active(

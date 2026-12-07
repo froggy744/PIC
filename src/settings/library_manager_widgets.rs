@@ -1,8 +1,9 @@
 //! Library Manager page (issue #284): the GTK adapter for
 //! `settings::library_manager`.
 //!
-//! Three panels: a compact toolbar, a sortable library table, and a
-//! collapsible inspector for the **selected** library. The decisions (status,
+//! The open library as a compact Current Library card, the other libraries
+//! in a sortable list below it, and every fact about one library in an
+//! on-demand Library Properties dialog. The decisions (status,
 //! search, scope, order, which commands the selection allows) come from the
 //! pure module; catalogue facts come from `db::library_stats` through one
 //! background `StatsLoader`, so building or showing the page never opens a
@@ -20,7 +21,7 @@ use libadwaita::prelude::*;
 use super::library_manager::{
     command_label, commands, date_range_text, file_type_shares, segment_spans, share_text, totals,
     visible_rows, LibraryRow, LibraryScope, LibraryStatus, SortColumn, StatsState, TableView,
-    DESCRIPTION_COLUMN_SETTING_KEY, INSPECTOR_SETTING_KEY, SORT_SETTING_KEY,
+    DESCRIPTION_COLUMN_SETTING_KEY, SORT_SETTING_KEY,
 };
 use super::library_manager::{parse_sort_setting, sort_setting};
 use super::DatabaseManagement;
@@ -44,7 +45,7 @@ const PAGE_SHORTCUTS: [(&str, &str); 9] = [
     ("<Control>d", "libraries.favorite"),
     ("<Control>f", "libraries.focus-search"),
     ("F2", "libraries.rename"),
-    ("F9", "libraries.toggle-inspector"),
+    ("<Alt>Return", "libraries.properties"),
     ("<Control>Return", "libraries.open"),
     ("<Control><Shift>c", "libraries.copy-path"),
 ];
@@ -68,14 +69,18 @@ struct Manager {
     polling: Cell<bool>,
     backup_running: Cell<bool>,
     actions: gio::SimpleActionGroup,
-    split: adw::OverlaySplitView,
+    /// Library Properties, built once and presented on demand.
+    dialog: adw::Dialog,
+    /// The library the Properties dialog shows.
+    properties_id: RefCell<Option<String>>,
+    current: CurrentCard,
+    /// Commands on the open library, for the Current Library card's menu.
+    current_actions: gio::SimpleActionGroup,
     context_menu: gtk::PopoverMenu,
     search: gtk::SearchEntry,
     status: gtk::Label,
-    /// Libraries, Photos, Folders, Need Attention.
-    metrics: [gtk::Label; 4],
-    /// Count labels on the All, Favourites and Archived tabs.
-    tab_counts: [gtk::Label; 3],
+    /// "N need attention" beside the Other Libraries heading.
+    attention: gtk::Label,
     empty: adw::StatusPage,
     table_stack: gtk::Stack,
     inspector: Inspector,
@@ -83,13 +88,15 @@ struct Manager {
     connection: Rc<RefCell<rusqlite::Connection>>,
     /// What the user chose; the narrow layouts hide on top of it.
     description_wanted: Cell<bool>,
-    inspector_wanted: Cell<bool>,
-    /// A responsive breakpoint is hiding the Description column / floating
-    /// the inspector.
+    /// A responsive breakpoint is hiding the Description column.
     compact: Cell<bool>,
-    narrow: Cell<bool>,
-    /// The page itself is changing the inspector, not the user.
-    placing_inspector: Cell<bool>,
+}
+
+/// The open library, above the list: name, description, a line of facts.
+struct CurrentCard {
+    name: gtk::Label,
+    description: gtk::Label,
+    facts: gtk::Label,
 }
 
 /// Build the page. `open_maintenance` shows Settings > Maintenance.
@@ -101,7 +108,6 @@ pub(super) fn page(
 ) -> gtk::Widget {
     let saved_bool = |key| super::saved_bool(&connection.borrow(), key);
     let description_wanted = saved_bool(DESCRIPTION_COLUMN_SETTING_KEY).unwrap_or(true);
-    let inspector_wanted = saved_bool(INSPECTOR_SETTING_KEY).unwrap_or(true);
     let saved_sort = crate::db::setting(&connection.borrow(), SORT_SETTING_KEY)
         .ok()
         .flatten()
@@ -142,23 +148,14 @@ pub(super) fn page(
     status.set_hexpand(true);
     status.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     status.add_css_class("dim-label");
-    let metrics_strip = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    metrics_strip.add_css_class("library-metrics");
-    let metrics = ["Libraries", "Photos", "Folders", "Need Attention"]
-        .map(|caption| metric(&metrics_strip, caption));
-    let (tabs, tab_counts) = scope_tabs();
-
-    let split = adw::OverlaySplitView::new();
-    split.add_css_class("library-manager-split");
-    split.set_sidebar_position(gtk::PackType::End);
-    split.set_min_sidebar_width(300.0);
-    split.set_max_sidebar_width(340.0);
-    split.set_sidebar_width_fraction(0.28);
-    // Pinned: the page alone decides when the inspector shows, so a layout
-    // change never looks like the user's choice.
-    split.set_pin_sidebar(true);
-    split.set_show_sidebar(inspector_wanted);
-    split.set_collapsed(false);
+    let attention = gtk::Label::new(None);
+    attention.add_css_class("library-attention");
+    attention.set_visible(false);
+    let dialog = adw::Dialog::new();
+    dialog.set_title("Library Properties");
+    dialog.set_content_width(400);
+    dialog.set_content_height(620);
+    dialog.add_css_class("library-properties");
 
     // The row context menu is built once with the page: a popover built at
     // right-click time measures itself before its actions resolve and, on
@@ -166,6 +163,10 @@ pub(super) fn page(
     let context_model = gio::Menu::new();
     let open_section = gio::Menu::new();
     open_section.append(Some(command_label("open")), Some("libraries.open"));
+    open_section.append(
+        Some(command_label("properties")),
+        Some("libraries.properties"),
+    );
     open_section.append(Some(command_label("rename")), Some("libraries.rename"));
     context_model.append_section(None, &open_section);
     let marks_section = gio::Menu::new();
@@ -220,21 +221,24 @@ pub(super) fn page(
             polling: Cell::new(false),
             backup_running: Cell::new(false),
             actions: gio::SimpleActionGroup::new(),
-            split: split.clone(),
+            dialog: dialog.clone(),
+            properties_id: RefCell::new(None),
+            current: CurrentCard {
+                name: gtk::Label::new(None),
+                description: gtk::Label::new(None),
+                facts: gtk::Label::new(None),
+            },
+            current_actions: gio::SimpleActionGroup::new(),
             context_menu: context_menu.clone(),
             search: search.clone(),
             status: status.clone(),
-            metrics,
-            tab_counts,
+            attention: attention.clone(),
             empty,
             table_stack: table_stack.clone(),
             inspector: Inspector::new(weak.clone(), open_maintenance),
             connection: connection.clone(),
             description_wanted: Cell::new(description_wanted),
-            inspector_wanted: Cell::new(inspector_wanted),
             compact: Cell::new(false),
-            narrow: Cell::new(false),
-            placing_inspector: Cell::new(false),
         }
     });
     let star = favourite_column(Rc::downgrade(&manager));
@@ -242,7 +246,23 @@ pub(super) fn page(
     for (_, column) in &manager.columns {
         table.append_column(column);
     }
+    table.append_column(&more_column(Rc::downgrade(&manager)));
     install_actions(&manager);
+    install_current_actions(&manager);
+
+    // Library Properties: the inspector's facts and edits in a dialog.
+    let properties_view = adw::ToolbarView::new();
+    properties_view.add_top_bar(&adw::HeaderBar::new());
+    properties_view.set_content(Some(&manager.inspector.root));
+    dialog.set_child(Some(&properties_view));
+    {
+        let manager = Rc::downgrade(&manager);
+        dialog.connect_closed(move |_| {
+            if let Some(manager) = manager.upgrade() {
+                manager.inspector.finish_edits();
+            }
+        });
+    }
 
     // Page heading: title, one line of purpose, and the primary action.
     let title = gtk::Label::new(Some("Libraries"));
@@ -250,7 +270,7 @@ pub(super) fn page(
     title.add_css_class("library-manager-title");
     title.set_accessible_role(gtk::AccessibleRole::Heading);
     let subtitle = gtk::Label::new(Some(
-        "Each library is a separate catalogue. Removing one from PIC never touches its database or photos.",
+        "Removing a library from PIC never touches its database or photos.",
     ));
     subtitle.set_xalign(0.0);
     subtitle.set_wrap(true);
@@ -283,41 +303,96 @@ pub(super) fn page(
     header.append(&heading);
     header.append(&new);
 
-    // Table toolbar: scope tabs on the left, search and commands on the right.
-    let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    toolbar.add_css_class("library-manager-toolbar");
-    for tab in &tabs {
-        toolbar.append(tab);
+    // Current Library: the open library, its key facts, Properties and a
+    // menu of the commands that apply to it.
+    let current_icon = gtk::Image::from_icon_name("x-office-address-book-symbolic");
+    current_icon.set_pixel_size(32);
+    current_icon.add_css_class("library-current-icon");
+    current_icon.set_valign(gtk::Align::Center);
+    let current_text = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    current_text.set_hexpand(true);
+    current_text.set_valign(gtk::Align::Center);
+    let current = &manager.current;
+    for label in [&current.name, &current.description, &current.facts] {
+        label.set_xalign(0.0);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        current_text.append(label);
     }
-    let mut labelled = Vec::new();
-    let mut tool = |icon: &str, label: &str, action: &str, tooltip: &str| {
-        let button = gtk::Button::new();
-        let content = adw::ButtonContent::new();
-        content.set_icon_name(icon);
-        content.set_label(label);
-        content.set_use_underline(false);
-        button.set_child(Some(&content));
-        button.add_css_class("flat");
-        button.set_action_name(Some(action));
-        button.set_tooltip_text(Some(tooltip));
-        button.update_property(&[gtk::accessible::Property::Label(label)]);
-        labelled.push((content, label.to_owned()));
-        button
-    };
-    let open = tool(
-        "folder-open-symbolic",
-        "Open",
-        "libraries.open",
-        "Open the selected library (Enter or double-click)",
+    current.name.add_css_class("library-current-name");
+    current.description.add_css_class("dim-label");
+    current.facts.add_css_class("dim-label");
+    current.facts.add_css_class("library-caption");
+    current.facts.add_css_class("numeric");
+    let properties = gtk::Button::with_label(command_label("properties"));
+    properties.set_action_name(Some("current.properties"));
+    properties.set_valign(gtk::Align::Center);
+    properties.set_tooltip_text(Some("Everything about the open library"));
+    let current_menu = gio::Menu::new();
+    let current_marks = gio::Menu::new();
+    current_marks.append(Some(command_label("rename")), Some("current.rename"));
+    current_marks.append(Some(command_label("favorite")), Some("current.favorite"));
+    current_menu.append_section(None, &current_marks);
+    let current_files = gio::Menu::new();
+    current_files.append(Some(command_label("backup")), Some("current.backup"));
+    current_files.append(
+        Some(command_label("show-in-files")),
+        Some("current.show-in-files"),
     );
-    let rename = tool(
-        "document-edit-symbolic",
-        "Rename",
-        "libraries.rename",
-        "Rename or describe the selected library (F2)",
-    );
-    // Everything else lives in the overflow menu (and the row's right-click
-    // menu), grouped by what it touches.
+    current_files.append(Some(command_label("copy-path")), Some("current.copy-path"));
+    current_menu.append_section(None, &current_files);
+    let current_more = gtk::MenuButton::new();
+    current_more.set_icon_name("view-more-symbolic");
+    current_more.set_menu_model(Some(&current_menu));
+    current_more.add_css_class("flat");
+    current_more.set_valign(gtk::Align::Center);
+    current_more.set_tooltip_text(Some("More actions for the open library"));
+    current_more.update_property(&[gtk::accessible::Property::Label(
+        "More actions for the open library",
+    )]);
+    let current_card = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    current_card.add_css_class("card");
+    current_card.add_css_class("library-current");
+    current_card.append(&current_icon);
+    current_card.append(&current_text);
+    current_card.append(&properties);
+    current_card.append(&current_more);
+    let current_section = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    current_section.add_css_class("library-manager-section");
+    current_section.append(&section_title("Current Library"));
+    current_section.append(&current_card);
+
+    // Other Libraries: heading, filter, search, Open Library and a list menu.
+    let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    toolbar.add_css_class("library-manager-toolbar");
+    toolbar.append(&section_title("Other Libraries"));
+    toolbar.append(&attention);
+    let filter = gtk::DropDown::from_strings(&["All Libraries", "Favourites", "Archived"]);
+    filter.set_valign(gtk::Align::Center);
+    filter.set_tooltip_text(Some("Which libraries the list shows"));
+    filter.update_property(&[gtk::accessible::Property::Label("Show")]);
+    {
+        let manager = Rc::downgrade(&manager);
+        filter.connect_selected_notify(move |filter| {
+            let Some(manager) = manager.upgrade() else {
+                return;
+            };
+            manager.view.borrow_mut().scope = match filter.selected() {
+                1 => LibraryScope::Favorites,
+                2 => LibraryScope::Archived,
+                _ => LibraryScope::Libraries,
+            };
+            manager.redraw();
+        });
+    }
+    let open_content = adw::ButtonContent::new();
+    open_content.set_icon_name("folder-open-symbolic");
+    open_content.set_label(command_label("open"));
+    let open = gtk::Button::new();
+    open.set_child(Some(&open_content));
+    open.set_action_name(Some("libraries.open"));
+    open.set_valign(gtk::Align::Center);
+    open.set_tooltip_text(Some("Open the selected library (Enter or double-click)"));
+    // The list's own menu: view options and commands on every library.
     let more_menu = gio::Menu::new();
     let view_section = gio::Menu::new();
     view_section.append(
@@ -325,21 +400,6 @@ pub(super) fn page(
         Some("libraries.show-description"),
     );
     more_menu.append_section(None, &view_section);
-    let marks_section = gio::Menu::new();
-    marks_section.append(Some(command_label("favorite")), Some("libraries.favorite"));
-    marks_section.append(Some(command_label("archive")), Some("libraries.archive"));
-    more_menu.append_section(None, &marks_section);
-    let selection_section = gio::Menu::new();
-    selection_section.append(Some(command_label("backup")), Some("libraries.backup"));
-    selection_section.append(
-        Some(command_label("show-in-files")),
-        Some("libraries.show-in-files"),
-    );
-    selection_section.append(
-        Some(command_label("copy-path")),
-        Some("libraries.copy-path"),
-    );
-    more_menu.append_section(None, &selection_section);
     let file_section = gio::Menu::new();
     file_section.append(
         Some(command_label("show-db-files")),
@@ -351,7 +411,6 @@ pub(super) fn page(
     );
     more_menu.append_section(None, &file_section);
     let remove_section = gio::Menu::new();
-    remove_section.append(Some(command_label("remove")), Some("libraries.remove"));
     remove_section.append(
         Some(command_label("remove-others")),
         Some("libraries.remove-others"),
@@ -360,45 +419,18 @@ pub(super) fn page(
     let more = gtk::MenuButton::new();
     more.set_icon_name("view-more-symbolic");
     more.set_menu_model(Some(&more_menu));
-    more.set_tooltip_text(Some("More library actions"));
+    more.set_tooltip_text(Some("More list actions"));
     more.add_css_class("flat");
-    more.update_property(&[gtk::accessible::Property::Label("More library actions")]);
-
-    for (tab, scope) in tabs.iter().zip([
-        LibraryScope::Libraries,
-        LibraryScope::Favorites,
-        LibraryScope::Archived,
-    ]) {
-        let manager = Rc::downgrade(&manager);
-        tab.connect_toggled(move |tab| {
-            let Some(manager) = manager.upgrade() else {
-                return;
-            };
-            if tab.is_active() {
-                manager.view.borrow_mut().scope = scope;
-                manager.redraw();
-            }
-        });
-    }
-    let inspector_toggle = gtk::ToggleButton::new();
-    inspector_toggle.set_icon_name("sidebar-show-right-symbolic");
-    inspector_toggle.add_css_class("flat");
-    inspector_toggle.set_tooltip_text(Some("Show or hide the library details (F9)"));
-    inspector_toggle.update_property(&[gtk::accessible::Property::Label("Library details")]);
-    split
-        .bind_property("show-sidebar", &inspector_toggle, "active")
-        .bidirectional()
-        .sync_create()
-        .build();
+    more.set_valign(gtk::Align::Center);
+    more.update_property(&[gtk::accessible::Property::Label("More list actions")]);
 
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     toolbar.append(&spacer);
+    toolbar.append(&filter);
     toolbar.append(&search);
     toolbar.append(&open);
-    toolbar.append(&rename);
     toolbar.append(&more);
-    toolbar.append(&inspector_toggle);
 
     {
         let manager = Rc::downgrade(&manager);
@@ -426,42 +458,32 @@ pub(super) fn page(
         });
     }
 
-    let table_column = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    table_column.append(&table_area);
-    table_column.append(&footer);
-    split.set_content(Some(&table_column));
-    split.set_sidebar(Some(&manager.inspector.root));
-
+    table_area.add_css_class("library-manager-list");
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("library-manager");
     root.append(&header);
-    root.append(&metrics_strip);
+    root.append(&current_section);
     root.append(&toolbar);
-    root.append(&split);
+    root.append(&table_area);
+    root.append(&footer);
     root.insert_action_group("libraries", Some(&manager.actions));
+    root.insert_action_group("current", Some(&manager.current_actions));
     add_shortcuts(&root, &PAGE_SHORTCUTS, gtk::ShortcutScope::Local);
     add_shortcuts(&table, &TABLE_SHORTCUTS, gtk::ShortcutScope::Local);
 
-    // Narrow windows: the inspector floats over the table and toolbar
-    // buttons drop their labels.
+    // Narrower pages: Description, the optional column, steps aside so
+    // Status stays visible; it comes back on its own when the page widens,
+    // unless the user turned it off. The narrowest drop Folders and the
+    // subtitle and shorten the search.
     let bin = adw::BreakpointBin::new();
     bin.set_size_request(480, 360);
     bin.set_child(Some(&root));
-    let icons_only = adw::Breakpoint::new(
-        adw::BreakpointCondition::parse("max-width: 1060sp").expect("valid breakpoint"),
+    let compact = adw::Breakpoint::new(
+        adw::BreakpointCondition::parse("max-width: 900sp").expect("valid breakpoint"),
     );
-    icons_only.add_setter(&search, "width-chars", Some(&10.to_value()));
-    for (content, _) in &labelled {
-        icons_only.add_setter(content, "label", Some(&"".to_value()));
-    }
-    // Beside the inspector a narrow page has no room for every column:
-    // Description, the optional one the inspector repeats, steps aside so
-    // Status stays visible.
-    // It comes back on its own when the page widens, unless the user turned
-    // it off.
     {
         let manager = Rc::downgrade(&manager);
-        icons_only.connect_apply(move |_| {
+        compact.connect_apply(move |_| {
             if let Some(manager) = manager.upgrade() {
                 manager.compact.set(true);
                 manager.place_description();
@@ -470,61 +492,45 @@ pub(super) fn page(
     }
     {
         let manager = Rc::downgrade(&manager);
-        icons_only.connect_unapply(move |_| {
+        compact.connect_unapply(move |_| {
             if let Some(manager) = manager.upgrade() {
                 manager.compact.set(false);
                 manager.place_description();
             }
         });
     }
-    bin.add_breakpoint(icons_only);
+    bin.add_breakpoint(compact);
     let narrow = adw::Breakpoint::new(
-        adw::BreakpointCondition::parse("max-width: 860sp").expect("valid breakpoint"),
+        adw::BreakpointCondition::parse("max-width: 640sp").expect("valid breakpoint"),
     );
-    narrow.add_setter(&search, "width-chars", Some(&10.to_value()));
-    for (content, _) in &labelled {
-        narrow.add_setter(content, "label", Some(&"".to_value()));
-    }
-    narrow.add_setter(&metrics_strip, "visible", Some(&false.to_value()));
+    narrow.add_setter(&search, "width-chars", Some(&8.to_value()));
     narrow.add_setter(&subtitle, "visible", Some(&false.to_value()));
-    narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
-    // Narrow pages float the inspector, closed until asked for; widening
-    // restores what the user chose.
+    narrow.add_setter(&open_content, "label", Some(&"".to_value()));
+    if let Some((_, folders)) = manager
+        .columns
+        .iter()
+        .find(|(sort, _)| *sort == SortColumn::Folders)
     {
-        let manager = Rc::downgrade(&manager);
-        narrow.connect_apply(move |_| {
-            if let Some(manager) = manager.upgrade() {
-                manager.narrow.set(true);
-                manager.place_inspector();
-            }
-        });
+        narrow.add_setter(folders, "visible", Some(&false.to_value()));
     }
-    {
+    narrow.add_setter(&attention, "visible", Some(&false.to_value()));
+    // Only one breakpoint applies at a time: the narrow one hides
+    // Description too.
+    for (apply, compact) in [(true, true), (false, false)] {
         let manager = Rc::downgrade(&manager);
-        narrow.connect_unapply(move |_| {
+        let place = move |_: &adw::Breakpoint| {
             if let Some(manager) = manager.upgrade() {
-                manager.narrow.set(false);
-                manager.place_inspector();
+                manager.compact.set(compact);
+                manager.place_description();
             }
-        });
+        };
+        if apply {
+            narrow.connect_apply(place);
+        } else {
+            narrow.connect_unapply(place);
+        }
     }
     bin.add_breakpoint(narrow);
-    // Only the user's own show or hide on a wide page is saved.
-    {
-        let manager = Rc::downgrade(&manager);
-        split.connect_show_sidebar_notify(move |split| {
-            let Some(manager) = manager.upgrade() else {
-                return;
-            };
-            if manager.placing_inspector.get() || manager.narrow.get() {
-                return;
-            }
-            let shown = split.shows_sidebar();
-            if manager.inspector_wanted.replace(shown) != shown {
-                manager.save(INSPECTOR_SETTING_KEY, if shown { "true" } else { "false" });
-            }
-        });
-    }
 
     {
         let manager = Rc::downgrade(&manager);
@@ -560,9 +566,6 @@ pub(super) fn page(
         });
     }
     manager.reload();
-    if let Some(open) = manager.rows.borrow().iter().find(|row| row.open) {
-        manager.selected.replace(Some(open.entry.id.clone()));
-    }
     if let Some((sort, descending)) = saved_sort {
         let mut view = manager.view.borrow_mut();
         view.sort = sort;
@@ -606,54 +609,13 @@ fn manager_selection_changed(manager: &Weak<Manager>) {
     });
 }
 
-/// One figure of the heading's metrics strip: caption over value.
-fn metric(strip: &gtk::Box, caption: &str) -> gtk::Label {
-    let item = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    item.add_css_class("library-metric");
-    let label = gtk::Label::new(Some(caption));
+/// A section heading above the Current Library card and the list.
+fn section_title(text: &str) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
     label.set_xalign(0.0);
-    label.add_css_class("caption");
-    label.add_css_class("dim-label");
-    let value = gtk::Label::new(Some("…"));
-    value.set_xalign(0.0);
-    value.add_css_class("library-metric-value");
-    value.add_css_class("numeric");
-    item.append(&label);
-    item.append(&value);
-    strip.append(&item);
-    value
-}
-
-/// The All, Favourites and Archived tabs (a radio group) and their count
-/// labels.
-fn scope_tabs() -> ([gtk::ToggleButton; 3], [gtk::Label; 3]) {
-    let make = |name: &str| {
-        let tab = gtk::ToggleButton::new();
-        tab.add_css_class("flat");
-        tab.add_css_class("library-tab");
-        let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let label = gtk::Label::new(Some(name));
-        let count = gtk::Label::new(None);
-        count.add_css_class("dim-label");
-        count.add_css_class("numeric");
-        content.append(&label);
-        content.append(&count);
-        tab.set_child(Some(&content));
-        (tab, count)
-    };
-    let (all, all_count) = make("All");
-    let (favourites, favourites_count) = make("Favourites");
-    let (archived, archived_count) = make("Archived");
-    favourites.set_group(Some(&all));
-    archived.set_group(Some(&all));
-    all.set_active(true);
-    all.set_tooltip_text(Some("Every library that is not archived"));
-    favourites.set_tooltip_text(Some("Starred libraries"));
-    archived.set_tooltip_text(Some("Libraries hidden from the list and the switcher"));
-    (
-        [all, favourites, archived],
-        [all_count, favourites_count, archived_count],
-    )
+    label.add_css_class("library-section-title");
+    label.set_accessible_role(gtk::AccessibleRole::Heading);
+    label
 }
 
 /// Alternate row shading. Set per cell from the item's position, which a
@@ -843,6 +805,15 @@ fn table_column(manager: Weak<Manager>, column: SortColumn, title: &str) -> gtk:
                         container.last_child().and_downcast::<gtk::Label>(),
                     ) {
                         set_status(&dot, &label, &container, status);
+                        // The list shows only what needs attention.
+                        if matches!(
+                            status,
+                            LibraryStatus::Open
+                                | LibraryStatus::Available
+                                | LibraryStatus::Checking
+                        ) {
+                            label.set_text("");
+                        }
                     }
                 }
             }
@@ -875,12 +846,12 @@ fn table_column(manager: Weak<Manager>, column: SortColumn, title: &str) -> gtk:
     match column {
         SortColumn::Name => {
             view_column.set_expand(true);
-            view_column.set_fixed_width(200);
+            view_column.set_fixed_width(170);
         }
         SortColumn::Description => view_column.set_expand(true),
         SortColumn::Photos => view_column.set_fixed_width(96),
         SortColumn::Folders => view_column.set_fixed_width(84),
-        SortColumn::Status => view_column.set_fixed_width(124),
+        SortColumn::Status => view_column.set_fixed_width(110),
     }
     view_column.set_resizable(true);
     view_column
@@ -956,6 +927,87 @@ fn favourite_column(manager: Weak<Manager>) -> gtk::ColumnViewColumn {
     column
 }
 
+/// The row's ⋯ button: the same menu as a right-click, for that row.
+fn more_column(manager: Weak<Manager>) -> gtk::ColumnViewColumn {
+    let factory = gtk::SignalListItemFactory::new();
+    {
+        let manager = manager.clone();
+        factory.connect_setup(move |_, item| {
+            let item = item.downcast_ref::<gtk::ListItem>().expect("list item");
+            let cell = cell_box(manager.clone(), gtk::Orientation::Horizontal);
+            let button = gtk::Button::from_icon_name("view-more-symbolic");
+            button.add_css_class("flat");
+            button.add_css_class("circular");
+            button.set_valign(gtk::Align::Center);
+            button.set_tooltip_text(Some("Library actions"));
+            button.update_property(&[gtk::accessible::Property::Label("Library actions")]);
+            let manager = manager.clone();
+            let weak_cell = cell.downgrade();
+            button.connect_clicked(move |button| {
+                let (Some(manager), Some(cell)) = (manager.upgrade(), weak_cell.upgrade()) else {
+                    return;
+                };
+                manager.select_id(&cell.widget_name());
+                let Some(target) = manager.context_menu.parent() else {
+                    return;
+                };
+                let point = button
+                    .compute_point(
+                        &target,
+                        &gtk::graphene::Point::new(0.0, button.height() as f32),
+                    )
+                    .unwrap_or_else(|| gtk::graphene::Point::new(0.0, 0.0));
+                manager.context_menu(point.x() as i32, point.y() as i32);
+            });
+            cell.append(&button);
+            item.set_child(Some(&cell));
+        });
+    }
+    factory.connect_bind(move |_, item| {
+        let (Some(id), Some(cell)) = (
+            item_id(item),
+            item.downcast_ref::<gtk::ListItem>()
+                .and_then(|item| item.child())
+                .and_downcast::<gtk::Box>(),
+        ) else {
+            return;
+        };
+        cell.set_widget_name(&id);
+        stripe(item, &cell);
+    });
+    let column = gtk::ColumnViewColumn::new(None, Some(factory));
+    column.set_fixed_width(48);
+    column
+}
+
+/// The Current Library card's commands: the same as the list's, on the
+/// open library.
+fn install_current_actions(manager: &Rc<Manager>) {
+    for name in [
+        "properties",
+        "rename",
+        "favorite",
+        "backup",
+        "show-in-files",
+        "copy-path",
+    ] {
+        let action = if name == "favorite" {
+            gio::SimpleAction::new_stateful(name, None, &false.to_variant())
+        } else {
+            gio::SimpleAction::new(name, None)
+        };
+        let weak = Rc::downgrade(manager);
+        action.connect_activate(move |_, _| {
+            if let Some(manager) = weak.upgrade() {
+                if let Some(row) = manager.rows.borrow().iter().find(|row| row.open).cloned() {
+                    manager.run_on_selected(name, row);
+                }
+            }
+        });
+        manager.current_actions.add_action(&action);
+    }
+}
+
 fn install_actions(manager: &Rc<Manager>) {
     let names = [
         "new",
@@ -973,7 +1025,7 @@ fn install_actions(manager: &Rc<Manager>) {
         "remove-others",
         "maintenance",
         "focus-search",
-        "toggle-inspector",
+        "properties",
         "show-description",
     ];
     for name in names {
@@ -1141,7 +1193,7 @@ impl Manager {
         self.store.items_changed(0, count, count);
         self.restore_selection();
         self.syncing.set(false);
-        self.update_summary();
+        self.update_current();
         self.selection_changed();
     }
 
@@ -1150,7 +1202,11 @@ impl Manager {
     fn redraw(&self) {
         let rows = self.rows.borrow();
         let view = self.view.borrow().clone();
-        let order = visible_rows(&rows, &view);
+        // The open library has its own card above the list.
+        let order: Vec<usize> = visible_rows(&rows, &view)
+            .into_iter()
+            .filter(|&index| !rows[index].open)
+            .collect();
         let items: Vec<glib::BoxedAnyObject> = order
             .iter()
             .map(|&index| glib::BoxedAnyObject::new(rows[index].entry.id.clone()))
@@ -1176,7 +1232,7 @@ impl Manager {
                         "Archive libraries you rarely use to keep the list short.",
                     ),
                     LibraryScope::Libraries => (
-                        "No Libraries",
+                        "No Other Libraries",
                         "Create a library or add an existing database.",
                     ),
                 }
@@ -1187,7 +1243,7 @@ impl Manager {
         } else {
             self.table_stack.set_visible_child_name("table");
         }
-        self.update_summary();
+        self.update_current();
         self.selection_changed();
     }
 
@@ -1228,32 +1284,46 @@ impl Manager {
         }
     }
 
-    /// The heading's figures and the tab counts.
-    fn update_summary(&self) {
-        let totals = totals(&self.rows.borrow());
-        let pending = |value: u64| {
-            if value == 0 && totals.loading {
-                "…".to_owned()
-            } else {
-                super::format_count(value)
-            }
+    /// The Current Library card, and how many libraries need attention.
+    fn update_current(&self) {
+        let rows = self.rows.borrow();
+        let attention = totals(&rows).attention;
+        self.attention.set_text(&format!(
+            "{} need attention",
+            super::format_count(attention as u64)
+        ));
+        self.attention.set_visible(attention > 0);
+        let Some(row) = rows.iter().find(|row| row.open) else {
+            self.current.name.set_text("No library open");
+            self.current.description.set_visible(false);
+            self.current.facts.set_text("");
+            return;
         };
-        let [libraries, photos, folders, attention] = &self.metrics;
-        libraries.set_text(&super::format_count(totals.libraries as u64));
-        photos.set_text(&pending(totals.photos));
-        folders.set_text(&pending(totals.folders));
-        attention.set_text(&super::format_count(totals.attention as u64));
-        if totals.attention > 0 {
-            attention.add_css_class("library-metric-warning");
-        } else {
-            attention.remove_css_class("library-metric-warning");
-        }
-        for (label, count) in
-            self.tab_counts
-                .iter()
-                .zip([totals.listed, totals.favourites, totals.archived])
+        self.current.name.set_text(&row.entry.name);
+        self.current.description.set_text(&row.entry.description);
+        self.current
+            .description
+            .set_visible(!row.entry.description.trim().is_empty());
+        let facts = match (row.stats(), &row.stats) {
+            (Some(stats), _) => format!(
+                "{} photos · {} folders · {} albums · {}",
+                super::format_count(stats.photos),
+                super::format_count(stats.folders),
+                super::format_count(stats.albums),
+                super::format_bytes(stats.photo_bytes)
+            ),
+            (None, StatsState::Loading) => "Counting…".to_owned(),
+            (None, _) => row.status().explanation().to_owned(),
+        };
+        self.current.facts.set_text(&facts);
+        let favourite = row.entry.favorite;
+        drop(rows);
+        if let Some(action) = self
+            .current_actions
+            .lookup_action("favorite")
+            .and_downcast::<gio::SimpleAction>()
         {
-            label.set_text(&super::format_count(count as u64));
+            action.set_state(&favourite.to_variant());
         }
     }
 
@@ -1284,7 +1354,28 @@ impl Manager {
         }
         let others = self.rows.borrow().iter().filter(|row| !row.open).count();
         self.set_enabled("remove-others", others > 0);
+        self.show_properties_row();
+    }
+
+    /// Fill the Properties dialog for its library (it may be closed).
+    fn show_properties_row(&self) {
+        let id = self.properties_id.borrow().clone();
+        let row = id.and_then(|id| {
+            self.rows
+                .borrow()
+                .iter()
+                .find(|row| row.entry.id == id)
+                .cloned()
+        });
         self.inspector.show(row.as_ref());
+    }
+
+    fn present_properties(&self, id: &str) {
+        self.properties_id.replace(Some(id.to_owned()));
+        self.show_properties_row();
+        if self.dialog.parent().is_none() {
+            self.dialog.present(Some(&self.parent));
+        }
     }
 
     fn sort_changed(&self, sorter: &gtk::ColumnViewSorter) {
@@ -1334,15 +1425,6 @@ impl Manager {
         {
             column.set_visible(self.description_wanted.get() && !self.compact.get());
         }
-    }
-
-    /// Wide pages show the inspector as the user chose; narrow pages start
-    /// with it closed (it floats when opened).
-    fn place_inspector(&self) {
-        self.placing_inspector.set(true);
-        self.split
-            .set_show_sidebar(self.inspector_wanted.get() && !self.narrow.get());
-        self.placing_inspector.set(false);
     }
 
     /// Show the pure module's sort on the column header arrows.
@@ -1410,7 +1492,6 @@ impl Manager {
             "focus-search" => {
                 self.search.grab_focus();
             }
-            "toggle-inspector" => self.split.set_show_sidebar(!self.split.shows_sidebar()),
             "show-description" => {
                 let Some(action) = self
                     .actions
@@ -1440,8 +1521,9 @@ impl Manager {
         let allowed = commands(Some(&row));
         match name {
             "open" if allowed.open => self.open_library(&row.entry),
+            "properties" => self.present_properties(&row.entry.id),
             "rename" => {
-                self.split.set_show_sidebar(true);
+                self.present_properties(&row.entry.id);
                 self.inspector.begin_rename(&row.entry.id);
             }
             "favorite" => self.toggle_favourite(&row.entry.id),
@@ -1829,7 +1911,7 @@ impl Inspector {
         status_line.append(&favourite);
         let archived = gtk::Label::new(Some("Archived"));
         archived.add_css_class("dim-label");
-        archived.add_css_class("caption");
+        archived.add_css_class("library-caption");
         status_line.append(&archived);
         header.append(&status_line);
         let description_line = gtk::Box::new(gtk::Orientation::Horizontal, 2);
@@ -1861,7 +1943,7 @@ impl Inspector {
             value.add_css_class("library-stat-value");
             value.add_css_class("numeric");
             let label = gtk::Label::new(Some(caption));
-            label.add_css_class("caption");
+            label.add_css_class("library-caption");
             label.add_css_class("dim-label");
             stat.append(&value);
             stat.append(&label);
@@ -2214,7 +2296,7 @@ fn path_fact(parent: &gtk::Box, caption: &str) -> gtk::Label {
     value.set_selectable(true);
     value.set_wrap(true);
     value.set_wrap_mode(gtk::pango::WrapMode::Char);
-    value.add_css_class("caption");
+    value.add_css_class("library-caption");
     group.append(&label);
     group.append(&value);
     parent.append(&group);
@@ -2281,10 +2363,13 @@ mod tests {
             description_visible(&manager),
             "Description shows by default"
         );
-        assert!(
-            manager.split.shows_sidebar(),
-            "the inspector shows by default"
+        // Properties opens on demand for the library asked about.
+        manager.present_properties("missing-library");
+        assert_eq!(
+            manager.properties_id.borrow().as_deref(),
+            Some("missing-library")
         );
+        manager.dialog.close();
 
         // The user hides Description: hidden and saved.
         manager.activate("show-description");
@@ -2307,29 +2392,12 @@ mod tests {
         manager.place_description();
         assert!(description_visible(&manager));
 
-        // A narrow page closes the inspector without saving; widening
-        // restores it.
-        manager.narrow.set(true);
-        manager.place_inspector();
-        assert!(!manager.split.shows_sidebar());
-        assert_eq!(saved(&connection, INSPECTOR_SETTING_KEY), None);
-        manager.narrow.set(false);
-        manager.place_inspector();
-        assert!(manager.split.shows_sidebar());
-        // The user hides it on a wide page: saved.
-        manager.activate("toggle-inspector");
-        assert_eq!(
-            saved(&connection, INSPECTOR_SETTING_KEY).as_deref(),
-            Some("false")
-        );
-
         // A sort chosen by the user survives a rebuild, as do the others.
         manager.view.borrow_mut().sort_by(SortColumn::Photos);
         manager.save(SORT_SETTING_KEY, &sort_setting(&manager.view.borrow()));
         let rebuilt = manager_of(&build());
         assert_eq!(rebuilt.view.borrow().sort, SortColumn::Photos);
         assert!(rebuilt.view.borrow().descending);
-        assert!(!rebuilt.split.shows_sidebar());
         assert!(description_visible(&rebuilt));
 
         // Dropping the page frees the manager (Settings drops its pages after

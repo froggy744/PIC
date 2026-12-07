@@ -177,7 +177,6 @@ impl SortColumn {
 /// user chose; responsive hiding is applied on top and never saved.
 pub const DESCRIPTION_COLUMN_SETTING_KEY: &str = "library-manager-description-column";
 pub const SORT_SETTING_KEY: &str = "library-manager-sort";
-pub const INSPECTOR_SETTING_KEY: &str = "library-manager-inspector";
 
 /// The stored form of a table sort, e.g. "photos descending".
 pub fn sort_setting(view: &TableView) -> String {
@@ -404,6 +403,7 @@ pub const COMMAND_LABELS: &[(&str, &str)] = &[
     ("add-existing", "Add Existing Library…"),
     ("restore", "Restore From Backup…"),
     ("open", "Open Library"),
+    ("properties", "Properties"),
     ("rename", "Rename…"),
     ("favorite", "Favourite"),
     ("archive", "Archived"),

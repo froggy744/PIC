@@ -89,7 +89,7 @@ pub(super) const PAGES: &[PageSpec] = &[
     },
     PageSpec {
         name: "formats",
-        title: "File Formats",
+        title: "File formats",
         subtitle: "Which file types PIC shows and how RAW pairs appear",
         icon: "image-x-generic-symbolic",
         data: false,
@@ -346,7 +346,7 @@ pub(super) fn build(stack: &gtk::Stack) -> gtk::Widget {
         let heading = gtk::Label::new(group);
         heading.set_xalign(0.0);
         heading.add_css_class("settings-nav-heading");
-        heading.add_css_class("caption-heading");
+        heading.add_css_class("settings-section-title");
         heading.add_css_class("dim-label");
         row.set_header(Some(&heading));
     });
@@ -358,8 +358,8 @@ pub(super) fn build(stack: &gtk::Stack) -> gtk::Widget {
 
     let search_button = gtk::ToggleButton::new();
     search_button.set_icon_name("system-search-symbolic");
-    search_button.set_tooltip_text(Some("Search Settings (Ctrl+F)"));
-    search_button.update_property(&[gtk::accessible::Property::Label("Search Settings")]);
+    search_button.set_tooltip_text(Some("Search settings (Ctrl+F)"));
+    search_button.update_property(&[gtk::accessible::Property::Label("Search settings")]);
     let nav_header = adw::HeaderBar::new();
     nav_header.set_show_end_title_buttons(false);
     nav_header.pack_start(&search_button);
@@ -390,7 +390,7 @@ pub(super) fn build(stack: &gtk::Stack) -> gtk::Widget {
     results_scroll.set_child(Some(&results));
     let no_results = adw::StatusPage::new();
     no_results.set_icon_name(Some("system-search-symbolic"));
-    no_results.set_title("No Results");
+    no_results.set_title("No results");
     no_results.set_description(Some("Try a different word"));
     no_results.add_css_class("compact");
     let nav_stack = gtk::Stack::new();
@@ -446,7 +446,7 @@ pub(super) fn build(stack: &gtk::Stack) -> gtk::Widget {
                 title.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 let place = gtk::Label::new(Some(&format!("{} › {}", page.group, page.title)));
                 place.set_xalign(0.0);
-                place.add_css_class("caption");
+                place.add_css_class("dim-label");
                 place.add_css_class("dim-label");
                 line.append(&title);
                 line.append(&place);
@@ -671,7 +671,7 @@ mod tests {
         let found = search("remove library", &fixed);
         assert!(found
             .iter()
-            .any(|&i| fixed[i].page == "database" && fixed[i].text == "Remove Library"));
+            .any(|&i| fixed[i].page == "database" && fixed[i].text == "Remove library"));
     }
 
     #[test]

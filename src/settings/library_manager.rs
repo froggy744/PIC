@@ -399,22 +399,22 @@ pub fn share_text(share: f64) -> String {
 /// group) and the label menus and buttons show. Settings search finds the
 /// Libraries page by these labels, so a rename here reaches both.
 pub const COMMAND_LABELS: &[(&str, &str)] = &[
-    ("new", "New Library…"),
-    ("add-existing", "Add Existing Library…"),
-    ("restore", "Restore From Backup…"),
-    ("open", "Open Library"),
+    ("new", "New library…"),
+    ("add-existing", "Add existing library…"),
+    ("restore", "Restore from backup…"),
+    ("open", "Open library"),
     ("properties", "Properties"),
     ("rename", "Rename…"),
     ("favorite", "Favourite"),
     ("archive", "Archived"),
-    ("backup", "Back Up…"),
+    ("backup", "Back up…"),
     ("show-in-files", "Show in Files"),
-    ("copy-path", "Copy Database Path"),
-    ("show-db-files", "Show Database Files…"),
-    ("remove", "Remove Library…"),
-    ("remove-others", "Remove Other Libraries…"),
-    ("show-description", "Description Column"),
-    ("maintenance", "Library Maintenance…"),
+    ("copy-path", "Copy database path"),
+    ("show-db-files", "Show database files…"),
+    ("remove", "Remove library…"),
+    ("remove-others", "Remove other libraries…"),
+    ("show-description", "Description column"),
+    ("maintenance", "Library maintenance…"),
 ];
 
 /// The label for a command in [`COMMAND_LABELS`].

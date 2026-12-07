@@ -380,7 +380,7 @@ impl SettingsWindow {
         stack.add_titled(
             &formats_page(connection.clone(), formats_changed.clone()),
             Some("formats"),
-            "File Formats",
+            "File formats",
         );
 
         stack.add_titled(
@@ -472,7 +472,7 @@ fn formats_page(
     formats_changed: Rc<dyn Fn()>,
 ) -> gtk::ScrolledWindow {
     let content = page_content(
-        "File Formats",
+        "File formats",
         "Choose which indexed image formats are visible in the library.",
     );
     let standard = settings_list();
@@ -510,7 +510,7 @@ fn formats_page(
     for (title, list) in [("Standard images", &standard), ("RAW formats", &raw)] {
         let heading = gtk::Label::new(Some(title));
         heading.set_halign(gtk::Align::Start);
-        heading.add_css_class("heading");
+        heading.add_css_class("settings-section-title");
         content.append(&heading);
         content.append(list);
     }
@@ -699,7 +699,7 @@ fn folders_page(
     let heading = gtk::Label::new(Some("Library folders"));
     heading.set_halign(gtk::Align::Start);
     heading.set_hexpand(true);
-    heading.add_css_class("heading");
+    heading.add_css_class("settings-section-title");
     content.append(&heading);
 
     let tree = settings_list();
@@ -717,12 +717,12 @@ fn folders_page(
         folder_watch_changed,
     );
 
-    let exclusions = gtk::Button::with_label("Manage Excluded Folders…");
+    let exclusions = gtk::Button::with_label("Manage Excluded folders…");
     exclusions.set_halign(gtk::Align::Start);
     exclusions.set_tooltip_text(Some("View or restore folders excluded from future scans"));
     exclusions.connect_clicked(move |button| {
         let dialog = adw::Dialog::builder()
-            .title("Excluded Folders")
+            .title("Excluded folders")
             .content_width(560)
             .content_height(420)
             .build();
@@ -740,7 +740,7 @@ fn folders_page(
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroll.set_vexpand(true);
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
         match crate::db::excluded_folders(&connection.borrow()) {
             Ok(paths) if paths.is_empty() => {
                 list.append(&gtk::Label::new(Some("No excluded folders")));
@@ -1008,7 +1008,7 @@ fn albums_page(
     let heading = gtk::Label::new(Some("Albums in this library"));
     heading.set_halign(gtk::Align::Start);
     heading.set_hexpand(true);
-    heading.add_css_class("heading");
+    heading.add_css_class("settings-section-title");
     content.append(&heading);
 
     let albums = crate::db::albums(&connection.borrow()).unwrap_or_default();
@@ -1034,7 +1034,7 @@ fn append_album_appearance(
     let heading = gtk::Label::new(Some("Appearance"));
     heading.set_halign(gtk::Align::Start);
     heading.set_hexpand(true);
-    heading.add_css_class("heading");
+    heading.add_css_class("settings-section-title");
     content.append(&heading);
 
     let list = settings_list();
@@ -1051,7 +1051,7 @@ fn append_album_appearance(
         Some(bookshelf.upcast_ref()),
     );
 
-    let next_background = gtk::Button::with_label("Next Background");
+    let next_background = gtk::Button::with_label("Next background");
     next_background.set_valign(gtk::Align::Center);
     append_row(
         &list,
@@ -1065,12 +1065,12 @@ fn append_album_appearance(
     album_covers.set_valign(gtk::Align::Center);
     append_row(
         &list,
-        "Album Covers",
+        "Album covers",
         Some("Show decorative covers around album thumbnails."),
         Some(album_covers.upcast_ref()),
     );
 
-    let next_covers = gtk::Button::with_label("Next Album Covers");
+    let next_covers = gtk::Button::with_label("Next Album covers");
     next_covers.set_valign(gtk::Align::Center);
     append_row(
         &list,
@@ -1079,7 +1079,7 @@ fn append_album_appearance(
         Some(next_covers.upcast_ref()),
     );
 
-    let disable_all = gtk::Button::with_label("Disable All Themes");
+    let disable_all = gtk::Button::with_label("Disable all themes");
     disable_all.set_valign(gtk::Align::Center);
     disable_all.set_sensitive(appearance.bookshelf_enabled || appearance.covers_enabled);
     append_row(
@@ -1089,7 +1089,7 @@ fn append_album_appearance(
         Some(disable_all.upcast_ref()),
     );
 
-    let reset_all = gtk::Button::with_label("Reset All Theme Settings");
+    let reset_all = gtk::Button::with_label("Reset all theme settings");
     reset_all.set_valign(gtk::Align::Center);
     reset_all.add_css_class("reset-all-themes-action");
     append_row(
@@ -1346,7 +1346,7 @@ fn library_page(
     let thumbnail_heading = gtk::Label::new(Some("Thumbnail cache"));
     thumbnail_heading.set_halign(gtk::Align::Start);
     thumbnail_heading.set_hexpand(true);
-    thumbnail_heading.add_css_class("heading");
+    thumbnail_heading.add_css_class("settings-section-title");
     content.append(&thumbnail_heading);
 
     let thumbnail_grid = gtk::Grid::new();
@@ -1964,7 +1964,7 @@ fn themes_page(
     // Appearance: one radio row per theme folder found in the themes folder. The
     // section is rebuilt from a fresh scan every time the settings window is
     // presented, so new folders appear without a restart.
-    let appearance_section = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let appearance_section = gtk::Box::new(gtk::Orientation::Vertical, 8);
     appearance_section.set_hexpand(true);
     content.append(&appearance_section);
     let rebuild_appearance: Rc<dyn Fn()> = {
@@ -1981,7 +1981,7 @@ fn themes_page(
             heading.set_halign(gtk::Align::Start);
             heading.set_hexpand(true);
             heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            heading.add_css_class("heading");
+            heading.add_css_class("settings-section-title");
             section.append(&heading);
 
             let mut main_themes = Vec::new();
@@ -2010,7 +2010,7 @@ fn themes_page(
             dark_themes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
             let groups = [
                 ("Main", main_themes),
-                ("Christmas Collection", christmas_themes),
+                ("Christmas collection", christmas_themes),
                 ("Light", light_themes),
                 ("Dark", dark_themes),
             ];
@@ -2024,7 +2024,7 @@ fn themes_page(
                 }
                 let heading = gtk::Label::new(Some(title));
                 heading.set_halign(gtk::Align::Start);
-                heading.add_css_class("theme-category");
+                heading.add_css_class("settings-section-title");
                 section.append(&heading);
                 let flow = gtk::FlowBox::new();
                 flow.add_css_class("settings-theme-list");
@@ -2032,8 +2032,8 @@ fn themes_page(
                 flow.set_homogeneous(true);
                 flow.set_min_children_per_line(1);
                 flow.set_max_children_per_line(2);
-                flow.set_column_spacing(6);
-                flow.set_row_spacing(6);
+                flow.set_column_spacing(8);
+                flow.set_row_spacing(8);
                 flow.set_activate_on_single_click(true);
                 let mut tiles = Vec::new();
                 for theme in &themes {
@@ -2059,7 +2059,7 @@ fn themes_page(
                     // A capped natural width: every category then switches
                     // between two columns and one at the same page width.
                     name.set_max_width_chars(14);
-                    let tile = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+                    let tile = gtk::Box::new(gtk::Orientation::Horizontal, 12);
                     tile.append(&theme_swatch(&theme.css, theme.dark));
                     tile.append(&name);
                     tile.append(&check);
@@ -2314,7 +2314,7 @@ fn interface_page_with_corner_style(
     thumbnail_heading.set_halign(gtk::Align::Start);
     thumbnail_heading.set_hexpand(true);
     thumbnail_heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    thumbnail_heading.add_css_class("heading");
+    thumbnail_heading.add_css_class("settings-section-title");
     content.append(&thumbnail_heading);
 
     let thumbnail_list = settings_list();
@@ -2468,7 +2468,7 @@ fn interface_page_with_corner_style(
     effects_heading.set_halign(gtk::Align::Start);
     effects_heading.set_hexpand(true);
     effects_heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    effects_heading.add_css_class("heading");
+    effects_heading.add_css_class("settings-section-title");
     content.append(&effects_heading);
 
     let effects_list = settings_list();
@@ -2595,9 +2595,9 @@ fn page_content(title: &str, subtitle: &str) -> gtk::Box {
     content.add_css_class("settings-page-body");
     content.set_hexpand(true);
     content.set_margin_top(24);
-    content.set_margin_bottom(32);
-    content.set_margin_start(32);
-    content.set_margin_end(32);
+    content.set_margin_bottom(24);
+    content.set_margin_start(24);
+    content.set_margin_end(24);
     content.update_property(&[gtk::accessible::Property::Label(title)]);
     let subtitle = gtk::Label::new(Some(subtitle));
     subtitle.set_xalign(0.0);
@@ -2652,8 +2652,8 @@ fn append_row(
     row.set_activatable(false);
     let box_ = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     box_.set_hexpand(true);
-    box_.set_margin_top(10);
-    box_.set_margin_bottom(10);
+    box_.set_margin_top(12);
+    box_.set_margin_bottom(12);
     box_.set_margin_start(12);
     box_.set_margin_end(12);
     let labels = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -3226,10 +3226,10 @@ mod tests {
                 .filter_map(|button| button.label())
                 .collect::<Vec<_>>(),
             [
-                "Next Background",
-                "Next Album Covers",
-                "Disable All Themes",
-                "Reset All Theme Settings",
+                "Next background",
+                "Next Album covers",
+                "Disable all themes",
+                "Reset all theme settings",
             ],
         );
         // Switch order: three thumbnail toggles, zoom animations, then

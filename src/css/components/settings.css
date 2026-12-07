@@ -9,30 +9,26 @@
 }
 
 .settings-window .settings-nav-heading {
-  margin: 16px 10px 6px 10px;
+  margin: 16px 12px 8px 12px;
 }
 
 .settings-window .settings-nav row {
   min-height: 36px;
-  padding: 0 10px;
+  padding: 0 12px;
   margin: 1px 0;
-}
-
-.settings-window .settings-nav row image {
-  opacity: 0.85;
 }
 
 /* Settings search */
 .settings-window .settings-search-bar > revealer > box {
-  padding: 2px 10px 8px 10px;
+  padding: 2px 12px 8px 12px;
   border-bottom: none;
   box-shadow: none;
   background: none;
 }
 
 .settings-window .settings-search-results row {
-  padding-top: 6px;
-  padding-bottom: 6px;
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 
 .settings-window .settings-search-results row label.caption {
@@ -50,63 +46,71 @@
   margin-bottom: 4px;
 }
 
+/* Settings type system (#284). One family, one size, two weights, for the
+   window and every dialog presented inside it (Library Properties, alerts).
+   Root cause of earlier drift: pages used libadwaita's generic heading,
+   caption and title-N classes, which carry their own sizes and weights and
+   which themes restyle app-wide (gold headings in Cranberry), plus nested
+   em sizes that compounded. Settings now sets type once here, above every
+   theme layer (+8), and its code uses only the two classes below. */
+.settings-window,
+.settings-window * {
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+/* Page headings. */
+.settings-window .settings-page-title,
+.settings-window dialog .title-2 {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+/* Section and table headings: primary colour, never a theme accent. */
+.settings-window .settings-section-title,
+.settings-window headerbar .title,
+.settings-window columnview > header > button label {
+  font-weight: 600;
+  color: inherit;
+}
+
+/* libadwaita dims column headers with opacity on their box; headings
+   keep the primary colour. Secondary text uses .dim-label only. */
+.settings-window columnview > header > button > box {
+  opacity: 1;
+}
+
 /* Library Manager. Hierarchy comes from type and spacing; accent is kept
    for the primary action, the open library and the selection. */
 
 /* Heading */
 .settings-window .library-manager-header {
-  padding: 22px 24px 4px 24px;
-}
-
-.settings-window .library-manager-title {
-  font-size: 1.35em;
-  font-weight: 700;
-}
-
-.settings-window .library-manager-header label.dim-label {
-  font-size: 0.88em;
-  font-weight: 400;
+  padding: 24px 24px 4px 24px;
 }
 
 /* Current Library card and section headings */
 .settings-window .library-manager-section {
-  padding: 18px 24px 6px 24px;
+  padding: 16px 24px 8px 24px;
 }
 
 .settings-window .library-current {
-  padding: 14px 16px;
+  padding: 16px 16px;
 }
 
-.settings-window .library-current-icon {
-  color: @accent_color;
-}
-
-.settings-window .library-current-name {
-  font-size: 1em;
-  font-weight: 700;
-}
 
 .settings-window .library-attention {
   color: @warning_color;
-  font-size: 0.88em;
-  font-weight: 400;
 }
 
 /* Type scale: title, heading, body, caption, caption heading. */
 .settings-window .library-section-title {
-  font-size: 1em;
-  font-weight: 700;
   color: inherit;
-}
-
-.settings-window .library-caption {
-  font-size: 0.88em;
-  font-weight: 400;
 }
 
 /* Other Libraries toolbar */
 .settings-window .library-manager-toolbar {
-  padding: 18px 24px 8px 24px;
+  padding: 16px 24px 8px 24px;
 }
 
 .settings-window .library-manager-list {
@@ -137,14 +141,11 @@
 
 /* Headings at near full strength: Adwaita dims the header's inner box. */
 .settings-window .library-manager-table > header > button {
-  padding: 5px 10px;
-  font-size: 0.88em;
-  font-weight: 600;
+  padding: 4px 12px;
 }
 
 .settings-window .library-manager-table > header > button > box {
   color: alpha(@card_fg_color, 0.78);
-  opacity: 1;
 }
 
 .settings-window .library-manager-table > listview > row {
@@ -154,7 +155,7 @@
 }
 
 .settings-window .library-manager-table > listview > row > cell {
-  padding: 4px 10px;
+  padding: 4px 12px;
   min-height: 26px;
 }
 
@@ -220,32 +221,18 @@
   background: currentColor;
 }
 
-.settings-window .library-status-available,
-.settings-window .library-status-checking {
-  opacity: 0.6;
-}
-
-.settings-window .library-status-open {
-  color: @accent_color;
-  font-weight: 400;
-}
-
 .settings-window .library-status-offline {
   color: @warning_color;
-  font-weight: 400;
 }
 
 .settings-window .library-status-error {
   color: @error_color;
-  font-weight: 400;
 }
 
 /* Footer: messages only */
 .settings-window .library-manager-footer {
-  padding: 5px 24px;
+  padding: 4px 24px;
   border-top: 1px solid alpha(currentColor, 0.09);
-  font-size: 0.88em;
-  font-weight: 400;
 }
 
 /* Inspector: Get Info, sections divided by thin rules. */
@@ -254,17 +241,12 @@
 }
 
 .settings-window .library-inspector-body {
-  padding: 22px 22px 20px 22px;
+  padding: 24px 24px 24px 24px;
 }
 
 .settings-window .library-inspector-icon {
   color: @accent_color;
   margin-bottom: 4px;
-}
-
-.settings-window .library-inspector-name {
-  font-size: 1em;
-  font-weight: 700;
 }
 
 .settings-window .library-inspector-description {
@@ -287,20 +269,8 @@
   background: alpha(currentColor, 0.09);
 }
 
-.settings-window .library-stat-value {
-  font-size: 1em;
-  font-weight: 700;
-}
-
 .settings-window .library-inspector-heading {
-  opacity: 0.6;
-  margin-bottom: 6px;
-  font-size: 0.88em;
-  font-weight: 600;
-}
-
-.settings-window .library-inspector-facts {
-  font-size: 1em;
+  margin-bottom: 8px;
 }
 
 /* Segmented file-type bar: shades of the accent for the largest types,
@@ -337,16 +307,6 @@
   padding: 0;
   min-height: 0;
   background: none;
-}
-
-.settings-window .library-type-legend {
-  font-size: 0.88em;
-  font-weight: 400;
-}
-
-.settings-window .library-inspector-advanced > title {
-  opacity: 0.8;
-  font-weight: 400;
 }
 
 .settings-window .library-inspector-link {

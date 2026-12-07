@@ -1,9 +1,9 @@
 //! Library Manager page (issue #284): the GTK adapter for
 //! `settings::library_manager`.
 //!
-//! The open library as a compact Current Library card, the other libraries
+//! The open library as a compact Current library card, the other libraries
 //! in a sortable list below it, and every fact about one library in an
-//! on-demand Library Properties dialog. The decisions (status,
+//! on-demand Library properties dialog. The decisions (status,
 //! search, scope, order, which commands the selection allows) come from the
 //! pure module; catalogue facts come from `db::library_stats` through one
 //! background `StatsLoader`, so building or showing the page never opens a
@@ -69,17 +69,17 @@ struct Manager {
     polling: Cell<bool>,
     backup_running: Cell<bool>,
     actions: gio::SimpleActionGroup,
-    /// Library Properties, built once and presented on demand.
+    /// Library properties, built once and presented on demand.
     dialog: adw::Dialog,
     /// The library the Properties dialog shows.
     properties_id: RefCell<Option<String>>,
     current: CurrentCard,
-    /// Commands on the open library, for the Current Library card's menu.
+    /// Commands on the open library, for the Current library card's menu.
     current_actions: gio::SimpleActionGroup,
     context_menu: gtk::PopoverMenu,
     search: gtk::SearchEntry,
     status: gtk::Label,
-    /// "N need attention" beside the Other Libraries heading.
+    /// "N need attention" beside the Other libraries heading.
     attention: gtk::Label,
     empty: adw::StatusPage,
     table_stack: gtk::Stack,
@@ -152,7 +152,7 @@ pub(super) fn page(
     attention.add_css_class("library-attention");
     attention.set_visible(false);
     let dialog = adw::Dialog::new();
-    dialog.set_title("Library Properties");
+    dialog.set_title("Library properties");
     dialog.set_content_width(400);
     dialog.set_content_height(620);
     dialog.add_css_class("library-properties");
@@ -250,7 +250,7 @@ pub(super) fn page(
     install_actions(&manager);
     install_current_actions(&manager);
 
-    // Library Properties: the inspector's facts and edits in a dialog.
+    // Library properties: the inspector's facts and edits in a dialog.
     let properties_view = adw::ToolbarView::new();
     properties_view.add_top_bar(&adw::HeaderBar::new());
     properties_view.set_content(Some(&manager.inspector.root));
@@ -267,7 +267,7 @@ pub(super) fn page(
     // Page heading: title, one line of purpose, and the primary action.
     let title = gtk::Label::new(Some("Libraries"));
     title.set_xalign(0.0);
-    title.add_css_class("library-manager-title");
+    title.add_css_class("settings-page-title");
     title.set_accessible_role(gtk::AccessibleRole::Heading);
     let subtitle = gtk::Label::new(Some(
         "Removing a library from PIC never touches its database or photos.",
@@ -282,7 +282,7 @@ pub(super) fn page(
     // New Library, with Add Existing and Restore in its drop-down.
     let new_content = adw::ButtonContent::new();
     new_content.set_icon_name("list-add-symbolic");
-    new_content.set_label("New Library");
+    new_content.set_label("New library");
     let new_menu = gio::Menu::new();
     new_menu.append(Some(command_label("new")), Some("libraries.new"));
     new_menu.append(
@@ -303,7 +303,7 @@ pub(super) fn page(
     header.append(&heading);
     header.append(&new);
 
-    // Current Library: the open library, its key facts, Properties and a
+    // Current library: the open library, its key facts, Properties and a
     // menu of the commands that apply to it.
     let current_icon = gtk::Image::from_icon_name("x-office-address-book-symbolic");
     current_icon.set_pixel_size(32);
@@ -318,10 +318,10 @@ pub(super) fn page(
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         current_text.append(label);
     }
-    current.name.add_css_class("library-current-name");
+    current.name.add_css_class("settings-section-title");
     current.description.add_css_class("dim-label");
     current.facts.add_css_class("dim-label");
-    current.facts.add_css_class("library-caption");
+    current.facts.add_css_class("dim-label");
     current.facts.add_css_class("numeric");
     let properties = gtk::Button::with_label(command_label("properties"));
     properties.set_action_name(Some("current.properties"));
@@ -349,7 +349,7 @@ pub(super) fn page(
     current_more.update_property(&[gtk::accessible::Property::Label(
         "More actions for the open library",
     )]);
-    let current_card = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    let current_card = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     current_card.add_css_class("card");
     current_card.add_css_class("library-current");
     current_card.append(&current_icon);
@@ -358,15 +358,15 @@ pub(super) fn page(
     current_card.append(&current_more);
     let current_section = gtk::Box::new(gtk::Orientation::Vertical, 8);
     current_section.add_css_class("library-manager-section");
-    current_section.append(&section_title("Current Library"));
+    current_section.append(&section_title("Current library"));
     current_section.append(&current_card);
 
-    // Other Libraries: heading, filter, search, Open Library and a list menu.
+    // Other libraries: heading, filter, search, Open Library and a list menu.
     let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     toolbar.add_css_class("library-manager-toolbar");
-    toolbar.append(&section_title("Other Libraries"));
+    toolbar.append(&section_title("Other libraries"));
     toolbar.append(&attention);
-    let filter = gtk::DropDown::from_strings(&["All Libraries", "Favourites", "Archived"]);
+    let filter = gtk::DropDown::from_strings(&["All libraries", "Favourites", "Archived"]);
     filter.set_valign(gtk::Align::Center);
     filter.set_tooltip_text(Some("Which libraries the list shows"));
     filter.update_property(&[gtk::accessible::Property::Label("Show")]);
@@ -609,11 +609,11 @@ fn manager_selection_changed(manager: &Weak<Manager>) {
     });
 }
 
-/// A section heading above the Current Library card and the list.
+/// A section heading above the Current library card and the list.
 fn section_title(text: &str) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
     label.set_xalign(0.0);
-    label.add_css_class("library-section-title");
+    label.add_css_class("settings-section-title");
     label.set_accessible_role(gtk::AccessibleRole::Heading);
     label
 }
@@ -646,6 +646,15 @@ fn set_status(dot: &gtk::Widget, label: &gtk::Label, container: &gtk::Box, statu
         container.remove_css_class(class);
     }
     container.add_css_class(status.css_class());
+    // Working states read as secondary text; only problems carry colour.
+    if matches!(
+        status,
+        LibraryStatus::Open | LibraryStatus::Available | LibraryStatus::Checking
+    ) {
+        container.add_css_class("dim-label");
+    } else {
+        container.remove_css_class("dim-label");
+    }
     dot.set_visible(!matches!(
         status,
         LibraryStatus::Available | LibraryStatus::Checking
@@ -654,7 +663,7 @@ fn set_status(dot: &gtk::Widget, label: &gtk::Label, container: &gtk::Box, statu
 }
 
 fn status_box() -> gtk::Box {
-    let status = gtk::Box::new(gtk::Orientation::Horizontal, 7);
+    let status = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     status.add_css_class("library-status");
     let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     dot.add_css_class("library-status-dot");
@@ -786,17 +795,13 @@ fn table_column(manager: Weak<Manager>, column: SortColumn, title: &str) -> gtk:
                 let name = cell.first_child().and_then(|icon| icon.next_sibling());
                 if let Some(name) = name.and_downcast::<gtk::Label>() {
                     name.set_text(&row.entry.name);
-                    if row.open {
-                        name.add_css_class("heading");
-                    } else {
-                        name.remove_css_class("heading");
-                    }
                 }
-                cell.set_opacity(if row.entry.archived && !row.open {
-                    0.6
+                // Archived libraries read as secondary text.
+                if row.entry.archived && !row.open {
+                    cell.add_css_class("dim-label");
                 } else {
-                    1.0
-                });
+                    cell.remove_css_class("dim-label");
+                }
             }
             SortColumn::Status => {
                 if let Some(container) = cell.first_child().and_downcast::<gtk::Box>() {
@@ -975,7 +980,7 @@ fn more_column(manager: Weak<Manager>) -> gtk::ColumnViewColumn {
     column
 }
 
-/// The Current Library card's commands: the same as the list's, on the
+/// The Current library card's commands: the same as the list's, on the
 /// open library.
 fn install_current_actions(manager: &Rc<Manager>) {
     for name in [
@@ -1215,19 +1220,19 @@ impl Manager {
         self.scroller.vadjustment().set_value(scroll);
         if items.is_empty() {
             let (title, description) = if !view.search.trim().is_empty() {
-                ("No Matching Libraries", "Try a different search.")
+                ("No matching libraries", "Try a different search.")
             } else {
                 match view.scope {
                     LibraryScope::Favorites => (
-                        "No Favourites",
+                        "No favourites",
                         "Star a library to keep it at the top of the library switcher.",
                     ),
                     LibraryScope::Archived => (
-                        "No Archived Libraries",
+                        "No archived libraries",
                         "Archive libraries you rarely use to keep the list short.",
                     ),
                     LibraryScope::Libraries => (
-                        "No Other Libraries",
+                        "No other libraries",
                         "Create a library or add an existing database.",
                     ),
                 }
@@ -1279,7 +1284,7 @@ impl Manager {
         }
     }
 
-    /// The Current Library card, and how many libraries need attention.
+    /// The Current library card, and how many libraries need attention.
     fn update_current(&self) {
         let rows = self.rows.borrow();
         let attention = totals(&rows).attention;
@@ -1667,7 +1672,7 @@ impl Manager {
             )),
         );
         dialog.add_response("cancel", "Cancel");
-        dialog.add_response("remove", "Remove Library");
+        dialog.add_response("remove", "Remove library");
         dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
@@ -1833,7 +1838,7 @@ impl InlineEdit {
 }
 
 /// The collapsible details panel for the selected library: the essentials
-/// in view, everything else in Advanced Properties.
+/// in view, everything else in Advanced properties.
 struct Inspector {
     root: gtk::Widget,
     stack: gtk::Stack,
@@ -1893,7 +1898,7 @@ impl Inspector {
         header.append(&icon);
         let name = InlineEdit::new("Library name", name_commit.clone());
         name.centre();
-        name.label.add_css_class("library-inspector-name");
+        name.label.add_css_class("settings-section-title");
         header.append(&name.stack);
         let status_line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         status_line.set_halign(gtk::Align::Center);
@@ -1906,7 +1911,7 @@ impl Inspector {
         status_line.append(&favourite);
         let archived = gtk::Label::new(Some("Archived"));
         archived.add_css_class("dim-label");
-        archived.add_css_class("library-caption");
+        archived.add_css_class("dim-label");
         status_line.append(&archived);
         header.append(&status_line);
         let description_line = gtk::Box::new(gtk::Orientation::Horizontal, 2);
@@ -1935,10 +1940,9 @@ impl Inspector {
         for caption in ["Photos", "Folders", "Albums"] {
             let stat = gtk::Box::new(gtk::Orientation::Vertical, 0);
             let value = gtk::Label::new(Some("…"));
-            value.add_css_class("library-stat-value");
             value.add_css_class("numeric");
             let label = gtk::Label::new(Some(caption));
-            label.add_css_class("library-caption");
+            label.add_css_class("dim-label");
             label.add_css_class("dim-label");
             stat.append(&value);
             stat.append(&label);
@@ -1959,7 +1963,7 @@ impl Inspector {
         // File types: one segmented bar and a wrapping legend.
         let types = gtk::Box::new(gtk::Orientation::Vertical, 8);
         types.add_css_class("library-inspector-types");
-        types.append(&section_heading("File Types"));
+        types.append(&section_heading("File types"));
         let types_bar = gtk::Grid::new();
         types_bar.set_column_homogeneous(true);
         types_bar.add_css_class("library-type-bar");
@@ -1982,15 +1986,15 @@ impl Inspector {
         body.append(&types);
         body.append(&rule());
 
-        // Advanced Properties: the remaining counts, storage paths, the
+        // Advanced properties: the remaining counts, storage paths, the
         // shared cache and maintenance, collapsed until asked for.
-        let advanced = gtk::Expander::new(Some("Advanced Properties"));
+        let advanced = gtk::Expander::new(Some("Advanced properties"));
         advanced.add_css_class("library-inspector-advanced");
-        let advanced_body = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        let advanced_body = gtk::Box::new(gtk::Orientation::Vertical, 12);
         advanced_body.set_margin_top(8);
         let more = fact_grid("library-inspector-facts");
         let mut secondary = Vec::new();
-        for (index, caption) in ["Favourites", "Edited", "In Trash"].iter().enumerate() {
+        for (index, caption) in ["Favourites", "Edited", "In trash"].iter().enumerate() {
             secondary.push(fact_row(&more, index as i32, caption));
         }
         let database_size = fact_row(&more, 3, "Database size");
@@ -2013,7 +2017,7 @@ impl Inspector {
 
         let placeholder = adw::StatusPage::new();
         placeholder.set_icon_name(Some("x-office-address-book-symbolic"));
-        placeholder.set_title("No Library Selected");
+        placeholder.set_title("No library selected");
         placeholder.set_description(Some("Select a library to see its details."));
         placeholder.add_css_class("compact");
 
@@ -2210,7 +2214,7 @@ impl Inspector {
             self.types_bar.attach(&segment, column, 0, *span as i32, 1);
             column += *span as i32;
 
-            let item = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            let item = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             item.set_tooltip_text(Some(&tip));
             let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             swatch.add_css_class("library-type-swatch");
@@ -2253,7 +2257,7 @@ fn rule() -> gtk::Separator {
 fn section_heading(text: &str) -> gtk::Label {
     let heading = gtk::Label::new(Some(text));
     heading.set_xalign(0.0);
-    heading.add_css_class("library-inspector-heading");
+    heading.add_css_class("settings-section-title");
     heading
 }
 
@@ -2291,7 +2295,7 @@ fn path_fact(parent: &gtk::Box, caption: &str) -> gtk::Label {
     value.set_selectable(true);
     value.set_wrap(true);
     value.set_wrap_mode(gtk::pango::WrapMode::Char);
-    value.add_css_class("library-caption");
+    value.add_css_class("dim-label");
     group.append(&label);
     group.append(&value);
     parent.append(&group);

@@ -59,7 +59,7 @@ impl MenuControls {
         for group in ["Top bar", "Info card"] {
             let heading = gtk::Label::new(Some(group));
             heading.set_xalign(0.0);
-            heading.add_css_class("heading");
+            heading.add_css_class("settings-section-title");
             content.append(&heading);
             let list = settings_list();
             for control in self.0.borrow().iter().filter(|item| item.group == group) {

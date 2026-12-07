@@ -25,12 +25,12 @@ pub(super) fn maintenance_page(
 
     let thumbnail_title = gtk::Label::new(Some("Thumbnail cache"));
     thumbnail_title.set_xalign(0.0);
-    thumbnail_title.add_css_class("heading");
+    thumbnail_title.add_css_class("settings-section-title");
     content.append(&thumbnail_title);
 
     let thumbnail_actions = super::settings_list();
 
-    let clean_button = gtk::Button::with_label("Clean Cache");
+    let clean_button = gtk::Button::with_label("Clean cache");
     clean_button.set_valign(gtk::Align::Center);
     super::append_row(
         &thumbnail_actions,
@@ -140,7 +140,7 @@ pub(super) fn maintenance_page(
 
     let maintenance_title = gtk::Label::new(Some("Library maintenance"));
     maintenance_title.set_xalign(0.0);
-    maintenance_title.add_css_class("heading");
+    maintenance_title.add_css_class("settings-section-title");
     content.append(&maintenance_title);
 
     let maintenance_list = super::settings_list();
@@ -155,7 +155,7 @@ pub(super) fn maintenance_page(
         Some(clear_database_button.upcast_ref()),
     );
 
-    let clear_all_button = gtk::Button::with_label("Clear All");
+    let clear_all_button = gtk::Button::with_label("Clear all");
     clear_all_button.set_valign(gtk::Align::Center);
     clear_all_button.add_css_class("clear-action-button");
     super::append_row(
@@ -303,7 +303,7 @@ pub(super) fn add_existing_dialog(
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
     let chooser = gtk::FileDialog::builder()
-        .title("Add Existing PIC Database")
+        .title("Add existing PIC database")
         .accept_label("Open")
         .filters(&filters)
         .modal(true)
@@ -351,8 +351,8 @@ pub(super) fn backup_dialog(
     running: Rc<dyn Fn(bool)>,
 ) {
     let chooser = gtk::FileDialog::builder()
-        .title("Back Up Library")
-        .accept_label("Back Up")
+        .title("Back up library")
+        .accept_label("Back up")
         .initial_name(&format!(
             "{}-backup-{}.db",
             file_stem(&library.path),
@@ -415,7 +415,7 @@ pub(super) fn show_default_database_files(
     refresh: Rc<dyn Fn()>,
 ) {
     let window = gtk::Window::builder()
-        .title("Library and Backup Databases")
+        .title("Library and backup databases")
         .transient_for(parent)
         .modal(true)
         .default_width(680)
@@ -551,7 +551,7 @@ pub(super) fn create_dialog(
     form.append(&name);
     form.append(&description);
     let dialog = adw::AlertDialog::builder()
-        .heading("Create Database")
+        .heading("Create database")
         .extra_child(&form)
         .close_response("cancel")
         .default_response("create")
@@ -589,7 +589,7 @@ pub(super) fn restore_dialog(
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
     let chooser = gtk::FileDialog::builder()
-        .title("Restore Database Backup")
+        .title("Restore database backup")
         .accept_label("Restore")
         .filters(&filters)
         .modal(true)
@@ -676,11 +676,11 @@ fn file_stem(path: &Path) -> String {
 fn overlay_section(content: &gtk::Box) {
     let title = gtk::Label::new(Some("Overlay images"));
     title.set_xalign(0.0);
-    title.add_css_class("heading");
+    title.add_css_class("settings-section-title");
     content.append(&title);
 
     let actions = super::settings_list();
-    let clean_button = gtk::Button::with_label("Clean Overlays");
+    let clean_button = gtk::Button::with_label("Clean overlays");
     clean_button.set_valign(gtk::Align::Center);
     super::append_row(
         &actions,

@@ -154,6 +154,16 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
     );
 
+    // Settings 2.0 (#284): window frame and Library Manager. Geometry over
+    // theme layers; colours are named colours the themes set.
+    let settings = gtk::CssProvider::new();
+    settings.load_from_string(include_str!("components/settings.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &settings,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
+    );
+
     let platform = gtk::CssProvider::new();
     platform.load_from_string(PLATFORM);
     gtk::style_context_add_provider_for_display(

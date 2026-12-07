@@ -11,6 +11,8 @@ use rusqlite::Connection;
 mod database;
 mod honeycomb;
 pub(crate) mod library_manager;
+mod library_manager_widgets;
+mod shell;
 pub(crate) use honeycomb::saved_width as honeycomb_border_width;
 pub(crate) mod menus;
 
@@ -245,7 +247,9 @@ impl SettingsWindow {
         window.add_css_class("settings-window");
         theme_engine.effective_corner_style().apply(&window);
         window.set_title(Some("Settings"));
-        window.set_default_size(860, 620);
+        let (width, height) = shell::default_size(parent.width(), parent.height());
+        window.set_default_size(width, height);
+        window.set_size_request(760, 520);
         window.set_transient_for(Some(parent));
         window.set_destroy_with_parent(true);
         window.set_modal(false);
@@ -256,13 +260,6 @@ impl SettingsWindow {
             window.set_visible(false);
             glib::Propagation::Stop
         });
-
-        let layout = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        layout.set_hexpand(true);
-        layout.set_vexpand(true);
-        let header = adw::HeaderBar::new();
-        header.set_title_widget(Some(&gtk::Label::new(Some("Settings"))));
-        layout.append(&header);
 
         let stack = gtk::Stack::new();
         stack.set_hexpand(true);
@@ -342,41 +339,30 @@ impl SettingsWindow {
             "Stats",
         );
 
+        let open_maintenance: Rc<dyn Fn()> = {
+            let stack = stack.downgrade();
+            Rc::new(move || {
+                if let Some(stack) = stack.upgrade() {
+                    stack.set_visible_child_name("maintenance");
+                }
+            })
+        };
         stack.add_titled(
-            &database::page(
-                &window,
-                connection.clone(),
-                maintenance,
-                database_management,
-            ),
+            &library_manager_widgets::page(&window, database_management, open_maintenance),
             Some("database"),
             "Libraries",
+        );
+        stack.add_titled(
+            &database::maintenance_page(&window, connection.clone(), maintenance),
+            Some("maintenance"),
+            "Maintenance",
         );
         stack.add_titled(&about_page(), Some("about"), "About");
         if let Some(page) = initial_page {
             stack.set_visible_child_name(page);
         }
 
-        let categories = gtk::StackSidebar::new();
-        categories.set_stack(&stack);
-        categories.set_width_request(190);
-        categories.set_vexpand(true);
-
-        let split = gtk::Paned::new(gtk::Orientation::Horizontal);
-        split.set_start_child(Some(&categories));
-        split.set_end_child(Some(&stack));
-        split.set_position(190);
-        split.set_resize_start_child(false);
-        split.set_shrink_start_child(false);
-        // The content pane must be free to shrink into the space the window
-        // actually has; otherwise page min-width pushes past the window edge.
-        split.set_resize_end_child(true);
-        split.set_shrink_end_child(true);
-        split.set_wide_handle(true);
-        split.set_hexpand(true);
-        split.set_vexpand(true);
-        layout.append(&split);
-        window.set_content(Some(&layout));
+        window.set_content(Some(&shell::build(&stack)));
 
         self.window.borrow_mut().set(Some(&window));
         self.stack.borrow_mut().set(Some(&stack));
@@ -2363,25 +2349,24 @@ fn about_page() -> gtk::ScrolledWindow {
     scroll_page(content)
 }
 
+/// A Settings page body. The page title is shown by the window's content
+/// header (`shell::PAGES`); the body opens with the page's description.
 fn page_content(title: &str, subtitle: &str) -> gtk::Box {
     let content = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    content.add_css_class("settings-page-body");
     content.set_hexpand(true);
-    content.set_margin_top(28);
-    content.set_margin_bottom(28);
-    content.set_margin_start(28);
-    content.set_margin_end(28);
-    let title = gtk::Label::new(Some(title));
-    title.set_xalign(0.0);
-    title.set_hexpand(true);
-    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    title.add_css_class("title-1");
+    content.set_margin_top(24);
+    content.set_margin_bottom(32);
+    content.set_margin_start(32);
+    content.set_margin_end(32);
+    content.update_property(&[gtk::accessible::Property::Label(title)]);
     let subtitle = gtk::Label::new(Some(subtitle));
     subtitle.set_xalign(0.0);
     subtitle.set_hexpand(true);
     subtitle.set_wrap(true);
     subtitle.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     subtitle.add_css_class("dim-label");
-    content.append(&title);
+    subtitle.add_css_class("settings-page-description");
     content.append(&subtitle);
     content
 }
@@ -2456,7 +2441,12 @@ fn scroll_page(content: gtk::Box) -> gtk::ScrolledWindow {
     scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroll.set_hexpand(true);
     scroll.set_vexpand(true);
-    scroll.set_child(Some(&content));
+    // Form pages keep a readable line length on wide screens.
+    let clamp = adw::Clamp::new();
+    clamp.set_maximum_size(880);
+    clamp.set_tightening_threshold(640);
+    clamp.set_child(Some(&content));
+    scroll.set_child(Some(&clamp));
     scroll
 }
 

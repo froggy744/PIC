@@ -1,0 +1,190 @@
+/* Settings 2.0 (issue #284): window frame and Library Manager.
+   Geometry lives here; every colour is a libadwaita named colour (or an
+   alpha of the current text colour), which each PIC theme already sets, so
+   light, dark and custom themes all apply. */
+
+/* Sidebar navigation */
+.settings-window .settings-nav {
+  padding: 4px 8px 12px 8px;
+}
+
+.settings-window .settings-nav-heading {
+  margin: 16px 10px 6px 10px;
+}
+
+.settings-window .settings-nav row {
+  min-height: 36px;
+  padding: 0 10px;
+  margin: 1px 0;
+}
+
+.settings-window .settings-nav row image {
+  opacity: 0.85;
+}
+
+/* Settings search */
+.settings-window .settings-search-bar > revealer > box {
+  padding: 2px 10px 8px 10px;
+  border-bottom: none;
+  box-shadow: none;
+  background: none;
+}
+
+.settings-window .settings-search-results row {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.settings-window .settings-search-results row label.caption {
+  margin-top: 1px;
+}
+
+.settings-window .settings-search-hit {
+  background-color: alpha(@accent_bg_color, 0.2);
+  border-radius: 8px;
+  box-shadow: 0 0 0 4px alpha(@accent_bg_color, 0.2);
+  transition: background-color 400ms ease-out, box-shadow 400ms ease-out;
+}
+
+.settings-window .settings-page-description {
+  margin-bottom: 4px;
+}
+
+/* Library Manager: toolbar */
+.settings-window .library-manager-toolbar {
+  padding: 6px 10px;
+  border-bottom: 1px solid alpha(currentColor, 0.12);
+}
+
+.settings-window .library-manager-toolbar > button,
+.settings-window .library-manager-toolbar > menubutton > button,
+.settings-window .library-manager-toolbar > togglebutton {
+  min-height: 30px;
+  padding: 2px 8px;
+}
+
+.settings-window .library-manager-toolbar > separator {
+  background: alpha(currentColor, 0.15);
+  min-width: 1px;
+}
+
+/* Library Manager: table */
+.settings-window .library-manager-table {
+  background: @view_bg_color;
+}
+
+.settings-window .library-manager-table > header > button {
+  padding: 6px 10px;
+  font-weight: 600;
+  font-size: 0.92em;
+}
+
+.settings-window .library-manager-table > listview > row > cell {
+  padding: 7px 10px;
+}
+
+.settings-window .library-manager-table > listview > row > cell:first-child {
+  padding-left: 6px;
+  padding-right: 0;
+}
+
+.settings-window .library-favourite-star {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  opacity: 0.45;
+}
+
+.settings-window .library-favourite-star:hover,
+.settings-window .library-favourite-star.is-favourite {
+  opacity: 1;
+}
+
+.settings-window .library-favourite-star.is-favourite,
+.settings-window .library-favourite-mark {
+  color: @warning_color;
+}
+
+/* Status pills */
+.settings-window .library-status {
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-size: 0.82em;
+  font-weight: 700;
+}
+
+.settings-window .library-status-open {
+  background: @accent_bg_color;
+  color: @accent_fg_color;
+}
+
+.settings-window .library-status-available {
+  background: alpha(@success_color, 0.16);
+  color: @success_color;
+}
+
+.settings-window .library-status-offline {
+  background: alpha(@warning_color, 0.18);
+  color: @warning_color;
+}
+
+.settings-window .library-status-error {
+  background: alpha(@error_color, 0.15);
+  color: @error_color;
+}
+
+.settings-window .library-status-checking {
+  background: alpha(currentColor, 0.09);
+}
+
+/* Footer */
+.settings-window .library-manager-footer {
+  padding: 5px 12px;
+  border-top: 1px solid alpha(currentColor, 0.12);
+  font-size: 0.9em;
+}
+
+/* Inspector */
+.settings-window .library-inspector {
+  background: @window_bg_color;
+  border-left: 1px solid alpha(currentColor, 0.12);
+}
+
+.settings-window .library-inspector-body {
+  padding: 18px 18px 22px 18px;
+}
+
+.settings-window .library-inspector-icon {
+  color: @accent_color;
+}
+
+.settings-window .library-stat-tile {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: alpha(currentColor, 0.055);
+}
+
+.settings-window .library-stat-value {
+  font-size: 1.3em;
+  font-weight: 700;
+}
+
+.settings-window levelbar.library-type-bar > trough {
+  min-height: 6px;
+  padding: 0;
+  border-radius: 3px;
+  background: alpha(currentColor, 0.1);
+}
+
+.settings-window levelbar.library-type-bar > trough > block {
+  min-height: 6px;
+  border-radius: 3px;
+}
+
+.settings-window levelbar.library-type-bar > trough > block.filled {
+  background: @accent_bg_color;
+}
+
+.settings-window levelbar.library-type-bar > trough > block.empty {
+  background: transparent;
+}

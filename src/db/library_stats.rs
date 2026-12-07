@@ -186,20 +186,9 @@ impl StatsCache {
             .map(|cached| &cached.stats)
     }
 
-    /// The last stats read for `id`, fresh or not (shown while a reread runs).
-    pub fn last_known(&self, id: &str) -> Option<&LibraryStats> {
-        self.entries.get(id).map(|cached| &cached.stats)
-    }
-
     pub fn store(&mut self, id: &str, signature: String, stats: LibraryStats) {
         self.entries
             .insert(id.to_owned(), CachedStats { signature, stats });
-    }
-
-    /// Forget libraries that are no longer registered.
-    pub fn retain_ids<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
-        let keep: std::collections::HashSet<&str> = ids.into_iter().collect();
-        self.entries.retain(|id, _| keep.contains(id.as_str()));
     }
 
     pub fn load(path: &Path) -> Self {
@@ -432,7 +421,6 @@ mod tests {
         let signature = file_signature(&path).unwrap();
         assert!(cache.fresh("lib", &signature).is_some());
         assert!(cache.fresh("lib", "changed").is_none());
-        assert!(cache.last_known("lib").is_some());
 
         let cache_file = directory.join("cache/library-stats.json");
         cache.save(&cache_file).unwrap();
@@ -441,8 +429,6 @@ mod tests {
             reloaded.fresh("lib", &signature).map(|stats| stats.photos),
             Some(3)
         );
-        cache.retain_ids(["other"]);
-        assert!(cache.last_known("lib").is_none());
         let _ = std::fs::remove_dir_all(directory);
     }
 

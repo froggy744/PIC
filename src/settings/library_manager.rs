@@ -225,6 +225,49 @@ pub fn visible_rows(rows: &[LibraryRow], view: &TableView) -> Vec<usize> {
     shown
 }
 
+/// "May 2019 – Feb 2021" from stored capture dates (`YYYY-MM-DD…`); one
+/// month when both ends fall in it; `None` without readable dates.
+pub fn date_range_text(first: Option<&str>, last: Option<&str>) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let month = |date: &str| -> Option<String> {
+        let year: u32 = date.get(0..4)?.parse().ok()?;
+        let month: usize = date.get(5..7)?.parse().ok()?;
+        let name = MONTHS.get(month.checked_sub(1)?)?;
+        Some(format!("{name} {year}"))
+    };
+    match (first.and_then(month), last.and_then(month)) {
+        (Some(first), Some(last)) if first == last => Some(first),
+        (Some(first), Some(last)) => Some(format!("{first} – {last}")),
+        (Some(one), None) | (None, Some(one)) => Some(one),
+        (None, None) => None,
+    }
+}
+
+/// The file-type breakdown the inspector draws: the `limit - 1` largest
+/// types, then "Other" for the rest, each with its share of all photos.
+pub fn file_type_shares(types: &[(String, u64)], limit: usize) -> Vec<(String, u64, f64)> {
+    let total: u64 = types.iter().map(|(_, count)| count).sum();
+    if total == 0 || limit == 0 {
+        return Vec::new();
+    }
+    let share = |count: u64| count as f64 / total as f64;
+    if types.len() <= limit {
+        return types
+            .iter()
+            .map(|(name, count)| (name.clone(), *count, share(*count)))
+            .collect();
+    }
+    let mut shown: Vec<(String, u64, f64)> = types[..limit - 1]
+        .iter()
+        .map(|(name, count)| (name.clone(), *count, share(*count)))
+        .collect();
+    let other: u64 = types[limit - 1..].iter().map(|(_, count)| count).sum();
+    shown.push(("Other".to_owned(), other, share(other)));
+    shown
+}
+
 /// Which toolbar, menu and keyboard commands the selection allows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RowCommands {
@@ -301,6 +344,40 @@ mod tests {
             .into_iter()
             .map(|index| rows[index].entry.name.clone())
             .collect()
+    }
+
+    #[test]
+    fn date_ranges_read_as_months() {
+        assert_eq!(
+            date_range_text(Some("2019-05-01 10:00:00"), Some("2021-02-03")),
+            Some("May 2019 – Feb 2021".to_owned())
+        );
+        assert_eq!(
+            date_range_text(Some("2020-07-01"), Some("2020-07-30")),
+            Some("Jul 2020".to_owned())
+        );
+        assert_eq!(date_range_text(Some("garbage"), None), None);
+        assert_eq!(
+            date_range_text(None, Some("2001-12-31")),
+            Some("Dec 2001".to_owned())
+        );
+    }
+
+    #[test]
+    fn file_types_fold_the_tail_into_other() {
+        let types = vec![
+            ("JPEG".to_owned(), 60),
+            ("RAW".to_owned(), 30),
+            ("PNG".to_owned(), 6),
+            ("GIF".to_owned(), 4),
+        ];
+        let shares = file_type_shares(&types, 3);
+        let names: Vec<&str> = shares.iter().map(|(name, _, _)| name.as_str()).collect();
+        assert_eq!(names, ["JPEG", "RAW", "Other"]);
+        assert_eq!(shares[2].1, 10);
+        assert!((shares[0].2 - 0.6).abs() < 1e-9);
+        assert_eq!(file_type_shares(&types, 4).len(), 4);
+        assert!(file_type_shares(&[], 4).is_empty());
     }
 
     #[test]

@@ -50,12 +50,52 @@ pub fn commit_edit_recipes(
             "UPDATE photos SET edit_recipe=?1 WHERE id=?2 AND edit_recipe != ?1 AND trashed=0",
             params![recipe, id],
         )?;
-        if changed > 0 {
+        if changed == 0 {
+            continue;
+        }
+        // A photo back to no edits has nothing left to show in History. A
+        // collage keeps its entry: the collage itself is the edit.
+        if recipe.is_empty() && collage_project(&transaction, *id)?.is_none() {
+            forget_edit_history(&transaction, *id, event)?;
+        } else {
             event = Some(record_edit(&transaction, *id, action, event)?);
         }
     }
     transaction.commit()?;
     Ok(event)
+}
+
+/// Drop one photo from the edit timeline, and any event left with no photos.
+/// `keep_event` is the caller's running batch event, which must survive.
+fn forget_edit_history(
+    connection: &Connection,
+    photo_id: i64,
+    keep_event: Option<i64>,
+) -> Result<()> {
+    let events = connection
+        .prepare(
+            "SELECT event_id FROM editing_event_items WHERE photo_id=?1
+             UNION SELECT event_id FROM recently_edited WHERE photo_id=?1",
+        )?
+        .query_map([photo_id], |row| row.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    connection.execute("DELETE FROM recently_edited WHERE photo_id=?1", [photo_id])?;
+    connection.execute(
+        "DELETE FROM editing_event_items WHERE photo_id=?1",
+        [photo_id],
+    )?;
+    for event_id in events {
+        if Some(event_id) == keep_event {
+            continue;
+        }
+        connection.execute(
+            "DELETE FROM editing_events WHERE id=?1
+             AND NOT EXISTS (SELECT 1 FROM editing_event_items WHERE event_id=?1)
+             AND NOT EXISTS (SELECT 1 FROM recently_edited WHERE event_id=?1)",
+            [event_id],
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

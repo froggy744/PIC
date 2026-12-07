@@ -173,15 +173,37 @@ mod tests {
                 .unwrap(),
             3
         );
+        // Reset Edits leaves nothing edited, so the photo leaves History and
+        // its now-empty events go with it.
+        set_edit_recipe(&c, 1, "").unwrap();
+        let ids = c
+            .prepare("SELECT photo_id FROM recently_edited")
+            .unwrap()
+            .query_map([], |r| r.get::<_, i64>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(ids, vec![2]);
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM editing_events", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        // A collage stays in History: the collage itself is the edit.
+        set_edit_recipe(&c, 2, "").unwrap();
+        c.execute(
+            "INSERT INTO collage_projects(photo_id,draft) VALUES (1,'{}')",
+            [],
+        )
+        .unwrap();
+        set_edit_recipe(&c, 1, "edited").unwrap();
         set_edit_recipe(&c, 1, "").unwrap();
         assert_eq!(
-            c.query_row(
-                "SELECT action FROM editing_events ORDER BY id DESC LIMIT 1",
-                [],
-                |r| r.get::<_, String>(0)
-            )
-            .unwrap(),
-            "reset"
+            c.query_row("SELECT photo_id FROM recently_edited", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
         );
     }
 

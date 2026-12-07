@@ -542,48 +542,59 @@ fn sidebar_page(
         Some("Use the compact navigation rail; each mode remembers its own width."),
         Some(compact_toggle.upcast_ref()),
     );
-    for (title, subtitle, key) in [
+    prepend_row_icon(&list, Some("sidebar-show-symbolic"));
+    // Each option shows the icon the sidebar itself uses for it.
+    for (icon, title, subtitle, key) in [
         (
+            "folder-pictures-symbolic",
             "Library",
             "Show the Library section.",
             crate::sidebar::LIBRARY_VISIBLE_SETTING_KEY,
         ),
         (
+            "view-grid-symbolic",
             "Albums",
             "Show albums and the Albums section.",
             crate::sidebar::ALBUMS_VISIBLE_SETTING_KEY,
         ),
         (
+            "folder-symbolic",
             "Folders",
             "Show imported local folders.",
             crate::sidebar::FOLDERS_VISIBLE_SETTING_KEY,
         ),
         (
+            crate::sidebar::SHARED_ICON_NAME,
             "Shared",
             "Show registered network shares.",
             crate::sidebar::NETWORK_SHARES_VISIBLE_SETTING_KEY,
         ),
         (
+            "image-x-generic-symbolic",
             "All Photos",
             "Show All Photos in the Library section.",
             crate::sidebar::ALL_PHOTOS_VISIBLE_SETTING_KEY,
         ),
         (
+            "x-office-calendar-symbolic",
             "Recent",
             "Show Recent in the Library section.",
             crate::sidebar::RECENTLY_ADDED_VISIBLE_SETTING_KEY,
         ),
         (
+            "emote-love-symbolic",
             "Favourites",
             "Show Favourites in the Library section.",
             crate::sidebar::FAVOURITES_VISIBLE_SETTING_KEY,
         ),
         (
+            "starred-symbolic",
             "Ratings",
             "Show Ratings in the Library section.",
             crate::sidebar::RATINGS_VISIBLE_SETTING_KEY,
         ),
         (
+            "document-open-recent-symbolic",
             "History",
             "Show History in the Library section.",
             crate::sidebar::HISTORY_VISIBLE_SETTING_KEY,
@@ -608,6 +619,7 @@ fn sidebar_page(
             });
         }
         append_row(&list, title, Some(subtitle), Some(toggle.upcast_ref()));
+        prepend_row_icon(&list, Some(icon));
     }
     content.append(&list);
     scroll_page(content)
@@ -2493,6 +2505,30 @@ fn settings_list() -> gtk::ListBox {
     list.set_hexpand(true);
     list.add_css_class("boxed-list");
     list
+}
+
+/// Put `icon` at the start of the list's last row, so an option shows the
+/// icon of the control it is about. `None` keeps the space, so titles align.
+fn prepend_row_icon(list: &gtk::ListBox, icon: Option<&str>) {
+    let Some(row_box) = list
+        .last_child()
+        .and_downcast::<gtk::ListBoxRow>()
+        .and_then(|row| row.child())
+        .and_downcast::<gtk::Box>()
+    else {
+        return;
+    };
+    let image = gtk::Image::new();
+    if let Some(icon) = icon {
+        image.set_icon_name(Some(icon));
+    }
+    image.set_pixel_size(16);
+    // Level with the title line, with or without a subtitle below it.
+    image.set_valign(gtk::Align::Start);
+    image.set_margin_top(1);
+    image.add_css_class("settings-row-icon");
+    image.set_accessible_role(gtk::AccessibleRole::Presentation);
+    row_box.prepend(&image);
 }
 
 fn append_row(

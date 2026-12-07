@@ -84,11 +84,51 @@ impl MenuControls {
                     }
                 });
                 append_row(&list, control.title, None, Some(toggle.upcast_ref()));
+                // The zoom slider and the "1:1" button draw no icon of their own.
+                let icon = match control.key.as_str() {
+                    "menu_visible_zoom" => Some("zoom-in-symbolic".to_owned()),
+                    "menu_visible_actual_size" => Some("zoom-original-symbolic".to_owned()),
+                    _ => control
+                        .widget
+                        .upgrade()
+                        .and_then(|widget| control_icon(&widget)),
+                };
+                prepend_row_icon(&list, icon.as_deref());
             }
             content.append(&list);
         }
         scroll_page(content)
     }
+}
+
+/// The icon a top bar or info card control shows: a button's own icon, or
+/// the first icon inside it.
+fn control_icon(widget: &gtk::Widget) -> Option<String> {
+    if let Some(name) = widget
+        .downcast_ref::<gtk::Button>()
+        .and_then(|button| button.icon_name())
+        .or_else(|| {
+            widget
+                .downcast_ref::<gtk::MenuButton>()
+                .and_then(|button| button.icon_name())
+        })
+    {
+        return Some(name.to_string());
+    }
+    if let Some(name) = widget
+        .downcast_ref::<gtk::Image>()
+        .and_then(|image| image.icon_name())
+    {
+        return Some(name.to_string());
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if let Some(name) = control_icon(&current) {
+            return Some(name);
+        }
+        child = current.next_sibling();
+    }
+    None
 }
 
 fn db_save(connection: &Connection, key: &str, enabled: bool) -> anyhow::Result<()> {

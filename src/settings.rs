@@ -2523,25 +2523,62 @@ fn package_type() -> &'static str {
     }
 }
 
-fn about_page() -> gtk::ScrolledWindow {
-    let content = page_content(
-        "PIC — Personal Image Catalogue",
-        "Miss Picasa or classic iPhoto? PIC brings that familiar photo-library experience to Linux.",
-    );
+/// The project's public pages (verified 2026-12-07: repository, releases,
+/// issue tracker with issues enabled, MIT licence file, contributors).
+const PROJECT_URL: &str = "https://github.com/froggy744/PIC";
 
+fn open_link(widget: &impl IsA<gtk::Widget>, url: &str) {
+    let parent = widget.root().and_downcast::<gtk::Window>();
+    gtk::UriLauncher::new(url).launch(
+        parent.as_ref(),
+        None::<&gio::Cancellable>,
+        |result| {
+            if let Err(error) = result {
+                eprintln!("Could not open link: {error}");
+            }
+        },
+    );
+}
+
+fn about_page() -> gtk::ScrolledWindow {
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    content.add_css_class("settings-page-body");
+    content.add_css_class("about-page");
+    content.update_property(&[gtk::accessible::Property::Label("About PIC")]);
+    {
+        let margin = 24;
+        content.set_margin_top(margin);
+        content.set_margin_bottom(margin);
+        content.set_margin_start(margin);
+        content.set_margin_end(margin);
+    }
+    let centred = |text: &str, classes: &[&str]| {
+        let label = gtk::Label::new(Some(text));
+        label.set_justify(gtk::Justification::Center);
+        label.set_wrap(true);
+        label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        for class in classes {
+            label.add_css_class(class);
+        }
+        label
+    };
+
+    // Identity: logo, name, tagline, version.
+    let identity = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    identity.set_halign(gtk::Align::Center);
     // The PIC logo, in the variant that suits the page colour (as on Home).
     let brand = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    brand.set_halign(gtk::Align::Start);
-    brand.set_margin_bottom(4);
+    brand.set_halign(gtk::Align::Center);
+    brand.set_margin_bottom(8);
     let mut logos = Vec::new();
     for (svg, white) in [
         (include_bytes!("../logo/logo-big-SVG.svg").as_slice(), true),
         (include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(), false),
     ] {
         let picture = gtk::Picture::new();
-        crate::library_home::set_brand_logo(&picture, svg, 160);
+        crate::library_home::set_brand_logo(&picture, svg, 144);
         picture.set_can_shrink(false);
-        picture.set_tooltip_text(Some("PIC — Personal Image Catalogue"));
+        picture.set_accessible_role(gtk::AccessibleRole::Presentation);
         picture.set_visible(white == libadwaita::StyleManager::default().is_dark());
         brand.append(&picture);
         logos.push((picture.downgrade(), white));
@@ -2557,35 +2594,163 @@ fn about_page() -> gtk::ScrolledWindow {
             }
         }
     });
-    content.prepend(&brand);
-
-    let description = gtk::Label::new(Some(
-        "A free, open-source photo manager and editor built with Rust, GTK4 and libadwaita. \
-         Browse, organise and edit your own collection with a fast, lightweight, \
-         local-first app inspired by the classics.",
+    identity.append(&brand);
+    let name = centred("Personal Image Catalogue", &["settings-section-title"]);
+    name.set_accessible_role(gtk::AccessibleRole::Heading);
+    identity.append(&name);
+    identity.append(&centred(
+        "A modern home for your photo collection.",
+        &["dim-label"],
     ));
-    description.set_xalign(0.0);
-    description.set_wrap(true);
-    description.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    description.set_selectable(true);
+    let version = gtk::Label::new(Some(&format!("Version {}", env!("CARGO_PKG_VERSION"))));
+    version.set_halign(gtk::Align::Center);
+    version.set_margin_top(4);
+    version.add_css_class("about-version");
+    identity.append(&version);
+    content.append(&identity);
+
+    let description = centred(
+        "A fast, lightweight, open-source photo manager and editor for Linux. \
+         Inspired by Picasa and classic iPhoto, built for today.",
+        &[],
+    );
+    description.set_max_width_chars(72);
+    description.set_halign(gtk::Align::Center);
     content.append(&description);
 
-    let disclaimer = gtk::Label::new(Some(
-        "Independent project. Not affiliated with Google or Apple.",
-    ));
-    disclaimer.set_xalign(0.0);
-    disclaimer.set_wrap(true);
-    disclaimer.add_css_class("dim-label");
-    content.append(&disclaimer);
+    // Project links: the repository is the primary action.
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    actions.set_halign(gtk::Align::Center);
+    for (icon, label, path, primary) in [
+        ("web-browser-symbolic", "GitHub", "", true),
+        ("package-x-generic-symbolic", "Releases", "/releases", false),
+        ("dialog-warning-symbolic", "Report issue", "/issues/new", false),
+    ] {
+        let button = gtk::Button::new();
+        let inner = adw::ButtonContent::new();
+        inner.set_icon_name(icon);
+        inner.set_label(label);
+        button.set_child(Some(&inner));
+        button.add_css_class("pill");
+        button.add_css_class("about-link-button");
+        if primary {
+            button.add_css_class("suggested-action");
+        }
+        let url = format!("{PROJECT_URL}{path}");
+        button.set_tooltip_text(Some(&url));
+        button.connect_clicked(move |button| open_link(button, &url));
+        actions.append(&button);
+    }
+    content.append(&actions);
+    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
-    let list = settings_list();
-    append_row(&list, "Version", Some(env!("CARGO_PKG_VERSION")), None);
-    append_row(&list, "Build", Some(env!("PIC_BUILD_REVISION")), None);
-    append_row(&list, "Build date", Some(env!("PIC_BUILD_DATE")), None);
-    append_row(&list, "Package", Some(package_type()), None);
-    append_row(&list, "Architecture", Some(std::env::consts::ARCH), None);
-    content.append(&list);
-    scroll_page(content)
+    // Build information: aligned label/value rows and one copy action.
+    let build_title = gtk::Label::new(Some("Build information"));
+    build_title.set_xalign(0.0);
+    build_title.add_css_class("settings-section-title");
+    build_title.set_accessible_role(gtk::AccessibleRole::Heading);
+    content.append(&build_title);
+    let facts = [
+        ("Version", env!("CARGO_PKG_VERSION")),
+        ("Build", env!("PIC_BUILD_REVISION")),
+        ("Build date", env!("PIC_BUILD_DATE")),
+        ("Package", package_type()),
+        ("Architecture", std::env::consts::ARCH),
+        ("Framework", "Rust · GTK4 · libadwaita"),
+    ];
+    let grid = gtk::Grid::new();
+    grid.set_row_spacing(4);
+    grid.set_column_spacing(16);
+    for (row, (caption, value)) in facts.iter().enumerate() {
+        let caption = gtk::Label::new(Some(caption));
+        caption.set_xalign(0.0);
+        caption.set_hexpand(true);
+        caption.add_css_class("dim-label");
+        let value = gtk::Label::new(Some(value));
+        value.set_xalign(1.0);
+        value.set_selectable(true);
+        value.add_css_class("numeric");
+        grid.attach(&caption, 0, row as i32, 1, 1);
+        grid.attach(&value, 1, row as i32, 1, 1);
+    }
+    let copy = gtk::Button::new();
+    let copy_content = adw::ButtonContent::new();
+    copy_content.set_icon_name("edit-copy-symbolic");
+    copy_content.set_label("Copy build information");
+    copy.set_child(Some(&copy_content));
+    copy.add_css_class("flat");
+    copy.set_halign(gtk::Align::End);
+    {
+        let text = facts
+            .iter()
+            .map(|(caption, value)| format!("{caption}: {value}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let copy_content = copy_content.downgrade();
+        copy.connect_clicked(move |button| {
+            button.clipboard().set_text(&text);
+            if let Some(label) = copy_content.upgrade() {
+                label.set_label("Copied");
+                let label = label.downgrade();
+                glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
+                    if let Some(label) = label.upgrade() {
+                        label.set_label("Copy build information");
+                    }
+                });
+            }
+        });
+    }
+    let build = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    build.add_css_class("about-build");
+    build.append(&grid);
+    build.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    build.append(&copy);
+    content.append(&build);
+
+    // Licence and community.
+    let links = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    links.set_halign(gtk::Align::Center);
+    let link_items = [
+        ("Source code", PROJECT_URL.to_owned()),
+        ("MIT licence", format!("{PROJECT_URL}/blob/main/LICENSE")),
+        ("Contributors", format!("{PROJECT_URL}/graphs/contributors")),
+        ("Issues", format!("{PROJECT_URL}/issues")),
+    ];
+    for (index, (label, url)) in link_items.iter().enumerate() {
+        if index > 0 {
+            let dot = gtk::Label::new(Some("·"));
+            dot.add_css_class("dim-label");
+            links.append(&dot);
+        }
+        let link = gtk::LinkButton::with_label(url, label);
+        link.set_tooltip_text(Some(url));
+        links.append(&link);
+    }
+    content.append(&links);
+    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+    // Closing line and the independent-project disclaimer.
+    let footer = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    footer.set_halign(gtk::Align::Center);
+    let love = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    love.set_halign(gtk::Align::Center);
+    love.append(&gtk::Image::from_icon_name("emote-love-symbolic"));
+    love.append(&gtk::Label::new(Some("Built for the love of photography.")));
+    footer.append(&love);
+    footer.append(&centred("Free · Open source · Local-first", &["dim-label"]));
+    footer.append(&centred(
+        "Independent project. Not affiliated with Google or Apple.",
+        &["dim-label"],
+    ));
+    content.append(&footer);
+
+    let clamp = adw::Clamp::new();
+    clamp.set_maximum_size(640);
+    clamp.set_child(Some(&content));
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller.set_child(Some(&clamp));
+    scroller
 }
 
 /// A Settings page body. The page title is shown by the window's content

@@ -81,6 +81,24 @@
   opacity: 1;
 }
 
+/* About: version pill, build box, link buttons. Colours stay with the theme. */
+.settings-window .about-version {
+  padding: 0 8px;
+  border-radius: 999px;
+  background-color: alpha(currentColor, 0.08);
+}
+
+.settings-window .about-build {
+  padding: 12px 16px 8px 16px;
+  border-radius: 12px;
+  border: 1px solid alpha(currentColor, 0.09);
+}
+
+.settings-window .about-page linkbutton > button,
+.settings-window .about-page button.link {
+  padding: 0 4px;
+}
+
 /* Library Manager. Hierarchy comes from type and spacing; accent is kept
    for the primary action, the open library and the selection. */
 

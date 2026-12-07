@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/github/pic-banner-wide.jpg" alt="PIC — Your photos. Your folders. Your way." width="100%">
+  <img src="docs/assets/github/pic-banner-wide.jpg" alt="PIC — Rediscover your photography." width="100%">
 </p>
 
 <div align="center">

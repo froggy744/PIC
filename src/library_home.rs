@@ -616,9 +616,11 @@ impl CinematicHome {
         copy.set_margin_end(16);
         let brand = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         brand.set_halign(gtk::Align::Start);
-        let manager = libadwaita::StyleManager::default();
+        // The logo sits on the page colour, not on the chrome: themes such
+        // as Christmas have dark chrome (`dark: true`) over light pages.
         let mut logos = Vec::new();
-        for (svg, dark) in [
+        let dark_page = page_is_dark(content.upcast_ref());
+        for (svg, white) in [
             (include_bytes!("../logo/logo-big-SVG.svg").as_slice(), true),
             (include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(), false),
         ] {
@@ -629,10 +631,9 @@ impl CinematicHome {
             image.set_content_fit(gtk::ContentFit::Contain);
             image.set_can_shrink(true);
             image.set_tooltip_text(Some("PIC — Personal Image Catalogue"));
+            image.set_visible(white == dark_page);
             brand.append(&image);
-            logos.push((image.clone(), svg));
-            let binding = manager.bind_property("dark", &image, "visible").sync_create();
-            if dark { binding.build(); } else { binding.invert_boolean().build(); }
+            logos.push((image.clone(), svg, white));
         }
         copy.append(&brand);
         let title = gtk::Label::new(Some("Rediscover your photography."));
@@ -737,12 +738,20 @@ impl CinematicHome {
         let pin_for_resize = start_on_home.clone();
         let previous = Cell::new((0, 0));
         let previous_logo_width = Cell::new(180);
+        let previous_dark_page = Cell::new(dark_page);
         root.add_tick_callback(move |root, _| {
             let Some(content) = weak_content.upgrade() else {
                 return glib::ControlFlow::Break;
             };
             if !content.is_mapped() {
                 return glib::ControlFlow::Continue;
+            }
+            // A theme switch restyles without a signal; follow the page colour.
+            let dark_page = page_is_dark(content.upcast_ref());
+            if previous_dark_page.replace(dark_page) != dark_page {
+                for (logo, _, white) in &logos {
+                    logo.set_visible(*white == dark_page);
+                }
             }
             let size = (root.width(), root.height());
             if size == previous.get() || size.0 <= 0 || size.1 <= 0 {
@@ -770,7 +779,7 @@ impl CinematicHome {
             actions.set_spacing(px(8.0));
             let logo_width = px(180.0).clamp(140, 320);
             if previous_logo_width.replace(logo_width) != logo_width {
-                for (logo, svg) in &logos {
+                for (logo, svg, _) in &logos {
                     set_brand_logo(logo, svg, logo_width);
                 }
             }
@@ -885,6 +894,17 @@ fn update_start_on_home_tooltip(button: &gtk::ToggleButton) {
     };
     button.set_tooltip_text(Some(text));
     button.update_property(&[gtk::accessible::Property::Label("Start on Home")]);
+}
+
+/// Whether the page colour Home is drawn on is dark, by its luminance; the
+/// libadwaita scheme only when the theme names no page colour.
+fn page_is_dark(widget: &gtk::Widget) -> bool {
+    crate::coverflow::lookup_theme_color(widget, "theme_bg_color")
+        .or_else(|| crate::coverflow::lookup_theme_color(widget, "window_bg_color"))
+        .map(|color| {
+            0.2126 * color.red() + 0.7152 * color.green() + 0.0722 * color.blue() < 0.5
+        })
+        .unwrap_or_else(|| libadwaita::StyleManager::default().is_dark())
 }
 
 fn set_brand_logo(picture: &gtk::Picture, svg: &[u8], width: i32) {

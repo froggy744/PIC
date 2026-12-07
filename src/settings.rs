@@ -2583,9 +2583,11 @@ fn about_page() -> gtk::ScrolledWindow {
         brand.append(&picture);
         logos.push((picture.downgrade(), white));
     }
-    brand.connect_map(move |brand| {
-        // Light text means a dark page. Settings sits on the window colour,
-        // not the photo page colour Home checks.
+    // Light text means a dark page. Settings sits on the window colour, not
+    // the photo page colour Home checks. Checked whenever the page shows,
+    // again once its styles settle, and when the system switches between
+    // light and dark while Settings is open.
+    let pick: Rc<dyn Fn(&gtk::Box)> = Rc::new(move |brand| {
         let text = brand.color();
         let dark = 0.2126 * text.red() + 0.7152 * text.green() + 0.0722 * text.blue() > 0.5;
         for (picture, white) in &logos {
@@ -2594,10 +2596,37 @@ fn about_page() -> gtk::ScrolledWindow {
             }
         }
     });
+    {
+        let pick = pick.clone();
+        brand.connect_map(move |brand| {
+            pick(brand);
+            let pick = pick.clone();
+            let brand = brand.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(brand) = brand.upgrade() {
+                    pick(&brand);
+                }
+            });
+        });
+    }
+    {
+        let brand = brand.downgrade();
+        libadwaita::StyleManager::default().connect_dark_notify(move |_| {
+            let pick = pick.clone();
+            let brand = brand.clone();
+            // After the new colours apply.
+            glib::idle_add_local_once(move || {
+                if let Some(brand) = brand.upgrade() {
+                    pick(&brand);
+                }
+            });
+        });
+    }
+    // The logo artwork already spells out "Personal Image Catalogue".
+    brand.update_property(&[gtk::accessible::Property::Label(
+        "PIC — Personal Image Catalogue",
+    )]);
     identity.append(&brand);
-    let name = centred("Personal Image Catalogue", &["settings-section-title"]);
-    name.set_accessible_role(gtk::AccessibleRole::Heading);
-    identity.append(&name);
     identity.append(&centred(
         "A modern home for your photo collection.",
         &["dim-label"],

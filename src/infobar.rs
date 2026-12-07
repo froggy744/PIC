@@ -2160,6 +2160,31 @@ pub(crate) fn format_size(size: i64) -> String {
     }
 }
 
+/// Date and time, for places with room for both (the Properties panel).
+/// Accepts the same stored shapes as [`format_date`]; a value with no time
+/// shows its date only.
+pub(crate) fn format_timestamp(value: &str) -> String {
+    const SHOWN: &str = "%d %b %Y, %H:%M:%S";
+    if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(value) {
+        return parsed.format(SHOWN).to_string();
+    }
+    for stored in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H-%M-%S"] {
+        if let Ok(parsed) = chrono::NaiveDateTime::parse_from_str(value, stored) {
+            return parsed.format(SHOWN).to_string();
+        }
+    }
+    format_date(value)
+}
+
+#[cfg(test)]
+#[test]
+fn timestamps_keep_the_time_of_every_stored_shape() {
+    assert_eq!(format_timestamp("2022-09-23 14:05:31"), "23 Sep 2022, 14:05:31");
+    assert_eq!(format_timestamp("2022-09-23 14-05-31"), "23 Sep 2022, 14:05:31");
+    assert_eq!(format_timestamp("2022-09-23T14:05:31+02:00"), "23 Sep 2022, 14:05:31");
+    assert_eq!(format_timestamp("2022-09-23"), "23 Sep 2022");
+}
+
 pub(crate) fn format_date(value: &str) -> String {
     // Dates render as calendar dates only (dd Mmm yyyy). Every stored
     // taken_at shape must be accepted: RFC3339 (mtime fallback),

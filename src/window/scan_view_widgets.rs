@@ -2,7 +2,7 @@
 //! timer. It drains the refresh-prepare events (job startup) and the
 //! scanner's events, runs each through [`ScanView`], and applies the
 //! [`ScanEffect`]s and the per-tick [`TickWork`] to the status bar, sidebar,
-//! gallery and onboarding. Diagnostic lines are printed here with their
+//! and gallery. Diagnostic lines are printed here with their
 //! exact text.
 
 use std::cell::{Cell, RefCell};
@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 use gtk4 as gtk;
 use gtk4::prelude::*;
 
-use super::onboarding::OnboardingCoordinator;
 use super::scan_view::{ScanEffect, ScanTrace, ScanView, ScanViewFacts};
 use super::{
     browse_scope, photo_changed, refresh_grid, refresh_grid_preserving_folder_viewport,
@@ -37,9 +36,6 @@ pub(super) struct ScanTimerParts {
     pub context: PhotoActionContext,
     pub gallery: Rc<grid::Gallery>,
     pub sidebar: gtk::ScrolledWindow,
-    pub onboarding: Rc<OnboardingCoordinator>,
-    /// Kept alive with the timer.
-    pub onboarding_slot: Rc<RefCell<Option<Rc<OnboardingCoordinator>>>>,
     pub scan_job: Rc<RefCell<ScanJobState>>,
     pub scan_receiver: Receiver<ScanUiEvent>,
     pub refresh_prepare_receiver: Receiver<RefreshPrepareEvent>,
@@ -107,11 +103,6 @@ impl ScanViewFacts for WindowFacts<'_> {
 impl ScanTimer {
     fn tick(&mut self) {
         let parts = &self.parts;
-        // Keep the callback slot alive for this window's event processing.
-        let _onboarding_lifetime = &parts.onboarding_slot;
-        parts
-            .onboarding
-            .scan_generation_changed(parts.scan_job.borrow().generation);
         let ui_tick_started = Instant::now();
         // Drain event-triggered recovery requests once the current scan ends.
         // With no request, this checks only a flag and performs no disk probes.
@@ -155,9 +146,6 @@ impl ScanTimer {
             if !admission.admitted {
                 continue;
             }
-            self.parts
-                .onboarding
-                .scan_event(ui_event.generation, &ui_event.event);
             let effects = {
                 let mut job = self.parts.scan_job.borrow_mut();
                 self.view.on_event(

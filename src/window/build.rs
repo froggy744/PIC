@@ -5159,9 +5159,6 @@ fn start_photo_export_single(
     // notification panel beside Search.
     let stop_scan = operation_progress.stop().clone();
 
-    let onboarding_slot: Rc<RefCell<Option<Rc<onboarding::OnboardingCoordinator>>>> =
-        Rc::new(RefCell::new(None));
-
     let start_next_scan: Rc<dyn Fn()> = {
         let scan_job = scan_job.clone();
         let scan_sender = scan_sender.clone();
@@ -5438,28 +5435,18 @@ fn start_photo_export_single(
     #[cfg(target_os = "linux")]
     let parent_for_network = parent.clone();
 
-    // Local imports and onboarding cross the same registration/scan boundary.
     let queue_explicit_local_import: Rc<dyn Fn(String)> = {
-        let owner_slot = Rc::downgrade(&onboarding_slot);
         let connection = connection_for_import.clone();
         let sidebar_refresh = sidebar_refresh_for_import.clone();
         let scan_job = scan_job_for_import.clone();
         let start_next_scan = start_next_scan_for_import.clone();
         Rc::new(move |root: String| {
-            let owner = owner_slot.upgrade().and_then(|slot| slot.borrow().clone());
-            let owner = owner.as_ref().filter(|owner| owner.is_visible());
-            match onboarding::queue_local_import(&connection, &scan_job, &root, owner) {
-                Ok(true) => {
+            match local_import::queue_local_import(&connection, &scan_job, &root) {
+                Ok(()) => {
                     sidebar_refresh();
                     start_next_scan();
                 }
-                Ok(false) => {}
-                Err(error) => {
-                    if let Some(owner) = owner {
-                        owner.import_error(&error);
-                    }
-                    eprintln!("Could not import folder {root}: {error}");
-                }
+                Err(error) => eprintln!("Could not import folder {root}: {error}"),
             }
         })
     };
@@ -5506,14 +5493,11 @@ fn start_photo_export_single(
     };
     let choose_local_folder: Rc<dyn Fn()> = {
         let parent = parent.downgrade();
-        let selected = selected_local_folder.clone();
-        let owner_slot = Rc::downgrade(&onboarding_slot);
+        let selected = selected_local_folder;
         Rc::new(move || {
             let Some(parent) = parent.upgrade() else {
                 return;
             };
-            let owner = owner_slot.upgrade().and_then(|slot| slot.borrow().clone());
-            let token = owner.as_ref().and_then(|owner| owner.picker_token());
             let selected = selected.clone();
             let dialog = gtk::FileDialog::builder()
                 .title("Import Local Folder")
@@ -5521,56 +5505,13 @@ fn start_photo_export_single(
                 .modal(true)
                 .build();
             dialog.select_folder(Some(&parent), None::<&gio::Cancellable>, move |result| {
-                if let Some(token) = token {
-                    if !owner
-                        .as_ref()
-                        .is_some_and(|owner| owner.picker_result_is_current(token))
-                    {
-                        return;
-                    }
-                }
-                match result {
-                    Ok(file) => selected(crate::source::reference(&file)),
-                    Err(error) => {
-                        if let Some(owner) = owner.as_ref().filter(|_| token.is_some()) {
-                            owner.picker_cancelled();
-                            if !error.matches(gtk::DialogError::Dismissed)
-                                && !error.matches(gtk::DialogError::Cancelled)
-                            {
-                                owner.import_error(&error.to_string());
-                            }
-                        }
-                    }
+                if let Ok(file) = result {
+                    selected(crate::source::reference(&file));
                 }
             });
         })
     };
-    import_folder_slot.replace(Some(choose_local_folder.clone()));
-    let onboarding = onboarding::OnboardingCoordinator::new(
-        &window,
-        connection.clone(),
-        choose_local_folder,
-        selected_local_folder,
-        {
-            let slot = library_navigation_slot.clone();
-            let panel = refresh_status_box.clone();
-            let label = refresh_status_label.clone();
-            let job = scan_job.clone();
-            Rc::new(move || {
-                if let Some(navigate) = slot.borrow().as_ref() {
-                    navigate(sidebar::SidebarFilter::All);
-                }
-                if job.borrow().kind == Some(ScanJobKind::Import) {
-                    label.set_text("Photos are still being added. You can start browsing now.");
-                    panel.set_visible(true);
-                }
-            })
-        },
-    );
-    onboarding.install_library_surface(&main_stack);
-    onboarding.install_library_surface(&info.root);
-    onboarding.bind_scan_job(&scan_job);
-    onboarding_slot.replace(Some(onboarding.clone()));
+    import_folder_slot.replace(Some(choose_local_folder));
     // Only persisted unfinished jobs authorize continuation. A completed root,
     // sidebar selection, or a generic startup signal never requests discovery.
     #[cfg(target_os="linux")]
@@ -5595,7 +5536,6 @@ fn start_photo_export_single(
     }
     window.add_action(&getting_started);
     open_files::install(&window, &lightbox, &connection, &front);
-    // First launch and Getting Started share the inline Library onboarding.
 
     #[cfg(target_os="linux")]
     add_network_share_slot.replace(Some(Rc::new(move || {
@@ -5725,14 +5665,11 @@ fn start_photo_export_single(
         });
     });
 
-    let onboarding_for_switch = onboarding.clone();
     // The scan timer: the reducer (scan_view) behind its GTK adapter.
     scan_view_widgets::install(scan_view_widgets::ScanTimerParts {
         context: action_context.clone(),
         gallery: gallery.clone(),
         sidebar: sidebar_for_events,
-        onboarding,
-        onboarding_slot,
         scan_job: scan_job.clone(),
         scan_receiver,
         refresh_prepare_receiver,
@@ -5860,7 +5797,6 @@ fn start_photo_export_single(
                 job.resume_roots.clear();
                 job.stop_requested = true;
             }
-            onboarding_for_switch.library_changed();
             nav_fade_cancel();
             invalidate_pending_grid_navigation();
             gallery.cancel_folder_destination_hold();

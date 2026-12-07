@@ -28,7 +28,7 @@ mod workspace_session_widgets;
 use workspace_session::ReturnRoute;
 use workspace_session_widgets::{Workspace, WorkspaceParts};
 mod date_browser;
-mod onboarding;
+mod local_import;
 mod photo_layout;
 use photo_layout::{clear_saved_layouts, restore_section_layout, save_section_layout};
 

@@ -56,7 +56,6 @@ fn check_live_sidebar_drag(layout: &str, destination: &str, compact: bool) {
         (WINDOW_WIDTH_SETTING_KEY, "1440"),
         (WINDOW_HEIGHT_SETTING_KEY, "900"),
         (SIDEBAR_WIDTH_FRACTION_SETTING_KEY, "0.22"),
-        ("onboarding-never-show", "true"),
     ] {
         db::set_setting(&connection, key, value).unwrap();
     }
@@ -384,7 +383,6 @@ fn theme_header_edges_align() {
     let connection = db::open(&directory.join("library.db")).unwrap();
     for (key, value) in [
         ("appearance-theme", theme.as_str()),
-        ("onboarding-never-show", "true"),
         (WINDOW_WIDTH_SETTING_KEY, "1440"),
         (WINDOW_HEIGHT_SETTING_KEY, "900"),
         (SIDEBAR_WIDTH_FRACTION_SETTING_KEY, "0.22"),
@@ -532,7 +530,6 @@ fn honeycomb_properties_preserves_visible_photo_through_repeated_toggles() {
         (GRID_THUMBNAIL_SIZE_SETTING_KEY, "180"),
         (WINDOW_WIDTH_SETTING_KEY, "1440"),
         (WINDOW_HEIGHT_SETTING_KEY, "900"),
-        ("onboarding-never-show", "true"),
     ] {
         db::set_setting(&connection, key, value).unwrap();
     }
@@ -711,7 +708,6 @@ fn rotating_a_photo_redraws_only_its_tile() {
         (GRID_THUMBNAIL_SIZE_SETTING_KEY, "180"),
         (WINDOW_WIDTH_SETTING_KEY, "1440"),
         (WINDOW_HEIGHT_SETTING_KEY, "900"),
-        ("onboarding-never-show", "true"),
     ] {
         db::set_setting(&connection, key, value).unwrap();
     }
@@ -829,7 +825,6 @@ fn normal_window_shrinks_like_immersive_by_folding_header_tools() {
     let connection = db::open(&path).unwrap();
     for (key, value) in [
         (LAST_VIEW_SETTING_KEY, "all"),
-        ("onboarding-never-show", "true"),
         // Every InfoBar button pinned, as a user can choose.
         (
             "infobar_visible_actions",
@@ -914,7 +909,6 @@ fn sidebar_album_counts_ignore_a_rating_saved_by_the_last_session() {
     db::add_photos_to_album(&connection, album.id, &[1, 2]).unwrap();
     for (key, value) in [
         (LAST_VIEW_SETTING_KEY, "all"),
-        ("onboarding-never-show", "true"),
         (WINDOW_WIDTH_SETTING_KEY, "1400"),
         (WINDOW_HEIGHT_SETTING_KEY, "900"),
         // Left behind by the last session; startup clears it.
@@ -959,7 +953,6 @@ fn toolbar_rating_filter_shows_it_is_off_in_ratings() {
     let connection = db::open(&path).unwrap();
     for (key, value) in [
         (LAST_VIEW_SETTING_KEY, "all"),
-        ("onboarding-never-show", "true"),
         (WINDOW_WIDTH_SETTING_KEY, "1400"),
         (WINDOW_HEIGHT_SETTING_KEY, "900"),
     ] {

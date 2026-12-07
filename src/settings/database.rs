@@ -10,118 +10,27 @@ use rusqlite::Connection;
 
 use super::{DatabaseManagement, LibraryMaintenance};
 
-pub(super) fn page(
+/// Settings > Maintenance: the shared thumbnail cache, overlay copies, and
+/// clearing the open library. Moved out of the Libraries page by Settings
+/// 2.0 (#284) so the Library Manager is only about libraries.
+pub(super) fn maintenance_page(
     parent: &adw::Window,
     connection: Rc<RefCell<Connection>>,
     maintenance: LibraryMaintenance,
-    management: DatabaseManagement,
 ) -> gtk::ScrolledWindow {
     let content = super::page_content(
-        "Libraries",
-        "Manage PIC libraries, backups, thumbnail storage, and library maintenance.",
+        "Maintenance",
+        "Thumbnail storage, overlay copies, and clearing the open library. Original photos are never touched.",
     );
-    let current = gtk::Label::new(None);
-    current.set_xalign(0.0);
-    current.set_hexpand(true);
-    current.set_wrap(true);
-    current.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    current.set_max_width_chars(64);
-    current.add_css_class("title-4");
-    content.append(&current);
-
-    let details_title = gtk::Label::new(Some("Library details"));
-    details_title.set_xalign(0.0);
-    details_title.add_css_class("heading");
-    content.append(&details_title);
-
-    let details = super::settings_list();
-    let name = gtk::Entry::new();
-    let description = gtk::Entry::new();
-    super::append_row(
-        &details,
-        "Name",
-        Some("A memorable catalog name."),
-        Some(name.upcast_ref()),
-    );
-    super::append_row(
-        &details,
-        "Description",
-        Some("For example, the people or work represented by this library."),
-        Some(description.upcast_ref()),
-    );
-    let save_details = gtk::Button::with_label("Rename Database");
-    super::append_row(
-        &details,
-        "Library details",
-        None,
-        Some(save_details.upcast_ref()),
-    );
-    content.append(&details);
-
-    let actions_heading = gtk::Label::new(Some("Database files"));
-    actions_heading.set_xalign(0.0);
-    actions_heading.add_css_class("heading");
-    content.append(&actions_heading);
-
-    let actions = gtk::Grid::new();
-    actions.set_column_spacing(8);
-    actions.set_row_spacing(8);
-    actions.set_hexpand(true);
-
-    let create = gtk::Button::with_label("Create Library");
-    let open = gtk::Button::with_label("Open Existing…");
-    let backup = gtk::Button::with_label("Back Up");
-    let restore = gtk::Button::with_label("Restore Backup…");
-    for button in [&create, &open, &backup, &restore] {
-        button.set_hexpand(true);
-    }
-    actions.attach(&create, 0, 0, 1, 1);
-    actions.attach(&open, 1, 0, 1, 1);
-    actions.attach(&backup, 0, 1, 1, 1);
-    actions.attach(&restore, 1, 1, 1, 1);
-    content.append(&actions);
-    let status = gtk::Label::new(None);
-    status.set_xalign(0.0);
-    status.set_wrap(true);
-    status.add_css_class("dim-label");
-    content.append(&status);
-
-    let known_header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    known_header.set_hexpand(true);
-    let known_title = gtk::Label::new(Some("Known libraries"));
-    known_title.set_xalign(0.0);
-    known_title.add_css_class("heading");
-    known_title.set_hexpand(true);
-    known_header.append(&known_title);
-    let show_db_files = gtk::Button::with_label("Show DB Files");
-    show_db_files.set_tooltip_text(Some(
-        "List database and backup files in PIC’s default data folder.",
-    ));
-    known_header.append(&show_db_files);
-    content.append(&known_header);
-    let known = gtk::ListBox::new();
-    known.add_css_class("boxed-list");
-    content.append(&known);
-
-    let clean_old_libraries_button = gtk::Button::with_label("Clean Old DBs");
-    clean_old_libraries_button.set_valign(gtk::Align::Center);
-    let old_libraries_actions = super::settings_list();
-    super::append_row(
-        &old_libraries_actions,
-        "Old databases",
-        Some("Remove other databases from PIC’s list. Their files stay on disk and can be opened again."),
-        Some(clean_old_libraries_button.upcast_ref()),
-    );
-    content.append(&old_libraries_actions);
 
     let thumbnail_title = gtk::Label::new(Some("Thumbnail cache"));
     thumbnail_title.set_xalign(0.0);
-    thumbnail_title.add_css_class("heading");
+    thumbnail_title.add_css_class("settings-section-title");
     content.append(&thumbnail_title);
 
     let thumbnail_actions = super::settings_list();
 
-    let clean_button = gtk::Button::with_label("Clean Cache");
+    let clean_button = gtk::Button::with_label("Clean cache");
     clean_button.set_valign(gtk::Align::Center);
     super::append_row(
         &thumbnail_actions,
@@ -231,7 +140,7 @@ pub(super) fn page(
 
     let maintenance_title = gtk::Label::new(Some("Library maintenance"));
     maintenance_title.set_xalign(0.0);
-    maintenance_title.add_css_class("heading");
+    maintenance_title.add_css_class("settings-section-title");
     content.append(&maintenance_title);
 
     let maintenance_list = super::settings_list();
@@ -246,7 +155,7 @@ pub(super) fn page(
         Some(clear_database_button.upcast_ref()),
     );
 
-    let clear_all_button = gtk::Button::with_label("Clear All");
+    let clear_all_button = gtk::Button::with_label("Clear all");
     clear_all_button.set_valign(gtk::Align::Center);
     clear_all_button.add_css_class("clear-action-button");
     super::append_row(
@@ -337,387 +246,159 @@ pub(super) fn page(
         });
     }
 
-    let refresh: Rc<dyn Fn()> = {
-        let parent = parent.clone();
-        let current = current.clone();
-        let name = name.clone();
-        let description = description.clone();
-        let known = known.clone();
-        let management = management.clone();
-        let status = status.clone();
-        Rc::new(move || {
-            refresh_page(
-                &parent,
-                &current,
-                &name,
-                &description,
-                &known,
-                &status,
-                &management,
-            )
-        })
-    };
-    refresh();
-
-    {
-        let parent = parent.clone();
-        let status = status.clone();
-        let management = management.clone();
-        let refresh = refresh.clone();
-        show_db_files.connect_clicked(move |_| match crate::db::default_library_database_files() {
-            Ok(files) => show_default_database_files(
-                &parent,
-                files,
-                management.clone(),
-                status.clone(),
-                refresh.clone(),
-            ),
-            Err(error) => status.set_text(&format!(
-                "Could not list database files in PIC’s default data folder: {error:#}"
-            )),
-        });
-    }
-
-    {
-        let parent = parent.clone();
-        let status = status.clone();
-        let current_label = current.clone();
-        let name = name.clone();
-        let description = description.clone();
-        let known = known.clone();
-        let management = management.clone();
-        clean_old_libraries_button.connect_clicked(move |_| {
-            let (active, libraries) = match crate::db::active_library()
-                .and_then(|active| crate::db::known_libraries().map(|libraries| (active, libraries)))
-            {
-                Ok(result) => result,
-                Err(error) => {
-                    status.set_text(&format!("Could not inspect registered libraries: {error:#}"));
-                    return;
-                }
-            };
-            let old_count = libraries
-                .iter()
-                .filter(|library| library.id != active.id)
-                .count();
-            if old_count == 0 {
-                status.set_text("There are no old databases to remove.");
-                return;
-            }
-
-            let message = format!(
-                "Remove {old_count} other database(s) from PIC’s library list? Their database files will not be deleted. You can add them again with Open Existing. The current library will remain registered."
-            );
-            let status_for_action = status.clone();
-            let parent_for_action = parent.clone();
-            let current_for_action = current_label.clone();
-            let name_for_action = name.clone();
-            let description_for_action = description.clone();
-            let known_for_action = known.clone();
-            let management_for_action = management.clone();
-            super::confirm_destructive(
-                &parent,
-                "Clean old databases?",
-                &message,
-                Rc::new(move || match crate::db::remove_old_libraries_from_registry() {
-                    Ok(removed) => {
-                        status_for_action.set_text(&format!(
-                            "Removed {} old database(s) from PIC’s list. Their files remain on disk.",
-                            removed.len()
-                        ));
-                        refresh_page(
-                            &parent_for_action,
-                            &current_for_action,
-                            &name_for_action,
-                            &description_for_action,
-                            &known_for_action,
-                            &status_for_action,
-                            &management_for_action,
-                        );
-                    }
-                    Err(error) => status_for_action
-                        .set_text(&format!("Could not clean old databases: {error:#}")),
-                }),
-            );
-        });
-    }
-
-    {
-        let name = name.clone();
-        let description = description.clone();
-        let status = status.clone();
-        let refresh = refresh.clone();
-        save_details.connect_clicked(move |_| {
-            match crate::db::active_library().and_then(|library| {
-                crate::db::update_library_details(&library.id, &name.text(), &description.text())
-            }) {
-                Ok(_) => {
-                    status.set_text("Library details saved.");
-                    refresh();
-                }
-                Err(error) => {
-                    status.set_text(&format!("Could not save library details: {error:#}"))
-                }
-            }
-        });
-    }
-
-    {
-        let parent = parent.clone();
-        let status = status.clone();
-        let refresh = refresh.clone();
-        let management = management.clone();
-        create.connect_clicked(move |_| {
-            create_dialog(&parent, status.clone(), refresh.clone(), management.clone());
-        });
-    }
-
-    {
-        let parent = parent.clone();
-        let status = status.clone();
-        let refresh = refresh.clone();
-        let management = management.clone();
-        open.connect_clicked(move |_| {
-            let filter = gtk::FileFilter::new();
-            filter.set_name(Some("SQLite databases"));
-            filter.add_pattern("*.db");
-            let filters = gio::ListStore::new::<gtk::FileFilter>();
-            filters.append(&filter);
-            let chooser = gtk::FileDialog::builder()
-                .title("Open PIC Database")
-                .accept_label("Open")
-                .filters(&filters)
-                .modal(true)
-                .build();
-            let status = status.clone();
-            let refresh = refresh.clone();
-            let management = management.clone();
-            let parent_for_result = parent.clone();
-            chooser.open(Some(&parent), None::<&gio::Cancellable>, move |result| {
-                if let Ok(file) = result {
-                    if let Some(path) = file.path() {
-                        let display_name = file_stem(&path);
-                        let library = crate::db::known_libraries().and_then(|libraries| {
-                            libraries
-                                .into_iter()
-                                .find(|library| library.path == path)
-                                .map(Ok)
-                                .unwrap_or_else(|| {
-                                    crate::db::add_existing_library(&path, &display_name, "")
-                                })
-                        });
-                        match library.and_then(|library| {
-                            (management.switch_library)(&library.id).map_err(anyhow::Error::msg)?;
-                            Ok(library)
-                        }) {
-                            Ok(library) => {
-                                status.set_text(&format!("Opened {}.", library.name));
-                                refresh();
-                            }
-                            Err(error) => show_library_error(
-                                &parent_for_result,
-                                &status,
-                                "Could not open library",
-                                &format!("{error:#}"),
-                            ),
-                        }
-                    }
-                }
-            });
-        });
-    }
-
-    {
-        let parent = parent.clone();
-        let status = status.clone();
-        backup.connect_clicked(move |button| {
-            let Ok(library) = crate::db::active_library() else {
-                status.set_text("Could not identify the current library.");
-                return;
-            };
-            let chooser = gtk::FileDialog::builder()
-                .title("Back Up Library")
-                .accept_label("Back Up")
-                .initial_name(&format!(
-                    "PIC-library-backup-{}.db",
-                    chrono::Local::now().format("%Y-%m-%d-%H%M%S")
-                ))
-                .modal(true)
-                .build();
-            if let Some(folder) = library_folder(&library) {
-                chooser.set_initial_folder(Some(&gio::File::for_path(folder)));
-            }
-            let button = button.clone();
-            let status = status.clone();
-            chooser.save(Some(&parent), None::<&gio::Cancellable>, move |result| {
-                if let Ok(file) = result {
-                    if let Some(mut destination) = file.path() {
-                        if destination.extension().is_none() {
-                            destination.set_extension("db");
-                        }
-                        button.set_sensitive(false);
-                        status.set_text("Backing up database…");
-                        let (sender, receiver) = std::sync::mpsc::channel();
-                        std::thread::spawn(move || {
-                            let _ = sender.send(
-                                crate::db::backup_library_to_path(&library, &destination)
-                                    .map_err(|error| error.to_string()),
-                            );
-                        });
-                        let button = button.clone();
-                        let status = status.clone();
-                        glib::timeout_add_local(Duration::from_millis(50), move || match receiver
-                            .try_recv()
-                        {
-                            Ok(Ok(path)) => {
-                                status.set_text(&format!("Backup saved to {}", path.display()));
-                                button.set_sensitive(true);
-                                glib::ControlFlow::Break
-                            }
-                            Ok(Err(error)) => {
-                                status.set_text(&format!("Backup failed: {error}"));
-                                button.set_sensitive(true);
-                                glib::ControlFlow::Break
-                            }
-                            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                                glib::ControlFlow::Continue
-                            }
-                            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                                button.set_sensitive(true);
-                                glib::ControlFlow::Break
-                            }
-                        });
-                    }
-                }
-            });
-        });
-    }
-
-    {
-        let parent = parent.clone();
-        let status = status.clone();
-        let refresh = refresh.clone();
-        let management = management.clone();
-        restore.connect_clicked(move |_| {
-            restore_dialog(&parent, status.clone(), refresh.clone(), management.clone());
-        });
-    }
-
     super::scroll_page(content)
 }
 
-fn refresh_page(
-    parent: &adw::Window,
-    current_label: &gtk::Label,
-    name: &gtk::Entry,
-    description: &gtk::Entry,
-    list: &gtk::ListBox,
-    status: &gtk::Label,
-    management: &DatabaseManagement,
-) {
-    while let Some(child) = list.first_child() {
-        list.remove(&child);
-    }
-    let active = crate::db::active_library().ok();
-    if let Some(active) = active.as_ref() {
-        current_label.set_text(&format!(
-            "Current: {} — {}",
-            active.name,
-            active.path.display()
-        ));
-        name.set_text(&active.name);
-        description.set_text(&active.description);
-    }
-    for library in crate::db::known_libraries().unwrap_or_default() {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        row.set_hexpand(true);
-        row.set_margin_top(8);
-        row.set_margin_bottom(8);
-        row.set_margin_start(12);
-        row.set_margin_end(12);
-        let labels = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        let title = if active
-            .as_ref()
-            .is_some_and(|active| active.id == library.id)
-        {
-            format!("{} (Current)", library.name)
-        } else {
-            library.name.clone()
-        };
-        let title = gtk::Label::new(Some(&title));
-        title.set_xalign(0.0);
-        labels.append(&title);
-        if !library.description.is_empty() {
-            let description = gtk::Label::new(Some(&library.description));
-            description.set_xalign(0.0);
-            description.add_css_class("dim-label");
-            labels.append(&description);
+/// Unregister every library except the open one. Database files stay on disk.
+pub(super) fn remove_other_libraries(parent: &adw::Window, status: gtk::Label, refresh: Rc<dyn Fn()>) {
+    let (active, libraries) = match crate::db::active_library()
+        .and_then(|active| crate::db::known_libraries().map(|libraries| (active, libraries)))
+    {
+        Ok(result) => result,
+        Err(error) => {
+            status.set_text(&format!("Could not inspect registered libraries: {error:#}"));
+            return;
         }
-        let path = gtk::Label::new(Some(&library.path.display().to_string()));
-        path.set_xalign(0.0);
-        path.set_hexpand(true);
-        path.set_max_width_chars(48);
-        path.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-        path.add_css_class("dim-label");
-        labels.append(&path);
-        labels.set_hexpand(true);
-        row.append(&labels);
-        let switch = gtk::Button::with_label("Open");
-        switch.set_sensitive(
-            !active
-                .as_ref()
-                .is_some_and(|active| active.id == library.id),
-        );
-        let id = library.id.clone();
-        let management = management.clone();
-        let current_label = current_label.clone();
-        let name = name.clone();
-        let description = description.clone();
-        let list_for_switch = list.clone();
-        let status = status.clone();
-        let parent = parent.clone();
-        let library_name = library.name.clone();
-        let library_path = library.path.clone();
-        switch.connect_clicked(move |_| match (management.switch_library)(&id) {
-            Ok(()) => {
-                status.set_text("Library switched.");
-                refresh_page(
-                    &parent,
-                    &current_label,
-                    &name,
-                    &description,
-                    &list_for_switch,
-                    &status,
-                    &management,
-                );
-            }
-            Err(error) => {
-                if !library_path.is_file() {
-                    show_library_error(
-                        &parent,
-                        &status,
-                        "Library not found",
-                        &format!(
-                            "{library_name} could not be found at:\n{}\n\nIf it was moved, use Open Existing… to select its new location.",
-                            library_path.display()
-                        ),
-                    );
-                } else {
-                    show_library_error(
-                        &parent,
-                        &status,
-                        "Could not switch library",
-                        &error,
-                    );
-                }
-            }
-        });
-        row.append(&switch);
-        list.append(&row);
+    };
+    let old_count = libraries
+        .iter()
+        .filter(|library| library.id != active.id)
+        .count();
+    if old_count == 0 {
+        status.set_text("There are no other libraries to remove.");
+        return;
     }
+    let message = format!(
+        "Remove {old_count} other librar{} from PIC’s list? Their database files will not be deleted and their photos are not touched. You can add them again with Add Existing. The open library stays.",
+        if old_count == 1 { "y" } else { "ies" }
+    );
+    super::confirm_destructive(
+        parent,
+        "Remove other libraries?",
+        &message,
+        Rc::new(move || match crate::db::remove_old_libraries_from_registry() {
+            Ok(removed) => {
+                status.set_text(&format!(
+                    "Removed {} other librar{} from PIC’s list. Their files remain on disk.",
+                    removed.len(),
+                    if removed.len() == 1 { "y" } else { "ies" }
+                ));
+                refresh();
+            }
+            Err(error) => status.set_text(&format!("Could not remove the libraries: {error:#}")),
+        }),
+    );
 }
 
-fn show_library_error(parent: &adw::Window, status: &gtk::Label, heading: &str, message: &str) {
+/// Choose a PIC database, register it if needed, and open it.
+pub(super) fn add_existing_dialog(
+    parent: &adw::Window,
+    status: gtk::Label,
+    refresh: Rc<dyn Fn()>,
+    management: DatabaseManagement,
+) {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("SQLite databases"));
+    filter.add_pattern("*.db");
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    let chooser = gtk::FileDialog::builder()
+        .title("Add existing PIC database")
+        .accept_label("Open")
+        .filters(&filters)
+        .modal(true)
+        .build();
+    let parent_for_result = parent.clone();
+    chooser.open(Some(parent), None::<&gio::Cancellable>, move |result| {
+        let Ok(file) = result else {
+            return;
+        };
+        let Some(path) = file.path() else {
+            return;
+        };
+        let display_name = file_stem(&path);
+        let library = crate::db::known_libraries().and_then(|libraries| {
+            libraries
+                .into_iter()
+                .find(|library| library.path == path)
+                .map(Ok)
+                .unwrap_or_else(|| crate::db::add_existing_library(&path, &display_name, ""))
+        });
+        match library.and_then(|library| {
+            (management.switch_library)(&library.id).map_err(anyhow::Error::msg)?;
+            Ok(library)
+        }) {
+            Ok(library) => {
+                status.set_text(&format!("Opened {}.", library.name));
+                refresh();
+            }
+            Err(error) => show_library_error(
+                &parent_for_result,
+                &status,
+                "Could not open library",
+                &format!("{error:#}"),
+            ),
+        }
+    });
+}
+
+/// Save a snapshot of `library` to a chosen file on a worker thread.
+/// `running` is told when the backup starts and ends.
+pub(super) fn backup_dialog(
+    parent: &adw::Window,
+    library: crate::db::LibraryEntry,
+    status: gtk::Label,
+    running: Rc<dyn Fn(bool)>,
+) {
+    let chooser = gtk::FileDialog::builder()
+        .title("Back up library")
+        .accept_label("Back up")
+        .initial_name(&format!(
+            "{}-backup-{}.db",
+            file_stem(&library.path),
+            chrono::Local::now().format("%Y-%m-%d-%H%M%S")
+        ))
+        .modal(true)
+        .build();
+    if let Some(folder) = library_folder(&library) {
+        chooser.set_initial_folder(Some(&gio::File::for_path(folder)));
+    }
+    chooser.save(Some(parent), None::<&gio::Cancellable>, move |result| {
+        let Ok(file) = result else {
+            return;
+        };
+        let Some(mut destination) = file.path() else {
+            return;
+        };
+        if destination.extension().is_none() {
+            destination.set_extension("db");
+        }
+        running(true);
+        status.set_text(&format!("Backing up {}…", library.name));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(
+                crate::db::backup_library_to_path(&library, &destination)
+                    .map_err(|error| error.to_string()),
+            );
+        });
+        let status = status.clone();
+        let running = running.clone();
+        glib::timeout_add_local(Duration::from_millis(50), move || {
+            let text = match receiver.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                Ok(Ok(path)) => format!("Backup saved to {}", path.display()),
+                Ok(Err(error)) => format!("Backup failed: {error}"),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => "Backup failed.".to_owned(),
+            };
+            status.set_text(&text);
+            running(false);
+            glib::ControlFlow::Break
+        });
+    });
+}
+
+pub(super) fn show_library_error(parent: &adw::Window, status: &gtk::Label, heading: &str, message: &str) {
     status.set_text(message);
     let dialog = adw::AlertDialog::new(Some(heading), Some(message));
     dialog.add_response("close", "Close");
@@ -726,7 +407,7 @@ fn show_library_error(parent: &adw::Window, status: &gtk::Label, heading: &str, 
     dialog.present(Some(parent));
 }
 
-fn show_default_database_files(
+pub(super) fn show_default_database_files(
     parent: &adw::Window,
     files: Vec<PathBuf>,
     management: DatabaseManagement,
@@ -734,7 +415,7 @@ fn show_default_database_files(
     refresh: Rc<dyn Fn()>,
 ) {
     let window = gtk::Window::builder()
-        .title("Library and Backup Databases")
+        .title("Library and backup databases")
         .transient_for(parent)
         .modal(true)
         .default_width(680)
@@ -852,7 +533,7 @@ fn show_default_database_files(
     window.present();
 }
 
-fn create_dialog(
+pub(super) fn create_dialog(
     parent: &adw::Window,
     status: gtk::Label,
     refresh: Rc<dyn Fn()>,
@@ -870,7 +551,7 @@ fn create_dialog(
     form.append(&name);
     form.append(&description);
     let dialog = adw::AlertDialog::builder()
-        .heading("Create Database")
+        .heading("Create database")
         .extra_child(&form)
         .close_response("cancel")
         .default_response("create")
@@ -896,7 +577,7 @@ fn create_dialog(
     dialog.present(Some(parent));
 }
 
-fn restore_dialog(
+pub(super) fn restore_dialog(
     parent: &adw::Window,
     status: gtk::Label,
     refresh: Rc<dyn Fn()>,
@@ -908,7 +589,7 @@ fn restore_dialog(
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
     let chooser = gtk::FileDialog::builder()
-        .title("Restore Database Backup")
+        .title("Restore database backup")
         .accept_label("Restore")
         .filters(&filters)
         .modal(true)
@@ -995,11 +676,11 @@ fn file_stem(path: &Path) -> String {
 fn overlay_section(content: &gtk::Box) {
     let title = gtk::Label::new(Some("Overlay images"));
     title.set_xalign(0.0);
-    title.add_css_class("heading");
+    title.add_css_class("settings-section-title");
     content.append(&title);
 
     let actions = super::settings_list();
-    let clean_button = gtk::Button::with_label("Clean Overlays");
+    let clean_button = gtk::Button::with_label("Clean overlays");
     clean_button.set_valign(gtk::Align::Center);
     super::append_row(
         &actions,

@@ -58,6 +58,7 @@ mod front_mirrors;
 mod zoom_slider;
 mod zoom_slider_widgets;
 mod session_state;
+pub(crate) use session_state::{choose_compact_sidebar_titles, compact_sidebar_shows_titles};
 mod scroll_motion;
 use session_state::{
     record as record_session, Entry as SessionEntry, LeaveSnapshot, SessionChange, SessionState,

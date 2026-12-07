@@ -42,6 +42,8 @@ pub(super) struct KeyContext {
     /// Focus is inside the gallery's grid (it moves its own focus with
     /// plain arrows).
     pub(super) focus_in_gallery: bool,
+    /// Help (the Library home's getting-started guide) is showing.
+    pub(super) help_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +73,8 @@ pub(super) enum KeyCommand {
     /// Clear the search field, wherever focus is (issue #268).
     ClearSearch,
     LeaveImmersive,
+    /// Close Help, back to the view it was opened from.
+    CloseHelp,
     /// Step the date browser back; passes the key on when it cannot.
     DateBrowserBack,
     /// Return the date browser to the level its Back left (mouse Forward);
@@ -183,6 +187,9 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
     }
     if key == Key::Escape && context.immersive {
         return LeaveImmersive;
+    }
+    if back && context.help_open {
+        return CloseHelp;
     }
     if back {
         return DateBrowserBack;
@@ -317,7 +324,27 @@ mod tests {
             search_suggestions_shown: false,
             search_active: false,
             focus_in_gallery: false,
+            help_open: false,
         }
+    }
+
+    #[test]
+    fn escape_and_mouse_back_close_help() {
+        let help = KeyContext {
+            help_open: true,
+            ..on(Front::Gallery)
+        };
+        assert_eq!(key_command(Key::Escape, ModifierType::empty(), &help), KeyCommand::CloseHelp);
+        assert_eq!(mouse_command(MOUSE_BACK, &help), KeyCommand::CloseHelp);
+        let typing = KeyContext {
+            typing: Typing::Text,
+            ..help
+        };
+        assert_eq!(
+            key_command(Key::BackSpace, ModifierType::empty(), &typing),
+            KeyCommand::Pass,
+            "Backspace in a text field stays text editing"
+        );
     }
 
     #[test]

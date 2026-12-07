@@ -1776,7 +1776,7 @@ fn properties_photo_content(
     let date = record
         .as_ref()
         .and_then(|photo| photo.taken_at.as_deref())
-        .map(crate::infobar::format_date)
+        .map(crate::infobar::format_timestamp)
         .unwrap_or_else(|| "Unknown date".to_string());
     let rotation = record
         .as_ref()

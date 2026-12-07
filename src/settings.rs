@@ -10,6 +10,9 @@ use rusqlite::Connection;
 
 mod database;
 mod honeycomb;
+pub(crate) mod library_manager;
+mod library_manager_widgets;
+mod shell;
 pub(crate) use honeycomb::saved_width as honeycomb_border_width;
 pub(crate) mod menus;
 
@@ -105,12 +108,11 @@ impl CornerStyle {
 #[derive(Default)]
 struct CornerStylePickers {
     interface: RefCell<Option<gtk::glib::WeakRef<gtk::DropDown>>>,
-    themes: RefCell<Option<gtk::glib::WeakRef<gtk::DropDown>>>,
     syncing: Cell<bool>,
 }
 
 impl CornerStylePickers {
-    fn refresh(&self, connection: &Connection, engine: &crate::window::theme::ThemeEngine) {
+    fn refresh(&self, _connection: &Connection, engine: &crate::window::theme::ThemeEngine) {
         self.syncing.set(true);
         if let Some(dropdown) = self
             .interface
@@ -118,14 +120,8 @@ impl CornerStylePickers {
             .as_ref()
             .and_then(|item| item.upgrade())
         {
-            dropdown.set_selected(CornerStyle::saved(connection).index());
-        }
-        if let Some(dropdown) = self
-            .themes
-            .borrow()
-            .as_ref()
-            .and_then(|item| item.upgrade())
-        {
+            // A theme with its own corner style decides; the saved default
+            // returns when another theme is chosen.
             dropdown.set_selected(engine.effective_corner_style().index());
             let theme_controls_corners = engine.active_corner_style().is_some();
             dropdown.set_sensitive(!theme_controls_corners);
@@ -160,7 +156,7 @@ pub struct SettingsWindow {
     /// of the themes folder, so themes dropped into the folder appear the next time
     /// the window is presented. Set when the page is first built.
     refresh_appearance: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
-    sidebar_mode_control: Rc<RefCell<glib::WeakRef<gtk::Switch>>>,
+    sidebar_mode_control: Rc<RefCell<glib::WeakRef<gtk::DropDown>>>,
     start_on_home: StartOnHomeControl,
 }
 
@@ -197,7 +193,7 @@ impl SettingsWindow {
         self.refresh_appearance.borrow_mut().take();
         self.sidebar_mode_control
             .borrow_mut()
-            .set(None::<&gtk::Switch>);
+            .set(None::<&gtk::DropDown>);
         self.start_on_home
             .switch
             .borrow_mut()
@@ -220,6 +216,7 @@ impl SettingsWindow {
         theme_engine: Rc<crate::window::theme::ThemeEngine>,
         initial_page: Option<&str>,
     ) {
+        let started = std::time::Instant::now();
         if let Some(window) = self.window.borrow().upgrade() {
             theme_engine.effective_corner_style().apply(&window);
             if let (Some(page), Some(stack)) = (initial_page, self.stack.borrow().upgrade()) {
@@ -230,13 +227,18 @@ impl SettingsWindow {
             if let Some(refresh) = self.refresh_appearance.borrow().as_ref() {
                 refresh();
             }
-            if let Some(toggle) = self.sidebar_mode_control.borrow().upgrade() {
-                toggle.set_active(
-                    saved_bool(&connection.borrow(), "compact-sidebar-enabled").unwrap_or(false),
-                );
+            if let Some(style) = self.sidebar_mode_control.borrow().upgrade() {
+                style.set_selected(sidebar_style_index(&connection.borrow()));
             }
             self.set_start_on_home(crate::db::start_on_home_enabled(&connection.borrow()));
             window.present();
+            if settings_trace_enabled() {
+                eprintln!(
+                    "PIC_SETTINGS stage=present open=warm ms={:.1}",
+                    started.elapsed().as_secs_f64() * 1000.0
+                );
+                trace_first_frame(&window, started, "warm");
+            }
             return;
         }
 
@@ -244,24 +246,71 @@ impl SettingsWindow {
         window.add_css_class("settings-window");
         theme_engine.effective_corner_style().apply(&window);
         window.set_title(Some("Settings"));
-        window.set_default_size(860, 620);
+        let saved_size = {
+            let connection = connection.borrow();
+            let read = |key| {
+                crate::db::setting(&connection, key)
+                    .ok()
+                    .flatten()
+                    .and_then(|value| value.parse::<i32>().ok())
+            };
+            read(shell::SIZE_WIDTH_SETTING_KEY).zip(read(shell::SIZE_HEIGHT_SETTING_KEY))
+        };
+        let (width, height) = shell::window_size(saved_size, parent.width(), parent.height());
+        window.set_default_size(width, height);
+        window.set_size_request(shell::MIN_SIZE.0, shell::MIN_SIZE.1);
+        // Escape closes Settings. Bubble phase: a focused search field, an
+        // inline rename, an open menu or a dialog uses Escape first.
+        let escape = gtk::ShortcutController::new();
+        escape.set_propagation_phase(gtk::PropagationPhase::Bubble);
+        escape.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("Escape"),
+            Some(gtk::CallbackAction::new(|widget, _| {
+                if let Some(window) = widget.downcast_ref::<gtk::Window>() {
+                    window.close();
+                }
+                glib::Propagation::Stop
+            })),
+        ));
+        window.add_controller(escape);
         window.set_transient_for(Some(parent));
         window.set_destroy_with_parent(true);
         window.set_modal(false);
+        // GTK keeps the default size at the window's current (unmaximised)
+        // size, so saving it when the window hides or goes away is enough.
+        let save_size = {
+            let connection = connection.clone();
+            move |window: &adw::Window| {
+                let (width, height) = window.default_size();
+                if width <= 0 || height <= 0 {
+                    return;
+                }
+                if let Ok(connection) = connection.try_borrow() {
+                    let _ = crate::db::set_setting(
+                        &connection,
+                        shell::SIZE_WIDTH_SETTING_KEY,
+                        &width.to_string(),
+                    );
+                    let _ = crate::db::set_setting(
+                        &connection,
+                        shell::SIZE_HEIGHT_SETTING_KEY,
+                        &height.to_string(),
+                    );
+                }
+            }
+        };
+        {
+            let save_size = save_size.clone();
+            window.connect_unrealize(move |window| save_size(window));
+        }
         // Hide instead of destroy: closing settings must never depend on
         // widget teardown order, and reopening reuses the built pages.
         window.connect_close_request(move |window| {
             crate::window::debug_log("SETTINGS: close requested -> hiding");
+            save_size(window);
             window.set_visible(false);
             glib::Propagation::Stop
         });
-
-        let layout = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        layout.set_hexpand(true);
-        layout.set_vexpand(true);
-        let header = adw::HeaderBar::new();
-        header.set_title_widget(Some(&gtk::Label::new(Some("Settings"))));
-        layout.append(&header);
 
         let stack = gtk::Stack::new();
         stack.set_hexpand(true);
@@ -284,6 +333,7 @@ impl SettingsWindow {
                 zoom_animations_changed,
                 clear_saved_views,
                 Some(self.start_on_home.clone()),
+                Some(formats_changed.clone()),
             ),
             Some("interface"),
             "Interface",
@@ -298,8 +348,6 @@ impl SettingsWindow {
         let (themes_page, refresh_appearance) = themes_page(
             theme_engine,
             connection.clone(),
-            window.clone(),
-            thumbnail_changed,
             corner_pickers,
         );
         self.refresh_appearance
@@ -332,7 +380,7 @@ impl SettingsWindow {
         stack.add_titled(
             &formats_page(connection.clone(), formats_changed.clone()),
             Some("formats"),
-            "File Formats",
+            "File formats",
         );
 
         stack.add_titled(
@@ -341,46 +389,82 @@ impl SettingsWindow {
             "Stats",
         );
 
+        let open_maintenance: Rc<dyn Fn()> = {
+            let stack = stack.downgrade();
+            Rc::new(move || {
+                if let Some(stack) = stack.upgrade() {
+                    stack.set_visible_child_name("maintenance");
+                }
+            })
+        };
         stack.add_titled(
-            &database::page(
+            &library_manager_widgets::page(
                 &window,
-                connection.clone(),
-                maintenance,
                 database_management,
+                open_maintenance,
+                connection.clone(),
             ),
             Some("database"),
             "Libraries",
+        );
+        stack.add_titled(
+            &database::maintenance_page(&window, connection.clone(), maintenance),
+            Some("maintenance"),
+            "Maintenance",
         );
         stack.add_titled(&about_page(), Some("about"), "About");
         if let Some(page) = initial_page {
             stack.set_visible_child_name(page);
         }
 
-        let categories = gtk::StackSidebar::new();
-        categories.set_stack(&stack);
-        categories.set_width_request(190);
-        categories.set_vexpand(true);
-
-        let split = gtk::Paned::new(gtk::Orientation::Horizontal);
-        split.set_start_child(Some(&categories));
-        split.set_end_child(Some(&stack));
-        split.set_position(190);
-        split.set_resize_start_child(false);
-        split.set_shrink_start_child(false);
-        // The content pane must be free to shrink into the space the window
-        // actually has; otherwise page min-width pushes past the window edge.
-        split.set_resize_end_child(true);
-        split.set_shrink_end_child(true);
-        split.set_wide_handle(true);
-        split.set_hexpand(true);
-        split.set_vexpand(true);
-        layout.append(&split);
-        window.set_content(Some(&layout));
+        window.set_content(Some(&shell::build(&stack)));
 
         self.window.borrow_mut().set(Some(&window));
         self.stack.borrow_mut().set(Some(&stack));
+        let built_ms = started.elapsed().as_secs_f64() * 1000.0;
         window.present();
+        if settings_trace_enabled() {
+            eprintln!(
+                "PIC_SETTINGS stage=present open=cold build_ms={built_ms:.1} ms={:.1}",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            trace_first_frame(&window, started, "cold");
+        }
     }
+}
+
+/// RAW + JPEG pair display: both files, or only one of each pair.
+fn raw_jpeg_pair_picker(
+    connection: Rc<RefCell<Connection>>,
+    pairs_changed: Rc<dyn Fn()>,
+) -> gtk::DropDown {
+    let pair_mode = gtk::DropDown::from_strings(&["Show both", "Prefer JPEG", "Prefer RAW"]);
+    let selected = match crate::image_format::raw_jpeg_pair_mode(&connection.borrow()).key() {
+        "jpeg" => 1,
+        "raw" => 2,
+        _ => 0,
+    };
+    pair_mode.set_selected(selected);
+    pair_mode.set_valign(gtk::Align::Center);
+    {
+        let connection = connection.clone();
+        let formats_changed = pairs_changed;
+        pair_mode.connect_selected_notify(move |dropdown| {
+            let mode = match dropdown.selected() {
+                1 => crate::image_format::RawJpegPairMode::PreferJpeg,
+                2 => crate::image_format::RawJpegPairMode::PreferRaw,
+                _ => crate::image_format::RawJpegPairMode::Both,
+            };
+            if let Err(error) =
+                crate::image_format::set_raw_jpeg_pair_mode(&connection.borrow(), mode)
+            {
+                eprintln!("Could not save RAW + JPEG pair preference: {error}");
+                return;
+            }
+            formats_changed();
+        });
+    }
+    pair_mode
 }
 
 fn formats_page(
@@ -388,11 +472,17 @@ fn formats_page(
     formats_changed: Rc<dyn Fn()>,
 ) -> gtk::ScrolledWindow {
     let content = page_content(
-        "File Formats",
+        "File formats",
         "Choose which indexed image formats are visible in the library.",
     );
-    let list = settings_list();
+    let standard = settings_list();
+    let raw = settings_list();
     for format in crate::image_format::all() {
+        let list = if format.decoder == crate::image_format::DecoderKind::Raw {
+            &raw
+        } else {
+            &standard
+        };
         let extensions = format
             .extensions
             .iter()
@@ -415,76 +505,69 @@ fn formats_page(
             }
             formats_changed();
         });
-        append_row(
-            &list,
-            format.name,
-            Some(&extensions),
-            Some(toggle.upcast_ref()),
-        );
+        append_row(list, format.name, Some(&extensions), Some(toggle.upcast_ref()));
     }
-
-    let pair_mode = gtk::DropDown::from_strings(&["Show both", "Prefer JPEG", "Prefer RAW"]);
-    let selected = match crate::image_format::raw_jpeg_pair_mode(&connection.borrow()).key() {
-        "jpeg" => 1,
-        "raw" => 2,
-        _ => 0,
-    };
-    pair_mode.set_selected(selected);
-    pair_mode.set_valign(gtk::Align::Center);
-    {
-        let connection = connection.clone();
-        let formats_changed = formats_changed.clone();
-        pair_mode.connect_selected_notify(move |dropdown| {
-            let mode = match dropdown.selected() {
-                1 => crate::image_format::RawJpegPairMode::PreferJpeg,
-                2 => crate::image_format::RawJpegPairMode::PreferRaw,
-                _ => crate::image_format::RawJpegPairMode::Both,
-            };
-            if let Err(error) =
-                crate::image_format::set_raw_jpeg_pair_mode(&connection.borrow(), mode)
-            {
-                eprintln!("Could not save RAW + JPEG pair preference: {error}");
-                return;
-            }
-            formats_changed();
-        });
+    for (title, list) in [("Standard images", &standard), ("RAW formats", &raw)] {
+        let heading = gtk::Label::new(Some(title));
+        heading.set_halign(gtk::Align::Start);
+        heading.add_css_class("settings-section-title");
+        content.append(&heading);
+        content.append(list);
     }
-    append_row(
-        &list,
-        "RAW + JPEG pairs",
-        Some("When both files share the same folder and filename stem."),
-        Some(pair_mode.upcast_ref()),
-    );
-
-    content.append(&list);
     scroll_page(content)
+}
+
+/// The Sidebar style picker's position for the saved mode and rail width.
+fn sidebar_style_index(connection: &Connection) -> u32 {
+    if !saved_bool(connection, "compact-sidebar-enabled").unwrap_or(false) {
+        0
+    } else if crate::window::compact_sidebar_shows_titles(connection) {
+        1
+    } else {
+        2
+    }
 }
 
 fn sidebar_page(
     connection: Rc<RefCell<Connection>>,
     sidebar_changed: Rc<dyn Fn()>,
-    sidebar_mode_control: Rc<RefCell<glib::WeakRef<gtk::Switch>>>,
+    sidebar_mode_control: Rc<RefCell<glib::WeakRef<gtk::DropDown>>>,
 ) -> gtk::ScrolledWindow {
     let content = page_content(
         "Sidebar",
         "Choose which sections and destinations are shown in the sidebar.",
     );
     let list = settings_list();
-    let compact_toggle = gtk::Switch::new();
-    compact_toggle.set_valign(gtk::Align::Center);
-    sidebar_mode_control.borrow_mut().set(Some(&compact_toggle));
-    compact_toggle
-        .set_active(saved_bool(&connection.borrow(), "compact-sidebar-enabled").unwrap_or(false));
+    // Standard, or the compact rail with titles or icons only (the rail's
+    // width decides which; dragging it switches between the two too).
+    let style = gtk::DropDown::from_strings(&["Standard", "Compact with titles", "Compact icons only"]);
+    style.set_valign(gtk::Align::Center);
+    sidebar_mode_control.borrow_mut().set(Some(&style));
+    style.set_selected(sidebar_style_index(&connection.borrow()));
     {
         let connection = connection.clone();
         let sidebar_changed = sidebar_changed.clone();
-        compact_toggle.connect_active_notify(move |toggle| {
-            if let Err(error) = crate::db::set_setting(
-                &connection.borrow(),
+        style.connect_selected_notify(move |style| {
+            let chosen = style.selected();
+            // Programmatic syncs on reopening change nothing.
+            if chosen == sidebar_style_index(&connection.borrow()) {
+                return;
+            }
+            let connection = connection.borrow();
+            let saved = crate::db::set_setting(
+                &connection,
                 "compact-sidebar-enabled",
-                &toggle.is_active().to_string(),
-            ) {
-                eprintln!("Could not save compact sidebar preference: {error}");
+                if chosen == 0 { "false" } else { "true" },
+            )
+            .map_err(|error| error.to_string())
+            .and_then(|()| match chosen {
+                1 => crate::window::choose_compact_sidebar_titles(&connection, true),
+                2 => crate::window::choose_compact_sidebar_titles(&connection, false),
+                _ => Ok(()),
+            });
+            drop(connection);
+            if let Err(error) = saved {
+                eprintln!("Could not save the sidebar style: {error}");
                 return;
             }
             sidebar_changed();
@@ -492,52 +575,63 @@ fn sidebar_page(
     }
     append_row(
         &list,
-        "Compact sidebar",
-        Some("Use the compact navigation rail; each mode remembers its own width."),
-        Some(compact_toggle.upcast_ref()),
+        "Sidebar style",
+        Some("Standard sidebar, or the compact rail with titles or icons only."),
+        Some(style.upcast_ref()),
     );
-    for (title, subtitle, key) in [
+    prepend_row_icon(&list, Some("sidebar-show-symbolic"));
+    // Each option shows the icon the sidebar itself uses for it.
+    for (icon, title, subtitle, key) in [
         (
+            "folder-pictures-symbolic",
             "Library",
             "Show the Library section.",
             crate::sidebar::LIBRARY_VISIBLE_SETTING_KEY,
         ),
         (
+            "view-grid-symbolic",
             "Albums",
             "Show albums and the Albums section.",
             crate::sidebar::ALBUMS_VISIBLE_SETTING_KEY,
         ),
         (
+            "folder-symbolic",
             "Folders",
             "Show imported local folders.",
             crate::sidebar::FOLDERS_VISIBLE_SETTING_KEY,
         ),
         (
+            crate::sidebar::SHARED_ICON_NAME,
             "Shared",
             "Show registered network shares.",
             crate::sidebar::NETWORK_SHARES_VISIBLE_SETTING_KEY,
         ),
         (
+            "image-x-generic-symbolic",
             "All Photos",
             "Show All Photos in the Library section.",
             crate::sidebar::ALL_PHOTOS_VISIBLE_SETTING_KEY,
         ),
         (
+            "x-office-calendar-symbolic",
             "Recent",
             "Show Recent in the Library section.",
             crate::sidebar::RECENTLY_ADDED_VISIBLE_SETTING_KEY,
         ),
         (
+            "emote-love-symbolic",
             "Favourites",
             "Show Favourites in the Library section.",
             crate::sidebar::FAVOURITES_VISIBLE_SETTING_KEY,
         ),
         (
+            "starred-symbolic",
             "Ratings",
             "Show Ratings in the Library section.",
             crate::sidebar::RATINGS_VISIBLE_SETTING_KEY,
         ),
         (
+            "document-open-recent-symbolic",
             "History",
             "Show History in the Library section.",
             crate::sidebar::HISTORY_VISIBLE_SETTING_KEY,
@@ -562,6 +656,7 @@ fn sidebar_page(
             });
         }
         append_row(&list, title, Some(subtitle), Some(toggle.upcast_ref()));
+        prepend_row_icon(&list, Some(icon));
     }
     content.append(&list);
     scroll_page(content)
@@ -604,7 +699,7 @@ fn folders_page(
     let heading = gtk::Label::new(Some("Library folders"));
     heading.set_halign(gtk::Align::Start);
     heading.set_hexpand(true);
-    heading.add_css_class("heading");
+    heading.add_css_class("settings-section-title");
     content.append(&heading);
 
     let tree = settings_list();
@@ -622,12 +717,12 @@ fn folders_page(
         folder_watch_changed,
     );
 
-    let exclusions = gtk::Button::with_label("Manage Excluded Folders…");
+    let exclusions = gtk::Button::with_label("Manage Excluded folders…");
     exclusions.set_halign(gtk::Align::Start);
     exclusions.set_tooltip_text(Some("View or restore folders excluded from future scans"));
     exclusions.connect_clicked(move |button| {
         let dialog = adw::Dialog::builder()
-            .title("Excluded Folders")
+            .title("Excluded folders")
             .content_width(560)
             .content_height(420)
             .build();
@@ -645,7 +740,7 @@ fn folders_page(
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroll.set_vexpand(true);
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
         match crate::db::excluded_folders(&connection.borrow()) {
             Ok(paths) if paths.is_empty() => {
                 list.append(&gtk::Label::new(Some("No excluded folders")));
@@ -913,7 +1008,7 @@ fn albums_page(
     let heading = gtk::Label::new(Some("Albums in this library"));
     heading.set_halign(gtk::Align::Start);
     heading.set_hexpand(true);
-    heading.add_css_class("heading");
+    heading.add_css_class("settings-section-title");
     content.append(&heading);
 
     let albums = crate::db::albums(&connection.borrow()).unwrap_or_default();
@@ -939,7 +1034,7 @@ fn append_album_appearance(
     let heading = gtk::Label::new(Some("Appearance"));
     heading.set_halign(gtk::Align::Start);
     heading.set_hexpand(true);
-    heading.add_css_class("heading");
+    heading.add_css_class("settings-section-title");
     content.append(&heading);
 
     let list = settings_list();
@@ -956,7 +1051,7 @@ fn append_album_appearance(
         Some(bookshelf.upcast_ref()),
     );
 
-    let next_background = gtk::Button::with_label("Next Background");
+    let next_background = gtk::Button::with_label("Next background");
     next_background.set_valign(gtk::Align::Center);
     append_row(
         &list,
@@ -970,12 +1065,12 @@ fn append_album_appearance(
     album_covers.set_valign(gtk::Align::Center);
     append_row(
         &list,
-        "Album Covers",
+        "Album covers",
         Some("Show decorative covers around album thumbnails."),
         Some(album_covers.upcast_ref()),
     );
 
-    let next_covers = gtk::Button::with_label("Next Album Covers");
+    let next_covers = gtk::Button::with_label("Next Album covers");
     next_covers.set_valign(gtk::Align::Center);
     append_row(
         &list,
@@ -984,7 +1079,7 @@ fn append_album_appearance(
         Some(next_covers.upcast_ref()),
     );
 
-    let disable_all = gtk::Button::with_label("Disable All Themes");
+    let disable_all = gtk::Button::with_label("Disable all themes");
     disable_all.set_valign(gtk::Align::Center);
     disable_all.set_sensitive(appearance.bookshelf_enabled || appearance.covers_enabled);
     append_row(
@@ -994,7 +1089,7 @@ fn append_album_appearance(
         Some(disable_all.upcast_ref()),
     );
 
-    let reset_all = gtk::Button::with_label("Reset All Theme Settings");
+    let reset_all = gtk::Button::with_label("Reset all theme settings");
     reset_all.set_valign(gtk::Align::Center);
     reset_all.add_css_class("reset-all-themes-action");
     append_row(
@@ -1251,7 +1346,7 @@ fn library_page(
     let thumbnail_heading = gtk::Label::new(Some("Thumbnail cache"));
     thumbnail_heading.set_halign(gtk::Align::Start);
     thumbnail_heading.set_hexpand(true);
-    thumbnail_heading.add_css_class("heading");
+    thumbnail_heading.add_css_class("settings-section-title");
     content.append(&thumbnail_heading);
 
     let thumbnail_grid = gtk::Grid::new();
@@ -1388,6 +1483,88 @@ fn cleanup_result_text(cleanup: &crate::thumbnail::CacheCleanup) -> String {
     }
 }
 
+/// Progress of an availability count, as the worker reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AvailabilityCount {
+    Progress {
+        available: i64,
+        unavailable: i64,
+    },
+    Done {
+        available: i64,
+        unavailable: i64,
+        updated: String,
+    },
+    Failed(String),
+}
+
+/// Count which photos of the library at `database` can be reached, a page at
+/// a time, reporting after every page, then save the totals as the library's
+/// availability stats. Call it on a worker thread: one check can block for a
+/// long time on removable or network storage. Settings > Stats > Update and
+/// the refresh after an import both use it.
+fn count_library_availability(
+    database: &std::path::Path,
+    is_available: impl Fn(&str) -> bool,
+    report: impl Fn(AvailabilityCount),
+) {
+    const PAGE_SIZE: usize = 512;
+    let connection = match crate::db::open_existing(database) {
+        Ok(connection) => connection,
+        Err(error) => {
+            report(AvailabilityCount::Failed(format!("{error:#}")));
+            return;
+        }
+    };
+    let mut offset = 0usize;
+    let mut available = 0i64;
+    let mut unavailable = 0i64;
+    loop {
+        let page = match crate::db::photo_availability_page(&connection, PAGE_SIZE, offset) {
+            Ok(page) => page,
+            Err(error) => {
+                report(AvailabilityCount::Failed(format!("{error:#}")));
+                return;
+            }
+        };
+        if page.is_empty() {
+            break;
+        }
+        for (path, _folder_path) in &page {
+            if is_available(path) {
+                available += 1;
+            } else {
+                unavailable += 1;
+            }
+        }
+        offset += page.len();
+        report(AvailabilityCount::Progress {
+            available,
+            unavailable,
+        });
+    }
+    let updated = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    for (key, value) in [
+        (crate::db::LIBRARY_AVAILABLE_SETTING_KEY, available.to_string()),
+        (
+            crate::db::LIBRARY_UNAVAILABLE_SETTING_KEY,
+            unavailable.to_string(),
+        ),
+        (crate::db::LIBRARY_STATS_UPDATED_SETTING_KEY, updated.clone()),
+    ] {
+        if let Err(error) = crate::db::set_setting(&connection, key, &value) {
+            eprintln!("Could not save library stat {key}: {error}");
+        }
+    }
+    report(AvailabilityCount::Done {
+        available,
+        unavailable,
+        updated,
+    });
+}
+
+/// Settings > Stats > Update: count on a worker and show its progress. The
+/// labels are polled only while the count runs.
 fn schedule_availability_stats(
     connection: Rc<RefCell<Connection>>,
     available_label: gtk::Label,
@@ -1396,63 +1573,57 @@ fn schedule_availability_stats(
     update_button: gtk::Button,
     stats_running: Rc<Cell<bool>>,
 ) {
-    const PAGE_SIZE: usize = 256;
-    let mut offset = 0usize;
-    let mut available = 0i64;
-    let mut unavailable = 0i64;
-    glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
-        let page = match crate::db::photo_availability_page(&connection.borrow(), PAGE_SIZE, offset)
-        {
-            Ok(page) => page,
-            Err(error) => {
-                eprintln!("Could not update library availability stats: {error}");
-                stats_running.set(false);
-                update_button.set_sensitive(true);
+    let finish = move |button: &gtk::Button| {
+        stats_running.set(false);
+        button.set_sensitive(true);
+    };
+    let database = match crate::db::connection_path(&connection.borrow()) {
+        Ok(database) => database,
+        Err(error) => {
+            eprintln!("Could not update library availability stats: {error:#}");
+            updated.set_text("Could not update");
+            finish(&update_button);
+            return;
+        }
+    };
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        count_library_availability(&database, crate::source::cached_file_available, |count| {
+            let _ = sender.send(count);
+        });
+    });
+    glib::timeout_add_local(std::time::Duration::from_millis(100), move || loop {
+        match receiver.try_recv() {
+            Ok(AvailabilityCount::Progress {
+                available,
+                unavailable,
+            }) => {
+                available_label.set_text(&available.to_string());
+                unavailable_label.set_text(&unavailable.to_string());
+            }
+            Ok(AvailabilityCount::Done {
+                available,
+                unavailable,
+                updated: timestamp,
+            }) => {
+                available_label.set_text(&available.to_string());
+                unavailable_label.set_text(&unavailable.to_string());
+                updated.set_text(&timestamp);
+                finish(&update_button);
                 return glib::ControlFlow::Break;
             }
-        };
-        if page.is_empty() {
-            let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-            if let Err(error) = crate::db::set_setting(
-                &connection.borrow(),
-                crate::db::LIBRARY_AVAILABLE_SETTING_KEY,
-                &available.to_string(),
-            ) {
-                eprintln!("Could not save available library stat: {error}");
+            Ok(AvailabilityCount::Failed(error)) => {
+                eprintln!("Could not update library availability stats: {error}");
+                updated.set_text("Could not update");
+                finish(&update_button);
+                return glib::ControlFlow::Break;
             }
-            if let Err(error) = crate::db::set_setting(
-                &connection.borrow(),
-                crate::db::LIBRARY_UNAVAILABLE_SETTING_KEY,
-                &unavailable.to_string(),
-            ) {
-                eprintln!("Could not save unavailable library stat: {error}");
-            }
-            if let Err(error) = crate::db::set_setting(
-                &connection.borrow(),
-                crate::db::LIBRARY_STATS_UPDATED_SETTING_KEY,
-                &timestamp,
-            ) {
-                eprintln!("Could not save library stats timestamp: {error}");
-            }
-            updated.set_text(&timestamp);
-            stats_running.set(false);
-            update_button.set_sensitive(true);
-            return glib::ControlFlow::Break;
-        }
-
-        for (path, _folder_path) in &page {
-            let is_available = crate::source::cached_file_available(path);
-            if is_available {
-                available += 1;
-            } else {
-                unavailable += 1;
+            Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                finish(&update_button);
+                return glib::ControlFlow::Break;
             }
         }
-        offset += page.len();
-        available_label.set_text(&available.to_string());
-        unavailable_label.set_text(&unavailable.to_string());
-        updated.set_text("Updating…");
-        glib::ControlFlow::Continue
     });
 }
 
@@ -1460,65 +1631,20 @@ fn schedule_availability_stats(
 /// requiring the Settings window to be open. Filesystem/GIO probing is done on
 /// a worker thread; doing even paginated existence checks on GTK can hang when
 /// removable or network sources are slow.
-pub fn refresh_library_availability_stats(_connection: Rc<RefCell<Connection>>) {
-    let database = crate::db::connection_path(&_connection.borrow()).ok();
+pub fn refresh_library_availability_stats(connection: Rc<RefCell<Connection>>) {
+    let database = match crate::db::connection_path(&connection.borrow()) {
+        Ok(database) => database,
+        Err(error) => {
+            eprintln!("Could not open database for library availability stats: {error:#}");
+            return;
+        }
+    };
     std::thread::spawn(move || {
-        const PAGE_SIZE: usize = 512;
-        let connection = match database
-            .ok_or_else(|| anyhow::anyhow!("active library has no database path"))
-            .and_then(|database| crate::db::open_existing(&database))
-        {
-            Ok(connection) => connection,
-            Err(error) => {
-                eprintln!("Could not open database for library availability stats: {error}");
-                return;
+        count_library_availability(&database, crate::source::cached_file_available, |count| {
+            if let AvailabilityCount::Failed(error) = count {
+                eprintln!("Could not refresh library availability stats: {error}");
             }
-        };
-        let mut offset = 0usize;
-        let mut available = 0i64;
-        let mut unavailable = 0i64;
-        loop {
-            let page = match crate::db::photo_availability_page(&connection, PAGE_SIZE, offset) {
-                Ok(page) => page,
-                Err(error) => {
-                    eprintln!("Could not refresh library availability stats: {error}");
-                    return;
-                }
-            };
-            if page.is_empty() {
-                break;
-            }
-            for (path, _folder_path) in &page {
-                if crate::source::cached_file_available(path) {
-                    available += 1;
-                } else {
-                    unavailable += 1;
-                }
-            }
-            offset += page.len();
-        }
-        let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-        if let Err(error) = crate::db::set_setting(
-            &connection,
-            crate::db::LIBRARY_AVAILABLE_SETTING_KEY,
-            &available.to_string(),
-        ) {
-            eprintln!("Could not save available library stat: {error}");
-        }
-        if let Err(error) = crate::db::set_setting(
-            &connection,
-            crate::db::LIBRARY_UNAVAILABLE_SETTING_KEY,
-            &unavailable.to_string(),
-        ) {
-            eprintln!("Could not save unavailable library stat: {error}");
-        }
-        if let Err(error) = crate::db::set_setting(
-            &connection,
-            crate::db::LIBRARY_STATS_UPDATED_SETTING_KEY,
-            &timestamp,
-        ) {
-            eprintln!("Could not save library stats timestamp: {error}");
-        }
+        });
     });
 }
 
@@ -1633,6 +1759,32 @@ pub(crate) fn album_view_style(connection: &Connection) -> AlbumViewStyle {
         }
         _ => AlbumViewStyle::Default,
     }
+}
+
+/// `PIC_SETTINGS_TRACE` (or the `PICASA_TRACE` master switch): Settings
+/// opening times, cold (pages built) and warm (window reused).
+pub(crate) fn settings_trace_enabled() -> bool {
+    std::env::var_os("PIC_SETTINGS_TRACE").is_some() || std::env::var_os("PICASA_TRACE").is_some()
+}
+
+/// Log the time from `started` to the window's first painted frame.
+fn trace_first_frame(window: &adw::Window, started: std::time::Instant, kind: &'static str) {
+    let Some(clock) = window.frame_clock() else {
+        return;
+    };
+    let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::new(RefCell::new(None));
+    let handler_for_paint = handler.clone();
+    let clock_for_paint = clock.clone();
+    let id = clock.connect_after_paint(move |_| {
+        eprintln!(
+            "PIC_SETTINGS stage=first_frame open={kind} ms={:.1}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        if let Some(id) = handler_for_paint.borrow_mut().take() {
+            clock_for_paint.disconnect(id);
+        }
+    });
+    handler.replace(Some(id));
 }
 
 pub(crate) fn saved_bool(connection: &Connection, key: &str) -> Option<bool> {
@@ -1796,53 +1948,23 @@ fn christmas_theme_rank(id: &str) -> Option<u8> {
 fn themes_page(
     theme_engine: Rc<crate::window::theme::ThemeEngine>,
     connection: Rc<RefCell<Connection>>,
-    settings_window: adw::Window,
-    thumbnail_changed: Rc<dyn Fn()>,
     corner_pickers: Rc<CornerStylePickers>,
 ) -> (gtk::ScrolledWindow, Rc<dyn Fn()>) {
     let content = page_content("Themes", "Customize theme options.");
 
-    let corner_style = gtk::DropDown::from_strings(&["Rounded", "Balanced", "Square"]);
-    corner_style.set_valign(gtk::Align::Center);
-    *corner_pickers.themes.borrow_mut() = Some(corner_style.downgrade());
-    corner_pickers.refresh(&connection.borrow(), &theme_engine);
+    // Corner style lives in Interface > Thumbnails; a theme change only
+    // refreshes that picker.
     let refresh_corner_style: Rc<dyn Fn()> = {
         let engine = theme_engine.clone();
         let connection = connection.clone();
         let pickers = corner_pickers.clone();
         Rc::new(move || pickers.refresh(&connection.borrow(), &engine))
     };
-    {
-        let connection = connection.clone();
-        let settings_window = settings_window.clone();
-        let engine = theme_engine.clone();
-        let pickers = corner_pickers.clone();
-        corner_style.connect_selected_notify(move |dropdown| {
-            if pickers.syncing.get() {
-                return;
-            }
-            let style = CornerStyle::from_index(dropdown.selected());
-            if let Err(error) = crate::db::set_setting(
-                &connection.borrow(),
-                crate::db::CORNER_STYLE_SETTING_KEY,
-                style.setting_value(),
-            ) {
-                eprintln!("Could not save corner style: {error}");
-                return;
-            }
-            style.apply(&settings_window);
-            if let Some(parent) = settings_window.transient_for() {
-                apply_coverflow_corner_style(parent.upcast_ref(), style);
-            }
-            pickers.refresh(&connection.borrow(), &engine);
-            thumbnail_changed();
-        });
-    }
 
     // Appearance: one radio row per theme folder found in the themes folder. The
     // section is rebuilt from a fresh scan every time the settings window is
     // presented, so new folders appear without a restart.
-    let appearance_section = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    let appearance_section = gtk::Box::new(gtk::Orientation::Vertical, 8);
     appearance_section.set_hexpand(true);
     content.append(&appearance_section);
     let rebuild_appearance: Rc<dyn Fn()> = {
@@ -1859,7 +1981,7 @@ fn themes_page(
             heading.set_halign(gtk::Align::Start);
             heading.set_hexpand(true);
             heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            heading.add_css_class("heading");
+            heading.add_css_class("settings-section-title");
             section.append(&heading);
 
             let mut main_themes = Vec::new();
@@ -1888,40 +2010,39 @@ fn themes_page(
             dark_themes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
             let groups = [
                 ("Main", main_themes),
-                ("Christmas Collection", christmas_themes),
+                ("Christmas collection", christmas_themes),
                 ("Light", light_themes),
                 ("Dark", dark_themes),
             ];
             let has_themes = groups.iter().any(|(_, themes)| !themes.is_empty());
-            let list = settings_list();
-            list.set_selection_mode(gtk::SelectionMode::Single);
-            list.add_css_class("settings-theme-list");
+            // Compact selector: per category a heading over a flow of small
+            // tiles, two columns where they fit and one when narrow.
             let mut group_leader: Option<gtk::CheckButton> = None;
-            let mut theme_rows = Vec::new();
             for (title, themes) in groups {
                 if themes.is_empty() {
                     continue;
                 }
-                let heading_row = gtk::ListBoxRow::new();
-                heading_row.set_selectable(false);
-                heading_row.set_focusable(false);
                 let heading = gtk::Label::new(Some(title));
                 heading.set_halign(gtk::Align::Start);
-                heading.set_margin_start(12);
-                heading.set_margin_top(12);
-                heading.set_margin_bottom(4);
-                heading.add_css_class("heading");
-                heading_row.set_child(Some(&heading));
-                list.append(&heading_row);
-
+                heading.add_css_class("settings-section-title");
+                section.append(&heading);
+                let flow = gtk::FlowBox::new();
+                flow.add_css_class("settings-theme-list");
+                flow.set_selection_mode(gtk::SelectionMode::None);
+                flow.set_homogeneous(true);
+                flow.set_min_children_per_line(1);
+                flow.set_max_children_per_line(2);
+                flow.set_column_spacing(8);
+                flow.set_row_spacing(8);
+                flow.set_activate_on_single_click(true);
+                let mut tiles = Vec::new();
                 for theme in &themes {
-                    // Radio indicator only: the row title already shows the name.
-                    // A second label here doubles the row min-width and overflows
-                    // the Settings window on long theme names.
+                    // Radio indicator only: the tile already shows the name.
                     let check = gtk::CheckButton::new();
                     check.set_valign(gtk::Align::Center);
-                    // Keep one keyboard stop per theme, on the full row.
+                    // One keyboard stop per theme, on the tile.
                     check.set_focusable(false);
+                    check.set_can_target(false);
                     check.set_tooltip_text(Some(&theme.id));
                     if let Some(leader) = group_leader.as_ref() {
                         check.set_group(Some(leader));
@@ -1931,32 +2052,36 @@ fn themes_page(
                     // Set the active state before connecting the handler so a
                     // rebuild never re-applies the already-active theme.
                     check.set_active(theme.id == engine.active_id());
-                    append_row(&list, &theme.name, None, Some(check.upcast_ref()));
-                    let row = list
-                        .last_child()
-                        .and_then(|child| child.downcast::<gtk::ListBoxRow>().ok())
-                        .expect("theme row was just appended");
-                    row.add_css_class("theme-option-row");
+                    let name = gtk::Label::new(Some(&theme.name));
+                    name.set_xalign(0.0);
+                    name.set_hexpand(true);
+                    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    // A capped natural width: every category then switches
+                    // between two columns and one at the same page width.
+                    name.set_max_width_chars(14);
+                    let tile = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                    tile.append(&theme_swatch(&theme.css, theme.dark));
+                    tile.append(&name);
+                    tile.append(&check);
+                    let child = gtk::FlowBoxChild::new();
+                    child.set_child(Some(&tile));
+                    child.add_css_class("theme-option-row");
+                    child.set_size_request(240, -1);
+                    child.update_property(&[gtk::accessible::Property::Label(&theme.name)]);
                     if check.is_active() {
-                        row.add_css_class("theme-active");
+                        child.add_css_class("theme-active");
                     }
-                    row.set_activatable(true);
-                    row.set_focusable(true);
                     {
                         let engine = engine.clone();
                         let theme = theme.clone();
-                        let row = row.downgrade();
-                        let list = list.downgrade();
+                        let child = child.downgrade();
                         let refresh_corner_style = refresh_corner_style.clone();
                         check.connect_toggled(move |button| {
-                            if let Some(row) = row.upgrade() {
+                            if let Some(child) = child.upgrade() {
                                 if button.is_active() {
-                                    row.add_css_class("theme-active");
-                                    if let Some(list) = list.upgrade() {
-                                        list.select_row(Some(&row));
-                                    }
+                                    child.add_css_class("theme-active");
                                 } else {
-                                    row.remove_css_class("theme-active");
+                                    child.remove_css_class("theme-active");
                                 }
                             }
                             if button.is_active() {
@@ -1965,49 +2090,105 @@ fn themes_page(
                             }
                         });
                     }
-                    let row_check = check.clone();
-                    row.connect_activate(move |_| row_check.set_active(true));
-
-                    // Treat Enter as the row's explicit activation key. The
-                    // controller is on the row so it works regardless of which
-                    // child GTK has focused inside the theme row.
-                    let enter_check = check.clone();
-                    let keys = gtk::EventControllerKey::new();
-                    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-                    keys.connect_key_pressed(move |_, key, _, _| {
-                        if matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter) {
-                            enter_check.set_active(true);
-                            gtk::glib::Propagation::Stop
-                        } else {
-                            gtk::glib::Propagation::Proceed
-                        }
-                    });
-                    row.add_controller(keys);
-                    theme_rows.push((row, check));
+                    flow.append(&child);
+                    tiles.push((child, check));
                 }
+                // Click, Enter or Space on a tile chooses its theme.
+                flow.connect_child_activated(move |_, activated| {
+                    if let Some((_, check)) = tiles.iter().find(|(child, _)| child == activated) {
+                        check.set_active(true);
+                    }
+                });
+                section.append(&flow);
             }
-            list.connect_row_selected(move |_, selected| {
-                if let Some((_, check)) = theme_rows.iter().find(|(row, _)| Some(row) == selected) {
-                    check.set_active(true);
-                }
-            });
-            append_empty_state(&list, "No themes found in the themes folder", !has_themes);
-
-            section.append(&list);
+            if !has_themes {
+                let empty = gtk::Label::new(Some("No themes found in the themes folder"));
+                empty.set_halign(gtk::Align::Start);
+                empty.add_css_class("dim-label");
+                section.append(&empty);
+            }
         })
     };
     rebuild_appearance();
 
-    let corner_list = settings_list();
-    append_row(
-        &corner_list,
-        "Corner style",
-        Some("Choose the shape for themes without a corner preference. Terminal uses Square automatically."),
-        Some(corner_style.upcast_ref()),
-    );
-    content.append(&corner_list);
-
     (scroll_page(content), rebuild_appearance)
+}
+
+/// A theme's preview colours from its own `@define-color` lines: accent,
+/// header bar and window background. Neutral defaults stand in for any the
+/// theme leaves to GTK.
+fn theme_swatch_colors(css: &str, dark: bool) -> [gtk::gdk::RGBA; 3] {
+    let mut defined = std::collections::HashMap::new();
+    for line in css.lines() {
+        let Some(rest) = line.trim().strip_prefix("@define-color ") else {
+            continue;
+        };
+        let mut parts = rest.splitn(2, char::is_whitespace);
+        if let (Some(name), Some(value)) = (parts.next(), parts.next()) {
+            defined.insert(name, value.trim().trim_end_matches(';').trim());
+        }
+    }
+    let resolve = |names: &[&str]| {
+        names.iter().find_map(|name| {
+            let mut value = *defined.get(name)?;
+            for _ in 0..6 {
+                match value.strip_prefix('@') {
+                    Some(next) => value = defined.get(next)?,
+                    None => return gtk::gdk::RGBA::parse(value).ok(),
+                }
+            }
+            None
+        })
+    };
+    let fallback = |light: &str, dark_value: &str| {
+        gtk::gdk::RGBA::parse(if dark { dark_value } else { light }).expect("valid colour")
+    };
+    [
+        resolve(&["accent_bg_color", "pic_button_color", "accent_color"])
+            .unwrap_or_else(|| fallback("#3584e4", "#3584e4")),
+        resolve(&["headerbar_bg_color", "pic_bar_color"])
+            .unwrap_or_else(|| fallback("#ebebeb", "#303030")),
+        resolve(&["window_bg_color", "pic_background_color", "view_bg_color"])
+            .unwrap_or_else(|| fallback("#fafafa", "#242424")),
+    ]
+}
+
+/// A small rounded preview: an accent band beside the bar and window colours.
+fn theme_swatch(css: &str, dark: bool) -> gtk::DrawingArea {
+    let [accent, bar, window] = theme_swatch_colors(css, dark);
+    let swatch = gtk::DrawingArea::new();
+    swatch.set_content_width(26);
+    swatch.set_content_height(18);
+    swatch.set_valign(gtk::Align::Center);
+    swatch.add_css_class("theme-swatch");
+    swatch.set_draw_func(move |_, cr, width, height| {
+        let (w, h) = (f64::from(width), f64::from(height));
+        let r = 4.0;
+        cr.new_sub_path();
+        cr.arc(w - r, r, r, -std::f64::consts::FRAC_PI_2, 0.0);
+        cr.arc(w - r, h - r, r, 0.0, std::f64::consts::FRAC_PI_2);
+        cr.arc(r, h - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+        cr.arc(r, r, r, std::f64::consts::PI, 1.5 * std::f64::consts::PI);
+        cr.close_path();
+        cr.clip_preserve();
+        let band = |color: &gtk::gdk::RGBA, x: f64, width: f64, y: f64, height: f64| {
+            cr.set_source_rgba(
+                f64::from(color.red()),
+                f64::from(color.green()),
+                f64::from(color.blue()),
+                f64::from(color.alpha()),
+            );
+            cr.rectangle(x, y, width, height);
+            let _ = cr.fill();
+        };
+        band(&window, 0.0, w, 0.0, h);
+        band(&bar, w * 0.38, w, 0.0, h * 0.34);
+        band(&accent, 0.0, w * 0.38, 0.0, h);
+        cr.set_source_rgba(0.5, 0.5, 0.5, 0.35);
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+    });
+    swatch
 }
 
 fn apply_coverflow_corner_style(widget: &gtk::Widget, style: CornerStyle) {
@@ -2037,6 +2218,7 @@ fn interface_page(
         zoom_animations_changed,
         clear_saved_views,
         None,
+        None,
     )
 }
 
@@ -2052,9 +2234,12 @@ fn interface_page_with_corner_style(
     zoom_animations_changed: Rc<dyn Fn()>,
     clear_saved_views: Rc<dyn Fn()>,
     start_on_home: Option<StartOnHomeControl>,
+    pairs_changed: Option<Rc<dyn Fn()>>,
 ) -> gtk::ScrolledWindow {
     let content = page_content("Interface", "Customize thumbnails and interface effects.");
 
+    // Shown in the Thumbnails section below.
+    let mut corner_row: Option<gtk::DropDown> = None;
     if let Some((settings_window, theme_engine, corner_pickers)) = corner_context {
         let corner_style = gtk::DropDown::from_strings(&["Rounded", "Balanced", "Square"]);
         corner_style.set_valign(gtk::Align::Center);
@@ -2079,21 +2264,16 @@ fn interface_page_with_corner_style(
                     eprintln!("Could not save corner style: {error}");
                     return;
                 }
-                theme_engine
-                    .effective_corner_style()
-                    .apply(&settings_window);
+                let effective = theme_engine.effective_corner_style();
+                effective.apply(&settings_window);
+                if let Some(parent) = settings_window.transient_for() {
+                    apply_coverflow_corner_style(parent.upcast_ref(), effective);
+                }
                 pickers.refresh(&connection.borrow(), &theme_engine);
                 thumbnail_changed();
             });
         }
-        let corner_list = settings_list();
-        append_row(
-            &corner_list,
-            "Corner style",
-            Some("Default shape for themes without a corner preference."),
-            Some(corner_style.upcast_ref()),
-        );
-        content.append(&corner_list);
+        corner_row = Some(corner_style);
     }
 
     if let Some(control) = start_on_home {
@@ -2134,10 +2314,26 @@ fn interface_page_with_corner_style(
     thumbnail_heading.set_halign(gtk::Align::Start);
     thumbnail_heading.set_hexpand(true);
     thumbnail_heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    thumbnail_heading.add_css_class("heading");
+    thumbnail_heading.add_css_class("settings-section-title");
     content.append(&thumbnail_heading);
 
     let thumbnail_list = settings_list();
+    if let Some(corner_style) = &corner_row {
+        append_row(
+            &thumbnail_list,
+            "Corner style",
+            Some("Shape of thumbnails and panels for themes without a corner preference. Terminal uses Square."),
+            Some(corner_style.upcast_ref()),
+        );
+    }
+    if let Some(pairs_changed) = pairs_changed {
+        append_row(
+            &thumbnail_list,
+            "RAW + JPEG pairs",
+            Some("When both files share the same folder and filename stem."),
+            Some(raw_jpeg_pair_picker(connection.clone(), pairs_changed).upcast_ref()),
+        );
+    }
     let fit_whole_photo = gtk::Switch::new();
     fit_whole_photo.set_valign(gtk::Align::Center);
     fit_whole_photo.set_active(
@@ -2272,7 +2468,7 @@ fn interface_page_with_corner_style(
     effects_heading.set_halign(gtk::Align::Start);
     effects_heading.set_hexpand(true);
     effects_heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    effects_heading.add_css_class("heading");
+    effects_heading.add_css_class("settings-section-title");
     content.append(&effects_heading);
 
     let effects_list = settings_list();
@@ -2327,60 +2523,283 @@ fn package_type() -> &'static str {
     }
 }
 
-fn about_page() -> gtk::ScrolledWindow {
-    let content = page_content(
-        "PIC — Personal Image Catalogue",
-        "Miss Picasa or classic iPhoto? PIC brings that familiar photo-library experience to Linux.",
+/// The project's public pages (verified 2026-12-07: repository, releases,
+/// issue tracker with issues enabled, MIT licence file, contributors).
+const PROJECT_URL: &str = "https://github.com/froggy744/PIC";
+
+fn open_link(widget: &impl IsA<gtk::Widget>, url: &str) {
+    let parent = widget.root().and_downcast::<gtk::Window>();
+    gtk::UriLauncher::new(url).launch(
+        parent.as_ref(),
+        None::<&gio::Cancellable>,
+        |result| {
+            if let Err(error) = result {
+                eprintln!("Could not open link: {error}");
+            }
+        },
     );
-
-    let description = gtk::Label::new(Some(
-        "A free, open-source photo manager and editor built with Rust, GTK4 and libadwaita. \
-         Browse, organise and edit your own collection with a fast, lightweight, \
-         local-first app inspired by the classics.",
-    ));
-    description.set_xalign(0.0);
-    description.set_wrap(true);
-    description.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    description.set_selectable(true);
-    content.append(&description);
-
-    let disclaimer = gtk::Label::new(Some(
-        "Independent project. Not affiliated with Google or Apple.",
-    ));
-    disclaimer.set_xalign(0.0);
-    disclaimer.set_wrap(true);
-    disclaimer.add_css_class("dim-label");
-    content.append(&disclaimer);
-
-    let list = settings_list();
-    append_row(&list, "Version", Some(env!("CARGO_PKG_VERSION")), None);
-    append_row(&list, "Build", Some(env!("PIC_BUILD_REVISION")), None);
-    append_row(&list, "Build date", Some(env!("PIC_BUILD_DATE")), None);
-    append_row(&list, "Package", Some(package_type()), None);
-    append_row(&list, "Architecture", Some(std::env::consts::ARCH), None);
-    content.append(&list);
-    scroll_page(content)
 }
 
+fn about_page() -> gtk::ScrolledWindow {
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    content.add_css_class("settings-page-body");
+    content.add_css_class("about-page");
+    content.update_property(&[gtk::accessible::Property::Label("About PIC")]);
+    {
+        let margin = 24;
+        content.set_margin_top(margin);
+        content.set_margin_bottom(margin);
+        content.set_margin_start(margin);
+        content.set_margin_end(margin);
+    }
+    let centred = |text: &str, classes: &[&str]| {
+        let label = gtk::Label::new(Some(text));
+        label.set_justify(gtk::Justification::Center);
+        label.set_wrap(true);
+        label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        for class in classes {
+            label.add_css_class(class);
+        }
+        label
+    };
+
+    // Identity: logo, name, tagline, version.
+    let identity = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    identity.set_halign(gtk::Align::Center);
+    // The PIC logo, in the variant that suits the page colour (as on Home).
+    let brand = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    brand.set_halign(gtk::Align::Center);
+    brand.set_margin_bottom(8);
+    let mut logos = Vec::new();
+    for (svg, white) in [
+        (include_bytes!("../logo/logo-big-SVG.svg").as_slice(), true),
+        (include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(), false),
+    ] {
+        let picture = gtk::Picture::new();
+        crate::library_home::set_brand_logo(&picture, svg, 144);
+        picture.set_can_shrink(false);
+        picture.set_accessible_role(gtk::AccessibleRole::Presentation);
+        picture.set_visible(white == libadwaita::StyleManager::default().is_dark());
+        brand.append(&picture);
+        logos.push((picture.downgrade(), white));
+    }
+    // Light text means a dark page. Settings sits on the window colour, not
+    // the photo page colour Home checks. Checked whenever the page shows,
+    // again once its styles settle, and when the system switches between
+    // light and dark while Settings is open.
+    let pick: Rc<dyn Fn(&gtk::Box)> = Rc::new(move |brand| {
+        let text = brand.color();
+        let dark = 0.2126 * text.red() + 0.7152 * text.green() + 0.0722 * text.blue() > 0.5;
+        for (picture, white) in &logos {
+            if let Some(picture) = picture.upgrade() {
+                picture.set_visible(*white == dark);
+            }
+        }
+    });
+    {
+        let pick = pick.clone();
+        brand.connect_map(move |brand| {
+            pick(brand);
+            let pick = pick.clone();
+            let brand = brand.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(brand) = brand.upgrade() {
+                    pick(&brand);
+                }
+            });
+        });
+    }
+    {
+        let brand = brand.downgrade();
+        libadwaita::StyleManager::default().connect_dark_notify(move |_| {
+            let pick = pick.clone();
+            let brand = brand.clone();
+            // After the new colours apply.
+            glib::idle_add_local_once(move || {
+                if let Some(brand) = brand.upgrade() {
+                    pick(&brand);
+                }
+            });
+        });
+    }
+    // The logo artwork already spells out "Personal Image Catalogue".
+    brand.update_property(&[gtk::accessible::Property::Label(
+        "PIC — Personal Image Catalogue",
+    )]);
+    identity.append(&brand);
+    identity.append(&centred(
+        "A modern home for your photo collection.",
+        &["dim-label"],
+    ));
+    let version = gtk::Label::new(Some(&format!("Version {}", env!("CARGO_PKG_VERSION"))));
+    version.set_halign(gtk::Align::Center);
+    version.set_margin_top(4);
+    version.add_css_class("about-version");
+    identity.append(&version);
+    content.append(&identity);
+
+    let description = centred(
+        "A fast, lightweight, open-source photo manager and editor for Linux. \
+         Inspired by Picasa and classic iPhoto, built for today.",
+        &[],
+    );
+    description.set_max_width_chars(72);
+    description.set_halign(gtk::Align::Center);
+    content.append(&description);
+
+    // Project links: the repository is the primary action.
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    actions.set_halign(gtk::Align::Center);
+    for (icon, label, path, primary) in [
+        ("web-browser-symbolic", "GitHub", "", true),
+        ("package-x-generic-symbolic", "Releases", "/releases", false),
+        ("dialog-warning-symbolic", "Report issue", "/issues/new", false),
+    ] {
+        let button = gtk::Button::new();
+        let inner = adw::ButtonContent::new();
+        inner.set_icon_name(icon);
+        inner.set_label(label);
+        button.set_child(Some(&inner));
+        button.add_css_class("pill");
+        button.add_css_class("about-link-button");
+        if primary {
+            button.add_css_class("suggested-action");
+        }
+        let url = format!("{PROJECT_URL}{path}");
+        button.set_tooltip_text(Some(&url));
+        button.connect_clicked(move |button| open_link(button, &url));
+        actions.append(&button);
+    }
+    content.append(&actions);
+    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+    // Build information: aligned label/value rows and one copy action.
+    let build_title = gtk::Label::new(Some("Build information"));
+    build_title.set_xalign(0.0);
+    build_title.add_css_class("settings-section-title");
+    build_title.set_accessible_role(gtk::AccessibleRole::Heading);
+    content.append(&build_title);
+    let facts = [
+        ("Version", env!("CARGO_PKG_VERSION")),
+        ("Build", env!("PIC_BUILD_REVISION")),
+        ("Build date", env!("PIC_BUILD_DATE")),
+        ("Package", package_type()),
+        ("Architecture", std::env::consts::ARCH),
+        ("Framework", "Rust · GTK4 · libadwaita"),
+    ];
+    let grid = gtk::Grid::new();
+    grid.set_row_spacing(4);
+    grid.set_column_spacing(16);
+    for (row, (caption, value)) in facts.iter().enumerate() {
+        let caption = gtk::Label::new(Some(caption));
+        caption.set_xalign(0.0);
+        caption.set_hexpand(true);
+        caption.add_css_class("dim-label");
+        let value = gtk::Label::new(Some(value));
+        value.set_xalign(1.0);
+        value.set_selectable(true);
+        value.add_css_class("numeric");
+        grid.attach(&caption, 0, row as i32, 1, 1);
+        grid.attach(&value, 1, row as i32, 1, 1);
+    }
+    let copy = gtk::Button::new();
+    let copy_content = adw::ButtonContent::new();
+    copy_content.set_icon_name("edit-copy-symbolic");
+    copy_content.set_label("Copy build information");
+    copy.set_child(Some(&copy_content));
+    copy.add_css_class("flat");
+    copy.set_halign(gtk::Align::End);
+    {
+        let text = facts
+            .iter()
+            .map(|(caption, value)| format!("{caption}: {value}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let copy_content = copy_content.downgrade();
+        copy.connect_clicked(move |button| {
+            button.clipboard().set_text(&text);
+            if let Some(label) = copy_content.upgrade() {
+                label.set_label("Copied");
+                let label = label.downgrade();
+                glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
+                    if let Some(label) = label.upgrade() {
+                        label.set_label("Copy build information");
+                    }
+                });
+            }
+        });
+    }
+    let build = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    build.add_css_class("about-build");
+    build.append(&grid);
+    build.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    build.append(&copy);
+    content.append(&build);
+
+    // Licence and community.
+    let links = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    links.set_halign(gtk::Align::Center);
+    let link_items = [
+        ("Source code", PROJECT_URL.to_owned()),
+        ("MIT licence", format!("{PROJECT_URL}/blob/main/LICENSE")),
+        ("Contributors", format!("{PROJECT_URL}/graphs/contributors")),
+        ("Issues", format!("{PROJECT_URL}/issues")),
+    ];
+    for (index, (label, url)) in link_items.iter().enumerate() {
+        if index > 0 {
+            let dot = gtk::Label::new(Some("·"));
+            dot.add_css_class("dim-label");
+            links.append(&dot);
+        }
+        let link = gtk::LinkButton::with_label(url, label);
+        link.set_tooltip_text(Some(url));
+        links.append(&link);
+    }
+    content.append(&links);
+    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+    // Closing line and the independent-project disclaimer.
+    let footer = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    footer.set_halign(gtk::Align::Center);
+    let love = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    love.set_halign(gtk::Align::Center);
+    love.append(&gtk::Image::from_icon_name("emote-love-symbolic"));
+    love.append(&gtk::Label::new(Some("Built for the love of photography.")));
+    footer.append(&love);
+    footer.append(&centred("Free · Open source · Local-first", &["dim-label"]));
+    footer.append(&centred(
+        "Independent project. Not affiliated with Google or Apple.",
+        &["dim-label"],
+    ));
+    content.append(&footer);
+
+    let clamp = adw::Clamp::new();
+    clamp.set_maximum_size(640);
+    clamp.set_child(Some(&content));
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller.set_child(Some(&clamp));
+    scroller
+}
+
+/// A Settings page body. The page title is shown by the window's content
+/// header (`shell::PAGES`); the body opens with the page's description.
 fn page_content(title: &str, subtitle: &str) -> gtk::Box {
     let content = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    content.add_css_class("settings-page-body");
     content.set_hexpand(true);
-    content.set_margin_top(28);
-    content.set_margin_bottom(28);
-    content.set_margin_start(28);
-    content.set_margin_end(28);
-    let title = gtk::Label::new(Some(title));
-    title.set_xalign(0.0);
-    title.set_hexpand(true);
-    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    title.add_css_class("title-1");
+    content.set_margin_top(24);
+    content.set_margin_bottom(24);
+    content.set_margin_start(24);
+    content.set_margin_end(24);
+    content.update_property(&[gtk::accessible::Property::Label(title)]);
     let subtitle = gtk::Label::new(Some(subtitle));
     subtitle.set_xalign(0.0);
     subtitle.set_hexpand(true);
     subtitle.set_wrap(true);
     subtitle.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     subtitle.add_css_class("dim-label");
-    content.append(&title);
+    subtitle.add_css_class("settings-page-description");
     content.append(&subtitle);
     content
 }
@@ -2393,6 +2812,30 @@ fn settings_list() -> gtk::ListBox {
     list
 }
 
+/// Put `icon` at the start of the list's last row, so an option shows the
+/// icon of the control it is about. `None` keeps the space, so titles align.
+fn prepend_row_icon(list: &gtk::ListBox, icon: Option<&str>) {
+    let Some(row_box) = list
+        .last_child()
+        .and_downcast::<gtk::ListBoxRow>()
+        .and_then(|row| row.child())
+        .and_downcast::<gtk::Box>()
+    else {
+        return;
+    };
+    let image = gtk::Image::new();
+    if let Some(icon) = icon {
+        image.set_icon_name(Some(icon));
+    }
+    image.set_pixel_size(16);
+    // Level with the title line, with or without a subtitle below it.
+    image.set_valign(gtk::Align::Start);
+    image.set_margin_top(1);
+    image.add_css_class("settings-row-icon");
+    image.set_accessible_role(gtk::AccessibleRole::Presentation);
+    row_box.prepend(&image);
+}
+
 fn append_row(
     list: &gtk::ListBox,
     title: &str,
@@ -2403,8 +2846,8 @@ fn append_row(
     row.set_activatable(false);
     let box_ = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     box_.set_hexpand(true);
-    box_.set_margin_top(10);
-    box_.set_margin_bottom(10);
+    box_.set_margin_top(12);
+    box_.set_margin_bottom(12);
     box_.set_margin_start(12);
     box_.set_margin_end(12);
     let labels = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -2455,7 +2898,12 @@ fn scroll_page(content: gtk::Box) -> gtk::ScrolledWindow {
     scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroll.set_hexpand(true);
     scroll.set_vexpand(true);
-    scroll.set_child(Some(&content));
+    // Form pages keep a readable line length on wide screens.
+    let clamp = adw::Clamp::new();
+    clamp.set_maximum_size(880);
+    clamp.set_tightening_threshold(640);
+    clamp.set_child(Some(&content));
+    scroll.set_child(Some(&clamp));
     scroll
 }
 
@@ -2488,7 +2936,94 @@ fn format_count(value: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{cleanup_result_text, format_bytes, format_count};
+    use super::{
+        cleanup_result_text, count_library_availability, format_bytes, format_count,
+        AvailabilityCount,
+    };
+    use std::cell::RefCell;
+
+    #[test]
+    fn availability_count_reports_each_page_and_saves_the_totals() {
+        let database = std::env::temp_dir().join(format!(
+            "pic-availability-count-{}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&database);
+        {
+            let connection = crate::db::open(&database).unwrap();
+            for index in 0..600 {
+                let path = format!("/photos/{index}.jpg");
+                crate::db::upsert_photo(
+                    &connection,
+                    std::path::Path::new(&path),
+                    None,
+                    &Default::default(),
+                )
+                .unwrap();
+            }
+        }
+        let reports = RefCell::new(Vec::new());
+        // Every third photo is "offline".
+        count_library_availability(
+            &database,
+            |path| {
+                let number: u32 = path
+                    .trim_start_matches("/photos/")
+                    .trim_end_matches(".jpg")
+                    .parse()
+                    .unwrap();
+                number % 3 != 0
+            },
+            |count| reports.borrow_mut().push(count),
+        );
+        let reports = reports.into_inner();
+        assert_eq!(
+            reports[0],
+            AvailabilityCount::Progress {
+                available: 341,
+                unavailable: 171
+            },
+            "first page of 512"
+        );
+        let Some(AvailabilityCount::Done {
+            available,
+            unavailable,
+            ..
+        }) = reports.last().cloned()
+        else {
+            panic!("count did not finish: {reports:?}");
+        };
+        assert_eq!((available, unavailable), (400, 200));
+        let connection = crate::db::open_existing(&database).unwrap();
+        assert_eq!(
+            crate::db::setting(&connection, crate::db::LIBRARY_AVAILABLE_SETTING_KEY)
+                .unwrap()
+                .as_deref(),
+            Some("400")
+        );
+        assert_eq!(
+            crate::db::setting(&connection, crate::db::LIBRARY_UNAVAILABLE_SETTING_KEY)
+                .unwrap()
+                .as_deref(),
+            Some("200")
+        );
+        drop(connection);
+        let _ = std::fs::remove_file(&database);
+    }
+
+    #[test]
+    fn availability_count_reports_a_missing_library_as_failed() {
+        let reports = RefCell::new(Vec::new());
+        count_library_availability(
+            std::path::Path::new("/nonexistent/pic-library.db"),
+            |_| true,
+            |count| reports.borrow_mut().push(count),
+        );
+        assert!(matches!(
+            reports.into_inner().as_slice(),
+            [AvailabilityCount::Failed(_)]
+        ));
+    }
 
     #[test]
     fn byte_sizes_are_human_readable() {
@@ -2885,10 +3420,10 @@ mod tests {
                 .filter_map(|button| button.label())
                 .collect::<Vec<_>>(),
             [
-                "Next Background",
-                "Next Album Covers",
-                "Disable All Themes",
-                "Reset All Theme Settings",
+                "Next background",
+                "Next Album covers",
+                "Disable all themes",
+                "Reset all theme settings",
             ],
         );
         // Switch order: three thumbnail toggles, zoom animations, then

@@ -35,6 +35,54 @@ pub struct LibraryEntry {
     pub last_automatic_backup: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub last_backup_signature: Option<String>,
+    /// Settings > Libraries favourite: listed first in the library switcher.
+    /// Written only when set, so a registry without flags stays byte-equal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
+    /// Archived libraries stay registered but leave the library switcher and
+    /// the default Library Manager view.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
+}
+
+impl LibraryEntry {
+    fn new(path: PathBuf, name: String, description: String) -> Self {
+        Self {
+            id: library_id(&path),
+            name,
+            description,
+            path,
+            last_automatic_backup: None,
+            last_backup_signature: None,
+            favorite: false,
+            archived: false,
+        }
+    }
+}
+
+/// Where a registered library's database stands on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryAvailability {
+    /// The database file is there.
+    Present,
+    /// The folder that holds the database is missing: a drive or network
+    /// share that is not mounted.
+    Offline,
+    /// The folder is there but the database file is not (moved or deleted).
+    Missing,
+}
+
+/// One `stat` of the database and, if that fails, of its folder. Never opens
+/// the database. Can block on a dead network mount, so call it off the GTK
+/// thread.
+pub fn library_availability(path: &Path) -> LibraryAvailability {
+    if path.is_file() {
+        LibraryAvailability::Present
+    } else if path.parent().is_some_and(Path::is_dir) {
+        LibraryAvailability::Missing
+    } else {
+        LibraryAvailability::Offline
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -42,6 +90,63 @@ struct LibraryRegistry {
     version: u32,
     current: String,
     libraries: Vec<LibraryEntry>,
+}
+
+/// A Library Manager mark on one registered library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryMark {
+    Favorite(bool),
+    Archived(bool),
+}
+
+impl LibraryRegistry {
+    fn mark(&mut self, id: &str, mark: LibraryMark) -> Result<LibraryEntry> {
+        let library = self
+            .libraries
+            .iter_mut()
+            .find(|library| library.id == id)
+            .context("library is no longer registered")?;
+        match mark {
+            LibraryMark::Favorite(value) => library.favorite = value,
+            LibraryMark::Archived(value) => library.archived = value,
+        }
+        Ok(library.clone())
+    }
+
+    /// Unregister one library. Only the registry entry goes; the database
+    /// file and the photos it lists are never touched. The open library
+    /// cannot be removed.
+    fn remove(&mut self, id: &str, active_path: &Path) -> Result<LibraryEntry> {
+        let index = self
+            .libraries
+            .iter()
+            .position(|library| library.id == id)
+            .context("library is no longer registered")?;
+        if self.libraries[index].path == active_path || self.current == id {
+            anyhow::bail!("the open library cannot be removed; open another library first");
+        }
+        Ok(self.libraries.remove(index))
+    }
+}
+
+/// Set a favourite or archive mark and save the registry.
+pub fn mark_library(id: &str, mark: LibraryMark) -> Result<LibraryEntry> {
+    let _guard = registry_lock()?;
+    let mut registry = load_or_create_registry()?;
+    let updated = registry.mark(id, mark)?;
+    save_registry(&registry)?;
+    Ok(updated)
+}
+
+/// Remove one library from PIC's list. Its database file stays on disk and
+/// can be added again with Open Existing.
+pub fn remove_library_from_registry(id: &str) -> Result<LibraryEntry> {
+    let active_path = active_database_path()?;
+    let _guard = registry_lock()?;
+    let mut registry = load_or_create_registry()?;
+    let removed = registry.remove(id, &active_path)?;
+    save_registry(&registry)?;
+    Ok(removed)
 }
 
 /// Resolve the last-used catalog, preserving the historical `library.db` as
@@ -158,14 +263,7 @@ fn register_library(path: PathBuf, name: String, description: String) -> Result<
     {
         anyhow::bail!("library is already registered: {}", path.display());
     }
-    let entry = LibraryEntry {
-        id: library_id(&path),
-        name,
-        description,
-        path,
-        last_automatic_backup: None,
-        last_backup_signature: None,
-    };
+    let entry = LibraryEntry::new(path, name, description);
     registry.libraries.push(entry.clone());
     save_registry(&registry)?;
     Ok(entry)
@@ -525,14 +623,11 @@ fn load_or_create_registry() -> Result<LibraryRegistry> {
         return Ok(registry);
     }
     let legacy = database_path()?;
-    let entry = LibraryEntry {
-        id: library_id(&legacy),
-        name: "Default Library".to_owned(),
-        description: "Original PIC photo library".to_owned(),
-        path: legacy,
-        last_automatic_backup: None,
-        last_backup_signature: None,
-    };
+    let entry = LibraryEntry::new(
+        legacy,
+        "Default Library".to_owned(),
+        "Original PIC photo library".to_owned(),
+    );
     Ok(LibraryRegistry {
         version: LIBRARY_REGISTRY_VERSION,
         current: entry.id.clone(),
@@ -737,14 +832,7 @@ mod library_tests {
     }
 
     fn entry(path: &str, name: &str, description: &str) -> LibraryEntry {
-        LibraryEntry {
-            id: library_id(Path::new(path)),
-            name: name.to_owned(),
-            description: description.to_owned(),
-            path: PathBuf::from(path),
-            last_automatic_backup: None,
-            last_backup_signature: None,
-        }
+        LibraryEntry::new(PathBuf::from(path), name.to_owned(), description.to_owned())
     }
 
     fn registry(current: &LibraryEntry, libraries: Vec<LibraryEntry>) -> LibraryRegistry {
@@ -753,6 +841,75 @@ mod library_tests {
             current: current.id.clone(),
             libraries,
         }
+    }
+
+    #[test]
+    fn favourite_and_archive_marks_change_only_the_chosen_library() {
+        let family = entry("/photos/family.db", "Family", "");
+        let travel = entry("/photos/travel.db", "Travel", "");
+        let mut registry = registry(&family, vec![family.clone(), travel.clone()]);
+
+        let marked = registry
+            .mark(&travel.id, LibraryMark::Favorite(true))
+            .unwrap();
+        assert!(marked.favorite);
+        registry
+            .mark(&travel.id, LibraryMark::Archived(true))
+            .unwrap();
+        assert!(registry.libraries[1].favorite && registry.libraries[1].archived);
+        assert!(!registry.libraries[0].favorite && !registry.libraries[0].archived);
+        registry
+            .mark(&travel.id, LibraryMark::Favorite(false))
+            .unwrap();
+        assert!(!registry.libraries[1].favorite && registry.libraries[1].archived);
+        assert!(registry.mark("gone", LibraryMark::Favorite(true)).is_err());
+    }
+
+    #[test]
+    fn unmarked_registries_serialise_without_the_new_fields_and_old_files_read() {
+        let family = entry("/photos/family.db", "Family", "");
+        let json = serde_json::to_string(&registry(&family, vec![family.clone()])).unwrap();
+        assert!(!json.contains("favorite") && !json.contains("archived"));
+
+        let old = r#"{"version":1,"current":"a","libraries":[{"id":"a","name":"Old","path":"/photos/old.db"}]}"#;
+        let parsed: LibraryRegistry = serde_json::from_str(old).unwrap();
+        assert!(!parsed.libraries[0].favorite && !parsed.libraries[0].archived);
+    }
+
+    #[test]
+    fn removing_a_library_keeps_its_file_and_refuses_the_open_one() {
+        let directory = temporary_directory("remove-library");
+        let open_path = directory.join("open.db");
+        let other_path = directory.join("other.db");
+        std::fs::write(&other_path, b"database").unwrap();
+        let open = LibraryEntry::new(open_path.clone(), "Open".into(), String::new());
+        let other = LibraryEntry::new(other_path.clone(), "Other".into(), String::new());
+        let mut registry = registry(&open, vec![open.clone(), other.clone()]);
+
+        assert!(registry.remove(&open.id, &open_path).is_err());
+        let removed = registry.remove(&other.id, &open_path).unwrap();
+        assert_eq!(removed.name, "Other");
+        assert_eq!(registry.libraries.len(), 1);
+        assert!(other_path.is_file(), "Remove Library never deletes the database");
+        assert!(registry.remove(&other.id, &open_path).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn availability_tells_an_unmounted_folder_from_a_missing_file() {
+        let directory = temporary_directory("availability");
+        let present = directory.join("present.db");
+        std::fs::write(&present, b"database").unwrap();
+        assert_eq!(library_availability(&present), LibraryAvailability::Present);
+        assert_eq!(
+            library_availability(&directory.join("moved.db")),
+            LibraryAvailability::Missing
+        );
+        assert_eq!(
+            library_availability(&directory.join("unmounted/drive.db")),
+            LibraryAvailability::Offline
+        );
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
@@ -907,11 +1064,7 @@ mod library_tests {
             .unwrap();
         let library = LibraryEntry {
             id: "test".to_owned(),
-            name: "Work Photos".to_owned(),
-            description: String::new(),
-            path: source_path,
-            last_automatic_backup: None,
-            last_backup_signature: None,
+            ..LibraryEntry::new(source_path, "Work Photos".to_owned(), String::new())
         };
 
         let backup = backup_library_to(

@@ -72,7 +72,7 @@ struct Snapshot {
 }
 
 struct CinematicHome {
-    /// Draws the hero photographs: one cinematic photo or a diagonal collage.
+    /// Draws the hero photographs: one cinematic photo or a collage.
     hero: gtk::DrawingArea,
     hero_photos: Rc<std::cell::RefCell<Vec<gtk::gdk_pixbuf::Pixbuf>>>,
     /// What the hero shows now, with the preview each photo was drawn from,
@@ -645,7 +645,7 @@ impl CinematicHome {
             // remains untouched on the right, with only a narrow transition.
             let (r, g, b) = page_color(area.upcast_ref());
             let fade = gtk::cairo::LinearGradient::new(0.0, 0.0, f64::from(width), 0.0);
-            for (stop, alpha) in [(0.0, 1.0), (0.36, 1.0), (0.43, 0.92), (0.52, 0.38), (0.62, 0.0), (1.0, 0.0)] {
+            for (stop, alpha) in [(0.0, 1.0), (0.36, 1.0), (0.41, 0.92), (0.48, 0.38), (0.56, 0.0), (1.0, 0.0)] {
                 fade.add_color_stop_rgba(stop, r, g, b, alpha);
             }
             cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));

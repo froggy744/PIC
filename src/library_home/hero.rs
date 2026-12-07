@@ -1,6 +1,6 @@
 //! The Library Hero: which cached previews Home's hero shows, and how they
 //! are drawn. A cinematic (about 16:9 or wider) photo fills the hero on its
-//! own; otherwise up to three photos share it in diagonal panels. Every
+//! own; otherwise up to three photos share it side by side. Every
 //! photo keeps its proportions: it is scaled to cover its area and cropped,
 //! never stretched, padded or blurred.
 //!
@@ -21,10 +21,9 @@ const CINEMATIC_ASPECT: std::ops::RangeInclusive<f64> = 1.6..=2.8;
 /// fade blends the first photograph into it.
 const SINGLE_START: f64 = 0.30;
 const COLLAGE_START: f64 = 0.38;
-/// Horizontal run of each diagonal divider, as a fraction of the height.
-const SLANT: f64 = 0.20;
-/// Gap between collage panels, in pixels of page colour.
-const GAP: f64 = 6.0;
+/// Gap between collage panels: a thin vertical line of page colour, so it
+/// follows the theme.
+const GAP: f64 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Candidate {
@@ -165,14 +164,14 @@ pub(super) type Panel = [(f64, f64); 4];
 
 /// The photo areas of a hero `width` × `height` for `count` photos, in
 /// drawing order left to right. A single photo takes one rectangle; a
-/// collage splits the right side with parallel "/" dividers.
+/// collage splits the right side with straight vertical dividers, on whole
+/// pixels so each gap is crisp.
 pub(super) fn panels(width: f64, height: f64, count: usize) -> Vec<Panel> {
     if count <= 1 {
         let x = (width * SINGLE_START).round();
         return vec![[(x, 0.0), (width, 0.0), (width, height), (x, height)]];
     }
     let start = (width * COLLAGE_START).round();
-    let slant = (height * SLANT).min((width - start) / (count as f64 * 2.0));
     // The first panel is partly under the fade, so it gets more room.
     let weights: Vec<f64> = (0..count)
         .map(|index| if index == 0 { 1.3 } else { 1.0 })
@@ -182,34 +181,22 @@ pub(super) fn panels(width: f64, height: f64, count: usize) -> Vec<Panel> {
     let mut x = start;
     for weight in &weights {
         x += (width - start) * weight / total;
-        edges.push(x);
+        edges.push(x.round());
     }
     let half_gap = GAP / 2.0;
     (0..count)
         .map(|index| {
-            // Divider i runs from (edge + slant/2, top) to (edge - slant/2, bottom).
-            let (left_top, left_bottom) = if index == 0 {
-                (start, start)
+            let left = if index == 0 {
+                start
             } else {
-                (
-                    edges[index] + slant / 2.0 + half_gap,
-                    edges[index] - slant / 2.0 + half_gap,
-                )
+                edges[index] + half_gap
             };
-            let (right_top, right_bottom) = if index + 1 == count {
-                (width, width)
+            let right = if index + 1 == count {
+                width
             } else {
-                (
-                    edges[index + 1] + slant / 2.0 - half_gap,
-                    edges[index + 1] - slant / 2.0 - half_gap,
-                )
+                edges[index + 1] - half_gap
             };
-            [
-                (left_top, 0.0),
-                (right_top, 0.0),
-                (right_bottom, height),
-                (left_bottom, height),
-            ]
+            [(left, 0.0), (right, 0.0), (right, height), (left, height)]
         })
         .collect()
 }
@@ -415,7 +402,8 @@ mod tests {
                 let top_gap = pair[1][0].0 - pair[0][1].0;
                 let bottom_gap = pair[1][3].0 - pair[0][2].0;
                 assert!((top_gap - GAP).abs() < 1e-9 && (bottom_gap - GAP).abs() < 1e-9);
-                assert!(pair[0][1].0 > pair[0][2].0, "dividers lean like /");
+                assert_eq!(pair[0][1].0, pair[0][2].0, "dividers are vertical");
+                assert_eq!(pair[0][1].0, pair[0][1].0.round(), "on whole pixels");
             }
             for area in &areas {
                 assert!(

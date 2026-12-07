@@ -999,7 +999,10 @@ fn install_current_actions(manager: &Rc<Manager>) {
         let weak = Rc::downgrade(manager);
         action.connect_activate(move |_, _| {
             if let Some(manager) = weak.upgrade() {
-                if let Some(row) = manager.rows.borrow().iter().find(|row| row.open).cloned() {
+                // Bind first: a borrow in the `if let` scrutinee would stay
+                // alive through the command, whose reload borrows rows mutably.
+                let open = manager.rows.borrow().iter().find(|row| row.open).cloned();
+                if let Some(row) = open {
                     manager.run_on_selected(name, row);
                 }
             }

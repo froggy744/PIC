@@ -30,7 +30,6 @@ const HOME_CSS: &str = r#"
 .home-cinema-title { font-size: 26px; font-weight: 400; }
 .home-cinema-heading { font-size: 20px; font-weight: 700; }
 .home-cinema-action { font-size: 13px; }
-.home-cinema-pin:checked { background: @accent_bg_color; color: @accent_fg_color; }
 .home-cinema-summary { font-size: 12px; }
 .home-cinema-medium .home-cinema-title { font-size: 36px; }
 .home-cinema-medium .home-cinema-heading { font-size: 26px; }
@@ -80,7 +79,7 @@ struct CinematicHome {
     summary: gtk::Label,
     resume: gtk::Button,
     latest_edit: Rc<Cell<Option<i64>>>,
-    start_on_home: gtk::ToggleButton,
+    start_on_home: gtk::Button,
 }
 
 pub struct LibraryHome {
@@ -93,9 +92,8 @@ pub struct LibraryHome {
     presentations: gtk::Stack,
     manual_setup: Rc<Cell<bool>>,
     has_photos: Rc<Cell<Option<bool>>>,
-    start_on_home: gtk::ToggleButton,
+    start_on_home: gtk::Button,
     start_on_home_changed: Rc<std::cell::RefCell<Option<StartOnHomeChanged>>>,
-    start_on_home_syncing: Rc<Cell<bool>>,
 }
 
 struct HomeRequest {
@@ -133,24 +131,16 @@ impl LibraryHome {
         let start_on_home = cinematic.start_on_home.clone();
         let start_on_home_changed: Rc<std::cell::RefCell<Option<StartOnHomeChanged>>> =
             Rc::new(std::cell::RefCell::new(None));
-        let start_on_home_syncing = Rc::new(Cell::new(false));
         {
             let changed = start_on_home_changed.clone();
-            let syncing = start_on_home_syncing.clone();
-            start_on_home.connect_toggled(move |button| {
-                update_start_on_home_tooltip(button);
-                if syncing.get() {
-                    return;
-                }
+            start_on_home.connect_clicked(move |button| {
+                let pinned = !start_on_home_pinned(button);
+                show_start_on_home(button, pinned);
                 let callback = changed.borrow().clone();
                 let Some(callback) = callback else { return };
-                let pinned = button.is_active();
                 if let Err(error) = callback(pinned) {
                     eprintln!("Could not save Start on Home: {error}");
-                    syncing.set(true);
-                    button.set_active(!pinned);
-                    syncing.set(false);
-                    update_start_on_home_tooltip(button);
+                    show_start_on_home(button, !pinned);
                 }
             });
         }
@@ -340,7 +330,6 @@ impl LibraryHome {
             has_photos,
             start_on_home,
             start_on_home_changed,
-            start_on_home_syncing,
         }
     }
 
@@ -354,13 +343,10 @@ impl LibraryHome {
     /// startup, library switches and the Settings switch.
     pub fn start_on_home_sync(&self) -> Rc<dyn Fn(bool)> {
         let button = self.start_on_home.downgrade();
-        let syncing = self.start_on_home_syncing.clone();
         Rc::new(move |pinned| {
-            let Some(button) = button.upgrade() else { return };
-            syncing.set(true);
-            button.set_active(pinned);
-            syncing.set(false);
-            update_start_on_home_tooltip(&button);
+            if let Some(button) = button.upgrade() {
+                show_start_on_home(&button, pinned);
+            }
         })
     }
 
@@ -665,12 +651,16 @@ impl CinematicHome {
             });
         }
         actions.append(&resume);
-        let start_on_home = gtk::ToggleButton::new();
-        start_on_home.set_icon_name("view-pin-symbolic");
+        // A plain button beside its siblings, never a toggle: every theme
+        // styles it like Continue Editing, and like Browse Photos (its
+        // suggested action) while pinned. An image child, not an icon name,
+        // keeps GTK's icon-only .image-button styling off it.
+        let start_on_home = gtk::Button::new();
+        start_on_home.set_child(Some(&gtk::Image::from_icon_name("view-pin-symbolic")));
         start_on_home.add_css_class("home-cinema-action");
         start_on_home.add_css_class("home-cinema-pin");
         start_on_home.set_valign(gtk::Align::Center);
-        update_start_on_home_tooltip(&start_on_home);
+        show_start_on_home(&start_on_home, false);
         actions.append(&start_on_home);
         copy.append(&actions);
         hero_frame.add_overlay(&copy);
@@ -886,14 +876,25 @@ fn strong_magenta_cast(image: &PreviewImage) -> bool {
 /// Saves Home's "Start on Home" pin; see [`LibraryHome::connect_start_on_home`].
 pub type StartOnHomeChanged = Rc<dyn Fn(bool) -> Result<(), String>>;
 
-fn update_start_on_home_tooltip(button: &gtk::ToggleButton) {
-    let text = if button.is_active() {
+fn start_on_home_pinned(button: &gtk::Button) -> bool {
+    button.has_css_class("suggested-action")
+}
+
+fn show_start_on_home(button: &gtk::Button, pinned: bool) {
+    let text = if pinned {
+        button.add_css_class("suggested-action");
         "PIC opens this library on Home. Click to reopen the last view instead."
     } else {
+        button.remove_css_class("suggested-action");
         "Open this library on Home at startup"
     };
     button.set_tooltip_text(Some(text));
     button.update_property(&[gtk::accessible::Property::Label("Start on Home")]);
+    button.update_state(&[gtk::accessible::State::Pressed(if pinned {
+        gtk::AccessibleTristate::True
+    } else {
+        gtk::AccessibleTristate::False
+    })]);
 }
 
 /// Whether the page colour Home is drawn on is dark, by its luminance; the

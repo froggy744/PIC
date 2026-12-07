@@ -1183,19 +1183,19 @@ button.home-card:hover { background: alpha(@pic_photo_text, 0.06); }
 button.home-card.home-selected { background: alpha(@pic_accent, 0.28); }
 /* Cinematic Library home: the same ivory page and ink. Its hero sits on
    @theme_bg_color (the ivory), so text must not take the chrome's light
-   @pic_text. The pinned "Start on Home" toggle keeps the accent from
-   library_home.rs. */
+   @pic_text. A pinned "Start on Home" is a suggested action like
+   Browse Photos. */
 .home-cinema-title,
 .home-cinema-heading,
 .home-cinema-caption { color: @pic_photo_text; }
 .home-cinema-summary,
 .home-cinema-thumb image { color: @pic_photo_muted; opacity: 1; }
-button.home-cinema-action:not(.suggested-action):not(:checked) {
+button.home-cinema-action:not(.suggested-action) {
     background: @pic_section_bg;
     color: @pic_photo_text;
     box-shadow: inset 0 0 0 1px @pic_section_border;
 }
-button.home-cinema-action:not(.suggested-action):not(:checked):hover { background: @pic_photo_hover; }
+button.home-cinema-action:not(.suggested-action):hover { background: @pic_photo_hover; }
 button.home-cinema-action:disabled { color: alpha(@pic_photo_text, 0.45); }
 button.home-cinema-card:hover { background: alpha(@pic_photo_text, 0.06); }
 .home-cinema-thumb {

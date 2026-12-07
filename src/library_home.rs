@@ -632,8 +632,8 @@ impl CinematicHome {
         }
         hero_frame.add_overlay(&hero);
 
-        // Draw the fade across the actual hero allocation. A CSS gradient on
-        // an empty overlay box did not reliably cover the photograph.
+        // Draw the soft bottom shade across the actual hero allocation. A CSS
+        // gradient on an empty overlay box did not reliably cover the photograph.
         let gradient = gtk::DrawingArea::new();
         gradient.set_halign(gtk::Align::Fill);
         gradient.set_valign(gtk::Align::Fill);
@@ -641,17 +641,9 @@ impl CinematicHome {
         gradient.set_vexpand(true);
         gradient.set_can_target(false);
         gradient.set_draw_func(|area, cr, width, height| {
-            // The left copy area follows PIC's page colour. The photograph
-            // remains untouched on the right, with only a narrow transition.
+            // The left copy area is plain page colour (drawn by `hero`); the
+            // photographs start with a straight edge, no fade.
             let (r, g, b) = page_color(area.upcast_ref());
-            let fade = gtk::cairo::LinearGradient::new(0.0, 0.0, f64::from(width), 0.0);
-            for (stop, alpha) in [(0.0, 1.0), (0.36, 1.0), (0.41, 0.92), (0.48, 0.38), (0.56, 0.0), (1.0, 0.0)] {
-                fade.add_color_stop_rgba(stop, r, g, b, alpha);
-            }
-            cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
-            if cr.set_source(&fade).is_ok() {
-                let _ = cr.fill();
-            }
             let bottom = gtk::cairo::LinearGradient::new(0.0, 0.0, 0.0, f64::from(height));
             bottom.add_color_stop_rgba(0.0, r, g, b, 0.0);
             bottom.add_color_stop_rgba(0.84, r, g, b, 0.0);
@@ -1035,7 +1027,7 @@ fn install_hero_menu(
     });
 }
 
-/// The page colour Home is drawn on, as the hero's fade and collage gaps use it.
+/// The page colour Home is drawn on, as the hero's text block and collage gaps use it.
 fn page_color(widget: &gtk::Widget) -> (f64, f64, f64) {
     let color = crate::coverflow::lookup_theme_color(widget, "theme_bg_color")
         .or_else(|| crate::coverflow::lookup_theme_color(widget, "window_bg_color"))

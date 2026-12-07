@@ -16,11 +16,10 @@ use gtk4 as gtk;
 /// panorama. 16:9 sits in the middle.
 const CINEMATIC_ASPECT: std::ops::RangeInclusive<f64> = 1.6..=2.8;
 
-/// Where the photographs start, as a fraction of the hero width. Left of
-/// it is the page colour behind the logo, title and buttons; the existing
-/// fade blends the first photograph into it.
-const SINGLE_START: f64 = 0.30;
-const COLLAGE_START: f64 = 0.38;
+/// Where the photographs start, as a fraction of the hero width, with a
+/// straight edge. Left of it is plain page colour behind the logo, title
+/// and buttons.
+const PHOTO_START: f64 = 0.38;
 /// Gap between collage panels: a thin vertical line of page colour, so it
 /// follows the theme.
 const GAP: f64 = 2.0;
@@ -168,21 +167,14 @@ pub(super) type Panel = [(f64, f64); 4];
 /// pixels so each gap is crisp.
 pub(super) fn panels(width: f64, height: f64, count: usize) -> Vec<Panel> {
     if count <= 1 {
-        let x = (width * SINGLE_START).round();
+        let x = (width * PHOTO_START).round();
         return vec![[(x, 0.0), (width, 0.0), (width, height), (x, height)]];
     }
-    let start = (width * COLLAGE_START).round();
-    // The first panel is partly under the fade, so it gets more room.
-    let weights: Vec<f64> = (0..count)
-        .map(|index| if index == 0 { 1.3 } else { 1.0 })
+    let start = (width * PHOTO_START).round();
+    // Equal panels: nothing covers any of them.
+    let edges: Vec<f64> = (0..=count)
+        .map(|index| (start + (width - start) * index as f64 / count as f64).round())
         .collect();
-    let total: f64 = weights.iter().sum();
-    let mut edges = vec![start];
-    let mut x = start;
-    for weight in &weights {
-        x += (width - start) * weight / total;
-        edges.push(x.round());
-    }
     let half_gap = GAP / 2.0;
     (0..count)
         .map(|index| {
@@ -452,7 +444,7 @@ mod tests {
         const PAGE: [u8; 3] = [0, 0, 0];
         // A portrait photo in the single area is cropped to cover it.
         let mut single = render(&[solid(RED, 90, 160)]);
-        for (x, y) in [(310, 0), (999, 0), (999, 339), (650, 170)] {
+        for (x, y) in [(390, 0), (999, 0), (999, 339), (650, 170)] {
             assert_eq!(pixel(&mut single, x, y), RED, "({x},{y})");
         }
         assert_eq!(

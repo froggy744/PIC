@@ -9,22 +9,21 @@ data in `src/db/library_home.rs`.
 ## What it shows
 
 - **Single photo**: a cinematic photo (aspect 1.6–2.8, so 16:10, 16:9 and
-  mild panoramas) fills the right of the hero, from 30% of its width.
-- **Collage**: otherwise up to three photos share the right of the hero
-  (from 38% of its width) side by side, split by straight vertical 2 px
-  gaps in the page colour (theme-aware), on whole pixels. The first panel
-  is wider (weight 1.3) because the fade covers part of it. The primary photo takes the middle panel of three,
-  or the right of two.
+  mild panoramas) fills the right of the hero, from 38% of its width.
+- **Collage**: otherwise up to three photos share the same area in equal
+  panels side by side, split by straight vertical 2 px gaps in the page
+  colour (theme-aware), on whole pixels. The primary photo takes the middle
+  panel of three, or the right of two.
 - With only one usable photo that is not cinematic, it fills the single area
   on its own. With none, the hero shows the page colour.
 
 Every photo is scaled to *cover* its area and centred, so it keeps its
 proportions and is cropped, never stretched, padded or blurred (the old
-blurred portrait backdrop is gone). The existing left-to-right fade in the
-page colour still sits on top for the logo and title: fully opaque to 36%
-of the width, then a short transition that is clear by 56% (it was 62%
-before #286's refinement, which hid more of the first collage photo). The hero height, branding and buttons
-are unchanged.
+blurred portrait backdrop is gone). The left 38% behind the logo, title and
+buttons is plain page colour, and the photographs start there with a
+straight edge: there is no left-to-right fade (removed on the owner's
+request). Only the faint bottom shade remains. The hero height, outer corner
+radius, branding and buttons are unchanged.
 
 ## How it is chosen
 

@@ -225,6 +225,46 @@ pub fn visible_rows(rows: &[LibraryRow], view: &TableView) -> Vec<usize> {
     shown
 }
 
+/// The page heading's aggregate figures and the filter tabs' counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Totals {
+    /// Every registered library.
+    pub libraries: usize,
+    /// Photos and folders across the libraries whose stats are known.
+    pub photos: u64,
+    pub folders: u64,
+    /// Offline, missing or unreadable libraries.
+    pub attention: usize,
+    /// Some library's stats are still being read.
+    pub loading: bool,
+    /// What each filter tab lists.
+    pub listed: usize,
+    pub favourites: usize,
+    pub archived: usize,
+}
+
+pub fn totals(rows: &[LibraryRow]) -> Totals {
+    let count = |scope| rows.iter().filter(|row| in_scope(row, scope)).count();
+    Totals {
+        libraries: rows.len(),
+        photos: rows.iter().filter_map(LibraryRow::photos).sum(),
+        folders: rows.iter().filter_map(LibraryRow::folders).sum(),
+        attention: rows
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row.status(),
+                    LibraryStatus::Offline | LibraryStatus::Missing | LibraryStatus::Unreadable
+                )
+            })
+            .count(),
+        loading: rows.iter().any(|row| row.stats == StatsState::Loading),
+        listed: count(LibraryScope::Libraries),
+        favourites: count(LibraryScope::Favorites),
+        archived: count(LibraryScope::Archived),
+    }
+}
+
 /// "May 2019 – Feb 2021" from stored capture dates (`YYYY-MM-DD…`); one
 /// month when both ends fall in it; `None` without readable dates.
 pub fn date_range_text(first: Option<&str>, last: Option<&str>) -> Option<String> {
@@ -316,6 +356,7 @@ pub const COMMAND_LABELS: &[(&str, &str)] = &[
     ("show-db-files", "Show Database Files…"),
     ("remove", "Remove Library…"),
     ("remove-others", "Remove Other Libraries…"),
+    ("show-description", "Description Column"),
     ("maintenance", "Library Maintenance…"),
 ];
 
@@ -437,6 +478,33 @@ mod tests {
         assert!((shares[0].2 - 0.6).abs() < 1e-9);
         assert_eq!(file_type_shares(&types, 4).len(), 4);
         assert!(file_type_shares(&[], 4).is_empty());
+    }
+
+    #[test]
+    fn totals_add_up_known_counts_and_flag_libraries_needing_attention() {
+        let mut favourite = entry("Fav", "");
+        favourite.favorite = true;
+        let mut archived = entry("Old", "");
+        archived.archived = true;
+        let mut offline = LibraryRow::new(entry("Drive", ""), false);
+        offline.availability = Some(LibraryAvailability::Offline);
+        offline.stats = StatsState::Unavailable;
+        let checking = LibraryRow::new(entry("New", ""), false);
+        let rows = vec![
+            ready(favourite, 10, 2),
+            ready(archived, 5, 1),
+            offline,
+            checking,
+        ];
+        let totals = totals(&rows);
+        assert_eq!(totals.libraries, 4);
+        assert_eq!((totals.photos, totals.folders), (15, 3));
+        assert_eq!(totals.attention, 1);
+        assert!(totals.loading);
+        assert_eq!(
+            (totals.listed, totals.favourites, totals.archived),
+            (3, 1, 1)
+        );
     }
 
     #[test]

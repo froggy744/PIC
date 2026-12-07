@@ -50,28 +50,90 @@
   margin-bottom: 4px;
 }
 
-/* Library Manager: toolbar */
+/* Library Manager. Hierarchy comes from type and spacing; accent is kept
+   for the primary action, the open library and the selection. */
+
+/* Heading */
+.settings-window .library-manager-header {
+  padding: 22px 24px 4px 24px;
+}
+
+.settings-window .library-manager-title {
+  font-size: 1.55em;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.settings-window .library-manager-header label.dim-label {
+  font-size: 0.95em;
+}
+
+/* Aggregate figures */
+.settings-window .library-metrics {
+  margin: 14px 24px 0 24px;
+  padding: 8px 0;
+  border-top: 1px solid alpha(currentColor, 0.09);
+  border-bottom: 1px solid alpha(currentColor, 0.09);
+}
+
+.settings-window .library-metric {
+  padding: 0 28px 0 20px;
+  border-left: 1px solid alpha(currentColor, 0.09);
+}
+
+.settings-window .library-metric:first-child {
+  padding-left: 0;
+  border-left: none;
+}
+
+.settings-window .library-metric-value {
+  font-size: 1.25em;
+  font-weight: 600;
+}
+
+.settings-window .library-metric-value.library-metric-warning {
+  color: @warning_color;
+}
+
+/* Tabs and table toolbar */
 .settings-window .library-manager-toolbar {
-  padding: 6px 10px;
-  border-bottom: 1px solid alpha(currentColor, 0.12);
+  padding: 6px 18px 6px 18px;
 }
 
 .settings-window .library-manager-toolbar > button,
 .settings-window .library-manager-toolbar > menubutton > button,
-.settings-window .library-manager-toolbar > togglebutton {
+.settings-window .library-manager-toolbar > button.toggle {
   min-height: 30px;
   padding: 2px 8px;
 }
 
-.settings-window .library-manager-toolbar > separator {
-  background: alpha(currentColor, 0.15);
-  min-width: 1px;
+.settings-window .library-manager-toolbar > button.library-tab {
+  border-radius: 0;
+  padding: 2px 6px;
+  margin-right: 10px;
+  background: none;
+  box-shadow: none;
+  font-weight: 500;
+  opacity: 0.75;
 }
 
-/* Library Manager: table */
-/* Card colours, not view colours: some themes keep view_bg_color for the
-   photo surface (Cranberry's cream) without a matching text colour, while
-   card background and text are a readable pair in every theme. */
+.settings-window .library-manager-toolbar > button.library-tab:hover {
+  opacity: 1;
+}
+
+.settings-window .library-manager-toolbar > button.library-tab:checked {
+  opacity: 1;
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 currentColor;
+}
+
+.settings-window .library-manager-toolbar > button.library-tab:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Table: card colours, not view colours: some themes keep view_bg_color
+   for the photo surface (Cranberry's cream) without a matching text colour,
+   while card background and text are a readable pair in every theme. */
 .settings-window .library-manager-table,
 .settings-window .library-manager-table > listview {
   background: @card_bg_color;
@@ -80,36 +142,65 @@
 
 .settings-window .library-manager-table > header {
   background: @card_bg_color;
+  border-top: 1px solid alpha(currentColor, 0.09);
+  border-bottom: 1px solid alpha(currentColor, 0.09);
 }
 
-/* Headings at near full text strength: Adwaita dims column headers, which
-   read as disabled on light card backgrounds. */
+/* Headings at near full strength: Adwaita dims the header's inner box. */
 .settings-window .library-manager-table > header > button {
-  padding: 6px 10px;
+  padding: 5px 10px;
   font-weight: 600;
-  font-size: 0.92em;
-  color: alpha(@card_fg_color, 0.82);
+  font-size: 0.88em;
 }
 
 .settings-window .library-manager-table > header > button > box {
-  color: alpha(@card_fg_color, 0.82);
+  color: alpha(@card_fg_color, 0.78);
   opacity: 1;
 }
 
+.settings-window .library-manager-table > listview > row {
+  padding: 0;
+  border: none;
+  box-shadow: none;
+}
+
 .settings-window .library-manager-table > listview > row > cell {
-  padding: 7px 10px;
+  padding: 4px 10px;
+  min-height: 26px;
+}
+
+.settings-window .library-manager-table > listview > row > cell.odd {
+  background: alpha(currentColor, 0.025);
 }
 
 .settings-window .library-manager-table > listview > row > cell:first-child {
-  padding-left: 6px;
+  padding-left: 8px;
   padding-right: 0;
 }
 
-/* Empty stars appear on hover, selection or keyboard focus; set stars
-   always show. */
+.settings-window .library-manager-table > listview > row:hover > cell {
+  background: alpha(currentColor, 0.045);
+}
+
+/* Selection: a quiet tint and a 3px accent bar; text keeps its colour, so
+   the open library's accent status still reads on a selected row. */
+.settings-window .library-manager-table > listview > row:selected {
+  background: none;
+  color: inherit;
+}
+
+.settings-window .library-manager-table > listview > row:selected > cell {
+  background: alpha(@accent_bg_color, 0.13);
+}
+
+.settings-window .library-manager-table > listview > row:selected > cell:first-child {
+  box-shadow: inset 3px 0 0 @accent_bg_color;
+}
+
+/* Empty stars appear on hover, selection or keyboard focus. */
 .settings-window .library-favourite-star {
-  min-width: 26px;
-  min-height: 26px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
   opacity: 0;
   transition: opacity 120ms ease-out;
@@ -131,128 +222,119 @@
   color: @warning_color;
 }
 
-/* Status: plain dim text when all is well; colour only for the open
+/* Status: dim text when all is well; a dot and colour for the open
    library and for libraries that need attention. */
-.settings-window .library-status {
-  border-radius: 999px;
-  padding: 1px 9px;
-  font-size: 0.82em;
-  font-weight: 700;
-}
-
-.settings-window .library-status-open {
-  background: @accent_bg_color;
-  color: @accent_fg_color;
+.settings-window .library-status-dot {
+  min-width: 7px;
+  min-height: 7px;
+  border-radius: 4px;
+  background: currentColor;
 }
 
 .settings-window .library-status-available,
 .settings-window .library-status-checking {
-  background: none;
-  padding-left: 0;
-  padding-right: 0;
-  font-size: 0.92em;
-  font-weight: normal;
   opacity: 0.6;
 }
 
+.settings-window .library-status-open {
+  color: @accent_color;
+  font-weight: 600;
+}
+
 .settings-window .library-status-offline {
-  background: alpha(@warning_color, 0.18);
   color: @warning_color;
+  font-weight: 600;
 }
 
 .settings-window .library-status-error {
-  background: alpha(@error_color, 0.15);
   color: @error_color;
+  font-weight: 600;
 }
 
-/* Footer */
+/* Footer: messages only */
 .settings-window .library-manager-footer {
-  padding: 5px 12px;
-  border-top: 1px solid alpha(currentColor, 0.12);
+  padding: 5px 24px;
+  border-top: 1px solid alpha(currentColor, 0.09);
   font-size: 0.9em;
 }
 
-/* Inspector: no cards or tiles; spacing and type carry the structure. */
+/* Inspector: Get Info, sections divided by thin rules. */
 .settings-window .library-inspector {
   background: @window_bg_color;
-  border-left: 1px solid alpha(currentColor, 0.12);
+  border-left: 1px solid alpha(currentColor, 0.09);
 }
 
 .settings-window .library-inspector-body {
-  padding: 18px 20px 20px 20px;
+  padding: 22px 22px 20px 22px;
 }
 
 .settings-window .library-inspector-icon {
   color: @accent_color;
+  margin-bottom: 4px;
 }
 
-.settings-window .library-inspector-header .title-3 {
-  font-size: 1.25em;
-}
-
-.settings-window .library-inspector-header entry {
-  font-size: 1.1em;
+.settings-window .library-inspector-name {
+  font-size: 1.2em;
+  font-weight: 700;
 }
 
 .settings-window .library-inspector-description {
-  margin: 12px 0 0 44px;
+  margin-top: 4px;
 }
 
 .settings-window .library-inspector-edit {
-  min-width: 24px;
-  min-height: 24px;
+  min-width: 22px;
+  min-height: 22px;
   padding: 0;
-  opacity: 0.6;
+  opacity: 0.55;
 }
 
 .settings-window .library-inspector-edit:hover {
   opacity: 1;
 }
 
-.settings-window .library-inspector-stats {
-  margin-top: 22px;
+.settings-window .library-inspector-rule {
+  margin: 16px 0;
+  background: alpha(currentColor, 0.09);
 }
 
 .settings-window .library-stat-value {
-  font-size: 1.45em;
+  font-size: 1.35em;
   font-weight: 700;
-}
-
-.settings-window .library-inspector-facts {
-  margin-top: 16px;
-}
-
-.settings-window .library-inspector-types {
-  margin-top: 22px;
 }
 
 .settings-window .library-inspector-heading {
   font-size: 0.85em;
   font-weight: 700;
   opacity: 0.6;
+  margin-bottom: 6px;
+}
+
+.settings-window .library-inspector-facts {
+  font-size: 0.95em;
 }
 
 /* Segmented file-type bar: shades of the accent for the largest types,
-   neutral greys for the tail, so every theme supplies the colours. */
+   neutral for the tail, so every theme supplies the colours. */
 .settings-window .library-type-segment {
-  min-height: 8px;
+  min-height: 6px;
   margin-right: 2px;
 }
 
 .settings-window .library-type-segment.first {
-  border-top-left-radius: 4px;
-  border-bottom-left-radius: 4px;
+  border-top-left-radius: 3px;
+  border-bottom-left-radius: 3px;
 }
 
 .settings-window .library-type-segment.last {
   margin-right: 0;
-  border-top-right-radius: 4px;
-  border-bottom-right-radius: 4px;
+  border-top-right-radius: 3px;
+  border-bottom-right-radius: 3px;
 }
 
 .settings-window .library-type-swatch {
-  min-width: 8px;
-  min-height: 8px;
+  min-width: 7px;
+  min-height: 7px;
   border-radius: 4px;
 }
 
@@ -270,10 +352,6 @@
 
 .settings-window .library-type-legend {
   font-size: 0.92em;
-}
-
-.settings-window .library-inspector-advanced {
-  margin-top: 22px;
 }
 
 .settings-window .library-inspector-advanced > title {

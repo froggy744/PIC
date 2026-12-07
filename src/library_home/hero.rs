@@ -102,17 +102,22 @@ pub(super) fn compose(
     }
 
     let pinned = unique(pinned);
-    if let Some(primary) = pinned.first() {
-        if pinned.len() == 1 && primary.cinematic() {
-            return Composition::Single(primary.id);
-        }
+    // One chosen photo always stands alone, whatever its shape (cropped to
+    // fill); the library only tops up a choice of two.
+    if let [only] = pinned.as_slice() {
+        return Composition::Single(only.id);
+    }
+    if !pinned.is_empty() {
         return collage(&[&pinned, &unique(album), &ranked]);
     }
     let album = unique(album);
+    if let Some(wide) = album.iter().find(|candidate| candidate.cinematic()) {
+        return Composition::Single(wide.id);
+    }
+    if let [only] = album.as_slice() {
+        return Composition::Single(only.id);
+    }
     if !album.is_empty() {
-        if let Some(wide) = album.iter().find(|candidate| candidate.cinematic()) {
-            return Composition::Single(wide.id);
-        }
         return collage(&[&album, &ranked]);
     }
     if let Some(wide) = ranked
@@ -297,12 +302,23 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_portrait_leads_a_collage_filled_from_album_then_library() {
+    fn one_pinned_photo_stands_alone_whatever_its_shape() {
         let album = [photo(5, CLASSIC), photo(1, PORTRAIT)];
-        let library = [photo(9, CLASSIC), photo(5, CLASSIC)];
+        let library = [photo(9, WIDE)];
         assert_eq!(
             compose(&[photo(1, PORTRAIT)], &album, &library, 0),
-            Composition::Collage(vec![1, 5, 9])
+            Composition::Single(1)
+        );
+    }
+
+    #[test]
+    fn two_pinned_photos_are_topped_up_from_album_then_library() {
+        let pinned = [photo(1, PORTRAIT), photo(2, CLASSIC)];
+        let album = [photo(2, CLASSIC), photo(5, CLASSIC)];
+        let library = [photo(9, CLASSIC)];
+        assert_eq!(
+            compose(&pinned, &album, &library, 0),
+            Composition::Collage(vec![1, 2, 5])
         );
     }
 
@@ -325,12 +341,19 @@ mod tests {
     }
 
     #[test]
-    fn a_small_album_without_cinematic_photos_is_topped_up_from_the_library() {
-        let album = [photo(1, PORTRAIT)];
+    fn a_one_photo_album_stands_alone_whatever_its_shape() {
+        let album = [photo(1, CLASSIC)];
+        let library = [photo(7, WIDE), photo(8, 1.0)];
+        assert_eq!(compose(&[], &album, &library, 0), Composition::Single(1));
+    }
+
+    #[test]
+    fn a_two_photo_album_without_cinematic_photos_is_topped_up_from_the_library() {
+        let album = [photo(1, PORTRAIT), photo(2, CLASSIC)];
         let library = [photo(1, PORTRAIT), photo(7, CLASSIC), photo(8, 1.0)];
         assert_eq!(
             compose(&[], &album, &library, 0),
-            Composition::Collage(vec![1, 7, 8])
+            Composition::Collage(vec![1, 2, 7])
         );
     }
 

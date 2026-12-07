@@ -715,8 +715,8 @@ fn show_photo_context_menu(
             albums_edited(&context);
         });
     }
-    // Pins the clicked photo (with up to two more selected ones). A photo
-    // that is not 16:9 is shown in a three-photo collage.
+    // Pins the clicked photo (with up to two more selected ones). One photo
+    // fills the hero alone, cropped if it is not 16:9; more share a collage.
     let hero = add_action("Set as Hero");
     {
         let context = context.clone();

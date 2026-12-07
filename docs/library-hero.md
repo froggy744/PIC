@@ -29,11 +29,16 @@ radius, branding and buttons are unchanged.
 
 `hero::compose`, in order:
 
-1. **Pinned** (Set as Hero, Pin Hero): one cinematic photo stands alone;
-   otherwise the pinned photos lead a collage, topped up from the Hero album,
-   then from the library.
-2. **Library Hero album**: its first cinematic photo, otherwise a collage of
-   its photos topped up from the library.
+1. **Pinned** (Set as Hero, Pin Hero): one pinned photo stands alone,
+   whatever its shape (cropped to fill); two or three lead a collage, topped
+   up from the Hero album, then from the library.
+2. **Library Hero album**: its first cinematic photo; otherwise a single
+   photo in the album stands alone (cropped to fill), and two or more share
+   a collage topped up from the library.
+
+The issue asked for a lone non-16:9 photo to go into a three-photo
+collage; the owner chose instead (2026-12-07) that one chosen photo always
+shows alone, so the library only tops up a choice of two.
 3. **Automatic**: the existing library ranking (clean preview, landscape
    suitability, favourite, closeness to 16:9, resolution) over Favourites,
    Recently Added and Recently Edited; a cinematic photo stands alone,

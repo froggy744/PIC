@@ -509,3 +509,38 @@ fn scrapbook_reference_capture_layout() {
     drop(conn);
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn start_on_home_pin_reports_clicks_not_syncs_and_reverts_on_error() {
+    libadwaita::init().unwrap();
+    let (path, _connection) = fixture();
+    let home = LibraryHome::new(path, Rc::new(|_| {}), Rc::new(|_, _, _| {}),
+        Rc::new(|_| {}), Rc::new(|_| {}), HomeSetupActions::default());
+    let mut toggles = Vec::<gtk::ToggleButton>::new();
+    collect(home.root.upcast_ref(), &mut toggles);
+    let pin = toggles
+        .into_iter()
+        .find(|toggle| toggle.has_css_class("home-cinema-pin"))
+        .expect("Home has a Start on Home pin");
+    let reported = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let fail = Rc::new(Cell::new(false));
+    {
+        let reported = reported.clone();
+        let fail = fail.clone();
+        home.connect_start_on_home(Rc::new(move |pinned| {
+            reported.borrow_mut().push(pinned);
+            if fail.get() { Err("read-only".into()) } else { Ok(()) }
+        }));
+    }
+    home.start_on_home_sync()(true);
+    assert!(pin.is_active());
+    assert!(reported.borrow().is_empty(), "a sync is not a user change");
+    pin.emit_clicked();
+    assert!(!pin.is_active());
+    assert_eq!(*reported.borrow(), [false]);
+    fail.set(true);
+    pin.emit_clicked();
+    assert!(!pin.is_active(), "a failed save puts the pin back");
+    assert_eq!(*reported.borrow(), [false, true]);
+}

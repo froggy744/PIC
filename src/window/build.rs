@@ -1070,6 +1070,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let settings_window = crate::settings::SettingsWindow::default();
     let menu_controls = settings_window.menu_controls.clone();
     let settings_window_for_switch = settings_window.clone();
+    let settings_window_for_home = settings_window.clone();
     let settings_parent = window.clone();
     let settings_surface = window.clone();
     let settings_gallery_for_thumbs = gallery.clone();
@@ -2412,6 +2413,20 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     );
     crate::startup_trace::mark("library_home_widgets_done", Some(build_started));
     main_stack.add_named(&library_home.root, Some("library"));
+    // Home's pin and Settings > Interface share one per-library setting.
+    let sync_home_start_pin = library_home.start_on_home_sync();
+    sync_home_start_pin(db::start_on_home_enabled(&connection.borrow()));
+    {
+        let connection = connection.clone();
+        let settings_window = settings_window_for_home.clone();
+        library_home.connect_start_on_home(Rc::new(move |pinned| {
+            db::set_start_on_home(&connection.borrow(), pinned)
+                .map_err(|error| error.to_string())?;
+            settings_window.set_start_on_home(pinned);
+            Ok(())
+        }));
+    }
+    settings_window_for_home.connect_start_on_home(sync_home_start_pin);
     main_stack.set_visible_child_name(if initial_filter == sidebar::SidebarFilter::Library {
         "library"
     } else if initial_filter == sidebar::SidebarFilter::Albums {
@@ -5953,6 +5968,7 @@ fn start_photo_export_single(
             // for the old library lands, and the home counts the new one.
             album_list.changed(AlbumChange::LibraryOpened);
             library_home.reload(library.path.clone());
+            (library_home.start_on_home_sync())(db::start_on_home_enabled(&connection.borrow()));
             main_stack.set_visible_child_name(if new_filter == sidebar::SidebarFilter::Library {
                 "library"
             } else if new_filter == sidebar::SidebarFilter::Albums {

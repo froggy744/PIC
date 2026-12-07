@@ -20,6 +20,8 @@ Native development and optional AppImage builds are also covered there. Windows 
 
 When the library is empty, PIC opens on Home with a short introduction and setup shortcuts: **Add Folder**, **Import Photos**, **Open Library** and **Appearance**. Step through the introduction with the arrows, or choose **Add Folder** to start. The **Help** button reopens the same introduction on Home at any time; **Back to Library** then returns to the normal Home.
 
+Otherwise PIC reopens the view you last used. To always start on Home instead, click the pin beside **Continue Editing** on Home, or turn on **Start on Home** in **Settings ▸ Interface**. Each library keeps its own choice.
+
 ## Add your first folder
 
 1. Click **+** beside **Folders** and select a photo folder.

@@ -30,6 +30,7 @@ const HOME_CSS: &str = r#"
 .home-cinema-title { font-size: 26px; font-weight: 400; }
 .home-cinema-heading { font-size: 20px; font-weight: 700; }
 .home-cinema-action { font-size: 13px; }
+.home-cinema-pin:checked { background: @accent_bg_color; color: @accent_fg_color; }
 .home-cinema-summary { font-size: 12px; }
 .home-cinema-medium .home-cinema-title { font-size: 36px; }
 .home-cinema-medium .home-cinema-heading { font-size: 26px; }
@@ -79,6 +80,7 @@ struct CinematicHome {
     summary: gtk::Label,
     resume: gtk::Button,
     latest_edit: Rc<Cell<Option<i64>>>,
+    start_on_home: gtk::ToggleButton,
 }
 
 pub struct LibraryHome {
@@ -91,6 +93,9 @@ pub struct LibraryHome {
     presentations: gtk::Stack,
     manual_setup: Rc<Cell<bool>>,
     has_photos: Rc<Cell<Option<bool>>>,
+    start_on_home: gtk::ToggleButton,
+    start_on_home_changed: Rc<std::cell::RefCell<Option<StartOnHomeChanged>>>,
+    start_on_home_syncing: Rc<Cell<bool>>,
 }
 
 struct HomeRequest {
@@ -125,6 +130,30 @@ impl LibraryHome {
         content.set_margin_start(28);
         content.set_margin_end(28);
         let cinematic = CinematicHome::new(&root, &content, &navigate, &edit_photo);
+        let start_on_home = cinematic.start_on_home.clone();
+        let start_on_home_changed: Rc<std::cell::RefCell<Option<StartOnHomeChanged>>> =
+            Rc::new(std::cell::RefCell::new(None));
+        let start_on_home_syncing = Rc::new(Cell::new(false));
+        {
+            let changed = start_on_home_changed.clone();
+            let syncing = start_on_home_syncing.clone();
+            start_on_home.connect_toggled(move |button| {
+                update_start_on_home_tooltip(button);
+                if syncing.get() {
+                    return;
+                }
+                let callback = changed.borrow().clone();
+                let Some(callback) = callback else { return };
+                let pinned = button.is_active();
+                if let Err(error) = callback(pinned) {
+                    eprintln!("Could not save Start on Home: {error}");
+                    syncing.set(true);
+                    button.set_active(!pinned);
+                    syncing.set(false);
+                    update_start_on_home_tooltip(button);
+                }
+            });
+        }
         let status = gtk::Label::new(Some("Loading library…"));
         status.add_css_class("dim-label");
         content.append(&status);
@@ -309,7 +338,30 @@ impl LibraryHome {
             presentations,
             manual_setup,
             has_photos,
+            start_on_home,
+            start_on_home_changed,
+            start_on_home_syncing,
         }
+    }
+
+    /// Called when the user pins or unpins Home as this library's start
+    /// page. An error puts the pin back.
+    pub fn connect_start_on_home(&self, callback: StartOnHomeChanged) {
+        self.start_on_home_changed.replace(Some(callback));
+    }
+
+    /// Shows a saved pin without reporting it as a user change; for
+    /// startup, library switches and the Settings switch.
+    pub fn start_on_home_sync(&self) -> Rc<dyn Fn(bool)> {
+        let button = self.start_on_home.downgrade();
+        let syncing = self.start_on_home_syncing.clone();
+        Rc::new(move |pinned| {
+            let Some(button) = button.upgrade() else { return };
+            syncing.set(true);
+            button.set_active(pinned);
+            syncing.set(false);
+            update_start_on_home_tooltip(&button);
+        })
     }
 
     /// Reopen the same inline onboarding from the Getting Started action.
@@ -612,6 +664,13 @@ impl CinematicHome {
             });
         }
         actions.append(&resume);
+        let start_on_home = gtk::ToggleButton::new();
+        start_on_home.set_icon_name("view-pin-symbolic");
+        start_on_home.add_css_class("home-cinema-action");
+        start_on_home.add_css_class("home-cinema-pin");
+        start_on_home.set_valign(gtk::Align::Center);
+        update_start_on_home_tooltip(&start_on_home);
+        actions.append(&start_on_home);
         copy.append(&actions);
         hero_frame.add_overlay(&copy);
         content.append(&hero_frame);
@@ -675,6 +734,7 @@ impl CinematicHome {
         // change geometry when the viewport actually changes size.
         let weak_content = content.downgrade();
         let resume_for_resize = resume.clone();
+        let pin_for_resize = start_on_home.clone();
         let previous = Cell::new((0, 0));
         let previous_logo_width = Cell::new(180);
         root.add_tick_callback(move |root, _| {
@@ -716,6 +776,7 @@ impl CinematicHome {
             }
             browse.set_size_request(-1, px(36.0));
             resume_for_resize.set_size_request(-1, px(36.0));
+            pin_for_resize.set_size_request(px(36.0), px(36.0));
             row.set_spacing(px(14.0));
             for frame in &frames {
                 frame.set_size_request(1, px(145.0));
@@ -723,7 +784,7 @@ impl CinematicHome {
             hero_frame.set_size_request(-1, px(340.0));
             glib::ControlFlow::Continue
         });
-        Self { hero, portrait, portrait_image, cards, summary, resume, latest_edit }
+        Self { hero, portrait, portrait_image, cards, summary, resume, latest_edit, start_on_home }
     }
 
     fn populate(&self, snapshot: &Snapshot) {
@@ -813,6 +874,19 @@ fn strong_magenta_cast(image: &PreviewImage) -> bool {
 
 // Rasterise at the intended logical size, so the texture's natural
 // size cannot override the requested layout geometry.
+/// Saves Home's "Start on Home" pin; see [`LibraryHome::connect_start_on_home`].
+pub type StartOnHomeChanged = Rc<dyn Fn(bool) -> Result<(), String>>;
+
+fn update_start_on_home_tooltip(button: &gtk::ToggleButton) {
+    let text = if button.is_active() {
+        "PIC opens this library on Home. Click to reopen the last view instead."
+    } else {
+        "Open this library on Home at startup"
+    };
+    button.set_tooltip_text(Some(text));
+    button.update_property(&[gtk::accessible::Property::Label("Start on Home")]);
+}
+
 fn set_brand_logo(picture: &gtk::Picture, svg: &[u8], width: i32) {
     let height = (f64::from(width) * 224.793 / 408.171).round() as i32;
     picture.set_size_request(width, height);

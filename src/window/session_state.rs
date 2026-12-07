@@ -116,6 +116,8 @@ pub(super) enum SessionChange {
 pub(super) struct SessionState {
     pub window: WindowSize,
     saved_view: Option<String>,
+    /// The library is pinned to open on Home, whatever view was left.
+    start_on_home: bool,
     /// The photo at the viewport centre when the gallery was left.
     pub view_anchor: Option<i64>,
     /// The photo most recently opened in the viewer; separate from the
@@ -142,6 +144,7 @@ impl SessionState {
                 maximized: store.get(WINDOW_MAXIMIZED_SETTING_KEY).as_deref() == Some("true"),
             },
             saved_view: store.get(LAST_VIEW_SETTING_KEY),
+            start_on_home: store.get(db::START_ON_HOME_SETTING_KEY).as_deref() == Some("true"),
             view_anchor: parsed(store, LAST_VIEW_PHOTO_ID_SETTING_KEY),
             activated_photo: parsed(store, LAST_ACTIVATED_PHOTO_ID_SETTING_KEY),
             gallery_scroll: length(store, LAST_VIEW_SCROLL_SETTING_KEY)
@@ -167,13 +170,16 @@ impl SessionState {
 
     /// The destination to open, given the folders and albums that still
     /// exist. A saved folder or album that disappeared never reopens as an
-    /// empty, unselectable page.
+    /// empty, unselectable page. A library pinned to Home always opens there.
     pub(super) fn view(
         &self,
         entry: Entry,
         folders: &[db::Folder],
         albums: &[db::Album],
     ) -> SidebarFilter {
+        if self.start_on_home {
+            return SidebarFilter::Library;
+        }
         let Some(value) = self.saved_view.as_deref() else {
             return match entry {
                 Entry::Startup => SidebarFilter::RecentlyAdded,
@@ -641,6 +647,23 @@ mod tests {
                 switch,
                 "{stored:?}"
             );
+        }
+    }
+
+    #[test]
+    fn pinned_home_overrides_the_saved_view_on_every_entry() {
+        for (pin, expected) in [
+            ("true", SidebarFilter::Library),
+            ("false", SidebarFilter::Favorites),
+        ] {
+            let store = MemoryStore::with(&[
+                (LAST_VIEW_SETTING_KEY, "favorites"),
+                (db::START_ON_HOME_SETTING_KEY, pin),
+            ]);
+            let state = SessionState::load(&store);
+            for entry in [Entry::Startup, Entry::LibrarySwitch] {
+                assert_eq!(state.view(entry, &[], &[]), expected, "{pin} {entry:?}");
+            }
         }
     }
 

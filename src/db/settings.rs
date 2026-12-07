@@ -12,6 +12,9 @@ pub const LIBRARY_AVAILABLE_SETTING_KEY: &str = "library-stats-available";
 pub const LIBRARY_UNAVAILABLE_SETTING_KEY: &str = "library-stats-unavailable";
 pub const LIBRARY_STATS_UPDATED_SETTING_KEY: &str = "library-stats-updated";
 pub const FOLDER_WATCHING_ENABLED_SETTING_KEY: &str = "folder-watching-enabled";
+/// Open this library on Home instead of the last view (pinned from Home or
+/// Settings > Interface).
+pub const START_ON_HOME_SETTING_KEY: &str = "start-on-home";
 
 pub fn high_quality_thumbnails_enabled(connection: &Connection) -> bool {
     setting(connection, THUMBNAIL_HIGH_QUALITY_SETTING_KEY)
@@ -19,6 +22,18 @@ pub fn high_quality_thumbnails_enabled(connection: &Connection) -> bool {
         .flatten()
         .as_deref()
         == Some("true")
+}
+
+pub fn start_on_home_enabled(connection: &Connection) -> bool {
+    setting(connection, START_ON_HOME_SETTING_KEY)
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("true")
+}
+
+pub fn set_start_on_home(connection: &Connection, enabled: bool) -> Result<()> {
+    set_setting(connection, START_ON_HOME_SETTING_KEY, &enabled.to_string())
 }
 
 pub fn zoom_animations_enabled(connection: &Connection) -> bool {

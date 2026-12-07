@@ -1048,6 +1048,13 @@ Facts found for it (2026-12-05):
 
 **RAW cycle closed for development (2026-12-06, owner):** Candidate 46 and 47 Steps 1–2 are the final scope of this RAW development cycle; the owner runs real-world acceptance tests, then merges `feature/raw-pipeline-282` into `main` (fast-forward, no conflicts at `30cc1576`). Every other candidate and optimisation stays parked unless that testing finds a specific problem.
 
+**Merged to `main` (2026-12-07, owner approval):** fast-forward of `feature/raw-pipeline-282` (version 1.0.6-b); the branch is kept. All remaining candidates stay parked; nothing below is being fixed now.
+- *Hardware comparison (RX 7600 XT, radeonsi, debug build, one D800 NEF 4288×2848, same stored edit, private headless display):* `main`, branch Legacy1 and branch Scene2 all ran LiveGPU (`software=false`, no CPU fallback). Exposure and Highlights drags were identical in all three: input to paint 2–3 ms, GPU submit < 1 ms, no worker preview during the drag and no work after release. Edit click to first editor frame: main 744 ms, Legacy1 825 ms, Scene2 478 ms (the viewer had already developed the frame). The user-visible gain is image quality (scene-linear exposure and highlight recovery on sensor data), not slider speed: main's sliders were already GPU uniforms.
+- *Known limitations (open, parked):*
+  - *Duplicate RAW development:* opening an edited Scene2 NEF in the viewer ran `develop_sensor` twice concurrently for the same frame (335 ms and 343 ms, debug), roughly doubling CPU work at that moment.
+  - *Higher memory:* Scene2 editor peak RSS 891 MiB vs 480 MiB on main (Legacy1 581 MiB); PIC's VRAM in the editor 514 MiB vs ~195 MiB (float camera texture + RGBA16F target).
+  - *Slower edited-RAW Fit opening:* an edited Scene2 RAW develops at Fit (728 ms debug for the D800) where Legacy1 and main show the camera JPEG (17 ms). Unedited RAWs keep the camera-JPEG Fit.
+
 **Candidate 46 implemented (2026-12-06; owner live check pending):** edited-RAW thumbnails from the sensor develop, built on candidate 47's float pipeline.
 - *Store:* `src/thumbnail/scene2.rs`, same cache directory and shards as plain thumbnails; lossless `<key>.png` (a q98 JPEG alone put p99 ΔE00 past 3 on a detailed photo). Key: path + mtime + size + the four RAW-stage settings (bits) + thumbnail size + `develop::scene2_thumbnail_version()` (decoder, sensor-stage and new `PIXEL_STAGES_VERSION`).
 - *Pixels:* `develop::scene2_thumbnail_float`: the editor's frame and pixel stages on block means at ≥ 8× the thumbnail size, then EXIF orientation and the normal resize. Gallery decode (`thumbnail_display::load_scene2_thumbnail`) applies library rotation and `display_stage()` only, as the editor does on a Scene2 base.

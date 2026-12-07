@@ -107,23 +107,23 @@ pub(super) fn compose(
     }
 
     let pinned = unique(pinned);
-    // One chosen photo always stands alone, whatever its shape (cropped to
-    // fill); the library only tops up a choice of two.
-    if let [only] = pinned.as_slice() {
-        return Composition::Single(only.id);
-    }
+    // The user's choice is shown as it is: one photo alone (cropped to
+    // fill, whatever its shape), two or three side by side. The library
+    // never tops it up.
     if !pinned.is_empty() {
-        return collage(&[&pinned, &unique(album), &ranked]);
+        return collage(&[&pinned]);
     }
     let album = unique(album);
+    if (1..=3).contains(&album.len()) {
+        return collage(&[&album]);
+    }
+    // A larger album: a cinematic photo alone, else three of its photos
+    // (the sample is already in Shuffle Hero order).
     if let Some(wide) = album.iter().find(|candidate| candidate.cinematic()) {
         return Composition::Single(wide.id);
     }
-    if let [only] = album.as_slice() {
-        return Composition::Single(only.id);
-    }
     if !album.is_empty() {
-        return collage(&[&album, &ranked]);
+        return collage(&[&album]);
     }
     if let Some(wide) = ranked
         .iter()
@@ -418,13 +418,13 @@ mod tests {
     }
 
     #[test]
-    fn two_pinned_photos_are_topped_up_from_album_then_library() {
+    fn two_pinned_photos_show_two_without_filler() {
         let pinned = [photo(1, PORTRAIT), photo(2, CLASSIC)];
         let album = [photo(2, CLASSIC), photo(5, CLASSIC)];
         let library = [photo(9, CLASSIC)];
         assert_eq!(
             compose(&pinned, &album, &library, 0),
-            Composition::Collage(vec![1, 2, 5])
+            Composition::Collage(vec![1, 2])
         );
     }
 
@@ -438,11 +438,39 @@ mod tests {
     }
 
     #[test]
-    fn the_album_prefers_its_cinematic_photos() {
-        let album = [photo(1, CLASSIC), photo(2, WIDE)];
+    fn a_small_album_shows_exactly_its_photos() {
+        let library = [photo(9, WIDE), photo(8, CLASSIC)];
+        let two = [photo(1, CLASSIC), photo(2, WIDE)];
         assert_eq!(
-            compose(&[], &album, &[photo(9, WIDE)], 0),
-            Composition::Single(2)
+            compose(&[], &two, &library, 0),
+            Composition::Collage(vec![1, 2])
+        );
+        let three = [photo(1, CLASSIC), photo(2, WIDE), photo(3, PORTRAIT)];
+        assert_eq!(
+            compose(&[], &three, &library, 0),
+            Composition::Collage(vec![1, 2, 3])
+        );
+    }
+
+    #[test]
+    fn a_larger_album_prefers_a_cinematic_photo_then_three_of_its_own() {
+        let library = [photo(9, WIDE)];
+        let wide = [
+            photo(1, CLASSIC),
+            photo(2, PORTRAIT),
+            photo(3, CLASSIC),
+            photo(4, WIDE),
+        ];
+        assert_eq!(compose(&[], &wide, &library, 0), Composition::Single(4));
+        let narrow = [
+            photo(1, CLASSIC),
+            photo(2, PORTRAIT),
+            photo(3, CLASSIC),
+            photo(5, 1.0),
+        ];
+        assert_eq!(
+            compose(&[], &narrow, &library, 0),
+            Composition::Collage(vec![1, 2, 3])
         );
     }
 
@@ -454,12 +482,12 @@ mod tests {
     }
 
     #[test]
-    fn a_two_photo_album_without_cinematic_photos_is_topped_up_from_the_library() {
+    fn a_two_photo_album_is_not_topped_up_from_the_library() {
         let album = [photo(1, PORTRAIT), photo(2, CLASSIC)];
         let library = [photo(1, PORTRAIT), photo(7, CLASSIC), photo(8, 1.0)];
         assert_eq!(
             compose(&[], &album, &library, 0),
-            Composition::Collage(vec![1, 2, 7])
+            Composition::Collage(vec![1, 2])
         );
     }
 

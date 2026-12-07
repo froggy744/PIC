@@ -41,24 +41,25 @@ that cannot be read. At most three panel-sized images are held.
 
 `hero::compose`, in order:
 
-1. **Pinned** (Set as Hero, Pin Hero): one pinned photo stands alone,
-   whatever its shape (cropped to fill); two or three lead a collage, topped
-   up from the Hero album, then from the library.
-2. **Library Hero album**: its first cinematic photo; otherwise a single
-   photo in the album stands alone (cropped to fill), and two or more share
-   a collage topped up from the library.
+1. **Pinned** (Set as Hero, Pin Hero): exactly the pinned photos: one
+   alone (cropped to fill, whatever its shape), two or three side by side.
+2. **Library Hero album**: with one to three photos, exactly those photos,
+   the same way. With more, its first cinematic photo alone, otherwise three
+   of its photos (in Shuffle Hero order).
+3. **Automatic** (nothing pinned, empty album): the existing library
+   ranking (clean preview, landscape suitability, favourite, closeness to
+   16:9, resolution) over Favourites, Recently Added and Recently Edited; a
+   cinematic photo stands alone, otherwise the top three share a collage.
 
-The issue asked for a lone non-16:9 photo to go into a three-photo
-collage; the owner chose instead (2026-12-07) that one chosen photo always
-shows alone, so the library only tops up a choice of two.
-3. **Automatic**: the existing library ranking (clean preview, landscape
-   suitability, favourite, closeness to 16:9, resolution) over Favourites,
-   Recently Added and Recently Edited; a cinematic photo stands alone,
-   otherwise the top three share a collage.
+The issue asked for chosen photos to be topped up to three from the
+library; the owner chose instead (2026-12-07) that the hero shows exactly
+what was chosen: 1 photo shows 1, 2 show 2, 3 show 3. Library photos appear
+only in the automatic choice.
 
 A composition never repeats a photo. Only photos with a cached preview take
-part (the same cache and worker Home already uses): missing, offline and
-corrupt files simply drop out, and no original or RAW file is decoded.
+part (the same cache and worker Home already uses), so missing, offline and
+corrupt files simply drop out; no RAW file is developed for the hero (see
+Sharpness).
 
 ## Storage (per library database)
 

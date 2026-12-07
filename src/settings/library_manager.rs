@@ -268,6 +268,36 @@ pub fn file_type_shares(types: &[(String, u64)], limit: usize) -> Vec<(String, u
     shown
 }
 
+/// How many of `columns` equal-width columns each file type spans in the
+/// inspector's segmented distribution bar: proportional to its share, at
+/// least one for every type with photos, and `columns` in total.
+pub fn segment_spans(shares: &[(String, u64, f64)], columns: u32) -> Vec<u32> {
+    if shares.is_empty() || (columns as usize) < shares.len() {
+        return Vec::new();
+    }
+    let mut spans: Vec<i64> = shares
+        .iter()
+        .map(|(_, _, share)| ((share * columns as f64).round() as i64).max(1))
+        .collect();
+    let difference = columns as i64 - spans.iter().sum::<i64>();
+    // The largest segment absorbs the rounding, so small types keep their
+    // visible sliver.
+    if let Some(largest) = (0..spans.len()).max_by_key(|&index| spans[index]) {
+        spans[largest] = (spans[largest] + difference).max(1);
+    }
+    spans.into_iter().map(|span| span as u32).collect()
+}
+
+/// A share as the legend prints it: "66%", or "<1%" for a type that has
+/// photos but rounds to nothing.
+pub fn share_text(share: f64) -> String {
+    if share > 0.0 && share < 0.005 {
+        "<1%".to_owned()
+    } else {
+        format!("{:.0}%", share * 100.0)
+    }
+}
+
 /// Which toolbar, menu and keyboard commands the selection allows.
 /// The Library Manager's commands: action name (in the `libraries` action
 /// group) and the label menus and buttons show. Settings search finds the
@@ -407,6 +437,26 @@ mod tests {
         assert!((shares[0].2 - 0.6).abs() < 1e-9);
         assert_eq!(file_type_shares(&types, 4).len(), 4);
         assert!(file_type_shares(&[], 4).is_empty());
+    }
+
+    #[test]
+    fn segments_fill_the_bar_and_keep_tiny_types_visible() {
+        let types = vec![
+            ("JPEG".to_owned(), 9_959),
+            ("RAW".to_owned(), 5_152),
+            ("PNG".to_owned(), 39),
+            ("TIFF".to_owned(), 12),
+            ("GIF".to_owned(), 3),
+        ];
+        let shares = file_type_shares(&types, 5);
+        let spans = segment_spans(&shares, 100);
+        assert_eq!(spans.iter().sum::<u32>(), 100);
+        assert!(spans.iter().all(|&span| span >= 1));
+        assert!(spans[0] > spans[1] && spans[1] > spans[2]);
+        assert!(segment_spans(&[], 100).is_empty());
+        assert_eq!(share_text(0.66), "66%");
+        assert_eq!(share_text(0.002), "<1%");
+        assert_eq!(share_text(0.0), "0%");
     }
 
     #[test]

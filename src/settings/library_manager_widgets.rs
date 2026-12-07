@@ -18,8 +18,8 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 
 use super::library_manager::{
-    command_label, commands, date_range_text, file_type_shares, visible_rows, LibraryRow,
-    LibraryScope, LibraryStatus, SortColumn, StatsState, TableView,
+    command_label, commands, date_range_text, file_type_shares, segment_spans, share_text,
+    visible_rows, LibraryRow, LibraryScope, SortColumn, StatsState, TableView,
 };
 use super::DatabaseManagement;
 use crate::db::library_stats::{LibraryProbe, StatsLoader};
@@ -67,8 +67,6 @@ struct Manager {
     backup_running: Cell<bool>,
     actions: gio::SimpleActionGroup,
     split: adw::OverlaySplitView,
-    favourite_button: gtk::Button,
-    archive_button: gtk::Button,
     context_menu: gtk::PopoverMenu,
     search: gtk::SearchEntry,
     status: gtk::Label,
@@ -127,21 +125,11 @@ pub(super) fn page(
     split.add_css_class("library-manager-split");
     split.set_sidebar_position(gtk::PackType::End);
     split.set_min_sidebar_width(300.0);
-    split.set_max_sidebar_width(380.0);
-    split.set_sidebar_width_fraction(0.34);
+    split.set_max_sidebar_width(340.0);
+    split.set_sidebar_width_fraction(0.28);
     split.set_show_sidebar(true);
     split.set_collapsed(false);
 
-    let favourite = icon_button(
-        "non-starred-symbolic",
-        "libraries.favorite",
-        "Favourite (Ctrl+D)",
-    );
-    let archive = icon_button(
-        "package-x-generic-symbolic",
-        "libraries.archive",
-        "Archive or unarchive",
-    );
     // The row context menu is built once with the page: a popover built at
     // right-click time measures itself before its actions resolve and, on
     // X11, never grows to show its last items.
@@ -201,8 +189,6 @@ pub(super) fn page(
             backup_running: Cell::new(false),
             actions: gio::SimpleActionGroup::new(),
             split: split.clone(),
-            favourite_button: favourite.clone(),
-            archive_button: archive.clone(),
             context_menu: context_menu.clone(),
             search: search.clone(),
             status: status.clone(),
@@ -226,7 +212,7 @@ pub(super) fn page(
     // New, with Add Existing and Restore in its drop-down.
     let new_content = adw::ButtonContent::new();
     new_content.set_icon_name("document-new-symbolic");
-    new_content.set_label("New");
+    new_content.set_label("New Library");
     let new_menu = gio::Menu::new();
     new_menu.append(Some(command_label("new")), Some("libraries.new"));
     new_menu.append(
@@ -241,7 +227,7 @@ pub(super) fn page(
     new.set_tooltip_text(Some("New library (Ctrl+N); add an existing one (Ctrl+O)"));
     new.set_dropdown_tooltip("Add an existing library or restore a backup");
     new.add_css_class("flat");
-    let mut labelled = vec![(new_content.clone(), "New".to_owned())];
+    let mut labelled = vec![(new_content.clone(), "New Library".to_owned())];
     let mut tool = |icon: &str, label: &str, action: &str, tooltip: &str| {
         let button = gtk::Button::new();
         let content = adw::ButtonContent::new();
@@ -268,26 +254,15 @@ pub(super) fn page(
         "libraries.rename",
         "Rename or describe the selected library (F2)",
     );
-    let remove = tool(
-        "list-remove-symbolic",
-        "Remove",
-        "libraries.remove",
-        "Remove the selected library from PIC; its database stays on disk (Delete)",
-    );
-    let backup = tool(
-        "document-save-symbolic",
-        "Back Up",
-        "libraries.backup",
-        "Back up the selected library (Ctrl+B)",
-    );
+    // Everything else lives in the overflow menu (and the row's right-click
+    // menu), grouped by what it touches.
     let more_menu = gio::Menu::new();
-    let file_section = gio::Menu::new();
-    file_section.append(
-        Some(command_label("show-db-files")),
-        Some("libraries.show-db-files"),
-    );
-    more_menu.append_section(None, &file_section);
+    let marks_section = gio::Menu::new();
+    marks_section.append(Some(command_label("favorite")), Some("libraries.favorite"));
+    marks_section.append(Some(command_label("archive")), Some("libraries.archive"));
+    more_menu.append_section(None, &marks_section);
     let selection_section = gio::Menu::new();
+    selection_section.append(Some(command_label("backup")), Some("libraries.backup"));
     selection_section.append(
         Some(command_label("show-in-files")),
         Some("libraries.show-in-files"),
@@ -297,16 +272,23 @@ pub(super) fn page(
         Some("libraries.copy-path"),
     );
     more_menu.append_section(None, &selection_section);
-    let tidy_section = gio::Menu::new();
-    tidy_section.append(
-        Some(command_label("remove-others")),
-        Some("libraries.remove-others"),
+    let file_section = gio::Menu::new();
+    file_section.append(
+        Some(command_label("show-db-files")),
+        Some("libraries.show-db-files"),
     );
-    tidy_section.append(
+    file_section.append(
         Some(command_label("maintenance")),
         Some("libraries.maintenance"),
     );
-    more_menu.append_section(None, &tidy_section);
+    more_menu.append_section(None, &file_section);
+    let remove_section = gio::Menu::new();
+    remove_section.append(Some(command_label("remove")), Some("libraries.remove"));
+    remove_section.append(
+        Some(command_label("remove-others")),
+        Some("libraries.remove-others"),
+    );
+    more_menu.append_section(None, &remove_section);
     let more = gtk::MenuButton::new();
     more.set_icon_name("view-more-symbolic");
     more.set_menu_model(Some(&more_menu));
@@ -315,6 +297,7 @@ pub(super) fn page(
     more.update_property(&[gtk::accessible::Property::Label("More library actions")]);
 
     let scope = gtk::DropDown::from_strings(&["All", "Favourites", "Archived"]);
+    scope.add_css_class("flat");
     scope.set_tooltip_text(Some("Which libraries to list"));
     scope.update_property(&[gtk::accessible::Property::Label("Show")]);
     {
@@ -343,14 +326,8 @@ pub(super) fn page(
         .build();
 
     toolbar.append(&new);
-    toolbar.append(&separator());
     toolbar.append(&open);
     toolbar.append(&rename);
-    toolbar.append(&favourite);
-    toolbar.append(&archive);
-    toolbar.append(&remove);
-    toolbar.append(&separator());
-    toolbar.append(&backup);
     toolbar.append(&more);
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
@@ -486,24 +463,6 @@ fn manager_selection_changed(manager: &Weak<Manager>) {
         manager.selected.replace(id);
         manager.selection_changed();
     });
-}
-
-fn separator() -> gtk::Separator {
-    let separator = gtk::Separator::new(gtk::Orientation::Vertical);
-    separator.set_margin_start(4);
-    separator.set_margin_end(4);
-    separator.set_margin_top(6);
-    separator.set_margin_bottom(6);
-    separator
-}
-
-fn icon_button(icon: &str, action: &str, tooltip: &str) -> gtk::Button {
-    let button = gtk::Button::from_icon_name(icon);
-    button.add_css_class("flat");
-    button.set_action_name(Some(action));
-    button.set_tooltip_text(Some(tooltip));
-    button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
-    button
 }
 
 fn add_shortcuts(widget: &impl IsA<gtk::Widget>, keys: &[(&str, &str)], scope: gtk::ShortcutScope) {
@@ -1082,28 +1041,6 @@ impl Manager {
                 action.set_state(&value.to_variant());
             }
         }
-        self.favourite_button.set_icon_name(if favourite {
-            "starred-symbolic"
-        } else {
-            "non-starred-symbolic"
-        });
-        let tip = if favourite {
-            "Remove from favourites (Ctrl+D)"
-        } else {
-            "Add to favourites (Ctrl+D)"
-        };
-        self.favourite_button.set_tooltip_text(Some(tip));
-        self.favourite_button
-            .update_property(&[gtk::accessible::Property::Label(tip)]);
-        let archived = row.as_ref().is_some_and(|row| row.entry.archived);
-        let tip = if archived {
-            "Unarchive: list this library again"
-        } else {
-            "Archive: hide this library from the list and the switcher"
-        };
-        self.archive_button.set_tooltip_text(Some(tip));
-        self.archive_button
-            .update_property(&[gtk::accessible::Property::Label(tip)]);
         let others = self.rows.borrow().iter().filter(|row| !row.open).count();
         self.set_enabled("remove-others", others > 0);
         self.inspector.show(row.as_ref());
@@ -1214,7 +1151,7 @@ impl Manager {
             "open" if allowed.open => self.open_library(&row.entry),
             "rename" => {
                 self.split.set_show_sidebar(true);
-                self.inspector.focus_name();
+                self.inspector.begin_rename(&row.entry.id);
             }
             "favorite" => self.toggle_favourite(&row.entry.id),
             "archive" if allowed.archive => {
@@ -1322,10 +1259,24 @@ impl Manager {
         }
     }
 
-    fn save_details(self: &Rc<Self>, name: &str, description: &str) {
-        let Some(row) = self.selected_row() else {
+    /// Save an inline edit for library `id` (captured when editing began,
+    /// so a selection change during the edit cannot redirect it). `None`
+    /// keeps that field as it is.
+    fn save_details(self: &Rc<Self>, id: &str, name: Option<&str>, description: Option<&str>) {
+        let Some(row) = self
+            .rows
+            .borrow()
+            .iter()
+            .find(|row| row.entry.id == id)
+            .cloned()
+        else {
             return;
         };
+        let name = name.unwrap_or(&row.entry.name);
+        let description = description.unwrap_or(&row.entry.description);
+        if name == row.entry.name && description == row.entry.description {
+            return;
+        }
         match crate::db::update_library_details(&row.entry.id, name, description) {
             Ok(entry) => {
                 self.status.set_text(&format!("Saved {}.", entry.name));
@@ -1334,7 +1285,7 @@ impl Manager {
             Err(error) => {
                 self.status
                     .set_text(&format!("Could not save library details: {error:#}"));
-                self.inspector.show(Some(&row));
+                self.selection_changed();
             }
         }
     }
@@ -1398,91 +1349,215 @@ fn plural(count: usize) -> &'static str {
     }
 }
 
-/// The collapsible details panel for the selected library.
+/// A label that becomes an entry in place: Enter or leaving the entry
+/// saves, Escape cancels. The library being edited is captured when editing
+/// begins, so a selection change mid-edit saves to the right library.
+struct InlineEdit {
+    stack: gtk::Stack,
+    label: gtk::Label,
+    entry: gtk::Entry,
+    placeholder: &'static str,
+    editing: Rc<RefCell<Option<String>>>,
+}
+
+impl InlineEdit {
+    fn new(placeholder: &'static str, commit: Rc<dyn Fn(String, String)>) -> Rc<Self> {
+        let label = gtk::Label::new(None);
+        label.set_xalign(0.0);
+        label.set_wrap(true);
+        label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        let entry = gtk::Entry::new();
+        entry.set_placeholder_text(Some(placeholder));
+        let stack = gtk::Stack::new();
+        stack.set_hhomogeneous(false);
+        stack.set_vhomogeneous(false);
+        stack.set_hexpand(true);
+        stack.add_named(&label, Some("show"));
+        stack.add_named(&entry, Some("edit"));
+        let edit = Rc::new(Self {
+            stack,
+            label,
+            entry,
+            placeholder,
+            editing: Rc::new(RefCell::new(None)),
+        });
+        {
+            let weak = Rc::downgrade(&edit);
+            let commit = commit.clone();
+            edit.entry.connect_activate(move |_| {
+                if let Some(edit) = weak.upgrade() {
+                    edit.finish(true, &commit);
+                }
+            });
+        }
+        let keys = gtk::EventControllerKey::new();
+        {
+            let weak = Rc::downgrade(&edit);
+            let commit = commit.clone();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key != gtk::gdk::Key::Escape {
+                    return glib::Propagation::Proceed;
+                }
+                if let Some(edit) = weak.upgrade() {
+                    edit.finish(false, &commit);
+                }
+                glib::Propagation::Stop
+            });
+        }
+        edit.entry.add_controller(keys);
+        let focus = gtk::EventControllerFocus::new();
+        {
+            let weak = Rc::downgrade(&edit);
+            focus.connect_leave(move |_| {
+                if let Some(edit) = weak.upgrade() {
+                    edit.finish(true, &commit);
+                }
+            });
+        }
+        edit.entry.add_controller(focus);
+        edit
+    }
+
+    fn set_text(&self, text: &str) {
+        if self.editing.borrow().is_some() {
+            return; // never discard text being typed
+        }
+        self.entry.set_text(text);
+        if text.is_empty() {
+            self.label.set_text(self.placeholder);
+            self.label.add_css_class("dim-label");
+        } else {
+            self.label.set_text(text);
+            self.label.remove_css_class("dim-label");
+        }
+    }
+
+    fn begin(&self, id: &str) {
+        self.editing.replace(Some(id.to_owned()));
+        self.stack.set_visible_child_name("edit");
+        self.entry.grab_focus();
+    }
+
+    /// End editing; with `save`, hand the text to `commit` on idle so the
+    /// save's reload never runs inside a selection or focus handler.
+    fn finish(&self, save: bool, commit: &Rc<dyn Fn(String, String)>) {
+        let Some(id) = self.editing.take() else {
+            return;
+        };
+        self.stack.set_visible_child_name("show");
+        if save {
+            let text = self.entry.text().to_string();
+            let commit = commit.clone();
+            glib::idle_add_local_once(move || commit(id, text));
+        }
+    }
+}
+
+/// The collapsible details panel for the selected library: the essentials
+/// in view, everything else in Advanced Properties.
 struct Inspector {
     root: gtk::Widget,
     stack: gtk::Stack,
-    title: gtk::Label,
-    path: gtk::Label,
-    badges: gtk::Box,
-    name: adw::EntryRow,
-    description: adw::EntryRow,
-    tiles: Vec<(gtk::Label, gtk::Label)>,
-    date_range: gtk::Label,
+    shown: RefCell<String>,
+    name: Rc<InlineEdit>,
+    name_commit: Rc<dyn Fn(String, String)>,
+    description: Rc<InlineEdit>,
+    description_commit: Rc<dyn Fn(String, String)>,
+    status: gtk::Label,
+    favourite: gtk::Image,
+    archived: gtk::Label,
+    primary: Vec<gtk::Label>,
     photo_size: gtk::Label,
-    types: gtk::Box,
-    types_note: gtk::Label,
-    location: gtk::Label,
-    database_size: gtk::Label,
+    date_range: gtk::Label,
     last_backup: gtk::Label,
+    types_bar: gtk::Grid,
+    types_legend: gtk::FlowBox,
+    types_note: gtk::Label,
+    secondary: Vec<gtk::Label>,
+    database_size: gtk::Label,
+    location: gtk::Label,
     cache_location: gtk::Label,
-    open_button: gtk::Button,
-    filling: Rc<Cell<bool>>,
     open_maintenance: Rc<dyn Fn()>,
 }
 
+/// Grid columns of the file-type bar; each type spans its share of them.
+const TYPE_BAR_COLUMNS: u32 = 100;
+
 impl Inspector {
     fn new(manager: Weak<Manager>, open_maintenance: Rc<dyn Fn()>) -> Self {
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 18);
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
         body.add_css_class("library-inspector-body");
 
-        // Header: icon, name, path, badges.
+        let name_commit: Rc<dyn Fn(String, String)> = {
+            let manager = manager.clone();
+            Rc::new(move |id, text| {
+                if let Some(manager) = manager.upgrade() {
+                    manager.save_details(&id, Some(text.trim()), None);
+                }
+            })
+        };
+        let description_commit: Rc<dyn Fn(String, String)> = {
+            let manager = manager.clone();
+            Rc::new(move |id, text| {
+                if let Some(manager) = manager.upgrade() {
+                    manager.save_details(&id, None, Some(text.trim()));
+                }
+            })
+        };
+
+        // Header: icon, name, status.
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        header.add_css_class("library-inspector-header");
         let icon = gtk::Image::from_icon_name("x-office-address-book-symbolic");
-        icon.set_pixel_size(40);
+        icon.set_pixel_size(32);
         icon.add_css_class("library-inspector-icon");
         icon.set_valign(gtk::Align::Start);
         header.append(&icon);
         let heading = gtk::Box::new(gtk::Orientation::Vertical, 4);
         heading.set_hexpand(true);
-        let title = gtk::Label::new(None);
-        title.set_xalign(0.0);
-        title.set_wrap(true);
-        title.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-        title.add_css_class("title-3");
-        heading.append(&title);
-        let badges = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        heading.append(&badges);
+        let name = InlineEdit::new("Library name", name_commit.clone());
+        name.label.add_css_class("title-3");
+        heading.append(&name.stack);
+        let status_line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let status = gtk::Label::new(None);
+        status.add_css_class("library-status");
+        status.set_valign(gtk::Align::Center);
+        status_line.append(&status);
+        let favourite = gtk::Image::from_icon_name("starred-symbolic");
+        favourite.add_css_class("library-favourite-mark");
+        favourite.set_tooltip_text(Some("Favourite"));
+        favourite.update_property(&[gtk::accessible::Property::Label("Favourite")]);
+        status_line.append(&favourite);
+        let archived = gtk::Label::new(Some("Archived"));
+        archived.add_css_class("dim-label");
+        archived.add_css_class("caption");
+        status_line.append(&archived);
+        heading.append(&status_line);
         header.append(&heading);
         body.append(&header);
 
-        let path = gtk::Label::new(None);
-        path.set_visible(false);
+        // Description, edited in place.
+        let description_line = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        description_line.add_css_class("library-inspector-description");
+        let description = InlineEdit::new("Add a description", description_commit.clone());
+        description_line.append(&description.stack);
+        let edit = gtk::Button::from_icon_name("document-edit-symbolic");
+        edit.add_css_class("flat");
+        edit.add_css_class("circular");
+        edit.add_css_class("library-inspector-edit");
+        edit.set_valign(gtk::Align::Start);
+        edit.set_tooltip_text(Some("Edit description"));
+        edit.update_property(&[gtk::accessible::Property::Label("Edit description")]);
+        description_line.append(&edit);
+        body.append(&description_line);
 
-        // Details: name and description, saved with the apply button.
-        let details = adw::PreferencesGroup::new();
-        details.set_title("Details");
-        let name = adw::EntryRow::new();
-        name.set_title("Name");
-        name.set_show_apply_button(true);
-        let description = adw::EntryRow::new();
-        description.set_title("Description");
-        description.set_show_apply_button(true);
-        details.add(&name);
-        details.add(&description);
-        body.append(&details);
-
-        // Statistics tiles.
-        let stats = adw::PreferencesGroup::new();
-        stats.set_title("Statistics");
-        let grid = gtk::Grid::new();
-        grid.set_column_spacing(8);
-        grid.set_row_spacing(8);
-        grid.set_column_homogeneous(true);
-        let mut tiles = Vec::new();
-        for (index, caption) in [
-            "Photos",
-            "Folders",
-            "Albums",
-            "Favourites",
-            "Edited",
-            "In Trash",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let tile = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            tile.add_css_class("library-stat-tile");
+        // Photos, Folders, Albums: plain numbers, no tiles.
+        let stats = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        stats.set_homogeneous(true);
+        stats.add_css_class("library-inspector-stats");
+        let mut primary = Vec::new();
+        for caption in ["Photos", "Folders", "Albums"] {
+            let stat = gtk::Box::new(gtk::Orientation::Vertical, 0);
             let value = gtk::Label::new(Some("…"));
             value.set_xalign(0.0);
             value.add_css_class("library-stat-value");
@@ -1491,84 +1566,70 @@ impl Inspector {
             label.set_xalign(0.0);
             label.add_css_class("caption");
             label.add_css_class("dim-label");
-            tile.append(&value);
-            tile.append(&label);
-            grid.attach(&tile, (index % 3) as i32, (index / 3) as i32, 1, 1);
-            tiles.push((value, label));
+            stat.append(&value);
+            stat.append(&label);
+            stats.append(&stat);
+            primary.push(value);
         }
-        stats.add(&grid);
-        let facts = gtk::Grid::new();
-        facts.set_column_spacing(12);
-        facts.set_row_spacing(4);
-        facts.set_margin_top(10);
-        let photo_size = fact_row(&facts, 0, "Photo files");
-        let date_range = fact_row(&facts, 1, "Taken");
-        stats.add(&facts);
         body.append(&stats);
 
-        // File types.
-        let types_group = adw::PreferencesGroup::new();
-        types_group.set_title("File Types");
+        let facts = fact_grid("library-inspector-facts");
+        let photo_size = fact_row(&facts, 0, "Photo storage");
+        let date_range = fact_row(&facts, 1, "Date range");
+        let last_backup = fact_row(&facts, 2, "Last backup");
+        body.append(&facts);
+
+        // File types: one segmented bar and a wrapping legend.
         let types = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        types_group.add(&types);
+        types.add_css_class("library-inspector-types");
+        let types_heading = gtk::Label::new(Some("File Types"));
+        types_heading.set_xalign(0.0);
+        types_heading.add_css_class("library-inspector-heading");
+        types.append(&types_heading);
+        let types_bar = gtk::Grid::new();
+        types_bar.set_column_homogeneous(true);
+        types_bar.add_css_class("library-type-bar");
+        types.append(&types_bar);
+        let types_legend = gtk::FlowBox::new();
+        types_legend.set_selection_mode(gtk::SelectionMode::None);
+        types_legend.set_homogeneous(false);
+        types_legend.set_min_children_per_line(1);
+        types_legend.set_max_children_per_line(6);
+        types_legend.set_column_spacing(12);
+        types_legend.set_row_spacing(2);
+        types_legend.set_can_focus(false);
+        types_legend.add_css_class("library-type-legend");
+        types.append(&types_legend);
         let types_note = gtk::Label::new(None);
         types_note.set_xalign(0.0);
         types_note.set_wrap(true);
         types_note.add_css_class("dim-label");
-        types_group.add(&types_note);
-        body.append(&types_group);
+        types.append(&types_note);
+        body.append(&types);
 
-        // Storage: database location, size, backups, cache.
-        let storage = adw::PreferencesGroup::new();
-        storage.set_title("Storage");
-        let storage_grid = gtk::Grid::new();
-        storage_grid.set_column_spacing(12);
-        storage_grid.set_row_spacing(6);
-        let location = fact_row(&storage_grid, 0, "Database");
-        location.set_selectable(true);
-        location.set_wrap(true);
-        location.set_wrap_mode(gtk::pango::WrapMode::Char);
-        location.set_ellipsize(gtk::pango::EllipsizeMode::None);
-        let database_size = fact_row(&storage_grid, 1, "Size");
-        let last_backup = fact_row(&storage_grid, 2, "Auto backup");
-        let cache_location = fact_row(&storage_grid, 3, "Thumbnails");
-        cache_location.set_wrap(true);
-        cache_location.set_wrap_mode(gtk::pango::WrapMode::Char);
-        cache_location.set_ellipsize(gtk::pango::EllipsizeMode::None);
-        storage.add(&storage_grid);
-        let storage_actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        storage_actions.set_margin_top(10);
-        for (label, action) in [
-            ("Show in Files", "libraries.show-in-files"),
-            ("Copy Path", "libraries.copy-path"),
-            ("Maintenance…", "libraries.maintenance"),
-        ] {
-            let button = gtk::Button::with_label(label);
-            button.set_action_name(Some(action));
-            button.add_css_class("flat");
-            storage_actions.append(&button);
+        // Advanced Properties: the remaining counts, storage paths, the
+        // shared cache and maintenance, collapsed until asked for.
+        let advanced = gtk::Expander::new(Some("Advanced Properties"));
+        advanced.add_css_class("library-inspector-advanced");
+        let advanced_body = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        advanced_body.set_margin_top(8);
+        let more = fact_grid("library-inspector-facts");
+        let mut secondary = Vec::new();
+        for (index, caption) in ["Favourites", "Edited", "In Trash"].iter().enumerate() {
+            secondary.push(fact_row(&more, index as i32, caption));
         }
-        storage.add(&storage_actions);
-        body.append(&storage);
-
-        // Commands for the selected library.
-        let commands_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        commands_box.set_homogeneous(true);
-        let open_button = gtk::Button::with_label(command_label("open"));
-        open_button.set_action_name(Some("libraries.open"));
-        open_button.add_css_class("suggested-action");
-        let backup = gtk::Button::with_label(command_label("backup"));
-        backup.set_action_name(Some("libraries.backup"));
-        commands_box.append(&open_button);
-        commands_box.append(&backup);
-        body.append(&commands_box);
-        let remove = gtk::Button::with_label(command_label("remove"));
-        remove.set_action_name(Some("libraries.remove"));
-        remove.add_css_class("destructive-action");
-        remove.set_tooltip_text(Some(
-            "Remove from PIC’s list. The database file and the photos stay on disk.",
-        ));
-        body.append(&remove);
+        let database_size = fact_row(&more, 3, "Database size");
+        advanced_body.append(&more);
+        let location = path_fact(&advanced_body, "Database");
+        let cache_location = path_fact(&advanced_body, "Thumbnail cache");
+        let maintenance = gtk::Button::with_label(command_label("maintenance"));
+        maintenance.set_action_name(Some("libraries.maintenance"));
+        maintenance.add_css_class("flat");
+        maintenance.set_halign(gtk::Align::Start);
+        maintenance.add_css_class("library-inspector-link");
+        advanced_body.append(&maintenance);
+        advanced.set_child(Some(&advanced_body));
+        body.append(&advanced);
 
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -1587,114 +1648,110 @@ impl Inspector {
         stack.add_css_class("library-inspector");
         stack.set_size_request(280, -1);
 
-        let filling = Rc::new(Cell::new(false));
-        for entry in [&name, &description] {
-            let manager = manager.clone();
-            let name = name.clone();
-            let description = description.clone();
-            let filling = filling.clone();
-            entry.connect_apply(move |_| {
-                if filling.get() {
+        let inspector = Self {
+            root: stack.clone().upcast(),
+            stack,
+            shown: RefCell::new(String::new()),
+            name,
+            name_commit,
+            description,
+            description_commit,
+            status,
+            favourite,
+            archived,
+            primary,
+            photo_size,
+            date_range,
+            last_backup,
+            types_bar,
+            types_legend,
+            types_note,
+            secondary,
+            database_size,
+            location,
+            cache_location,
+            open_maintenance,
+        };
+        {
+            let description = inspector.description.clone();
+            let shown = manager;
+            edit.connect_clicked(move |_| {
+                let Some(manager) = shown.upgrade() else {
                     return;
-                }
-                if let Some(manager) = manager.upgrade() {
-                    manager.save_details(&name.text(), &description.text());
+                };
+                let id = manager.inspector.shown.borrow().clone();
+                if !id.is_empty() {
+                    description.begin(&id);
                 }
             });
         }
-
-        Self {
-            root: stack.clone().upcast(),
-            stack,
-            title,
-            path,
-            badges,
-            name,
-            description,
-            tiles,
-            date_range,
-            photo_size,
-            types,
-            types_note,
-            location,
-            database_size,
-            last_backup,
-            cache_location,
-            open_button,
-            filling,
-            open_maintenance,
-        }
+        inspector
     }
 
-    fn focus_name(&self) {
-        self.name.grab_focus();
+    fn begin_rename(&self, id: &str) {
+        if *self.shown.borrow() == id {
+            self.name.begin(id);
+        }
     }
 
     fn show(&self, row: Option<&LibraryRow>) {
         let Some(row) = row else {
+            self.finish_edits();
+            self.shown.replace(String::new());
             self.stack.set_visible_child_name("empty");
             return;
         };
-        self.stack.set_visible_child_name("details");
         let entry = &row.entry;
-        self.title.set_text(&entry.name);
-        self.path.set_text(&entry.path.display().to_string());
-
-        while let Some(child) = self.badges.first_child() {
-            self.badges.remove(&child);
+        if *self.shown.borrow() != entry.id {
+            // Another library: save any edit for the previous one first.
+            self.finish_edits();
+            self.shown.replace(entry.id.clone());
         }
+        self.stack.set_visible_child_name("details");
+        self.name.set_text(&entry.name);
+        self.description.set_text(&entry.description);
+
         let status = row.status();
-        let pill = gtk::Label::new(Some(status.label()));
-        pill.add_css_class("library-status");
-        pill.add_css_class(status.css_class());
-        pill.set_tooltip_text(Some(status.explanation()));
-        self.badges.append(&pill);
-        if entry.favorite {
-            let star = gtk::Image::from_icon_name("starred-symbolic");
-            star.add_css_class("library-favourite-mark");
-            star.set_tooltip_text(Some("Favourite"));
-            self.badges.append(&star);
+        for class in [
+            "library-status-open",
+            "library-status-available",
+            "library-status-checking",
+            "library-status-error",
+            "library-status-offline",
+        ] {
+            self.status.remove_css_class(class);
         }
-        if entry.archived {
-            let archived = gtk::Label::new(Some("Archived"));
-            archived.add_css_class("library-status");
-            archived.add_css_class("library-status-checking");
-            self.badges.append(&archived);
-        }
-
-        // Only rewrite the entries when another library is shown, so a
-        // stats update never discards text being typed.
-        if self.name.widget_name() != entry.id.as_str()
-            || (!self.name.has_focus() && !self.description.has_focus())
-        {
-            self.filling.set(true);
-            self.name.set_text(&entry.name);
-            self.description.set_text(&entry.description);
-            self.name.set_widget_name(&entry.id);
-            self.filling.set(false);
-        }
+        self.status.add_css_class(status.css_class());
+        self.status.set_text(status.label());
+        self.status.set_tooltip_text(Some(status.explanation()));
+        self.favourite.set_visible(entry.favorite);
+        self.archived.set_visible(entry.archived);
 
         let stats = row.stats();
-        let values = stats.map(|stats| {
-            [
-                stats.photos,
-                stats.folders,
-                stats.albums,
-                stats.favorites,
-                stats.edited,
-                stats.trashed,
-            ]
-        });
         let placeholder = match &row.stats {
             StatsState::Loading => "…",
             _ => "—",
         };
-        for (index, (value, _)) in self.tiles.iter().enumerate() {
-            value.set_text(
-                &values
-                    .map(|values| super::format_count(values[index]))
-                    .unwrap_or_else(|| placeholder.to_owned()),
-            );
+        let count = |value: Option<u64>| {
+            value
+                .map(super::format_count)
+                .unwrap_or_else(|| placeholder.to_owned())
+        };
+        let primary = [
+            stats.map(|stats| stats.photos),
+            stats.map(|stats| stats.folders),
+            stats.map(|stats| stats.albums),
+        ];
+        for (label, value) in self.primary.iter().zip(primary) {
+            label.set_text(&count(value));
+        }
+        let secondary = [
+            stats.map(|stats| stats.favorites),
+            stats.map(|stats| stats.edited),
+            stats.map(|stats| stats.trashed),
+        ];
+        for (label, value) in self.secondary.iter().zip(secondary) {
+            label.set_text(&count(value));
         }
         self.photo_size.set_text(
             &stats
@@ -1714,57 +1771,6 @@ impl Inspector {
                     }
                 }),
         );
-
-        while let Some(child) = self.types.first_child() {
-            self.types.remove(&child);
-        }
-        let shares = stats
-            .map(|stats| file_type_shares(&stats.file_types, 5))
-            .unwrap_or_default();
-        for (name, count, share) in &shares {
-            let line = gtk::Box::new(gtk::Orientation::Vertical, 3);
-            let labels = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            let kind = gtk::Label::new(Some(name));
-            kind.set_xalign(0.0);
-            kind.set_hexpand(true);
-            let amount = gtk::Label::new(Some(&format!(
-                "{}  ·  {:.0}%",
-                super::format_count(*count),
-                share * 100.0
-            )));
-            amount.add_css_class("dim-label");
-            amount.add_css_class("numeric");
-            labels.append(&kind);
-            labels.append(&amount);
-            let bar = gtk::LevelBar::new();
-            bar.set_min_value(0.0);
-            bar.set_max_value(1.0);
-            bar.set_value(*share);
-            bar.add_css_class("library-type-bar");
-            bar.remove_offset_value(Some(gtk::LEVEL_BAR_OFFSET_LOW));
-            bar.remove_offset_value(Some(gtk::LEVEL_BAR_OFFSET_HIGH));
-            bar.remove_offset_value(Some(gtk::LEVEL_BAR_OFFSET_FULL));
-            line.append(&labels);
-            line.append(&bar);
-            self.types.append(&line);
-        }
-        self.types_note.set_visible(shares.is_empty());
-        self.types_note.set_text(match &row.stats {
-            StatsState::Loading => "Reading the catalogue…",
-            StatsState::Ready(_) => "This library has no photos yet.",
-            StatsState::Failed(_) => "The database could not be read.",
-            StatsState::Unavailable => "Connect the library’s drive to see its contents.",
-        });
-
-        self.location.set_text(&entry.path.display().to_string());
-        self.database_size.set_text(
-            &stats
-                .map(|stats| super::format_bytes(stats.database_bytes))
-                .unwrap_or_else(|| match row.availability {
-                    Some(LibraryAvailability::Present) | None => placeholder.to_owned(),
-                    Some(_) => status.label().to_owned(),
-                }),
-        );
         self.last_backup.set_text(
             &entry
                 .last_automatic_backup
@@ -1775,35 +1781,135 @@ impl Inspector {
                 })
                 .unwrap_or_else(|| "Not yet".to_owned()),
         );
+
+        self.show_types(row);
+
+        self.location.set_text(&entry.path.display().to_string());
+        self.database_size.set_text(
+            &stats
+                .map(|stats| super::format_bytes(stats.database_bytes))
+                .unwrap_or_else(|| match row.availability {
+                    Some(LibraryAvailability::Present) | None => placeholder.to_owned(),
+                    Some(_) => status.label().to_owned(),
+                }),
+        );
         self.cache_location.set_text(
             &crate::thumbnail::cache_dir()
                 .map(|dir| format!("Shared by all libraries\n{}", dir.display()))
                 .unwrap_or_else(|_| "Shared by all libraries".to_owned()),
         );
-        self.open_button.set_label(if row.open {
-            "Open Now"
-        } else {
-            command_label("open")
-        });
-        if status == LibraryStatus::Open {
-            self.open_button
-                .set_tooltip_text(Some("PIC is browsing this library now"));
-        } else {
-            self.open_button.set_tooltip_text(None);
+    }
+
+    fn finish_edits(&self) {
+        self.name.finish(true, &self.name_commit);
+        self.description.finish(true, &self.description_commit);
+    }
+
+    /// The segmented file-type bar, its legend, or a note when there is
+    /// nothing to draw.
+    fn show_types(&self, row: &LibraryRow) {
+        while let Some(child) = self.types_bar.first_child() {
+            self.types_bar.remove(&child);
         }
+        self.types_legend.remove_all();
+        let shares = row
+            .stats()
+            .map(|stats| file_type_shares(&stats.file_types, 5))
+            .unwrap_or_default();
+        let spans = segment_spans(&shares, TYPE_BAR_COLUMNS);
+        let mut column = 0;
+        let mut summary = Vec::new();
+        for (index, ((name, count, share), span)) in shares.iter().zip(&spans).enumerate() {
+            let class = format!("library-type-{}", index + 1);
+            let tip = format!(
+                "{name}: {} photo{} ({})",
+                super::format_count(*count),
+                plural(*count as usize),
+                share_text(*share)
+            );
+            let segment = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            segment.add_css_class("library-type-segment");
+            segment.add_css_class(&class);
+            if index == 0 {
+                segment.add_css_class("first");
+            }
+            if index + 1 == shares.len() {
+                segment.add_css_class("last");
+            }
+            segment.set_tooltip_text(Some(&tip));
+            self.types_bar.attach(&segment, column, 0, *span as i32, 1);
+            column += *span as i32;
+
+            let item = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            item.set_tooltip_text(Some(&tip));
+            let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            swatch.add_css_class("library-type-swatch");
+            swatch.add_css_class(&class);
+            swatch.set_valign(gtk::Align::Center);
+            let label = gtk::Label::new(Some(name));
+            let amount = gtk::Label::new(Some(&share_text(*share)));
+            amount.add_css_class("dim-label");
+            amount.add_css_class("numeric");
+            item.append(&swatch);
+            item.append(&label);
+            item.append(&amount);
+            self.types_legend.append(&item);
+            summary.push(format!("{name} {}", share_text(*share)));
+        }
+        self.types_bar.set_visible(!shares.is_empty());
+        self.types_legend.set_visible(!shares.is_empty());
+        self.types_bar
+            .update_property(&[gtk::accessible::Property::Label(&format!(
+                "File types: {}",
+                summary.join(", ")
+            ))]);
+        self.types_note.set_visible(shares.is_empty());
+        self.types_note.set_text(match &row.stats {
+            StatsState::Loading => "Reading the catalogue…",
+            StatsState::Ready(_) => "This library has no photos yet.",
+            StatsState::Failed(_) => "The database could not be read.",
+            StatsState::Unavailable => "Connect the library’s drive to see its contents.",
+        });
     }
 }
 
+fn fact_grid(class: &str) -> gtk::Grid {
+    let grid = gtk::Grid::new();
+    grid.set_column_spacing(12);
+    grid.set_row_spacing(4);
+    grid.add_css_class(class);
+    grid
+}
+
+/// A caption and a right-aligned value on one line.
 fn fact_row(grid: &gtk::Grid, row: i32, caption: &str) -> gtk::Label {
     let label = gtk::Label::new(Some(caption));
     label.set_xalign(0.0);
-    label.set_yalign(0.0);
+    label.set_hexpand(true);
     label.add_css_class("dim-label");
     let value = gtk::Label::new(Some("…"));
-    value.set_xalign(0.0);
-    value.set_hexpand(true);
+    value.set_xalign(1.0);
     value.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    value.add_css_class("numeric");
     grid.attach(&label, 0, row, 1, 1);
     grid.attach(&value, 1, row, 1, 1);
+    value
+}
+
+/// A caption over a selectable, wrapping path.
+fn path_fact(parent: &gtk::Box, caption: &str) -> gtk::Label {
+    let group = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let label = gtk::Label::new(Some(caption));
+    label.set_xalign(0.0);
+    label.add_css_class("dim-label");
+    let value = gtk::Label::new(None);
+    value.set_xalign(0.0);
+    value.set_selectable(true);
+    value.set_wrap(true);
+    value.set_wrap_mode(gtk::pango::WrapMode::Char);
+    value.add_css_class("caption");
+    group.append(&label);
+    group.append(&value);
+    parent.append(&group);
     value
 }

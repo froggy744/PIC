@@ -78,10 +78,22 @@
   color: @card_fg_color;
 }
 
+.settings-window .library-manager-table > header {
+  background: @card_bg_color;
+}
+
+/* Headings at near full text strength: Adwaita dims column headers, which
+   read as disabled on light card backgrounds. */
 .settings-window .library-manager-table > header > button {
   padding: 6px 10px;
   font-weight: 600;
   font-size: 0.92em;
+  color: alpha(@card_fg_color, 0.82);
+}
+
+.settings-window .library-manager-table > header > button > box {
+  color: alpha(@card_fg_color, 0.82);
+  opacity: 1;
 }
 
 .settings-window .library-manager-table > listview > row > cell {
@@ -93,11 +105,20 @@
   padding-right: 0;
 }
 
+/* Empty stars appear on hover, selection or keyboard focus; set stars
+   always show. */
 .settings-window .library-favourite-star {
   min-width: 26px;
   min-height: 26px;
   padding: 0;
-  opacity: 0.45;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.settings-window .library-manager-table > listview > row:hover .library-favourite-star,
+.settings-window .library-manager-table > listview > row:selected .library-favourite-star,
+.settings-window .library-favourite-star:focus-visible {
+  opacity: 0.5;
 }
 
 .settings-window .library-favourite-star:hover,
@@ -110,7 +131,8 @@
   color: @warning_color;
 }
 
-/* Status pills */
+/* Status: plain dim text when all is well; colour only for the open
+   library and for libraries that need attention. */
 .settings-window .library-status {
   border-radius: 999px;
   padding: 1px 9px;
@@ -123,9 +145,14 @@
   color: @accent_fg_color;
 }
 
-.settings-window .library-status-available {
-  background: alpha(@success_color, 0.16);
-  color: @success_color;
+.settings-window .library-status-available,
+.settings-window .library-status-checking {
+  background: none;
+  padding-left: 0;
+  padding-right: 0;
+  font-size: 0.92em;
+  font-weight: normal;
+  opacity: 0.6;
 }
 
 .settings-window .library-status-offline {
@@ -138,10 +165,6 @@
   color: @error_color;
 }
 
-.settings-window .library-status-checking {
-  background: alpha(currentColor, 0.09);
-}
-
 /* Footer */
 .settings-window .library-manager-footer {
   padding: 5px 12px;
@@ -149,47 +172,117 @@
   font-size: 0.9em;
 }
 
-/* Inspector */
+/* Inspector: no cards or tiles; spacing and type carry the structure. */
 .settings-window .library-inspector {
   background: @window_bg_color;
   border-left: 1px solid alpha(currentColor, 0.12);
 }
 
 .settings-window .library-inspector-body {
-  padding: 18px 18px 22px 18px;
+  padding: 18px 20px 20px 20px;
 }
 
 .settings-window .library-inspector-icon {
   color: @accent_color;
 }
 
-.settings-window .library-stat-tile {
-  padding: 9px 11px;
-  border-radius: 10px;
-  background: alpha(currentColor, 0.055);
+.settings-window .library-inspector-header .title-3 {
+  font-size: 1.25em;
+}
+
+.settings-window .library-inspector-header entry {
+  font-size: 1.1em;
+}
+
+.settings-window .library-inspector-description {
+  margin: 12px 0 0 44px;
+}
+
+.settings-window .library-inspector-edit {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  opacity: 0.6;
+}
+
+.settings-window .library-inspector-edit:hover {
+  opacity: 1;
+}
+
+.settings-window .library-inspector-stats {
+  margin-top: 22px;
 }
 
 .settings-window .library-stat-value {
-  font-size: 1.3em;
+  font-size: 1.45em;
   font-weight: 700;
 }
 
-.settings-window levelbar.library-type-bar > trough {
-  min-height: 6px;
+.settings-window .library-inspector-facts {
+  margin-top: 16px;
+}
+
+.settings-window .library-inspector-types {
+  margin-top: 22px;
+}
+
+.settings-window .library-inspector-heading {
+  font-size: 0.85em;
+  font-weight: 700;
+  opacity: 0.6;
+}
+
+/* Segmented file-type bar: shades of the accent for the largest types,
+   neutral greys for the tail, so every theme supplies the colours. */
+.settings-window .library-type-segment {
+  min-height: 8px;
+  margin-right: 2px;
+}
+
+.settings-window .library-type-segment.first {
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+
+.settings-window .library-type-segment.last {
+  margin-right: 0;
+  border-top-right-radius: 4px;
+  border-bottom-right-radius: 4px;
+}
+
+.settings-window .library-type-swatch {
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 4px;
+}
+
+.settings-window .library-type-1 { background: @accent_bg_color; }
+.settings-window .library-type-2 { background: alpha(@accent_bg_color, 0.55); }
+.settings-window .library-type-3 { background: alpha(@accent_bg_color, 0.3); }
+.settings-window .library-type-4 { background: alpha(currentColor, 0.3); }
+.settings-window .library-type-5 { background: alpha(currentColor, 0.16); }
+
+.settings-window .library-type-legend > flowboxchild {
   padding: 0;
-  border-radius: 3px;
-  background: alpha(currentColor, 0.1);
+  min-height: 0;
+  background: none;
 }
 
-.settings-window levelbar.library-type-bar > trough > block {
-  min-height: 6px;
-  border-radius: 3px;
+.settings-window .library-type-legend {
+  font-size: 0.92em;
 }
 
-.settings-window levelbar.library-type-bar > trough > block.filled {
-  background: @accent_bg_color;
+.settings-window .library-inspector-advanced {
+  margin-top: 22px;
 }
 
-.settings-window levelbar.library-type-bar > trough > block.empty {
-  background: transparent;
+.settings-window .library-inspector-advanced > title {
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.settings-window .library-inspector-link {
+  padding-left: 0;
+  padding-right: 0;
+  color: @accent_color;
 }

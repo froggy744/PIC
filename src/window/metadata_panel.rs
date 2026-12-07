@@ -2345,7 +2345,6 @@ mod app_tests {
         .unwrap();
         for (key, value) in [
             (LAST_VIEW_SETTING_KEY, format!("folder:{folder}")),
-            ("onboarding-never-show", "true".into()),
             ("thumbnail-file-names", "true".into()),
         ] {
             db::set_setting(&c, key, &value).unwrap();

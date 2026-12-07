@@ -111,7 +111,6 @@ def seed_isolated_database() -> None:
         raise RuntimeError("PIC did not create its isolated library database")
     folder = str(SAMPLE_DIR.resolve())
     with sqlite3.connect(database) as connection:
-        connection.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('onboarding-never-show','true')")
         connection.execute("INSERT OR IGNORE INTO folders(path,name,imported_root) VALUES(?,?,1)",
                            (folder, SAMPLE_DIR.name))
         folder_id = connection.execute("SELECT id FROM folders WHERE path=?", (folder,)).fetchone()[0]

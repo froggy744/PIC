@@ -697,6 +697,33 @@ fn show_photo_context_menu(
     let rename = add_action("Rename…");
     let file_manager = add_action("Open in File Manager");
     let wallpaper = add_action("Set as Wallpaper");
+    let hero = add_action("Set as Library Hero");
+    {
+        let context = context.clone();
+        let dismiss = dismiss_menu.clone();
+        let photo_id = photo.id();
+        hero.connect_clicked(move |button| {
+            if let Err(error) = db::set_setting(&context.connection.borrow(),
+                db::LIBRARY_HERO_SETTING_KEY, &photo_id.to_string()) {
+                show_error(button.upcast_ref(), "Could not set Library Hero", &error.to_string());
+                return;
+            }
+            dismiss();
+        });
+    }
+    if db::setting(&context.connection.borrow(), db::LIBRARY_HERO_SETTING_KEY)
+        .ok().flatten().is_some() {
+        let automatic = add_action("Use Automatic Library Hero");
+        let context = context.clone();
+        let dismiss = dismiss_menu.clone();
+        automatic.connect_clicked(move |button| {
+            if let Err(error) = db::delete_setting(&context.connection.borrow(), db::LIBRARY_HERO_SETTING_KEY) {
+                show_error(button.upcast_ref(), "Could not reset Library Hero", &error.to_string());
+                return;
+            }
+            dismiss();
+        });
+    }
     let export = add_action("Export…");
     let print = add_action("Print");
     let properties = add_action("Properties");

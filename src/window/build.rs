@@ -79,14 +79,18 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // The sidebar counts whole albums (never under a rating left saved by
     // the last session; it is reset below).
     let albums = AlbumList::sidebar_albums(&connection.borrow());
-    let initial_filter = session.view(SessionEntry::Startup, &folders, &albums);
+    let sidebar_counts = db::sidebar_counts(&connection.borrow()).unwrap_or_default();
+    let initial_filter = if sidebar_counts.photos == 0 {
+        sidebar::SidebarFilter::Library
+    } else {
+        session.view(SessionEntry::Startup, &folders, &albums)
+    };
     let saved_view_photo_id = session.view_anchor;
     // "Activated" means the photo most recently opened in the viewer. Keep
     // that identity separate from ordinary selection and viewport scrolling.
     let last_activated_photo_id = Rc::new(Cell::new(session.activated_photo));
     let saved_view_scroll = session.gallery_scroll;
     let saved_albums_scroll = session.albums_scroll;
-    let sidebar_counts = db::sidebar_counts(&connection.borrow()).unwrap_or_default();
     crate::startup_trace::mark("startup_catalog_metadata", Some(startup_catalog_started));
     let sort = Rc::new(Cell::new(PhotoSort {
         field: SortField::from_key(
@@ -1066,6 +1070,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let settings_window = crate::settings::SettingsWindow::default();
     let menu_controls = settings_window.menu_controls.clone();
     let settings_window_for_switch = settings_window.clone();
+    let settings_window_for_home = settings_window.clone();
     let settings_parent = window.clone();
     let settings_surface = window.clone();
     let settings_gallery_for_thumbs = gallery.clone();
@@ -2383,9 +2388,45 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         },
         open_edit.clone(),
         scrapbook_export_photo,
+        crate::library_home::HomeSetupActions {
+            add_folder: {
+                let slot = import_folder_slot.clone();
+                Rc::new(move || {
+                    if let Some(callback) = slot.borrow().as_ref() { callback(); }
+                })
+            },
+            import_photos: {
+                let slot = sd_import_slot.clone();
+                Rc::new(move || {
+                    if let Some(callback) = slot.borrow().as_ref() { callback(); }
+                })
+            },
+            open_library: {
+                let settings = present_settings.clone();
+                Rc::new(move || settings(Some("database")))
+            },
+            appearance: {
+                let settings = present_settings.clone();
+                Rc::new(move || settings(Some("themes")))
+            },
+        },
     );
     crate::startup_trace::mark("library_home_widgets_done", Some(build_started));
     main_stack.add_named(&library_home.root, Some("library"));
+    // Home's pin and Settings > Interface share one per-library setting.
+    let sync_home_start_pin = library_home.start_on_home_sync();
+    sync_home_start_pin(db::start_on_home_enabled(&connection.borrow()));
+    {
+        let connection = connection.clone();
+        let settings_window = settings_window_for_home.clone();
+        library_home.connect_start_on_home(Rc::new(move |pinned| {
+            db::set_start_on_home(&connection.borrow(), pinned)
+                .map_err(|error| error.to_string())?;
+            settings_window.set_start_on_home(pinned);
+            Ok(())
+        }));
+    }
+    settings_window_for_home.connect_start_on_home(sync_home_start_pin);
     main_stack.set_visible_child_name(if initial_filter == sidebar::SidebarFilter::Library {
         "library"
     } else if initial_filter == sidebar::SidebarFilter::Albums {
@@ -5138,9 +5179,6 @@ fn start_photo_export_single(
     // notification panel beside Search.
     let stop_scan = operation_progress.stop().clone();
 
-    let onboarding_slot: Rc<RefCell<Option<Rc<onboarding::OnboardingCoordinator>>>> =
-        Rc::new(RefCell::new(None));
-
     let start_next_scan: Rc<dyn Fn()> = {
         let scan_job = scan_job.clone();
         let scan_sender = scan_sender.clone();
@@ -5417,28 +5455,18 @@ fn start_photo_export_single(
     #[cfg(target_os = "linux")]
     let parent_for_network = parent.clone();
 
-    // Local imports and onboarding cross the same registration/scan boundary.
     let queue_explicit_local_import: Rc<dyn Fn(String)> = {
-        let owner_slot = Rc::downgrade(&onboarding_slot);
         let connection = connection_for_import.clone();
         let sidebar_refresh = sidebar_refresh_for_import.clone();
         let scan_job = scan_job_for_import.clone();
         let start_next_scan = start_next_scan_for_import.clone();
         Rc::new(move |root: String| {
-            let owner = owner_slot.upgrade().and_then(|slot| slot.borrow().clone());
-            let owner = owner.as_ref().filter(|owner| owner.is_visible());
-            match onboarding::queue_local_import(&connection, &scan_job, &root, owner) {
-                Ok(true) => {
+            match local_import::queue_local_import(&connection, &scan_job, &root) {
+                Ok(()) => {
                     sidebar_refresh();
                     start_next_scan();
                 }
-                Ok(false) => {}
-                Err(error) => {
-                    if let Some(owner) = owner {
-                        owner.import_error(&error);
-                    }
-                    eprintln!("Could not import folder {root}: {error}");
-                }
+                Err(error) => eprintln!("Could not import folder {root}: {error}"),
             }
         })
     };
@@ -5485,14 +5513,11 @@ fn start_photo_export_single(
     };
     let choose_local_folder: Rc<dyn Fn()> = {
         let parent = parent.downgrade();
-        let selected = selected_local_folder.clone();
-        let owner_slot = Rc::downgrade(&onboarding_slot);
+        let selected = selected_local_folder;
         Rc::new(move || {
             let Some(parent) = parent.upgrade() else {
                 return;
             };
-            let owner = owner_slot.upgrade().and_then(|slot| slot.borrow().clone());
-            let token = owner.as_ref().and_then(|owner| owner.picker_token());
             let selected = selected.clone();
             let dialog = gtk::FileDialog::builder()
                 .title("Import Local Folder")
@@ -5500,56 +5525,13 @@ fn start_photo_export_single(
                 .modal(true)
                 .build();
             dialog.select_folder(Some(&parent), None::<&gio::Cancellable>, move |result| {
-                if let Some(token) = token {
-                    if !owner
-                        .as_ref()
-                        .is_some_and(|owner| owner.picker_result_is_current(token))
-                    {
-                        return;
-                    }
-                }
-                match result {
-                    Ok(file) => selected(crate::source::reference(&file)),
-                    Err(error) => {
-                        if let Some(owner) = owner.as_ref().filter(|_| token.is_some()) {
-                            owner.picker_cancelled();
-                            if !error.matches(gtk::DialogError::Dismissed)
-                                && !error.matches(gtk::DialogError::Cancelled)
-                            {
-                                owner.import_error(&error.to_string());
-                            }
-                        }
-                    }
+                if let Ok(file) = result {
+                    selected(crate::source::reference(&file));
                 }
             });
         })
     };
-    import_folder_slot.replace(Some(choose_local_folder.clone()));
-    let onboarding = onboarding::OnboardingCoordinator::new(
-        &window,
-        connection.clone(),
-        choose_local_folder,
-        selected_local_folder,
-        {
-            let slot = library_navigation_slot.clone();
-            let panel = refresh_status_box.clone();
-            let label = refresh_status_label.clone();
-            let job = scan_job.clone();
-            Rc::new(move || {
-                if let Some(navigate) = slot.borrow().as_ref() {
-                    navigate(sidebar::SidebarFilter::All);
-                }
-                if job.borrow().kind == Some(ScanJobKind::Import) {
-                    label.set_text("Photos are still being added. You can start browsing now.");
-                    panel.set_visible(true);
-                }
-            })
-        },
-    );
-    onboarding.install_library_surface(&main_stack);
-    onboarding.install_library_surface(&info.root);
-    onboarding.bind_scan_job(&scan_job);
-    onboarding_slot.replace(Some(onboarding.clone()));
+    import_folder_slot.replace(Some(choose_local_folder));
     // Only persisted unfinished jobs authorize continuation. A completed root,
     // sidebar selection, or a generic startup signal never requests discovery.
     #[cfg(target_os="linux")]
@@ -5563,29 +5545,17 @@ fn start_photo_export_single(
     }
     let getting_started = gio::SimpleAction::new("getting-started", None);
     {
-        let owner = Rc::downgrade(&onboarding);
+        let show_setup = library_home.setup_action();
+        let slot = library_navigation_slot.clone();
         getting_started.connect_activate(move |_, _| {
-            if let Some(owner) = owner.upgrade() {
-                owner.present_manually();
+            if let Some(navigate) = slot.borrow().as_ref() {
+                navigate(sidebar::SidebarFilter::Library);
+                show_setup();
             }
         });
     }
     window.add_action(&getting_started);
     open_files::install(&window, &lightbox, &connection, &front);
-    {
-        let owner = Rc::downgrade(&onboarding);
-        let presented = Rc::new(Cell::new(false));
-        window.connect_map(move |_| {
-            if !presented.replace(true) {
-                let owner = owner.clone();
-                glib::idle_add_local_once(move || {
-                    if let Some(owner) = owner.upgrade() {
-                        owner.present_on_startup();
-                    }
-                });
-            }
-        });
-    }
 
     #[cfg(target_os="linux")]
     add_network_share_slot.replace(Some(Rc::new(move || {
@@ -5715,14 +5685,11 @@ fn start_photo_export_single(
         });
     });
 
-    let onboarding_for_switch = onboarding.clone();
     // The scan timer: the reducer (scan_view) behind its GTK adapter.
     scan_view_widgets::install(scan_view_widgets::ScanTimerParts {
         context: action_context.clone(),
         gallery: gallery.clone(),
         sidebar: sidebar_for_events,
-        onboarding,
-        onboarding_slot,
         scan_job: scan_job.clone(),
         scan_receiver,
         refresh_prepare_receiver,
@@ -5850,7 +5817,6 @@ fn start_photo_export_single(
                 job.resume_roots.clear();
                 job.stop_requested = true;
             }
-            onboarding_for_switch.library_changed();
             nav_fade_cancel();
             invalidate_pending_grid_navigation();
             gallery.cancel_folder_destination_hold();
@@ -5872,7 +5838,11 @@ fn start_photo_export_single(
             let albums = db::albums(&new_connection).map_err(|error| error.to_string())?;
             let counts = db::sidebar_counts(&new_connection).unwrap_or_default();
             let new_session = SessionState::load(&new_connection);
-            let new_filter = new_session.view(SessionEntry::LibrarySwitch, &folders, &albums);
+            let new_filter = if counts.photos == 0 {
+                sidebar::SidebarFilter::Library
+            } else {
+                new_session.view(SessionEntry::LibrarySwitch, &folders, &albums)
+            };
             let new_sort = PhotoSort {
                 field: SortField::from_key(
                     &db::setting(&new_connection, SORT_FIELD_SETTING_KEY)
@@ -6003,6 +5973,7 @@ fn start_photo_export_single(
             // for the old library lands, and the home counts the new one.
             album_list.changed(AlbumChange::LibraryOpened);
             library_home.reload(library.path.clone());
+            (library_home.start_on_home_sync())(db::start_on_home_enabled(&connection.borrow()));
             main_stack.set_visible_child_name(if new_filter == sidebar::SidebarFilter::Library {
                 "library"
             } else if new_filter == sidebar::SidebarFilter::Albums {

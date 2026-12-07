@@ -6,56 +6,42 @@ use std::time::Duration;
 
 use anyhow::Context;
 use gtk::prelude::*;
+use gtk::gdk::prelude::GdkCairoContextExt;
 use gtk4 as gtk;
 
 use crate::{db, photo_object::PhotoObject, sidebar::SidebarFilter, thumbnail_display};
 
 mod scrapbook;
+mod setup;
+pub(crate) use setup::HomeSetupActions;
+use setup::SetupHome;
 use scrapbook::ScrapbookDashboard;
 
 type OpenPhoto = Rc<dyn Fn(Vec<PhotoObject>, usize, bool)>;
 type PhotoCommand = Rc<dyn Fn(i64)>;
 type Navigate = Rc<dyn Fn(SidebarFilter)>;
 
-/// Square thumbnail edge length for every Home preview card.
-const CARD_THUMB: i32 = 180;
-/// Fixed gap between cards in a horizontal row (spec: 12–16 px).
-const CARD_GAP: i32 = 14;
-
-/// Home cards need exact geometry independent of theme button padding, so the
-/// rules ship with the widget and load once per display (tests skip base.css).
+/// The normal Library is a single cinematic landing page.
 const HOME_CSS: &str = r#"
-button.home-card {
-  padding: 0;
-  min-width: 180px;
+.home-cinema-hero {
+  border-radius: 16px;
+  background: @theme_bg_color;
 }
-.home-thumb {
-  min-width: 180px;
-  min-height: 180px;
-}
-.home-card-caption { font-size: 12px; }
-.home-card-caption-secondary { font-size: 11px; }
-.home-section {
-  border: 1px solid alpha(@borders, 0.55);
-  border-radius: 14px;
-  padding: 16px;
-  background: alpha(@card_bg_color, 0.65);
-}
-.home-summary {
-  border: 1px solid alpha(@borders, 0.55);
-  border-radius: 12px;
-  padding: 10px 14px;
-  background: alpha(@card_bg_color, 0.7);
-}
-.home-summary-value { font-size: 18px; font-weight: 700; }
-.home-summary-label { font-size: 11px; }
-.home-subtitle { font-size: 13px; }
-button.home-card.home-selected { background: alpha(@accent_bg_color, 0.14); }
-button.home-section-pan {
-  min-width: 28px;
-  min-height: 28px;
-  padding: 2px;
-}
+.home-cinema-title { font-size: 26px; font-weight: 400; }
+.home-cinema-heading { font-size: 20px; font-weight: 700; }
+.home-cinema-action { font-size: 13px; }
+.home-cinema-summary { font-size: 12px; }
+.home-cinema-medium .home-cinema-title { font-size: 36px; }
+.home-cinema-medium .home-cinema-heading { font-size: 26px; }
+.home-cinema-medium .home-cinema-action, .home-cinema-medium .home-cinema-caption { font-size: 15px; }
+.home-cinema-medium .home-cinema-summary { font-size: 14px; }
+.home-cinema-large .home-cinema-title { font-size: 46px; }
+.home-cinema-large .home-cinema-heading { font-size: 32px; }
+.home-cinema-large .home-cinema-action, .home-cinema-large .home-cinema-caption { font-size: 18px; }
+.home-cinema-large .home-cinema-summary { font-size: 16px; }
+.home-cinema-card { padding: 0; border-radius: 10px; }
+.home-cinema-thumb { border-radius: 10px; background: @card_bg_color; }
+.home-cinema-caption { font-size: 14px; font-weight: 600; }
 "#;
 
 fn install_home_css(display: &gtk::gdk::Display) {
@@ -85,9 +71,15 @@ struct Snapshot {
     images: HashMap<i64, Arc<PreviewImage>>,
 }
 
-struct HomeSection {
-    scroller: gtk::ScrolledWindow,
-    track: gtk::Box,
+struct CinematicHome {
+    hero: gtk::Picture,
+    portrait: gtk::DrawingArea,
+    portrait_image: Rc<std::cell::RefCell<Option<gtk::gdk_pixbuf::Pixbuf>>>,
+    cards: Vec<gtk::Picture>,
+    summary: gtk::Label,
+    resume: gtk::Button,
+    latest_edit: Rc<Cell<Option<i64>>>,
+    start_on_home: gtk::Button,
 }
 
 pub struct LibraryHome {
@@ -96,6 +88,12 @@ pub struct LibraryHome {
     requests: mpsc::SyncSender<HomeRequest>,
     pending: Rc<Cell<bool>>,
     scrapbook: ScrapbookDashboard,
+    setup: Rc<SetupHome>,
+    presentations: gtk::Stack,
+    manual_setup: Rc<Cell<bool>>,
+    has_photos: Rc<Cell<Option<bool>>>,
+    start_on_home: gtk::Button,
+    start_on_home_changed: Rc<std::cell::RefCell<Option<StartOnHomeChanged>>>,
 }
 
 struct HomeRequest {
@@ -115,6 +113,7 @@ impl LibraryHome {
         open: OpenPhoto,
         edit_photo: PhotoCommand,
         export_photo: PhotoCommand,
+        setup_actions: HomeSetupActions,
     ) -> Self {
         if let Some(display) = gtk::gdk::Display::default() {
             install_home_css(&display);
@@ -128,141 +127,22 @@ impl LibraryHome {
         content.set_margin_bottom(24);
         content.set_margin_start(28);
         content.set_margin_end(28);
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 16);
-        header.add_css_class("home-main-header");
-        // Only Scrapbook paints this header as a corkboard; its contents are
-        // the same live library summary and navigation as other appearances.
-        header.add_css_class("scrapbook-hero");
-        header.set_valign(gtk::Align::Center);
-        let identity = gtk::Box::new(gtk::Orientation::Vertical, 3);
-        identity.set_hexpand(true);
-        let title = gtk::Label::new(Some("Library"));
-        title.set_xalign(0.0);
-        title.add_css_class("title-1");
-        identity.append(&title);
-        let subtitle = gtk::Label::new(Some("Your photos, organised and at your fingertips."));
-        subtitle.set_xalign(0.0);
-        subtitle.add_css_class("dim-label");
-        subtitle.add_css_class("home-subtitle");
-        identity.append(&subtitle);
-        header.append(&identity);
-
-        // Optional scrapbook sticky note: decorative and noninteractive.
-        // ThemeEngine toggles scrapbook-only widgets on theme switches,
-        // preserving the regular dashboard geometry on every other skin.
-        let reminder = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        reminder.add_css_class("scrapbook-only");
-        reminder.add_css_class("scrapbook-hero-note");
-        reminder.set_visible(false);
-        reminder.set_can_target(false);
-        reminder.set_valign(gtk::Align::Center);
-        reminder.set_halign(gtk::Align::Center);
-        let pin = gtk::Label::new(Some("●"));
-        pin.add_css_class("scrapbook-hero-pushpin");
-        pin.set_halign(gtk::Align::Center);
-        reminder.append(&pin);
-        let line = gtk::Label::new(Some("Collect your moments"));
-        line.set_halign(gtk::Align::Center);
-        reminder.append(&line);
-        let line = gtk::Label::new(Some("Organise • Create • Share ♡"));
-        line.set_halign(gtk::Align::Center);
-        reminder.append(&line);
-        header.append(&reminder);
-
-        let summary = gtk::Box::new(gtk::Orientation::Horizontal, 16);
-        summary.add_css_class("home-summary");
-        summary.set_valign(gtk::Align::Center);
-        let mut summary_values = Vec::new();
-        for (index, (icon, label)) in [
-            ("image-x-generic-symbolic", "All Photos"),
-            ("emblem-favorite-symbolic", "Favourites"),
-            ("folder-symbolic", "Folders"),
-        ]
-        .into_iter()
-        .enumerate()
+        let cinematic = CinematicHome::new(&root, &content, &navigate, &edit_photo);
+        let start_on_home = cinematic.start_on_home.clone();
+        let start_on_home_changed: Rc<std::cell::RefCell<Option<StartOnHomeChanged>>> =
+            Rc::new(std::cell::RefCell::new(None));
         {
-            if index > 0 {
-                summary.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-            }
-            let stat = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            let image = gtk::Image::from_icon_name(icon);
-            image.set_pixel_size(20);
-            stat.append(&image);
-            let labels = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            let value = gtk::Label::new(Some("—"));
-            value.add_css_class("home-summary-value");
-            value.set_xalign(0.0);
-            labels.append(&value);
-            let caption = gtk::Label::new(Some(label));
-            caption.add_css_class("dim-label");
-            caption.add_css_class("home-summary-label");
-            caption.set_xalign(0.0);
-            labels.append(&caption);
-            stat.append(&labels);
-            summary.append(&stat);
-            summary_values.push(value);
-        }
-        header.append(&summary);
-        content.append(&header);
-        let mut sections = Vec::new();
-        for (title, action, destination) in [
-            ("Recently Added", "View All", SidebarFilter::RecentlyAdded),
-            ("Recently Edited", "View History", SidebarFilter::History),
-            ("Favourites", "View All", SidebarFilter::Favorites),
-            ("Albums", "View All", SidebarFilter::Albums),
-        ] {
-            let section = gtk::Box::new(gtk::Orientation::Vertical, 12);
-            section.add_css_class("home-section");
-            let heading = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            heading.set_valign(gtk::Align::Center);
-            let label = gtk::Label::new(Some(title));
-            label.add_css_class("title-2");
-            label.set_xalign(0.0);
-            label.set_hexpand(true);
-            label.set_valign(gtk::Align::Center);
-            heading.append(&label);
-
-            let scroller = gtk::ScrolledWindow::new();
-            // NEVER makes the entire thumbnail track a minimum-size request,
-            // preventing the parent window from shrinking. EXTERNAL keeps
-            // horizontal scrolling but delegates the scrollbar to UI controls.
-            scroller.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
-            scroller.set_propagate_natural_width(false);
-            scroller.set_min_content_width(1);
-            scroller.set_hexpand(true);
-            scroller.set_kinetic_scrolling(true);
-            scroller.add_css_class("home-section-row");
-            let track = gtk::Box::new(gtk::Orientation::Horizontal, CARD_GAP);
-            track.add_css_class("home-section-track");
-            track.set_valign(gtk::Align::Start);
-            track.set_halign(gtk::Align::Start);
-            scroller.set_child(Some(&track));
-
-            let prev = gtk::Button::from_icon_name("pan-start-symbolic");
-            prev.add_css_class("flat");
-            prev.add_css_class("home-section-pan");
-            prev.set_valign(gtk::Align::Center);
-            prev.set_tooltip_text(Some("Scroll left"));
-            prev.set_visible(false);
-            let next = gtk::Button::from_icon_name("pan-end-symbolic");
-            next.add_css_class("flat");
-            next.add_css_class("home-section-pan");
-            next.set_valign(gtk::Align::Center);
-            next.set_tooltip_text(Some("Scroll right"));
-            next.set_visible(false);
-            wire_scroll_buttons(&scroller, &prev, &next);
-            heading.append(&prev);
-            heading.append(&next);
-
-            let button = gtk::Button::with_label(action);
-            button.add_css_class("flat");
-            let navigate = navigate.clone();
-            button.connect_clicked(move |_| navigate(destination));
-            heading.append(&button);
-            section.append(&heading);
-            section.append(&scroller);
-            content.append(&section);
-            sections.push(HomeSection { scroller, track });
+            let changed = start_on_home_changed.clone();
+            start_on_home.connect_clicked(move |button| {
+                let pinned = !start_on_home_pinned(button);
+                show_start_on_home(button, pinned);
+                let callback = changed.borrow().clone();
+                let Some(callback) = callback else { return };
+                if let Err(error) = callback(pinned) {
+                    eprintln!("Could not save Start on Home: {error}");
+                    show_start_on_home(button, !pinned);
+                }
+            });
         }
         let status = gtk::Label::new(Some("Loading library…"));
         status.add_css_class("dim-label");
@@ -287,7 +167,29 @@ impl LibraryHome {
         let pages = gtk::Box::new(gtk::Orientation::Vertical, 0);
         pages.append(&content);
         pages.append(&scrapbook.root);
-        root.set_child(Some(&pages));
+        let setup = Rc::new(SetupHome::new(setup_actions));
+        let presentations = gtk::Stack::new();
+        presentations.set_hhomogeneous(false);
+        presentations.set_vhomogeneous(false);
+        presentations.add_named(&pages, Some("library"));
+        presentations.add_named(&setup.root, Some("setup"));
+        presentations.set_visible_child_name("library");
+        root.set_child(Some(&presentations));
+        let manual_setup = Rc::new(Cell::new(false));
+        let has_photos = Rc::new(Cell::new(None::<bool>));
+        {
+            let stack = presentations.downgrade();
+            let manual = manual_setup.clone();
+            let populated = has_photos.clone();
+            setup.close.connect_clicked(move |_| {
+                manual.set(false);
+                if populated.get() == Some(true) {
+                    if let Some(stack) = stack.upgrade() {
+                        stack.set_visible_child_name("library");
+                    }
+                }
+            });
+        }
 
         let database = Rc::new(std::cell::RefCell::new(database));
         let (requests, receiver) = mpsc::sync_channel::<HomeRequest>(1);
@@ -335,6 +237,10 @@ impl LibraryHome {
         let pending_for_tick = pending.clone();
         let mut ticks = 0;
         let scrapbook_for_tick = scrapbook.clone();
+        let setup_for_tick = setup.clone();
+        let presentations_for_tick = presentations.clone();
+        let manual_for_tick = manual_setup.clone();
+        let has_photos_for_tick = has_photos.clone();
         glib::timeout_add_local(Duration::from_millis(100), move || {
             let Some(root) = weak_root.upgrade() else {
                 return glib::ControlFlow::Break;
@@ -346,14 +252,21 @@ impl LibraryHome {
                 }
                 match result {
                     Ok(Some(snapshot)) => {
-                        for (value, count) in summary_values.iter().zip([
-                            snapshot.data.photo_count,
-                            snapshot.data.favorite_count,
-                            snapshot.data.folder_count,
-                        ]) {
-                            value.set_text(&count.to_string());
+                        let populated = snapshot.data.photo_count > 0;
+                        has_photos_for_tick.set(Some(populated));
+                        setup_for_tick.close.set_visible(populated);
+                        if !populated {
+                            // Empty libraries always advance automatically when
+                            // the first photos arrive, even if opened via Help.
+                            manual_for_tick.set(false);
+                            setup_for_tick.activate();
+                            presentations_for_tick.set_visible_child_name("setup");
+                        } else {
+                            cinematic.populate(&snapshot);
+                            if !manual_for_tick.get() {
+                                presentations_for_tick.set_visible_child_name("library");
+                            }
                         }
-                        populate(&sections, &snapshot, &navigate, &open);
                         if scrapbook_for_tick.accepts_snapshot(&snapshot) {
                             scrapbook_for_tick.populate(&snapshot, &navigate, &open);
                         } else {
@@ -411,11 +324,68 @@ impl LibraryHome {
             requests,
             pending,
             scrapbook,
+            setup,
+            presentations,
+            manual_setup,
+            has_photos,
+            start_on_home,
+            start_on_home_changed,
         }
+    }
+
+    /// Called when the user pins or unpins Home as this library's start
+    /// page. An error puts the pin back.
+    pub fn connect_start_on_home(&self, callback: StartOnHomeChanged) {
+        self.start_on_home_changed.replace(Some(callback));
+    }
+
+    /// Shows a saved pin without reporting it as a user change; for
+    /// startup, library switches and the Settings switch.
+    pub fn start_on_home_sync(&self) -> Rc<dyn Fn(bool)> {
+        let button = self.start_on_home.downgrade();
+        Rc::new(move |pinned| {
+            if let Some(button) = button.upgrade() {
+                show_start_on_home(&button, pinned);
+            }
+        })
+    }
+
+    /// Reopen the same inline onboarding from the Getting Started action.
+    pub fn setup_action(&self) -> Rc<dyn Fn()> {
+        let setup = self.setup.clone();
+        let stack = self.presentations.downgrade();
+        let manual = self.manual_setup.clone();
+        let populated = self.has_photos.clone();
+        Rc::new(move || {
+            let Some(stack) = stack.upgrade() else { return; };
+            manual.set(populated.get() != Some(false));
+            setup.close.set_visible(populated.get() == Some(true));
+            setup.restart();
+            stack.set_visible_child_name("setup");
+        })
+    }
+
+    /// Explicit Index navigation dismisses Help, but never hides empty-library setup.
+    pub fn index_action(&self) -> Rc<dyn Fn()> {
+        let stack = self.presentations.downgrade();
+        let manual = self.manual_setup.clone();
+        let populated = self.has_photos.clone();
+        Rc::new(move || {
+            manual.set(false);
+            if populated.get() == Some(true) {
+                if let Some(stack) = stack.upgrade() {
+                    stack.set_visible_child_name("library");
+                }
+            }
+        })
     }
 
     pub fn reload(&self, database: std::path::PathBuf) {
         self.scrapbook.reset_album();
+        self.manual_setup.set(false);
+        self.has_photos.set(None);
+        self.setup.close.set_visible(false);
+        self.presentations.set_visible_child_name("library");
         self.database.replace(database.clone());
         let request = HomeRequest {
             database,
@@ -427,81 +397,6 @@ impl LibraryHome {
             self.pending.set(false);
         }
     }
-}
-
-fn wire_scroll_buttons(scroller: &gtk::ScrolledWindow, prev: &gtk::Button, next: &gtk::Button) {
-    let hadj = scroller.hadjustment();
-
-    // Animate page movements with a smooth ease-in/out curve. The generation
-    // cancels a previous animation when the next arrow is clicked.
-    let generation = Rc::new(Cell::new(0u64));
-    let pan = {
-        let hadj = hadj.clone();
-        let generation = generation.clone();
-        Rc::new(move |direction: f64| {
-            let lower = hadj.lower();
-            let upper = (hadj.upper() - hadj.page_size()).max(lower);
-            let start = hadj.value();
-            let step = (hadj.page_size() * 0.75).max(160.0);
-            let end = (start + direction * step).clamp(lower, upper);
-            if (end - start).abs() < 0.5 {
-                return;
-            }
-            let sequence = generation.get().wrapping_add(1);
-            generation.set(sequence);
-            let begun = std::time::Instant::now();
-            let hadj = hadj.clone();
-            let generation = generation.clone();
-            glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
-                if generation.get() != sequence {
-                    return glib::ControlFlow::Break;
-                }
-                let t = (begun.elapsed().as_secs_f64() / 0.28).min(1.0);
-                let eased = t * t * (3.0 - 2.0 * t);
-                let maximum = (hadj.upper() - hadj.page_size()).max(hadj.lower());
-                hadj.set_value((start + (end - start) * eased).clamp(hadj.lower(), maximum));
-                if t >= 1.0 {
-                    glib::ControlFlow::Break
-                } else {
-                    glib::ControlFlow::Continue
-                }
-            });
-        })
-    };
-    {
-        let pan = pan.clone();
-        prev.connect_clicked(move |_| pan(-1.0));
-    }
-    {
-        let pan = pan.clone();
-        next.connect_clicked(move |_| pan(1.0));
-    }
-
-    let prev = prev.clone();
-    let next = next.clone();
-    let update = {
-        let hadj = hadj.clone();
-        let prev = prev.clone();
-        let next = next.clone();
-        Rc::new(move || {
-            let max = (hadj.upper() - hadj.page_size()).max(hadj.lower());
-            let scrollable = max > hadj.lower() + 1.0;
-            let value = hadj.value();
-            prev.set_visible(scrollable);
-            next.set_visible(scrollable);
-            prev.set_sensitive(scrollable && value > hadj.lower() + 0.5);
-            next.set_sensitive(scrollable && value < max - 0.5);
-        })
-    };
-    update();
-    hadj.connect_value_changed({
-        let update = update.clone();
-        move |_| update()
-    });
-    hadj.connect_changed({
-        let update = update.clone();
-        move |_| update()
-    });
 }
 
 fn worker(
@@ -549,6 +444,7 @@ fn worker(
                 .chain(data.albums.iter().filter_map(|(_, cover)| cover.as_ref()))
                 .chain(data.scrapbook_albums.iter().filter_map(|(_, cover)| cover.as_ref()))
                 .chain(&data.scrapbook_photos)
+                .chain(data.hero_photo.iter())
             {
                 let path =
                     crate::thumbnail::cache_path(&photo.path, photo.mtime, photo.size_bytes)?;
@@ -600,225 +496,441 @@ fn worker(
     }
 }
 
-fn populate(sections: &[HomeSection], snapshot: &Snapshot, navigate: &Navigate, open: &OpenPhoto) {
-    let positions: Vec<f64> = sections
-        .iter()
-        .map(|section| section.scroller.hadjustment().value())
-        .collect();
-    for section in sections {
-        while let Some(child) = section.track.first_child() {
-            section.track.remove(&child);
-        }
-    }
-    for (index, photos) in [
-        &snapshot.data.added,
-        &snapshot.data.edited,
-        &snapshot.data.favorites,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let objects: Vec<_> = photos.iter().map(PhotoObject::from_photo).collect();
-        for (position, photo) in photos.iter().enumerate() {
-            let filename = crate::source::filename(&photo.path);
-            let image = snapshot.images.get(&photo.id);
-            // Recently Edited keeps the filename as the primary caption and the
-            // history line ("Photo · …" / "Collage · …") as smaller secondary
-            // text so saved collages stay distinguishable from photographs.
-            let button = if index == 1 {
-                let secondary = photo.history_caption.as_deref().map(short_edit_line);
-                let collage = secondary
-                    .as_deref()
-                    .map(|line| line.starts_with("Collage"))
-                    .unwrap_or(false);
-                let button = card(&filename, secondary.as_deref(), image);
-                if collage {
-                    button.add_css_class("home-collage");
-                }
-                button
-            } else {
-                card(&filename, None, image)
-            };
-            button.set_tooltip_text(Some(&filename));
-            // Single click only marks the card. Double click opens the viewer.
-            // This prevents an accidental lightbox transition while browsing.
-            let track = sections[index].track.clone();
-            let button_for_select = button.clone();
-            button.connect_clicked(move |_| {
-                let mut child = track.first_child();
-                while let Some(widget) = child {
-                    widget.remove_css_class("home-selected");
-                    child = widget.next_sibling();
-                }
-                button_for_select.add_css_class("home-selected");
-            });
-            let gesture = gtk::GestureClick::new();
-            gesture.set_button(1);
-            // GtkButton owns a click gesture; capture the double press before
-            // its internal handler can reset the click sequence.
-            gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
-            let open = open.clone();
-            let objects = objects.clone();
-            gesture.connect_pressed(move |gesture, n_press, _, _| {
-                if n_press == 2 {
-                    gesture.set_state(gtk::EventSequenceState::Claimed);
-                    open(objects.clone(), position, index == 1);
-                }
-            });
-            button.add_controller(gesture);
-            sections[index].track.append(&button);
-        }
-    }
-    for (album, cover) in &snapshot.data.albums {
-        let button = card(
-            &album.name,
-            Some(&format!("{} photos", album.photo_count)),
-            cover
-                .as_ref()
-                .and_then(|photo| snapshot.images.get(&photo.id)),
-        );
-        button.set_tooltip_text(Some(&album.name));
-        let navigate = navigate.clone();
-        let id = album.id;
-        button.connect_clicked(move |_| navigate(SidebarFilter::Album(id)));
-        sections[3].track.append(&button);
-    }
-    for (section, message) in sections.iter().zip([
-        "No photos added yet",
-        "No editing activity yet",
-        "No favourites yet",
-        "No albums yet",
-    ]) {
-        if section.track.first_child().is_none() {
-            let label = gtk::Label::new(Some(message));
-            label.add_css_class("dim-label");
-            label.set_margin_top(24);
-            label.set_margin_bottom(24);
-            section.track.append(&label);
-        }
-    }
-    restore_row_positions(sections, &positions);
-}
+impl CinematicHome {
+    fn new(root: &gtk::ScrolledWindow, content: &gtk::Box, navigate: &Navigate, edit_photo: &PhotoCommand) -> Self {
+        let hero_frame = gtk::Overlay::new();
+        hero_frame.add_css_class("home-cinema-hero");
+        hero_frame.set_overflow(gtk::Overflow::Hidden);
+        hero_frame.set_size_request(-1, 360);
+        hero_frame.set_hexpand(true);
+        hero_frame.set_vexpand(false);
 
-/// Reapply row scroll offsets after children are rebuilt. The adjustment upper
-/// is only correct once the new cards have been measured, so retry shortly
-/// after the rebuild instead of assuming the value sticks immediately.
-fn restore_row_positions(sections: &[HomeSection], positions: &[f64]) {
-    for (section, position) in sections.iter().zip(positions) {
-        let position = *position;
-        if position <= 0.0 {
-            continue;
+        // The photograph fills the hero instead of occupying a separate tile.
+        // Portraits use a soft extension of the same cached image underneath
+        // a full-height, softly feathered foreground.
+        let backing = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let hero = gtk::Picture::new();
+        hero.set_can_shrink(true);
+        hero.set_content_fit(gtk::ContentFit::Cover);
+        hero.set_size_request(1, 1);
+        hero.set_hexpand(true);
+        hero.set_vexpand(true);
+        hero_frame.set_child(Some(&backing));
+        hero_frame.add_overlay(&hero);
+        hero.set_halign(gtk::Align::Fill);
+        hero.set_valign(gtk::Align::Fill);
+        hero.set_can_target(false);
+
+        let portrait = gtk::DrawingArea::new();
+        portrait.set_halign(gtk::Align::Fill);
+        portrait.set_valign(gtk::Align::Fill);
+        portrait.set_can_target(false);
+        portrait.set_visible(false);
+        let portrait_image = Rc::new(std::cell::RefCell::new(None::<gtk::gdk_pixbuf::Pixbuf>));
+        {
+            let image = portrait_image.clone();
+            portrait.set_draw_func(move |_, cr, width, height| {
+                let image = image.borrow();
+                let Some(pixbuf) = image.as_ref() else { return; };
+                if width <= 0 || height <= 0 { return; }
+                let h = f64::from(height);
+                let w = h * f64::from(pixbuf.width()) / f64::from(pixbuf.height());
+                let x = (f64::from(width) * 0.77 - w * 0.5).clamp(0.0, (f64::from(width) - w).max(0.0));
+                // Paint at native aspect ratio and feather both vertical edges.
+                cr.push_group();
+                if cr.save().is_ok() {
+                    cr.translate(x, 0.0);
+                    cr.scale(w / f64::from(pixbuf.width()), h / f64::from(pixbuf.height()));
+                    cr.set_source_pixbuf(pixbuf, 0.0, 0.0);
+                    cr.rectangle(0.0, 0.0, f64::from(pixbuf.width()), f64::from(pixbuf.height()));
+                    let _ = cr.fill();
+                    let _ = cr.restore();
+                }
+                if let Ok(pattern) = cr.pop_group() {
+                    let mask = gtk::cairo::LinearGradient::new(x, 0.0, x + w, 0.0);
+                    for (stop, alpha) in [(0.0, 0.0), (0.16, 1.0), (0.84, 1.0), (1.0, 0.0)] {
+                        mask.add_color_stop_rgba(stop, 0.0, 0.0, 0.0, alpha);
+                    }
+                    if cr.set_source(&pattern).is_ok() { let _ = cr.mask(&mask); }
+                }
+            });
         }
-        let hadj = section.scroller.hadjustment();
-        apply_position(&hadj, position);
-        let apply = {
-            let hadj = hadj.clone();
-            Rc::new(move || apply_position(&hadj, position))
-        };
-        // One idle tick plus a later tick cover measure/allocate after rebuild.
-        glib::timeout_add_local_once(Duration::from_millis(16), {
-            let apply = apply.clone();
-            move || apply()
+        hero_frame.add_overlay(&portrait);
+
+        // Draw the fade across the actual hero allocation. A CSS gradient on
+        // an empty overlay box did not reliably cover the photograph.
+        let gradient = gtk::DrawingArea::new();
+        gradient.set_halign(gtk::Align::Fill);
+        gradient.set_valign(gtk::Align::Fill);
+        gradient.set_hexpand(true);
+        gradient.set_vexpand(true);
+        gradient.set_can_target(false);
+        gradient.set_draw_func(|area, cr, width, height| {
+            // The left copy area follows PIC's page colour. The photograph
+            // remains untouched on the right, with only a narrow transition.
+            let color = crate::coverflow::lookup_theme_color(area.upcast_ref(), "theme_bg_color")
+                .or_else(|| crate::coverflow::lookup_theme_color(area.upcast_ref(), "window_bg_color"))
+                .unwrap_or_else(|| {
+                    if libadwaita::StyleManager::default().is_dark() {
+                        gtk::gdk::RGBA::new(0.12, 0.12, 0.12, 1.0)
+                    } else {
+                        gtk::gdk::RGBA::new(0.97, 0.97, 0.97, 1.0)
+                    }
+                });
+            let (r, g, b) = (f64::from(color.red()), f64::from(color.green()), f64::from(color.blue()));
+            let fade = gtk::cairo::LinearGradient::new(0.0, 0.0, f64::from(width), 0.0);
+            for (stop, alpha) in [(0.0, 1.0), (0.36, 1.0), (0.43, 0.92), (0.52, 0.38), (0.62, 0.0), (1.0, 0.0)] {
+                fade.add_color_stop_rgba(stop, r, g, b, alpha);
+            }
+            cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
+            if cr.set_source(&fade).is_ok() {
+                let _ = cr.fill();
+            }
+            let bottom = gtk::cairo::LinearGradient::new(0.0, 0.0, 0.0, f64::from(height));
+            bottom.add_color_stop_rgba(0.0, r, g, b, 0.0);
+            bottom.add_color_stop_rgba(0.84, r, g, b, 0.0);
+            bottom.add_color_stop_rgba(1.0, r, g, b, 0.10);
+            cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
+            if cr.set_source(&bottom).is_ok() { let _ = cr.fill(); }
         });
-        glib::timeout_add_local_once(Duration::from_millis(50), move || apply());
+        hero_frame.add_overlay(&gradient);
+
+        let copy = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        copy.set_halign(gtk::Align::Start);
+        copy.set_valign(gtk::Align::Center);
+        copy.set_margin_start(32);
+        copy.set_margin_end(16);
+        let brand = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        brand.set_halign(gtk::Align::Start);
+        // The logo sits on the page colour, not on the chrome: themes such
+        // as Christmas have dark chrome (`dark: true`) over light pages.
+        let mut logos = Vec::new();
+        let dark_page = page_is_dark(content.upcast_ref());
+        for (svg, white) in [
+            (include_bytes!("../logo/logo-big-SVG.svg").as_slice(), true),
+            (include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(), false),
+        ] {
+            let image = gtk::Picture::new();
+            set_brand_logo(&image, svg, 180);
+            image.set_halign(gtk::Align::Start);
+            image.set_valign(gtk::Align::Center);
+            image.set_content_fit(gtk::ContentFit::Contain);
+            image.set_can_shrink(true);
+            image.set_tooltip_text(Some("PIC — Personal Image Catalogue"));
+            image.set_visible(white == dark_page);
+            brand.append(&image);
+            logos.push((image.clone(), svg, white));
+        }
+        copy.append(&brand);
+        let title = gtk::Label::new(Some("Rediscover your photography."));
+        title.set_wrap(true);
+        title.set_max_width_chars(26);
+        title.add_css_class("home-cinema-title");
+        title.set_xalign(0.0);
+        copy.append(&title);
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let browse = gtk::Button::with_label("Browse Photos");
+        browse.add_css_class("suggested-action");
+        browse.add_css_class("home-cinema-action");
+        {
+            let navigate = navigate.clone();
+            browse.connect_clicked(move |_| navigate(SidebarFilter::All));
+        }
+        actions.append(&browse);
+        let resume = gtk::Button::with_label("Continue Editing");
+        resume.set_sensitive(false);
+        resume.add_css_class("home-cinema-action");
+        let latest_edit = Rc::new(Cell::new(None));
+        {
+            let latest_edit = latest_edit.clone();
+            let edit_photo = edit_photo.clone();
+            resume.connect_clicked(move |_| {
+                if let Some(id) = latest_edit.get() {
+                    edit_photo(id);
+                }
+            });
+        }
+        actions.append(&resume);
+        // A plain button beside its siblings, never a toggle: every theme
+        // styles it like Continue Editing, and like Browse Photos (its
+        // suggested action) while pinned. An image child, not an icon name,
+        // keeps GTK's icon-only .image-button styling off it.
+        let start_on_home = gtk::Button::new();
+        start_on_home.set_child(Some(&gtk::Image::from_icon_name("view-pin-symbolic")));
+        start_on_home.add_css_class("home-cinema-action");
+        start_on_home.add_css_class("home-cinema-pin");
+        start_on_home.set_valign(gtk::Align::Center);
+        show_start_on_home(&start_on_home, false);
+        actions.append(&start_on_home);
+        copy.append(&actions);
+        hero_frame.add_overlay(&copy);
+        content.append(&hero_frame);
+
+        let heading = gtk::Label::new(Some("Explore your library"));
+        heading.add_css_class("home-cinema-heading");
+        heading.set_xalign(0.0);
+        content.append(&heading);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        row.set_homogeneous(true);
+        let mut cards = Vec::new();
+        let mut frames = Vec::new();
+        for (label, destination, icon) in [
+            ("Recently Added", SidebarFilter::RecentlyAdded, "image-x-generic-symbolic"),
+            ("Recently Edited", SidebarFilter::History, "document-edit-symbolic"),
+            ("Favourites", SidebarFilter::Favorites, "emblem-favorite-symbolic"),
+            ("Albums", SidebarFilter::Albums, "folder-symbolic"),
+        ] {
+            let button = gtk::Button::new();
+            button.add_css_class("flat");
+            button.add_css_class("home-cinema-card");
+            button.set_hexpand(true);
+            let body = gtk::Box::new(gtk::Orientation::Vertical, 7);
+            let frame = gtk::Overlay::new();
+            frame.add_css_class("home-cinema-thumb");
+            frame.set_overflow(gtk::Overflow::Hidden);
+            frame.set_size_request(1, 120);
+            let picture = gtk::Picture::new();
+            picture.set_can_shrink(true);
+            picture.set_content_fit(gtk::ContentFit::Cover);
+            picture.set_size_request(1, 1);
+            let placeholder = gtk::Image::from_icon_name(icon);
+            placeholder.set_pixel_size(24);
+            placeholder.add_css_class("dim-label");
+            frame.set_child(Some(&placeholder));
+            frame.add_overlay(&picture);
+            picture.set_halign(gtk::Align::Fill);
+            picture.set_valign(gtk::Align::Fill);
+            picture.set_can_target(false);
+            frames.push(frame.clone());
+            body.append(&frame);
+            let caption = gtk::Label::new(Some(label));
+            caption.add_css_class("home-cinema-caption");
+            caption.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            caption.set_xalign(0.0);
+            body.append(&caption);
+            button.set_child(Some(&body));
+            button.set_tooltip_text(Some(label));
+            let navigate = navigate.clone();
+            button.connect_clicked(move |_| navigate(destination));
+            row.append(&button);
+            cards.push(picture);
+        }
+        content.append(&row);
+        let summary = gtk::Label::new(None);
+        summary.add_css_class("dim-label");
+        summary.add_css_class("home-cinema-summary");
+        content.append(&summary);
+
+        // Use the viewport allocation, not physical monitor pixels. Only
+        // change geometry when the viewport actually changes size.
+        let weak_content = content.downgrade();
+        let resume_for_resize = resume.clone();
+        let pin_for_resize = start_on_home.clone();
+        let previous = Cell::new((0, 0));
+        let previous_logo_width = Cell::new(180);
+        let previous_dark_page = Cell::new(dark_page);
+        root.add_tick_callback(move |root, _| {
+            let Some(content) = weak_content.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if !content.is_mapped() {
+                return glib::ControlFlow::Continue;
+            }
+            // A theme switch restyles without a signal; follow the page colour.
+            let dark_page = page_is_dark(content.upcast_ref());
+            if previous_dark_page.replace(dark_page) != dark_page {
+                for (logo, _, white) in &logos {
+                    logo.set_visible(*white == dark_page);
+                }
+            }
+            let size = (root.width(), root.height());
+            if size == previous.get() || size.0 <= 0 || size.1 <= 0 {
+                return glib::ControlFlow::Continue;
+            }
+            previous.set(size);
+            let (w, h) = size;
+            let scale = (f64::from(w) / 1100.0).min(f64::from(h) / 650.0).clamp(0.75, 1.85);
+            let px = |base: f64| (base * scale).round() as i32;
+            content.remove_css_class("home-cinema-medium");
+            content.remove_css_class("home-cinema-large");
+            if scale >= 1.6 {
+                content.add_css_class("home-cinema-large");
+            } else if scale >= 1.2 {
+                content.add_css_class("home-cinema-medium");
+            }
+            let margin = px(24.0);
+            content.set_margin_top(margin);
+            content.set_margin_bottom(margin);
+            content.set_margin_start(margin);
+            content.set_margin_end(margin);
+            content.set_spacing(px(16.0));
+            copy.set_margin_start(px(32.0));
+            copy.set_spacing(px(12.0));
+            actions.set_spacing(px(8.0));
+            let logo_width = px(180.0).clamp(140, 320);
+            if previous_logo_width.replace(logo_width) != logo_width {
+                for (logo, svg, _) in &logos {
+                    set_brand_logo(logo, svg, logo_width);
+                }
+            }
+            browse.set_size_request(-1, px(36.0));
+            resume_for_resize.set_size_request(-1, px(36.0));
+            pin_for_resize.set_size_request(px(36.0), px(36.0));
+            row.set_spacing(px(14.0));
+            for frame in &frames {
+                frame.set_size_request(1, px(145.0));
+            }
+            hero_frame.set_size_request(-1, px(340.0));
+            glib::ControlFlow::Continue
+        });
+        Self { hero, portrait, portrait_image, cards, summary, resume, latest_edit, start_on_home }
+    }
+
+    fn populate(&self, snapshot: &Snapshot) {
+        let data = &snapshot.data;
+        // Prefer landscape compositions close to the wide hero aspect ratio.
+        // A favourite wins among similarly suitable images. Never read originals.
+        let automatic = data.favorites.iter().map(|photo| (photo, true))
+            .chain(data.added.iter().map(|photo| (photo, false)))
+            .chain(data.edited.iter().map(|photo| (photo, false)))
+            .filter_map(|(photo, favorite)| {
+                snapshot.images.get(&photo.id).map(|image| (image, favorite))
+            })
+            .max_by_key(|(image, favorite)| {
+                let aspect = f64::from(image.width) / f64::from(image.height.max(1));
+                let suitability = if aspect >= 1.65 && aspect <= 3.8 { 3 }
+                    else if aspect >= 1.3 { 2 }
+                    else if aspect >= 1.0 { 1 } else { 0 };
+                (!strong_magenta_cast(image), suitability, *favorite, -((aspect - 2.5).abs() * 100.0) as i64,
+                    i64::from(image.width) * i64::from(image.height))
+            })
+            .map(|(image, _)| image);
+        let featured = data.hero_photo.as_ref()
+            .and_then(|photo| snapshot.images.get(&photo.id))
+            .or(automatic);
+        // A portrait gets a blurred full-width backdrop and a sharp,
+        // feathered foreground. All inputs come from the existing cache.
+        if let Some(image) = featured.filter(|image| image.height > image.width) {
+            let bytes = glib::Bytes::from_owned(image.pixels.clone());
+            let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_bytes(
+                &bytes, gtk::gdk_pixbuf::Colorspace::Rgb, true, 8,
+                image.width, image.height, image.width * 4,
+            );
+            let rgba = image::RgbaImage::from_raw(image.width as u32, image.height as u32, image.pixels.clone());
+            if let Some(rgba) = rgba {
+                // Downsample before blurring: bounded work even on large caches.
+                let small = image::imageops::resize(&rgba, 96, 144, image::imageops::FilterType::Triangle);
+                let soft = image::imageops::blur(&small, 12.0);
+                let preview = Arc::new(PreviewImage { width: 96, height: 144, pixels: soft.into_raw() });
+                set_picture(&self.hero, Some(&preview));
+            } else {
+                set_picture(&self.hero, featured);
+            }
+            self.portrait_image.replace(Some(pixbuf));
+            self.portrait.set_visible(true);
+            self.portrait.queue_draw();
+        } else {
+            self.portrait_image.replace(None);
+            self.portrait.set_visible(false);
+            set_picture(&self.hero, featured);
+        }
+        let latest = data.edited.iter().find(|photo| {
+            !photo.history_caption.as_deref().unwrap_or("").starts_with("Collage")
+        }).map(|photo| photo.id);
+        self.latest_edit.set(latest);
+        self.resume.set_sensitive(latest.is_some());
+        let previews = [
+            data.added.iter().find_map(|photo| snapshot.images.get(&photo.id)),
+            data.edited.iter().find_map(|photo| snapshot.images.get(&photo.id)),
+            data.favorites.iter().find_map(|photo| snapshot.images.get(&photo.id)),
+            data.albums.iter().filter_map(|(_, cover)| cover.as_ref())
+                .find_map(|photo| snapshot.images.get(&photo.id)),
+        ];
+        for (picture, image) in self.cards.iter().zip(previews) {
+            set_picture(picture, image);
+        }
+        self.summary.set_text(&format!("{} photos   ·   {} favourites   ·   {} folders",
+            data.photo_count, data.favorite_count, data.folder_count));
     }
 }
 
-fn apply_position(hadj: &gtk::Adjustment, position: f64) {
-    let max = (hadj.upper() - hadj.page_size()).max(hadj.lower());
-    if position <= max {
-        hadj.set_value(position);
+// Conservative automatic-selection heuristic only: never alter image pixels,
+// and never override a manually selected image. Sample a bounded number of
+// RGBA pixels to avoid choosing strongly magenta-dominated previews.
+fn strong_magenta_cast(image: &PreviewImage) -> bool {
+    let pixels = image.pixels.chunks_exact(4);
+    let stride = (pixels.len() / 512).max(1);
+    let mut total = 0;
+    let mut magenta = 0;
+    for pixel in pixels.step_by(stride) {
+        let (r, g, b) = (i32::from(pixel[0]), i32::from(pixel[1]), i32::from(pixel[2]));
+        if pixel[3] == 0 { continue; }
+        total += 1;
+        if r > 50 && b > 50 && r - g > 30 && b - g > 30 { magenta += 1; }
     }
+    total > 0 && magenta * 2 > total
 }
 
-fn card(title: &str, subtitle: Option<&str>, image: Option<&Arc<PreviewImage>>) -> gtk::Button {
-    let button = gtk::Button::new();
-    button.add_css_class("flat");
-    button.add_css_class("home-card");
-    // Left-align in the track; never expand or distribute across the window.
-    button.set_hexpand(false);
-    button.set_vexpand(false);
-    button.set_halign(gtk::Align::Start);
-    button.set_valign(gtk::Align::Start);
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    content.set_halign(gtk::Align::Start);
-    content.set_hexpand(false);
-    content.set_size_request(CARD_THUMB, -1);
-    let frame = gtk::Overlay::new();
-    frame.add_css_class("card");
-    frame.add_css_class("home-thumb");
-    // Square thumbnail so every preview card shares one size, regardless of
-    // the cached image's natural dimensions or the caption length.
-    frame.set_size_request(CARD_THUMB, CARD_THUMB);
-    frame.set_hexpand(false);
-    frame.set_vexpand(false);
-    frame.set_halign(gtk::Align::Fill);
-    frame.set_valign(gtk::Align::Start);
-    frame.set_overflow(gtk::Overflow::Hidden);
-    let picture = gtk::Picture::new();
-    picture.set_can_shrink(true);
-    picture.set_content_fit(gtk::ContentFit::Cover);
-    picture.set_size_request(1, 1);
-    picture.set_hexpand(true);
-    picture.set_vexpand(true);
-    picture.set_halign(gtk::Align::Fill);
-    picture.set_valign(gtk::Align::Fill);
-    picture.add_css_class("thumbnail");
-    if let Some(image) = image {
-        let texture = gtk::gdk::MemoryTexture::new(
-            image.width,
-            image.height,
-            gtk::gdk::MemoryFormat::R8g8b8a8,
-            &glib::Bytes::from_owned(image.pixels.clone()),
-            image.width as usize * 4,
-        );
+// Rasterise at the intended logical size, so the texture's natural
+// size cannot override the requested layout geometry.
+/// Saves Home's "Start on Home" pin; see [`LibraryHome::connect_start_on_home`].
+pub type StartOnHomeChanged = Rc<dyn Fn(bool) -> Result<(), String>>;
+
+fn start_on_home_pinned(button: &gtk::Button) -> bool {
+    button.has_css_class("suggested-action")
+}
+
+fn show_start_on_home(button: &gtk::Button, pinned: bool) {
+    let text = if pinned {
+        button.add_css_class("suggested-action");
+        "PIC opens this library on Home. Click to reopen the last view instead."
+    } else {
+        button.remove_css_class("suggested-action");
+        "Open this library on Home at startup"
+    };
+    button.set_tooltip_text(Some(text));
+    button.update_property(&[gtk::accessible::Property::Label("Start on Home")]);
+    button.update_state(&[gtk::accessible::State::Pressed(if pinned {
+        gtk::AccessibleTristate::True
+    } else {
+        gtk::AccessibleTristate::False
+    })]);
+}
+
+/// Whether the page colour Home is drawn on is dark, by its luminance; the
+/// libadwaita scheme only when the theme names no page colour.
+fn page_is_dark(widget: &gtk::Widget) -> bool {
+    crate::coverflow::lookup_theme_color(widget, "theme_bg_color")
+        .or_else(|| crate::coverflow::lookup_theme_color(widget, "window_bg_color"))
+        .map(|color| {
+            0.2126 * color.red() + 0.7152 * color.green() + 0.0722 * color.blue() < 0.5
+        })
+        .unwrap_or_else(|| libadwaita::StyleManager::default().is_dark())
+}
+
+fn set_brand_logo(picture: &gtk::Picture, svg: &[u8], width: i32) {
+    let height = (f64::from(width) * 224.793 / 408.171).round() as i32;
+    picture.set_size_request(width, height);
+    let pixbuf = gtk::gdk_pixbuf::PixbufLoader::with_type("svg").ok().and_then(|loader| {
+        loader.set_size(width, height);
+        loader.write(svg).ok()?;
+        loader.close().ok()?;
+        loader.pixbuf()
+    });
+    if let Some(pixbuf) = pixbuf {
+        let texture = gtk::gdk::Texture::for_pixbuf(&pixbuf);
         picture.set_paintable(Some(&texture));
     }
-    // Keep card dimensions independent of the cache image's natural size.
-    let backing = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    frame.set_child(Some(&backing));
-    frame.add_overlay(&picture);
-    if image.is_none() {
-        let placeholder = gtk::Image::from_icon_name("image-x-generic-symbolic");
-        placeholder.set_pixel_size(32);
-        placeholder.add_css_class("dim-label");
-        frame.add_overlay(&placeholder);
-    }
-    content.append(&frame);
-    content.append(&caption_label(title, false));
-    if let Some(text) = subtitle {
-        content.append(&caption_label(text, true));
-    }
-    button.set_child(Some(&content));
-    button
 }
 
-/// Compact caption under a thumbnail. Ellipsizes only when the parent width
-/// forces it; the button tooltip carries the complete text.
-fn caption_label(text: &str, secondary: bool) -> gtk::Label {
-    let label = gtk::Label::new(Some(text));
-    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    label.set_xalign(0.0);
-    label.set_halign(gtk::Align::Fill);
-    label.set_hexpand(true);
-    // Cap natural width so long filenames cannot stretch the card past 180px.
-    label.set_max_width_chars(if secondary { 26 } else { 22 });
-    if secondary {
-        label.add_css_class("dim-label");
-        label.add_css_class("home-card-caption-secondary");
+fn set_picture(picture: &gtk::Picture, image: Option<&Arc<PreviewImage>>) {
+    if let Some(image) = image {
+        let texture = gtk::gdk::MemoryTexture::new(
+            image.width, image.height, gtk::gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_owned(image.pixels.clone()), image.width as usize * 4,
+        );
+        picture.set_paintable(Some(&texture));
     } else {
-        label.add_css_class("home-card-caption");
-    }
-    label
-}
-
-/// History lines arrive as "Photo · YYYY-MM-DD HH:MM:SS". Drop the seconds so
-/// the secondary caption fits the fixed card width while keeping the kind
-/// (Photo/Collage) that distinguishes saved collages from photographs.
-fn short_edit_line(line: &str) -> String {
-    if line.len() >= 3 && line.as_bytes()[line.len() - 3] == b':' {
-        line[..line.len() - 3].to_string()
-    } else {
-        line.to_string()
+        picture.set_paintable(None::<&gtk::gdk::Paintable>);
     }
 }

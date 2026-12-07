@@ -161,9 +161,30 @@ pub struct SettingsWindow {
     /// the window is presented. Set when the page is first built.
     refresh_appearance: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     sidebar_mode_control: Rc<RefCell<glib::WeakRef<gtk::Switch>>>,
+    start_on_home: StartOnHomeControl,
+}
+
+/// The Interface page's "Start on Home" switch. Home's pin writes the same
+/// setting, so each side tells the other through this control.
+#[derive(Clone, Default)]
+struct StartOnHomeControl {
+    switch: Rc<RefCell<glib::WeakRef<gtk::Switch>>>,
+    changed: Rc<RefCell<Option<Rc<dyn Fn(bool)>>>>,
 }
 
 impl SettingsWindow {
+    /// Called after the Settings switch saves a new "Start on Home" value.
+    pub fn connect_start_on_home(&self, callback: Rc<dyn Fn(bool)>) {
+        self.start_on_home.changed.replace(Some(callback));
+    }
+
+    /// Show a value saved elsewhere (Home's pin) on an open Settings page.
+    pub fn set_start_on_home(&self, pinned: bool) {
+        if let Some(switch) = self.start_on_home.switch.borrow().upgrade() {
+            switch.set_active(pinned);
+        }
+    }
+
     /// Drop cached pages after a catalog switch so every control is rebuilt
     /// from the newly selected library the next time Settings opens.
     pub fn reset(&self) {
@@ -175,6 +196,10 @@ impl SettingsWindow {
         self.stack.borrow_mut().set(None::<&gtk::Stack>);
         self.refresh_appearance.borrow_mut().take();
         self.sidebar_mode_control
+            .borrow_mut()
+            .set(None::<&gtk::Switch>);
+        self.start_on_home
+            .switch
             .borrow_mut()
             .set(None::<&gtk::Switch>);
     }
@@ -210,6 +235,7 @@ impl SettingsWindow {
                     saved_bool(&connection.borrow(), "compact-sidebar-enabled").unwrap_or(false),
                 );
             }
+            self.set_start_on_home(crate::db::start_on_home_enabled(&connection.borrow()));
             window.present();
             return;
         }
@@ -257,6 +283,7 @@ impl SettingsWindow {
                 thumbnail_changed.clone(),
                 zoom_animations_changed,
                 clear_saved_views,
+                Some(self.start_on_home.clone()),
             ),
             Some("interface"),
             "Interface",
@@ -2009,6 +2036,7 @@ fn interface_page(
         thumbnail_changed,
         zoom_animations_changed,
         clear_saved_views,
+        None,
     )
 }
 
@@ -2023,6 +2051,7 @@ fn interface_page_with_corner_style(
     thumbnail_changed: Rc<dyn Fn()>,
     zoom_animations_changed: Rc<dyn Fn()>,
     clear_saved_views: Rc<dyn Fn()>,
+    start_on_home: Option<StartOnHomeControl>,
 ) -> gtk::ScrolledWindow {
     let content = page_content("Interface", "Customize thumbnails and interface effects.");
 
@@ -2065,6 +2094,39 @@ fn interface_page_with_corner_style(
             Some(corner_style.upcast_ref()),
         );
         content.append(&corner_list);
+    }
+
+    if let Some(control) = start_on_home {
+        let start_list = settings_list();
+        let start_switch = gtk::Switch::new();
+        start_switch.set_valign(gtk::Align::Center);
+        start_switch.set_active(crate::db::start_on_home_enabled(&connection.borrow()));
+        control.switch.borrow_mut().set(Some(&start_switch));
+        {
+            let connection = connection.clone();
+            let changed = control.changed.clone();
+            start_switch.connect_active_notify(move |toggle| {
+                let pinned = toggle.is_active();
+                if crate::db::start_on_home_enabled(&connection.borrow()) == pinned {
+                    return;
+                }
+                if let Err(error) = crate::db::set_start_on_home(&connection.borrow(), pinned) {
+                    eprintln!("Could not save Start on Home: {error}");
+                    return;
+                }
+                let callback = changed.borrow().clone();
+                if let Some(callback) = callback {
+                    callback(pinned);
+                }
+            });
+        }
+        append_row(
+            &start_list,
+            "Start on Home",
+            Some("Open this library on Home instead of the last view. The pin on Home does the same."),
+            Some(start_switch.upcast_ref()),
+        );
+        content.append(&start_list);
     }
 
     // Thumbnail appearance toggles apply live and are re-read at startup.

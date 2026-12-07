@@ -18,11 +18,9 @@ Native development and optional AppImage builds are also covered there. Windows 
 
 ## Welcome and tutorial
 
-The welcome screen introduces PIC when you first open it. Use the tutorial for a guided introduction before exploring your photo library.
+When the library is empty, PIC opens on Home with a short introduction and setup shortcuts: **Add Folder**, **Import Photos**, **Open Library** and **Appearance**. Step through the introduction with the arrows, or choose **Add Folder** to start. The **Help** button reopens the same introduction on Home at any time; **Back to Library** then returns to the normal Home.
 
-![PIC V1 welcome screen](../../screenshots/screenshots-V1/welcome%20screen.jpg)
-
-![PIC V1 tutorial screen](../../screenshots/screenshots-V1/tutorial-screen2.jpg)
+Otherwise PIC reopens the view you last used. To always start on Home instead, click the pin beside **Continue Editing** on Home, or turn on **Start on Home** in **Settings ▸ Interface**. Each library keeps its own choice.
 
 ## Add your first folder
 

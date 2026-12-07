@@ -2796,7 +2796,6 @@ mod tests {
         let full_app = std::env::var_os("PIC_COVERFLOW_FULL_APP").is_some();
         let window = if full_app {
             db::set_setting(&connection.borrow(), "last-view", "albums").unwrap();
-            db::set_setting(&connection.borrow(), "onboarding-never-show", "true").unwrap();
             let window = crate::window::build(&app, db::open(&path).unwrap());
             window.set_title(Some("PIC Cover Flow Wheel Validation"));
             window.upcast::<gtk::Window>()

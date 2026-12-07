@@ -154,7 +154,7 @@ pub(super) struct TickWork {
 pub(super) struct Admission {
     /// Apply these even when the event is not shown.
     pub effects: Vec<ScanEffect>,
-    /// Pass the event to onboarding, then to [`ScanView::on_event`].
+    /// Pass the event to [`ScanView::on_event`].
     pub admitted: bool,
 }
 

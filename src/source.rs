@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+pub mod original_probe;
+
 use anyhow::{Context, Result};
 use gio::prelude::*;
 

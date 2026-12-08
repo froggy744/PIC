@@ -2247,6 +2247,17 @@ impl SquareTile {
         }
     }
 
+    /// Check this tile's original again now, even if it was checked within
+    /// `MISSING_RECHECK` (the window became active again, for example after
+    /// a file manager deleted or restored the file).
+    pub(crate) fn recheck_original(&self) {
+        let Some(photo) = self.imp().photo.borrow().clone() else {
+            return;
+        };
+        photo.set_missing_checked_at(None);
+        self.refresh_warnings();
+    }
+
     /// Re-show this tile's warnings from its photo's current state.
     fn refresh_warnings(&self) {
         let Some(photo) = self.imp().photo.borrow().clone() else {
@@ -2479,8 +2490,6 @@ const MISSING_PROBE_BATCH: usize = 32;
 /// A run that has not answered by then is set aside, so a hung share
 /// cannot hold up the photos queued behind it.
 const MISSING_PROBE_STALL: std::time::Duration = std::time::Duration::from_secs(2);
-/// A folder whose check hung is not checked again for this long.
-const MISSING_STALLED_FOLDER: std::time::Duration = std::time::Duration::from_secs(60);
 /// Set-aside runs whose thread is still blocked; at the cap a lane waits
 /// for one to return, so a dead share cannot use up threads.
 const MISSING_MAX_STUCK: usize = 4;
@@ -2526,7 +2535,6 @@ struct MissingProbe {
     waiting: std::collections::HashMap<i64, MissingRequest>,
     local: LaneState,
     network: LaneState,
-    stalled_folders: std::collections::HashMap<i64, std::time::Instant>,
 }
 
 impl MissingProbe {
@@ -2541,6 +2549,8 @@ impl MissingProbe {
 thread_local! {
     static MISSING_PROBE: RefCell<MissingProbe> = RefCell::default();
 }
+
+use crate::source::original_probe::OriginalProbe;
 
 /// Whether `tile` still shows the photo a check was made for. The path is
 /// compared too: after a library switch another photo can reuse the id.
@@ -2570,11 +2580,10 @@ fn request_missing_check(tile: &SquareTile, photo: &PhotoObject) {
     let lane = ProbeLane::of(&path);
     let queued = MISSING_PROBE.with(|probe| {
         let mut probe = probe.borrow_mut();
-        if probe
-            .stalled_folders
-            .get(&folder_id)
-            .is_some_and(|since| since.elapsed() < MISSING_STALLED_FOLDER)
-        {
+        // Stalled folders are shared with the Files → Missing filter
+        // (`source::original_probe`): a share that hung for either is
+        // skipped by both.
+        if OriginalProbe::shared().folder_stalled(folder_id) {
             return false;
         }
         match probe.waiting.get_mut(&id) {
@@ -2600,6 +2609,7 @@ fn request_missing_check(tile: &SquareTile, photo: &PhotoObject) {
         }
     });
     if queued {
+        crate::source::original_probe::trace(|| format!("queue id={id} folder={folder_id} path={}", photo.path()));
         run_missing_probe(lane);
     }
 }
@@ -2617,13 +2627,10 @@ fn run_missing_probe(lane: ProbeLane) {
             let Some(id) = probe.lane(lane).queue.pop() else {
                 break;
             };
-            let stalled = &probe.stalled_folders;
             let shown = probe.waiting.get(&id).is_some_and(|request| {
                 ProbeLane::of(&request.path) == lane
                     // A folder whose check just hung is skipped as a whole.
-                    && !stalled
-                        .get(&request.folder_id)
-                        .is_some_and(|since| since.elapsed() < MISSING_STALLED_FOLDER)
+                    && !OriginalProbe::shared().folder_stalled(request.folder_id)
                     && request.tiles.iter().any(|weak| {
                         weak.upgrade()
                             .is_some_and(|tile| tile_shows_photo(&tile, id, &request.path))
@@ -2666,9 +2673,10 @@ fn run_missing_probe(lane: ProbeLane) {
             MISSING_PROBE.with(|probe| {
                 let mut probe = probe.borrow_mut();
                 if let Some(request) = hung.and_then(|id| probe.waiting.remove(&id)) {
-                    probe
-                        .stalled_folders
-                        .insert(request.folder_id, std::time::Instant::now());
+                    OriginalProbe::shared().mark_stalled(request.folder_id);
+                    crate::source::original_probe::trace(|| {
+                        format!("stall folder={} path={}", request.folder_id, request.path)
+                    });
                 }
                 let state = probe.lane(lane);
                 state.running = false;
@@ -2730,6 +2738,7 @@ fn apply_missing_answers(answers: Vec<(i64, bool)>) {
     });
     for (request, exists) in finished {
         let id = request.photo.id();
+        crate::source::original_probe::trace(|| format!("answer id={id} exists={exists} path={}", request.path));
         request.photo.set_missing_checked_at(Some(now));
         request.photo.set_original_missing(!exists);
         for tile in request.tiles.iter().filter_map(|weak| weak.upgrade()) {

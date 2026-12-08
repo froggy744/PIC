@@ -1403,6 +1403,36 @@ impl Gallery {
         crate::thumbnail_display::replace_visible_requests(requests)
     }
 
+    /// Check the originals of the photos on screen again, in every layout
+    /// (Grid, Folder rows, walls): the window became active again, so a file
+    /// may have been deleted or restored meanwhile. Only tiles inside their
+    /// scrolled window's visible area ask; the checks run off the GTK thread.
+    pub fn recheck_visible_originals(&self) -> usize {
+        let mut tiles = Vec::new();
+        collect_tiles(self.root.upcast_ref(), &mut tiles);
+        collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
+        collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut tiles);
+        let mut rechecked = 0usize;
+        for tile in tiles {
+            if !tile.is_mapped() || tile.height() <= 0 {
+                continue;
+            }
+            let Some(scroll) = tile.ancestor(gtk::ScrolledWindow::static_type()) else {
+                continue;
+            };
+            let Some(bounds) = tile.compute_bounds(&scroll) else {
+                continue;
+            };
+            if bounds.y() + bounds.height() < 0.0 || bounds.y() > scroll.height() as f32 {
+                continue;
+            }
+            tile.recheck_original();
+            rechecked += 1;
+        }
+        crate::source::original_probe::trace(|| format!("recheck reason=window_active tiles={rechecked}"));
+        rechecked
+    }
+
     /// Reconcile the actually visible GridView cells after direct scrollbar
     /// scrubbing stops. During the scrub cells intentionally retain their last
     /// paintable to avoid a wall of empty templates; this pass either applies

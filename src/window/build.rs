@@ -2218,6 +2218,19 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             dismiss_active_photo_context_menu();
         }
     });
+    // Back from another app (a file manager may have deleted or restored an
+    // original): check the photos on screen again, instead of waiting for the
+    // Missing check's 30 s recheck. Event driven; no polling while idle.
+    {
+        let gallery = Rc::downgrade(&gallery);
+        window.connect_is_active_notify(move |window| {
+            if window.is_active() {
+                if let Some(gallery) = gallery.upgrade() {
+                    gallery.recheck_visible_originals();
+                }
+            }
+        });
+    }
     let lightbox_context_menu_click = gtk::GestureClick::new();
     lightbox_context_menu_click.set_button(1);
     lightbox_context_menu_click.set_propagation_phase(gtk::PropagationPhase::Capture);

@@ -74,6 +74,7 @@ Display providers use the following priorities relative to GTK's
 
 | Offset | Providers |
 | --- | --- |
+| -1 | Quick filter colour defaults (`pic_filter_*` named colours) |
 | 0 | Embedded base; the discovered base theme, installed afterwards |
 | +1 | Most selected theme overlays |
 | +2 | Metadata layout, edit mode and bookshelf background |
@@ -88,7 +89,7 @@ Display providers use the following priorities relative to GTK's
 | +12 | Header and InfoBar action controls |
 | +13 | User-selected corner style |
 | +14 | Sidebar actions |
-| +15 | Quick filters |
+| +15 | Quick filters (geometry and resets; colours from `pic_filter_*`) |
 
 Rules are scoped to their components; a higher-priority provider only affects
 matching properties. At equal priority GTK's selector specificity and provider
@@ -98,6 +99,21 @@ priority. Some widgets also install local or feature-specific providers. The
 selected iDark base receives an additional foreground copy at +3; other base
 themes do not. See `src/css/mod.rs`, `src/window/theme.rs` and the relevant
 component for the authoritative installation details.
+
+### Quick filter colours
+
+The quick filter panel's provider sits at +15 so its geometry beats theme button styles; it sets no colours of its own. It reads named colours whose defaults sit at -1, below every theme, so a theme recolours the panel with `@define-color` in its `theme.css`:
+
+| Name | Default | Used for |
+| --- | --- | --- |
+| `pic_filter_surface` | `transparent` | the panel's background |
+| `pic_filter_hover_bg` | `alpha(@theme_fg_color, 0.09)` | hovered buttons and choices |
+| `pic_filter_active_fg` | `@accent_color` | active filters, checked buttons, the pin |
+| `pic_filter_focus` | `@accent_color` | keyboard focus outline |
+| `pic_filter_separator` | `alpha(@theme_fg_color, 0.18)` | lines between filter buttons |
+| `pic_filter_dim_fg` | `alpha(@theme_fg_color, 0.7)` | the summary's dim text |
+
+Rule (candidate 51): a shared provider above the themes sets geometry only and takes its colours from named colours like these. Source: `src/css/components/quick_filter_colours.css`.
 
 ## Shipped themes
 

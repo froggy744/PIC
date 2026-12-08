@@ -235,7 +235,18 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 14,
     );
 
-    // The compact filter strip must override theme button and corner styles.
+    // Quick filter colour defaults sit below every theme, so a theme's
+    // `@define-color pic_filter_*` wins over them (candidate 51).
+    let quick_filter_colours = gtk::CssProvider::new();
+    quick_filter_colours.load_from_string(include_str!("components/quick_filter_colours.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &quick_filter_colours,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION - 1,
+    );
+
+    // The compact filter strip must override theme button and corner styles;
+    // it sets geometry only and reads the colours above.
     let quick_filters = gtk::CssProvider::new();
     quick_filters.load_from_string(include_str!("components/quick_filters.css"));
     gtk::style_context_add_provider_for_display(

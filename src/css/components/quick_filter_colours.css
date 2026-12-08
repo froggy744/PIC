@@ -1,0 +1,12 @@
+/* Quick filter colours (candidate 51, small version). `quick_filters.css`
+   sits at +15 so its geometry and resets beat theme button styles, which
+   means it must not decide colours itself. It reads these named colours
+   instead; they are defined here, below every theme, so a theme can redefine
+   any of them in its own theme.css. GTK takes a named colour from the
+   highest-priority provider that defines it. */
+@define-color pic_filter_surface transparent;
+@define-color pic_filter_hover_bg alpha(@theme_fg_color, 0.09);
+@define-color pic_filter_active_fg @accent_color;
+@define-color pic_filter_focus @accent_color;
+@define-color pic_filter_separator alpha(@theme_fg_color, 0.18);
+@define-color pic_filter_dim_fg alpha(@theme_fg_color, 0.7);

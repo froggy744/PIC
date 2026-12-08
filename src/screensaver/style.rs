@@ -2,8 +2,8 @@
 //! place.
 //!
 //! [`Style::spec`] gives a style's facts (saved key, label, subtitle, default
-//! tile count, background, whether it uses photos or only exists in the
-//! Terminal theme) and its [`Stage`]. Most numbers depend on the stage, not
+//! tile count, background, whether it uses photos or has the Matrix treatment)
+//! and its [`Stage`]. Most numbers depend on the stage, not
 //! on the style: the Settings tile limit, how many slots the player fills,
 //! and the size originals are decoded at. How each style *draws* lives with
 //! its renderer (`gpu/pile.rs`, `gpu/cinema.rs`, the Settings preview).
@@ -45,8 +45,8 @@ pub(super) struct StyleSpec {
     pub background: Background,
     /// Matrix Rain shows no photos.
     pub uses_photos: bool,
-    /// Offered only in the Terminal theme (the Matrix styles).
-    pub terminal_only: bool,
+    /// Rendered with the Matrix treatment.
+    pub matrix: bool,
 }
 
 /// A screensaver style, as offered in Settings.
@@ -106,18 +106,18 @@ impl Style {
         self.spec().subtitle
     }
 
-    pub(super) fn surprise_choices(terminal: bool) -> Vec<Self> {
+    pub(super) fn surprise_choices() -> Vec<Self> {
         Self::CHOICES
             .into_iter()
-            .filter(|style| *style != Self::Surprise && style.available(terminal))
+            .filter(|style| *style != Self::Surprise)
             .collect()
     }
 
-    pub(super) fn resolved(self, terminal: bool) -> Self {
+    pub(super) fn resolved(self) -> Self {
         if self != Self::Surprise {
             return self;
         }
-        let choices = Self::surprise_choices(terminal);
+        let choices = Self::surprise_choices();
         choices[super::random_seed() as usize % choices.len()]
     }
 
@@ -127,24 +127,11 @@ impl Style {
     }
 
     pub(super) fn matrix(self) -> bool {
-        self.spec().terminal_only
+        self.spec().matrix
     }
 
     pub(super) fn uses_photos(self) -> bool {
         self.spec().uses_photos
-    }
-
-    // Easter egg: follow the white rabbit; Matrix modes only appear in Terminal.
-    pub(super) fn available(self, terminal: bool) -> bool {
-        terminal || !self.spec().terminal_only
-    }
-
-    pub(super) fn for_theme(self, terminal: bool) -> Self {
-        if self.available(terminal) {
-            self
-        } else {
-            Self::Mosaic
-        }
     }
 
     /// One row per style, so a new style is one line here.
@@ -176,7 +163,7 @@ impl Style {
             default_tiles,
             background,
             uses_photos: self != Self::MatrixRain,
-            terminal_only: matches!(self, Self::MatrixRain | Self::MatrixKenBurns),
+            matrix: matches!(self, Self::MatrixRain | Self::MatrixKenBurns),
         }
     }
 }
@@ -247,7 +234,7 @@ mod tests {
     const DEFAULT_BACKGROUND: Background = Background::Colour([9, 11, 16]);
     const MATRIX_BACKGROUND: Background = Background::Colour([0, 4, 1]);
 
-    /// (style, key, label, stage, default tiles, background, photos, Terminal only)
+    /// (style, key, label, stage, default tiles, background, photos, Matrix treatment)
     #[rustfmt::skip]
     const SPECS: &[(Style, &str, &str, Stage, usize, Background, bool, bool)] = &[
         (Style::Mosaic, "mosaic", "Mosaic", Stage::Wall, 6, DEFAULT_BACKGROUND, true, false),
@@ -267,7 +254,7 @@ mod tests {
     #[test]
     fn every_style_has_its_facts_in_one_spec() {
         assert_eq!(SPECS.len(), Style::CHOICES.len());
-        for &(style, key, label, stage, tiles, background, photos, terminal) in SPECS {
+        for &(style, key, label, stage, tiles, background, photos, matrix) in SPECS {
             let spec = style.spec();
             assert_eq!(spec.key, key, "{style:?}");
             assert_eq!(spec.label, label, "{style:?}");
@@ -275,7 +262,7 @@ mod tests {
             assert_eq!(spec.default_tiles, tiles, "{style:?}");
             assert_eq!(spec.background, background, "{style:?}");
             assert_eq!(spec.uses_photos, photos, "{style:?}");
-            assert_eq!(spec.terminal_only, terminal, "{style:?}");
+            assert_eq!(spec.matrix, matrix, "{style:?}");
             assert!(!spec.subtitle.is_empty(), "{style:?}");
         }
         assert_eq!(DEFAULT_MOSAIC_TILES, 6);

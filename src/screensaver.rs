@@ -636,10 +636,9 @@ fn style_preview(style: Style, width: i32, height: i32) -> gtk::DrawingArea {
     area
 }
 
-/// Five equal-width tiles keep the ten regular styles visible without scrolling.
+/// Four equal-width columns keep all twelve style tiles in a 4×3 grid.
 fn style_picker(
     initial: Style,
-    terminal: bool,
     on_change: impl Fn(Style) + 'static,
 ) -> (gtk::Grid, Rc<Cell<Style>>) {
     let chosen = Rc::new(Cell::new(initial));
@@ -649,11 +648,7 @@ fn style_picker(
     cards.set_column_spacing(6);
     let buttons: Rc<RefCell<Vec<(Style, gtk::ToggleButton)>>> = Rc::new(RefCell::new(Vec::new()));
     let on_change: Rc<dyn Fn(Style)> = Rc::new(on_change);
-    for (index, candidate) in Style::CHOICES
-        .into_iter()
-        .filter(|style| style.available(terminal))
-        .enumerate()
-    {
+    for (index, candidate) in Style::CHOICES.into_iter().enumerate() {
         let card = gtk::ToggleButton::new();
         card.set_hexpand(true);
         card.set_size_request(82, 70);
@@ -684,7 +679,7 @@ fn style_picker(
             }
             on_change(candidate);
         });
-        cards.attach(&card, (index % 5) as i32, (index / 5) as i32, 1, 1);
+        cards.attach(&card, (index % 4) as i32, (index / 4) as i32, 1, 1);
     }
     (cards, chosen)
 }
@@ -703,7 +698,6 @@ pub fn open(
             current.style = Style::from_saved(&saved);
         }
     }
-    current.style = current.style.for_theme(terminal);
     let mut sources = vec![
         ("All Photos".to_owned(), Source::All),
         ("Favourites".to_owned(), Source::Favorites),
@@ -1084,7 +1078,7 @@ pub fn open(
         relayout_for_style(style);
     });
     let update_for_picker = Rc::clone(&update_style);
-    let (style_picker, style_selected) = style_picker(current.style, terminal, move |style| {
+    let (style_picker, style_selected) = style_picker(current.style, move |style| {
         update_for_picker(style)
     });
     gallery.append(&style_picker);
@@ -1229,7 +1223,7 @@ pub fn open(
             clock: clock_switch.is_active(),
             background_colour: background_colour.get(),
         };
-        let style = prefs.style.resolved(terminal);
+        let style = prefs.style.resolved();
         if !style.uses_photos() {
             prefs.save(&connection.borrow());
             if terminal {
@@ -2149,7 +2143,6 @@ mod tests {
         assert_eq!(Style::from_saved("coverflow"), Style::CoverFlow);
         assert_eq!(Style::CoverFlow.key(), "coverflow");
         assert!(Style::CoverFlow.single_photo());
-        assert!(Style::CoverFlow.available(false));
         assert_eq!(coverflow_neighbor_indices(0, 1), 0..1);
         assert_eq!(coverflow_neighbor_indices(0, 20), 0..5);
         assert_eq!(coverflow_neighbor_indices(10, 20), 6..15);
@@ -2653,35 +2646,28 @@ mod tests {
     }
 
     #[test]
-    fn matrix_styles_only_available_in_terminal() {
-        for style in Style::CHOICES {
-            assert!(style.available(true));
-            assert_eq!(style.available(false), !style.matrix());
-            assert!(!style.for_theme(false).matrix());
-            assert_eq!(style.for_theme(true), style);
-        }
+    fn matrix_styles_are_available_in_every_theme() {
+        assert!(Style::CHOICES.contains(&Style::MatrixRain));
+        assert!(Style::CHOICES.contains(&Style::MatrixKenBurns));
         for _ in 0..100 {
-            assert!(!Style::Surprise.resolved(false).matrix());
+            assert!(Style::CHOICES.contains(&Style::Surprise.resolved()));
         }
     }
 
     #[test]
-    fn surprise_includes_both_matrix_styles_only_in_terminal() {
-        let terminal = Style::surprise_choices(true);
-        assert!(terminal.contains(&Style::MatrixRain));
-        assert!(terminal.contains(&Style::MatrixKenBurns));
-        assert!(!terminal.contains(&Style::Surprise));
-        assert!(!Style::surprise_choices(false)
-            .iter()
-            .any(|style| style.matrix()));
+    fn surprise_includes_both_matrix_styles_in_every_theme() {
+        let choices = Style::surprise_choices();
+        assert!(choices.contains(&Style::MatrixRain));
+        assert!(choices.contains(&Style::MatrixKenBurns));
+        assert!(!choices.contains(&Style::Surprise));
     }
 
     #[test]
     #[ignore = "requires a GTK display"]
-    fn terminal_style_picker_shows_both_matrix_icons_and_options() {
+    fn style_picker_shows_both_matrix_thumbnails_in_every_theme() {
         libadwaita::init().unwrap();
-        let (picker, selected) = style_picker(Style::Mosaic, true, |_| {});
-        for (column, style) in [(0, Style::MatrixRain), (1, Style::MatrixKenBurns)] {
+        let (picker, selected) = style_picker(Style::Mosaic, |_| {});
+        for (column, style) in [(2, Style::MatrixRain), (3, Style::MatrixKenBurns)] {
             let button = picker
                 .child_at(column, 2)
                 .unwrap()
@@ -2712,9 +2698,9 @@ mod tests {
         assert_eq!(Style::Surprise.key(), "surprise");
         for style in Style::CHOICES {
             assert_eq!(Style::from_saved(style.key()), style);
-            assert!(Style::CHOICES.contains(&style.resolved(false)));
+            assert!(Style::CHOICES.contains(&style.resolved()));
         }
-        assert!(!Style::Surprise.resolved(false).eq(&Style::Surprise));
+        assert!(!Style::Surprise.resolved().eq(&Style::Surprise));
         assert_eq!(Source::Selected(vec![1, 2]).key(), "selected");
         assert_eq!(Source::Album(42).key(), "album:42");
         assert_eq!(Source::Folder(3).key(), "folder:3");
@@ -3186,8 +3172,6 @@ mod tests {
         assert_eq!(Style::Flying.label(), "Flying Photos");
         assert!(Style::Flying.uses_photos());
         assert!(!Style::Flying.single_photo());
-        assert!(Style::Flying.available(false));
-        assert_eq!(Style::Flying.for_theme(false), Style::Flying);
         // Player slots are the prints in the air, capped so live textures stay
         // bounded, with repeated photos when the library is smaller.
         assert_eq!(
@@ -3199,7 +3183,7 @@ mod tests {
         // Surprise Me must be able to pick the new style.
         let mut picked = false;
         for _ in 0..400 {
-            if Style::Surprise.resolved(false) == Style::Flying {
+            if Style::Surprise.resolved() == Style::Flying {
                 picked = true;
                 break;
             }

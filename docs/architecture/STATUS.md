@@ -11,7 +11,7 @@ The single source of truth for the deepening candidates from the architecture re
 - Round five, candidates 31-37: [`architecture-review-2026-11-28-round5.html`](architecture-review-2026-11-28-round5.html), taken at `main` @ `62310c17`. 31-33 merged; 34-36 parked; 37 small fix (the module parked). Round five concluded 2026-11-28. (suspected bugs read from code, not reproduced unless noted).
 - Round six (Compare Mode only), candidates 39-43: [`architecture-review-2026-12-05-compare.html`](architecture-review-2026-12-05-compare.html), taken at `feature/compare-mode` @ `1ced47c4`. 39 in progress; 40 approved in principle as a separate change; 41-43 not to be done now (owner, 2026-12-05).
 - Round seven (RAW editing, issue #282), candidates 44-47: [`architecture-review-2026-12-05-raw.html`](architecture-review-2026-12-05-raw.html), taken at `main` @ `30cc1576`. Historical audit of every RAW/GPU attempt, root causes, target pipeline. Review only, no code changed; waiting for the owner to pick a candidate. Second opinion: [`docs/deep-research-gpt-RAW.report.md`](../deep-research-gpt-RAW.report.md) (adopted corrections in "RAW editing review" below).
-- Round eight (filters panel, Files choices, photo availability), candidates 49-51: [`architecture-review-2026-12-08-filters.html`](architecture-review-2026-12-08-filters.html), taken at `main` @ `7d8a953c` (after Files → Missing and the Christmas filter-panel fix). 49 in progress on `refactor/files-choice-table` (2026-12-08); 50 next; 51 waits. See "Round eight" below.
+- Round eight (filters panel, Files choices, photo availability), candidates 49-51: [`architecture-review-2026-12-08-filters.html`](architecture-review-2026-12-08-filters.html), taken at `main` @ `7d8a953c` (after Files → Missing and the Christmas filter-panel fix). 49 merged 2026-12-08 (merge `c7c2b5b7`); 50 next; 51 waits. See "Round eight" below.
 
 Terms (Thumbnail presentation, Sidebar presentation, Properties presentation, ...) are defined in [`GLOSSARY.md`](../../GLOSSARY.md). Code paths are in [`AUDIT-INDEX.md`](../../AUDIT-INDEX.md).
 
@@ -94,9 +94,11 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ### Round eight (2026-12-08): filters panel, proposed
 
-Owner's scope: the metadata filter panel, the Files choices and the photo availability behind them, and how theme CSS reaches the panel. Report: [`architecture-review-2026-12-08-filters.html`](architecture-review-2026-12-08-filters.html). 49 started 2026-12-08 (below); branch per candidate, no commit, merge or push without the owner's word.
+Owner's scope: the metadata filter panel, the Files choices and the photo availability behind them, and how theme CSS reaches the panel. Report: [`architecture-review-2026-12-08-filters.html`](architecture-review-2026-12-08-filters.html). 49 merged 2026-12-08 (below); branch per candidate, no commit, merge or push without the owner's word.
 
-#### 49 · Files choice table (in progress, branch `refactor/files-choice-table`, from `main` @ `7d8a953c`)
+#### 49 · Files choice table (merged 2026-12-08, merge `c7c2b5b7` of `refactor/files-choice-table` @ `1152b51b`)
+
+Owning module: `db::FilesChoice` (`src/db/files_choice.rs`). Follow-up still open: the panel count bug (item 6) and candidate 50.
 
 Decisions (made by the agent, per the owner's standing rule; behaviour of Online, Offline, Missing, Corrupt, ratings and Smart Albums unchanged):
 
@@ -107,7 +109,7 @@ Decisions (made by the agent, per the owner's standing rule; behaviour of Online
 5. **Sites now reading the table:** toolbar menu, labels and icon (`toolbar.rs`, `RatingFilter::icon`), the panel's Files menu, active state and chip (`metadata_panel.rs`), `apply_files_check` (`photo_list.rs`), `AlbumRules::capture` (`filters.rs`), the availability refresh (`build.rs`, `follows_availability`). `is_files_choice` is gone (`files_choice()` returns the typed choice). `RULE_RATINGS` and the Smart Album error text are unchanged.
 6. **Out of scope, still open:** the panel's photo count ignores Files choices (`count_matching`, the separate small bug; seen again in the Xvfb run as "10 photos" over two Missing photos). Candidate 50 would put each row's check behind the availability module.
 
-Tests: `db::files_choice::tests::every_files_choice_has_one_row_with_its_key_labels_icon_and_refresh` (the table), `window::photo_action_tests::toolbar_rating_menu_offers_every_choice_once_in_menu_order` (it caught the toolbar order during the work), and the updated `db::browse_scope` tests. Existing `photo_list` Missing/Offline/Online/Corrupt tests and the Smart Album capture tests pass unchanged. Verified 2026-12-08: `cargo check --locked`, targeted tests, the owner guard (same 8 hits as `main`), and one Files → Missing click in a private Xvfb run (2 Missing photos shown, setting `missing`, Files active, toolbar icon `image-missing-symbolic`). Not committed.
+Tests: `db::files_choice::tests::every_files_choice_has_one_row_with_its_key_labels_icon_and_refresh` (the table), `window::photo_action_tests::toolbar_rating_menu_offers_every_choice_once_in_menu_order` (it caught the toolbar order during the work), and the updated `db::browse_scope` tests. Existing `photo_list` Missing/Offline/Online/Corrupt tests and the Smart Album capture tests pass unchanged. Verified 2026-12-08: `cargo check --locked`, targeted tests, the owner guard (same 8 hits as `main`), and one Files → Missing click in a private Xvfb run (2 Missing photos shown, setting `missing`, Files active, toolbar icon `image-missing-symbolic`).
 
 
 - **49 · Files choice table (recommended first).** Adding Missing (`7d8a953c`) touched about nine sites, and at least six of them drop a forgotten entry silently. Among them: `from_key` `_ => All`, `is_files_choice`, the toolbar's string lookup (`choices.find(key)`, the bug behind an earlier silent Files → Missing), `apply_files_check` `_ => {}`, `AlbumRules::capture` `_ => None`, and the `matches!` at `build.rs:528`. The panel → toolbar call is `Fn(&str)`. Deepening: a Files choice type separate from star ratings, with one table (key, labels, tooltip, icon, check, availability refresh, Smart Album notice name) that both menus are built from. Table test over every choice.

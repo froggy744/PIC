@@ -54,6 +54,16 @@ pub(crate) mod icons {
     pub(crate) const MISSING: &str = "pic-photo-missing-symbolic";
     pub(crate) const CORRUPT: &str = "dialog-warning-symbolic";
 
+    /// The layout button's icon represents the layout currently on screen.
+    pub(crate) fn current_layout_icon(layout: PhotoLayout) -> &'static str {
+        match layout {
+            PhotoLayout::Grid => "pic-photo-grid-symbolic",
+            PhotoLayout::PhotoWall => "pic-photo-wall-symbolic",
+            PhotoLayout::Masonry => "pic-photo-masonry-symbolic",
+            PhotoLayout::Honeycomb => "pic-photo-honeycomb-symbolic",
+        }
+    }
+
     /// The layout button shows the destination of its next click.
     pub(crate) fn next_layout(current: PhotoLayout) -> (PhotoLayout, &'static str, &'static str) {
         match current {

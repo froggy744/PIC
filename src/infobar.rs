@@ -484,7 +484,9 @@ impl InfoBar {
         );
         let photo_layout = Rc::new(Cell::new(crate::grid::PhotoLayout::Grid));
         // Lives in the header tools (`window/toolbar.rs`), not in this bar.
-        let (_, icon, tooltip) = icons::next_layout(photo_layout.get());
+        let current_layout = photo_layout.get();
+        let (_, _, tooltip) = icons::next_layout(current_layout);
+        let icon = icons::current_layout_icon(current_layout);
         let view_toggle = toolbar_action::icon(icon, "Photo layout", tooltip);
         let layout_for_toggle = photo_layout.clone();
         view_toggle.connect_clicked(move |button| {
@@ -2575,7 +2577,8 @@ pub(crate) fn format_date(value: &str) -> String {
 }
 
 fn update_photo_layout_button(button: &gtk::Button, layout: crate::grid::PhotoLayout) {
-    let (_, icon, tooltip) = icons::next_layout(layout);
+    let (_, _, tooltip) = icons::next_layout(layout);
+    let icon = icons::current_layout_icon(layout);
     button.set_icon_name(icon);
     button.set_tooltip_text(Some(tooltip));
 }

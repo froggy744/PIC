@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Architecture review for PIC: Filters panel, Files choices and photo availability</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+</script>
+<style>
+  .seam { border-style: dashed; }
+  .deep { background: linear-gradient(135deg, #0f172a, #1e293b); color: #f8fafc; }
+  .leak { color: #dc2626; }
+</style>
+</head>
+<body class="bg-stone-50 text-slate-900 font-sans">
+<main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+
+<header class="space-y-3">
+  <h1 class="text-3xl font-bold">PIC: Filters panel architecture review (round eight)</h1>
+  <p class="text-sm text-slate-600 font-mono">main @ 7d8a953c · 2026-12-08 · follows Files → Missing and the Christmas filter-panel fix · numbering continues at 49</p>
+  <div class="flex flex-wrap gap-4 text-xs text-slate-600">
+    <span class="flex items-center gap-1"><span class="inline-block w-4 h-3 border border-slate-500"></span> module</span>
+    <span class="flex items-center gap-1"><span class="inline-block w-6 border-t-2 border-dashed border-slate-500"></span> seam</span>
+    <span class="flex items-center gap-1"><span class="leak font-bold">→</span> leakage / copied rule</span>
+    <span class="flex items-center gap-1"><span class="inline-block w-4 h-3 deep rounded"></span> deep module</span>
+  </div>
+  <p class="text-sm text-slate-700">Scope named by the owner: the metadata filter panel, the <b>Files</b> choices (Online, Offline, Missing, Corrupt) and the photo availability states behind them, plus how theme CSS reaches the panel. Why now: adding Missing needed edits in about nine places, and an earlier attempt failed silently because one string table was missed. Separately, the Christmas themes could not style their own filter panel. Code facts are file:line at <code>7d8a953c</code>. Suspected bugs were found by reading the code, not reproduced, unless marked otherwise.</p>
+  <p class="text-sm text-slate-700">Terms: <b>Browse scope</b>, <b>Photo list</b> and <b>Metadata panel presentation</b> are defined in <code>GLOSSARY.md</code>. This review uses <b>Files choice</b> for one of the four availability filters and <b>photo availability</b> for the offline, missing and corrupt states shown by the badges. Neither term is in the glossary yet; add them if a candidate starts.</p>
+</header>
+
+<!-- ============================ 49 ============================ -->
+<section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-5">
+  <div class="flex items-center justify-between">
+    <h2 class="text-xl font-semibold">49 · One table for the Files choices</h2>
+    <span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">Strong</span>
+  </div>
+
+  <div>
+    <h3 class="font-semibold text-sm uppercase tracking-wide text-slate-500">Files</h3>
+    <ul class="text-sm font-mono list-disc ml-5">
+      <li>src/db/browse_scope.rs: <code>RatingFilter</code>; <code>key</code>, <code>from_key</code>, <code>is_files_choice</code>, <code>tooltip</code>; <code>files_check</code></li>
+      <li>src/window/toolbar.rs: check buttons, radio group, initial state, append, icon (twice), <code>connect_rating_filter</code>, the panel's string lookup <code>choices</code></li>
+      <li>src/window/metadata_panel.rs: Files menu (~1309), active chip (~1145), <code>rating: Rc&lt;dyn Fn(&amp;str)&gt;</code></li>
+      <li>src/window/photo_list.rs: <code>apply_files_check</code></li>
+      <li>src/db/filters.rs: <code>AlbumRules::capture</code> → <code>Unsaved.files</code>, <code>RULE_RATINGS</code>, the Smart Album error text, <code>count_matching</code></li>
+      <li>src/window/build.rs:528: refresh on an availability change</li>
+    </ul>
+  </div>
+
+  <div>
+    <h3 class="font-semibold text-sm uppercase tracking-wide text-slate-500">Problem</h3>
+    <p class="text-sm">One enum mixes two concepts: stored star ratings (SQL) and Files choices (checked on the loaded photos). Every reader has to ask "which kind is this?" (<code>is_files_choice</code>, <code>sql()</code> returning <code>"1"</code>, <code>Field::Files</code> exclusions, <code>RULE_RATINGS</code> strings). A Files choice has no home of its own, so its facts are spread across nine sites. Its key, two different labels ("Corrupt" vs "Corrupt photos"), tooltip, icon, check, refresh trigger and Smart Album notice each live in a different file. At least six of those sites drop a forgotten entry silently:</p>
+    <ul class="text-sm list-disc ml-5 mt-2 space-y-1">
+      <li><code>from_key</code> ends in <code>_ =&gt; Self::All</code>: an unknown key means no filter.</li>
+      <li><code>is_files_choice</code> missing an entry: the choice runs as SQL <code>"1"</code> and keeps every photo.</li>
+      <li>The toolbar's <code>choices.iter().find(|(value, _)| *value == key)</code>: a key the panel sends that isn't in the table is ignored. <b>This is the bug that made an earlier Files → Missing do nothing.</b></li>
+      <li><code>apply_files_check</code> ends in <code>_ =&gt; {}</code>; <code>AlbumRules::capture</code> ends in <code>_ =&gt; None</code> (no "left out" notice); the build.rs refresh uses <code>matches!</code>.</li>
+    </ul>
+    <p class="text-sm mt-2">The panel and the toolbar talk through a string (<code>Fn(&amp;str)</code>), so the compiler cannot connect them. The panel's photo count (<code>count_matching</code>) ignores Files choices: it says "10 photos" while Missing shows 2. <span class="leak">Confirmed in the live app on 2026-12-08.</span></p>
+  </div>
+
+  <div>
+    <h3 class="font-semibold text-sm uppercase tracking-wide text-slate-500">Solution (plain English, no interface yet)</h3>
+    <p class="text-sm">Give the Files choice its own type, separate from the star rating, with one table that holds everything known about each choice: its saved key, the labels, the tooltip and icon, whether an availability change must refresh it, the name the Smart Album notice uses, and the check it applies to a photo. The toolbar menu and the panel's Files menu build their entries from that table. The panel tells the toolbar which choice was picked as a typed value, not a string. The photo list applies the choice's own check. The browse scope holds the star rating and the Files choice as two separate facts, so SQL never sees a Files choice.</p>
+  </div>
+
+  <div>
+    <h3 class="font-semibold text-sm uppercase tracking-wide text-slate-500">Benefits</h3>
+    <ul class="text-sm list-disc ml-5 space-y-1">
+      <li><b>Locality:</b> a new Files choice is one row; forgetting a site becomes impossible because no site lists the choices any more.</li>
+      <li><b>Leverage:</b> the toolbar, the panel, the photo list, Smart Album capture and the availability refresh all read one table.</li>
+      <li><b>Tests:</b> one table test over every choice (key round trip, offered by both menus, named by capture, refreshed on availability), replacing the hand-kept lists in <code>browse_scope.rs</code> tests. The silent-drop class of bug becomes a compile error or a failing table test.</li>
+      <li>Deletion test: deleting <code>is_files_choice</code> and the string lookup would concentrate the rule, not spread it. That is the signal for a deepening.</li>
+    </ul>
+  </div>
+
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="border border-slate-300 rounded-lg p-3">
+      <p class="text-xs font-bold text-slate-500 mb-2">BEFORE: nine hand-kept lists</p>
+      <pre class="mermaid">
+flowchart LR
+  RF[RatingFilter<br/>stars + Files mixed]
+  TB[toolbar.rs<br/>5 lists + icon match]
+  LK[string lookup<br/>choices.find key]
+  MP[metadata_panel.rs<br/>Files menu literal]
+  PL[apply_files_check<br/>_ =&gt; keep all]
+  AR[AlbumRules::capture<br/>_ =&gt; None]
+  BR[build.rs:528<br/>matches! refresh]
+  MP -- "&amp;str" --> LK
+  LK --> TB
+  TB --> RF
+  RF --> PL
+  RF --> AR
+  RF --> BR
+  linkStyle 0 stroke:#dc2626
+      </pre>
+    </div>
+    <div class="border border-slate-300 rounded-lg p-3">
+      <p class="text-xs font-bold text-slate-500 mb-2">AFTER: one deep table</p>
+      <pre class="mermaid">
+flowchart LR
+  FC[["Files choice table<br/>key · labels · tooltip · icon<br/>check · refresh · notice"]]
+  TB[toolbar menu]
+  MP[panel Files menu]
+  PL[photo list]
+  AR[Smart Album capture]
+  BR[availability refresh]
+  TB --> FC
+  MP -- typed choice --> FC
+  PL --> FC
+  AR --> FC
+  BR --> FC
+  style FC fill:#0f172a,color:#f8fafc
+      </pre>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 50 ============================ -->
+<section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-5">
+  <div class="flex items-center justify-between">
+    <h2 class="text-xl font-semibold">50 · Photo availability: one decision, one probe</h2>
+    <span class="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">Worth exploring</span>
+  </div>
+
+  <div>
+    <h3 class="font-semibold text-sm uppercase tracking-wide text-slate-500">Files</h3>
+    <ul class="text-sm font-mono list-disc ml-5">
+      <li>src/grid/tile.rs: <code>refresh_warning_badges</code> (precedence), <code>MissingProbe</code>, <code>request_missing_check</code>, <code>run_missing_probe</code> (lanes, watchdog, stalled folders)</li>
+      <li>src/photo_object.rs: <code>original_available</code>, <code>original_missing</code>, <code>missing_checked_at</code>, <code>corrupt</code>, <code>confirmed_corrupt_local_jpeg</code></li>
+      <li>src/source.rs: <code>folder_available</code> (filled as a side effect of <code>db::folders</code>), <code>file_available</code></li>
+      <li>src/window/photo_list.rs: <code>apply_files_check</code></li>
+      <li>src/lightbox/offline.rs:306-336, src/lightbox/impl.rs:2640-2655</li>
+      <li>src/grid/virtualization.rs:~1813 (<code>apply_folder_availability</code>), src/window/availability.rs</li>
+    </ul>
+  </div>
+
+  <div>
+    <h3 class="font-semibold text-sm uppercase tracking-wide text-slate-500">Problem</h3>
+    <p class="text-sm">Three places decide whether a photo is offline, missing or corrupt, and each decides differently.</p>
+    <ul class="text-sm list-disc ml-5 mt-2 space-y-1">
+      <li><b>Tile badge:</b> offline beats missing, and missing beats corrupt. Missing is only known for photos a tile has shown, and a list rebuild wipes it (<code>set_from_photo</code> resets it).</li>
+      <li><b>Files filter:</b> Online and Offline are per folder. Missing checks each file on the list worker. Corrupt ignores folder state.</li>
+      <li><b>Lightbox:</b> stores a <i>per-file</i> answer in <code>original_available</code>, which means "the source is reachable". <code>retry_current_original</code> sets it from <code>file_available(path)</code>, and the offline-preview path sets it to <code>false</code> when the original can't be read.</li>
+    </ul>
+    <p class="text-sm mt-2"><span class="leak font-semibold">Suspected bug (read from the code):</span> open a missing photo (its folder still connected) in the viewer. Back in the gallery its badge turns from <b>Missing</b> to <b>!</b>, and it stays that way: <code>apply_folder_availability</code> only touches photos whose folder state changed. The Online filter still keeps it, and Offline still leaves it out.</p>
+    <p class="text-sm mt-2">The badge's probe has hang protection for network shares: separate local and network lanes, a 2 s watchdog, stalled-folder skips and a cap on stuck threads. It lives in tile-local state holding weak tile references, so nothing else can use it. The Missing filter's checks have none of that protection, so a hung share holds up the photo list's worker until the check returns. Naming clash: <code>OfflinePresentation::missing()</code> means "no cached preview", not "original missing".</p>
+  </div>
+
+  <div>
+    <h3 class="font-semibold text-sm uppercase tracking-wide text-slate-500">Solution (plain English, no interface yet)</h3>
+    <p class="text-sm">One availability module owns the facts (source reachable, original present, original corrupt) and the single precedence that turns them into what a photo shows: offline, then missing, then corrupt. The badge, the Files checks (candidate 49's table rows) and the lightbox all ask it. The lightbox records "original missing", not "source offline". The probe (lanes, watchdog, stalled folders) moves out of the tile code. Tiles and the photo-list worker then share the same protection and the same recent answers.</p>
+  </div>
+
+  <div>
+    <h3 class="font-semibold text-sm uppercase tracking-wide text-slate-500">Benefits</h3>
+    <ul class="text-sm list-disc ml-5 space-y-1">
+      <li><b>Locality:</b> the precedence and the meaning of each state are in one place; the badge, filter and viewer cannot disagree.</li>
+      <li><b>Leverage:</b> the Missing filter gets the share-hang protection for free; any future surface (Properties, InfoBar) asks the same question.</li>
+      <li><b>Tests:</b> pure table tests over the facts → state precedence, plus a probe test with a fake slow source, instead of a GTK tile fixture.</li>
+      <li>Do it after 49: 49's table rows would call this module's checks.</li>
+    </ul>
+  </div>
+
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="border border-slate-300 rounded-lg p-3">
+      <p class="text-xs font-bold text-slate-500 mb-2">BEFORE: three deciders, one overloaded flag</p>
+      <pre class="mermaid">
+flowchart TB
+  T[tile badge<br/>offline &gt; missing &gt; corrupt]
+  F[Files filter<br/>per folder · per file]
+  L[lightbox<br/>per-file answer]
+  OA[(original_available<br/>= source reachable)]
+  MP[MissingProbe<br/>lanes · watchdog<br/>tile-only]
+  T --> MP
+  T --> OA
+  F --> OA
+  L -- writes per-file --> OA
+  linkStyle 3 stroke:#dc2626
+      </pre>
+    </div>
+    <div class="border border-slate-300 rounded-lg p-3">
+      <p class="text-xs font-bold text-slate-500 mb-2">AFTER: one decision behind a seam</p>
+      <pre class="mermaid">
+flowchart TB
+  A[["Photo availability<br/>facts → state<br/>one precedence"]]
+  P[probe<br/>lanes · watchdog · stalls]
+  T[tile badge] --> A
+  F[Files checks] --> A
+  L[lightbox] --> A
+  A --> P
+  style A fill:#0f172a,color:#f8fafc
+      </pre>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 51 ============================ -->
+<section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-5">
+  <div class="flex items-center justify-between">
+    <h2 class="text-xl font-semibold">51 · CSS layers: shared components above themes set geometry, themes own colour</h2>
+    <span class="px-3 py-1 rounded-full text-xs font-bold bg-slate-200 text-slate-700">Speculative</span>
+  </div>
+
+  <div>
+    <h3 class="font-semibold text-sm uppercase tracking-wide text-slate-500">Files</h3>
+    <ul class="text-sm font-mono list-disc ml-5">
+      <li>src/css/mod.rs: <code>install_foundation</code>, about 20 providers from +0 to +16; themes load at +3</li>
+      <li>src/css/components/quick_filters.css (+15), metadata_filter_layout.css (+2), base.css (+0)</li>
+      <li>themes/*/theme.css (30 themes); docs/THEMES.md</li>
+    </ul>
+  </div>
+
+  <div>
+    <h3 class="font-semibold text-sm uppercase tracking-wide text-slate-500">Problem</h3>
+    <p class="text-sm">In GTK, a higher-priority provider wins whatever the selector specificity. Most shared component providers above +3 are commented "geometry over theme layers; colours stay with the theme". <code>quick_filters.css</code> (+15) breaks that rule: it sets <code>background</code> and <code>box-shadow</code> on <code>.metadata-filter-panel</code> and the row, and uses <code>@theme_fg_color</code> for hover and <code>@accent_color</code> for active filters. Themes cannot override any of it. The Christmas themes' own panel rules were dead code. The fix (<code>7d8a953c</code>) had to add a structural <code>.metadata-filter-body</code> box for them to paint. That works, but each new theme need of this kind will mean another structural escape hatch.</p>
+    <p class="text-sm mt-2">Underneath, the Christmas palettes set <code>theme_bg_color</code> to the light photo surface but <code>theme_fg_color</code> to light chrome text. Any shared rule that assumes the two pair up breaks in those three themes.</p>
+  </div>
+
+  <div>
+    <h3 class="font-semibold text-sm uppercase tracking-wide text-slate-500">Solution (plain English, no interface yet)</h3>
+    <p class="text-sm">Write the layer contract down (docs/THEMES.md and the provider comments). Shared providers that sit above the themes set geometry only, and get their colours from named colours each theme defines. Surfaces and backgrounds stay with the themes. Move the colour parts of <code>quick_filters.css</code> to a layer below the themes, or to named colours such as a filter-row surface, text, hover and active colour that every theme sets. Optionally add a guard like <code>scripts/check-presentation-owners.sh</code> that flags <code>background</code> or <code>color</code> in providers above +3. Record the decision; this is not an ADR yet.</p>
+  </div>
+
+  <div>
+    <h3 class="font-semibold text-sm uppercase tracking-wide text-slate-500">Benefits and cost</h3>
+    <ul class="text-sm list-disc ml-5 space-y-1">
+      <li><b>Locality:</b> a theme's look is decided in its own folder; no structural workarounds in Rust for one theme family.</li>
+      <li><b>Tests:</b> a script guard plus the existing <code>theme_header_edges_align</code>-style display test per theme.</li>
+      <li><b>Cost (why Speculative):</b> touches the look of all 30 themes and needs a visual check of each. The real friction so far is one panel.</li>
+    </ul>
+  </div>
+
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="border border-slate-300 rounded-lg p-3">
+      <p class="text-xs font-bold text-slate-500 mb-2">BEFORE: colour decided above the themes</p>
+      <div class="space-y-1 text-xs font-mono">
+        <div class="p-2 rounded bg-rose-100 border border-rose-300">+15 quick_filters: background, hover, accent <span class="leak">← wins</span></div>
+        <div class="p-2 rounded bg-slate-100 border border-slate-300">+13 corner style · +12 toolbar · +8 components</div>
+        <div class="p-2 rounded bg-slate-200 border border-slate-400">+3 theme.css: panel colour <span class="leak">(dead)</span></div>
+        <div class="p-2 rounded bg-slate-100 border border-slate-300">+2 metadata layout · +0 base</div>
+      </div>
+    </div>
+    <div class="border border-slate-300 rounded-lg p-3">
+      <p class="text-xs font-bold text-slate-500 mb-2">AFTER: geometry above, colour below</p>
+      <div class="space-y-1 text-xs font-mono">
+        <div class="p-2 rounded bg-slate-100 border border-slate-300">+15 quick_filters: sizes, padding, borders only</div>
+        <div class="p-2 rounded bg-slate-100 border border-slate-300">+13 corner style · +12 toolbar · +8 components</div>
+        <div class="p-2 rounded deep">+3 theme.css: surfaces + named filter colours</div>
+        <div class="p-2 rounded bg-slate-100 border border-slate-300">+2 metadata layout · +0 base (named-colour defaults)</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ Top ============================ -->
+<section class="bg-slate-900 text-slate-50 rounded-xl p-6 space-y-3">
+  <h2 class="text-xl font-semibold">Top recommendation: 49 first, then 50</h2>
+  <p class="text-sm"><b>49 · One table for the Files choices</b> is the smallest change with the most leverage. It removes the class of bug that already cost one failed Missing attempt. It stays pure and testable (a table test), touches no pixels, and gives 50 a natural seam: each table row's check becomes a call into the availability module.</p>
+  <p class="text-sm"><b>50</b> follows, because it carries a user-visible suspected bug (a missing photo turns into "!" after it has been opened in the viewer) and moves the share-hang protection where the Missing filter can use it. Reproduce that bug in the live app before designing. <b>51</b> waits until a second theme family hits the same wall.</p>
+  <p class="text-sm">Related small fix, separable from all three: the panel's photo count ignores Files choices (<code>count_matching</code>, filters.rs:527). After 49 the count could come from the photo list.</p>
+  <p class="text-xs text-slate-400">Next session: read docs/architecture/STATUS.md (candidates 49-51), load mattpocock-skills:codebase-design and grilling, branch per candidate, and do not commit, merge or push without the owner's word.</p>
+</section>
+
+</main>
+</body>
+</html>

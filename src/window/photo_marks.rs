@@ -565,7 +565,7 @@ mod tests {
                 false,
                 (
                     SidebarFilter::All,
-                    RatingFilter::Online,
+                    RatingFilter::Files(crate::db::FilesChoice::Online),
                     SortField::DateTaken,
                 ),
                 &none,

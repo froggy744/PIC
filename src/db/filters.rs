@@ -377,8 +377,9 @@ impl Filters {
     }
 }
 
-/// Rating choices a Smart Album can save. The Files choices (online, offline,
-/// corrupt) share the rating setting but are not SQL, so they never are.
+/// Rating choices a Smart Album can save. The Files choices
+/// ([`super::FilesChoice`]) share the rating setting but are not SQL, so they
+/// never are.
 pub const RULE_RATINGS: [&str; 8] = ["unrated", "stars", "0", "1", "2", "3", "4", "5"];
 
 /// The saved membership rules of a Smart Album: an independent copy of
@@ -408,13 +409,7 @@ impl AlbumRules {
         categories.remove(&Field::Files);
         categories.retain(|_, selection| !selection.is_empty());
         let rating = scope.effective_rating();
-        let files = match rating {
-            super::RatingFilter::Online => Some("Online"),
-            super::RatingFilter::Offline => Some("Offline"),
-            super::RatingFilter::Missing => Some("Missing"),
-            super::RatingFilter::Corrupt => Some("Corrupt photos"),
-            _ => None,
-        };
+        let files = rating.files_choice().map(|choice| choice.row().name);
         let rating = if RULE_RATINGS.contains(&rating.key()) {
             rating.key().to_owned()
         } else {

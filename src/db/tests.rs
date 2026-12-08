@@ -1711,7 +1711,7 @@ mod tests {
         assert!(saved.categories.contains_key(&filters::Field::Favorite));
         assert_eq!(saved.rating, "stars");
 
-        browsing.rating = RatingFilter::Corrupt;
+        browsing.rating = RatingFilter::Files(FilesChoice::Corrupt);
         let (rules, unsaved) = filters::AlbumRules::capture(&browsing);
         assert_eq!(unsaved.files, Some("Corrupt photos"));
         assert!(rules.rating.is_empty());

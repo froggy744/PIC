@@ -629,6 +629,28 @@ fn toolbar_rating_applies(collection: sidebar::SidebarFilter) -> bool {
     .toolbar_rating_applies()
 }
 
+/// The toolbar rating menu, in order: Clear, the star ratings, then the Files
+/// choices from their table in the toolbar's order.
+fn rating_menu() -> Vec<(RatingFilter, &'static str)> {
+    [
+        (RatingFilter::All, "Clear"),
+        (RatingFilter::AllStars, "All Stars"),
+        (RatingFilter::Unrated, "Unrated"),
+        (RatingFilter::One, "★ 1"),
+        (RatingFilter::Two, "★★ 2"),
+        (RatingFilter::Three, "★★★ 3"),
+        (RatingFilter::Four, "★★★★ 4"),
+        (RatingFilter::Five, "★★★★★ 5"),
+    ]
+    .into_iter()
+    .chain(
+        db::FilesChoice::TOOLBAR_ORDER
+            .into_iter()
+            .map(|choice| (RatingFilter::Files(choice), choice.row().toolbar_label)),
+    )
+    .collect()
+}
+
 /// The toolbar rating button's tooltip: the active filter, or why it has no
 /// effect on this destination.
 fn rating_filter_tooltip(collection: sidebar::SidebarFilter, value: RatingFilter) -> &'static str {
@@ -1385,6 +1407,28 @@ mod photo_action_tests {
             assert_eq!(RatingFilter::from_key(filter.key()), filter);
         }
         assert_eq!(RatingFilter::from_key("0"), RatingFilter::Unrated);
+    }
+
+    #[test]
+    fn toolbar_rating_menu_offers_every_choice_once_in_menu_order() {
+        use db::FilesChoice::*;
+        let menu = crate::window::rating_menu();
+        assert_eq!(
+            menu.iter().map(|(_, label)| *label).collect::<Vec<_>>(),
+            [
+                "Clear", "All Stars", "Unrated", "★ 1", "★★ 2", "★★★ 3", "★★★★ 4", "★★★★★ 5",
+                "Corrupt", "Offline", "Missing", "Online",
+            ]
+        );
+        assert_eq!(menu[0].0, RatingFilter::All);
+        assert_eq!(menu[8].0, RatingFilter::Files(Corrupt));
+        assert_eq!(menu[11].0, RatingFilter::Files(Online));
+        // Every saved key reads back as the entry it came from, so the
+        // panel's typed choice always finds its toolbar check.
+        for (index, (choice, _)) in menu.iter().enumerate() {
+            assert_eq!(RatingFilter::from_key(choice.key()), *choice);
+            assert!(menu[..index].iter().all(|(earlier, _)| earlier != choice));
+        }
     }
 
     #[test]

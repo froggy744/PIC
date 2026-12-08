@@ -10,14 +10,17 @@
 //! to drop stale results.
 use super::*;
 use rusqlite::types::Value;
+use super::FilesChoice;
 
 /// The session rating setting the toolbar writes (cleared at startup and on a
 /// library switch). [`BrowseScope::load`] is its only reader.
 pub const RATING_SETTING: &str = "photo-rating-filter";
 
-/// The toolbar rating choice. The Files choices (Corrupt, Offline, Missing, Online)
-/// share the control but are not stored ratings: SQL cannot express them, so
-/// they are checked on the loaded photos instead (see [`BrowseScope::files_check`]).
+/// The toolbar rating choice: a star rating, or a [`FilesChoice`]. The Files
+/// choices share the control (one radio group, one setting) but are not
+/// stored ratings: SQL cannot express them, so they are checked on the loaded
+/// photos instead (see [`BrowseScope::files_check`]). Their facts live in the
+/// Files choice table, not here.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RatingFilter {
     #[default]
@@ -29,12 +32,8 @@ pub enum RatingFilter {
     Three,
     Four,
     Five,
-    Corrupt,
-    Offline,
-    /// The original file is gone while its imported source is reachable
-    /// (the gallery's Missing badge; an offline source is Offline instead).
-    Missing,
-    Online,
+    /// Online, Offline, Missing or Corrupt.
+    Files(FilesChoice),
 }
 
 impl RatingFilter {
@@ -48,10 +47,7 @@ impl RatingFilter {
             Self::Three => "3",
             Self::Four => "4",
             Self::Five => "5",
-            Self::Corrupt => "corrupt",
-            Self::Offline => "offline",
-            Self::Missing => "missing",
-            Self::Online => "online",
+            Self::Files(choice) => choice.key(),
         }
     }
 
@@ -66,11 +62,7 @@ impl RatingFilter {
             "3" => Self::Three,
             "4" => Self::Four,
             "5" => Self::Five,
-            "corrupt" => Self::Corrupt,
-            "offline" => Self::Offline,
-            "missing" => Self::Missing,
-            "online" => Self::Online,
-            _ => Self::All,
+            key => FilesChoice::from_key(key).map_or(Self::All, Self::Files),
         }
     }
 
@@ -87,19 +79,31 @@ impl RatingFilter {
         }
     }
 
-    /// Corrupt, Offline, Missing and Online: not stored ratings, checked on the photos.
-    pub fn is_files_choice(self) -> bool {
-        matches!(self, Self::Corrupt | Self::Offline | Self::Missing | Self::Online)
+    /// The Files choice, when this is one: not a stored rating, checked on the photos.
+    pub fn files_choice(self) -> Option<FilesChoice> {
+        match self {
+            Self::Files(choice) => Some(choice),
+            _ => None,
+        }
     }
 
     /// The SQL condition on `{alias}.rating`; "1" for All and the Files choices.
     pub fn sql(self, alias: &str) -> String {
         match self {
+            Self::All | Self::Files(_) => "1".into(),
             Self::AllStars => format!("{alias}.rating BETWEEN 1 AND 5"),
             _ => match self.rating() {
                 Some(stars) => format!("{alias}.rating={stars}"),
                 None => "1".into(),
             },
+        }
+    }
+
+    /// The toolbar button's icon while this choice is active.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Files(choice) => choice.row().icon,
+            _ => "starred-symbolic",
         }
     }
 
@@ -113,10 +117,7 @@ impl RatingFilter {
             Self::Three => "Rating filter: 3 stars",
             Self::Four => "Rating filter: 4 stars",
             Self::Five => "Rating filter: 5 stars",
-            Self::Corrupt => "Filter: Corrupt photos",
-            Self::Offline => "Filter: Offline photos",
-            Self::Missing => "Filter: Missing originals",
-            Self::Online => "Filter: Online photos",
+            Self::Files(choice) => choice.row().tooltip,
         }
     }
 }
@@ -226,8 +227,8 @@ impl BrowseScope {
     }
 
     /// The Files choice the loaded photos still need checking against, if any.
-    pub fn files_check(&self) -> Option<RatingFilter> {
-        Some(self.effective_rating()).filter(|rating| rating.is_files_choice())
+    pub fn files_check(&self) -> Option<FilesChoice> {
+        self.effective_rating().files_choice()
     }
 
     /// The metadata filters and the effective rating, in terms of `p`, with
@@ -320,13 +321,13 @@ mod tests {
         for (destination, toolbar, effective, toolbar_applied) in [
             (Destination::AllPhotos, Three, Three, Three),
             (Destination::Favorites, Unrated, Unrated, Unrated),
-            (Destination::Album(4), Corrupt, Corrupt, Corrupt),
+            (Destination::Album(4), Files(FilesChoice::Corrupt), Files(FilesChoice::Corrupt), Files(FilesChoice::Corrupt)),
             (Destination::History, AllStars, AllStars, AllStars),
             (Destination::Albums, Five, Five, Five),
             (Destination::Ratings, Unrated, AllStars, All),
             (Destination::Ratings, All, AllStars, All),
             (Destination::Rating(3), Unrated, Three, All),
-            (Destination::Rating(5), Offline, Five, All),
+            (Destination::Rating(5), Files(FilesChoice::Offline), Five, All),
         ] {
             let scope = scope(destination, toolbar);
             assert_eq!(scope.effective_rating(), effective, "{destination:?} {toolbar:?}");
@@ -341,7 +342,7 @@ mod tests {
         for (scope, narrowed) in [
             (scope(Destination::AllPhotos, RatingFilter::All), false),
             (scope(Destination::AllPhotos, RatingFilter::Three), true),
-            (scope(Destination::AllPhotos, RatingFilter::Online), true),
+            (scope(Destination::AllPhotos, RatingFilter::Files(FilesChoice::Online)), true),
             (scope(Destination::Favorites, RatingFilter::All), false),
             // The destination's own rating is not a narrowing of it.
             (scope(Destination::Ratings, RatingFilter::Unrated), false),
@@ -355,24 +356,31 @@ mod tests {
 
     #[test]
     fn files_choices_are_checked_on_photos_and_never_in_sql() {
-        for rating in [RatingFilter::Corrupt, RatingFilter::Offline, RatingFilter::Missing, RatingFilter::Online] {
+        for choice in FilesChoice::ALL {
+            let rating = RatingFilter::Files(choice);
             assert_eq!(rating.sql("p"), "1");
-            assert_eq!(scope(Destination::AllPhotos, rating).files_check(), Some(rating));
+            assert_eq!(rating.files_choice(), Some(choice));
+            assert_eq!(rating.tooltip(), choice.row().tooltip);
+            assert_eq!(rating.icon(), choice.row().icon);
+            assert_eq!(scope(Destination::AllPhotos, rating).files_check(), Some(choice));
             assert_eq!(scope(Destination::Ratings, rating).files_check(), None);
         }
+        assert_eq!(RatingFilter::Three.files_choice(), None);
+        assert_eq!(RatingFilter::Three.icon(), "starred-symbolic");
         assert_eq!(scope(Destination::AllPhotos, RatingFilter::Three).files_check(), None);
     }
 
     #[test]
     fn rating_keys_round_trip_and_read_saved_rule_spellings() {
         use RatingFilter::*;
-        for rating in [All, AllStars, Unrated, One, Two, Three, Four, Five, Corrupt, Offline, Missing, Online] {
+        for rating in [All, AllStars, Unrated, One, Two, Three, Four, Five].into_iter().chain(FilesChoice::ALL.map(Files)) {
             assert_eq!(RatingFilter::from_key(rating.key()), rating);
         }
         // Smart Album rules may hold "0"; the setting may hold "" or junk.
         assert_eq!(RatingFilter::from_key("0"), Unrated);
         assert_eq!(RatingFilter::from_key(""), All);
         assert_eq!(RatingFilter::from_key("7"), All);
+        assert_eq!(RatingFilter::from_key("missing"), Files(FilesChoice::Missing));
         assert_eq!(Unrated.sql("p"), "p.rating=0");
         assert_eq!(AllStars.sql("mp"), "mp.rating BETWEEN 1 AND 5");
     }
@@ -424,7 +432,7 @@ mod tests {
             (scope(AllPhotos, Unrated), vec![1]),
             (scope(AllPhotos, AllStars), vec![2, 3, 4]),
             // Files choices are not SQL: every photo, checked afterwards.
-            (scope(AllPhotos, Corrupt), vec![1, 2, 3, 4]),
+            (scope(AllPhotos, Files(FilesChoice::Corrupt)), vec![1, 2, 3, 4]),
             (scope(Folder(1), All), vec![1, 2]),
             (scope(Folder(2), All), vec![2]),
             (scope(Favorites, All), vec![2]),

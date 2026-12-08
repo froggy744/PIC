@@ -337,12 +337,7 @@
     // Keep rating filtering independent from sorting. The filtered subset can
     // still be sorted by Date, Rating, Name, Size, or Dimensions.
     let rating_filter_button = gtk::MenuButton::new();
-    rating_filter_button.set_icon_name(match rating_filter.get() {
-        RatingFilter::All => "starred-symbolic",
-        RatingFilter::Corrupt => "dialog-warning-symbolic",
-        RatingFilter::Missing => "image-missing-symbolic",
-        _ => "starred-symbolic",
-    });
+    rating_filter_button.set_icon_name(rating_filter.get().icon());
     // The sidebar rating destinations ignore this filter, so the button is
     // insensitive there and its tooltip says why.
     let sync_rating_filter_scope: Rc<dyn Fn()> = {
@@ -371,61 +366,21 @@
     rating_filter_heading.add_css_class("heading");
     rating_filter_box.append(&rating_filter_heading);
 
-    let rating_clear = gtk::CheckButton::with_label("Clear");
-    let rating_all_stars = gtk::CheckButton::with_label("All Stars");
-    let rating_unrated = gtk::CheckButton::with_label("Unrated");
-    let rating_one = gtk::CheckButton::with_label("★ 1");
-    let rating_two = gtk::CheckButton::with_label("★★ 2");
-    let rating_three = gtk::CheckButton::with_label("★★★ 3");
-    let rating_four = gtk::CheckButton::with_label("★★★★ 4");
-    let rating_five = gtk::CheckButton::with_label("★★★★★ 5");
-    let corrupt_filter = gtk::CheckButton::with_label("Corrupt");
-    let offline_filter = gtk::CheckButton::with_label("Offline");
-    let missing_filter = gtk::CheckButton::with_label("Missing");
-    let online_filter = gtk::CheckButton::with_label("Online");
-    for button in [
-        &rating_all_stars,
-        &rating_unrated,
-        &rating_one,
-        &rating_two,
-        &rating_three,
-        &rating_four,
-        &rating_five,
-        &corrupt_filter,
-        &offline_filter,
-        &missing_filter,
-        &online_filter,
-    ] {
+    // One check per menu entry; the Files entries come from their table.
+    let rating_checks: Rc<Vec<(RatingFilter, gtk::CheckButton)>> = Rc::new(
+        rating_menu()
+            .into_iter()
+            .map(|(value, label)| (value, gtk::CheckButton::with_label(label)))
+            .collect(),
+    );
+    let rating_clear = rating_checks[0].1.clone();
+    for (_, button) in rating_checks.iter().skip(1) {
         button.set_group(Some(&rating_clear));
     }
-    match rating_filter.get() {
-        RatingFilter::All => rating_clear.set_active(true),
-        RatingFilter::AllStars => rating_all_stars.set_active(true),
-        RatingFilter::Unrated => rating_unrated.set_active(true),
-        RatingFilter::One => rating_one.set_active(true),
-        RatingFilter::Two => rating_two.set_active(true),
-        RatingFilter::Three => rating_three.set_active(true),
-        RatingFilter::Four => rating_four.set_active(true),
-        RatingFilter::Five => rating_five.set_active(true),
-        RatingFilter::Corrupt => corrupt_filter.set_active(true),
-        RatingFilter::Offline => offline_filter.set_active(true),
-        RatingFilter::Missing => missing_filter.set_active(true),
-        RatingFilter::Online => online_filter.set_active(true),
+    if let Some((_, button)) = rating_checks.iter().find(|(value, _)| *value == rating_filter.get()) {
+        button.set_active(true);
     }
-    for button in [
-        &rating_clear,
-        &rating_all_stars,
-        &rating_unrated,
-        &rating_one,
-        &rating_two,
-        &rating_three,
-        &rating_four,
-        &rating_five,
-        &corrupt_filter,
-        &offline_filter,
-        &missing_filter,
-        &online_filter,
-    ] {
+    for (_, button) in rating_checks.iter() {
         rating_filter_box.append(button);
     }
 
@@ -444,12 +399,7 @@
             }
             exit_browser();
             rating_filter.set(value);
-            rating_filter_button.set_icon_name(match value {
-                RatingFilter::All => "starred-symbolic",
-                RatingFilter::Corrupt => "dialog-warning-symbolic",
-                RatingFilter::Missing => "image-missing-symbolic",
-                _ => "starred-symbolic",
-            });
+            rating_filter_button.set_icon_name(value.icon());
             rating_filter_button.set_tooltip_text(Some(rating_filter_tooltip(filter.get(), value)));
             if let Err(error) =
                 db::set_setting(&connection.borrow(), RATING_FILTER_SETTING_KEY, value.key())
@@ -465,18 +415,9 @@
             );
         });
     };
-    connect_rating_filter(&rating_clear, RatingFilter::All);
-    connect_rating_filter(&rating_all_stars, RatingFilter::AllStars);
-    connect_rating_filter(&rating_unrated, RatingFilter::Unrated);
-    connect_rating_filter(&rating_one, RatingFilter::One);
-    connect_rating_filter(&rating_two, RatingFilter::Two);
-    connect_rating_filter(&rating_three, RatingFilter::Three);
-    connect_rating_filter(&rating_four, RatingFilter::Four);
-    connect_rating_filter(&rating_five, RatingFilter::Five);
-    connect_rating_filter(&corrupt_filter, RatingFilter::Corrupt);
-    connect_rating_filter(&offline_filter, RatingFilter::Offline);
-    connect_rating_filter(&missing_filter, RatingFilter::Missing);
-    connect_rating_filter(&online_filter, RatingFilter::Online);
+    for (value, button) in rating_checks.iter() {
+        connect_rating_filter(button, *value);
+    }
 
     rating_filter_popover.set_child(Some(&rating_filter_box));
     rating_filter_button.set_popover(Some(&rating_filter_popover));
@@ -520,22 +461,10 @@
             })
         },
         {
-            let choices = vec![
-                ("all", rating_clear.clone()),
-                ("stars", rating_all_stars.clone()),
-                ("unrated", rating_unrated.clone()),
-                ("1", rating_one.clone()),
-                ("2", rating_two.clone()),
-                ("3", rating_three.clone()),
-                ("4", rating_four.clone()),
-                ("5", rating_five.clone()),
-                ("corrupt", corrupt_filter.clone()),
-                ("offline", offline_filter.clone()),
-                ("missing", missing_filter.clone()),
-                ("online", online_filter.clone()),
-            ];
-            Rc::new(move |key| {
-                if let Some((_, check)) = choices.iter().find(|(value, _)| *value == key) {
+            // The panel picks a typed choice; every choice has a check.
+            let rating_checks = rating_checks.clone();
+            Rc::new(move |choice| {
+                if let Some((_, check)) = rating_checks.iter().find(|(value, _)| *value == choice) {
                     check.set_active(true);
                 }
             })

@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 
 use super::{browse_scope, retain_enabled_formats, sort_folder_stream, sort_photos};
-use super::{PhotoSort, RatingFilter, SortDirection, SortField};
+use super::{PhotoSort, SortDirection, SortField};
 use crate::db;
 use crate::image_format::RawJpegPairMode;
 use crate::sidebar::{self, SidebarFilter};
@@ -165,33 +165,12 @@ fn limit_recently_added(connection: &Connection, filter: SidebarFilter, photos: 
     photos.truncate(db::recently_added_limit(connection));
 }
 
-/// The Files choice (Online, Offline, Missing, Corrupt) SQL cannot express,
-/// checked on the loaded photos. Stored ratings are already in the query.
+/// The Files choice SQL cannot express, checked on the loaded photos
+/// ([`db::FilesChoice::keeps`]). Stored ratings are already in the query.
 /// Runs on the list's worker thread: Missing and Corrupt touch the disk.
 fn apply_files_check(photos: &mut Vec<db::Photo>, scope: &db::BrowseScope) {
-    match scope.files_check() {
-        Some(RatingFilter::Online) => {
-            photos.retain(|photo| crate::source::folder_available(photo.folder_id));
-        }
-        Some(RatingFilter::Offline) => {
-            photos.retain(|photo| !crate::source::folder_available(photo.folder_id));
-        }
-        Some(RatingFilter::Missing) => {
-            // The Missing badge's rule (`grid/tile.rs`): only a photo whose
-            // imported source is reachable can be missing; an offline one
-            // keeps "!" and its original is never probed.
-            photos.retain(|photo| {
-                crate::source::folder_available(photo.folder_id)
-                    && !photo.path.is_empty()
-                    && !crate::source::file_available(&photo.path)
-            });
-        }
-        Some(RatingFilter::Corrupt) => {
-            photos.retain(|photo| {
-                crate::photo_object::confirmed_corrupt_local_jpeg(&photo.path, photo.width, photo.height)
-            });
-        }
-        _ => {}
+    if let Some(choice) = scope.files_check() {
+        photos.retain(|photo| choice.keeps(photo));
     }
 }
 
@@ -312,7 +291,7 @@ mod tests {
         assert_eq!(ids(&c, &page(true)), [5]);
         assert!(photo_list_has_photos(&c, &page(true)));
         let empty = PhotoListRequest {
-            scope: db::BrowseScope { rating: RatingFilter::One, ..page(false).scope },
+            scope: db::BrowseScope { rating: db::RatingFilter::One, ..page(false).scope },
             ..page(false)
         };
         assert!(!photo_list_has_photos(&c, &empty));

@@ -1,0 +1,184 @@
+//! Files choice: one of the toolbar's availability filters (Online, Offline,
+//! Missing, Corrupt). Unlike a star rating it is not stored and SQL cannot
+//! express it; it is checked on the loaded photos.
+//!
+//! The deep part is the table ([`FilesChoice::row`]) and the check
+//! ([`FilesChoice::keeps`]): every fact about a choice lives here, and the
+//! toolbar menu, the filter panel's Files menu, the photo list, Smart Album
+//! capture and the availability refresh all read it. A new choice is one
+//! variant, one row and one check arm; the compiler finds the rest.
+
+/// One Files choice. See the module comment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FilesChoice {
+    /// The photo's imported source (its folder) is reachable.
+    Online,
+    /// The photo's imported source is not reachable.
+    Offline,
+    /// The original file is gone while its imported source is reachable
+    /// (the gallery's Missing badge; an offline source is Offline instead).
+    Missing,
+    /// A local JPEG the decoder confirms broken (the gallery's corrupt badge).
+    Corrupt,
+}
+
+/// Everything the UI and the Smart Album notice know about one choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FilesChoiceRow {
+    /// The saved spelling (the toolbar setting, the panel chip).
+    pub key: &'static str,
+    /// The toolbar menu's label.
+    pub toolbar_label: &'static str,
+    /// The filter panel's label, also used by the Smart Album "left out" notice.
+    pub name: &'static str,
+    /// The toolbar button's tooltip while this choice is active.
+    pub tooltip: &'static str,
+    /// The toolbar button's icon while this choice is active.
+    pub icon: &'static str,
+    /// Whether a source availability change must rebuild the photo list.
+    pub follows_availability: bool,
+}
+
+impl FilesChoice {
+    /// Every choice, in the filter panel's order.
+    pub const ALL: [Self; 4] = [Self::Online, Self::Offline, Self::Missing, Self::Corrupt];
+
+    /// Every choice, in the toolbar menu's order (as the menu has always
+    /// listed them; the test keeps it a reordering of [`Self::ALL`]).
+    pub const TOOLBAR_ORDER: [Self; 4] =
+        [Self::Corrupt, Self::Offline, Self::Missing, Self::Online];
+
+    /// The table: one row per choice.
+    pub const fn row(self) -> FilesChoiceRow {
+        match self {
+            Self::Online => FilesChoiceRow {
+                key: "online",
+                toolbar_label: "Online",
+                name: "Online",
+                tooltip: "Filter: Online photos",
+                icon: "starred-symbolic",
+                follows_availability: true,
+            },
+            Self::Offline => FilesChoiceRow {
+                key: "offline",
+                toolbar_label: "Offline",
+                name: "Offline",
+                tooltip: "Filter: Offline photos",
+                icon: "starred-symbolic",
+                follows_availability: true,
+            },
+            Self::Missing => FilesChoiceRow {
+                key: "missing",
+                toolbar_label: "Missing",
+                name: "Missing",
+                tooltip: "Filter: Missing originals",
+                icon: "image-missing-symbolic",
+                follows_availability: true,
+            },
+            Self::Corrupt => FilesChoiceRow {
+                key: "corrupt",
+                toolbar_label: "Corrupt",
+                name: "Corrupt photos",
+                tooltip: "Filter: Corrupt photos",
+                icon: "dialog-warning-symbolic",
+                follows_availability: false,
+            },
+        }
+    }
+
+    /// The saved spelling.
+    pub const fn key(self) -> &'static str {
+        self.row().key
+    }
+
+    /// The choice saved as `key`, if `key` names one.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.key() == key)
+    }
+
+    /// Whether `photo` stays in the list under this choice. Runs on the
+    /// photo list's worker thread: Missing and Corrupt touch the disk.
+    pub fn keeps(self, photo: &super::Photo) -> bool {
+        match self {
+            Self::Online => crate::source::folder_available(photo.folder_id),
+            Self::Offline => !crate::source::folder_available(photo.folder_id),
+            // The Missing badge's rule (`grid/tile.rs`): only a photo whose
+            // imported source is reachable can be missing; an offline one
+            // keeps "!" and its original is never probed.
+            Self::Missing => {
+                crate::source::folder_available(photo.folder_id)
+                    && !photo.path.is_empty()
+                    && !crate::source::file_available(&photo.path)
+            }
+            Self::Corrupt => crate::photo_object::confirmed_corrupt_local_jpeg(
+                &photo.path,
+                photo.width,
+                photo.height,
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use FilesChoice::*;
+
+    #[test]
+    fn every_files_choice_has_one_row_with_its_key_labels_icon_and_refresh() {
+        assert_eq!(FilesChoice::ALL, [Online, Offline, Missing, Corrupt]);
+        // The toolbar's own order still offers every choice exactly once.
+        let mut toolbar = FilesChoice::TOOLBAR_ORDER.to_vec();
+        toolbar.sort_by_key(|choice| FilesChoice::ALL.iter().position(|c| c == choice));
+        assert_eq!(toolbar, FilesChoice::ALL);
+        for (choice, key, toolbar_label, name, tooltip, icon, follows_availability) in [
+            (
+                Online,
+                "online",
+                "Online",
+                "Online",
+                "Filter: Online photos",
+                "starred-symbolic",
+                true,
+            ),
+            (
+                Offline,
+                "offline",
+                "Offline",
+                "Offline",
+                "Filter: Offline photos",
+                "starred-symbolic",
+                true,
+            ),
+            (
+                Missing,
+                "missing",
+                "Missing",
+                "Missing",
+                "Filter: Missing originals",
+                "image-missing-symbolic",
+                true,
+            ),
+            (
+                Corrupt,
+                "corrupt",
+                "Corrupt",
+                "Corrupt photos",
+                "Filter: Corrupt photos",
+                "dialog-warning-symbolic",
+                false,
+            ),
+        ] {
+            let row = choice.row();
+            assert_eq!(row.key, key, "{choice:?}");
+            assert_eq!(row.toolbar_label, toolbar_label, "{choice:?}");
+            assert_eq!(row.name, name, "{choice:?}");
+            assert_eq!(row.tooltip, tooltip, "{choice:?}");
+            assert_eq!(row.icon, icon, "{choice:?}");
+            assert_eq!(row.follows_availability, follows_availability, "{choice:?}");
+            assert_eq!(FilesChoice::from_key(key), Some(choice));
+        }
+        assert_eq!(FilesChoice::from_key("3"), None);
+        assert_eq!(FilesChoice::from_key(""), None);
+    }
+}

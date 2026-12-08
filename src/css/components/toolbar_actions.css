@@ -36,6 +36,14 @@ menubutton.pic-toolbar-action {
     background-image: none;
     box-shadow: none;
 }
+/* Compare Mode's labelled actions use the same height and natural label width. */
+button.pic-toolbar-action.compare-action {
+    padding: 0 8px;
+    font-weight: 600;
+}
+button.pic-toolbar-action.compare-action:checked {
+    color: @accent_color;
+}
 button.pic-toolbar-action image,
 menubutton.pic-toolbar-action > button image {
     -gtk-icon-size: 16px;

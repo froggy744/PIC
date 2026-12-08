@@ -26,6 +26,9 @@ pub(crate) mod icons {
     pub(crate) const DRAW: &str = "document-edit-symbolic";
     pub(crate) const COLLAGE: &str = "pic-new-collage-symbolic";
     pub(crate) const COMPARE: &str = "pic-photo-compare-symbolic";
+    pub(crate) const PROMOTE: &str = "object-flip-horizontal-symbolic";
+    pub(crate) const COMPARE_SYNC: &str = "compare-sync-symbolic";
+    pub(crate) const PIN: &str = "view-pin-symbolic";
     pub(crate) const ADD_TO_ALBUM: &str = "folder-new-symbolic";
     pub(crate) const ROTATE: &str = "object-rotate-right-symbolic";
     pub(crate) const EXPORT: &str = "document-save-symbolic";

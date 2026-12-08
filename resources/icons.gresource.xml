@@ -189,7 +189,7 @@
     <file alias="icons/scalable/actions/checkbox-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/checkbox-symbolic.svg</file>
     <file alias="icons/scalable/actions/color-select-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/color-select-symbolic.svg</file>
     <file alias="icons/scalable/actions/colorimeter-colorhug-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/colorimeter-colorhug-symbolic.svg</file>
-    <file alias="icons/scalable/actions/compare-sync-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/compare-sync-symbolic.svg</file>
+    <file alias="icons/scalable/actions/compare-sync-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/compare-sync-symbolic.svg</file>
     <file alias="icons/scalable/actions/computer-apple-ipad-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/computer-apple-ipad-symbolic.svg</file>
     <file alias="icons/scalable/actions/computer-fail-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/computer-fail-symbolic.svg</file>
     <file alias="icons/scalable/actions/computer-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/computer-symbolic.svg</file>

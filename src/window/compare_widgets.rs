@@ -26,7 +26,6 @@ use std::rc::{Rc, Weak};
 use gtk::glib;
 use gtk::prelude::*;
 use gtk4 as gtk;
-use libadwaita as adw;
 
 use super::compare_session::{
     Back, CompareLayout, CompareSession, GalleryReturn, OpenRefused, Pane, PaneTicket, PaneView,
@@ -35,6 +34,7 @@ use super::compare_session::{
 use super::key_dispatch::KeyCommand;
 use crate::lightbox::Lightbox;
 use crate::photo_object::PhotoObject;
+use crate::toolbar_action::{self, icons};
 
 const PANES: [Pane; 2] = [Pane::Reference, Pane::Candidate];
 
@@ -129,24 +129,22 @@ impl CompareWidgets {
         let position = gtk::Label::new(None);
         position.add_css_class("compare-position");
         bar.set_start_widget(Some(&position));
-        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        // Light, flat controls with a symbolic icon and a label; a pressed
-        // toggle is styled by compare.css from the theme's accent.
+        let actions = toolbar_action::row();
         let content = |icon: &str, label: &str| {
-            adw::ButtonContent::builder()
-                .icon_name(icon)
-                .label(label)
-                .build()
+            let row = toolbar_action::row();
+            row.append(&gtk::Image::from_icon_name(icon));
+            row.append(&gtk::Label::new(Some(label)));
+            row
         };
         let promote = gtk::Button::builder()
-            .child(&content("object-flip-horizontal-symbolic", "Promote"))
+            .child(&content(icons::PROMOTE, "Promote"))
             .tooltip_text(
                 "Promote the candidate: it becomes the reference and the two \
                  photos swap sides (P). Available while a reference is locked",
             )
             .build();
         let compare_button = gtk::ToggleButton::builder()
-            .child(&content("view-dual-symbolic", "Compare"))
+            .child(&content(icons::COMPARE, "Compare"))
             .tooltip_text(
                 "Lock the current photo as the reference and browse the other \
                  side against it; zoom and pan follow together. Off: browse \
@@ -154,7 +152,7 @@ impl CompareWidgets {
             )
             .build();
         let sync_button = gtk::ToggleButton::builder()
-            .child(&content("compare-sync-symbolic", "Sync"))
+            .child(&content(icons::COMPARE_SYNC, "Sync"))
             .tooltip_text(
                 "Zoom both photos together: a double-click zooms both, and zoom \
                  and pan follow while browsing in pairs (L)",
@@ -164,13 +162,13 @@ impl CompareWidgets {
             .label("Done")
             .tooltip_text("Back to the gallery (Esc)")
             .build();
-        for button in [
-            promote.upcast_ref::<gtk::Widget>(),
-            compare_button.upcast_ref(),
-            sync_button.upcast_ref(),
-            done.upcast_ref(),
+        for (button, label) in [
+            (promote.upcast_ref::<gtk::Widget>(), "Promote"),
+            (compare_button.upcast_ref(), "Compare"),
+            (sync_button.upcast_ref(), "Sync"),
+            (done.upcast_ref(), "Done"),
         ] {
-            button.add_css_class("flat");
+            toolbar_action::adopt(button, label);
             button.add_css_class("compare-action");
         }
         actions.append(&promote);
@@ -191,7 +189,7 @@ impl CompareWidgets {
             column.add_css_class("compare-pane");
             column.set_hexpand(true);
             column.set_vexpand(true);
-            let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let header = toolbar_action::row();
             header.add_css_class("compare-pane-header");
             let role = gtk::Label::new(Some(role_text));
             role.add_css_class("compare-pane-role");
@@ -200,11 +198,11 @@ impl CompareWidgets {
             title.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             title.set_hexpand(true);
             title.set_xalign(0.0);
-            let pin = gtk::ToggleButton::new();
-            pin.set_icon_name("view-pin-symbolic");
-            pin.add_css_class("flat");
-            pin.add_css_class("compare-pin");
-            pin.set_tooltip_text(Some("Pin this photo; scroll over the other side to browse"));
+            let pin = toolbar_action::toggle(
+                icons::PIN,
+                "Pin",
+                "Pin this photo; scroll over the other side to browse",
+            );
             header.append(&role);
             header.append(&title);
             header.append(&pin);

@@ -2,7 +2,7 @@
  * theme's own named colours, so every theme styles Compare without a rule
  * of its own. Installed below the platform layer (+10) and above theme
  * rules (+1/+3/+7) so a theme's generic box, button or label rules cannot
- * hide the active header or the pressed toggles. */
+ * hide the active pane header. */
 .compare-view {
   background-color: @window_bg_color;
 }
@@ -12,18 +12,7 @@
 }
 
 .compare-position {
-  font-weight: bold;
-}
-
-/* The bar's controls are flat; a pressed toggle (Compare, Sync) is tinted
- * with the theme's accent so on and off read apart at a glance. */
-.compare-bar button.compare-action:checked {
-  background-color: alpha(@accent_bg_color, 0.18);
-  color: @accent_color;
-}
-
-.compare-bar button.compare-action:checked:hover {
-  background-color: alpha(@accent_bg_color, 0.26);
+  font-weight: 600;
 }
 
 .compare-pane-header {
@@ -34,7 +23,7 @@
 }
 
 .compare-pane-role {
-  font-weight: bold;
+  font-weight: 600;
   opacity: 0.75;
 }
 

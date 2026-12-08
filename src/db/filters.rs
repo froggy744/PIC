@@ -521,12 +521,13 @@ pub fn facets(c: &Connection, scope: &super::BrowseScope, field: Field) -> Resul
 
 /// Count the photos `scope` browses, with the same predicate as the grid
 /// query. A Files choice is not SQL, so under one the photos are loaded and
-/// counted with the grid's check ([`super::FilesChoice::keeps`]); call it off
+/// counted with the grid's check ([`super::FilesChoice::retain`]); call it off
 /// the GTK thread, as Missing and Corrupt touch the disk.
 pub fn count_matching(c: &Connection, scope: &super::BrowseScope) -> Result<i64> {
     if let Some(choice) = scope.files_check() {
-        let photos = super::browse_photos(c, scope)?;
-        return Ok(photos.iter().filter(|photo| choice.keeps(photo)).count() as i64);
+        let mut photos = super::browse_photos(c, scope)?;
+        choice.retain(&mut photos);
+        return Ok(photos.len() as i64);
     }
     let mut params = Vec::new();
     let membership = scope.predicate(c, &mut params)?;

@@ -8,6 +8,8 @@
 //! capture and the availability refresh all read it. A new choice is one
 //! variant, one row and one check arm; the compiler finds the rest.
 
+use crate::source::original_probe::{OriginalBatch, OriginalProbe};
+
 /// One Files choice. See the module comment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FilesChoice {
@@ -99,7 +101,29 @@ impl FilesChoice {
     /// Whether `photo` stays in the list under this choice. Runs on the
     /// photo list's worker thread: Missing and Corrupt touch the disk
     /// (Missing for at most the original probe's stall limit).
+    #[cfg(test)]
     pub fn keeps(self, photo: &super::Photo) -> bool {
+        self.keeps_with(photo, &mut OriginalProbe::shared().batch())
+    }
+
+    /// Keep the photos this choice keeps. Missing reads each folder's file
+    /// list once (`OriginalBatch`) instead of checking every file.
+    pub fn retain(self, photos: &mut Vec<super::Photo>) {
+        let started = std::time::Instant::now();
+        let before = photos.len();
+        let mut batch = OriginalProbe::shared().batch();
+        photos.retain(|photo| self.keeps_with(photo, &mut batch));
+        crate::source::original_probe::trace(|| {
+            format!(
+                "files_check choice={} photos={before} kept={} elapsed_ms={}",
+                self.key(),
+                photos.len(),
+                started.elapsed().as_millis()
+            )
+        });
+    }
+
+    fn keeps_with(self, photo: &super::Photo, batch: &mut OriginalBatch) -> bool {
         use crate::source::availability::Availability;
         match self {
             Self::Online => crate::source::folder_available(photo.folder_id),
@@ -115,8 +139,7 @@ impl FilesChoice {
                 let reachable = crate::source::folder_available(photo.folder_id);
                 let missing = reachable
                     && !photo.path.is_empty()
-                    && crate::source::original_probe::OriginalProbe::shared()
-                        .check(&photo.path, photo.folder_id.unwrap_or_default())
+                    && batch.check(&photo.path, photo.folder_id.unwrap_or_default())
                         == Some(false);
                 Availability::decide(reachable, missing, false) == Availability::Missing
             }

@@ -166,11 +166,11 @@ fn limit_recently_added(connection: &Connection, filter: SidebarFilter, photos: 
 }
 
 /// The Files choice SQL cannot express, checked on the loaded photos
-/// ([`db::FilesChoice::keeps`]). Stored ratings are already in the query.
+/// ([`db::FilesChoice::retain`]). Stored ratings are already in the query.
 /// Runs on the list's worker thread: Missing and Corrupt touch the disk.
 fn apply_files_check(photos: &mut Vec<db::Photo>, scope: &db::BrowseScope) {
     if let Some(choice) = scope.files_check() {
-        photos.retain(|photo| choice.keeps(photo));
+        choice.retain(photos);
     }
 }
 

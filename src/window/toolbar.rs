@@ -876,20 +876,26 @@
         menu_controls.register(&connection.borrow(), "Top bar", id, title, &widget);
     }
     // The Library home is an index page, not a photo browsing surface. Keep
-    // both filter controls out of its header and More menu; the visibility
-    // notify installed by MenuControls still enforces the user's preference.
-    let sync_rating_filter_visibility = {
+    // its sort, filter and photo-layout controls out of the header and More
+    // menu; MenuControls still enforces each user's visibility preference.
+    let sync_photo_browsing_controls = {
         let front = front.clone();
-        let button = rating_filter_button.downgrade();
+        let controls = [
+            rating_filter_button.clone().upcast::<gtk::Widget>().downgrade(),
+            sort_button.clone().upcast::<gtk::Widget>().downgrade(),
+            info.view_toggle.clone().upcast::<gtk::Widget>().downgrade(),
+        ];
         Rc::new(move || {
-            let page = front.state().page.stack_name().unwrap_or("");
-            if let Some(button) = button.upgrade() {
-                button.set_visible(metadata_panel_presentation::toggle_shown(page));
+            let shown = front.current() != Front::LibraryHome;
+            for control in &controls {
+                if let Some(control) = control.upgrade() {
+                    control.set_visible(shown);
+                }
             }
         })
     };
-    sync_rating_filter_visibility();
-    front.connect_changed(move |_| sync_rating_filter_visibility());
+    sync_photo_browsing_controls();
+    front.connect_changed(move |_| sync_photo_browsing_controls());
 
     for (id, title, widget) in [
         ("zoom", "Thumbnail zoom", info.grid_zoom.clone().upcast::<gtk::Widget>()),

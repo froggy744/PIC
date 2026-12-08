@@ -492,7 +492,7 @@ fn immersive_install_chrome_edge(
     window.add_controller(immersive_edge_motion);
 
     let immersive_button = crate::toolbar_action::icon(
-        "view-fullscreen-symbolic",
+        crate::toolbar_action::icons::FULLSCREEN,
         "Immersive Mode",
         "Immersive Mode (I)",
     );
@@ -581,7 +581,7 @@ fn immersive_install_chrome_edge(
 
                 top_strip.set_visible(true);
                 bottom_strip.set_visible(true);
-                button.set_icon_name("view-restore-symbolic");
+                button.set_icon_name(crate::toolbar_action::icons::RESTORE);
                 button.set_tooltip_text(Some("Exit Immersive Mode (I / Esc)"));
             } else {
                 top_strip.set_visible(false);
@@ -610,7 +610,7 @@ fn immersive_install_chrome_edge(
                 // Last, once the chrome is back in the window: resume the
                 // inspector panels that were open, on the current photos.
                 properties_widgets.set_immersive(false);
-                button.set_icon_name("view-fullscreen-symbolic");
+                button.set_icon_name(crate::toolbar_action::icons::FULLSCREEN);
                 button.set_tooltip_text(Some("Immersive Mode (I)"));
             }
         })

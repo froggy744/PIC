@@ -13,6 +13,67 @@
 use gtk::prelude::*;
 use gtk4 as gtk;
 
+/// Symbolic names shared by toolbar buttons, menus and state updates.
+pub(crate) mod icons {
+    use crate::grid::PhotoLayout;
+
+    pub(crate) const CLEAR_SELECTION: &str = "edit-clear-all-symbolic";
+    pub(crate) const PROPERTIES: &str = "sidebar-show-right-symbolic";
+    pub(crate) const FAVOURITE: &str = "emote-love-symbolic";
+    pub(crate) const UNRATED: &str = "non-starred-symbolic";
+    pub(crate) const RATED: &str = "starred-symbolic";
+    pub(crate) const EDIT: &str = "pic-photo-adjustments-symbolic";
+    pub(crate) const DRAW: &str = "document-edit-symbolic";
+    pub(crate) const COLLAGE: &str = "pic-new-collage-symbolic";
+    pub(crate) const COMPARE: &str = "pic-photo-compare-symbolic";
+    pub(crate) const ADD_TO_ALBUM: &str = "folder-new-symbolic";
+    pub(crate) const ROTATE: &str = "object-rotate-right-symbolic";
+    pub(crate) const EXPORT: &str = "document-save-symbolic";
+    pub(crate) const IMPORT: &str = "media-flash-symbolic";
+    pub(crate) const SETTINGS: &str = "emblem-system-symbolic";
+    pub(crate) const PRINT: &str = "document-print-symbolic";
+    pub(crate) const MORE: &str = "view-more-symbolic";
+    pub(crate) const FILTERS: &str = "metadata-filter-symbolic";
+    pub(crate) const SORT_ASCENDING: &str = "view-sort-ascending-symbolic";
+    pub(crate) const SORT_DESCENDING: &str = "view-sort-descending-symbolic";
+    pub(crate) const FOCUS_MODE: &str = "focus-windows-symbolic";
+    pub(crate) const CALENDAR: &str = "x-office-calendar-symbolic";
+    pub(crate) const FULLSCREEN: &str = "view-fullscreen-symbolic";
+    pub(crate) const RESTORE: &str = "view-restore-symbolic";
+    pub(crate) const LIBRARIES: &str = "x-office-address-book-symbolic";
+    pub(crate) const REFRESH_LIBRARY: &str = "library-refresh-symbolic";
+    pub(crate) const HELP: &str = "help-about-symbolic";
+    pub(crate) const SCREENSAVER: &str = "media-playback-start-symbolic";
+    pub(crate) const MISSING: &str = "pic-photo-missing-symbolic";
+    pub(crate) const CORRUPT: &str = "dialog-warning-symbolic";
+
+    /// The layout button shows the destination of its next click.
+    pub(crate) fn next_layout(current: PhotoLayout) -> (PhotoLayout, &'static str, &'static str) {
+        match current {
+            PhotoLayout::Grid => (
+                PhotoLayout::PhotoWall,
+                "pic-photo-wall-symbolic",
+                "Switch to Photo Wall",
+            ),
+            PhotoLayout::PhotoWall => (
+                PhotoLayout::Masonry,
+                "pic-photo-masonry-symbolic",
+                "Switch to Masonry",
+            ),
+            PhotoLayout::Masonry => (
+                PhotoLayout::Honeycomb,
+                "pic-photo-honeycomb-symbolic",
+                "Switch to Honeycomb",
+            ),
+            PhotoLayout::Honeycomb => (
+                PhotoLayout::Grid,
+                "pic-photo-grid-symbolic",
+                "Switch to Grid",
+            ),
+        }
+    }
+}
+
 /// The style class every toolbar action carries.
 pub(crate) const CLASS: &str = "pic-toolbar-action";
 

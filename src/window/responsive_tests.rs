@@ -1026,7 +1026,7 @@ fn toolbar_rating_filter_shows_it_is_off_in_ratings() {
 /// glyph, the shared gap to its neighbour and vertical centring in its bar;
 /// it takes keyboard focus, a toggle shows it is checked and a menu opens.
 /// `scripts/test-toolbar-actions.sh` runs it for every theme; with
-/// `PIC_TEST_SCREENSHOT=<dir>` it also saves `<dir>/<theme>.png`.
+/// `PIC_TEST_SCREENSHOT=<dir>` it also saves cropped toolbar images.
 #[test]
 #[ignore = "requires a GTK display; run individually for each PIC_TEST_THEME"]
 fn toolbar_actions_share_one_geometry() {
@@ -1084,29 +1084,57 @@ fn toolbar_actions_share_one_geometry() {
     };
     let header = bar("layout-right-header");
     let infobar = bar("photo-info-bar");
-    // The picture comes first, so a failing theme still leaves one.
-    if let Some(dir) = std::env::var_os("PIC_TEST_SCREENSHOT") {
+    let screenshot_dir = std::env::var_os("PIC_TEST_SCREENSHOT");
+    let shot = |name: &str, bar: &gtk::Widget| {
+        let Some(dir) = &screenshot_dir else { return };
         let scale = window.scale_factor() as f32;
-        let (width, height) = (window.width(), window.height());
-        let paintable = gtk::WidgetPaintable::new(Some(&window));
-        let snapshot = gtk::Snapshot::new();
-        snapshot.scale(scale, scale);
-        paintable.snapshot(&snapshot, width as f64, height as f64);
-        let node = snapshot.to_node().unwrap();
-        let texture = window.native().unwrap().renderer().unwrap().render_texture(&node, None);
-        let path = std::path::Path::new(&dir).join(format!("{theme}.png"));
+        let capture = || {
+            let paintable = gtk::WidgetPaintable::new(Some(&window));
+            let snapshot = gtk::Snapshot::new();
+            snapshot.scale(scale, scale);
+            paintable.snapshot(&snapshot, window.width() as f64, window.height() as f64);
+            snapshot.to_node()
+        };
+        let node = capture()
+            .or_else(|| {
+                // A layout transition can invalidate the paintable between GTK frames.
+                window.queue_draw();
+                settle();
+                capture()
+            })
+            .unwrap_or_else(|| panic!("{theme}: no rendered frame for {name}"));
+        let bounds = bar.compute_bounds(&window).unwrap();
+        let viewport = gtk::graphene::Rect::new(
+            (bounds.x() * scale).floor(),
+            (bounds.y() * scale).floor(),
+            (bounds.width() * scale).ceil(),
+            (bounds.height() * scale).ceil(),
+        );
+        let texture = window
+            .native()
+            .unwrap()
+            .renderer()
+            .unwrap()
+            .render_texture(&node, Some(&viewport));
+        let path = std::path::Path::new(dir).join(format!("{theme}-{name}.png"));
         texture.save_to_png(&path).unwrap();
-        for (name, bar) in [("header", &header), ("infobar", &infobar)] {
-            let b = bar.compute_bounds(&window).unwrap();
-            eprintln!(
-                "SHOT {theme} {name} {} {} {} {} scale={scale}",
-                b.x(),
-                b.y(),
-                b.width(),
-                b.height()
-            );
-        }
-    }
+    };
+    let header_tools = bar("pic-header-tools");
+    shot("header", &header_tools);
+    shot("infobar", &infobar);
+    let icons = gtk::IconTheme::for_display(&gtk::gdk::Display::default().unwrap());
+    let assert_symbolic = |name: &str| {
+        assert!(icons.has_icon(name), "{theme}: missing icon {name}");
+        let paintable = icons.lookup_icon(
+            name,
+            &[],
+            16,
+            window.scale_factor(),
+            gtk::TextDirection::None,
+            gtk::IconLookupFlags::FORCE_SYMBOLIC,
+        );
+        assert!(paintable.is_symbolic(), "{theme}: {name} must be symbolic");
+    };
     let mut checked = 0;
     for (name, bar) in [("header", &header), ("InfoBar", &infobar)] {
         let b = bar.compute_bounds(&window).unwrap();
@@ -1137,6 +1165,9 @@ fn toolbar_actions_share_one_geometry() {
             if let Some(image) = descendants(action).into_iter().find(|child| child.is::<gtk::Image>()) {
                 let size = image.measure(gtk::Orientation::Horizontal, -1).1;
                 assert_eq!(size, 16, "{theme} {name} '{label}': glyph {size}");
+                if let Some(icon) = image.downcast_ref::<gtk::Image>().unwrap().icon_name() {
+                    assert_symbolic(&icon);
+                }
             }
             let focus = action
                 .downcast_ref::<gtk::MenuButton>()
@@ -1189,6 +1220,49 @@ fn toolbar_actions_share_one_geometry() {
     assert!(rating.popover().unwrap().is_visible(), "{theme}: rating filter menu did not open");
     rating.popdown();
     settle();
+
+    let collage = descendants(&infobar)
+        .into_iter()
+        .find(|widget| widget.tooltip_text().as_deref() == Some("Start a new blank collage"))
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    let layout = find("Switch to Photo Wall").downcast::<gtk::Button>().unwrap();
+    let mut layout_icons = std::collections::HashSet::from([collage.icon_name().unwrap()]);
+    for (target, screenshot) in [
+        ("Photo Wall", None),
+        ("Masonry", Some("layout-masonry")),
+        ("Honeycomb", Some("layout-honeycomb")),
+        ("Grid", Some("layout-grid")),
+    ] {
+        let tooltip = format!("Switch to {target}");
+        assert_eq!(layout.tooltip_text().as_deref(), Some(tooltip.as_str()));
+        let icon = layout.icon_name().unwrap();
+        assert_symbolic(&icon);
+        assert!(
+            layout_icons.insert(icon.clone()),
+            "{theme}: duplicate layout icon {icon}"
+        );
+        if let Some(name) = screenshot {
+            shot(name, &header_tools);
+        }
+        layout.emit_clicked();
+        settle();
+    }
+
+    let missing = descendants(rating.popover().unwrap().upcast_ref())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::CheckButton>().ok())
+        .find(|button| button.label().as_deref() == Some("Missing"))
+        .expect("Missing files filter");
+    missing.set_active(true);
+    settle();
+    assert_eq!(
+        rating.icon_name().as_deref(),
+        Some("pic-photo-missing-symbolic")
+    );
+    assert_symbolic("pic-photo-missing-symbolic");
+    shot("files-missing", &header_tools);
 
     eprintln!("{theme}: {checked} toolbar actions checked");
     window.close();

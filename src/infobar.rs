@@ -7,7 +7,7 @@ use gtk4 as gtk;
 
 use crate::photo_capabilities::PhotoKind;
 use crate::photo_object::PhotoObject;
-use crate::toolbar_action;
+use crate::toolbar_action::{self, icons};
 
 #[path = "infobar_presentation.rs"]
 pub(crate) mod presentation;
@@ -312,7 +312,7 @@ impl InfoBar {
         selection_controls.append(&selection_count);
 
         let selection_clear = action_button(
-            "edit-clear-all-symbolic",
+            icons::CLEAR_SELECTION,
             "Clear selection",
             "Clear selected photos",
         );
@@ -320,7 +320,7 @@ impl InfoBar {
         let trailing = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         trailing.append(&selection_controls);
         let properties_button = action_button(
-            "sidebar-show-right-symbolic",
+            icons::PROPERTIES,
             "Properties",
             "Show or hide photo properties",
         );
@@ -403,7 +403,7 @@ impl InfoBar {
         actions.set_halign(gtk::Align::End);
         actions.set_valign(gtk::Align::Center);
 
-        let favorite = action_button("emote-love-symbolic", "Favourite", "Add to Favourites");
+        let favorite = action_button(icons::FAVOURITE, "Favourite", "Add to Favourites");
         favorite.add_css_class("favorite-btn");
 
         let rating = gtk::MenuButton::new();
@@ -414,7 +414,7 @@ impl InfoBar {
         rating_content.set_halign(gtk::Align::Center);
         rating_content.set_margin_start(4);
         rating_content.set_margin_end(4);
-        let rating_icon = gtk::Image::from_icon_name("non-starred-symbolic");
+        let rating_icon = gtk::Image::from_icon_name(icons::UNRATED);
         rating_content.append(&rating_icon);
         let rating_value = gtk::Label::new(None);
         rating_value.set_visible(false);
@@ -440,7 +440,7 @@ impl InfoBar {
 
         let mut rating_buttons = Vec::with_capacity(5);
         for value in 1..=5 {
-            let star = gtk::Button::from_icon_name("non-starred-symbolic");
+            let star = gtk::Button::from_icon_name(icons::UNRATED);
             star.add_css_class("flat");
             star.set_size_request(30, 30);
             star.set_tooltip_text(Some(&format!("Rate {value} of 5")));
@@ -452,33 +452,24 @@ impl InfoBar {
         rating_popover.set_child(Some(&rating_box));
         rating.set_popover(Some(&rating_popover));
 
-        let edit = action_button("display-brightness-symbolic", "Edit", "Open or close photo editor");
+        let edit = action_button(icons::EDIT, "Edit", "Open or close photo editor");
         // Draw is used most, so it gets the pencil and opens straight there.
-        let draw = action_button("document-edit-symbolic", "Draw", "Draw on the photo");
+        let draw = action_button(icons::DRAW, "Draw", "Draw on the photo");
 
-        let collage = action_button("view-grid-symbolic", "Collage", "Start a new blank collage");
+        let collage = action_button(icons::COLLAGE, "Collage", "Start a new blank collage");
         let compare = action_button(
-            "view-dual-symbolic",
+            icons::COMPARE,
             "Compare",
             "Compare photos side by side (Shift+C): the selected ones, or this one with the rest of the view",
         );
         let photo_layout = Rc::new(Cell::new(crate::grid::PhotoLayout::Grid));
         // Lives in the header tools (`window/toolbar.rs`), not in this bar.
-        let view_toggle = toolbar_action::icon(
-            "collage-smart-mosaic-symbolic",
-            "Photo layout",
-            "Switch to Photo Wall",
-        );
+        let (_, icon, tooltip) = icons::next_layout(photo_layout.get());
+        let view_toggle = toolbar_action::icon(icon, "Photo layout", tooltip);
         let layout_for_toggle = photo_layout.clone();
         view_toggle.connect_clicked(move |button| {
-            use crate::grid::PhotoLayout;
             let current = layout_for_toggle.get();
-            let layout = match current {
-                PhotoLayout::Grid => PhotoLayout::PhotoWall,
-                PhotoLayout::PhotoWall => PhotoLayout::Masonry,
-                PhotoLayout::Masonry => PhotoLayout::Honeycomb,
-                PhotoLayout::Honeycomb => PhotoLayout::Grid,
-            };
+            let (layout, _, _) = icons::next_layout(current);
             crate::nav_transition_trace!(
                 "stage=view_toggle_clicked current={current:?} requested={layout:?}"
             );
@@ -496,7 +487,7 @@ impl InfoBar {
         });
         view_toggle.add_controller(right_click);
 
-        let add_to_album = toolbar_action::menu("folder-new-symbolic", "Add to Album", "Add to Album");
+        let add_to_album = toolbar_action::menu(icons::ADD_TO_ALBUM, "Add to Album", "Add to Album");
 
         // Direct grid-size slider; keep the trough free of overlay widgets
         // so pointer motion and dragging stay with GtkScale.
@@ -528,18 +519,18 @@ impl InfoBar {
         one_to_one.set_tooltip_text(Some("Show at 100% (1:1)"));
 
         let rotate = action_button(
-            "object-rotate-right-symbolic",
+            icons::ROTATE,
             "Rotate",
             "Rotate clockwise (right-click to rotate counter-clockwise)",
         );
 
-        let export = action_button("document-save-symbolic", "Export", "Export photo");
+        let export = action_button(icons::EXPORT, "Export", "Export photo");
 
-        let import_photos = action_button("media-flash-symbolic", "Import", "Import photos from camera or SD card");
+        let import_photos = action_button(icons::IMPORT, "Import", "Import photos from camera or SD card");
 
-        let more = action_button("emblem-system-symbolic", "Settings", "Settings");
+        let more = action_button(icons::SETTINGS, "Settings", "Settings");
 
-        let print = action_button("document-print-symbolic", "Print", "Print photo");
+        let print = action_button(icons::PRINT, "Print", "Print photo");
 
         actions.append(&grid_zoom);
         actions.append(&favorite);
@@ -559,7 +550,7 @@ impl InfoBar {
         // Move the same controls into a labelled drawer on compact windows.
         // Reusing them preserves their signal handlers, sensitivity and menus.
         let overflow =
-            toolbar_action::menu("view-more-symbolic", "More photo actions", "More photo actions");
+            toolbar_action::menu(icons::MORE, "More photo actions", "More photo actions");
         overflow.set_direction(gtk::ArrowType::Up);
         overflow.add_css_class("photo-actions-overflow");
         let overflow_popover = gtk::Popover::new();
@@ -1581,9 +1572,9 @@ impl InfoBar {
     fn set_rating_presentation(&self, rating: i32) {
         let rating = rating.clamp(0, 5);
         self.rating_icon.set_icon_name(Some(if rating == 0 {
-            "non-starred-symbolic"
+            icons::UNRATED
         } else {
-            "starred-symbolic"
+            icons::RATED
         }));
         self.rating_value.set_text(&rating_label(rating));
         self.rating_value.set_visible(rating > 0);
@@ -1595,9 +1586,9 @@ impl InfoBar {
         self.rating.set_tooltip_text(Some(&tooltip));
         for (index, button) in self.rating_buttons.iter().enumerate() {
             button.set_icon_name(if (index as i32) < rating {
-                "starred-symbolic"
+                icons::RATED
             } else {
-                "non-starred-symbolic"
+                icons::UNRATED
             });
         }
     }
@@ -1637,7 +1628,7 @@ impl InfoBar {
             self.more.set_sensitive(true);
             self.print.set_sensitive(false);
             self.favorite.remove_css_class("active");
-            self.favorite.set_icon_name("emote-love-symbolic");
+            self.favorite.set_icon_name(icons::FAVOURITE);
             return;
         };
 
@@ -1673,7 +1664,7 @@ impl InfoBar {
             self.set_rating_presentation(summary.rating);
         }
         if old.map(|written| written.summary.favorite) != Some(summary.favorite) {
-            self.favorite.set_icon_name("emote-love-symbolic");
+            self.favorite.set_icon_name(icons::FAVOURITE);
             if summary.favorite {
                 self.favorite.add_css_class("active");
                 self.favorite
@@ -2189,13 +2180,7 @@ pub(crate) fn format_date(value: &str) -> String {
 }
 
 fn update_photo_layout_button(button: &gtk::Button, layout: crate::grid::PhotoLayout) {
-    use crate::grid::PhotoLayout;
-    let (icon, tooltip) = match layout {
-        PhotoLayout::Grid => ("collage-smart-mosaic-symbolic", "Switch to Photo Wall"),
-        PhotoLayout::PhotoWall => ("view-masonry-symbolic", "Switch to Masonry"),
-        PhotoLayout::Masonry => ("view-grid-symbolic", "Switch to Honeycomb"),
-        PhotoLayout::Honeycomb => ("view-app-grid-symbolic", "Switch to Grid"),
-    };
+    let (_, icon, tooltip) = icons::next_layout(layout);
     button.set_icon_name(icon);
     button.set_tooltip_text(Some(tooltip));
 }

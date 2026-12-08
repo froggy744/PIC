@@ -217,7 +217,7 @@ impl MetadataPanel {
         let title = gtk::Box::new(gtk::Orientation::Horizontal, 3);
         title.set_halign(gtk::Align::Center);
         title.set_valign(gtk::Align::Center);
-        title.append(&gtk::Image::from_icon_name("metadata-filter-symbolic"));
+        title.append(&gtk::Image::from_icon_name(crate::toolbar_action::icons::FILTERS));
         let indicator = gtk::Label::new(None);
         indicator.add_css_class("caption");
         indicator.set_visible(false);

@@ -103,7 +103,7 @@ impl RatingFilter {
     pub fn icon(self) -> &'static str {
         match self {
             Self::Files(choice) => choice.row().icon,
-            _ => "starred-symbolic",
+            _ => crate::toolbar_action::icons::RATED,
         }
     }
 

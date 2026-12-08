@@ -1373,7 +1373,7 @@ fn photo_wall_view_toggle_keeps_selection_and_grid_scroll_context() {
     assert!(!view_toggle.state_flags().contains(gtk::StateFlags::CHECKED));
     assert_eq!(
         view_toggle.icon_name().as_deref(),
-        Some("view-masonry-symbolic")
+        Some("pic-photo-masonry-symbolic")
     );
     assert_eq!(
         view_toggle.tooltip_text().as_deref(),
@@ -1448,7 +1448,7 @@ fn photo_wall_view_toggle_keeps_selection_and_grid_scroll_context() {
     assert!(!view_toggle.state_flags().contains(gtk::StateFlags::CHECKED));
     assert_eq!(
         view_toggle.icon_name().as_deref(),
-        Some("collage-smart-mosaic-symbolic")
+        Some("pic-photo-wall-symbolic")
     );
     assert_eq!(
         view_toggle.tooltip_text().as_deref(),

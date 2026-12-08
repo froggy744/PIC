@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
   <gresource prefix="/picrs">
+    <file alias="icons/scalable/actions/pic-photo-grid-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/pic-photo-grid-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pic-photo-wall-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/pic-photo-wall-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pic-photo-masonry-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/pic-photo-masonry-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pic-photo-honeycomb-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/pic-photo-honeycomb-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pic-new-collage-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/pic-new-collage-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pic-photo-compare-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/pic-photo-compare-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pic-photo-adjustments-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/pic-photo-adjustments-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pic-photo-missing-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/pic-photo-missing-symbolic.svg</file>
     <file alias="icons/scalable/actions/pic-emblem-photos-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/emblem-photos-symbolic.svg</file>
     <file alias="icons/scalable/actions/pic-smart-album-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/smart-album-symbolic.svg</file>
     <file alias="icons/scalable/actions/metadata-filter-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/metadata-filter-symbolic.svg</file>

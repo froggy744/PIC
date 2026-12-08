@@ -58,7 +58,7 @@ impl FilesChoice {
                 toolbar_label: "Online",
                 name: "Online",
                 tooltip: "Filter: Online photos",
-                icon: "starred-symbolic",
+                icon: crate::toolbar_action::icons::RATED,
                 follows_availability: true,
             },
             Self::Offline => FilesChoiceRow {
@@ -66,7 +66,7 @@ impl FilesChoice {
                 toolbar_label: "Offline",
                 name: "Offline",
                 tooltip: "Filter: Offline photos",
-                icon: "starred-symbolic",
+                icon: crate::toolbar_action::icons::RATED,
                 follows_availability: true,
             },
             Self::Missing => FilesChoiceRow {
@@ -74,7 +74,7 @@ impl FilesChoice {
                 toolbar_label: "Missing",
                 name: "Missing",
                 tooltip: "Filter: Missing originals",
-                icon: "image-missing-symbolic",
+                icon: crate::toolbar_action::icons::MISSING,
                 follows_availability: true,
             },
             Self::Corrupt => FilesChoiceRow {
@@ -82,7 +82,7 @@ impl FilesChoice {
                 toolbar_label: "Corrupt",
                 name: "Corrupt photos",
                 tooltip: "Filter: Corrupt photos",
-                icon: "dialog-warning-symbolic",
+                icon: crate::toolbar_action::icons::CORRUPT,
                 follows_availability: false,
             },
         }
@@ -197,7 +197,7 @@ mod tests {
                 "Missing",
                 "Missing",
                 "Filter: Missing originals",
-                "image-missing-symbolic",
+                "pic-photo-missing-symbolic",
                 true,
             ),
             (

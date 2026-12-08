@@ -1,15 +1,17 @@
 {
+    use crate::toolbar_action::icons;
+
     let refresh = {
         let button = gtk::Button::new();
-        button.set_child(Some(&gtk::Image::from_icon_name("library-refresh-symbolic")));
+        button.set_child(Some(&gtk::Image::from_icon_name(icons::REFRESH_LIBRARY)));
         button
     };
     refresh.set_tooltip_text(Some("Refresh library"));
 
     let sort_button = gtk::Button::new();
     let sort_icon = gtk::Image::from_icon_name(match sort.get().direction {
-        SortDirection::Ascending => "view-sort-ascending-symbolic",
-        SortDirection::Descending => "view-sort-descending-symbolic",
+        SortDirection::Ascending => icons::SORT_ASCENDING,
+        SortDirection::Descending => icons::SORT_DESCENDING,
     });
     sort_button.set_child(Some(&sort_icon));
     sort_button.set_tooltip_text(Some("Sort photos"));
@@ -195,8 +197,8 @@
             };
             sort.set(value);
             sort_icon.set_icon_name(match direction {
-                SortDirection::Ascending => Some("view-sort-ascending-symbolic"),
-                SortDirection::Descending => Some("view-sort-descending-symbolic"),
+                SortDirection::Ascending => Some(icons::SORT_ASCENDING),
+                SortDirection::Descending => Some(icons::SORT_DESCENDING),
             });
             if let Err(error) = db::set_setting(
                 &connection.borrow(),
@@ -481,7 +483,7 @@
     // single selection. It belongs to All Photos, so it shares the date
     // browser's visibility gate (set wherever the view changes).
     let focus_mode_button = crate::toolbar_action::toggle(
-        "focus-windows-symbolic",
+        icons::FOCUS_MODE,
         "Focus mode",
         "Focus mode: dim all but one photo",
     );
@@ -534,7 +536,7 @@
     header_tools.append(&rating_view_separator);
     header_tools.append(&info.view_toggle);
     info.append_menu_action(&settings, "Appearance");
-    let screensaver = gtk::Button::from_icon_name("media-playback-start-symbolic");
+    let screensaver = gtk::Button::from_icon_name(icons::SCREENSAVER);
     screensaver.set_tooltip_text(Some("Photo screensaver · Picasa & iPhoto"));
     screensaver.add_css_class("flat");
     info.append_utility(&screensaver, "Screensaver");
@@ -558,7 +560,7 @@
     // Each tool keeps its own handlers, popovers and Top-bar visibility.
     {
         let header_overflow =
-            crate::toolbar_action::menu("view-more-symbolic", "More tools", "More tools");
+            crate::toolbar_action::menu(icons::MORE, "More tools", "More tools");
         header_overflow.set_visible(false);
         let overflow_popover = gtk::Popover::new();
         overflow_popover.set_cascade_popdown(true);
@@ -714,7 +716,7 @@
     }
     info.append_menu_action(&refresh, "Refresh library");
     let help = gtk::Button::builder()
-        .icon_name("help-about-symbolic")
+        .icon_name(icons::HELP)
         .tooltip_text("Help")
         .action_name("win.getting-started")
         .build();
@@ -723,7 +725,7 @@
     info.append_menu_action(&help, "Help");
     // Libraries: one click lists every registered library and switches to
     // the chosen one through the same switcher as Settings → Database.
-    let libraries = gtk::Button::from_icon_name("x-office-address-book-symbolic");
+    let libraries = gtk::Button::from_icon_name(icons::LIBRARIES);
     libraries.set_tooltip_text(Some("Switch library"));
     libraries.update_property(&[gtk::accessible::Property::Label("Libraries")]);
     libraries.add_css_class("flat");

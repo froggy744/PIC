@@ -2022,7 +2022,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     grid_surface.append(&gallery_scroll_stack);
 
     let date_browser_button = crate::toolbar_action::toggle(
-        "x-office-calendar-symbolic",
+        crate::toolbar_action::icons::CALENDAR,
         "Date browser",
         "Browse photos by year and month",
     );

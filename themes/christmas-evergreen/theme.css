@@ -953,7 +953,9 @@ button.album-card.framed-album-card:hover { opacity: 0.90; }
 }
 
 /* ---- Metadata filter panel ---- */
-.metadata-filter-panel { background-color: @pic_panel; }
+/* The panel is dark chrome over the light photo surface, like its ALL view.
+   Painted on the body box: shared CSS keeps the panel root transparent. */
+.metadata-filter-panel > .metadata-filter-body { background-color: @pic_panel; }
 .metadata-filter-panel,
 .metadata-filter-panel label,
 .metadata-filter-value-choices checkbutton,
@@ -1235,7 +1237,7 @@ dialog .boxed-list, .scrapbook-inspector-page .boxed-list {
 .scrapbook-inspector-page { box-shadow: inset 1px 0 0 @pic_gold_line; }
 .scrapbook-inspector-page .scrapbook-inspector-preview,
 .scrapbook-inspector-page .properties-preview { background: @pic_photo_tile; }
-.metadata-filter-panel { background-color: @pic_panel; box-shadow: inset 0 -1px 0 @pic_gold_line; }
+.metadata-filter-panel > .metadata-filter-body { background-color: @pic_panel; box-shadow: inset 0 -1px 0 @pic_gold_line; }
 
 /* Ivory slider knobs with a gold rim. */
 scale slider {

@@ -24,6 +24,11 @@ button.metadata-header-toggle.metadata-filter-active:not(:checked) {
 .metadata-filter-panel .metadata-filter-toolbar {
     min-height: 32px;
 }
+/* The panel's inset. Padding, not widget margins, so a theme that gives the
+   panel its own surface (the Christmas themes) paints edge to edge. */
+.metadata-filter-panel > .metadata-filter-body {
+    padding: 8px 12px 10px 12px;
+}
 /* ALL is a mode switch, not an individual filter or a "select everything"
    command. It stays visible in both metadata presentation modes. */
 .metadata-filter-panel button.metadata-filter-all {

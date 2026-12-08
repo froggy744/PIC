@@ -340,6 +340,7 @@
     rating_filter_button.set_icon_name(match rating_filter.get() {
         RatingFilter::All => "starred-symbolic",
         RatingFilter::Corrupt => "dialog-warning-symbolic",
+        RatingFilter::Missing => "image-missing-symbolic",
         _ => "starred-symbolic",
     });
     // The sidebar rating destinations ignore this filter, so the button is
@@ -380,6 +381,7 @@
     let rating_five = gtk::CheckButton::with_label("★★★★★ 5");
     let corrupt_filter = gtk::CheckButton::with_label("Corrupt");
     let offline_filter = gtk::CheckButton::with_label("Offline");
+    let missing_filter = gtk::CheckButton::with_label("Missing");
     let online_filter = gtk::CheckButton::with_label("Online");
     for button in [
         &rating_all_stars,
@@ -391,6 +393,7 @@
         &rating_five,
         &corrupt_filter,
         &offline_filter,
+        &missing_filter,
         &online_filter,
     ] {
         button.set_group(Some(&rating_clear));
@@ -406,6 +409,7 @@
         RatingFilter::Five => rating_five.set_active(true),
         RatingFilter::Corrupt => corrupt_filter.set_active(true),
         RatingFilter::Offline => offline_filter.set_active(true),
+        RatingFilter::Missing => missing_filter.set_active(true),
         RatingFilter::Online => online_filter.set_active(true),
     }
     for button in [
@@ -419,6 +423,7 @@
         &rating_five,
         &corrupt_filter,
         &offline_filter,
+        &missing_filter,
         &online_filter,
     ] {
         rating_filter_box.append(button);
@@ -442,6 +447,7 @@
             rating_filter_button.set_icon_name(match value {
                 RatingFilter::All => "starred-symbolic",
                 RatingFilter::Corrupt => "dialog-warning-symbolic",
+                RatingFilter::Missing => "image-missing-symbolic",
                 _ => "starred-symbolic",
             });
             rating_filter_button.set_tooltip_text(Some(rating_filter_tooltip(filter.get(), value)));
@@ -469,6 +475,7 @@
     connect_rating_filter(&rating_five, RatingFilter::Five);
     connect_rating_filter(&corrupt_filter, RatingFilter::Corrupt);
     connect_rating_filter(&offline_filter, RatingFilter::Offline);
+    connect_rating_filter(&missing_filter, RatingFilter::Missing);
     connect_rating_filter(&online_filter, RatingFilter::Online);
 
     rating_filter_popover.set_child(Some(&rating_filter_box));
@@ -524,6 +531,7 @@
                 ("5", rating_five.clone()),
                 ("corrupt", corrupt_filter.clone()),
                 ("offline", offline_filter.clone()),
+                ("missing", missing_filter.clone()),
                 ("online", online_filter.clone()),
             ];
             Rc::new(move |key| {

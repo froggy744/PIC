@@ -165,8 +165,9 @@ fn limit_recently_added(connection: &Connection, filter: SidebarFilter, photos: 
     photos.truncate(db::recently_added_limit(connection));
 }
 
-/// The Files choice (Online, Offline, Corrupt) SQL cannot express, checked on
-/// the loaded photos. Stored ratings are already in the query.
+/// The Files choice (Online, Offline, Missing, Corrupt) SQL cannot express,
+/// checked on the loaded photos. Stored ratings are already in the query.
+/// Runs on the list's worker thread: Missing and Corrupt touch the disk.
 fn apply_files_check(photos: &mut Vec<db::Photo>, scope: &db::BrowseScope) {
     match scope.files_check() {
         Some(RatingFilter::Online) => {
@@ -174,6 +175,16 @@ fn apply_files_check(photos: &mut Vec<db::Photo>, scope: &db::BrowseScope) {
         }
         Some(RatingFilter::Offline) => {
             photos.retain(|photo| !crate::source::folder_available(photo.folder_id));
+        }
+        Some(RatingFilter::Missing) => {
+            // The Missing badge's rule (`grid/tile.rs`): only a photo whose
+            // imported source is reachable can be missing; an offline one
+            // keeps "!" and its original is never probed.
+            photos.retain(|photo| {
+                crate::source::folder_available(photo.folder_id)
+                    && !photo.path.is_empty()
+                    && !crate::source::file_available(&photo.path)
+            });
         }
         Some(RatingFilter::Corrupt) => {
             photos.retain(|photo| {
@@ -313,6 +324,41 @@ mod tests {
         c.execute("UPDATE folders SET raw_jpeg_pair_count=1 WHERE id=1", []).unwrap();
         let stream = photo_list(&c, &view(&c, SidebarFilter::Folder(1))).unwrap();
         assert_eq!(stream.pair_folders, HashSet::from([1]));
+    }
+
+    #[test]
+    fn missing_filter_keeps_absent_originals_of_reachable_sources_only() {
+        let directory = std::env::temp_dir().join(format!("pic-missing-filter-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let present = directory.join("present.jpg");
+        std::fs::write(&present, [0xff, 0xd8, 0xff, 0xe0]).unwrap();
+        let gone = directory.join("gone.jpg");
+        let offline = directory.join("offline/away.jpg");
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(db::SCHEMA).unwrap();
+        c.execute_batch("INSERT INTO folders(id,path,name) VALUES (1,'/online','online'),(2,'/offline','offline');")
+            .unwrap();
+        for (id, folder, path) in [(1, 1, &present), (2, 1, &gone), (3, 2, &offline)] {
+            c.execute(
+                "INSERT INTO photos(id,folder_id,path) VALUES (?1,?2,?3)",
+                rusqlite::params![id, folder, path.to_str().unwrap()],
+            )
+            .unwrap();
+        }
+        // Folder 2's imported source is unreachable: its photo is Offline, not Missing.
+        crate::source::replace_folder_availability(std::collections::HashMap::from([(1, true), (2, false)]));
+        db::set_setting(&c, RATING_FILTER_SETTING_KEY, "missing").unwrap();
+        let missing = ids(&c, &view(&c, SidebarFilter::All));
+        db::set_setting(&c, RATING_FILTER_SETTING_KEY, "offline").unwrap();
+        let offline_ids = ids(&c, &view(&c, SidebarFilter::All));
+        db::set_setting(&c, RATING_FILTER_SETTING_KEY, "online").unwrap();
+        let mut online = ids(&c, &view(&c, SidebarFilter::All));
+        online.sort_unstable();
+        crate::source::replace_folder_availability(std::collections::HashMap::new());
+        std::fs::remove_dir_all(directory).unwrap();
+        assert_eq!(missing, [2]);
+        assert_eq!(offline_ids, [3]);
+        assert_eq!(online, [1, 2]);
     }
 
     #[test]

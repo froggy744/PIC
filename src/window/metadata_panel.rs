@@ -228,10 +228,10 @@ impl MetadataPanel {
         // Metadata options never occupy photo-grid space until the header toggle is used.
         root.set_visible(false);
         let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        body.set_margin_start(12);
-        body.set_margin_end(12);
-        body.set_margin_top(8);
-        body.set_margin_bottom(10);
+        // Its inset is CSS padding (metadata_filter_layout.css), so a theme
+        // can paint the whole panel through this box: the shared compact-row
+        // rule keeps the root itself transparent above every theme.
+        body.add_css_class("metadata-filter-body");
         root.append(&body);
 
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -1311,7 +1311,12 @@ impl MetadataPanel {
                 list.remove(&child);
             }
             let current = (self.scope)().toolbar_rating().key();
-            for (label, key) in [("Online", "online"), ("Offline", "offline"), ("Corrupt photos", "corrupt")] {
+            for (label, key) in [
+                ("Online", "online"),
+                ("Offline", "offline"),
+                ("Missing", "missing"),
+                ("Corrupt photos", "corrupt"),
+            ] {
                 let check = gtk::CheckButton::with_label(label);
                 check.set_active(current == key);
                 let weak = Rc::downgrade(self);

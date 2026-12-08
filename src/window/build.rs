@@ -525,7 +525,10 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             let sort = sort.clone();
             let rating_filter = rating_filter.clone();
             let refresh_filtered_gallery: Rc<dyn Fn()> = Rc::new(move || {
-                if matches!(rating_filter.get(), RatingFilter::Offline | RatingFilter::Online) {
+                if matches!(
+                    rating_filter.get(),
+                    RatingFilter::Offline | RatingFilter::Missing | RatingFilter::Online
+                ) {
                     if let Some(gallery) = gallery_for_filter.borrow().upgrade() {
                         refresh_grid(&connection_for_filter, filter.get(), &search.borrow(), sort.get(), &gallery);
                     }

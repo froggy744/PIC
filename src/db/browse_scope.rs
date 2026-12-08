@@ -15,7 +15,7 @@ use rusqlite::types::Value;
 /// library switch). [`BrowseScope::load`] is its only reader.
 pub const RATING_SETTING: &str = "photo-rating-filter";
 
-/// The toolbar rating choice. The Files choices (Corrupt, Offline, Online)
+/// The toolbar rating choice. The Files choices (Corrupt, Offline, Missing, Online)
 /// share the control but are not stored ratings: SQL cannot express them, so
 /// they are checked on the loaded photos instead (see [`BrowseScope::files_check`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,6 +31,9 @@ pub enum RatingFilter {
     Five,
     Corrupt,
     Offline,
+    /// The original file is gone while its imported source is reachable
+    /// (the gallery's Missing badge; an offline source is Offline instead).
+    Missing,
     Online,
 }
 
@@ -47,6 +50,7 @@ impl RatingFilter {
             Self::Five => "5",
             Self::Corrupt => "corrupt",
             Self::Offline => "offline",
+            Self::Missing => "missing",
             Self::Online => "online",
         }
     }
@@ -64,6 +68,7 @@ impl RatingFilter {
             "5" => Self::Five,
             "corrupt" => Self::Corrupt,
             "offline" => Self::Offline,
+            "missing" => Self::Missing,
             "online" => Self::Online,
             _ => Self::All,
         }
@@ -82,9 +87,9 @@ impl RatingFilter {
         }
     }
 
-    /// Corrupt, Offline and Online: not stored ratings, checked on the photos.
+    /// Corrupt, Offline, Missing and Online: not stored ratings, checked on the photos.
     pub fn is_files_choice(self) -> bool {
-        matches!(self, Self::Corrupt | Self::Offline | Self::Online)
+        matches!(self, Self::Corrupt | Self::Offline | Self::Missing | Self::Online)
     }
 
     /// The SQL condition on `{alias}.rating`; "1" for All and the Files choices.
@@ -110,6 +115,7 @@ impl RatingFilter {
             Self::Five => "Rating filter: 5 stars",
             Self::Corrupt => "Filter: Corrupt photos",
             Self::Offline => "Filter: Offline photos",
+            Self::Missing => "Filter: Missing originals",
             Self::Online => "Filter: Online photos",
         }
     }
@@ -349,7 +355,7 @@ mod tests {
 
     #[test]
     fn files_choices_are_checked_on_photos_and_never_in_sql() {
-        for rating in [RatingFilter::Corrupt, RatingFilter::Offline, RatingFilter::Online] {
+        for rating in [RatingFilter::Corrupt, RatingFilter::Offline, RatingFilter::Missing, RatingFilter::Online] {
             assert_eq!(rating.sql("p"), "1");
             assert_eq!(scope(Destination::AllPhotos, rating).files_check(), Some(rating));
             assert_eq!(scope(Destination::Ratings, rating).files_check(), None);
@@ -360,7 +366,7 @@ mod tests {
     #[test]
     fn rating_keys_round_trip_and_read_saved_rule_spellings() {
         use RatingFilter::*;
-        for rating in [All, AllStars, Unrated, One, Two, Three, Four, Five, Corrupt, Offline, Online] {
+        for rating in [All, AllStars, Unrated, One, Two, Three, Four, Five, Corrupt, Offline, Missing, Online] {
             assert_eq!(RatingFilter::from_key(rating.key()), rating);
         }
         // Smart Album rules may hold "0"; the setting may hold "" or junk.

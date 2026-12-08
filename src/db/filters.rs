@@ -395,7 +395,7 @@ pub struct AlbumRules {
 /// What [`AlbumRules::capture`] could not keep from the browsing filters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Unsaved {
-    /// The Files choice (Online, Offline or Corrupt photos), when one was active.
+    /// The Files choice (Online, Offline, Missing or Corrupt photos), when one was active.
     pub files: Option<&'static str>,
 }
 
@@ -411,6 +411,7 @@ impl AlbumRules {
         let files = match rating {
             super::RatingFilter::Online => Some("Online"),
             super::RatingFilter::Offline => Some("Offline"),
+            super::RatingFilter::Missing => Some("Missing"),
             super::RatingFilter::Corrupt => Some("Corrupt photos"),
             _ => None,
         };

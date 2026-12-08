@@ -115,6 +115,39 @@ The quick filter panel's provider sits at +15 so its geometry beats theme button
 
 Rule (candidate 51): a shared provider above the themes sets geometry only and takes its colours from named colours like these. Source: `src/css/components/quick_filter_colours.css`.
 
+### Toolbar actions
+
+The icon buttons of the top header tools and the bottom InfoBar (and the
+actions moved into their More menus) are **toolbar actions**, built by
+`src/toolbar_action.rs`. Their provider, `toolbar_actions.css`, sits at +12,
+above every theme, and owns their geometry: a 34×34 box, a 16 px symbolic
+glyph, a 4 px gap between neighbours, vertical centring in the bar, and a 6 px
+radius (the Corner Style setting may change it). The InfoBar Rating button is
+wider because it shows the rating; its height is the same. A theme cannot
+change this geometry; it keeps owning the bar itself (height, background,
+text colour), and the buttons stay centred whatever the bar height.
+
+Toolbar actions are flat by default. A theme may give them an appearance of
+its own with these named colours, whose defaults sit at -1, below every theme
+(`currentColor` is the bar's text colour at the button):
+
+| Name | Default | Used for |
+| --- | --- | --- |
+| `pic_toolbar_bg` | `transparent` | the resting button surface |
+| `pic_toolbar_border` | `transparent` | the resting 1 px border |
+| `pic_toolbar_hover_bg` | `alpha(currentColor, 0.10)` | hovered buttons |
+| `pic_toolbar_active_bg` | `alpha(currentColor, 0.16)` | pressed buttons |
+| `pic_toolbar_checked_bg` | `alpha(@accent_bg_color, 0.19)` | checked toggles, open menus, Properties shown |
+| `pic_toolbar_checked_border` | `alpha(@accent_bg_color, 0.32)` | their border |
+| `pic_toolbar_focus` | `@accent_bg_color` | keyboard focus outline |
+
+Rules on `.photo-action-button`, `.favorite-btn`, `.rating-btn` or
+`.one-to-one-btn` that set a background, border, radius or size have no effect
+on the bar buttons; use the colours above. Image-level rules (for example
+`.favorite-btn.active image { color: … }`) still apply. Native window controls
+are not toolbar actions and stay theme/native owned. Check a theme with
+`scripts/test-toolbar-actions.sh [SCREENSHOT_DIR] [THEME…]`.
+
 ## Shipped themes
 
 Theme folder names are stable saved ids. The current shipped folders are

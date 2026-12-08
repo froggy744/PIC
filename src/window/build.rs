@@ -2021,10 +2021,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     grid_surface.append(&gallery.group_header);
     grid_surface.append(&gallery_scroll_stack);
 
-    let date_browser_button = gtk::ToggleButton::new();
-    date_browser_button.set_icon_name("x-office-calendar-symbolic");
-    date_browser_button.set_tooltip_text(Some("Browse photos by year and month"));
-    date_browser_button.add_css_class("pic-header-action");
+    let date_browser_button = crate::toolbar_action::toggle(
+        "x-office-calendar-symbolic",
+        "Date browser",
+        "Browse photos by year and month",
+    );
     date_browser_button.set_visible(filter.get() == sidebar::SidebarFilter::All);
     let date_browser_snapshot: Rc<RefCell<Option<grid::DateBrowserSnapshot>>> = Rc::new(RefCell::new(None));
     let date_browser_resume = Rc::new(RefCell::new(None::<(Option<(i32, u32)>, Option<i64>)>));

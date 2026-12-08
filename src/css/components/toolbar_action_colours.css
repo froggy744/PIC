@@ -1,0 +1,12 @@
+/* Toolbar action colours (candidate 52). `toolbar_actions.css` sits at +12
+   so its geometry beats theme button styles, which means it must not decide
+   colours itself. It reads these named colours instead; they are defined
+   here, below every theme, so a theme can redefine any of them in its own
+   theme.css. `currentColor` is the bar's text colour at the button. */
+@define-color pic_toolbar_bg transparent;
+@define-color pic_toolbar_border transparent;
+@define-color pic_toolbar_hover_bg alpha(currentColor, 0.10);
+@define-color pic_toolbar_active_bg alpha(currentColor, 0.16);
+@define-color pic_toolbar_checked_bg alpha(@accent_bg_color, 0.19);
+@define-color pic_toolbar_checked_border alpha(@accent_bg_color, 0.32);
+@define-color pic_toolbar_focus @accent_bg_color;

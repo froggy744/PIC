@@ -1,0 +1,87 @@
+/* PIC toolbar actions (candidate 52): the top header tools and the bottom
+ * InfoBar, including actions moved into the More menu. Built by
+ * `src/toolbar_action.rs`, which gives every action the class
+ * `pic-toolbar-action`, `valign: center` and a native image-button.
+ *
+ * This provider sits at +12, above every theme, so it owns geometry:
+ * a 34×34 box (32 px content + 1 px border), a 16 px glyph and a 6 px
+ * radius (the Corner Style setting at +13 may change the radius). It sets no
+ * colours of its own: it reads the `pic_toolbar_*` named colours defined in
+ * `toolbar_action_colours.css` at -1, which a theme may redefine with
+ * `@define-color`. A wider control (the InfoBar Rating, which shows its
+ * value) keeps its natural width; the height is the same.
+ *
+ * GtkMenuButton is a wrapper around a real button. Style the inner button
+ * only, so the wrapper never paints a second surface.
+ */
+button.pic-toolbar-action,
+menubutton.pic-toolbar-action > button {
+    min-width: 32px;
+    min-height: 32px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid @pic_toolbar_border;
+    border-radius: 6px;
+    color: inherit;
+    background: @pic_toolbar_bg;
+    background-image: none;
+    box-shadow: none;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+menubutton.pic-toolbar-action {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    background-image: none;
+    box-shadow: none;
+}
+button.pic-toolbar-action image,
+menubutton.pic-toolbar-action > button image {
+    -gtk-icon-size: 16px;
+}
+button.pic-toolbar-action:hover,
+menubutton.pic-toolbar-action > button:hover {
+    background: @pic_toolbar_hover_bg;
+}
+button.pic-toolbar-action:active,
+menubutton.pic-toolbar-action > button:active {
+    background: @pic_toolbar_active_bg;
+}
+button.pic-toolbar-action:checked,
+button.pic-toolbar-action:checked:hover,
+button.pic-toolbar-action.properties-active,
+menubutton.pic-toolbar-action > button:checked,
+menubutton.pic-toolbar-action > button:checked:hover {
+    border-color: @pic_toolbar_checked_border;
+    background: @pic_toolbar_checked_bg;
+}
+button.pic-toolbar-action:focus-visible,
+menubutton.pic-toolbar-action > button:focus-visible {
+    outline: 2px solid @pic_toolbar_focus;
+    outline-offset: -2px;
+}
+button.pic-toolbar-action:disabled,
+menubutton.pic-toolbar-action > button:disabled {
+    opacity: 0.45;
+}
+
+.photo-actions-menu .photo-actions-menu-row {
+    border-radius: 8px;
+    transition: background-color 140ms ease;
+}
+.photo-actions-menu .photo-actions-menu-row:hover,
+.photo-actions-menu .photo-actions-menu-row:focus-within {
+    background-color: alpha(@theme_fg_color, 0.09);
+}
+
+/* The menu button contains a GTK button which needs its own surface style. */
+.metadata-filter-panel menubutton.metadata-column-menu > button {
+    background: transparent;
+    background-image: none;
+    border: 0;
+    box-shadow: none;
+}
+.metadata-filter-panel menubutton.metadata-column-menu > button:hover {
+    background-color: alpha(@accent_bg_color, 0.12);
+}

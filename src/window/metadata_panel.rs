@@ -212,7 +212,7 @@ impl MetadataPanel {
         button.add_css_class("metadata-filter-toggle");
         button.add_css_class("metadata-header-toggle");
         button.set_tooltip_text(Some("Show or hide photo filters"));
-        button.update_property(&[gtk::accessible::Property::Label("Filters")]);
+        crate::toolbar_action::adopt(&button, "Filters");
         // Icon-only beside Sort and the existing rating button in the top bar.
         let title = gtk::Box::new(gtk::Orientation::Horizontal, 3);
         title.set_halign(gtk::Align::Center);

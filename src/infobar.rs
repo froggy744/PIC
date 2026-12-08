@@ -7,6 +7,7 @@ use gtk4 as gtk;
 
 use crate::photo_capabilities::PhotoKind;
 use crate::photo_object::PhotoObject;
+use crate::toolbar_action;
 
 #[path = "infobar_presentation.rs"]
 pub(crate) mod presentation;
@@ -121,8 +122,8 @@ impl InfoBar {
         self.properties_button.set_sensitive(enabled);
     }
 
-    pub fn append_utility(&self, button: &gtk::Button) {
-        configure_action_button(button);
+    pub fn append_utility(&self, button: &gtk::Button, name: &str) {
+        configure_action_button(button, name);
         self.utilities.append(button);
         self.utilities.set_visible(true);
     }
@@ -148,7 +149,7 @@ impl InfoBar {
     }
 
     fn append_menu_action_with_default(&self, button: &gtk::Button, title: &str, shown_by_default: bool) {
-        configure_action_button(button);
+        configure_action_button(button, title);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         row.add_css_class("photo-actions-menu-row");
         row.set_height_request(34);
@@ -310,18 +311,22 @@ impl InfoBar {
         selection_count.set_hexpand(false);
         selection_controls.append(&selection_count);
 
-        let selection_clear = gtk::Button::from_icon_name("edit-clear-all-symbolic");
-        selection_clear.set_tooltip_text(Some("Clear selected photos"));
-        selection_clear.add_css_class("flat");
+        let selection_clear = action_button(
+            "edit-clear-all-symbolic",
+            "Clear selection",
+            "Clear selected photos",
+        );
         selection_controls.append(&selection_clear);
         let trailing = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         trailing.append(&selection_controls);
-        let properties_button = gtk::Button::from_icon_name("sidebar-show-right-symbolic");
-        configure_action_button(&properties_button);
-        properties_button.set_tooltip_text(Some("Show or hide photo properties"));
+        let properties_button = action_button(
+            "sidebar-show-right-symbolic",
+            "Properties",
+            "Show or hide photo properties",
+        );
         properties_button.add_css_class("properties-toggle");
         layout.set_end_widget(Some(&trailing));
-        let selection_actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let selection_actions = gtk::Box::new(gtk::Orientation::Horizontal, toolbar_action::SPACING);
         selection_actions.set_visible(false);
         layout.set_center_widget(Some(&selection_actions));
         let selection_mode = Rc::new(Cell::new(false));
@@ -393,15 +398,13 @@ impl InfoBar {
         }
         metadata.append(&details);
 
-        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let actions = toolbar_action::row();
         actions.set_hexpand(false);
         actions.set_halign(gtk::Align::End);
         actions.set_valign(gtk::Align::Center);
 
-        let favorite = gtk::Button::from_icon_name("emote-love-symbolic");
-        configure_action_button(&favorite);
+        let favorite = action_button("emote-love-symbolic", "Favourite", "Add to Favourites");
         favorite.add_css_class("favorite-btn");
-        favorite.set_tooltip_text(Some("Add to Favourites"));
 
         let rating = gtk::MenuButton::new();
         // Keep the rating visible in the InfoBar (including lightbox) without
@@ -420,8 +423,7 @@ impl InfoBar {
         rating_value.add_css_class("rating-value");
         rating_content.append(&rating_value);
         rating.set_child(Some(&rating_content));
-        rating.set_has_frame(false);
-        configure_action_button(&rating);
+        configure_action_button(&rating, "Rating");
         rating.add_css_class("rating-btn");
         rating.set_tooltip_text(Some("Rate photo"));
         rating.set_direction(gtk::ArrowType::Up);
@@ -450,25 +452,23 @@ impl InfoBar {
         rating_popover.set_child(Some(&rating_box));
         rating.set_popover(Some(&rating_popover));
 
-        let edit = gtk::Button::from_icon_name("display-brightness-symbolic");
-        configure_action_button(&edit);
-        edit.set_tooltip_text(Some("Open or close photo editor"));
+        let edit = action_button("display-brightness-symbolic", "Edit", "Open or close photo editor");
         // Draw is used most, so it gets the pencil and opens straight there.
-        let draw = gtk::Button::from_icon_name("document-edit-symbolic");
-        configure_action_button(&draw);
-        draw.set_tooltip_text(Some("Draw on the photo"));
+        let draw = action_button("document-edit-symbolic", "Draw", "Draw on the photo");
 
-        let collage = gtk::Button::from_icon_name("view-grid-symbolic");
-        configure_action_button(&collage);
-        collage.set_tooltip_text(Some("Start a new blank collage"));
-        let compare = gtk::Button::from_icon_name("view-dual-symbolic");
-        configure_action_button(&compare);
-        compare.set_tooltip_text(Some(
+        let collage = action_button("view-grid-symbolic", "Collage", "Start a new blank collage");
+        let compare = action_button(
+            "view-dual-symbolic",
+            "Compare",
             "Compare photos side by side (Shift+C): the selected ones, or this one with the rest of the view",
-        ));
+        );
         let photo_layout = Rc::new(Cell::new(crate::grid::PhotoLayout::Grid));
-        let view_toggle = gtk::Button::from_icon_name("collage-smart-mosaic-symbolic");
-        view_toggle.set_tooltip_text(Some("Switch to Photo Wall"));
+        // Lives in the header tools (`window/toolbar.rs`), not in this bar.
+        let view_toggle = toolbar_action::icon(
+            "collage-smart-mosaic-symbolic",
+            "Photo layout",
+            "Switch to Photo Wall",
+        );
         let layout_for_toggle = photo_layout.clone();
         view_toggle.connect_clicked(move |button| {
             use crate::grid::PhotoLayout;
@@ -496,11 +496,7 @@ impl InfoBar {
         });
         view_toggle.add_controller(right_click);
 
-        let add_to_album = gtk::MenuButton::new();
-        add_to_album.set_icon_name("folder-new-symbolic");
-        add_to_album.set_has_frame(false);
-        configure_action_button(&add_to_album);
-        add_to_album.set_tooltip_text(Some("Add to Album"));
+        let add_to_album = toolbar_action::menu("folder-new-symbolic", "Add to Album", "Add to Album");
 
         // Direct grid-size slider; keep the trough free of overlay widgets
         // so pointer motion and dragging stay with GtkScale.
@@ -527,31 +523,23 @@ impl InfoBar {
         grid_zoom.add_controller(grid_zoom_reset.clone());
 
         let one_to_one = gtk::ToggleButton::with_label("1:1");
-        configure_action_button(&one_to_one);
+        configure_action_button(&one_to_one, "Actual size");
         one_to_one.add_css_class("one-to-one-btn");
         one_to_one.set_tooltip_text(Some("Show at 100% (1:1)"));
 
-        let rotate = gtk::Button::from_icon_name("object-rotate-right-symbolic");
-        configure_action_button(&rotate);
-        rotate.set_tooltip_text(Some(
+        let rotate = action_button(
+            "object-rotate-right-symbolic",
+            "Rotate",
             "Rotate clockwise (right-click to rotate counter-clockwise)",
-        ));
+        );
 
-        let export = gtk::Button::from_icon_name("document-save-symbolic");
-        configure_action_button(&export);
-        export.set_tooltip_text(Some("Export photo"));
+        let export = action_button("document-save-symbolic", "Export", "Export photo");
 
-        let import_photos = gtk::Button::from_icon_name("media-flash-symbolic");
-        configure_action_button(&import_photos);
-        import_photos.set_tooltip_text(Some("Import photos from camera or SD card"));
+        let import_photos = action_button("media-flash-symbolic", "Import", "Import photos from camera or SD card");
 
-        let more = gtk::Button::from_icon_name("emblem-system-symbolic");
-        configure_action_button(&more);
-        more.set_tooltip_text(Some("Settings"));
+        let more = action_button("emblem-system-symbolic", "Settings", "Settings");
 
-        let print = gtk::Button::from_icon_name("document-print-symbolic");
-        configure_action_button(&print);
-        print.set_tooltip_text(Some("Print photo"));
+        let print = action_button("document-print-symbolic", "Print", "Print photo");
 
         actions.append(&grid_zoom);
         actions.append(&favorite);
@@ -570,12 +558,9 @@ impl InfoBar {
         actions.append(&print);
         // Move the same controls into a labelled drawer on compact windows.
         // Reusing them preserves their signal handlers, sensitivity and menus.
-        let overflow = gtk::MenuButton::new();
-        overflow.set_icon_name("view-more-symbolic");
-        overflow.set_tooltip_text(Some("More photo actions"));
+        let overflow =
+            toolbar_action::menu("view-more-symbolic", "More photo actions", "More photo actions");
         overflow.set_direction(gtk::ArrowType::Up);
-        overflow.set_has_frame(false);
-        configure_action_button(&overflow);
         overflow.add_css_class("photo-actions-overflow");
         let overflow_popover = gtk::Popover::new();
         overflow_popover.add_css_class("photo-actions-popover");
@@ -819,8 +804,7 @@ impl InfoBar {
         // also contains the option to collapse the toolbar for metadata.
         overflow.set_visible(true);
         actions.append(&overflow);
-        let utilities = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        utilities.set_valign(gtk::Align::Center);
+        let utilities = toolbar_action::row();
         utilities.set_visible(false);
         actions.insert_child_after(&utilities, Some(&print));
         let utility_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -2085,23 +2069,21 @@ fn labelled_strip_fits(strip: i32, side: i32, bar: i32) -> bool {
     strip + 2 * side <= bar
 }
 
-fn configure_action_button<W: IsA<gtk::Widget>>(button: &W) {
-    let widget = button.upcast_ref::<gtk::Widget>();
-    widget.set_size_request(34, 34);
-    widget.set_width_request(34);
-    widget.set_height_request(34);
-    widget.set_hexpand(false);
-    widget.set_vexpand(false);
-    widget.set_halign(gtk::Align::Center);
-    widget.set_valign(gtk::Align::Center);
-    // One hover geometry for normal buttons, toggles, and MenuButtons.
-    // The menu wrapper remains transparent; CSS styles its inner button.
-    widget.add_css_class("pic-toolbar-action");
+/// An InfoBar action: a toolbar action that also carries the
+/// `photo-action-button` hook the themes' More-menu rows style.
+fn action_button(icon: &str, name: &str, tooltip: &str) -> gtk::Button {
+    let button = toolbar_action::icon(icon, name, tooltip);
+    button.add_css_class("photo-action-button");
+    button
+}
+
+/// Make a button built elsewhere (or with a custom child) an InfoBar action.
+fn configure_action_button<W: IsA<gtk::Widget>>(button: &W, name: &str) {
+    toolbar_action::adopt(button, name);
     // MenuButton draws its own inner button. Giving its outer widget the
     // theme's action-button surface paints a second badge on hover.
-    if !widget.is::<gtk::MenuButton>() {
-        widget.add_css_class("flat");
-        widget.add_css_class("photo-action-button");
+    if !button.upcast_ref::<gtk::Widget>().is::<gtk::MenuButton>() {
+        button.add_css_class("photo-action-button");
     }
 }
 
@@ -2471,7 +2453,7 @@ mod layout_tests {
         let info = InfoBar::new();
         let screensaver = gtk::Button::from_icon_name("media-playback-start-symbolic");
         screensaver.set_tooltip_text(Some("Photo screensaver"));
-        info.append_utility(&screensaver);
+        info.append_utility(&screensaver, "Screensaver");
         // The photo toolbar sizes a window when it opens and the window then
         // keeps that size, so narrow the bar inside a wide window instead: a
         // spacer takes the rest once the (narrower) strip is shown.
@@ -2597,7 +2579,7 @@ mod layout_tests {
         let info = InfoBar::new();
         let screensaver = gtk::Button::from_icon_name("media-playback-start-symbolic");
         screensaver.set_tooltip_text(Some("Photo screensaver"));
-        info.append_utility(&screensaver);
+        info.append_utility(&screensaver, "Screensaver");
         let overflow = info.actions.last_child().unwrap();
         let window = gtk::Window::builder()
             .default_width(800)

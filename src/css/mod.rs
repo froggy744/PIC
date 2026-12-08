@@ -203,11 +203,21 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 11,
     );
 
-    // A single hover contract for top-bar and InfoBar action buttons must
-    // outrank the selected theme (+1/+3) and platform styling (+10).
-    // Native window controls and other app buttons remain untouched.
+    // Toolbar action colour defaults sit below every theme, so a theme's
+    // `@define-color pic_toolbar_*` wins over them (candidate 52).
+    let toolbar_action_colours = gtk::CssProvider::new();
+    toolbar_action_colours.load_from_string(include_str!("components/toolbar_action_colours.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &toolbar_action_colours,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION - 1,
+    );
+
+    // Toolbar action geometry (header tools and InfoBar, `crate::toolbar_action`)
+    // must outrank the selected theme (+1/+3/+7) and platform styling (+10);
+    // it reads the colours above. Native window controls remain untouched.
     let toolbar_actions = gtk::CssProvider::new();
-    toolbar_actions.load_from_string(include_str!("components/toolbar_action_consistency.css"));
+    toolbar_actions.load_from_string(include_str!("components/toolbar_actions.css"));
     gtk::style_context_add_provider_for_display(
         display,
         &toolbar_actions,

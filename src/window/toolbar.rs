@@ -470,22 +470,21 @@
             })
         },
     );
-    // Compact toolbar follows the bottom InfoBar's icon/target scale.
-    let header_tools = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    // The header tools are toolbar actions like the bottom InfoBar's
+    // (`crate::toolbar_action`): one geometry, one gap.
+    let header_tools = crate::toolbar_action::row();
     header_tools.add_css_class("pic-header-tools");
-    header_tools.set_valign(gtk::Align::Center);
     header_tools.set_margin_end(6);
-    sort_button.add_css_class("pic-header-action");
-    metadata_panel.button.add_css_class("pic-header-action");
-    rating_filter_button.add_css_class("pic-header-action");
-    info.view_toggle.add_css_class("pic-header-action");
+    crate::toolbar_action::adopt(&sort_button, "Sort");
+    crate::toolbar_action::adopt(&rating_filter_button, "Rating filter");
     // Focus mode: dims every photo but the one under the pointer or the
     // single selection. It belongs to All Photos, so it shares the date
     // browser's visibility gate (set wherever the view changes).
-    let focus_mode_button = gtk::ToggleButton::new();
-    focus_mode_button.set_icon_name("focus-windows-symbolic");
-    focus_mode_button.set_tooltip_text(Some("Focus mode: dim all but one photo"));
-    focus_mode_button.add_css_class("pic-header-action");
+    let focus_mode_button = crate::toolbar_action::toggle(
+        "focus-windows-symbolic",
+        "Focus mode",
+        "Focus mode: dim all but one photo",
+    );
     focus_mode_button.set_active(
         crate::settings::saved_bool(&connection.borrow(), db::FOCUS_MODE_SETTING_KEY)
             .unwrap_or(false),
@@ -538,7 +537,7 @@
     let screensaver = gtk::Button::from_icon_name("media-playback-start-symbolic");
     screensaver.set_tooltip_text(Some("Photo screensaver · Picasa & iPhoto"));
     screensaver.add_css_class("flat");
-    info.append_utility(&screensaver);
+    info.append_utility(&screensaver, "Screensaver");
     let parent_for_screensaver = window.downgrade();
     let connection_for_screensaver = connection.clone();
     let gallery_for_screensaver = gallery.clone();
@@ -558,12 +557,8 @@
     // then let Search shrink, so the header never stops the window shrinking.
     // Each tool keeps its own handlers, popovers and Top-bar visibility.
     {
-        let header_overflow = gtk::MenuButton::new();
-        header_overflow.set_icon_name("view-more-symbolic");
-        header_overflow.set_tooltip_text(Some("More tools"));
-        header_overflow.add_css_class("flat");
-        header_overflow.add_css_class("pic-header-action");
-        header_overflow.set_valign(gtk::Align::Center);
+        let header_overflow =
+            crate::toolbar_action::menu("view-more-symbolic", "More tools", "More tools");
         header_overflow.set_visible(false);
         let overflow_popover = gtk::Popover::new();
         overflow_popover.set_cascade_popdown(true);
@@ -632,7 +627,9 @@
                 .copied()
                 .filter(|&index| tools[index].0.get_visible())
                 .collect::<Vec<_>>();
-            let tool_width = |index: usize| tools[index].0.measure(gtk::Orientation::Horizontal, -1).0 + 2;
+            let tool_width = |index: usize| {
+                tools[index].0.measure(gtk::Orientation::Horizontal, -1).0 + crate::toolbar_action::SPACING
+            };
             let mut count = squeezed.get().min(order.len());
             let mut narrow = search_narrow.get();
             let mut spare = width - header.measure(gtk::Orientation::Horizontal, -1).0;

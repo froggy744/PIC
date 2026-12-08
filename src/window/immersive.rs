@@ -491,10 +491,11 @@ fn immersive_install_chrome_edge(
     }
     window.add_controller(immersive_edge_motion);
 
-    let immersive_button = gtk::Button::from_icon_name("view-fullscreen-symbolic");
-    immersive_button.add_css_class("flat");
-    immersive_button.add_css_class("pic-header-action");
-    immersive_button.set_tooltip_text(Some("Immersive Mode (I)"));
+    let immersive_button = crate::toolbar_action::icon(
+        "view-fullscreen-symbolic",
+        "Immersive Mode",
+        "Immersive Mode (I)",
+    );
     right_header.pack_end(&immersive_button);
 
     let (top_strip, top_revealer) = immersive_install_chrome_edge(

@@ -27,10 +27,30 @@ or size. Decorative theme headings and context-specific hierarchies may vary.
 | Disclosure | 12px |
 | Grid status badge | 18px |
 
-Toolbar and InfoBar actions target 34×34px, quick-filter actions 32–34px,
-sidebar header actions 28×28px and compact inline actions 28–30px. A 6px
-radius and 4px adjacent toolbar gap are the general targets; compact toolbar
-radii may range from 4–6px. CSS minimums, borders, padding and widget size
+### PIC toolbar standard
+
+The top header tools and the bottom InfoBar follow one standard, enforced in
+code rather than targeted:
+
+| Property | Value |
+| --- | --- |
+| Button box | 34×34 px (the InfoBar Rating is wider: it shows the value) |
+| Glyph | 16 px symbolic, Adwaita baseline |
+| Gap between neighbouring buttons | 4 px (`toolbar_action::SPACING`) |
+| Vertical position | centred in the bar; bar height stays theme-owned |
+| Radius | 6 px (Corner Style may change it) |
+| Rest state | flat; themes recolour through `pic_toolbar_*` named colours |
+| Accessible name | a short name per action; the tooltip is the description |
+
+Build every toolbar button with `crate::toolbar_action` (`icon`, `toggle`,
+`menu`, `row`, or `adopt` for a custom child); never set its size, spacing or
+surface colours at the call site or in a theme. Native window controls are
+outside the standard. The display test `toolbar_actions_share_one_geometry`
+(run per theme by `scripts/test-toolbar-actions.sh`) checks every rule above
+except the colours. Theme hooks: [Toolbar actions](../THEMES.md#toolbar-actions).
+
+Quick-filter actions target 32–34px, sidebar header actions 28×28px and
+compact inline actions 28–30px; compact radii may range from 4–6px. CSS minimums, borders, padding and widget size
 requests all contribute to allocation, so measure the rendered controls.
 Keep quick filters flat and single-row, and retain the distinct metadata
 explorer. Placeholders, preview images, photo content and screensaver artwork

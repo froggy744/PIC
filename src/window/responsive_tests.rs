@@ -1019,3 +1019,179 @@ fn toolbar_rating_filter_shows_it_is_off_in_ratings() {
     settle();
     let _ = std::fs::remove_file(&path);
 }
+
+/// Every toolbar action in the header and the InfoBar has the one geometry
+/// of `crate::toolbar_action` in the theme `PIC_TEST_THEME`: a 34 px tall
+/// box (34 wide, except the InfoBar Rating, which shows its value), a 16 px
+/// glyph, the shared gap to its neighbour and vertical centring in its bar;
+/// it takes keyboard focus, a toggle shows it is checked and a menu opens.
+/// `scripts/test-toolbar-actions.sh` runs it for every theme; with
+/// `PIC_TEST_SCREENSHOT=<dir>` it also saves `<dir>/<theme>.png`.
+#[test]
+#[ignore = "requires a GTK display; run individually for each PIC_TEST_THEME"]
+fn toolbar_actions_share_one_geometry() {
+    adw::init().unwrap();
+    // As `main` does at startup, so the screenshot shows PIC's own icons.
+    crate::register_bundled_icons();
+    gtk::IconTheme::for_display(&gtk::gdk::Display::default().unwrap())
+        .add_resource_path("/picrs/icons");
+    let theme = std::env::var("PIC_TEST_THEME").unwrap_or_else(|_| "PIC-Default".into());
+    let app = adw::Application::builder()
+        .application_id("io.pic.ToolbarActionsTest")
+        .build();
+    app.register(None::<&gio::Cancellable>).unwrap();
+    let directory = std::env::temp_dir().join(format!("pic-toolbar-actions-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let connection = db::open(&directory.join("library.db")).unwrap();
+    connection
+        .execute_batch(
+            "INSERT INTO photos (id, path, rating, width, height) VALUES \
+             (1, '/s/a.jpg', 3, 6000, 4000), (2, '/s/b.jpg', 0, 4000, 6000);",
+        )
+        .unwrap();
+    for (key, value) in [
+        ("appearance-theme", theme.as_str()),
+        (LAST_VIEW_SETTING_KEY, "all"),
+        (WINDOW_WIDTH_SETTING_KEY, "1600"),
+        (WINDOW_HEIGHT_SETTING_KEY, "900"),
+        (SIDEBAR_WIDTH_FRACTION_SETTING_KEY, "0.22"),
+        // Every InfoBar action in the bar, as a user can choose.
+        (
+            "infobar_visible_actions",
+            "[true,true,true,true,true,true,true,true,true,false,true,true]",
+        ),
+    ] {
+        db::set_setting(&connection, key, value).unwrap();
+    }
+    let window = build(&app, connection);
+    window.present();
+    settle();
+    for widget in descendants(window.upcast_ref()) {
+        if let Some(grid) = widget.downcast_ref::<gtk::GridView>() {
+            if let Some(model) = grid.model() {
+                model.select_item(0, true);
+            }
+        }
+    }
+    settle();
+
+    let all = descendants(window.upcast_ref());
+    let bar = |class: &str| {
+        all.iter()
+            .find(|widget| widget.has_css_class(class) && widget.is_mapped())
+            .unwrap_or_else(|| panic!("{theme}: no mapped .{class}"))
+            .clone()
+    };
+    let header = bar("layout-right-header");
+    let infobar = bar("photo-info-bar");
+    // The picture comes first, so a failing theme still leaves one.
+    if let Some(dir) = std::env::var_os("PIC_TEST_SCREENSHOT") {
+        let scale = window.scale_factor() as f32;
+        let (width, height) = (window.width(), window.height());
+        let paintable = gtk::WidgetPaintable::new(Some(&window));
+        let snapshot = gtk::Snapshot::new();
+        snapshot.scale(scale, scale);
+        paintable.snapshot(&snapshot, width as f64, height as f64);
+        let node = snapshot.to_node().unwrap();
+        let texture = window.native().unwrap().renderer().unwrap().render_texture(&node, None);
+        let path = std::path::Path::new(&dir).join(format!("{theme}.png"));
+        texture.save_to_png(&path).unwrap();
+        for (name, bar) in [("header", &header), ("infobar", &infobar)] {
+            let b = bar.compute_bounds(&window).unwrap();
+            eprintln!(
+                "SHOT {theme} {name} {} {} {} {} scale={scale}",
+                b.x(),
+                b.y(),
+                b.width(),
+                b.height()
+            );
+        }
+    }
+    let mut checked = 0;
+    for (name, bar) in [("header", &header), ("InfoBar", &infobar)] {
+        let b = bar.compute_bounds(&window).unwrap();
+        let actions: Vec<gtk::Widget> = descendants(bar)
+            .into_iter()
+            .filter(|widget| widget.has_css_class(crate::toolbar_action::CLASS) && widget.is_mapped())
+            .collect();
+        assert!(actions.len() >= 6, "{theme}: only {} {name} actions", actions.len());
+        for action in &actions {
+            let label = action.tooltip_text().map(|text| text.to_string()).unwrap_or_default();
+            let a = action.compute_bounds(&window).unwrap();
+            let wide = action.has_css_class("rating-btn");
+            assert_eq!(a.height(), 34.0, "{theme} {name} '{label}': height {}", a.height());
+            assert!(
+                if wide { a.width() >= 34.0 } else { a.width() == 34.0 },
+                "{theme} {name} '{label}': width {}",
+                a.width()
+            );
+            // One vertical centre for every action in the bar, whatever the
+            // theme's bar height and padding: none is stretched or offset.
+            let middle = a.y() + a.height() / 2.0;
+            let first = actions[0].compute_bounds(&window).unwrap();
+            let first_middle = first.y() + first.height() / 2.0;
+            assert!(
+                (middle - first_middle).abs() <= 0.5,
+                "{theme} {name} '{label}': centre {middle} vs {first_middle}"
+            );
+            if let Some(image) = descendants(action).into_iter().find(|child| child.is::<gtk::Image>()) {
+                let size = image.measure(gtk::Orientation::Horizontal, -1).1;
+                assert_eq!(size, 16, "{theme} {name} '{label}': glyph {size}");
+            }
+            let focus = action
+                .downcast_ref::<gtk::MenuButton>()
+                .and_then(|menu| menu.first_child())
+                .unwrap_or_else(|| action.clone());
+            assert!(focus.is_focusable(), "{theme} {name} '{label}': not focusable");
+            // The gap to the next toolbar action in the same row.
+            let mut next = action.next_sibling();
+            while let Some(widget) = next.as_ref().filter(|widget| !widget.is_mapped()) {
+                next = widget.next_sibling();
+            }
+            if let Some(next) = next.filter(|widget| widget.has_css_class(crate::toolbar_action::CLASS)) {
+                let n = next.compute_bounds(&window).unwrap();
+                let gap = n.x() - a.x() - a.width();
+                assert_eq!(
+                    gap,
+                    crate::toolbar_action::SPACING as f32,
+                    "{theme} {name} '{label}': gap {gap}"
+                );
+            }
+            checked += 1;
+        }
+        eprintln!(
+            "{theme} {name}: {} actions, bar {}x{}",
+            actions.len(),
+            b.width(),
+            b.height()
+        );
+    }
+
+    // A toggle shows its checked state; a menu button opens its menu.
+    let find = |tooltip: &str| {
+        descendants(&header)
+            .into_iter()
+            .find(|widget| widget.tooltip_text().is_some_and(|text| text.starts_with(tooltip)))
+            .unwrap_or_else(|| panic!("{theme}: no header action '{tooltip}'"))
+    };
+    let focus_mode = find("Focus mode").downcast::<gtk::ToggleButton>().unwrap();
+    focus_mode.set_active(!focus_mode.is_active());
+    settle();
+    assert_eq!(
+        focus_mode.state_flags().contains(gtk::StateFlags::CHECKED),
+        focus_mode.is_active(),
+        "{theme}: focus mode toggle state"
+    );
+    focus_mode.set_active(!focus_mode.is_active());
+    let rating = find("Filter by rating").downcast::<gtk::MenuButton>().unwrap();
+    rating.popup();
+    settle();
+    assert!(rating.popover().unwrap().is_visible(), "{theme}: rating filter menu did not open");
+    rating.popdown();
+    settle();
+
+    eprintln!("{theme}: {checked} toolbar actions checked");
+    window.close();
+    settle();
+    let _ = std::fs::remove_dir_all(&directory);
+}

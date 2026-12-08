@@ -39,6 +39,7 @@ mod startup_trace;
 mod thumbnail;
 mod thumbnail_display;
 mod thumbnail_trace;
+mod toolbar_action;
 mod window;
 
 /// Register the bundled hicolor icon subset (resources/icons.gresource).

@@ -56,7 +56,7 @@ fn compact_toolbar_keeps_actions_usable_and_restores_wide_layout() {
         .map(|title| {
             let button = gtk::Button::from_icon_name("help-about-symbolic");
             button.set_tooltip_text(Some(title));
-            bar.append_utility(&button);
+            bar.append_utility(&button, "Utility");
             button
         })
         .collect();

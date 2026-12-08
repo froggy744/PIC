@@ -34,8 +34,8 @@ impl OfflinePresentation {
         root.add_overlay(&badge);
 
         let corrupt_badge = gtk::Label::new(Some("Corrupt"));
-        corrupt_badge.add_css_class("osd");
         corrupt_badge.add_css_class("corrupt-badge");
+        corrupt_badge.add_css_class("viewer-text-warning");
         corrupt_badge.set_halign(gtk::Align::Start);
         corrupt_badge.set_valign(gtk::Align::Start);
         corrupt_badge.set_margin_top(16);

@@ -74,13 +74,26 @@ menubutton.pic-toolbar-action > button:disabled {
     opacity: 0.45;
 }
 
-.photo-actions-menu .photo-actions-menu-row {
-    border-radius: 8px;
-    transition: background-color 140ms ease;
+.photo-actions-menu .photo-actions-menu-row,
+.photo-actions-menu .photo-actions-customise > box {
+    padding: 0 8px 0 2px;
 }
-.photo-actions-menu .photo-actions-menu-row:hover,
-.photo-actions-menu .photo-actions-menu-row:focus-within {
-    background-color: alpha(@theme_fg_color, 0.09);
+.photo-actions-menu .photo-actions-menu-row {
+    border-radius: 6px;
+}
+.photo-actions-menu .photo-actions-menu-row:hover:not(:disabled) {
+    background: @pic_toolbar_hover_bg;
+}
+.photo-actions-menu .photo-actions-menu-row button.pic-toolbar-action:hover:not(:checked):not(:active):not(.properties-active),
+.photo-actions-menu .photo-actions-menu-row menubutton.pic-toolbar-action > button:hover:not(:checked):not(:active) {
+    background: @pic_toolbar_bg;
+}
+.photo-actions-menu button.photo-actions-customise {
+    min-height: 34px;
+    padding: 0;
+    border-width: 0;
+    color: inherit;
+    font-weight: normal;
 }
 
 /* The menu button contains a GTK button which needs its own surface style. */

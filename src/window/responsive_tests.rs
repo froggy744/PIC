@@ -1337,9 +1337,28 @@ fn toolbar_actions_share_one_geometry() {
     let menu = popover.child().unwrap();
     assert!(popover.is_mapped(), "{theme}: More opens");
     assert!(!descendants(&menu).iter().any(|child| child.is::<gtk::CheckButton>()));
+    shot("more-menu-overflow", &menu);
     let customise = menu.last_child().unwrap().downcast::<gtk::Button>().unwrap();
-    assert_eq!(customise.label().as_deref(), Some("Customise toolbar…"));
-    customise.emit_clicked();
+    assert!(descendants(&customise.clone().upcast()).iter().any(|widget| {
+        widget.downcast_ref::<gtk::Label>()
+            .is_some_and(|label| label.text() == "Customise toolbar…")
+    }));
+    let send_key = |key: &str| {
+        assert!(
+            std::process::Command::new("xdotool")
+                .args(["key", "--clearmodifiers", key])
+                .status()
+                .unwrap()
+                .success()
+        );
+        settle();
+    };
+    if menu_layout == "keyboard" {
+        assert!(customise.grab_focus());
+        send_key("Return");
+    } else {
+        customise.emit_clicked();
+    }
     settle();
     assert!(!popover.is_mapped(), "{theme}: More closes before the dialog");
     let dialog = descendants(window.upcast_ref())
@@ -1349,8 +1368,30 @@ fn toolbar_actions_share_one_geometry() {
     let hide_buttons = descendants(dialog.upcast_ref())
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::CheckButton>().ok())
-        .find(|check| check.label().as_deref() == Some("Keep photo actions in More"))
+        .find(|check| check.label().as_deref() == Some("Show actions only in More"))
         .unwrap();
+    if menu_layout == "keyboard" {
+        let row = descendants(dialog.upcast_ref())
+            .into_iter()
+            .find(|widget| widget.has_css_class("toolbar-customise-row") && widget.is_mapped())
+            .unwrap()
+            .next_sibling().unwrap();
+        let first = row.prev_sibling().unwrap();
+        let check = descendants(&row).into_iter()
+            .find_map(|widget| widget.downcast::<gtk::CheckButton>().ok())
+            .unwrap();
+        let shown = check.is_active();
+        assert!(check.grab_focus());
+        send_key("space");
+        assert_ne!(check.is_active(), shown, "Space changes action visibility");
+        send_key("ctrl+Up");
+        assert_eq!(row.next_sibling().as_ref(), Some(&first), "Ctrl+Up reorders the action");
+        assert!(check.has_focus());
+        send_key("ctrl+Down");
+        assert_eq!(row.prev_sibling().as_ref(), Some(&first), "Ctrl+Down restores the order");
+        send_key("space");
+        assert_eq!(check.is_active(), shown);
+    }
     let dialog_icons: Vec<_> = descendants(dialog.upcast_ref())
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::Image>().ok()?.icon_name())
@@ -1384,6 +1425,8 @@ fn toolbar_actions_share_one_geometry() {
         .into_iter()
         .find_map(|widget| widget.downcast::<gtk::Scale>().ok())
         .unwrap();
+    zoom.set_tooltip_text(Some("Updated zoom help"));
+    assert!(!zoom.has_tooltip(), "{theme}: updated tooltips must stay out of More");
     let action_list = descendants(&menu)
         .into_iter()
         .find_map(|widget| widget.downcast::<gtk::ScrolledWindow>().ok())
@@ -1396,12 +1439,21 @@ fn toolbar_actions_share_one_geometry() {
     assert_eq!(horizontal.value(), horizontal.lower(), "{theme}: More is vertical-only");
     settle();
     shot("more-menu", &menu);
-    assert!(zoom.width() > 0 && zoom.width() <= 96, "{theme}: More zoom slider width is {}", zoom.width());
+    assert!(zoom.width() > 0 && zoom.width() <= 76, "{theme}: More zoom slider width is {}", zoom.width());
     let viewport = action_list.child().unwrap();
     let zoom_bounds = zoom.compute_bounds(&viewport).unwrap();
     assert!(
         zoom_bounds.x() >= 0.0 && zoom_bounds.x() + zoom_bounds.width() <= viewport.width() as f32,
-        "{theme}: More zoom slider is clipped"
+        "{theme}: More zoom slider is clipped ({zoom_bounds:?}, viewport width {})",
+        viewport.width()
+    );
+    let rating_value = descendants(&menu).into_iter()
+        .find(|widget| widget.has_css_class("rating-value") && widget.is_mapped())
+        .unwrap();
+    let value_bounds = rating_value.compute_bounds(&viewport).unwrap();
+    assert!(
+        value_bounds.x() + value_bounds.width() <= viewport.width() as f32,
+        "{theme}: More rating value is clipped"
     );
     let rate = descendants(&menu)
         .into_iter()
@@ -1442,6 +1494,7 @@ fn toolbar_actions_share_one_geometry() {
         window.set_default_size(1600, 900);
     }
     settle();
+    assert!(zoom.has_tooltip(), "{theme}: the zoom tooltip returns to the toolbar");
 
     let layout = find("Switch to Photo Wall").downcast::<gtk::Button>().unwrap();
     let mut layout_icons = std::collections::HashSet::from([collage.icon_name().unwrap()]);

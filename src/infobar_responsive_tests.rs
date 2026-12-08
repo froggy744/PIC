@@ -281,7 +281,7 @@ fn compact_toolbar_keeps_actions_usable_and_restores_wide_layout() {
 }
 
 #[test]
-#[ignore = "requires a GTK display and xdotool; run individually"]
+#[ignore = "requires a GTK display; run individually"]
 fn customise_toolbar_persists_choices_and_restores_defaults() {
     adw::init().unwrap();
     crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
@@ -302,15 +302,31 @@ fn customise_toolbar_persists_choices_and_restores_defaults() {
     settle();
     let customise = bar.overflow_popover.child().unwrap().last_child().unwrap()
         .downcast::<gtk::Button>().unwrap();
-    customise.emit_clicked();
+    assert!(customise.grab_focus());
+    assert!(customise.activate());
     settle();
     assert!(bar.customise_dialog.is_mapped());
     assert!(!bar.overflow_popover.is_mapped());
     {
         let rows = bar.toolbar_order.rows.borrow();
-        rows[1].check.set_active(false);
-        rows[ACTION_COUNT].check.set_active(true);
+        assert!(rows[1].check.grab_focus());
+        assert!(rows[1].check.activate());
+        assert!(rows[ACTION_COUNT].check.grab_focus());
+        assert!(rows[ACTION_COUNT].check.activate());
         move_toolbar_choice(&rows[ACTION_COUNT].check, gtk::gdk::Key::Up);
+        assert!(rows[ACTION_COUNT].check.has_focus());
+        assert_ne!(bar.toolbar_order.indices().last(), Some(&ACTION_COUNT));
+
+        let drop = rows[0]
+            .row
+            .observe_controllers()
+            .iter::<glib::Object>()
+            .filter_map(Result::ok)
+            .find_map(|controller| controller.downcast::<gtk::DropTarget>().ok())
+            .unwrap();
+        let source = glib::BoxedValue((ACTION_COUNT as u32).to_value());
+        assert!(drop.emit_by_name::<bool>("drop", &[&source, &0.0f64, &0.0f64]));
+        assert_eq!(bar.toolbar_order.indices().first(), Some(&ACTION_COUNT));
     }
     bar.menu_only_option.set_active(true);
     bar.customise_dialog.close();
@@ -350,7 +366,9 @@ fn customise_toolbar_persists_choices_and_restores_defaults() {
     assert!(rows[1].check.is_active());
     assert!(!rows[ACTION_COUNT].check.is_active());
     drop(rows);
-    find_button("Done").emit_clicked();
+    let done = find_button("Done");
+    assert!(done.grab_focus());
+    assert!(done.activate());
     settle();
     assert!(!bar.customise_dialog.is_mapped());
     window.close();
@@ -609,9 +627,19 @@ fn chosen_buttons_move_into_the_menu_from_the_right() {
         .unwrap();
     let adjustment = scroll.vadjustment();
     assert!(adjustment.upper() > adjustment.page_size(), "the action list scrolls");
-    assert!(adjustment.page_size() > 0.0 && adjustment.page_size() <= 360.0);
+    assert!(
+        adjustment.page_size() > 0.0
+            && adjustment.page_size() <= f64::from(scroll.max_content_height())
+    );
+    let customise = bar.overflow_popover.child().unwrap().last_child().unwrap()
+        .downcast::<gtk::Button>().unwrap();
+    assert!(customise.grab_focus());
+    assert!(customise.activate());
+    settle();
+    assert!(bar.customise_dialog.is_mapped(), "customisation opens at 420 px");
+    assert!(!bar.overflow_popover.is_mapped());
+    bar.customise_dialog.close();
     bar.menu_only_option.set_active(false);
-    bar.overflow.popdown();
     settle();
 
     for attempt in 0..12 {
@@ -657,9 +685,9 @@ fn show_in_infobar_moves_a_button_along_the_bar() {
     let rating: gtk::Widget = bar.rating.clone().upcast();
     assert!(position_in_bar(&favorite).unwrap() < position_in_bar(&rating).unwrap());
 
-    let (check, favourites_row) = {
+    let (check, favourites_row, rate_row) = {
         let rows = bar.toolbar_order.rows.borrow();
-        (rows[1].check.clone(), rows[1].row.clone())
+        (rows[1].check.clone(), rows[1].row.clone(), rows[2].row.clone())
     };
     move_toolbar_choice(&check, gtk::gdk::Key::Down);
     settle();
@@ -669,11 +697,8 @@ fn show_in_infobar_moves_a_button_along_the_bar() {
         "Ctrl+Down should put Favourites after Rate in the bar"
     );
     assert_eq!(
-        favourites_row.prev_sibling().and_then(|row| row.last_child())
-            .and_downcast::<gtk::CheckButton>()
-            .and_then(|check| check.label())
-            .as_deref(),
-        Some("Rate"),
+        favourites_row.prev_sibling().as_ref(),
+        Some(rate_row.upcast_ref()),
         "the list shows the new order"
     );
 

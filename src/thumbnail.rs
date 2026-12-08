@@ -211,7 +211,7 @@ const PRIORITY_WORKERS: usize = 4;
 const PRIORITY_NEWEST_DISPATCHES: usize = 7;
 const PRIORITY_HANDOFF_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-fn cache_entry_in_flight(destination: &Path) -> bool {
+pub(crate) fn cache_entry_in_flight(destination: &Path) -> bool {
     IN_FLIGHT
         .get_or_init(|| Mutex::new(HashSet::new()))
         .lock()

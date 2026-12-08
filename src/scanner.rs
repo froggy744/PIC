@@ -876,12 +876,17 @@ fn collect_files_filtered(
     Vec<(String, Option<String>)>,
 )> {
     let root_path = crate::source::reference(root);
-    let mut pending = vec![(root.clone(), root_path.clone(), None)];
+    let mut pending = vec![(
+        root.clone(),
+        root_path.clone(),
+        None,
+        Vec::<PathBuf>::new(),
+    )];
     let mut files = Vec::new();
     let mut folders = Vec::new();
     let mut last_reported = 0usize;
     let mut last_report = std::time::Instant::now();
-    while let Some((directory, folder_path, parent_path)) = pending.pop() {
+    while let Some((directory, folder_path, parent_path, mut ancestors)) = pending.pop() {
         if db::path_is_excluded(&folder_path, excluded) {
             continue;
         }
@@ -889,9 +894,9 @@ fn collect_files_filtered(
             break;
         }
 
-        folders.push((folder_path.clone(), parent_path));
         #[cfg(target_os = "linux")]
         if crate::network_shares::private(&folder_path) {
+            folders.push((folder_path.clone(), parent_path));
             for item in crate::network_shares::list(&folder_path)
                 .with_context(|| format!("could not list {folder_path}"))?
             {
@@ -905,7 +910,12 @@ fn collect_files_filtered(
                     let name = item.name.to_ascii_lowercase();
                     if !name.ends_with(".lrdata") && name != "previews" && name != "cache" {
                         let child = crate::source::file(&item.uri);
-                        pending.push((child, item.uri, Some(folder_path.clone())));
+                        pending.push((
+                            child,
+                            item.uri,
+                            Some(folder_path.clone()),
+                            ancestors.clone(),
+                        ));
                     }
                 } else if supported(Path::new(&item.name)) {
                     let child = crate::source::file(&item.uri);
@@ -924,6 +934,16 @@ fn collect_files_filtered(
             }
             continue;
         }
+        // Follow directory links unless they lead back to an ancestor.
+        if let Some(path) = directory.path() {
+            let resolved = std::fs::canonicalize(&path)
+                .with_context(|| format!("could not resolve {}", path.display()))?;
+            if ancestors.contains(&resolved) {
+                continue;
+            }
+            ancestors.push(resolved);
+        }
+        folders.push((folder_path.clone(), parent_path));
         let enumerator = directory
             .enumerate_children(
                 "standard::name,standard::type,time::modified,standard::size",
@@ -951,6 +971,7 @@ fn collect_files_filtered(
                             child.clone(),
                             crate::source::reference(&child),
                             Some(folder_path.clone()),
+                            ancestors.clone(),
                         ));
                     }
                 }
@@ -1954,6 +1975,25 @@ mod tests {
     }
     use std::io::BufReader;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_collection_skips_ancestor_symlink_but_follows_other_links() {
+        use std::os::unix::fs::symlink;
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("pic-scan-cycle-{}-{unique}", std::process::id()));
+        let nested = root.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("photo.jpg"), []).unwrap();
+        symlink(&root, nested.join("loop")).unwrap();
+        symlink(&nested, root.join("alias")).unwrap();
+
+        let (files, folders) = collect_files(&gio::File::for_path(&root), None, &ScanControl::default()).unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(folders.iter().any(|(path, _)| path.ends_with("alias")));
+        assert!(!folders.iter().any(|(path, _)| path.ends_with("loop")));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn recursive_collection_reaches_nested_photo_below_imported_root() {

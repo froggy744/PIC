@@ -70,7 +70,7 @@ impl Source for FakeSource {
             ..Default::default()
         })
     }
-    fn thumbnail(&self, _: &db::NetworkWork) -> Result<bool> {
+    fn thumbnail(&self, _: &db::NetworkWork, _: &ScanControl) -> Result<bool> {
         Ok(true)
     }
 }
@@ -320,7 +320,7 @@ impl Source for DisconnectSource {
         self.reads.fetch_add(1, Ordering::Relaxed);
         anyhow::bail!("share disconnected")
     }
-    fn thumbnail(&self, _: &db::NetworkWork) -> Result<bool> {
+    fn thumbnail(&self, _: &db::NetworkWork, _: &ScanControl) -> Result<bool> {
         anyhow::bail!("share disconnected")
     }
 }
@@ -459,7 +459,7 @@ impl Source for StopDuringMetadata {
         self.control.cancel();
         anyhow::bail!("read cancelled")
     }
-    fn thumbnail(&self, _: &db::NetworkWork) -> Result<bool> {
+    fn thumbnail(&self, _: &db::NetworkWork, _: &ScanControl) -> Result<bool> {
         self.thumbnails.fetch_add(1, Ordering::Relaxed);
         Ok(true)
     }

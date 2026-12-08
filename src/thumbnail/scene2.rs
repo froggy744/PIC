@@ -98,13 +98,13 @@ pub fn scene2_cache_path(
 }
 
 /// The RAW-stage settings whose thumbnail the gallery should show for this
-/// photo: `Some` only for a local RAW with a Scene2 edit. Unedited RAWs and
+/// photo: `Some` only for a RAW with a Scene2 edit. Unedited RAWs and
 /// Legacy1 edits keep the camera-JPEG thumbnail.
 pub(crate) fn scene2_thumbnail_settings(
     path: &str,
     recipe: &crate::edit::EditRecipe,
 ) -> Option<crate::develop::Scene2Settings> {
-    if recipe.is_default() || path.contains("://") {
+    if recipe.is_default() {
         return None;
     }
     recipe.scene2_settings(is_raw(path))
@@ -297,6 +297,18 @@ fn scene2_thumbnail_worker(queue: &(Mutex<Scene2Queue>, Condvar)) {
 mod scene2_thumbnail_tests {
     use super::*;
 
+    #[test]
+    #[ignore = "requires PIC_TEST_REMOTE_RAW pointing to an accessible RAW URI"]
+    fn remote_scene2_thumbnail_develops() {
+        let path = std::env::var("PIC_TEST_REMOTE_RAW").unwrap();
+        let settings = crate::develop::Scene2Settings::default();
+        let destination = std::env::temp_dir().join(format!("pic-remote-scene2-{}.png", std::process::id()));
+        assert!(create_scene2_thumbnail(&path, &settings, &destination, false).unwrap());
+        let image = image::open(&destination).unwrap();
+        assert!(image.width() > 0 && image.height() > 0);
+        fs::remove_file(destination).unwrap();
+    }
+
     fn settings(exposure: f32) -> crate::develop::Scene2Settings {
         crate::develop::Scene2Settings {
             exposure,
@@ -329,7 +341,7 @@ mod scene2_thumbnail_tests {
     }
 
     #[test]
-    fn only_local_scene2_edits_of_raw_photos_get_a_stored_thumbnail() {
+    fn only_scene2_edits_of_raw_photos_get_a_stored_thumbnail() {
         let edited = crate::edit::EditRecipe {
             exposure: 0.5,
             ..Default::default()
@@ -337,7 +349,8 @@ mod scene2_thumbnail_tests {
         assert!(scene2_thumbnail_settings("/p/a.nef", &edited).is_some());
         assert!(scene2_thumbnail_settings("/p/a.nef", &Default::default()).is_none());
         assert!(scene2_thumbnail_settings("/p/a.jpg", &edited).is_none());
-        assert!(scene2_thumbnail_settings("smb://host/a.nef", &edited).is_none());
+        assert!(scene2_thumbnail_settings("smb://host/a.nef", &edited).is_some());
+        assert!(scene2_thumbnail_settings("nfs://host/share/a.dng", &edited).is_some());
         let legacy = crate::edit::EditRecipe {
             raw_process: crate::develop::RawProcess::Legacy1,
             ..edited

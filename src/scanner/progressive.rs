@@ -39,7 +39,7 @@ trait Source: Send + Sync {
     ) -> Result<()>;
     fn metadata(&self, work: &db::NetworkWork) -> Result<db::PhotoMetadata>;
     /// True means a preview exists, false means the remote format is unsupported.
-    fn thumbnail(&self, work: &db::NetworkWork) -> Result<bool>;
+    fn thumbnail(&self, work: &db::NetworkWork, control: &ScanControl) -> Result<bool>;
 }
 
 struct NetworkSource;
@@ -100,11 +100,23 @@ impl Source for NetworkSource {
         }
         super::read_metadata(&work.path, &info)
     }
-    fn thumbnail(&self, work: &db::NetworkWork) -> Result<bool> {
+    fn thumbnail(&self, work: &db::NetworkWork, control: &ScanControl) -> Result<bool> {
         if super::remote_raw_thumbnail_unsupported(&work.path) {
             return Ok(false);
         }
+        anyhow::ensure!(work.size != Some(0), "source file is empty (0 bytes)");
         let preview = thumbnail::create(&work.path, work.mtime, work.size)?;
+        // Another worker can own this cache entry. Wait for its result rather
+        // than recording the not-yet-created file as a scan failure.
+        while !preview.is_file() && thumbnail::cache_entry_in_flight(&preview) {
+            if control.is_cancelled() {
+                anyhow::bail!("scan cancelled");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if !preview.is_file() && thumbnail::known_decode_failure(&work.path, &preview) {
+            anyhow::bail!("source previously failed to decode");
+        }
         anyhow::ensure!(
             preview.is_file(),
             "preview is unavailable or still being generated"
@@ -341,7 +353,7 @@ fn enrich(
                     return;
                 }
                 let _read_cancellation = crate::private_nfs::cancel_scan_reads(control);
-                match source.thumbnail(&result.work) {
+                match source.thumbnail(&result.work, control) {
                     Ok(true) => result.thumbnail_state = "ready".into(),
                     Ok(false) => result.thumbnail_state = "unsupported".into(),
                     Err(error) => {

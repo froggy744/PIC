@@ -136,6 +136,7 @@ popover.sidebar-section-tooltip-menu button.sidebar-section-tooltip-item:active 
 .photo-actions-menu separator { margin: 4px; }
 
 .toolbar-customise-options { padding: 4px 20px 8px; }
+.toolbar-customise-options > checkbutton { padding: 0; }
 .toolbar-customise-row { min-height: 28px; padding: 0 20px; }
 .toolbar-customise-footer { padding: 8px 20px; }
 .toolbar-customise-footer button.flat { font-weight: normal; }

@@ -184,7 +184,7 @@ impl InfoBar {
         self.toolbar_order.add(
             title,
             &check,
-            &icon,
+            icon.upcast_ref(),
             button.upcast_ref(),
             &row,
             shown_by_default,
@@ -581,7 +581,7 @@ impl InfoBar {
         let overflow_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         overflow_box.add_css_class("photo-actions-menu");
         let show_only_menu = Rc::new(Cell::new(false));
-        let hide_buttons_option = gtk::CheckButton::with_label("Show actions only in More");
+        let hide_buttons_option = gtk::CheckButton::with_label("Hide all toolbar actions");
         let show_only_menu_for_toggle = show_only_menu.clone();
         hide_buttons_option.connect_toggled(move |check| {
             show_only_menu_for_toggle.set(check.is_active());
@@ -599,8 +599,7 @@ impl InfoBar {
             .content_height(656)
             .build();
         let header = adw::HeaderBar::new();
-        header.set_show_start_title_buttons(false);
-        header.set_show_end_title_buttons(false);
+        header.set_decoration_layout(Some(":close"));
         let done = gtk::Button::with_label("Done");
         done.connect_clicked({
             let dialog = customise_dialog.downgrade();
@@ -619,8 +618,16 @@ impl InfoBar {
         footer.set_end_widget(Some(&done));
 
         let dialog_body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        hide_buttons_option.add_css_class("toolbar-customise-options");
-        dialog_body.append(&hide_buttons_option);
+        let options = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        options.add_css_class("toolbar-customise-options");
+        options.append(&hide_buttons_option);
+        let visibility_heading = gtk::Label::new(Some("Show in toolbar"));
+        visibility_heading.add_css_class("dim-label");
+        visibility_heading.set_hexpand(true);
+        visibility_heading.set_xalign(1.0);
+        visibility_heading.set_margin_end(16);
+        options.append(&visibility_heading);
+        dialog_body.append(&options);
         dialog_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let choices_scroll = gtk::ScrolledWindow::new();
         choices_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -660,7 +667,7 @@ impl InfoBar {
         let overflow_actions = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let overflow_scroll = gtk::ScrolledWindow::new();
         overflow_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        overflow_scroll.set_max_content_height(374);
+        overflow_scroll.set_max_content_height(340);
         overflow_scroll.set_propagate_natural_height(true);
         overflow_scroll.set_propagate_natural_width(true);
         overflow_scroll.set_overlay_scrolling(false);
@@ -681,15 +688,41 @@ impl InfoBar {
                 }
             }
         });
-        overflow_box.append(&overflow_scroll);
-        overflow_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        let customise = gtk::Button::new();
-        customise.add_css_class("flat");
-        customise.add_css_class("photo-actions-customise");
-        let customise_content = photo_action_menu_row("Customise toolbar…");
-        customise_content.remove_css_class("photo-actions-menu-row");
-        customise_content.prepend(&photo_menu_icon("view-list-symbolic"));
-        customise.set_child(Some(&customise_content));
+        let overflow_section = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        overflow_section.append(&overflow_scroll);
+        overflow_section.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        overflow_box.append(&overflow_section);
+        // A visible scroller reserves room for its scrollbar even with no action rows.
+        let update_overflow_section = {
+            let actions = overflow_actions.clone();
+            move || {
+                let has_actions = std::iter::successors(actions.first_child(), gtk::Widget::next_sibling)
+                    .any(|row| row.get_visible());
+                overflow_section.set_visible(has_actions);
+            }
+        };
+        overflow_popover.connect_show({
+            let update = update_overflow_section.clone();
+            move |_| update()
+        });
+        let mode_label = gtk::Label::new(None);
+        let quick_toggle = photo_action_menu_button(icons::MORE, &mode_label);
+        quick_toggle.update_relation(&[gtk::accessible::Relation::LabelledBy(&[
+            mode_label.upcast_ref(),
+        ])]);
+        hide_buttons_option
+            .bind_property("active", &mode_label, "label")
+            .transform_to(|_, menu_only: bool| {
+                Some(if menu_only { "Show toolbar" } else { "Hide toolbar" })
+            })
+            .sync_create()
+            .build();
+        quick_toggle.connect_clicked({
+            let option = hide_buttons_option.clone();
+            move |_| option.set_active(!option.is_active())
+        });
+        let customise =
+            photo_action_menu_button("view-list-symbolic", &gtk::Label::new(Some("Customise…")));
         customise.update_property(&[gtk::accessible::Property::Label("Customise toolbar")]);
         customise.connect_clicked({
             let overflow_popover = overflow_popover.downgrade();
@@ -703,6 +736,7 @@ impl InfoBar {
             }
         });
         overflow_box.append(&customise);
+        overflow_box.append(&quick_toggle);
 
         let overflow_entries: Vec<(gtk::Widget, gtk::Box)> = [
             (grid_zoom.clone().upcast(), "Zoom"),
@@ -758,18 +792,32 @@ impl InfoBar {
             });
             choice_controls.borrow_mut().push(check.clone());
             let icon = if control.is::<gtk::Scale>() {
-                gtk::Image::from_icon_name(icons::ZOOM_IN)
+                gtk::Image::from_icon_name(icons::ZOOM_IN).upcast()
             } else if &control == rating.upcast_ref::<gtk::Widget>() {
-                mirror_toolbar_icon(&rating_icon)
+                mirror_toolbar_icon(&rating_icon).upcast()
             } else if &control == one_to_one.upcast_ref::<gtk::Widget>() {
-                gtk::Image::from_icon_name(icons::ACTUAL_SIZE)
+                // Keep the action names aligned with the 16 px icon column.
+                let slot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                slot.set_width_request(16);
+                let preview = gtk::Overlay::new();
+                preview.set_child(Some(&slot));
+                preview.add_overlay(&gtk::Label::new(one_to_one.label().as_deref()));
+                preview.upcast()
             } else {
-                mirror_toolbar_icon(&control)
+                mirror_toolbar_icon(&control).upcast()
             };
             toolbar_order.add(title, &check, &icon, &control, &row, index != 9);
             (control, row)
         })
         .collect();
+
+        // Leave room for the live slider and value column when Zoom moves into More.
+        overflow_entries[0]
+            .1
+            .bind_property("visible", &overflow_scroll, "width-request")
+            .transform_to(|_, zoom_visible: bool| Some(if zoom_visible { 188_i32 } else { -1 }))
+            .sync_create()
+            .build();
 
         for index in toolbar_order.indices() {
             overflow_actions.append(&overflow_entries[index].1);
@@ -884,6 +932,9 @@ impl InfoBar {
                     row.set_visible(control.get_visible() && control.parent().as_ref() == Some(row.upcast_ref()));
                 }
                 utility_row.set_visible(false);
+                if overflow.is_active() {
+                    update_overflow_section();
+                }
                 visible_action_count.set((usize::MAX, !show_only_menu_for_resize.get()));
                 fit_selection_strip_labels(
                     &layout_for_resize,
@@ -1145,6 +1196,9 @@ impl InfoBar {
                 }
                 details_for_resize.set_visible(visible_metrics > 0);
                 preview_for_resize.set_visible(show_preview);
+            }
+            if overflow.is_active() {
+                update_overflow_section();
             }
             glib::ControlFlow::Continue
         });
@@ -1862,7 +1916,7 @@ impl ToolbarOrder {
         self: &Rc<Self>,
         title: &str,
         check: &gtk::CheckButton,
-        icon: &gtk::Image,
+        icon: &gtk::Widget,
         control: &gtk::Widget,
         menu_row: &gtk::Box,
         default_visible: bool,
@@ -1882,7 +1936,9 @@ impl ToolbarOrder {
         let label = gtk::Label::new(Some(title));
         label.set_xalign(0.0);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        icon.set_pixel_size(16);
+        if let Some(image) = icon.downcast_ref::<gtk::Image>() {
+            image.set_pixel_size(16);
+        }
         name.append(icon);
         name.append(&label);
         name.set_hexpand(true);
@@ -2274,6 +2330,19 @@ fn photo_menu_icon(name: &str) -> gtk::Image {
     icon.set_pixel_size(16);
     icon.set_width_request(34);
     icon
+}
+
+fn photo_action_menu_button(icon: &str, label: &gtk::Label) -> gtk::Button {
+    let content = toolbar_action::row();
+    content.append(&photo_menu_icon(icon));
+    label.set_xalign(0.0);
+    label.set_hexpand(true);
+    content.append(label);
+    let button = gtk::Button::new();
+    button.add_css_class("flat");
+    button.add_css_class("photo-actions-menu-command");
+    button.set_child(Some(&content));
+    button
 }
 
 fn make_photo_action_row_clickable(row: &gtk::Box, control: &gtk::Widget) {

@@ -48,7 +48,6 @@ pub(crate) mod icons {
     pub(crate) const APPEARANCE_DARK: &str = "weather-clear-night-symbolic";
     pub(crate) const DRAG_HANDLE: &str = "list-drag-handle-symbolic";
     pub(crate) const ZOOM_IN: &str = "zoom-in-symbolic";
-    pub(crate) const ACTUAL_SIZE: &str = "zoom-original-symbolic";
     pub(crate) const REFRESH_LIBRARY: &str = "library-refresh-symbolic";
     pub(crate) const HELP: &str = "help-about-symbolic";
     pub(crate) const SCREENSAVER: &str = "media-playback-start-symbolic";

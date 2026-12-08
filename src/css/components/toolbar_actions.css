@@ -75,7 +75,7 @@ menubutton.pic-toolbar-action > button:disabled {
 }
 
 .photo-actions-menu .photo-actions-menu-row,
-.photo-actions-menu .photo-actions-customise > box {
+.photo-actions-menu .photo-actions-menu-command > box {
     padding: 0 8px 0 2px;
 }
 .photo-actions-menu .photo-actions-menu-row {
@@ -88,7 +88,7 @@ menubutton.pic-toolbar-action > button:disabled {
 .photo-actions-menu .photo-actions-menu-row menubutton.pic-toolbar-action > button:hover:not(:checked):not(:active) {
     background: @pic_toolbar_bg;
 }
-.photo-actions-menu button.photo-actions-customise {
+.photo-actions-menu button.photo-actions-menu-command {
     min-height: 34px;
     padding: 0;
     border-width: 0;

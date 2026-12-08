@@ -290,8 +290,10 @@ fn customise_toolbar_persists_choices_and_restores_defaults() {
     let bar = InfoBar::new_with_settings(Some(connection.clone()));
     let help = gtk::Button::from_icon_name(icons::HELP);
     bar.append_menu_action(&help, "Help");
+    help.set_visible(false);
+    bar.import_photos.set_visible(false);
     let window = adw::Window::builder()
-        .default_width(900)
+        .default_width(1600)
         .default_height(600)
         .content(&bar.root)
         .build();
@@ -300,8 +302,31 @@ fn customise_toolbar_persists_choices_and_restores_defaults() {
 
     bar.overflow.popup();
     settle();
-    let customise = bar.overflow_popover.child().unwrap().last_child().unwrap()
+    assert!(
+        std::iter::successors(bar.overflow_actions.first_child(), |row| row.next_sibling())
+            .all(|row| !row.get_visible()),
+        "the fixture has no overflow actions"
+    );
+    let overflow_scroll = bar.overflow_actions.ancestor(gtk::ScrolledWindow::static_type()).unwrap();
+    assert!(!overflow_scroll.is_mapped(), "an empty overflow list takes no space");
+    let quick_toggle = bar.overflow_popover.child().unwrap().last_child().unwrap()
         .downcast::<gtk::Button>().unwrap();
+    let customise = quick_toggle
+        .prev_sibling()
+        .and_downcast::<gtk::Button>()
+        .expect("Customise toolbar above the quick action");
+    let toolbar = bar.grid_zoom.parent().unwrap();
+    assert!(quick_toggle.activate());
+    settle();
+    assert!(bar.menu_only_option.is_active());
+    assert_ne!(bar.grid_zoom.parent().as_ref(), Some(&toolbar));
+    assert!(bar.overflow_popover.is_mapped());
+    assert!(overflow_scroll.is_mapped(), "overflow actions show when moved into More");
+    assert!(quick_toggle.activate());
+    settle();
+    assert!(!bar.menu_only_option.is_active());
+    assert_eq!(bar.grid_zoom.parent().as_ref(), Some(&toolbar));
+    assert!(!overflow_scroll.is_mapped(), "the empty list collapses while More is open");
     assert!(customise.grab_focus());
     assert!(customise.activate());
     settle();
@@ -632,7 +657,7 @@ fn chosen_buttons_move_into_the_menu_from_the_right() {
             && adjustment.page_size() <= f64::from(scroll.max_content_height())
     );
     let customise = bar.overflow_popover.child().unwrap().last_child().unwrap()
-        .downcast::<gtk::Button>().unwrap();
+        .prev_sibling().and_downcast::<gtk::Button>().unwrap();
     assert!(customise.grab_focus());
     assert!(customise.activate());
     settle();

@@ -1338,10 +1338,15 @@ fn toolbar_actions_share_one_geometry() {
     assert!(popover.is_mapped(), "{theme}: More opens");
     assert!(!descendants(&menu).iter().any(|child| child.is::<gtk::CheckButton>()));
     shot("more-menu-overflow", &menu);
-    let customise = menu.last_child().unwrap().downcast::<gtk::Button>().unwrap();
+    let quick_toggle = menu.last_child().unwrap();
+    let quick_label = descendants(&quick_toggle).into_iter()
+        .find_map(|widget| widget.downcast::<gtk::Label>().ok())
+        .unwrap();
+    assert_eq!(quick_label.text(), "Hide toolbar");
+    let customise = quick_toggle.prev_sibling().and_downcast::<gtk::Button>().unwrap();
     assert!(descendants(&customise.clone().upcast()).iter().any(|widget| {
         widget.downcast_ref::<gtk::Label>()
-            .is_some_and(|label| label.text() == "Customise toolbar…")
+            .is_some_and(|label| label.text() == "Customise…")
     }));
     let send_key = |key: &str| {
         assert!(
@@ -1368,7 +1373,7 @@ fn toolbar_actions_share_one_geometry() {
     let hide_buttons = descendants(dialog.upcast_ref())
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::CheckButton>().ok())
-        .find(|check| check.label().as_deref() == Some("Show actions only in More"))
+        .find(|check| check.label().as_deref() == Some("Hide all toolbar actions"))
         .unwrap();
     if menu_layout == "keyboard" {
         let row = descendants(dialog.upcast_ref())
@@ -1401,20 +1406,34 @@ fn toolbar_actions_share_one_geometry() {
         crate::toolbar_action::icons::COLLAGE,
         crate::toolbar_action::icons::COMPARE,
         crate::toolbar_action::icons::ADD_TO_ALBUM,
-        crate::toolbar_action::icons::ACTUAL_SIZE,
         crate::toolbar_action::icons::REFRESH_LIBRARY,
         crate::toolbar_action::icons::LIBRARIES,
     ] {
         assert!(dialog_icons.iter().any(|name| name == icon), "{theme}: missing toolbar preview for {icon}");
     }
+    let dialog_labels: Vec<_> = descendants(dialog.upcast_ref())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::Label>().ok().map(|label| label.text()))
+        .collect();
+    for text in ["Show in toolbar", "1:1"] {
+        assert!(dialog_labels.iter().any(|label| label == text), "{theme}: missing {text}");
+    }
     shot("customise-toolbar", &dialog.child().unwrap());
     hide_buttons.set_active(true);
-    dialog.close();
+    let close = descendants(dialog.upcast_ref())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+        .find(|button| button.has_css_class("close") && button.is_mapped())
+        .expect("the dialog has a native close button");
+    close.emit_clicked();
     settle();
+    assert!(!dialog.is_mapped(), "{theme}: the close button closes customisation");
+    assert!(window.is_mapped(), "{theme}: the close button leaves PIC open");
 
     more.popup();
     settle();
     assert!(popover.is_mapped(), "{theme}: More reopens with photo actions hidden");
+    assert_eq!(quick_label.text(), "Show toolbar");
     if menu_layout == "resize" {
         window.set_default_size(1200, 650);
         settle();

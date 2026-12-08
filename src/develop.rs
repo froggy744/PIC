@@ -116,8 +116,10 @@ pub(crate) fn camera_image(
     let key = cache::DevelopKey::for_file(path, DevelopSize::Full, None)?;
     cache::get_or_develop(key, || {
         let source = raw_source(path)?;
-        let decoder = rawler::get_decoder(&source)?;
-        let raw = decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false)?;
+        let raw = crate::thumbnail::rawler_decode(&path.to_string_lossy(), "scene2_sensor", || {
+            let decoder = rawler::get_decoder(&source)?;
+            Ok(decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false)?)
+        })?;
         sensor::develop_camera(raw, cancelled)
     })
 }
@@ -173,8 +175,10 @@ pub fn scene2_half_size_long_edge(path: &std::path::Path) -> anyhow::Result<usiz
         "remote RAW: no header-only read"
     );
     let source = rawler::rawsource::RawSource::new(path)?;
-    let decoder = rawler::get_decoder(&source)?;
-    let header = decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), true)?;
+    let header = crate::thumbnail::rawler_decode(&path.to_string_lossy(), "scene2_header", || {
+        let decoder = rawler::get_decoder(&source)?;
+        Ok(decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), true)?)
+    })?;
     Ok(sensor::half_size_long_edge(&header))
 }
 
@@ -277,6 +281,12 @@ pub(crate) fn scene2_rgba8(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "requires PIC_TEST_ISSUE_290 pointing to the affected DNG"]
+    fn issue_290_dng_develops_without_decoder_panic() {
+        let path = std::env::var("PIC_TEST_ISSUE_290").unwrap();
+        super::camera_image(std::path::Path::new(&path), &|| false).unwrap();
+    }
     use super::*;
 
     /// The second request for the same photo is served from the cache, at

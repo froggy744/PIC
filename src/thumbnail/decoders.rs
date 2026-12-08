@@ -369,7 +369,7 @@ mod svg_decoder_tests {
     }
 }
 
-fn rawler_decode<T>(
+pub(crate) fn rawler_decode<T>(
     reference: &str,
     operation: &str,
     decode: impl FnOnce() -> Result<T> + std::panic::UnwindSafe,

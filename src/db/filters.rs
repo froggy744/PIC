@@ -520,9 +520,14 @@ pub fn facets(c: &Connection, scope: &super::BrowseScope, field: Field) -> Resul
 }
 
 /// Count the photos `scope` browses, with the same predicate as the grid
-/// query. Files choices (Online, Offline, Corrupt) are not SQL and do not
-/// narrow the count.
+/// query. A Files choice is not SQL, so under one the photos are loaded and
+/// counted with the grid's check ([`super::FilesChoice::keeps`]); call it off
+/// the GTK thread, as Missing and Corrupt touch the disk.
 pub fn count_matching(c: &Connection, scope: &super::BrowseScope) -> Result<i64> {
+    if let Some(choice) = scope.files_check() {
+        let photos = super::browse_photos(c, scope)?;
+        return Ok(photos.iter().filter(|photo| choice.keeps(photo)).count() as i64);
+    }
     let mut params = Vec::new();
     let membership = scope.predicate(c, &mut params)?;
     Ok(c.query_row(
@@ -710,6 +715,40 @@ mod tests {
 
         album_scope.rating = RatingFilter::Three;
         assert_eq!(count_matching(&c, &album_scope).unwrap(), 1);
+    }
+    #[test]
+    fn count_applies_the_files_choice_like_the_grid() {
+        // Seen in the app: "10 photos" while Files → Missing showed 2.
+        let directory = std::env::temp_dir().join(format!("pic-files-count-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let present = directory.join("present.jpg");
+        std::fs::write(&present, [0xff, 0xd8, 0xff, 0xe0]).unwrap();
+        let gone = directory.join("gone.jpg");
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch("INSERT INTO folders(id,path) VALUES (1,'/online'),(2,'/offline');").unwrap();
+        for (id, folder, path) in [
+            (1, 1, present.to_str().unwrap()),
+            (2, 1, gone.to_str().unwrap()),
+            (3, 2, "/offline/away.jpg"),
+        ] {
+            c.execute(
+                "INSERT INTO photos(id,folder_id,path) VALUES (?1,?2,?3)",
+                rusqlite::params![id, folder, path],
+            )
+            .unwrap();
+        }
+        crate::source::replace_folder_availability(std::collections::HashMap::from([(1, true), (2, false)]));
+        let count = |rating| count_matching(&c, &BrowseScope { rating, ..BrowseScope::default() }).unwrap();
+        let counts = [
+            count(RatingFilter::All),
+            count(RatingFilter::Files(super::super::FilesChoice::Missing)),
+            count(RatingFilter::Files(super::super::FilesChoice::Offline)),
+            count(RatingFilter::Files(super::super::FilesChoice::Online)),
+        ];
+        crate::source::replace_folder_availability(std::collections::HashMap::new());
+        std::fs::remove_dir_all(directory).unwrap();
+        assert_eq!(counts, [3, 1, 1, 2]);
     }
     #[test]
     fn metadata_single_combined_or_clear_and_empty() {

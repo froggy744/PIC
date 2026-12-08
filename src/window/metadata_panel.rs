@@ -175,7 +175,7 @@ pub(super) struct MetadataPanel {
     connection: Rc<RefCell<Connection>>,
     scope: Rc<dyn Fn() -> BrowseScope>,
     changed: Rc<dyn Fn()>,
-    rating: Rc<dyn Fn(&str)>,
+    rating: Rc<dyn Fn(RatingFilter)>,
     state: RefCell<Filters>,
     chips: gtk::Box,
     chips_scroll: gtk::ScrolledWindow,
@@ -206,7 +206,7 @@ impl MetadataPanel {
         connection: Rc<RefCell<Connection>>,
         scope: Rc<dyn Fn() -> BrowseScope>,
         changed: Rc<dyn Fn()>,
-        rating: Rc<dyn Fn(&str)>,
+        rating: Rc<dyn Fn(RatingFilter)>,
     ) -> Rc<Self> {
         let button = gtk::ToggleButton::new();
         button.add_css_class("metadata-filter-toggle");
@@ -479,15 +479,15 @@ impl MetadataPanel {
         rating_button.set_label("Rating");
         let rating_popover = gtk::Popover::new();
         let ratings = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        for (label, key) in [
-            ("Any rating", "all"),
-            ("All Stars", "stars"),
-            ("Unrated", "unrated"),
-            ("1 star", "1"),
-            ("2 stars", "2"),
-            ("3 stars", "3"),
-            ("4 stars", "4"),
-            ("5 stars", "5"),
+        for (label, choice) in [
+            ("Any rating", RatingFilter::All),
+            ("All Stars", RatingFilter::AllStars),
+            ("Unrated", RatingFilter::Unrated),
+            ("1 star", RatingFilter::One),
+            ("2 stars", RatingFilter::Two),
+            ("3 stars", RatingFilter::Three),
+            ("4 stars", RatingFilter::Four),
+            ("5 stars", RatingFilter::Five),
         ] {
             let b = gtk::Button::with_label(label);
             b.add_css_class("flat");
@@ -495,7 +495,7 @@ impl MetadataPanel {
             let popup = rating_popover.downgrade();
             b.connect_clicked(move |_| {
                 if let Some(panel) = weak.upgrade() {
-                    (panel.rating)(key);
+                    (panel.rating)(choice);
                     panel.sync();
                 }
                 if let Some(p) = popup.upgrade() {
@@ -595,7 +595,7 @@ impl MetadataPanel {
         clear.connect_clicked(move |_| {
             if let Some(panel) = weak.upgrade() {
                 panel.state.replace(Filters::default());
-                (panel.rating)("all");
+                (panel.rating)(RatingFilter::All);
                 panel.apply();
             }
         });
@@ -682,7 +682,7 @@ impl MetadataPanel {
     /// The header toggle and ALL choice stay unchanged and restore on return.
     /// Select Clear in the shared rating filter picker.
     pub fn clear_rating_filter(&self) {
-        (self.rating)("all");
+        (self.rating)(RatingFilter::All);
     }
     pub fn set_lightbox_open(&self, open: bool) {
         self.lightbox_open.set(open);
@@ -1072,9 +1072,9 @@ impl MetadataPanel {
         self.save_smart_album.set_sensitive(active > 0);
         for (field, button) in self.filter_buttons.borrow().iter() {
             let selected = if *field == Field::Rating {
-                rating != RatingFilter::All && !rating.is_files_choice()
+                rating != RatingFilter::All && rating.files_choice().is_none()
             } else if *field == Field::Files {
-                rating.is_files_choice()
+                rating.files_choice().is_some()
             } else {
                 state.categories.contains_key(field)
             };
@@ -1142,13 +1142,13 @@ impl MetadataPanel {
             }
         }
         if rating != RatingFilter::All {
-            let category = if rating.is_files_choice() { "Files" } else { "Rating" };
+            let category = if rating.files_choice().is_some() { "Files" } else { "Rating" };
             let chip = gtk::Button::with_label(&format!("{category}: {} ×", rating.key()));
             chip.add_css_class("metadata-active-chip");
             let weak = Rc::downgrade(self);
             chip.connect_clicked(move |_| {
                 if let Some(panel) = weak.upgrade() {
-                    (panel.rating)("all");
+                    (panel.rating)(RatingFilter::All);
                     panel.sync();
                 }
             });
@@ -1310,19 +1310,18 @@ impl MetadataPanel {
             while let Some(child) = list.first_child() {
                 list.remove(&child);
             }
-            let current = (self.scope)().toolbar_rating().key();
-            for (label, key) in [
-                ("Online", "online"),
-                ("Offline", "offline"),
-                ("Missing", "missing"),
-                ("Corrupt photos", "corrupt"),
-            ] {
-                let check = gtk::CheckButton::with_label(label);
-                check.set_active(current == key);
+            let current = (self.scope)().toolbar_rating().files_choice();
+            for choice in db::FilesChoice::ALL {
+                let check = gtk::CheckButton::with_label(choice.row().name);
+                check.set_active(current == Some(choice));
                 let weak = Rc::downgrade(self);
                 check.connect_toggled(move |check| {
                     if let Some(panel) = weak.upgrade() {
-                        let value = if check.is_active() { key } else { "all" };
+                        let value = if check.is_active() {
+                            RatingFilter::Files(choice)
+                        } else {
+                            RatingFilter::All
+                        };
                         let weak = Rc::downgrade(&panel);
                         glib::idle_add_local_once(move || {
                             if let Some(panel) = weak.upgrade() {
@@ -1567,17 +1566,16 @@ impl MetadataPanel {
                         Self::move_selected_choices_first(&list);
                     }
                     if field == Field::Rating {
-                        let key = if !b.is_active() {
-                            "all".to_owned()
-                        } else if row.value == "0" {
-                            "unrated".to_owned()
+                        // Facet values are stored stars; "0" reads as Unrated.
+                        let value = if b.is_active() {
+                            RatingFilter::from_key(&row.value)
                         } else {
-                            row.value.clone()
+                            RatingFilter::All
                         };
                         let weak = Rc::downgrade(&panel);
                         glib::idle_add_local_once(move || {
                             if let Some(panel) = weak.upgrade() {
-                                (panel.rating)(&key);
+                                (panel.rating)(value);
                                 panel.sync();
                             }
                         });
@@ -2187,7 +2185,7 @@ mod app_tests {
                 ..BrowseScope::default()
             }),
             Rc::new(|| {}),
-            Rc::new(move |key| *callback_rating.borrow_mut() = key.to_owned()),
+            Rc::new(move |key| *callback_rating.borrow_mut() = key.key().to_owned()),
         );
         let app = adw::Application::builder()
             .application_id("io.pic.FlashChoicesTest")

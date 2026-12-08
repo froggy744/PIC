@@ -351,6 +351,8 @@ include!("db/network_import.rs");
 
 pub mod browse_scope;
 pub use browse_scope::{BrowseScope, BrowseSnapshot, Destination, RatingFilter};
+pub mod files_choice;
+pub use files_choice::FilesChoice;
 pub mod filters;
 pub mod library_stats;
 pub mod metadata;

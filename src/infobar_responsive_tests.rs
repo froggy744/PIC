@@ -1,5 +1,4 @@
 use super::*;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 fn settle() {
@@ -208,12 +207,7 @@ fn compact_toolbar_keeps_actions_usable_and_restores_wide_layout() {
         }
     }
     let menu = overflow.popover().unwrap();
-    let menu_box = menu.child().unwrap().downcast::<gtk::Box>().unwrap();
-    let hide_buttons = menu_box
-        .first_child()
-        .unwrap()
-        .downcast::<gtk::CheckButton>()
-        .unwrap();
+    let hide_buttons = &bar.menu_only_option;
     overflow.popup();
     settle();
     assert!(
@@ -277,83 +271,80 @@ fn compact_toolbar_keeps_actions_usable_and_restores_wide_layout() {
 
 #[test]
 #[ignore = "requires a GTK display and xdotool; run individually"]
-fn show_in_infobar_menu_can_open_and_dismiss_without_changing_options() {
-    libadwaita::init().unwrap();
+fn customise_toolbar_persists_choices_and_restores_defaults() {
+    adw::init().unwrap();
     crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
-    let bar = InfoBar::new();
-    bar.clear_photo();
-    let window = gtk::Window::builder()
-        .title("PIC InfoBar menu regression")
+    let connection = Rc::new(RefCell::new(rusqlite::Connection::open_in_memory().unwrap()));
+    connection.borrow().execute_batch(crate::db::SCHEMA).unwrap();
+    let bar = InfoBar::new_with_settings(Some(connection.clone()));
+    let help = gtk::Button::from_icon_name(icons::HELP);
+    bar.append_menu_action(&help, "Help");
+    let window = adw::Window::builder()
         .default_width(900)
-        .default_height(100)
-        .child(&bar.root)
+        .default_height(600)
+        .content(&bar.root)
         .build();
-    let dismiss_overflow = bar.overflow_popover.clone();
-    let dismiss_rating = bar.rating.clone();
-    let dismiss = gtk::GestureClick::new();
-    dismiss.set_button(1);
-    dismiss.set_propagation_phase(gtk::PropagationPhase::Capture);
-    dismiss.connect_pressed(move |_, _, _, _| {
-        dismiss_overflow.popdown();
-        if let Some(popover) = dismiss_rating.popover() {
-            popover.popdown();
-        }
-    });
-    bar.root.add_controller(dismiss);
     window.present();
     settle();
 
-    let overflow = bar.overflow_popover.clone();
-    let menu_box = overflow.child().unwrap().downcast::<gtk::Box>().unwrap();
-    let show_in_infobar = menu_box
-        .first_child()
-        .unwrap()
-        .next_sibling()
-        .unwrap()
-        .downcast::<gtk::MenuButton>()
-        .unwrap();
-    let choices = show_in_infobar.popover().unwrap();
-
-    for _ in 0..3 {
-        bar.overflow.popup();
-        wait_for_mapped(&[bar.overflow.clone().upcast()]);
-        settle();
-        assert!(overflow.is_visible());
-        let button_bounds = show_in_infobar.compute_bounds(&window).unwrap();
-        let button_x = format!(
-            "{}",
-            (button_bounds.x() + button_bounds.width() / 2.0).round()
-        );
-        let button_y = format!(
-            "{}",
-            (button_bounds.y() + button_bounds.height() / 2.0).round()
-        );
-        let click_show_in_infobar = || {
-            Command::new("xdotool")
-                .args(["mousemove", &button_x, &button_y, "click", "1"])
-                .status()
-                .unwrap()
-        };
-        assert!(click_show_in_infobar().success());
-        settle();
-        assert!(choices.is_visible());
-        assert!(overflow.is_visible());
-
-        // Clicking the submenu opener a second time dismisses it without
-        // toggling any visibility choice, matching the reported sequence.
-        assert!(click_show_in_infobar().success());
-        settle();
-        assert!(!choices.is_visible());
-        assert!(!overflow.is_visible());
+    bar.overflow.popup();
+    settle();
+    let customise = bar.overflow_popover.child().unwrap().last_child().unwrap()
+        .downcast::<gtk::Button>().unwrap();
+    customise.emit_clicked();
+    settle();
+    assert!(bar.customise_dialog.is_mapped());
+    assert!(!bar.overflow_popover.is_mapped());
+    {
+        let rows = bar.toolbar_order.rows.borrow();
+        rows[1].check.set_active(false);
+        rows[ACTION_COUNT].check.set_active(true);
+        rows[ACTION_COUNT].up.emit_clicked();
     }
+    bar.menu_only_option.set_active(true);
+    bar.customise_dialog.close();
+    settle();
+    assert!(bar.menu_only_option.is_active());
+    let saved = InfoBar::new_with_settings(Some(connection.clone()));
+    saved.append_menu_action(&gtk::Button::from_icon_name(icons::HELP), "Help");
+    {
+        let rows = saved.toolbar_order.rows.borrow();
+        assert!(!rows[1].check.is_active());
+        assert!(rows[ACTION_COUNT].check.is_active());
+    }
+    assert_eq!(saved.toolbar_order.indices(), bar.toolbar_order.indices());
+    assert_ne!(saved.toolbar_order.indices().last(), Some(&ACTION_COUNT));
 
     bar.overflow.popup();
     settle();
-    assert!(overflow.is_visible(), "overflow menu should remain usable");
-    overflow.popdown();
+    customise.emit_clicked();
     settle();
+    let view = bar.customise_dialog.child().unwrap();
+    let find_button = |label: &str| {
+        let mut widgets = vec![view.clone()];
+        while let Some(widget) = widgets.pop() {
+            if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+                if button.label().as_deref() == Some(label) {
+                    return button.clone();
+                }
+            }
+            widgets.extend(std::iter::successors(widget.first_child(), |child| child.next_sibling()));
+        }
+        panic!("missing {label} button");
+    };
+    find_button("Restore defaults").emit_clicked();
+    assert!(!bar.menu_only_option.is_active());
+    assert_eq!(bar.toolbar_order.indices().last(), Some(&ACTION_COUNT));
+    let rows = bar.toolbar_order.rows.borrow();
+    assert!(rows[1].check.is_active());
+    assert!(!rows[ACTION_COUNT].check.is_active());
+    drop(rows);
+    find_button("Done").emit_clicked();
+    settle();
+    assert!(!bar.customise_dialog.is_mapped());
     window.close();
 }
+
 
 #[test]
 #[ignore = "requires a GTK display; run individually"]
@@ -656,16 +647,11 @@ fn show_in_infobar_moves_a_button_along_the_bar() {
     assert!(position_in_bar(&favorite).unwrap() < position_in_bar(&rating).unwrap());
 
     // The "Show in InfoBar" row for Favourites: check, Move up, Move down.
-    let order_box = bar
-        .visibility_choices
-        .first_child()
-        .unwrap()
-        .downcast::<gtk::Box>()
-        .unwrap();
+    let order_box = bar.toolbar_order.list.clone();
     let mut row = order_box.first_child();
     let favourites_row = loop {
         let current = row.expect("Favourites row in Show in InfoBar");
-        let check = current.first_child().unwrap().downcast::<gtk::CheckButton>().unwrap();
+        let check = current.first_child().unwrap().next_sibling().unwrap().downcast::<gtk::CheckButton>().unwrap();
         if check.label().as_deref() == Some("Favourites") {
             break current;
         }
@@ -680,7 +666,7 @@ fn show_in_infobar_moves_a_button_along_the_bar() {
         "Move down should put Favourites after Rate in the bar"
     );
     assert_eq!(
-        favourites_row.prev_sibling().and_then(|row| row.first_child())
+        favourites_row.prev_sibling().and_then(|row| row.first_child()).and_then(|handle| handle.next_sibling())
             .and_downcast::<gtk::CheckButton>()
             .and_then(|check| check.label())
             .as_deref(),

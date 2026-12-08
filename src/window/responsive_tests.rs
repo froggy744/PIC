@@ -1321,34 +1321,92 @@ fn toolbar_actions_share_one_geometry() {
         .unwrap()
         .downcast::<gtk::MenuButton>()
         .unwrap();
+    let menu_layout = std::env::var("PIC_TEST_MORE_LAYOUT").unwrap_or_default();
+    if menu_layout == "narrow" {
+        window.set_default_size(1200, 600);
+        settle();
+        assert!(window.width() <= 1202, "{theme}: narrow window allocation");
+    } else if menu_layout == "maximised" {
+        window.maximize();
+        settle();
+        assert!(window.is_maximized(), "{theme}: maximised window allocation");
+    }
     more.popup();
     settle();
     let popover = more.popover().unwrap();
     let menu = popover.child().unwrap();
-    let hide_buttons = menu.first_child().unwrap().downcast::<gtk::CheckButton>().unwrap();
-    hide_buttons.set_active(true);
+    assert!(popover.is_mapped(), "{theme}: More opens");
+    assert!(!descendants(&menu).iter().any(|child| child.is::<gtk::CheckButton>()));
+    let customise = menu.last_child().unwrap().downcast::<gtk::Button>().unwrap();
+    assert_eq!(customise.label().as_deref(), Some("Customise toolbar…"));
+    customise.emit_clicked();
     settle();
-    assert!(popover.is_mapped(), "{theme}: More opens and keeps its controls visible");
+    assert!(!popover.is_mapped(), "{theme}: More closes before the dialog");
+    let dialog = descendants(window.upcast_ref())
+        .into_iter()
+        .find_map(|widget| widget.downcast::<adw::Dialog>().ok().filter(|dialog| dialog.is_mapped()))
+        .expect("customisation dialog is mapped");
+    let hide_buttons = descendants(dialog.upcast_ref())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::CheckButton>().ok())
+        .find(|check| check.label().as_deref() == Some("Keep photo actions in More"))
+        .unwrap();
+    shot("customise-toolbar", &dialog.child().unwrap());
+    hide_buttons.set_active(true);
+    dialog.close();
+    settle();
+
+    more.popup();
+    settle();
+    assert!(popover.is_mapped(), "{theme}: More reopens with photo actions hidden");
     let zoom = descendants(&menu)
         .into_iter()
         .find_map(|widget| widget.downcast::<gtk::Scale>().ok())
         .unwrap();
-    assert!(zoom.width() >= 112, "{theme}: More zoom slider width");
-    more.popdown();
+    shot("more-menu", &menu);
+    assert!(
+        zoom.width() >= 112,
+        "{theme}: More zoom slider width is {}",
+        zoom.width()
+    );
+    let rate = descendants(&menu)
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::MenuButton>().ok())
+        .unwrap();
+    rate.popup();
+    settle();
+    assert!(!popover.is_mapped(), "{theme}: Rate closes More");
+    let picker = descendants(&more.clone().upcast())
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::Popover>().ok().filter(|picker| picker.is_mapped()))
+        .expect("rating picker opens on the toolbar anchor");
+    assert_eq!(picker.parent().as_ref(), Some(more.upcast_ref()));
+    picker.popdown();
     settle();
     more.popup();
     settle();
-    assert!(popover.is_mapped(), "{theme}: More reopens with photo actions hidden");
-    shot("more-menu", &menu);
-    let choices = hide_buttons.next_sibling().unwrap().downcast::<gtk::MenuButton>().unwrap();
-    choices.popup();
+    let album = descendants(&menu)
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::MenuButton>().ok())
+        .find(|button| button.icon_name().as_deref() == Some(crate::toolbar_action::icons::ADD_TO_ALBUM))
+        .unwrap();
+    album.popup();
     settle();
-    let choices_popover = choices.popover().unwrap();
-    assert!(choices_popover.is_mapped(), "{theme}: visibility options open");
-    shot("more-visibility", &choices_popover.child().unwrap());
+    assert!(!popover.is_mapped(), "{theme}: Add to Album closes More");
+    let picker = descendants(&more.clone().upcast())
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::Popover>().ok().filter(|picker| picker.is_mapped()))
+        .expect("album picker opens on the toolbar anchor");
+    assert_eq!(picker.parent().as_ref(), Some(more.upcast_ref()));
+    picker.popdown();
     hide_buttons.set_active(false);
-    more.popdown();
     properties.emit_clicked();
+    if menu_layout == "maximised" {
+        window.unmaximize();
+    }
+    if !menu_layout.is_empty() {
+        window.set_default_size(1600, 900);
+    }
     settle();
 
     let layout = find("Switch to Photo Wall").downcast::<gtk::Button>().unwrap();

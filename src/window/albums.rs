@@ -57,12 +57,13 @@ fn configure_infobar_album_menu(button: &gtk::MenuButton, context: PhotoActionCo
                 .map(|photo| photo.id());
             selected_photo_ids(&selection_context, fallback)
         });
-        button.set_popover(Some(&build_album_popover(
+        let picker = build_album_popover(
             context.clone(),
             selected_ids,
             Rc::new(|| {}),
             Rc::new(|| {}),
-        )));
+        );
+        context.info.present_album_picker(button, &picker);
     });
 }
 

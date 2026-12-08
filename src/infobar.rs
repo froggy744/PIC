@@ -171,7 +171,16 @@ impl InfoBar {
         };
         let check = gtk::CheckButton::with_label(title);
         check.set_active(selected);
-        self.toolbar_order.add(&check, button.upcast_ref(), &row, shown_by_default);
+        let icon = if let Some(image) = button.child().and_downcast::<gtk::Image>() {
+            if button.icon_name().is_none() {
+                mirror_toolbar_icon(&image)
+            } else {
+                mirror_toolbar_icon(button)
+            }
+        } else {
+            mirror_toolbar_icon(button)
+        };
+        self.toolbar_order.add(&check, &icon, button.upcast_ref(), &row, shown_by_default);
         let actions = self.actions.clone();
         let overflow = self.overflow.clone();
         let action = button.clone();
@@ -642,6 +651,22 @@ impl InfoBar {
         overflow_scroll.set_propagate_natural_width(true);
         overflow_scroll.set_overlay_scrolling(false);
         overflow_scroll.set_child(Some(&overflow_actions));
+        // GTK can scroll a focused row sideways during popup reallocation
+        // even with the horizontal scrollbar hidden. More scrolls vertically.
+        overflow_scroll.hadjustment().connect_value_changed({
+            let scroll = overflow_scroll.downgrade();
+            move |adjustment| {
+                let Some(scroll) = scroll.upgrade() else { return };
+                let start = if scroll.direction() == gtk::TextDirection::Rtl {
+                    (adjustment.upper() - adjustment.page_size()).max(adjustment.lower())
+                } else {
+                    adjustment.lower()
+                };
+                if adjustment.value() != start {
+                    adjustment.set_value(start);
+                }
+            }
+        });
         overflow_box.append(&overflow_scroll);
         overflow_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let customise = gtk::Button::with_label("Customise toolbar…");
@@ -714,7 +739,16 @@ impl InfoBar {
                 }
             });
             choice_controls.borrow_mut().push(check.clone());
-            toolbar_order.add(&check, &control, &row, index != 9);
+            let icon = if control.is::<gtk::Scale>() {
+                gtk::Image::from_icon_name(icons::ZOOM_IN)
+            } else if &control == rating.upcast_ref::<gtk::Widget>() {
+                mirror_toolbar_icon(&rating_icon)
+            } else if &control == one_to_one.upcast_ref::<gtk::Widget>() {
+                gtk::Image::from_icon_name(icons::ACTUAL_SIZE)
+            } else {
+                mirror_toolbar_icon(&control)
+            };
+            toolbar_order.add(&check, &icon, &control, &row, index != 9);
             (control, row)
         })
         .collect();
@@ -805,7 +839,7 @@ impl InfoBar {
         let show_only_menu_for_resize = show_only_menu.clone();
         let hide_buttons_option_for_resize = hide_buttons_option.clone();
         let grid_zoom_for_resize = grid_zoom.clone();
-        let menu_zoom_width = 136;
+        let menu_zoom_width = 96;
         let overflow_actions_for_resize = overflow_actions.clone();
         let selection_mode_for_resize = selection_mode.clone();
         let layout_for_resize = layout.clone();
@@ -823,7 +857,6 @@ impl InfoBar {
                         actions_for_resize.remove(control);
                         if index == 0 {
                             grid_zoom_for_resize.set_width_request(menu_zoom_width);
-                            grid_zoom_for_resize.set_hexpand(true);
                             row.insert_child_after(control, row.first_child().as_ref());
                         } else {
                             row.insert_child_after(control, None::<&gtk::Widget>);
@@ -982,7 +1015,6 @@ impl InfoBar {
                                 row.remove(control);
                                 if index == 0 {
                                     grid_zoom_for_resize.set_width_request(64);
-                                    grid_zoom_for_resize.set_hexpand(false);
                                 }
                                 actions_for_resize.insert_child_after(control, previous.as_ref());
                             } else if parent.is_none() {
@@ -997,7 +1029,6 @@ impl InfoBar {
                                 actions_for_resize.remove(control);
                                 if index == 0 {
                                     grid_zoom_for_resize.set_width_request(menu_zoom_width);
-                                    grid_zoom_for_resize.set_hexpand(true);
                                     row.insert_child_after(control, row.first_child().as_ref());
                                 } else {
                                     row.insert_child_after(control, None::<&gtk::Widget>);
@@ -1005,7 +1036,6 @@ impl InfoBar {
                             } else if parent.is_none() {
                                 if index == 0 {
                                     grid_zoom_for_resize.set_width_request(menu_zoom_width);
-                                    grid_zoom_for_resize.set_hexpand(true);
                                     row.insert_child_after(control, row.first_child().as_ref());
                                 } else {
                                     row.insert_child_after(control, None::<&gtk::Widget>);
@@ -1763,12 +1793,16 @@ fn move_in_order(order: &mut [usize], index: usize, step: isize) -> bool {
     true
 }
 
+fn mirror_toolbar_icon(source: &impl IsA<glib::Object>) -> gtk::Image {
+    let icon = gtk::Image::new();
+    source.bind_property("icon-name", &icon, "icon-name").sync_create().build();
+    icon
+}
+
 struct ToolbarChoice {
     check: gtk::CheckButton,
     default_visible: bool,
     row: gtk::Box,
-    up: gtk::Button,
-    down: gtk::Button,
     control: gtk::Widget,
     menu_row: gtk::Box,
 }
@@ -1805,7 +1839,14 @@ impl ToolbarOrder {
         })
     }
 
-    fn add(self: &Rc<Self>, check: &gtk::CheckButton, control: &gtk::Widget, menu_row: &gtk::Box, default_visible: bool) {
+    fn add(
+        self: &Rc<Self>,
+        check: &gtk::CheckButton,
+        icon: &gtk::Image,
+        control: &gtk::Widget,
+        menu_row: &gtk::Box,
+        default_visible: bool,
+    ) {
         let index = self.rows.borrow().len();
         if !self.order.borrow().contains(&index) {
             self.order.borrow_mut().push(index);
@@ -1813,29 +1854,38 @@ impl ToolbarOrder {
         let row = toolbar_action::row();
         let handle = gtk::Image::from_icon_name(icons::DRAG_HANDLE);
         handle.set_cursor_from_name(Some("grab"));
+        handle.set_tooltip_text(Some("Drag to reorder"));
         row.append(&handle);
+        icon.set_pixel_size(16);
+        row.append(icon);
         check.set_hexpand(true);
+        check.update_property(&[gtk::accessible::Property::Description(
+            "Use Ctrl+Up or Ctrl+Down to move this action",
+        )]);
         row.append(check);
-        let make_move = |icon, direction, step| {
-            let label = format!("Move {} {direction}", check.label().unwrap_or_default());
-            let button = gtk::Button::from_icon_name(icon);
-            button.add_css_class("flat");
-            button.set_tooltip_text(Some(&label));
-            button.update_property(&[gtk::accessible::Property::Label(&label)]);
-            let order = Rc::downgrade(self);
-            button.connect_clicked(move |_| {
-                if let Some(order) = order.upgrade() {
-                    let moved = move_in_order(&mut order.order.borrow_mut(), index, step);
-                    if moved {
-                        order.save();
-                    }
+
+        let key = gtk::EventControllerKey::new();
+        key.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let owner = Rc::downgrade(self);
+        key.connect_key_pressed(move |_, key, _, modifiers| {
+            if !modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
+                return glib::Propagation::Proceed;
+            }
+            let step = match key {
+                gtk::gdk::Key::Up => -1,
+                gtk::gdk::Key::Down => 1,
+                _ => return glib::Propagation::Proceed,
+            };
+            if let Some(owner) = owner.upgrade() {
+                let moved = move_in_order(&mut owner.order.borrow_mut(), index, step);
+                if moved {
+                    owner.save();
                 }
-            });
-            row.append(&button);
-            button
-        };
-        let up = make_move(icons::MOVE_UP, "up", -1);
-        let down = make_move(icons::MOVE_DOWN, "down", 1);
+            }
+            glib::Propagation::Stop
+        });
+        check.add_controller(key);
+
         let drag = gtk::DragSource::new();
         drag.set_actions(gtk::gdk::DragAction::MOVE);
         drag.set_content(Some(&gtk::gdk::ContentProvider::for_value(&(index as u32).to_value())));
@@ -1859,7 +1909,7 @@ impl ToolbarOrder {
 
         self.list.append(&row);
         self.rows.borrow_mut().push(ToolbarChoice {
-            check: check.clone(), default_visible, row, up, down,
+            check: check.clone(), default_visible, row,
             control: control.clone(), menu_row: menu_row.clone(),
         });
         self.arrange();
@@ -1874,11 +1924,9 @@ impl ToolbarOrder {
         let ordered = self.indices();
         let rows = self.rows.borrow();
         let mut previous = None::<&gtk::Box>;
-        for (position, index) in ordered.iter().copied().enumerate() {
+        for index in ordered {
             let choice = &rows[index];
             self.list.reorder_child_after(&choice.row, previous);
-            choice.up.set_sensitive(position > 0);
-            choice.down.set_sensitive(position + 1 < ordered.len());
             previous = Some(&choice.row);
         }
         self.invalidate();

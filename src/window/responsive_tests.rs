@@ -1351,6 +1351,21 @@ fn toolbar_actions_share_one_geometry() {
         .filter_map(|widget| widget.downcast::<gtk::CheckButton>().ok())
         .find(|check| check.label().as_deref() == Some("Keep photo actions in More"))
         .unwrap();
+    let dialog_icons: Vec<_> = descendants(dialog.upcast_ref())
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::Image>().ok()?.icon_name())
+        .collect();
+    for icon in [
+        crate::toolbar_action::icons::ZOOM_IN,
+        crate::toolbar_action::icons::COLLAGE,
+        crate::toolbar_action::icons::COMPARE,
+        crate::toolbar_action::icons::ADD_TO_ALBUM,
+        crate::toolbar_action::icons::ACTUAL_SIZE,
+        crate::toolbar_action::icons::REFRESH_LIBRARY,
+        crate::toolbar_action::icons::LIBRARIES,
+    ] {
+        assert!(dialog_icons.iter().any(|name| name == icon), "{theme}: missing toolbar preview for {icon}");
+    }
     shot("customise-toolbar", &dialog.child().unwrap());
     hide_buttons.set_active(true);
     dialog.close();
@@ -1359,15 +1374,34 @@ fn toolbar_actions_share_one_geometry() {
     more.popup();
     settle();
     assert!(popover.is_mapped(), "{theme}: More reopens with photo actions hidden");
+    if menu_layout == "resize" {
+        window.set_default_size(1200, 650);
+        settle();
+        assert!(window.width() <= 1202, "{theme}: resized window allocation");
+        assert!(popover.is_mapped(), "{theme}: More stays open while resizing");
+    }
     let zoom = descendants(&menu)
         .into_iter()
         .find_map(|widget| widget.downcast::<gtk::Scale>().ok())
         .unwrap();
+    let action_list = descendants(&menu)
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::ScrolledWindow>().ok())
+        .unwrap();
+    let horizontal = action_list.hadjustment();
+    // Model the temporary horizontal range GTK can expose while the popup
+    // is reallocated around a focused row during a window resize.
+    horizontal.set_upper(horizontal.page_size() + 32.0);
+    horizontal.set_value(24.0);
+    assert_eq!(horizontal.value(), horizontal.lower(), "{theme}: More is vertical-only");
+    settle();
     shot("more-menu", &menu);
+    assert!(zoom.width() > 0 && zoom.width() <= 96, "{theme}: More zoom slider width is {}", zoom.width());
+    let viewport = action_list.child().unwrap();
+    let zoom_bounds = zoom.compute_bounds(&viewport).unwrap();
     assert!(
-        zoom.width() >= 112,
-        "{theme}: More zoom slider width is {}",
-        zoom.width()
+        zoom_bounds.x() >= 0.0 && zoom_bounds.x() + zoom_bounds.width() <= viewport.width() as f32,
+        "{theme}: More zoom slider is clipped"
     );
     let rate = descendants(&menu)
         .into_iter()

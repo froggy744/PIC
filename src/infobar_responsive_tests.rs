@@ -32,6 +32,17 @@ fn menu_row_visible(menu: &gtk::Box, title: &str) -> Option<bool> {
     None
 }
 
+fn move_toolbar_choice(check: &gtk::CheckButton, key: gtk::gdk::Key) {
+    let controller = check.observe_controllers().iter::<glib::Object>()
+        .filter_map(Result::ok)
+        .find_map(|controller| controller.downcast::<gtk::EventControllerKey>().ok())
+        .expect("toolbar keyboard reorder controller");
+    assert!(controller.emit_by_name::<bool>(
+        "key-pressed",
+        &[&key, &0u32, &gtk::gdk::ModifierType::CONTROL_MASK],
+    ));
+}
+
 fn wait_for_mapped(widgets: &[gtk::Widget]) {
     let context = glib::MainContext::default();
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -299,7 +310,7 @@ fn customise_toolbar_persists_choices_and_restores_defaults() {
         let rows = bar.toolbar_order.rows.borrow();
         rows[1].check.set_active(false);
         rows[ACTION_COUNT].check.set_active(true);
-        rows[ACTION_COUNT].up.emit_clicked();
+        move_toolbar_choice(&rows[ACTION_COUNT].check, gtk::gdk::Key::Up);
     }
     bar.menu_only_option.set_active(true);
     bar.customise_dialog.close();
@@ -646,27 +657,19 @@ fn show_in_infobar_moves_a_button_along_the_bar() {
     let rating: gtk::Widget = bar.rating.clone().upcast();
     assert!(position_in_bar(&favorite).unwrap() < position_in_bar(&rating).unwrap());
 
-    // The "Show in InfoBar" row for Favourites: check, Move up, Move down.
-    let order_box = bar.toolbar_order.list.clone();
-    let mut row = order_box.first_child();
-    let favourites_row = loop {
-        let current = row.expect("Favourites row in Show in InfoBar");
-        let check = current.first_child().unwrap().next_sibling().unwrap().downcast::<gtk::CheckButton>().unwrap();
-        if check.label().as_deref() == Some("Favourites") {
-            break current;
-        }
-        row = current.next_sibling();
+    let (check, favourites_row) = {
+        let rows = bar.toolbar_order.rows.borrow();
+        (rows[1].check.clone(), rows[1].row.clone())
     };
-    let move_down = favourites_row.last_child().unwrap().downcast::<gtk::Button>().unwrap();
-    move_down.emit_clicked();
+    move_toolbar_choice(&check, gtk::gdk::Key::Down);
     settle();
 
     assert!(
         position_in_bar(&rating).unwrap() < position_in_bar(&favorite).unwrap(),
-        "Move down should put Favourites after Rate in the bar"
+        "Ctrl+Down should put Favourites after Rate in the bar"
     );
     assert_eq!(
-        favourites_row.prev_sibling().and_then(|row| row.first_child()).and_then(|handle| handle.next_sibling())
+        favourites_row.prev_sibling().and_then(|row| row.last_child())
             .and_downcast::<gtk::CheckButton>()
             .and_then(|check| check.label())
             .as_deref(),
@@ -687,7 +690,7 @@ fn show_in_infobar_moves_a_button_along_the_bar() {
         rows.iter().position(|row| Some(row) == button.parent().as_ref()).unwrap()
     };
     assert!(rank(&rating) < rank(&favorite), "More follows the saved action order");
-    assert!(bar.grid_zoom.width() >= 112, "zoom has room to drag in More");
+    assert!(bar.grid_zoom.width() <= 96, "zoom stays compact in More");
     window.close();
 }
 

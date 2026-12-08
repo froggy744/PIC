@@ -97,18 +97,23 @@ impl FilesChoice {
     }
 
     /// Whether `photo` stays in the list under this choice. Runs on the
-    /// photo list's worker thread: Missing and Corrupt touch the disk.
+    /// photo list's worker thread: Missing and Corrupt touch the disk
+    /// (Missing for at most the original probe's stall limit).
     pub fn keeps(self, photo: &super::Photo) -> bool {
         match self {
             Self::Online => crate::source::folder_available(photo.folder_id),
             Self::Offline => !crate::source::folder_available(photo.folder_id),
             // The Missing badge's rule (`grid/tile.rs`): only a photo whose
             // imported source is reachable can be missing; an offline one
-            // keeps "!" and its original is never probed.
+            // keeps "!" and its original is never probed. The check goes
+            // through the shared original probe, so a hung share gives no
+            // answer (not Missing) instead of holding up the photo list.
             Self::Missing => {
                 crate::source::folder_available(photo.folder_id)
                     && !photo.path.is_empty()
-                    && !crate::source::file_available(&photo.path)
+                    && crate::source::original_probe::OriginalProbe::shared()
+                        .check(&photo.path, photo.folder_id.unwrap_or_default())
+                        == Some(false)
             }
             Self::Corrupt => crate::photo_object::confirmed_corrupt_local_jpeg(
                 &photo.path,
@@ -180,5 +185,22 @@ mod tests {
         }
         assert_eq!(FilesChoice::from_key("3"), None);
         assert_eq!(FilesChoice::from_key(""), None);
+    }
+
+    #[test]
+    fn missing_asks_the_shared_original_probe_and_skips_a_stalled_folder() {
+        // A folder id no other test uses; its source counts as reachable.
+        let folder = 9_049_001;
+        let gone = std::env::temp_dir().join(format!("pic-missing-probe-{}/gone.jpg", std::process::id()));
+        let photo = super::super::Photo {
+            path: gone.to_string_lossy().into_owned(),
+            folder_id: Some(folder),
+            ..Default::default()
+        };
+        assert!(Missing.keeps(&photo));
+        // A share that hung for the badge probe is not checked by the filter
+        // either: no answer means not shown as Missing.
+        crate::source::original_probe::OriginalProbe::shared().mark_stalled(folder);
+        assert!(!Missing.keeps(&photo));
     }
 }

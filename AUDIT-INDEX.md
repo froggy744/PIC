@@ -72,7 +72,8 @@
 | `save_dialog.rs` | 92 | Shared Save picker for photo/collage export. | `edit/export_batch`, `collage` |
 | `sd_import.rs` | 1199 | Camera/SD-card import (mount detect, preview, blake3 dedupe, copy). | `scanner`, `db` |
 | `smb_transport.rs` | 1639 | Runtime-dlopened libsmbclient transport (SMB URI parsing, browsing, download). (Linux-only.) | `network_shares`, `private_smb` |
-| `source.rs` | 862 | Viewer read lanes: `ViewerReadContext`/read gate, viewer source cache, folder/file availability cache. | `lightbox`, `thumbnail` |
+| `source.rs` | 875 | Viewer read lanes: `ViewerReadContext`/read gate, viewer source cache, folder/file availability cache. | `lightbox`, `thumbnail` |
+| `source/original_probe.rs` | 233 | **Original probe** (candidate 50, smaller version): `OriginalProbe::shared().check(path, folder_id) -> Option<bool>`, a bounded "original still there?" check any thread can call (per-thread helper, 2 s stall, stalled folders skipped 60 s, at most 4 stuck checks), plus `folder_stalled`/`mark_stalled`. Used by Files → Missing (`FilesChoice::keeps`); the badge probe in `grid/tile.rs` shares its stalled folders. Fake-check tests. | `db/files_choice.rs`, `grid/tile.rs` |
 | `startup_trace.rs` | 31 | `PIC_STARTUP_TRACE` markers. | |
 | `thumbnail_display.rs` | 776 | Display-worker pool: decodes thumbnails on background threads, hands paintables to GTK (`DisplayRequest`/`DisplayCompletion`). | `thumbnail`, `grid` |
 | `thumbnail_trace.rs` | 39 | `PICASA_TRACE` thumbnail markers. | |

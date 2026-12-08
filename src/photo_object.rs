@@ -66,7 +66,10 @@ mod imp {
         pub original_checked_at: Cell<Option<std::time::Instant>>,
         // The original file itself is gone (moved or deleted) while its
         // folder is reachable. Set by the gallery's background file check
-        // (`grid/tile.rs` `request_missing_check`), with when it last ran.
+        // (`grid/tile.rs` `request_missing_check`) or by the viewer when it
+        // cannot read the original, with when the gallery check last ran.
+        // A property so the viewer hears a missing file come back.
+        #[property(get, set)]
         pub original_missing: Cell<bool>,
         pub missing_checked_at: Cell<Option<std::time::Instant>>,
         #[property(get, set)]
@@ -208,14 +211,20 @@ impl PhotoObject {
         self.imp().original_checked_at.set(value);
     }
 
-    /// Whether the last file check found the original gone while its folder
-    /// was reachable.
-    pub fn original_missing(&self) -> bool {
-        self.imp().original_missing.get()
+    /// What this photo shows about its original: the single precedence in
+    /// `source::availability` over the folder state, the last file check
+    /// and the corrupt-JPEG check.
+    pub fn availability(&self) -> crate::source::availability::Availability {
+        crate::source::availability::Availability::decide(
+            self.original_available(),
+            self.original_missing(),
+            self.corrupt(),
+        )
     }
 
-    pub fn set_original_missing(&self, missing: bool) {
-        self.imp().original_missing.set(missing);
+    /// Whether the viewer can read the original (not offline, not missing).
+    pub fn original_readable(&self) -> bool {
+        self.availability().original_readable()
     }
 
     /// When the original file was last checked for the Missing badge.

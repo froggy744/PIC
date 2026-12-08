@@ -86,7 +86,7 @@ fn ensure_zoom_texture(
         ));
         return;
     }
-    if !photo.original_available() {
+    if !photo.original_readable() {
         return;
     }
 
@@ -212,7 +212,7 @@ fn start_zoom_texture(
         return;
     }
 
-    if !photo.original_available() {
+    if !photo.original_readable() {
         viewer_trace(format!(
             "request_skip lane=zoom-render reason=missing_source uri={}",
             viewer_trace_uri(&path),
@@ -470,7 +470,7 @@ fn show_photo(
     set_viewer_retain_front(pane_id, &path, photo.mtime(), photo.size_bytes(), None);
     offline.track(photo);
     offline.retry_requested.set(false);
-    if photo.original_available() && photo.corrupt() {
+    if photo.original_readable() && photo.corrupt() {
         picture.set_paintable(gtk::gdk::Paintable::NONE);
         picture.set_filename(Option::<&str>::None);
         picture.set_size_request(1, 1);
@@ -486,17 +486,17 @@ fn show_photo(
         }
         return;
     }
-    if photo.original_available() {
+    if photo.original_readable() {
         // Do not carry a different photo's offline thumbnail into an online
         // load. A matching full-quality RAM cache has already replaced it.
-        if offline.badge.is_visible() && !cache_hit {
+        if offline.unavailable_shown() && !cache_hit {
             picture.set_paintable(gtk::gdk::Paintable::NONE);
             picture.set_filename(Option::<&str>::None);
             picture.set_size_request(1, 1);
         }
         offline.online();
     } else {
-        offline.cached(!cache_hit);
+        offline.cached(&photo, !cache_hit);
         if !cache_hit {
             cancel_lightbox_prefetch_except(None);
             viewer_foreground_set(pane_id, 0);
@@ -1402,7 +1402,7 @@ fn prefetch_display_texture(
     let Some(photo) = photos.get(index) else {
         return;
     };
-    if !photo.original_available() {
+    if !photo.original_readable() {
         return;
     }
     if zoom < 0.0 {

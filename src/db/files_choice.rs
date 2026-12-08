@@ -100,6 +100,7 @@ impl FilesChoice {
     /// photo list's worker thread: Missing and Corrupt touch the disk
     /// (Missing for at most the original probe's stall limit).
     pub fn keeps(self, photo: &super::Photo) -> bool {
+        use crate::source::availability::Availability;
         match self {
             Self::Online => crate::source::folder_available(photo.folder_id),
             Self::Offline => !crate::source::folder_available(photo.folder_id),
@@ -108,18 +109,30 @@ impl FilesChoice {
             // keeps "!" and its original is never probed. The check goes
             // through the shared original probe, so a hung share gives no
             // answer (not Missing) instead of holding up the photo list.
+            // Missing beats Corrupt (`source::availability`), so its corrupt
+            // fact is not read.
             Self::Missing => {
-                crate::source::folder_available(photo.folder_id)
+                let reachable = crate::source::folder_available(photo.folder_id);
+                let missing = reachable
                     && !photo.path.is_empty()
                     && crate::source::original_probe::OriginalProbe::shared()
                         .check(&photo.path, photo.folder_id.unwrap_or_default())
-                        == Some(false)
+                        == Some(false);
+                Availability::decide(reachable, missing, false) == Availability::Missing
             }
-            Self::Corrupt => crate::photo_object::confirmed_corrupt_local_jpeg(
-                &photo.path,
-                photo.width,
-                photo.height,
-            ),
+            // The corrupt check opens the file, so a missing or offline
+            // original is never counted as corrupt; it is not probed again.
+            Self::Corrupt => {
+                Availability::decide(
+                    crate::source::folder_available(photo.folder_id),
+                    false,
+                    crate::photo_object::confirmed_corrupt_local_jpeg(
+                        &photo.path,
+                        photo.width,
+                        photo.height,
+                    ),
+                ) == Availability::Corrupt
+            }
         }
     }
 }

@@ -2,6 +2,9 @@
 struct OfflinePresentation {
     badge: gtk::Button,
     corrupt_badge: gtk::Label,
+    /// Shown instead of "!" when the source is reachable but the original
+    /// file is gone (`source::availability`), as the gallery tile does.
+    missing_badge: gtk::Button,
     notice: gtk::Label,
     /// The notice currently shows the RAW source provenance of the texture
     /// on screen, not an offline message.
@@ -41,6 +44,17 @@ impl OfflinePresentation {
         corrupt_badge.set_visible(false);
         root.add_overlay(&corrupt_badge);
 
+        let missing_badge = gtk::Button::with_label("Missing");
+        missing_badge.add_css_class("missing-badge");
+        missing_badge.add_css_class("viewer-text-warning");
+        missing_badge.set_tooltip_text(Some("Original file missing"));
+        missing_badge.set_halign(gtk::Align::Start);
+        missing_badge.set_valign(gtk::Align::Start);
+        missing_badge.set_margin_top(16);
+        missing_badge.set_margin_start(16);
+        missing_badge.set_visible(false);
+        root.add_overlay(&missing_badge);
+
         let notice = gtk::Label::new(None);
         notice.add_css_class("osd");
         notice.set_halign(gtk::Align::Center);
@@ -55,16 +69,22 @@ impl OfflinePresentation {
 
         let unavailable: Rc<RefCell<Option<Box<dyn Fn(PhotoObject, gtk::Widget)>>>> =
             Rc::new(RefCell::new(None));
-        let handler = unavailable.clone();
-        badge.connect_clicked(move |badge| {
-            let photo = photos.borrow().get(index.get()).cloned();
-            if let (Some(photo), Some(handler)) = (photo, handler.borrow().as_ref()) {
-                handler(photo, badge.clone().upcast());
-            }
-        });
+        // "!" and Missing open the same Retry/reconnect popover.
+        for button in [&badge, &missing_badge] {
+            let handler = unavailable.clone();
+            let photos = photos.clone();
+            let index = index.clone();
+            button.connect_clicked(move |button| {
+                let photo = photos.borrow().get(index.get()).cloned();
+                if let (Some(photo), Some(handler)) = (photo, handler.borrow().as_ref()) {
+                    handler(photo, button.clone().upcast());
+                }
+            });
+        }
         Rc::new(Self {
             badge,
             corrupt_badge,
+            missing_badge,
             notice,
             provenance_notice: Cell::new(false),
             offline_message: Cell::new(false),
@@ -85,14 +105,21 @@ impl OfflinePresentation {
             return;
         }
         self.disconnect();
-        let available = Cell::new(photo.original_available());
+        // Readable = neither offline nor missing (`source::availability`);
+        // either fact changing can make the original readable again.
+        let available = Cell::new(photo.original_readable());
         let retry = self.retry_requested.clone();
         let revision = self.availability_revision.clone();
-        let handler = photo.connect_notify_local(Some("original-available"), move |photo, _| {
-            let current = photo.original_available();
+        let changed = move |photo: &PhotoObject| {
+            let current = photo.original_readable();
             if available.replace(current) != current {
                 revision.set(revision.get().wrapping_add(1));
                 retry.set(true);
+            }
+        };
+        let handler = photo.connect_notify_local(None, move |photo, spec| {
+            if matches!(spec.name(), "original-available" | "original-missing") {
+                changed(photo);
             }
         });
         self.tracked_photo.replace(Some((photo.clone(), handler)));
@@ -110,6 +137,7 @@ impl OfflinePresentation {
     fn online(&self) {
         self.offline_message.set(false);
         self.badge.set_visible(false);
+        self.missing_badge.set_visible(false);
         self.corrupt_badge.set_visible(false);
         // A provenance notice describes the texture still on screen; it
         // changes when the next texture is shown.
@@ -118,28 +146,44 @@ impl OfflinePresentation {
         }
     }
 
-    fn cached(&self, thumbnail: bool) {
+    /// Whether an unreadable-original badge ("!" or Missing) is up.
+    fn unavailable_shown(&self) -> bool {
+        self.badge.is_visible() || self.missing_badge.is_visible()
+    }
+
+    /// Show "!" for an offline source, Missing for a gone file; returns
+    /// whether the file is missing.
+    fn show_unavailable_badge(&self, photo: &PhotoObject) -> bool {
+        let missing =
+            photo.availability() == crate::source::availability::Availability::Missing;
         self.offline_message.set(true);
         self.provenance_notice.set(false);
-        self.badge.set_visible(true);
+        self.badge.set_visible(!missing);
+        self.missing_badge.set_visible(missing);
         self.corrupt_badge.set_visible(false);
+        missing
+    }
+
+    fn cached(&self, photo: &PhotoObject, thumbnail: bool) {
+        let missing = self.show_unavailable_badge(photo);
         self.notice.set_valign(gtk::Align::End);
-        self.notice.set_label(if thumbnail {
-            "Cached thumbnail — original unavailable"
-        } else {
-            "Cached image — original unavailable"
+        self.notice.set_label(match (thumbnail, missing) {
+            (true, false) => "Cached thumbnail — original unavailable",
+            (false, false) => "Cached image — original unavailable",
+            (true, true) => "Cached thumbnail — original file missing",
+            (false, true) => "Cached image — original file missing",
         });
         self.notice.set_visible(true);
     }
 
-    fn missing(&self) {
-        self.offline_message.set(true);
-        self.provenance_notice.set(false);
-        self.badge.set_visible(true);
-        self.corrupt_badge.set_visible(false);
+    fn missing(&self, photo: &PhotoObject) {
+        let missing = self.show_unavailable_badge(photo);
         self.notice.set_valign(gtk::Align::Center);
-        self.notice
-            .set_label("Original unavailable — no cached preview");
+        self.notice.set_label(if missing {
+            "Original file missing — no cached preview"
+        } else {
+            "Original unavailable — no cached preview"
+        });
         self.notice.set_visible(true);
     }
 
@@ -166,6 +210,7 @@ impl OfflinePresentation {
         self.offline_message.set(true);
         self.provenance_notice.set(false);
         self.badge.set_visible(false);
+        self.missing_badge.set_visible(false);
         self.corrupt_badge.set_visible(true);
         self.notice.set_valign(gtk::Align::Center);
         self.notice.set_label("The original photo cannot be decoded");
@@ -244,7 +289,7 @@ fn show_offline_preview(
     picture.set_filename(Option::<&str>::None);
     picture.set_size_request(1, 1);
     if known_offline {
-        offline.cached(true);
+        offline.cached(&photo, true);
     }
     let expected_availability_revision = offline.availability_revision.get();
     let path = photo.path();
@@ -303,7 +348,7 @@ fn apply_offline_preview_result(
 ) {
     // Availability can change before the next frame advances the viewer
     // generation. A late cache completion must not undo that reconnection.
-    if photo.original_available()
+    if photo.original_readable()
         && (known_offline || offline.availability_revision.get() != expected_availability_revision)
     {
         offline.retry_requested.set(true);
@@ -311,7 +356,7 @@ fn apply_offline_preview_result(
     }
     match result {
         Some(preview) => {
-            photo.set_original_available(false);
+            crate::lightbox::record_unreadable_original(&photo);
             offline.retry_requested.set(false);
             if let Some(preview) = preview {
                 let texture = gtk::gdk::MemoryTexture::new(
@@ -330,12 +375,26 @@ fn apply_offline_preview_result(
                     texture.width(),
                     texture.height(),
                 );
-                offline.cached(true);
+                offline.cached(&photo, true);
             } else {
-                offline.missing();
+                offline.missing(&photo);
             }
         }
-        _ if known_offline => offline.missing(),
+        _ if known_offline => offline.missing(&photo),
         _ => offline.corrupt(),
+    }
+}
+
+/// The viewer could not read the original: record it as Missing when its
+/// source is reachable (the file itself is gone), else as Offline. The
+/// gallery badge and the Files checks read the same facts through
+/// `source::availability`, so the viewer cannot turn a Missing photo into
+/// an offline one.
+pub(crate) fn record_unreadable_original(photo: &PhotoObject) {
+    let folder_id = photo.folder_id();
+    if crate::source::folder_available((folder_id != 0).then_some(folder_id)) {
+        photo.set_original_missing(true);
+    } else {
+        photo.set_original_available(false);
     }
 }

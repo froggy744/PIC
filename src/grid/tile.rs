@@ -2215,9 +2215,11 @@ impl SquareTile {
     /// Every path that shows a warning goes through here, so two warnings
     /// never sit on top of each other.
     fn refresh_warning_badges(&self, frame: &gtk::Overlay, photo: &PhotoObject) {
-        let unavailable = !photo.original_available();
-        let missing = !unavailable && photo.original_missing();
-        let corrupt = !unavailable && !missing && photo.corrupt();
+        use crate::source::availability::Availability;
+        let shown = photo.availability();
+        let unavailable = shown == Availability::Offline;
+        let missing = shown == Availability::Missing;
+        let corrupt = shown == Availability::Corrupt;
         if unavailable {
             let badge = self.ensure_offline_badge(frame);
             if !badge.get_visible() {

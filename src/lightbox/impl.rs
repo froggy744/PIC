@@ -2649,7 +2649,12 @@ impl Lightbox {
             let available = gio::spawn_blocking(move || crate::source::file_available(&path)).await;
             if root.is_visible() && generation.get() == expected_generation {
                 if let Ok(available) = available {
-                    photo.set_original_available(available);
+                    if available {
+                        photo.set_original_missing(false);
+                        photo.set_original_available(true);
+                    } else {
+                        crate::lightbox::record_unreadable_original(&photo);
+                    }
                 }
             }
         });

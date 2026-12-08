@@ -118,6 +118,26 @@
     text-shadow: none;
 }
 
+.viewer-text-warning,
+.viewer-text-warning:hover,
+.viewer-text-warning:active {
+    min-height: 0;
+    padding: 4px 10px;
+    border: none;
+    border-radius: 4px;
+    background-color: #f2b13d;
+    background-image: none;
+    box-shadow: none;
+    color: #2b1d00;
+    font-size: 13px;
+    font-weight: 700;
+    text-shadow: none;
+}
+
+.viewer-text-warning:hover {
+    background-color: #f6c25e;
+}
+
 .photo-tile .thumb-text-warning label {
     color: inherit;
     text-shadow: none;

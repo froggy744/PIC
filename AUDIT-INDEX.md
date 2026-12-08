@@ -73,6 +73,7 @@
 | `sd_import.rs` | 1199 | Camera/SD-card import (mount detect, preview, blake3 dedupe, copy). | `scanner`, `db` |
 | `smb_transport.rs` | 1639 | Runtime-dlopened libsmbclient transport (SMB URI parsing, browsing, download). (Linux-only.) | `network_shares`, `private_smb` |
 | `source.rs` | 875 | Viewer read lanes: `ViewerReadContext`/read gate, viewer source cache, folder/file availability cache. | `lightbox`, `thumbnail` |
+| `source/availability.rs` | 76 | **Photo availability** (candidate 50): `Availability::decide(source_reachable, original_missing, corrupt)`, the one offline > missing > corrupt order used by the tile badge, `FilesChoice::keeps` and the viewer (`PhotoObject::availability`/`original_readable`). Table test. |
 | `source/original_probe.rs` | 233 | **Original probe** (candidate 50, smaller version): `OriginalProbe::shared().check(path, folder_id) -> Option<bool>`, a bounded "original still there?" check any thread can call (per-thread helper, 2 s stall, stalled folders skipped 60 s, at most 4 stuck checks), plus `folder_stalled`/`mark_stalled`. Used by Files → Missing (`FilesChoice::keeps`); the badge probe in `grid/tile.rs` shares its stalled folders. Fake-check tests. | `db/files_choice.rs`, `grid/tile.rs` |
 | `startup_trace.rs` | 31 | `PIC_STARTUP_TRACE` markers. | |
 | `thumbnail_display.rs` | 776 | Display-worker pool: decodes thumbnails on background threads, hands paintables to GTK (`DisplayRequest`/`DisplayCompletion`). | `thumbnail`, `grid` |

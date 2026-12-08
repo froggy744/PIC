@@ -44,6 +44,10 @@ pub(crate) mod icons {
     pub(crate) const FULLSCREEN: &str = "view-fullscreen-symbolic";
     pub(crate) const RESTORE: &str = "view-restore-symbolic";
     pub(crate) const LIBRARIES: &str = "x-office-address-book-symbolic";
+    pub(crate) const APPEARANCE_LIGHT: &str = "weather-clear-symbolic";
+    pub(crate) const APPEARANCE_DARK: &str = "weather-clear-night-symbolic";
+    pub(crate) const MOVE_UP: &str = "go-up-symbolic";
+    pub(crate) const MOVE_DOWN: &str = "go-down-symbolic";
     pub(crate) const REFRESH_LIBRARY: &str = "library-refresh-symbolic";
     pub(crate) const HELP: &str = "help-about-symbolic";
     pub(crate) const SCREENSAVER: &str = "media-playback-start-symbolic";

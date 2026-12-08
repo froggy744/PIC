@@ -144,13 +144,6 @@ fn compact_toolbar_keeps_actions_usable_and_restores_wide_layout() {
             }
             overflow.popup();
             wait_for_mapped(&moved);
-            let menu_box = overflow
-                .popover()
-                .unwrap()
-                .child()
-                .unwrap()
-                .downcast::<gtk::Box>()
-                .unwrap();
             for (index, title) in [
                 "Draw",
                 "Collage",
@@ -166,7 +159,7 @@ fn compact_toolbar_keeps_actions_usable_and_restores_wide_layout() {
             .enumerate()
             {
                 assert_eq!(
-                    menu_row_visible(&menu_box, title),
+                    menu_row_visible(&bar.overflow_actions, title),
                     Some(index == 6 || index >= visible_count),
                     "menu visibility mismatch for {title} at {width}px"
                 );
@@ -268,8 +261,8 @@ fn compact_toolbar_keeps_actions_usable_and_restores_wide_layout() {
     utilities[0].set_visible(false);
     hide_buttons.set_active(true);
     settle();
-    assert_eq!(menu_row_visible(&menu_box, "Favourites"), Some(false));
-    assert_eq!(menu_row_visible(&menu_box, "Screensaver"), Some(false));
+    assert_eq!(menu_row_visible(&bar.overflow_actions, "Favourites"), Some(false));
+    assert_eq!(menu_row_visible(&bar.overflow_actions, "Screensaver"), Some(false));
     hide_buttons.set_active(false);
     settle();
     assert!(!bar.favorite.is_visible());
@@ -541,7 +534,7 @@ fn chosen_buttons_move_into_the_menu_from_the_right() {
     bar.show_gallery_focus(Some(&photo));
     let window = gtk::Window::builder()
         .default_width(1600)
-        .default_height(100)
+        .default_height(360)
         .child(&bar.root)
         .build();
     window.present();
@@ -569,7 +562,7 @@ fn chosen_buttons_move_into_the_menu_from_the_right() {
 
     for width in [1200, 900, 700, 520, 420] {
         for attempt in 0..12 {
-            window.set_default_size(width - attempt % 2, 100);
+            window.set_default_size(width - attempt % 2, 360);
             settle();
             if window.width() <= width + 2 {
                 break;
@@ -600,8 +593,27 @@ fn chosen_buttons_move_into_the_menu_from_the_right() {
     assert!(!in_toolbar(&print), "Print goes into the menu on a narrow window");
     assert!(bar.overflow.is_mapped(), "the menu button stays reachable");
 
+    bar.overflow.popup();
+    settle();
+    assert!(bar.overflow_popover.is_mapped(), "More opens at 420 px");
+    bar.menu_only_option.set_active(true);
+    settle();
+    assert!(bar.overflow_popover.is_mapped(), "More stays open when the toolbar is hidden");
+    let scroll = bar
+        .overflow_actions
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .unwrap()
+        .downcast::<gtk::ScrolledWindow>()
+        .unwrap();
+    let adjustment = scroll.vadjustment();
+    assert!(adjustment.upper() > adjustment.page_size(), "the action list scrolls");
+    assert!(adjustment.page_size() > 0.0 && adjustment.page_size() <= 360.0);
+    bar.menu_only_option.set_active(false);
+    bar.overflow.popdown();
+    settle();
+
     for attempt in 0..12 {
-        window.set_default_size(1600 - attempt % 2, 100);
+        window.set_default_size(1600 - attempt % 2, 360);
         settle();
         if in_toolbar(&print) {
             break;
@@ -675,6 +687,22 @@ fn show_in_infobar_moves_a_button_along_the_bar() {
         Some("Rate"),
         "the list shows the new order"
     );
+
+    bar.overflow.popup();
+    settle();
+    assert!(bar.overflow_popover.is_mapped(), "More opens");
+    bar.menu_only_option.set_active(true);
+    settle();
+    assert!(bar.overflow_popover.is_mapped(), "hiding buttons keeps More open");
+    let drawer = favorite.parent().unwrap().parent().unwrap();
+    let rows: Vec<_> = std::iter::successors(drawer.first_child(), |row| row.next_sibling())
+        .collect();
+    let rank = |button: &gtk::Widget| {
+        rows.iter().position(|row| Some(row) == button.parent().as_ref()).unwrap()
+    };
+    assert!(rank(&rating) < rank(&favorite), "More follows the saved action order");
+    assert!(bar.grid_zoom.width() >= 112, "zoom has room to drag in More");
+    window.close();
 }
 
 #[test]

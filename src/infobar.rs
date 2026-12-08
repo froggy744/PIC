@@ -62,6 +62,7 @@ pub struct InfoBar {
     pub more: gtk::Button,
     pub print: gtk::Button,
     overflow_popover: gtk::Popover,
+    overflow_actions: gtk::Box,
     visibility_choices: gtk::Box,
     menu_only_option: gtk::CheckButton,
     visibility_connection: Option<Rc<RefCell<rusqlite::Connection>>>,
@@ -150,20 +151,10 @@ impl InfoBar {
 
     fn append_menu_action_with_default(&self, button: &gtk::Button, title: &str, shown_by_default: bool) {
         configure_action_button(button, title);
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        row.add_css_class("photo-actions-menu-row");
-        row.set_height_request(34);
-        row.append(button);
-        let label = gtk::Label::new(Some(title));
-        label.set_xalign(0.0);
-        row.append(&label);
+        let row = photo_action_menu_row(title);
+        row.prepend(button);
         make_photo_action_row_clickable(&row, button.upcast_ref());
-        let menu = self
-            .overflow_popover
-            .child()
-            .and_downcast::<gtk::Box>()
-            .unwrap();
-        menu.append(&row);
+        self.overflow_actions.append(&row);
         let key = format!("infobar_show_{}", title.to_ascii_lowercase().replace(' ', "_"));
         let selected = match self.visibility_connection.as_ref().and_then(|db| crate::db::setting(&db.borrow(), &key).ok().flatten()).as_deref() {
             Some("1") => true,
@@ -567,7 +558,8 @@ impl InfoBar {
         overflow_box.set_margin_end(11);
         overflow_box.add_css_class("photo-actions-menu");
         let show_only_menu = Rc::new(Cell::new(false));
-        let hide_buttons_option = gtk::CheckButton::with_label("Menu only");
+        let hide_buttons_option = gtk::CheckButton::with_label("Hide photo actions");
+        hide_buttons_option.set_tooltip_text(Some("Keep photo actions in this menu without changing your choices"));
         let show_only_menu_for_toggle = show_only_menu.clone();
         hide_buttons_option.connect_toggled(move |check| {
             show_only_menu_for_toggle.set(check.is_active());
@@ -579,8 +571,7 @@ impl InfoBar {
                 .and_then(migrate_visible_actions),
         ));
         let preferences_changed = Rc::new(Cell::new(false));
-        // The order of the photo actions in the bar, as entry indices. The
-        // user arranges it in "Show in InfoBar"; the drawer keeps its groups.
+        // Entry indices in the user's chosen toolbar and menu order.
         let action_order: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(
             connection
                 .as_ref()
@@ -591,7 +582,9 @@ impl InfoBar {
         ));
         let order_generation = Rc::new(Cell::new(0usize));
         let choices = gtk::MenuButton::new();
-        choices.set_label("Show in InfoBar");
+        choices.set_label("Choose InfoBar buttons…");
+        choices.set_has_frame(false);
+        choices.set_tooltip_text(Some("Choose and reorder the actions shown in the InfoBar"));
         let choices_popover = gtk::Popover::new();
         // Open beside the ⋮ menu so the list never covers "Menu only".
         choices_popover.set_position(gtk::PositionType::Left);
@@ -635,8 +628,8 @@ impl InfoBar {
                 row.append(&button);
                 button
             };
-            let up = make_move_button("go-up-symbolic", "up");
-            let down = make_move_button("go-down-symbolic", "down");
+            let up = make_move_button(icons::MOVE_UP, "up");
+            let down = make_move_button(icons::MOVE_DOWN, "down");
             order_rows.push((row, up, down));
         }
         let order_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -683,7 +676,9 @@ impl InfoBar {
             }
         }
         choices_box.append(&order_box);
-        let automatic = gtk::Button::with_label("Use automatic layout");
+        let automatic = gtk::Button::with_label("Use automatic visibility");
+        automatic.set_has_frame(false);
+        automatic.set_tooltip_text(Some("Show actions as space allows, in your chosen order"));
         {
             let prefs = preferences.clone();
             let db = connection.clone();
@@ -702,8 +697,9 @@ impl InfoBar {
         choices_box.append(&automatic);
         let choices_scroll = gtk::ScrolledWindow::new();
         choices_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        choices_scroll.set_max_content_height(620);
+        choices_scroll.set_max_content_height(360);
         choices_scroll.set_propagate_natural_height(true);
+        choices_scroll.set_overlay_scrolling(false);
         choices_scroll.set_child(Some(&choices_box));
         choices_popover.set_child(Some(&choices_scroll));
         choices.set_popover(Some(&choices_popover));
@@ -716,6 +712,16 @@ impl InfoBar {
             }
         });
         overflow_box.append(&choices);
+        overflow_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+        let overflow_actions = gtk::Box::new(gtk::Orientation::Vertical, toolbar_action::SPACING);
+        let overflow_scroll = gtk::ScrolledWindow::new();
+        overflow_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        overflow_scroll.set_max_content_height(360);
+        overflow_scroll.set_propagate_natural_height(true);
+        overflow_scroll.set_overlay_scrolling(false);
+        overflow_scroll.set_child(Some(&overflow_actions));
+        overflow_box.append(&overflow_scroll);
 
         let overflow_entries: Vec<(gtk::Widget, gtk::Box)> = [
             (grid_zoom.clone().upcast(), "Zoom"),
@@ -735,12 +741,7 @@ impl InfoBar {
         ]
         .into_iter()
         .map(|(control, title): (gtk::Widget, &str)| {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            row.set_height_request(34);
-            row.add_css_class("photo-actions-menu-row");
-            let label = gtk::Label::new(Some(title));
-            label.set_xalign(0.0);
-            row.append(&label);
+            let row = photo_action_menu_row(title);
             make_photo_action_row_clickable(&row, &control);
             if title != "Rotate" && title != "Favourites" {
                 if let Some(button) = control.downcast_ref::<gtk::Button>() {
@@ -756,38 +757,29 @@ impl InfoBar {
         })
         .collect();
 
-        let mut group_separators = Vec::with_capacity(4);
-        let mut append_separator = |box_: &gtk::Box| {
-            let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
-            separator.set_margin_start(4);
-            separator.set_margin_end(4);
-            box_.append(&separator);
-            group_separators.push(separator);
-        };
-        // Keep each row attached to its existing control while ordering the
-        // popup into compact, easy-to-scan groups.
-        overflow_box.append(&overflow_entries[0].1); // Zoom
-        append_separator(&overflow_box);
-        for index in [1, 2, 3, DRAW_ACTION] {
-            // Favourite, Rate, Edit, Draw
-            overflow_box.append(&overflow_entries[index].1);
+        for &index in action_order.borrow().iter() {
+            overflow_actions.append(&overflow_entries[index].1);
         }
-        append_separator(&overflow_box);
-        for index in [5, 4, COMPARE_ACTION] {
-            // Add to Album, Collage, Compare
-            overflow_box.append(&overflow_entries[index].1);
-        }
-        append_separator(&overflow_box);
-        for index in [6, 7, 8] {
-            // 100%, Rotate, Export
-            overflow_box.append(&overflow_entries[index].1);
-        }
-        append_separator(&overflow_box);
-        for index in [9, 11, 10] {
-            // Import, Print, Settings
-            overflow_box.append(&overflow_entries[index].1);
-        }
-        drop(append_separator);
+        // Keep the 34 px icon column aligned in More. The same rating value
+        // sits beside the row label there and returns inside the toolbar button.
+        rating.connect_parent_notify({
+            let row = overflow_entries[2].1.downgrade();
+            let value = rating_value.clone();
+            move |button| {
+                let (Some(parent), Some(row)) = (button.parent(), row.upgrade()) else { return };
+                let target = if parent == *row.upcast_ref::<gtk::Widget>() {
+                    &row
+                } else {
+                    &rating_content
+                };
+                if let Some(current) = value.parent().and_downcast::<gtk::Box>() {
+                    if &current != target {
+                        current.remove(&value);
+                        target.append(&value);
+                    }
+                }
+            }
+        });
         overflow_popover.set_child(Some(&overflow_box));
         overflow_popover.set_size_request(190, -1);
         overflow.set_popover(Some(&overflow_popover));
@@ -798,11 +790,8 @@ impl InfoBar {
         let utilities = toolbar_action::row();
         utilities.set_visible(false);
         actions.insert_child_after(&utilities, Some(&print));
-        let utility_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        utility_row.add_css_class("photo-actions-menu-row");
-        utility_row.append(&gtk::Label::new(Some("Screensaver")));
+        let utility_row = photo_action_menu_row("Screensaver");
         utility_row.set_visible(false);
-        overflow_box.append(&utility_row);
         let utilities_for_resize = utilities.clone();
         trailing.append(&actions);
         let zoom_separator = toolbar_separator();
@@ -829,17 +818,11 @@ impl InfoBar {
         // The drawer button itself always stays.
         let squeezed_actions: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
         let squeeze_homes: SqueezeHomes = Rc::new(RefCell::new(Vec::new()));
-        let properties_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        properties_row.set_height_request(34);
-        properties_row.add_css_class("photo-actions-menu-row");
+        let properties_row = photo_action_menu_row("Properties");
         properties_row.set_visible(false);
-        {
-            let label = gtk::Label::new(Some("Properties"));
-            label.set_xalign(0.0);
-            properties_row.append(&label);
-        }
         make_photo_action_row_clickable(&properties_row, properties_button.upcast_ref());
-        overflow_box.append(&properties_row);
+        overflow_actions.append(&properties_row);
+        overflow_actions.append(&utility_row);
         squeeze_homes.borrow_mut().push((
             properties_button.clone().upcast(),
             properties_row,
@@ -851,7 +834,8 @@ impl InfoBar {
         let show_only_menu_for_resize = show_only_menu.clone();
         let hide_buttons_option_for_resize = hide_buttons_option.clone();
         let grid_zoom_for_resize = grid_zoom.clone();
-        let group_separators_for_resize = group_separators;
+        let menu_zoom_width = 112;
+        let overflow_actions_for_resize = overflow_actions.clone();
         let selection_mode_for_resize = selection_mode.clone();
         let layout_for_resize = layout.clone();
         let selection_actions_for_resize = selection_actions.clone();
@@ -868,7 +852,8 @@ impl InfoBar {
                     if control.parent().as_ref() == Some(actions_for_resize.upcast_ref()) {
                         actions_for_resize.remove(control);
                         if index == 0 {
-                            grid_zoom_for_resize.set_width_request(50);
+                            grid_zoom_for_resize.set_width_request(menu_zoom_width);
+                            grid_zoom_for_resize.set_hexpand(true);
                             row.insert_child_after(control, row.first_child().as_ref());
                         } else {
                             row.insert_child_after(control, None::<&gtk::Widget>);
@@ -987,7 +972,15 @@ impl InfoBar {
                 if (!keep_menu_stable || preference_changed)
                     && (visible_action_count.replace(state) != state || order_changed)
                 {
-                    applied_order.set(order_generation_for_resize.get());
+                    if order_changed {
+                        let mut previous = None::<&gtk::Box>;
+                        for &index in &order {
+                            let row = &overflow_entries[index].1;
+                            overflow_actions_for_resize.reorder_child_after(row, previous);
+                            previous = Some(row);
+                        }
+                        applied_order.set(order_generation_for_resize.get());
+                    }
                     if hide_all || squeezed_out.contains(utilities_for_resize.upcast_ref()) {
                         if utilities_for_resize.parent().as_ref()
                             == Some(actions_for_resize.upcast_ref())
@@ -1025,6 +1018,7 @@ impl InfoBar {
                                 row.remove(control);
                                 if index == 0 {
                                     grid_zoom_for_resize.set_width_request(64);
+                                    grid_zoom_for_resize.set_hexpand(false);
                                 }
                                 actions_for_resize.insert_child_after(control, previous.as_ref());
                             } else if parent.is_none() {
@@ -1038,41 +1032,22 @@ impl InfoBar {
                             {
                                 actions_for_resize.remove(control);
                                 if index == 0 {
-                                    grid_zoom_for_resize.set_width_request(50);
+                                    grid_zoom_for_resize.set_width_request(menu_zoom_width);
+                                    grid_zoom_for_resize.set_hexpand(true);
                                     row.insert_child_after(control, row.first_child().as_ref());
                                 } else {
                                     row.insert_child_after(control, None::<&gtk::Widget>);
                                 }
                             } else if parent.is_none() {
                                 if index == 0 {
-                                    grid_zoom_for_resize.set_width_request(50);
+                                    grid_zoom_for_resize.set_width_request(menu_zoom_width);
+                                    grid_zoom_for_resize.set_hexpand(true);
                                     row.insert_child_after(control, row.first_child().as_ref());
                                 } else {
                                     row.insert_child_after(control, None::<&gtk::Widget>);
                                 }
                             }
                         }
-                    }
-                    let visible_groups = [
-                        true,
-                        [1, 2, 3, DRAW_ACTION]
-                            .iter()
-                            .any(|&index| overflow_entries[index].1.get_visible()),
-                        [5, 4, COMPARE_ACTION]
-                            .iter()
-                            .any(|&index| overflow_entries[index].1.get_visible()),
-                        [6, 7, 8]
-                            .iter()
-                            .any(|&index| overflow_entries[index].1.get_visible()),
-                        [9, 11, 10]
-                            .iter()
-                            .any(|&index| overflow_entries[index].1.get_visible()),
-                    ];
-                    for (index, separator) in group_separators_for_resize.iter().enumerate() {
-                        separator.set_visible(
-                            visible_groups[index]
-                                && visible_groups[index + 1..].iter().any(|visible| *visible),
-                        );
                     }
                     zoom_separator.set_visible(!hide_all && grid_zoom_for_resize.get_visible());
                     if !hide_all {
@@ -1194,6 +1169,7 @@ impl InfoBar {
             more,
             print,
             overflow_popover,
+            overflow_actions,
             visibility_choices: choices_box,
             menu_only_option: hide_buttons_option,
             visibility_connection: connection,
@@ -1982,6 +1958,16 @@ fn toolbar_separator() -> gtk::Separator {
     separator.set_valign(gtk::Align::Center);
     separator.set_height_request(24);
     separator
+}
+
+fn photo_action_menu_row(title: &str) -> gtk::Box {
+    let row = toolbar_action::row();
+    row.set_height_request(34);
+    row.add_css_class("photo-actions-menu-row");
+    let label = gtk::Label::new(Some(title));
+    label.set_xalign(0.0);
+    row.append(&label);
+    row
 }
 
 fn make_photo_action_row_clickable(row: &gtk::Box, control: &gtk::Widget) {

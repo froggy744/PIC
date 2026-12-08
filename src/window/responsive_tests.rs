@@ -1087,30 +1087,32 @@ fn toolbar_actions_share_one_geometry() {
     let screenshot_dir = std::env::var_os("PIC_TEST_SCREENSHOT");
     let shot = |name: &str, bar: &gtk::Widget| {
         let Some(dir) = &screenshot_dir else { return };
-        let scale = window.scale_factor() as f32;
+        let source = bar.ancestor(gtk::Popover::static_type())
+            .unwrap_or_else(|| window.clone().upcast());
+        let scale = source.scale_factor() as f32;
         let capture = || {
-            let paintable = gtk::WidgetPaintable::new(Some(&window));
+            let paintable = gtk::WidgetPaintable::new(Some(&source));
             let snapshot = gtk::Snapshot::new();
             snapshot.scale(scale, scale);
-            paintable.snapshot(&snapshot, window.width() as f64, window.height() as f64);
+            paintable.snapshot(&snapshot, source.width() as f64, source.height() as f64);
             snapshot.to_node()
         };
         let node = capture()
             .or_else(|| {
                 // A layout transition can invalidate the paintable between GTK frames.
-                window.queue_draw();
+                source.queue_draw();
                 settle();
                 capture()
             })
             .unwrap_or_else(|| panic!("{theme}: no rendered frame for {name}"));
-        let bounds = bar.compute_bounds(&window).unwrap();
+        let bounds = bar.compute_bounds(&source).unwrap();
         let viewport = gtk::graphene::Rect::new(
             (bounds.x() * scale).floor(),
             (bounds.y() * scale).floor(),
             (bounds.width() * scale).ceil(),
             (bounds.height() * scale).ceil(),
         );
-        let texture = window
+        let texture = source
             .native()
             .unwrap()
             .renderer()
@@ -1302,6 +1304,52 @@ fn toolbar_actions_share_one_geometry() {
     done.downcast::<gtk::Button>().unwrap().emit_clicked();
     settle();
     assert!(!compare_bar.is_mapped(), "{theme}: Done closes Compare");
+
+    let properties = descendants(&infobar)
+        .into_iter()
+        .find(|widget| widget.has_css_class("properties-toggle"))
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    properties.emit_clicked();
+    settle();
+    assert!(properties.has_css_class("properties-active"), "{theme}: Properties opens");
+
+    let more = descendants(&infobar)
+        .into_iter()
+        .find(|widget| widget.has_css_class("photo-actions-overflow"))
+        .unwrap()
+        .downcast::<gtk::MenuButton>()
+        .unwrap();
+    more.popup();
+    settle();
+    let popover = more.popover().unwrap();
+    let menu = popover.child().unwrap();
+    let hide_buttons = menu.first_child().unwrap().downcast::<gtk::CheckButton>().unwrap();
+    hide_buttons.set_active(true);
+    settle();
+    assert!(popover.is_mapped(), "{theme}: More opens and keeps its controls visible");
+    let zoom = descendants(&menu)
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::Scale>().ok())
+        .unwrap();
+    assert!(zoom.width() >= 112, "{theme}: More zoom slider width");
+    more.popdown();
+    settle();
+    more.popup();
+    settle();
+    assert!(popover.is_mapped(), "{theme}: More reopens with photo actions hidden");
+    shot("more-menu", &menu);
+    let choices = hide_buttons.next_sibling().unwrap().downcast::<gtk::MenuButton>().unwrap();
+    choices.popup();
+    settle();
+    let choices_popover = choices.popover().unwrap();
+    assert!(choices_popover.is_mapped(), "{theme}: visibility options open");
+    shot("more-visibility", &choices_popover.child().unwrap());
+    hide_buttons.set_active(false);
+    more.popdown();
+    properties.emit_clicked();
+    settle();
 
     let layout = find("Switch to Photo Wall").downcast::<gtk::Button>().unwrap();
     let mut layout_icons = std::collections::HashSet::from([collage.icon_name().unwrap()]);

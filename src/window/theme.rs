@@ -341,9 +341,9 @@ impl ThemeEngine {
     fn update_appearance_icon(&self, dark: bool) {
         if let Some(button) = self.appearance_button.borrow().as_ref() {
             button.set_icon_name(if dark {
-                "weather-clear-night-symbolic"
+                crate::toolbar_action::icons::APPEARANCE_DARK
             } else {
-                "weather-clear-symbolic"
+                crate::toolbar_action::icons::APPEARANCE_LIGHT
             });
         }
     }
@@ -353,7 +353,7 @@ impl ThemeEngine {
 /// sun/moon icon mirrors the active theme's `dark` flag.
 pub(crate) fn appearance_button() -> gtk::Button {
     let button = gtk::Button::new();
-    button.set_icon_name("weather-clear-symbolic");
+    button.set_icon_name(crate::toolbar_action::icons::APPEARANCE_LIGHT);
     button.set_tooltip_text(Some("Appearance"));
     button
 }

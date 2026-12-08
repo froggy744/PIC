@@ -1316,6 +1316,28 @@ impl MetadataPanel {
                 check.set_active(current == Some(choice));
                 let weak = Rc::downgrade(self);
                 check.connect_toggled(move |check| {
+                    // One Files choice at a time: ticking one unticks the
+                    // others; unticking the ticked one clears the choice.
+                    let mut sibling = check.parent().and_then(|list| list.first_child());
+                    let mut other_active = false;
+                    while let Some(widget) = sibling {
+                        sibling = widget.next_sibling();
+                        let Ok(other) = widget.downcast::<gtk::CheckButton>() else {
+                            continue;
+                        };
+                        if &other == check {
+                            continue;
+                        }
+                        if check.is_active() {
+                            other.set_active(false);
+                        } else {
+                            other_active |= other.is_active();
+                        }
+                    }
+                    // Unticked because another was ticked: that one applies.
+                    if other_active {
+                        return;
+                    }
                     if let Some(panel) = weak.upgrade() {
                         let value = if check.is_active() {
                             RatingFilter::Files(choice)

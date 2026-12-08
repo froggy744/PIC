@@ -596,7 +596,7 @@ impl InfoBar {
         let customise_dialog = adw::Dialog::builder()
             .title("Customise toolbar")
             .content_width(400)
-            .content_height(672)
+            .content_height(656)
             .build();
         let header = adw::HeaderBar::new();
         header.set_show_start_title_buttons(false);
@@ -619,27 +619,8 @@ impl InfoBar {
         footer.set_end_widget(Some(&done));
 
         let dialog_body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let options = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        options.add_css_class("toolbar-customise-options");
-        options.append(&hide_buttons_option);
-        let hint = gtk::Label::builder()
-            .label("Drag to reorder or use Ctrl+↑ / Ctrl+↓.")
-            .xalign(0.0)
-            .wrap(true)
-            .hexpand(true)
-            .build();
-        hint.add_css_class("dim-label");
-        dialog_body.append(&options);
-
-        let column = gtk::Label::new(Some("On toolbar"));
-        column.add_css_class("dim-label");
-        column.set_tooltip_text(Some("Checked actions move to More when space is limited"));
-        toolbar_order.visibility_column.add_widget(&column);
-        let column_header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        column_header.add_css_class("toolbar-customise-list-header");
-        column_header.append(&hint);
-        column_header.append(&column);
-        dialog_body.append(&column_header);
+        hide_buttons_option.add_css_class("toolbar-customise-options");
+        dialog_body.append(&hide_buttons_option);
         dialog_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let choices_scroll = gtk::ScrolledWindow::new();
         choices_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -1847,7 +1828,6 @@ struct ToolbarChoice {
 
 struct ToolbarOrder {
     list: gtk::Box,
-    visibility_column: gtk::SizeGroup,
     rows: RefCell<Vec<ToolbarChoice>>,
     order: RefCell<Vec<usize>>,
     generation: Cell<usize>,
@@ -1871,7 +1851,6 @@ impl ToolbarOrder {
             .unwrap_or_else(default_action_order);
         Rc::new(Self {
             list: gtk::Box::new(gtk::Orientation::Vertical, 0),
-            visibility_column: gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal),
             rows: RefCell::new(Vec::new()),
             order: RefCell::new(order),
             generation: Cell::new(0),
@@ -1892,14 +1871,14 @@ impl ToolbarOrder {
         if !self.order.borrow().contains(&index) {
             self.order.borrow_mut().push(index);
         }
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         row.add_css_class("toolbar-customise-row");
         let handle = gtk::Image::from_icon_name(icons::DRAG_HANDLE);
         handle.add_css_class("dim-label");
         handle.set_cursor_from_name(Some("grab"));
         row.append(&handle);
 
-        let name = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let name = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         let label = gtk::Label::new(Some(title));
         label.set_xalign(0.0);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -1909,7 +1888,7 @@ impl ToolbarOrder {
         name.set_hexpand(true);
         row.append(&name);
 
-        check.set_halign(gtk::Align::Center);
+        check.set_margin_end(16);
         check.set_valign(gtk::Align::Center);
         check.update_property(&[
             gtk::accessible::Property::Label(title),
@@ -1917,11 +1896,7 @@ impl ToolbarOrder {
                 "Show on toolbar when space allows. Use Ctrl+Up or Ctrl+Down to reorder.",
             ),
         ]);
-        let visibility = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        visibility.set_valign(gtk::Align::Center);
-        visibility.append(check);
-        self.visibility_column.add_widget(&visibility);
-        row.append(&visibility);
+        row.append(check);
         let click = gtk::GestureClick::new();
         click.set_button(1);
         click.connect_released({

@@ -135,12 +135,9 @@ popover.sidebar-section-tooltip-menu button.sidebar-section-tooltip-item:active 
 .photo-actions-menu { padding: 4px; }
 .photo-actions-menu separator { margin: 4px; }
 
-.toolbar-customise-options { padding: 4px 12px 0; }
-.toolbar-customise-list-header,
-.toolbar-customise-row { padding: 0 12px; }
-.toolbar-customise-list-header { padding-top: 4px; padding-bottom: 4px; }
-.toolbar-customise-row { min-height: 28px; }
-.toolbar-customise-footer { padding: 8px 12px; }
+.toolbar-customise-options { padding: 4px 20px 8px; }
+.toolbar-customise-row { min-height: 28px; padding: 0 20px; }
+.toolbar-customise-footer { padding: 8px 20px; }
 .toolbar-customise-footer button.flat { font-weight: normal; }
 
 /* AdwAlertDialog builds its sheet inside a dialog window. Keep the sheet,

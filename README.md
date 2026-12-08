@@ -69,10 +69,10 @@ Browse a colourful collection in Photo Wall:
   <img src="screenshots/v1.01/main-view-photowall.jpg" alt="PIC Photo Wall displaying a colourful photo collection" width="100%">
 </p>
 
-The library dashboard brings recent photos, edits and favourites together:
+Choose between the Matrix Rain screensaver and Matrix Ken Burns, which overlays animated code on a slowly moving photo:
 
 <p align="center">
-  <img src="screenshots/v1.01/library-index.jpg" alt="PIC library dashboard showing recent photos, edits and favourites" width="100%">
+  <img src="screenshots/v1.07/screensaver-matrix.jpg" alt="PIC screensaver settings with Matrix Rain selected and Matrix Ken Burns available" width="100%">
 </p>
 
 Explore the [full screenshot gallery](docs/SHOWCASE.md) for albums, editing, collages, themes and more.

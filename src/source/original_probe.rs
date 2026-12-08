@@ -8,7 +8,13 @@
 //! answer, its folder is skipped for `stalled_for`, and the helper is set
 //! aside. At most `max_stuck` set-aside helpers may still be blocked; at the
 //! cap nothing new is tried until one returns.
-use std::collections::HashMap;
+//!
+//! A [`OriginalBatch`] answers many checks from one directory listing per
+//! folder (listed under the same protection), so the Files → Missing filter
+//! over thousands of photos costs one listing per folder, not one check per
+//! file. Paths that cannot be listed fall back to the per-file check.
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -23,8 +29,11 @@ pub fn trace(message: impl FnOnce() -> String) {
     }
 }
 
-/// One check handed to a helper: the path and where to send the answer.
-type Job = (String, mpsc::Sender<bool>);
+/// One piece of work handed to a helper; it sends its own answer.
+type Job = Box<dyn FnOnce() + Send>;
+
+/// A folder's file names, or `None` when it cannot be listed.
+type Listing = Option<HashSet<OsString>>;
 
 /// A calling thread's helper: its job channel and whether the caller set it
 /// aside (gave up waiting on it).
@@ -37,6 +46,7 @@ struct Helper {
 pub struct OriginalProbe {
     id: usize,
     exists: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    list: Arc<dyn Fn(&str) -> Listing + Send + Sync>,
     stall: Duration,
     stalled_for: Duration,
     max_stuck: usize,
@@ -54,8 +64,26 @@ thread_local! {
 
 impl OriginalProbe {
     /// A probe answering with `exists`. Production code uses [`Self::shared`].
+    #[cfg(test)]
     pub fn new(
         exists: impl Fn(&str) -> bool + Send + Sync + 'static,
+        stall: Duration,
+        stalled_for: Duration,
+        max_stuck: usize,
+    ) -> Self {
+        Self::with_listing(
+            Arc::new(exists),
+            |_: &str| None,
+            stall,
+            stalled_for,
+            max_stuck,
+        )
+    }
+
+    /// A probe that can also list a folder's file names for a batch.
+    pub fn with_listing(
+        exists: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+        list: impl Fn(&str) -> Listing + Send + Sync + 'static,
         stall: Duration,
         stalled_for: Duration,
         max_stuck: usize,
@@ -63,7 +91,8 @@ impl OriginalProbe {
         static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
         Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            exists: Arc::new(exists),
+            exists,
+            list: Arc::new(list),
             stall,
             stalled_for,
             max_stuck,
@@ -77,8 +106,9 @@ impl OriginalProbe {
     pub fn shared() -> &'static Self {
         static SHARED: OnceLock<OriginalProbe> = OnceLock::new();
         SHARED.get_or_init(|| {
-            Self::new(
-                super::file_available,
+            Self::with_listing(
+                Arc::new(super::file_available),
+                list_local_folder,
                 Duration::from_secs(2),
                 Duration::from_secs(60),
                 4,
@@ -91,23 +121,47 @@ impl OriginalProbe {
     /// reached, or the check took longer than the stall limit). Blocks the
     /// caller for at most the stall limit, so never call it on the GTK thread.
     pub fn check(&self, path: &str, folder_id: i64) -> Option<bool> {
+        let exists = self.exists.clone();
+        let owned = path.to_owned();
+        self.run(folder_id, path, move || exists(&owned))
+    }
+
+    /// Many checks, answered from one listing per folder. Same blocking
+    /// rule as [`Self::check`]; keep the batch for one pass over a list.
+    pub fn batch(&self) -> OriginalBatch<'_> {
+        OriginalBatch {
+            probe: self,
+            listings: HashMap::new(),
+        }
+    }
+
+    /// Run `work` on this thread's helper, waiting at most the stall limit.
+    fn run<T: Send + 'static>(
+        &self,
+        folder_id: i64,
+        path: &str,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
         if self.folder_stalled(folder_id) || self.stuck.load(Ordering::SeqCst) >= self.max_stuck {
             trace(|| format!("probe no_answer reason=skipped folder={folder_id} path={path}"));
             return None;
         }
         let (answer, answered) = mpsc::channel();
+        let job: Job = Box::new(move || {
+            let _ = answer.send(work());
+        });
         let sent = HELPERS.with(|helpers| {
             let mut helpers = helpers.borrow_mut();
             let helper = helpers
                 .entry(self.id)
                 .or_insert_with(|| self.spawn_helper());
-            helper.jobs.send((path.to_owned(), answer)).is_ok()
+            helper.jobs.send(job).is_ok()
         });
         if !sent {
             return None;
         }
         match answered.recv_timeout(self.stall) {
-            Ok(exists) => Some(exists),
+            Ok(answer) => Some(answer),
             Err(_) => {
                 // Set the helper aside. The flag and the count go up before
                 // the helper can end, and it frees its slot once it ends.
@@ -144,13 +198,12 @@ impl OriginalProbe {
     fn spawn_helper(&self) -> Helper {
         let (jobs, received) = mpsc::channel::<Job>();
         let set_aside = Arc::new(AtomicBool::new(false));
-        let exists = self.exists.clone();
         let stuck = self.stuck.clone();
         let flag = set_aside.clone();
         std::thread::spawn(move || {
-            for (path, answer) in received {
-                let found = exists(&path);
-                if answer.send(found).is_err() {
+            for job in received {
+                job();
+                if flag.load(Ordering::SeqCst) {
                     break;
                 }
             }
@@ -163,6 +216,47 @@ impl OriginalProbe {
         });
         Helper { jobs, set_aside }
     }
+}
+
+/// See [`OriginalProbe::batch`].
+pub struct OriginalBatch<'a> {
+    probe: &'a OriginalProbe,
+    /// Per folder path: its names, or `None` (not listable or no answer).
+    listings: HashMap<String, Listing>,
+}
+
+impl OriginalBatch<'_> {
+    /// Whether the original at `path` exists, as [`OriginalProbe::check`].
+    pub fn check(&mut self, path: &str, folder_id: i64) -> Option<bool> {
+        if let Some((dir, name)) = path.rsplit_once('/').filter(|(dir, _)| !dir.is_empty()) {
+            let probe = self.probe;
+            let listing = self.listings.entry(dir.to_owned()).or_insert_with(|| {
+                let list = probe.list.clone();
+                let owned = dir.to_owned();
+                probe.run(folder_id, dir, move || list(&owned)).flatten()
+            });
+            if let Some(names) = listing {
+                return Some(names.contains(std::ffi::OsStr::new(name)));
+            }
+        }
+        self.probe.check(path, folder_id)
+    }
+}
+
+/// The names of the non-directory entries of a local folder; `None` for a
+/// URI (network shares are checked file by file) or an unreadable folder.
+fn list_local_folder(dir: &str) -> Listing {
+    if dir.contains("://") {
+        return None;
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    Some(
+        entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_dir()))
+            .map(|entry| entry.file_name())
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -232,6 +326,36 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn a_batch_answers_from_one_listing_per_folder() {
+        let lists = Arc::new(AtomicUsize::new(0));
+        let counted = lists.clone();
+        let (exists_probe, _, calls) = probe(4);
+        let probe = OriginalProbe::with_listing(
+            exists_probe.exists.clone(),
+            move |dir: &str| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                (dir == "/photos").then(|| ["a.jpg".into(), "b.jpg".into()].into())
+            },
+            Duration::from_millis(100),
+            Duration::from_secs(60),
+            4,
+        );
+        let mut batch = probe.batch();
+        assert_eq!(batch.check("/photos/a.jpg", 1), Some(true));
+        assert_eq!(batch.check("/photos/gone.jpg", 1), Some(false));
+        assert_eq!(batch.check("/photos/b.jpg", 1), Some(true));
+        assert_eq!(
+            lists.load(Ordering::SeqCst),
+            1,
+            "one listing for the folder"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "no per-file checks");
+        // A folder that cannot be listed falls back to the per-file check.
+        assert_eq!(batch.check("gone/c.jpg", 2), Some(false));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]

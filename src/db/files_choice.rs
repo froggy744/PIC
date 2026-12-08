@@ -8,6 +8,8 @@
 //! capture and the availability refresh all read it. A new choice is one
 //! variant, one row and one check arm; the compiler finds the rest.
 
+use crate::source::original_probe::{OriginalBatch, OriginalProbe};
+
 /// One Files choice. See the module comment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FilesChoice {
@@ -99,7 +101,30 @@ impl FilesChoice {
     /// Whether `photo` stays in the list under this choice. Runs on the
     /// photo list's worker thread: Missing and Corrupt touch the disk
     /// (Missing for at most the original probe's stall limit).
+    #[cfg(test)]
     pub fn keeps(self, photo: &super::Photo) -> bool {
+        self.keeps_with(photo, &mut OriginalProbe::shared().batch())
+    }
+
+    /// Keep the photos this choice keeps. Missing reads each folder's file
+    /// list once (`OriginalBatch`) instead of checking every file.
+    pub fn retain(self, photos: &mut Vec<super::Photo>) {
+        let started = std::time::Instant::now();
+        let before = photos.len();
+        let mut batch = OriginalProbe::shared().batch();
+        photos.retain(|photo| self.keeps_with(photo, &mut batch));
+        crate::source::original_probe::trace(|| {
+            format!(
+                "files_check choice={} photos={before} kept={} elapsed_ms={}",
+                self.key(),
+                photos.len(),
+                started.elapsed().as_millis()
+            )
+        });
+    }
+
+    fn keeps_with(self, photo: &super::Photo, batch: &mut OriginalBatch) -> bool {
+        use crate::source::availability::Availability;
         match self {
             Self::Online => crate::source::folder_available(photo.folder_id),
             Self::Offline => !crate::source::folder_available(photo.folder_id),
@@ -108,18 +133,29 @@ impl FilesChoice {
             // keeps "!" and its original is never probed. The check goes
             // through the shared original probe, so a hung share gives no
             // answer (not Missing) instead of holding up the photo list.
+            // Missing beats Corrupt (`source::availability`), so its corrupt
+            // fact is not read.
             Self::Missing => {
-                crate::source::folder_available(photo.folder_id)
+                let reachable = crate::source::folder_available(photo.folder_id);
+                let missing = reachable
                     && !photo.path.is_empty()
-                    && crate::source::original_probe::OriginalProbe::shared()
-                        .check(&photo.path, photo.folder_id.unwrap_or_default())
-                        == Some(false)
+                    && batch.check(&photo.path, photo.folder_id.unwrap_or_default())
+                        == Some(false);
+                Availability::decide(reachable, missing, false) == Availability::Missing
             }
-            Self::Corrupt => crate::photo_object::confirmed_corrupt_local_jpeg(
-                &photo.path,
-                photo.width,
-                photo.height,
-            ),
+            // The corrupt check opens the file, so a missing or offline
+            // original is never counted as corrupt; it is not probed again.
+            Self::Corrupt => {
+                Availability::decide(
+                    crate::source::folder_available(photo.folder_id),
+                    false,
+                    crate::photo_object::confirmed_corrupt_local_jpeg(
+                        &photo.path,
+                        photo.width,
+                        photo.height,
+                    ),
+                ) == Availability::Corrupt
+            }
         }
     }
 }

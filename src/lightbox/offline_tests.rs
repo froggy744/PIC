@@ -593,7 +593,7 @@ fn raw_fallback_notice_follows_the_texture_on_screen() {
     lightbox.pane.picture.set_paintable(Some(&camera_jpeg));
     assert_eq!(notice(), viewer_notice, "a cached fallback texture shows it again");
 
-    offline.cached(false);
+    offline.cached(&glib::Object::new::<crate::photo_object::PhotoObject>(), false);
     lightbox
         .pane
         .picture

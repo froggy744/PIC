@@ -103,8 +103,9 @@ button.metadata-header-toggle.metadata-filter-active:not(:checked) {
     font-size: 12px;
 }
 .metadata-filter-panel .metadata-filter-summary button,
-.metadata-filter-panel .metadata-filter-summary button label {
-    font-size: 12px;
+.metadata-filter-panel .metadata-filter-summary button label,
+.metadata-filter-panel .metadata-filter-summary > label {
+    font-size: 13px;
 }
 .metadata-filter-panel .metadata-filter-toggle:hover,
 .metadata-filter-panel .metadata-filter-controls button:hover,
@@ -133,7 +134,7 @@ button.metadata-header-toggle.metadata-filter-active:not(:checked) {
     min-width: 28px;
     min-height: 28px;
     padding: 0 7px;
-    -gtk-icon-size: 11px;
+    -gtk-icon-size: 16px;
 }
 .metadata-filter-panel .metadata-explorer {
     margin: 2px 0 2px;
@@ -208,7 +209,7 @@ button.metadata-header-toggle.metadata-filter-active:not(:checked) {
     font-size: 11px;
 }
 .metadata-filter-panel .metadata-filter-summary .dim-label {
-    font-size: 11px;
+    font-size: 13px;
 }
 .metadata-filter-panel .metadata-explorer-column checkbutton {
     min-height: 27px;

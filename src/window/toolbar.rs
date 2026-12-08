@@ -875,6 +875,22 @@
     ] {
         menu_controls.register(&connection.borrow(), "Top bar", id, title, &widget);
     }
+    // The Library home is an index page, not a photo browsing surface. Keep
+    // both filter controls out of its header and More menu; the visibility
+    // notify installed by MenuControls still enforces the user's preference.
+    let sync_rating_filter_visibility = {
+        let front = front.clone();
+        let button = rating_filter_button.downgrade();
+        Rc::new(move || {
+            let page = front.state().page.stack_name().unwrap_or("");
+            if let Some(button) = button.upgrade() {
+                button.set_visible(metadata_panel_presentation::toggle_shown(page));
+            }
+        })
+    };
+    sync_rating_filter_visibility();
+    front.connect_changed(move |_| sync_rating_filter_visibility());
+
     for (id, title, widget) in [
         ("zoom", "Thumbnail zoom", info.grid_zoom.clone().upcast::<gtk::Widget>()),
         ("favorite", "Favourites", info.favorite.clone().upcast()),

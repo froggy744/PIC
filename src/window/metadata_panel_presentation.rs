@@ -21,17 +21,17 @@ pub(super) struct PanelInputs<'a> {
     pub(super) immersive: bool,
 }
 
-/// The header Filters toggle is offered on every workspace except the editor
-/// and collage.
+/// The header Filters toggle is offered where photos can be filtered, except
+/// on the Library home, editor and collage pages.
 pub(super) fn toggle_shown(page: &str) -> bool {
-    !matches!(page, "edit" | "collage")
+    !matches!(page, "library" | "edit" | "collage")
 }
 
 /// Whether the filter panel takes space above the gallery.
 pub(super) fn panel_shown(inputs: &PanelInputs) -> bool {
-    // A pinned panel keeps its toggle in the Library and Albums homes, but
-    // those pages have no photo grid to filter.
-    let pinned_home = inputs.pinned && matches!(inputs.page, "library" | "albums");
+    // A pinned panel keeps its toggle in the Albums home, which has no photo
+    // grid to filter. Library home hides filter controls for all users.
+    let pinned_home = inputs.pinned && inputs.page == "albums";
     toggle_shown(inputs.page)
         && inputs.toggled
         && !inputs.lightbox_open
@@ -101,7 +101,7 @@ mod tests {
                 },
                 false,
             ),
-            ("unpinned in library", inputs("library"), true),
+            ("library home", inputs("library"), false),
             (
                 "pinned in library",
                 PanelInputs {
@@ -158,7 +158,7 @@ mod tests {
         for (page, shown) in [
             ("", true),
             ("photos", true),
-            ("library", true),
+            ("library", false),
             ("albums", true),
             ("edit", false),
             ("collage", false),

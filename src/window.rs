@@ -14,8 +14,8 @@ use crate::albums_view;
 use crate::{db, grid, infobar::InfoBar, lightbox::Lightbox, scanner, sidebar};
 
 mod brand_heading;
-mod metadata_panel;
 mod key_dispatch;
+mod metadata_panel;
 mod metadata_panel_presentation;
 mod navigation_filter;
 use navigation_filter::NavigationFilter;
@@ -40,30 +40,33 @@ use layout_settle::{
 mod collection_navigation;
 mod collection_navigation_widgets;
 use collection_navigation_widgets::{CollectionNavigation, CollectionNavigationParts};
+mod activity;
+mod operation_report;
 mod photo_change;
 mod photo_change_widgets;
+mod photo_list;
 mod photo_mark_commands;
 mod photo_marks;
-mod photo_list;
-mod activity;
 pub(crate) fn shutdown_activity_persistence() {
     activity::shutdown_persistence();
 }
-mod scan_view;
-mod scan_view_widgets;
 mod album_list;
 mod album_list_widgets;
+mod scan_view;
+mod scan_view_widgets;
 use album_list::AlbumChange;
 use album_list_widgets::AlbumList;
 use photo_change_widgets::{photo_changed, PhotoChange};
 use photo_list::{photo_list, photo_list_has_photos, PhotoList, PhotoListRequest};
-mod front_surface;
 mod front_mirrors;
+mod front_surface;
+mod session_state;
 mod zoom_slider;
 mod zoom_slider_widgets;
-mod session_state;
 pub(crate) use session_state::{choose_compact_sidebar_titles, compact_sidebar_shows_titles};
 mod scroll_motion;
+use front_surface::{DateBrowser as DateBrowserLevel, Front, FrontSurface};
+use photo_marks::{MarkChange, MarkIntent};
 use session_state::{
     record as record_session, Entry as SessionEntry, LeaveSnapshot, SessionChange, SessionState,
     Viewport, WindowSize,
@@ -74,20 +77,18 @@ use session_state::{
     WINDOW_WIDTH_SETTING_KEY,
 };
 use zoom_slider_widgets::{ZoomSliderWidgets, ZoomSources};
-use front_surface::{DateBrowser as DateBrowserLevel, Front, FrontSurface};
-use photo_marks::{MarkChange, MarkIntent};
+pub(crate) mod open_files;
 mod properties_presentation;
 mod properties_widgets;
-pub(crate) mod open_files;
 use properties_presentation::PropertiesSurface;
 use properties_widgets::PropertiesWidgets;
 mod sidebar_presentation;
 mod sidebar_widgets;
-use sidebar_widgets::{ImmersiveHost, SidebarCells, SidebarWidgetParts, SidebarWidgets};
 use sidebar_presentation::{
-    clamp_compact_rail_width, compact_rail_shows_labels,
-    SidebarEvent, SidebarMode, SIDEBAR_MODE_SETTING_KEY,
+    clamp_compact_rail_width, compact_rail_shows_labels, SidebarEvent, SidebarMode,
+    SIDEBAR_MODE_SETTING_KEY,
 };
+use sidebar_widgets::{ImmersiveHost, SidebarCells, SidebarWidgetParts, SidebarWidgets};
 
 pub(crate) mod theme;
 
@@ -113,7 +114,6 @@ const DEFAULT_GRID_THUMBNAIL_SIZE: i32 = 160;
 // The historical fixed default. A stored value equal to this means the user
 // never picked a size themselves, so they get the new 4-per-row default.
 const LEGACY_GRID_THUMBNAIL_SIZE: i32 = 136;
-
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SortField {
@@ -262,7 +262,12 @@ fn grid_thumbnail_size_from_setting(connection: &Connection) -> Option<i32> {
         .ok()
         .flatten()
         .and_then(|value| value.parse::<i32>().ok())
-        .map(|size| size.clamp(grid::ZOOM_LEVELS[0], grid::ZOOM_LEVELS[grid::ZOOM_LEVELS.len() - 1]))
+        .map(|size| {
+            size.clamp(
+                grid::ZOOM_LEVELS[0],
+                grid::ZOOM_LEVELS[grid::ZOOM_LEVELS.len() - 1],
+            )
+        })
         // The untouched legacy default is not a real preference.
         .filter(|size| *size != LEGACY_GRID_THUMBNAIL_SIZE)
 }
@@ -355,11 +360,16 @@ fn watch_targets(folders: &[db::Folder], observable: impl Fn(&db::Folder) -> boo
         }
     }
     let mut targets = WatchTargets::default();
-    for folder in folders.iter().filter(|folder| folder.watched && observable(folder)) {
+    for folder in folders
+        .iter()
+        .filter(|folder| folder.watched && observable(folder))
+    {
         let Some(scan_root) = watch_scan_root(folders, folder.id) else {
             continue;
         };
-        targets.watched.insert(folder.path.clone(), scan_root.clone());
+        targets
+            .watched
+            .insert(folder.path.clone(), scan_root.clone());
         let mut stack = vec![folder];
         let mut seen = std::collections::HashSet::new();
         while let Some(current) = stack.pop() {
@@ -669,7 +679,13 @@ mod photo_scan_authorization_tests {
         assert_eq!(watch_scan_root(&folders, 2).as_deref(), Some("/photos"));
     }
 
-    fn folder(id: i64, path: &str, parent_id: Option<i64>, root: bool, watched: bool) -> db::Folder {
+    fn folder(
+        id: i64,
+        path: &str,
+        parent_id: Option<i64>,
+        root: bool,
+        watched: bool,
+    ) -> db::Folder {
         db::Folder {
             id,
             path: path.to_string(),
@@ -718,8 +734,9 @@ mod photo_scan_authorization_tests {
             folder(4, "/unplugged", None, true, true),
         ];
 
-        let targets =
-            watch_targets(&folders, |folder| !folder.path.starts_with("/media/work/offline") && folder.path != "/unplugged");
+        let targets = watch_targets(&folders, |folder| {
+            !folder.path.starts_with("/media/work/offline") && folder.path != "/unplugged"
+        });
 
         assert_eq!(targets.monitored.len(), 1);
         assert!(targets.monitored.contains_key("/media/work"));

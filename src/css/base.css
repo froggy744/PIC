@@ -408,3 +408,10 @@ button.properties-action {
 .focus-dim-layer {
     background-color: black;
 }
+
+/* Keep a clickable activity result on the existing compact row pitch. */
+.activity-popover button.pic-operation-result {
+    padding: 0;
+    min-width: 0;
+    min-height: 0;
+}

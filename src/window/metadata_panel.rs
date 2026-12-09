@@ -1643,7 +1643,7 @@ impl MetadataPanel {
         };
         if self.operation_progress.borrow().as_ref().is_some_and(|progress| progress.is_running()) { return; }
         let (cancel, receiver) = crate::metadata_index::start(path.clone());
-        if let Some(progress) = self.operation_progress.borrow().as_ref() { progress.begin("Indexing metadata", 0); }
+        let activity_id = self.operation_progress.borrow().as_ref().map(|progress| progress.begin_tracked("Indexing metadata", 0));
         self.cancel.replace(Some(cancel));
         self.index_button.set_sensitive(false);
         self.cancel_button.set_visible(true);
@@ -1656,11 +1656,19 @@ impl MetadataPanel {
             };
             let mut latest = None;
             while let Ok(p) = receiver.try_recv() {
+                if let (Some(progress), Some(id)) = (panel.operation_progress.borrow().as_ref(), activity_id) {
+                    for (path, outcome, reason) in &p.outcomes {
+                        progress.record_tracked_file(id, path.clone(), outcome, reason.clone());
+                    }
+                }
                 latest = Some(p);
             }
             if let Some(p) = latest {
                 if *panel.database.borrow() != Some(path.clone()) {
                     panel.cancel_index();
+                    if let (Some(progress), Some(id)) = (panel.operation_progress.borrow().as_ref(), activity_id) {
+                        progress.finish_tracked(id, "Metadata indexing stopped on library switch");
+                    }
                     panel.cancel.take();
                     panel.index_button.set_sensitive(true);
                     panel.cancel_button.set_visible(false);

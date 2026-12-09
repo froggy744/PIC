@@ -585,13 +585,12 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let operation_progress = OperationProgressUi::new();
     operation_progress.load_failures(&connection.borrow());
     {
-        let database = db::connection_path(&connection.borrow()).unwrap_or_default();
         let (located_sender, located_receiver) = std::sync::mpsc::channel::<(i64, i64)>();
         let sender = located_sender.clone();
-        let database_for_lookup = database.clone();
+        let connection_for_lookup = connection.clone();
         operation_progress.set_locate_handler(Rc::new(move |path| {
             let sender = sender.clone();
-            let database = database_for_lookup.clone();
+            let database = db::connection_path(&connection_for_lookup.borrow()).unwrap_or_default();
             std::thread::spawn(move || {
                 let Ok(connection) = db::open_existing(&database) else { return };
                 let Ok(Some(photo)) = db::photo_by_path(&connection, &path.to_string_lossy()) else { return };
@@ -4590,6 +4589,7 @@ fn choose_photo_export_destination(
 }
 
 enum ExportProgressMessage {
+    File { path: std::path::PathBuf, outcome: String, reason: String },
     Update {
         done: usize,
         filename: String,
@@ -4608,6 +4608,9 @@ fn watch_export_progress(
         let mut flow = glib::ControlFlow::Continue;
         while let Ok(message) = receiver.try_recv() {
             match message {
+                ExportProgressMessage::File { path, outcome, reason } => {
+                    progress.record_tracked_file(activity_id, path, &outcome, reason);
+                }
                 ExportProgressMessage::Update {
                     done,
                     filename,
@@ -4665,7 +4668,7 @@ fn start_photo_export_folder(
     let (sender, receiver) = std::sync::mpsc::channel();
     watch_export_progress(progress, receiver, total, activity_id);
     std::thread::spawn(move || {
-        let outcome = crate::edit::export_batch::run_batch_export_with_workers_and_overwrite(
+        let outcome = crate::edit::export_batch::run_batch_export_with_workers_and_overwrite_reported(
             &jobs,
             &folder,
             max_edge,
@@ -4680,6 +4683,9 @@ fn start_photo_export_folder(
                     filename: filename.to_string(),
                     failed,
                 });
+            },
+            |path, outcome, reason| {
+                let _ = sender.send(ExportProgressMessage::File { path, outcome: outcome.into(), reason });
             },
             Some(&cancel),
         );
@@ -4754,6 +4760,13 @@ fn start_photo_export_single(
             filename: file_name,
             failed: outcome.failed,
         });
+        if outcome.exported > 0 {
+            let _ = sender.send(ExportProgressMessage::File { path: destination, outcome: "exported".into(), reason: String::new() });
+        } else if outcome.skipped > 0 {
+            let _ = sender.send(ExportProgressMessage::File { path: job.source_path.into(), outcome: "skipped".into(), reason: "Source missing".into() });
+        } else if outcome.failed > 0 {
+            let _ = sender.send(ExportProgressMessage::File { path: job.source_path.into(), outcome: "failed".into(), reason: outcome.errors.first().cloned().unwrap_or_default() });
+        }
         let _ = sender.send(ExportProgressMessage::Done(outcome));
     });
 }

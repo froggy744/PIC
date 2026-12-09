@@ -13,6 +13,7 @@ use std::{
 
 #[derive(Debug, Clone, Default)]
 pub struct Progress {
+    pub outcomes: Vec<(PathBuf, &'static str, String)>,
     pub examined: usize,
     pub updated: usize,
     pub skipped: usize,
@@ -104,12 +105,23 @@ fn run(
                 db::metadata::apply_backfill(&c, id, &source, mtime, size, &metadata)
             })();
             match result {
-                Ok(true) => progress.updated += 1,
-                _ => progress.skipped += 1,
+                Ok(true) => {
+                    progress.updated += 1;
+                    progress.outcomes.push((PathBuf::from(&source), "updated", String::new()));
+                }
+                Ok(false) => {
+                    progress.skipped += 1;
+                    progress.outcomes.push((PathBuf::from(&source), "skipped", "No metadata update".into()));
+                }
+                Err(error) => {
+                    progress.skipped += 1;
+                    progress.outcomes.push((PathBuf::from(&source), "failed", error.to_string()));
+                }
             }
             progress.examined += 1;
-            if last.elapsed().as_millis() >= 150 {
+            if progress.outcomes.len() >= 32 || last.elapsed().as_millis() >= 150 {
                 notify(progress);
+                progress.outcomes.clear();
                 last = Instant::now();
             }
         }

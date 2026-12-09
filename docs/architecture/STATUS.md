@@ -1,5 +1,9 @@
 # Architecture review status
 
+### Persistent Operation Reports (feature/background-activity-system, 2026-12-09)
+
+The existing activity notification model now carries persistent operation IDs. Library databases hold report headers and per-file outcomes; the activity persistence worker batches writes and retains the most recent 200 reports while preserving reports with unresolved failures. Completed notification rows open a shared, paged GTK report window with search, status filter and file actions. Scanner, SD import, priority thumbnails, export, bulk edit and metadata-index paths feed outcomes from their processing results. Clearing notification messages dismisses their rows but leaves report details available from activity history. Local verification: activity persistence 6/6, scan view 30/30, scanner 16/16, metadata index 4/4, export outcome 1/1, and two GTK report tests under Xvfb. No main merge is included.
+
 The single source of truth for the deepening candidates from the architecture reviews. Open the reports in a browser; their status boxes are history, so update this file instead.
 
 - Round one, candidates 1-8: [`architecture-review-2026-11-22.html`](architecture-review-2026-11-22.html), taken at `main` @ `5356ef20`.

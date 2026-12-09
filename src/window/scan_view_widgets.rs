@@ -152,6 +152,12 @@ impl ScanTimer {
             );
             priority_thumbnail_paths.push(path);
         }
+        if !priority_thumbnail_paths.is_empty() {
+            self.parts.context.operation_progress.record_scan_files(
+                priority_thumbnail_paths.iter().map(|path| super::activity::ReportFile {
+                    path: path.clone(), outcome: "created".into(), reason: String::new(),
+                }).collect(), true);
+        }
         let thumbnail_failures = crate::thumbnail::take_priority_failures()
             .into_iter()
             .map(|(path, reason, kind)| (path, reason, kind.to_owned()))
@@ -230,6 +236,52 @@ impl ScanTimer {
                 )
             };
             self.apply(effects, ui_event.queued_at);
+            let report_files: Vec<super::activity::ReportFile> = match &ui_event.event {
+                crate::scanner::ScanEvent::PhotosIndexed { photos, .. } => photos
+                    .iter()
+                    .map(|item| super::activity::ReportFile {
+                        path: PathBuf::from(&item.photo.path),
+                        outcome: if item.newly_discovered {
+                            "imported"
+                        } else {
+                            "updated"
+                        }
+                        .into(),
+                        reason: String::new(),
+                    })
+                    .collect(),
+                crate::scanner::ScanEvent::PhotosUpdated { photos } => photos
+                    .iter()
+                    .map(|photo| super::activity::ReportFile {
+                        path: PathBuf::from(&photo.path),
+                        outcome: "updated".into(),
+                        reason: String::new(),
+                    })
+                    .collect(),
+                crate::scanner::ScanEvent::FilesSkipped { paths } => paths
+                    .iter()
+                    .map(|path| super::activity::ReportFile {
+                        path: path.clone(),
+                        outcome: "skipped".into(),
+                        reason: String::new(),
+                    })
+                    .collect(),
+                crate::scanner::ScanEvent::ThumbnailCreated { path } => {
+                    vec![super::activity::ReportFile {
+                        path: path.clone(),
+                        outcome: "created".into(),
+                        reason: String::new(),
+                    }]
+                }
+                _ => Vec::new(),
+            };
+            self.parts.context.operation_progress.record_scan_files(
+                report_files,
+                matches!(
+                    ui_event.event,
+                    crate::scanner::ScanEvent::ThumbnailCreated { .. }
+                ),
+            );
         }
 
         let job_generation = self.parts.scan_job.borrow().generation;

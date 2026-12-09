@@ -9,6 +9,11 @@ use std::sync::{mpsc, Mutex, OnceLock};
 const MAX_RESOLVED_HISTORY: usize = 500;
 
 enum PersistMessage {
+    BeginReport(PathBuf, ActiveOperation),
+    ReportFiles(PathBuf, ActivityId, Vec<ReportFile>),
+    FinishReport(PathBuf, ActivityId, String, u64, u64),
+    DismissReports(PathBuf),
+    UpdateSummary(PathBuf, ActivityId, String),
     SaveMany(PathBuf, Vec<FailureRecord>),
     Acknowledge(PathBuf),
     Resolve(PathBuf, String),
@@ -21,12 +26,72 @@ enum PersistMessage {
 static PERSIST_SENDER: OnceLock<mpsc::Sender<PersistMessage>> = OnceLock::new();
 static PERSIST_THREAD: OnceLock<Mutex<Option<std::thread::JoinHandle<()>>>> = OnceLock::new();
 
+fn report_connection(path: &std::path::Path) -> Option<Connection> {
+    let db = crate::db::open_existing(path).ok()?;
+    db.busy_timeout(std::time::Duration::from_secs(5)).ok()?;
+    Some(db)
+}
+
 fn persist_sender() -> &'static mpsc::Sender<PersistMessage> {
     PERSIST_SENDER.get_or_init(|| {
         let (sender, receiver) = mpsc::channel();
         let thread = std::thread::spawn(move || {
-            while let Ok(message) = receiver.recv() {
+            let mut pending = None;
+            loop {
+                let message = match pending.take().map(Ok).unwrap_or_else(|| receiver.recv()) {
+                    Ok(message) => message,
+                    Err(_) => break,
+                };
                 match message {
+                    PersistMessage::BeginReport(path, op) => {
+                        if let Some(db) = report_connection(&path) {
+                            let _ = db.execute("INSERT INTO operation_reports(id,kind,name,started_at) VALUES(?1,?2,?3,?4)",
+                                rusqlite::params![op.id.0 as i64, op.kind.key(), op.label, op.started_at]);
+                        }
+                    }
+                    PersistMessage::ReportFiles(path, id, mut files) => {
+                        while files.len() < 128 {
+                            match receiver.try_recv() {
+                                Ok(PersistMessage::ReportFiles(next_path, next_id, next_files))
+                                    if next_path == path && next_id == id => files.extend(next_files),
+                                Ok(other) => { pending = Some(other); break; }
+                                Err(_) => break,
+                            }
+                        }
+                        if let Some(db) = report_connection(&path) {
+                            if let Ok(tx) = db.unchecked_transaction() {
+                                for file in files {
+                                    let _ = tx.execute("INSERT INTO operation_report_files(report_id,path,outcome,reason) VALUES(?1,?2,?3,?4)
+                                        ON CONFLICT(report_id,path) DO UPDATE SET outcome=excluded.outcome,reason=excluded.reason",
+                                        rusqlite::params![id.0 as i64, file.path.to_string_lossy(), file.outcome, file.reason]);
+                                }
+                                let _ = tx.commit();
+                            }
+                        }
+                    }
+                    PersistMessage::FinishReport(path, id, summary, _completed, _failed) => {
+                        if let Some(db) = report_connection(&path) {
+                            let _ = db.execute("UPDATE operation_reports SET finished_at=?1,summary=?2,
+                                completed=(SELECT COUNT(*) FROM operation_report_files WHERE report_id=?3 AND outcome IN ('imported','updated','created','exported','copied')),
+                                failed=(SELECT COUNT(*) FROM operation_report_files WHERE report_id=?3 AND outcome='failed') WHERE id=?3",
+                                rusqlite::params![now(), summary, id.0 as i64]);
+                            let _ = db.execute("DELETE FROM operation_reports WHERE finished_at IS NOT NULL AND id NOT IN
+                                (SELECT id FROM operation_reports WHERE finished_at IS NOT NULL ORDER BY finished_at DESC,id DESC LIMIT 200)
+                                AND NOT EXISTS (SELECT 1 FROM operation_report_files f JOIN activity_failures a
+                                    ON a.path=f.path AND a.operation=operation_reports.kind AND a.resolved=0
+                                    WHERE f.report_id=operation_reports.id AND f.outcome='failed')", []);
+                        }
+                    }
+                    PersistMessage::DismissReports(path) => {
+                        if let Some(db) = report_connection(&path) {
+                            let _ = db.execute("UPDATE operation_reports SET dismissed=1 WHERE finished_at IS NOT NULL", []);
+                        }
+                    }
+                    PersistMessage::UpdateSummary(path, id, summary) => {
+                        if let Some(db) = report_connection(&path) {
+                            let _ = db.execute("UPDATE operation_reports SET summary=?1 WHERE id=?2", rusqlite::params![summary, id.0 as i64]);
+                        }
+                    }
                     PersistMessage::SaveMany(path, records) => {
                         if let Ok(db) = crate::db::open_existing(&path) {
                             if let Ok(tx) = db.unchecked_transaction() {
@@ -77,6 +142,58 @@ pub(super) fn persist_many_async(path: PathBuf, records: Vec<FailureRecord>) {
     if !records.is_empty() {
         let _ = persist_sender().send(PersistMessage::SaveMany(path, records));
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReportFile {
+    pub path: PathBuf,
+    pub outcome: String,
+    pub reason: String,
+}
+
+pub(super) fn begin_report_async(op: ActiveOperation) {
+    if !op.library.as_os_str().is_empty() {
+        let _ = persist_sender().send(PersistMessage::BeginReport(op.library.clone(), op));
+    }
+}
+
+pub(super) fn report_files_async(library: PathBuf, id: ActivityId, files: Vec<ReportFile>) {
+    if !files.is_empty() && !library.as_os_str().is_empty() {
+        let _ = persist_sender().send(PersistMessage::ReportFiles(library, id, files));
+    }
+}
+
+pub(super) fn finish_report_async(op: &ActiveOperation, summary: &str) {
+    if !op.library.as_os_str().is_empty() {
+        let _ = persist_sender().send(PersistMessage::FinishReport(
+            op.library.clone(),
+            op.id,
+            summary.to_owned(),
+            op.completed,
+            op.failed,
+        ));
+    }
+}
+
+pub(super) fn dismiss_reports_async(library: PathBuf) {
+    if !library.as_os_str().is_empty() {
+        let _ = persist_sender().send(PersistMessage::DismissReports(library));
+    }
+}
+
+pub(super) fn update_summary_async(library: PathBuf, id: ActivityId, summary: String) {
+    if !library.as_os_str().is_empty() {
+        let _ = persist_sender().send(PersistMessage::UpdateSummary(library, id, summary));
+    }
+}
+
+pub(super) fn load_reports(connection: &Connection, library: &std::path::Path) -> rusqlite::Result<Vec<ActivityResult>> {
+    connection.prepare("SELECT id,summary,finished_at,dismissed FROM operation_reports
+        WHERE finished_at IS NOT NULL ORDER BY finished_at DESC,id DESC LIMIT 200")?
+        .query_map([], |row| Ok(ActivityResult {
+            id: ActivityId(row.get::<_, i64>(0)? as u64), library: library.to_path_buf(),
+            label: row.get(1)?, finished_at: row.get(2)?, dismissed: row.get(3)?,
+        }))?.collect()
 }
 
 pub(super) fn acknowledge_async(path: PathBuf) {
@@ -215,9 +332,11 @@ pub(super) struct ActiveOperation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ActivityResult {
+    pub id: ActivityId,
     pub library: PathBuf,
     pub label: String,
     pub finished_at: i64,
+    pub dismissed: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -226,6 +345,7 @@ pub(super) struct ActivityManager {
     active: BTreeMap<ActivityId, ActiveOperation>,
     failures: BTreeMap<String, FailureRecord>,
     results: VecDeque<ActivityResult>,
+    report_history: VecDeque<ActivityResult>,
 }
 
 impl ActivityManager {
@@ -235,8 +355,21 @@ impl ActivityManager {
         self.trim_resolved_history(&library);
     }
 
+    pub fn restore_result(&mut self, result: ActivityResult) {
+        if !self.report_history.iter().any(|old| old.id == result.id) {
+            if !result.dismissed { self.results.push_back(result.clone()); }
+            self.report_history.push_back(result);
+        }
+    }
+
     pub fn begin(&mut self, library: PathBuf, kind: OperationKind, label: String) -> ActivityId {
-        self.next_id = self.next_id.wrapping_add(1).max(1);
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        self.next_id = (SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_micros() as u64)
+            .max(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
+        NEXT.fetch_max(self.next_id, std::sync::atomic::Ordering::Relaxed);
         let id = ActivityId(self.next_id);
         self.active.insert(
             id,
@@ -254,13 +387,7 @@ impl ActivityManager {
         id
     }
 
-    pub fn update(
-        &mut self,
-        id: ActivityId,
-        completed: u64,
-        total: Option<u64>,
-        failed: u64,
-    ) {
+    pub fn update(&mut self, id: ActivityId, completed: u64, total: Option<u64>, failed: u64) {
         if let Some(op) = self.active.get_mut(&id) {
             op.completed = op.completed.max(completed);
             op.total = total;
@@ -274,10 +401,19 @@ impl ActivityManager {
         }
     }
 
-    pub fn set_latest_result_label(&mut self, library: &std::path::Path, label: &str) {
-        if let Some(result) = self.results.iter_mut().find(|result| result.library == library) {
+    pub fn set_result_label(&mut self, id: ActivityId, label: &str) -> bool {
+        if let Some(result) = self
+            .results
+            .iter_mut()
+            .find(|result| result.id == id)
+        {
             result.label = label.to_owned();
+            if let Some(history) = self.report_history.iter_mut().find(|history| history.id == result.id) {
+                history.label = label.to_owned();
+            }
+            return true;
         }
+        false
     }
 
     pub fn finish(&mut self, id: ActivityId) -> Option<ActiveOperation> {
@@ -290,14 +426,19 @@ impl ActivityManager {
         summary: Option<&str>,
     ) -> Option<ActiveOperation> {
         let operation = self.active.remove(&id)?;
-        self.results.push_front(ActivityResult {
+        let result = ActivityResult {
+            id,
             library: operation.library.clone(),
             label: summary
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("{} complete", operation.label)),
             finished_at: now(),
-        });
+            dismissed: false,
+        };
+        self.results.push_front(result.clone());
+        self.report_history.push_front(result);
         self.results.truncate(12);
+        self.report_history.truncate(200);
         Some(operation)
     }
 
@@ -311,6 +452,10 @@ impl ActivityManager {
             .iter()
             .filter(|item| item.library == library)
             .collect()
+    }
+
+    pub fn report_history(&self, library: &std::path::Path) -> Vec<&ActivityResult> {
+        self.report_history.iter().filter(|item| item.library == library).collect()
     }
 
     pub fn fail(
@@ -393,6 +538,10 @@ impl ActivityManager {
             .values()
             .filter(|op| op.library == library)
             .collect()
+    }
+
+    pub fn operation(&self, id: ActivityId) -> Option<&ActiveOperation> {
+        self.active.get(&id)
     }
 
     pub fn failures(&self, library: &std::path::Path) -> Vec<&FailureRecord> {
@@ -504,6 +653,63 @@ pub(super) fn load_failures(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operation_report_persists_outcomes_and_clear_keeps_details() {
+        let path = std::env::temp_dir().join(format!("pic-operation-report-{}-{}.db", std::process::id(), now()));
+        let db = crate::db::open(&path).unwrap();
+        let mut manager = ActivityManager::default();
+        let id = manager.begin(path.clone(), OperationKind::Import, "Import photos".into());
+        let operation = manager.operation(id).unwrap().clone();
+        begin_report_async(operation);
+        report_files_async(path.clone(), id, vec![
+            ReportFile { path: "/photos/a.jpg".into(), outcome: "imported".into(), reason: String::new() },
+            ReportFile { path: "/photos/b.jpg".into(), outcome: "failed".into(), reason: "bad data".into() },
+        ]);
+        let finished = manager.finish_with_summary(id, Some("1 photo imported")).unwrap();
+        finish_report_async(&finished, "1 photo imported");
+        flush_persistence();
+        let reports = load_reports(&db, &path).unwrap();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].id, id);
+        let counts: (i64, i64) = db.query_row("SELECT completed,failed FROM operation_reports WHERE id=?1", [id.0 as i64], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!(counts, (1, 1));
+        manager.clear_messages(&path);
+        dismiss_reports_async(path.clone());
+        flush_persistence();
+        assert!(load_reports(&db, &path).unwrap()[0].dismissed);
+        let reason: String = db.query_row("SELECT reason FROM operation_report_files WHERE report_id=?1 AND outcome='failed'", [id.0 as i64], |row| row.get(0)).unwrap();
+        assert_eq!(reason, "bad data");
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn report_retention_preserves_unresolved_failures() {
+        let path = std::env::temp_dir().join(format!("pic-report-retention-{}-{}.db", std::process::id(), now()));
+        let mut db = crate::db::open(&path).unwrap();
+        let tx = db.transaction().unwrap();
+        for id in 1..=201i64 {
+            tx.execute("INSERT INTO operation_reports(id,kind,name,started_at,finished_at) VALUES(?1,'import','Import',?1,?1)", [id]).unwrap();
+        }
+        tx.execute("INSERT INTO operation_report_files(report_id,path,outcome,reason) VALUES(1,'/failed.jpg','failed','unavailable')", []).unwrap();
+        tx.execute("INSERT INTO activity_failures(failure_key,path,reason,operation,kind,timestamp,unread,resolved)
+            VALUES('failure','/failed.jpg','unavailable','import','processing',1,1,0)", []).unwrap();
+        tx.commit().unwrap();
+        let mut manager = ActivityManager::default();
+        let id = manager.begin(path.clone(), OperationKind::Import, "Import".into());
+        let operation = manager.operation(id).unwrap().clone();
+        begin_report_async(operation);
+        let finished = manager.finish(id).unwrap();
+        finish_report_async(&finished, "done");
+        flush_persistence();
+        let count: i64 = db.query_row("SELECT COUNT(*) FROM operation_reports", [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 201);
+        let preserved: i64 = db.query_row("SELECT COUNT(*) FROM operation_reports WHERE id=1", [], |row| row.get(0)).unwrap();
+        assert_eq!(preserved, 1);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn failures_deduplicate_acknowledge_and_resolve_without_erasing_history() {

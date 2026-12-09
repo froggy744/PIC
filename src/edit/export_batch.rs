@@ -633,7 +633,7 @@ pub fn run_batch_export_with_workers_and_overwrite<F, R, P>(
     workers: usize,
     replace_existing: bool,
     render: F,
-    mut on_progress: P,
+    on_progress: P,
     cancel: Option<&AtomicBool>,
 ) -> BatchExportOutcome
 where
@@ -643,30 +643,28 @@ where
 {
     if workers <= 1 || jobs.len() <= 1 {
         if !replace_existing {
-            return run_batch_export(
-                jobs,
-                folder,
-                max_edge,
-                quality,
-                format,
-                render,
-                on_progress,
-                cancel,
-            );
+            return run_batch_export(jobs, folder, max_edge, quality, format,
+                render, on_progress, cancel);
         }
-        return run_batch_export_with_overwrite(
-            jobs,
-            folder,
-            max_edge,
-            quality,
-            format,
-            replace_existing,
-            render,
-            on_progress,
-            cancel,
-        );
+        return run_batch_export_with_overwrite(jobs, folder, max_edge, quality, format,
+            replace_existing, render, on_progress, cancel);
     }
+    run_batch_export_with_workers_and_overwrite_reported(jobs, folder, max_edge, quality, format,
+        workers, replace_existing, render, on_progress, |_, _, _| {}, cancel)
+}
 
+/// The same export pipeline with outcomes emitted at the point each job settles.
+pub fn run_batch_export_with_workers_and_overwrite_reported<F, R, P, Q>(
+    jobs: &[ExportJob], folder: &Path, max_edge: u32, quality: u8, format: ExportFormat,
+    workers: usize, replace_existing: bool, render: F, mut on_progress: P,
+    mut on_file: Q, cancel: Option<&AtomicBool>,
+) -> BatchExportOutcome
+where
+    F: Fn(&ExportJob) -> Result<R> + Sync,
+    R: Into<RenderedExport>,
+    P: FnMut(usize, usize, &str, usize),
+    Q: FnMut(PathBuf, &str, String),
+{
     let total = jobs.len();
     let mut outcome = BatchExportOutcome::default();
     let mut reserved = HashSet::new();
@@ -681,7 +679,7 @@ where
         .collect::<Vec<_>>();
     let next = AtomicUsize::new(0);
     let (sender, receiver) = std::sync::mpsc::channel();
-    let worker_count = workers.min(total);
+    let worker_count = workers.max(1).min(total);
 
     std::thread::scope(|scope| {
         for _ in 0..worker_count {
@@ -729,14 +727,19 @@ where
         for (index, result) in receiver {
             completed += 1;
             match result {
-                Ok(provenance) => outcome.record_export(&jobs[index], &provenance),
+                Ok(provenance) => {
+                    outcome.record_export(&jobs[index], &provenance);
+                    on_file(destinations[index].clone().unwrap_or_default(), "exported", String::new());
+                }
                 Err(None) => {
+                    on_file(PathBuf::from(&jobs[index].source_path), "skipped", "Source missing".into());
                     outcome.skipped += 1;
                     outcome
                         .errors
                         .push(format!("skipped (missing): {}", jobs[index].source_path));
                 }
                 Err(Some(error)) => {
+                    on_file(PathBuf::from(&jobs[index].source_path), "failed", error.clone());
                     outcome.failed += 1;
                     outcome.errors.push(error);
                 }
@@ -830,6 +833,29 @@ mod tests {
             outcome.camera_jpeg_summary().as_deref(),
             Some("1 RAW photo exported from its camera JPEG (RAW sensor data not supported)")
         );
+        std::fs::remove_dir_all(folder).ok();
+    }
+
+    #[test]
+    fn reported_export_emits_actual_file_outcomes() {
+        let folder = std::env::temp_dir().join(format!("pic-export-report-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let source = folder.join("source.jpg");
+        std::fs::write(&source, b"source").unwrap();
+        let jobs = [
+            ExportJob::from_record(source.to_string_lossy().into_owned(), 0, String::new(), 2, 2, "good.jpg"),
+            ExportJob::from_record(folder.join("missing.jpg").to_string_lossy().into_owned(), 0, String::new(), 2, 2, "missing.jpg"),
+        ];
+        let out = folder.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let mut files = Vec::new();
+        let result = run_batch_export_with_workers_and_overwrite_reported(&jobs, &out, 0, 90,
+            ExportFormat::Jpeg, 2, false,
+            |_| Ok(RgbaImage::from_pixel(2, 2, image::Rgba([1,2,3,255]))),
+            |_,_,_,_| {}, |path,outcome,reason| files.push((path,outcome.to_owned(),reason)), None);
+        assert_eq!((result.exported,result.skipped,result.failed), (1,1,0));
+        assert!(files.iter().any(|(path,status,_)| path == &out.join("good.jpg") && status == "exported"));
+        assert!(files.iter().any(|(path,status,reason)| path == &folder.join("missing.jpg") && status == "skipped" && !reason.is_empty()));
         std::fs::remove_dir_all(folder).ok();
     }
 

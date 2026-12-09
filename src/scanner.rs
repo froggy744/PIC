@@ -37,6 +37,9 @@ pub enum ScanEvent {
     PhotosUpdated {
         photos: Vec<db::Photo>,
     },
+    FilesSkipped {
+        paths: Vec<PathBuf>,
+    },
     NetworkProgress {
         found: usize,
         added: usize,
@@ -246,6 +249,7 @@ fn scan_with_control(
     db::set_raw_jpeg_pair_counts(&connection, &raw_jpeg_pair_counts)?;
 
     let mut prepared = Vec::with_capacity(32);
+    let mut skipped_paths = Vec::with_capacity(32);
     for (file, info, folder_path) in files {
         if control.is_cancelled() {
             break;
@@ -308,6 +312,7 @@ fn scan_with_control(
             && !missing_heif_thumbnail
             && !missing_raw_thumbnail
         {
+            skipped_paths.push(PathBuf::from(&path));
             prepared.push(PreparedPhoto::Existing { path, folder_id });
         } else {
             let newly_discovered = existing.is_none();
@@ -337,6 +342,14 @@ fn scan_with_control(
             }
         }
         if prepared.len() == 32 {
+            if !skipped_paths.is_empty() {
+                send(
+                    events,
+                    ScanEvent::FilesSkipped {
+                        paths: std::mem::take(&mut skipped_paths),
+                    },
+                );
+            }
             let counts = commit_prepared(
                 &connection,
                 &mut prepared,
@@ -354,6 +367,14 @@ fn scan_with_control(
                 );
             }
         }
+    }
+    if !skipped_paths.is_empty() {
+        send(
+            events,
+            ScanEvent::FilesSkipped {
+                paths: skipped_paths,
+            },
+        );
     }
     let counts = commit_prepared(
         &connection,
@@ -609,7 +630,10 @@ fn verify_scan_devices(connection: &Connection, folder_id: i64) -> Result<()> {
                     .filter(|(_, identity)| *identity == &devices[path])
                     .map(|(other, _)| other.clone())
                     .collect();
-                if !group.iter().any(|root| known_photo_present(connection, root)) {
+                if !group
+                    .iter()
+                    .any(|root| known_photo_present(connection, root))
+                {
                     anyhow::bail!(
                         "scan storage changed or was unmounted: {path} (none of the library's photos there are present; is the drive mounted?)"
                     );
@@ -662,7 +686,9 @@ fn known_photo_present(connection: &Connection, root: &str) -> bool {
     ) else {
         return false;
     };
-    let Ok(rows) = statement.query_map(rusqlite::params![root, SAMPLE], |row| row.get::<_, String>(0)) else {
+    let Ok(rows) = statement.query_map(rusqlite::params![root, SAMPLE], |row| {
+        row.get::<_, String>(0)
+    }) else {
         return false;
     };
     let present = rows
@@ -876,12 +902,7 @@ fn collect_files_filtered(
     Vec<(String, Option<String>)>,
 )> {
     let root_path = crate::source::reference(root);
-    let mut pending = vec![(
-        root.clone(),
-        root_path.clone(),
-        None,
-        Vec::<PathBuf>::new(),
-    )];
+    let mut pending = vec![(root.clone(), root_path.clone(), None, Vec::<PathBuf>::new())];
     let mut files = Vec::new();
     let mut folders = Vec::new();
     let mut last_reported = 0usize;
@@ -1511,7 +1532,10 @@ mod tests {
             .map(|photo| photo.path)
             .collect::<HashSet<_>>();
         for name in ["shoot/a.jpg", "solo/b.jpg", "shoot/new/deeper/c.jpg"] {
-            assert!(paths.contains(root.join(name).to_str().unwrap()), "{name}: {paths:?}");
+            assert!(
+                paths.contains(root.join(name).to_str().unwrap()),
+                "{name}: {paths:?}"
+            );
         }
         let folders = db::folders(&connection)
             .unwrap()
@@ -1519,10 +1543,32 @@ mod tests {
             .map(|folder| folder.path)
             .collect::<HashSet<_>>();
         for name in ["solo", "shoot/new", "shoot/new/deeper"] {
-            assert!(folders.contains(root.join(name).to_str().unwrap()), "{name}: {folders:?}");
+            assert!(
+                folders.contains(root.join(name).to_str().unwrap()),
+                "{name}: {folders:?}"
+            );
         }
         drop(connection);
         fs::remove_dir_all(workspace).unwrap();
+    }
+
+    #[test]
+    fn unchanged_photo_emits_skipped_path_on_refresh() {
+        let workspace = std::env::temp_dir().join(format!("pic-scan-report-{}-{}", std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let root = workspace.join("photos");
+        fs::create_dir_all(&root).unwrap();
+        let photo = root.join("unchanged.jpg");
+        image::RgbImage::new(16, 12).save_with_format(&photo, image::ImageFormat::Jpeg).unwrap();
+        let database = workspace.join("catalog.db");
+        let connection = Connection::open(&database).unwrap();
+        connection.execute_batch(db::SCHEMA).unwrap();
+        scan_with_control(root.to_str().unwrap(), &database, None, &ScanControl::default()).unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        scan_with_control(root.to_str().unwrap(), &database, Some(&sender), &ScanControl::default()).unwrap();
+        assert!(receiver.try_iter().any(|event| matches!(event, ScanEvent::FilesSkipped { paths } if paths.contains(&photo))));
+        drop(connection);
+        fs::remove_dir_all(workspace).ok();
     }
 
     #[test]
@@ -1872,10 +1918,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let workspace = std::env::temp_dir().join(format!(
-            "pic-moved-library-{}-{unique}",
-            std::process::id()
-        ));
+        let workspace =
+            std::env::temp_dir().join(format!("pic-moved-library-{}-{unique}", std::process::id()));
         let subfolder = workspace.join("sub");
         fs::create_dir_all(&subfolder).unwrap();
         let connection = Connection::open_in_memory().unwrap();
@@ -1902,14 +1946,16 @@ mod tests {
                 (root.clone(), elsewhere.clone()),
                 (sub.clone(), elsewhere.clone()),
             ]);
-            db::set_setting(&connection, &key, &serde_json::to_string(&devices).unwrap())
-                .unwrap();
+            db::set_setting(&connection, &key, &serde_json::to_string(&devices).unwrap()).unwrap();
         };
 
         // An empty mount point: none of the library's photos are there.
         record_elsewhere();
         let error = verify_scan_devices(&connection, folder_id).unwrap_err();
-        assert!(error.to_string().contains("is the drive mounted"), "{error:#}");
+        assert!(
+            error.to_string().contains("is the drive mounted"),
+            "{error:#}"
+        );
         let saved = db::setting(&connection, &key).unwrap().unwrap();
         let unchanged: HashMap<String, ScanStorageIdentity> = serde_json::from_str(&saved).unwrap();
         assert!(unchanged.values().all(|identity| identity == &elsewhere));
@@ -1980,15 +2026,20 @@ mod tests {
     #[test]
     fn recursive_collection_skips_ancestor_symlink_but_follows_other_links() {
         use std::os::unix::fs::symlink;
-        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("pic-scan-cycle-{}-{unique}", std::process::id()));
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("pic-scan-cycle-{}-{unique}", std::process::id()));
         let nested = root.join("nested");
         fs::create_dir_all(&nested).unwrap();
         fs::write(nested.join("photo.jpg"), []).unwrap();
         symlink(&root, nested.join("loop")).unwrap();
         symlink(&nested, root.join("alias")).unwrap();
 
-        let (files, folders) = collect_files(&gio::File::for_path(&root), None, &ScanControl::default()).unwrap();
+        let (files, folders) =
+            collect_files(&gio::File::for_path(&root), None, &ScanControl::default()).unwrap();
         assert_eq!(files.len(), 2);
         assert!(folders.iter().any(|(path, _)| path.ends_with("alias")));
         assert!(!folders.iter().any(|(path, _)| path.ends_with("loop")));

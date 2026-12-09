@@ -107,6 +107,25 @@ CREATE TABLE IF NOT EXISTS activity_failures (
   unread INTEGER NOT NULL DEFAULT 1,
   resolved INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS operation_reports (
+  id INTEGER PRIMARY KEY NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER,
+  summary TEXT NOT NULL DEFAULT '',
+  completed INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  dismissed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS operation_report_files (
+  report_id INTEGER NOT NULL REFERENCES operation_reports(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(report_id, path)
+);
+CREATE INDEX IF NOT EXISTS idx_operation_report_files_status ON operation_report_files(report_id, outcome, path);
 CREATE TABLE IF NOT EXISTS collage_projects (
   photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
   draft TEXT NOT NULL

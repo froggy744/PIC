@@ -367,6 +367,7 @@ impl ScanView {
                 }
                 effects.push(ScanEffect::PhotosChanged(photos.clone()));
             }
+            ScanEvent::FilesSkipped { .. } => {}
             ScanEvent::PhotosIndexed { photos, counts } => {
                 effects.push(ScanEffect::FailuresResolved {
                     paths: photos
@@ -830,6 +831,7 @@ fn passes_after_stop(event: &ScanEvent) -> bool {
             | ScanEvent::Finished { .. }
             | ScanEvent::PhotosIndexed { .. }
             | ScanEvent::PhotosUpdated { .. }
+            | ScanEvent::FilesSkipped { .. }
             | ScanEvent::FolderStarted { .. }
             | ScanEvent::PhotosRemoved { .. }
             | ScanEvent::FoldersRemoved

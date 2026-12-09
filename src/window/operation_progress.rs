@@ -26,6 +26,7 @@ pub struct OperationProgressUi {
     activity_library: std::cell::RefCell<std::path::PathBuf>,
     activity_operations: std::cell::RefCell<Vec<(String, activity::ActivityId)>>,
     background_operation: Cell<Option<activity::ActivityId>>,
+    last_background_result: Cell<Option<activity::ActivityId>>,
     thumbnail_operation: Cell<Option<activity::ActivityId>>,
     retry_handler: std::cell::RefCell<Option<Rc<dyn Fn(std::path::PathBuf)>>>,
     locate_handler: std::cell::RefCell<Option<Rc<dyn Fn(std::path::PathBuf)>>>,
@@ -138,6 +139,7 @@ impl OperationProgressUi {
             activity_library: std::cell::RefCell::new(std::path::PathBuf::new()),
             activity_operations: std::cell::RefCell::new(Vec::new()),
             background_operation: Cell::new(None),
+            last_background_result: Cell::new(None),
             thumbnail_operation: Cell::new(None),
             retry_handler: std::cell::RefCell::new(None),
             locate_handler: std::cell::RefCell::new(None),
@@ -176,17 +178,26 @@ impl OperationProgressUi {
 
     pub fn load_failures(self: &Rc<Self>, connection: &rusqlite::Connection) {
         let library = crate::db::connection_path(connection).unwrap_or_default();
+        if *self.activity_library.borrow() != library {
+            self.last_background_result.set(None);
+            for id in [self.background_operation.take(), self.thumbnail_operation.take()].into_iter().flatten() {
+                if let Some(op) = self.activity.borrow_mut().finish_with_summary(id, Some("Stopped on library switch")) {
+                    activity::finish_report_async(&op, "Stopped on library switch");
+                }
+            }
+        }
         self.activity_library.replace(library.clone());
         let generation = self.activity_load_generation.get().wrapping_add(1);
         self.activity_load_generation.set(generation);
         let (sender, receiver) = std::sync::mpsc::channel();
         let database = library.clone();
         std::thread::spawn(move || {
-            let records = crate::db::open_existing(&database)
-                .ok()
-                .and_then(|connection| activity::load_failures(&connection, &database).ok())
-                .unwrap_or_default();
-            let _ = sender.send(records);
+            let (records, reports) = crate::db::open_existing(&database)
+                .ok().map(|connection| (
+                    activity::load_failures(&connection, &database).unwrap_or_default(),
+                    activity::load_reports(&connection, &database).unwrap_or_default(),
+                )).unwrap_or_default();
+            let _ = sender.send((records, reports));
         });
         let weak = Rc::downgrade(self);
         glib::timeout_add_local(Duration::from_millis(50), move || {
@@ -196,9 +207,12 @@ impl OperationProgressUi {
             if this.activity_load_generation.get() != generation {
                 return glib::ControlFlow::Break;
             }
-            let Ok(records) = receiver.try_recv() else {
+            let Ok((records, reports)) = receiver.try_recv() else {
                 return glib::ControlFlow::Continue;
             };
+            for report in reports {
+                this.activity.borrow_mut().restore_result(report);
+            }
             for record in records {
                 this.activity.borrow_mut().restore(record);
             }
@@ -257,6 +271,11 @@ impl OperationProgressUi {
             )
             .clone();
         activity::persist_many_async(library.clone(), vec![record]);
+        if let Some(id) = self.background_operation.get().or(self.thumbnail_operation.get()) {
+            activity::report_files_async(library.clone(), id, vec![activity::ReportFile {
+                path: path.to_path_buf(), outcome: "failed".into(), reason: reason.to_owned(),
+            }]);
+        }
         self.update_indicator();
         self.rebuild_activity_popover(&library);
     }
@@ -288,6 +307,11 @@ impl OperationProgressUi {
             })
             .collect::<Vec<_>>();
         activity::persist_many_async(library.clone(), records);
+        if let Some(id) = self.thumbnail_operation.get() {
+            self.record_tracked_files(id, failures.iter().map(|(path, reason, _)| activity::ReportFile {
+                path: path.clone(), outcome: "failed".into(), reason: reason.clone(),
+            }).collect());
+        }
         self.update_indicator();
         self.rebuild_activity_popover(&library);
     }
@@ -335,7 +359,11 @@ impl OperationProgressUi {
             operation.into(),
             name.to_owned(),
         );
+        if let Some(op) = self.activity.borrow().active(&self.activity_library.borrow()).into_iter().find(|op| op.id == id) {
+            activity::begin_report_async(op.clone());
+        }
         self.background_operation.set(Some(id));
+        self.last_background_result.set(None);
         self.preparing.set(false);
         self.update_indicator();
         self.rebuild_activity_popover(&self.activity_library.borrow());
@@ -349,7 +377,11 @@ impl OperationProgressUi {
         } else if self.preparing.get() {
             self.status_message.replace(Some(status.to_owned()));
         } else {
-            activity.set_latest_result_label(&library, status);
+            if let Some(id) = self.last_background_result.get() {
+                if activity.set_result_label(id, status) {
+                    activity::update_summary_async(library.clone(), id, status.to_owned());
+                }
+            }
         }
         drop(activity);
         self.queue_activity_refresh();
@@ -357,10 +389,42 @@ impl OperationProgressUi {
 
     pub fn finish_background(self: &Rc<Self>) {
         if let Some(id) = self.background_operation.take() {
-            self.activity.borrow_mut().finish(id);
+            if let Some(op) = self.activity.borrow_mut().finish(id) {
+                activity::finish_report_async(&op, &format!("{} complete", op.label));
+                self.last_background_result.set(Some(id));
+            }
         }
         self.update_indicator();
         self.rebuild_activity_popover(&self.activity_library.borrow());
+    }
+
+    pub(crate) fn record_scan_files(&self, files: Vec<activity::ReportFile>, thumbnail: bool) {
+        let id = if thumbnail {
+            self.thumbnail_operation.get().or_else(|| self.background_operation.get().filter(|id| {
+                self.activity.borrow().operation(*id).is_some_and(|op| op.kind == activity::OperationKind::ThumbnailGeneration)
+            }))
+        } else { self.background_operation.get() };
+        if let Some(id) = id {
+            self.record_tracked_files(id, files);
+        }
+    }
+
+    fn record_tracked_files(&self, id: activity::ActivityId, files: Vec<activity::ReportFile>) {
+        if let Some(operation) = self.activity.borrow().operation(id) {
+            activity::report_files_async(operation.library.clone(), id, files);
+        }
+    }
+
+    pub(crate) fn record_tracked_file(&self, id: activity::ActivityId, path: std::path::PathBuf,
+        outcome: &str, reason: String) {
+        self.record_tracked_files(id, vec![activity::ReportFile { path: path.clone(), outcome: outcome.into(), reason: reason.clone() }]);
+        if outcome == "failed" {
+            let Some(operation) = self.activity.borrow().operation(id).cloned() else { return; };
+            let record = self.activity.borrow_mut().fail(operation.library.clone(), path, reason,
+                operation.kind, activity::FailureKind::Processing).clone();
+            activity::persist_many_async(operation.library, vec![record]);
+            self.update_indicator();
+        }
     }
 
     pub fn begin_thumbnail_activity(self: &Rc<Self>) {
@@ -373,13 +437,18 @@ impl OperationProgressUi {
             "Creating previews".to_owned(),
         );
         self.thumbnail_operation.set(Some(id));
+        if let Some(op) = self.activity.borrow().active(&self.activity_library.borrow()).into_iter().find(|op| op.id == id) {
+            activity::begin_report_async(op.clone());
+        }
         self.update_indicator();
         self.rebuild_activity_popover(&self.activity_library.borrow());
     }
 
     pub fn finish_thumbnail_activity(self: &Rc<Self>) {
         if let Some(id) = self.thumbnail_operation.take() {
-            self.activity.borrow_mut().finish(id);
+            if let Some(op) = self.activity.borrow_mut().finish(id) {
+                activity::finish_report_async(&op, "Previews created");
+            }
         }
         self.update_indicator();
         self.rebuild_activity_popover(&self.activity_library.borrow());
@@ -432,13 +501,16 @@ impl OperationProgressUi {
             self.activity_list.remove(&child);
         }
 
-        let (active, results, mut records, unread) = {
+        let show_all = self.history_mode.get();
+        let (active, results, mut records, unread, history_count) = {
             let manager = self.activity.borrow();
             (
                 manager.active(library).into_iter().cloned().collect::<Vec<_>>(),
-                manager.results(library).into_iter().cloned().collect::<Vec<_>>(),
+                (if show_all { manager.report_history(library) } else { manager.results(library) })
+                    .into_iter().cloned().collect::<Vec<_>>(),
                 manager.failures(library).into_iter().cloned().collect::<Vec<_>>(),
                 manager.unread_count(library),
+                manager.report_history(library).len(),
             )
         };
         records.sort_by(|left, right| right.timestamp.cmp(&left.timestamp));
@@ -467,7 +539,6 @@ impl OperationProgressUi {
             self.activity_list.append(&header);
         }
 
-        let show_all = self.history_mode.get();
         if !show_all {
             if !active.is_empty() || self.preparing.get() {
                 self.append_section_heading("In progress");
@@ -496,7 +567,7 @@ impl OperationProgressUi {
                 self.append_empty("No recent activity");
             }
             for result in results.iter().take(1) {
-                self.append_result_row(&result.label, result.finished_at);
+                self.append_result_row(result);
             }
 
             if !records.is_empty() {
@@ -529,7 +600,7 @@ impl OperationProgressUi {
                 if index > 0 {
                     self.activity_list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
                 }
-                self.append_result_row(&result.label, result.finished_at);
+                self.append_result_row(result);
             }
             if !records.is_empty() {
                 self.append_section_heading("Failure history");
@@ -559,7 +630,7 @@ impl OperationProgressUi {
             });
             footer.append(&back);
         }
-        if !show_all && (results.len() > 1 || records.len() > 1) {
+        if !show_all && (results.len() > 1 || records.len() > 1 || (results.is_empty() && history_count > 0)) {
             let more = gtk::Button::with_label("Show more");
             more.add_css_class("flat");
             let weak = Rc::downgrade(self);
@@ -580,7 +651,9 @@ impl OperationProgressUi {
             let library = library.to_path_buf();
             clear.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
+                    this.activity_load_generation.set(this.activity_load_generation.get().wrapping_add(1));
                     this.activity.borrow_mut().clear_messages(&library);
+                    activity::dismiss_reports_async(library.clone());
                     activity::acknowledge_async(library.clone());
                     this.update_indicator();
                     this.rebuild_activity_popover(&library);
@@ -594,7 +667,9 @@ impl OperationProgressUi {
         }
     }
 
-    fn append_result_row(&self, message: &str, timestamp: i64) {
+    fn append_result_row(self: &Rc<Self>, result: &activity::ActivityResult) {
+        let message = &result.label;
+        let timestamp = result.finished_at;
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         row.set_margin_top(4);
         row.set_margin_bottom(4);
@@ -625,7 +700,31 @@ impl OperationProgressUi {
         time.add_css_class("caption");
         row.append(&body);
         row.append(&time);
-        self.activity_list.append(&row);
+        let button = gtk::Button::new();
+        button.add_css_class("flat");
+        button.add_css_class("pic-operation-result");
+        button.set_tooltip_text(Some("Open operation report"));
+        button.set_child(Some(&row));
+        let weak = Rc::downgrade(self);
+        let id = result.id;
+        let library = result.library.clone();
+        button.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.activity_popover.popdown();
+                let guarded = |handler: Option<Rc<dyn Fn(std::path::PathBuf)>>| {
+                    let weak = Rc::downgrade(&this);
+                    let library = library.clone();
+                    handler.map(|handler| Rc::new(move |path| {
+                        if let Some(this) = weak.upgrade() {
+                            if *this.activity_library.borrow() == library { handler(path); }
+                        }
+                    }) as Rc<dyn Fn(std::path::PathBuf)>)
+                };
+                operation_report::present(&this.button, library.clone(), id,
+                    guarded(this.locate_handler.borrow().clone()), guarded(this.retry_handler.borrow().clone()));
+            }
+        });
+        self.activity_list.append(&button);
     }
 
     fn append_section_heading(&self, text: &str) {
@@ -802,10 +901,6 @@ impl OperationProgressUi {
         self.update_background_status(text);
     }
 
-    pub fn begin(self: &Rc<Self>, name: &str, total: usize) {
-        self.begin_tracked(name, total);
-    }
-
     pub(crate) fn begin_tracked(self: &Rc<Self>, name: &str, total: usize) -> activity::ActivityId {
         let kind = if name.to_lowercase().contains("export") {
             activity::OperationKind::Export
@@ -816,6 +911,9 @@ impl OperationProgressUi {
         };
         let library = self.activity_library.borrow().clone();
         let id = self.activity.borrow_mut().begin(library, kind, name.to_owned());
+        if let Some(op) = self.activity.borrow().active(&self.activity_library.borrow()).into_iter().find(|op| op.id == id) {
+            activity::begin_report_async(op.clone());
+        }
         self.activity.borrow_mut().update(id, 0, Some(total.max(1) as u64), 0);
         self.activity_operations.borrow_mut().push((name.to_owned(), id));
         self.running.set(true);
@@ -877,9 +975,9 @@ impl OperationProgressUi {
         self.activity_operations
             .borrow_mut()
             .retain(|(_, candidate)| *candidate != id);
-        self.activity
-            .borrow_mut()
-            .finish_with_summary(id, Some(summary));
+        if let Some(op) = self.activity.borrow_mut().finish_with_summary(id, Some(summary)) {
+            activity::finish_report_async(&op, summary);
+        }
         self.running.set(!self.activity_operations.borrow().is_empty());
         if !self.running.get() {
             self.clear_cancel();
@@ -926,6 +1024,36 @@ fn format_timestamp(timestamp: i64) -> String {
 mod progress_timer_regression_tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    #[ignore = "requires a GTK display; run under Xvfb"]
+    fn completed_notification_opens_report_window() {
+        gtk::init().unwrap();
+        let progress = OperationProgressUi::new();
+        let window = gtk::Window::new();
+        window.set_child(Some(progress.slot()));
+        window.present();
+        let id = progress.begin_tracked("Importing photos", 1);
+        progress.finish_tracked(id, "1 photo imported");
+        progress.activity_popover.popup();
+        let mut stack = vec![progress.activity_list.clone().upcast::<gtk::Widget>()];
+        let mut report_button = None;
+        while let Some(widget) = stack.pop() {
+            if let Ok(button) = widget.clone().downcast::<gtk::Button>() {
+                if button.tooltip_text().as_deref() == Some("Open operation report") { report_button = Some(button); }
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child { child = next.next_sibling(); stack.push(next); }
+        }
+        report_button.expect("completed result button").emit_clicked();
+        let report_open = gtk::Window::list_toplevels().iter().any(|widget| {
+            widget.clone().downcast::<gtk::Window>().ok().is_some_and(|report| report.title().as_deref() == Some("Operation Report"))
+        });
+        assert!(report_open);
+        for toplevel in gtk::Window::list_toplevels() {
+            if let Ok(window) = toplevel.downcast::<gtk::Window>() { window.close(); }
+        }
+    }
 
     #[test]
     #[ignore = "requires a GTK display; run under Xvfb"]

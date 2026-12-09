@@ -252,8 +252,18 @@ fn run_bulk_recipe_chunk(work: &mut BulkRecipeState) {
         );
         if let Err(error) = result {
             work.failed = work.failed.saturating_add(updates.len());
+            if let Some(id) = work.activity_id {
+                let files = updates.iter().filter_map(|(photo_id, _)| db::photo(&work.context.connection.borrow(), *photo_id).ok().flatten())
+                    .map(|photo| activity::ReportFile { path: photo.path.into(), outcome: "failed".into(), reason: error.to_string() }).collect();
+                work.context.operation_progress.record_tracked_files(id, files);
+            }
             eprintln!("Could not apply bulk edit recipes: {error:#}");
         } else {
+            if let Some(id) = work.activity_id {
+                let files = updates.iter().filter_map(|(photo_id, _)| db::photo(&work.context.connection.borrow(), *photo_id).ok().flatten())
+                    .map(|photo| activity::ReportFile { path: photo.path.into(), outcome: "updated".into(), reason: String::new() }).collect();
+                work.context.operation_progress.record_tracked_files(id, files);
+            }
             work.history_event = result.unwrap();
             photo_changed(
                 &work.context,

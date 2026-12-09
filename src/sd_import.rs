@@ -29,6 +29,7 @@ enum PreviewMessage {
 
 #[derive(Debug)]
 enum ImportMessage {
+    FileOutcome { path: PathBuf, outcome: &'static str, reason: String },
     Progress {
         done: usize,
         total: usize,
@@ -342,6 +343,7 @@ fn copy_photos(
 
         let Some(filename) = source.file_name() else {
             skipped += 1;
+            let _ = sender.send(ImportMessage::FileOutcome { path: source.clone(), outcome: "skipped", reason: "No filename".into() });
             continue;
         };
 
@@ -349,6 +351,7 @@ fn copy_photos(
         let target = if direct.exists() {
             if exclude_duplicates && same_file(&source, &direct) {
                 skipped += 1;
+                let _ = sender.send(ImportMessage::FileOutcome { path: source.clone(), outcome: "skipped", reason: "Duplicate".into() });
                 let _ = sender.send(ImportMessage::Progress {
                     done: index + 1,
                     total,
@@ -362,8 +365,12 @@ fn copy_photos(
         };
 
         match std::fs::copy(&source, &target) {
-            Ok(_) => copied += 1,
+            Ok(_) => {
+                copied += 1;
+                let _ = sender.send(ImportMessage::FileOutcome { path: target, outcome: "imported", reason: String::new() });
+            }
             Err(error) => {
+                let _ = sender.send(ImportMessage::FileOutcome { path: source.clone(), outcome: "failed", reason: error.to_string() });
                 let _ = sender.send(ImportMessage::Error(format!(
                     "Could not copy {}: {error}",
                     source.display()
@@ -973,6 +980,9 @@ pub fn present(
             glib::timeout_add_local(Duration::from_millis(50), move || {
                 loop {
                     match receiver.try_recv() {
+                        Ok(ImportMessage::FileOutcome { path, outcome, reason }) => {
+                            progress.record_tracked_file(activity_id, path, outcome, reason);
+                        }
                         Ok(ImportMessage::Progress {
                             done,
                             total,

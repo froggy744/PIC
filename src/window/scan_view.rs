@@ -482,21 +482,7 @@ impl ScanView {
                     }
                     _ => super::activity::OperationKind::LibraryRefresh,
                 };
-                let lower = error.to_lowercase();
-                let failure_kind = if lower.contains("offline") || lower.contains("not mounted") {
-                    super::activity::FailureKind::Offline
-                } else if lower.contains("no such file") || lower.contains("not found") {
-                    super::activity::FailureKind::Missing
-                } else if lower.contains("corrupt")
-                    || lower.contains("decode")
-                    || lower.contains("invalid image")
-                {
-                    super::activity::FailureKind::Corrupt
-                } else if lower.contains("cancel") {
-                    super::activity::FailureKind::Cancelled
-                } else {
-                    super::activity::FailureKind::Processing
-                };
+                let failure_kind = super::activity::failure_kind_for_reason(error);
                 effects.push(ScanEffect::Failure {
                     path: path.clone(),
                     reason: error.clone(),

@@ -4589,7 +4589,7 @@ fn choose_photo_export_destination(
 }
 
 enum ExportProgressMessage {
-    File { path: std::path::PathBuf, outcome: String, reason: String },
+    File { path: std::path::PathBuf, outcome: crate::operation_outcome::FileOutcome, reason: String },
     Update {
         done: usize,
         filename: String,
@@ -4609,7 +4609,7 @@ fn watch_export_progress(
         while let Ok(message) = receiver.try_recv() {
             match message {
                 ExportProgressMessage::File { path, outcome, reason } => {
-                    progress.record_tracked_file(activity_id, path, &outcome, reason);
+                    progress.record_tracked_file(activity_id, path, outcome, reason);
                 }
                 ExportProgressMessage::Update {
                     done,
@@ -4663,7 +4663,7 @@ fn start_photo_export_folder(
     replace_existing: bool,
 ) {
     let total = jobs.len();
-    let activity_id = progress.begin_tracked("Exporting photos", total);
+    let activity_id = progress.begin_tracked(activity::OperationKind::Export, "Exporting photos", total);
     let cancel = progress.cancel_flag();
     let (sender, receiver) = std::sync::mpsc::channel();
     watch_export_progress(progress, receiver, total, activity_id);
@@ -4685,7 +4685,7 @@ fn start_photo_export_folder(
                 });
             },
             |path, outcome, reason| {
-                let _ = sender.send(ExportProgressMessage::File { path, outcome: outcome.into(), reason });
+                let _ = sender.send(ExportProgressMessage::File { path, outcome, reason });
             },
             Some(&cancel),
         );
@@ -4702,7 +4702,7 @@ fn start_photo_export_single(
     format: crate::edit::export_batch::ExportFormat,
     replace_existing: bool,
 ) {
-    let activity_id = progress.begin_tracked("Exporting photos", 1);
+    let activity_id = progress.begin_tracked(activity::OperationKind::Export, "Exporting photos", 1);
     let cancel = progress.cancel_flag();
     let (sender, receiver) = std::sync::mpsc::channel();
     watch_export_progress(progress, receiver, 1, activity_id);
@@ -4761,11 +4761,11 @@ fn start_photo_export_single(
             failed: outcome.failed,
         });
         if outcome.exported > 0 {
-            let _ = sender.send(ExportProgressMessage::File { path: destination, outcome: "exported".into(), reason: String::new() });
+            let _ = sender.send(ExportProgressMessage::File { path: destination, outcome: crate::operation_outcome::FileOutcome::Exported, reason: String::new() });
         } else if outcome.skipped > 0 {
-            let _ = sender.send(ExportProgressMessage::File { path: job.source_path.into(), outcome: "skipped".into(), reason: "Source missing".into() });
+            let _ = sender.send(ExportProgressMessage::File { path: job.source_path.into(), outcome: crate::operation_outcome::FileOutcome::Skipped, reason: "Source missing".into() });
         } else if outcome.failed > 0 {
-            let _ = sender.send(ExportProgressMessage::File { path: job.source_path.into(), outcome: "failed".into(), reason: outcome.errors.first().cloned().unwrap_or_default() });
+            let _ = sender.send(ExportProgressMessage::File { path: job.source_path.into(), outcome: crate::operation_outcome::FileOutcome::Failed, reason: outcome.errors.first().cloned().unwrap_or_default() });
         }
         let _ = sender.send(ExportProgressMessage::Done(outcome));
     });

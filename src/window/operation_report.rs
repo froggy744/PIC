@@ -11,6 +11,7 @@ use libadwaita as adw;
 use rusqlite::OptionalExtension;
 
 use super::activity::ActivityId;
+use crate::operation_outcome::FileOutcome;
 
 const PAGE_SIZE: i64 = 100;
 const REPORT_FILE_QUERY: &str = "SELECT path,outcome,reason FROM operation_report_files
@@ -21,13 +22,13 @@ type PathAction = Rc<dyn Fn(PathBuf)>;
 
 #[derive(Clone)]
 struct ReportSelection {
-    status: String,
+    status: Option<FileOutcome>,
     search: String,
 }
 
 struct ReportRow {
     path: PathBuf,
-    outcome: String,
+    outcome: FileOutcome,
     reason: String,
 }
 
@@ -91,15 +92,7 @@ pub(super) fn present(
     search.set_placeholder_text(Some("Search files"));
     search.set_hexpand(true);
     controls.append(&search);
-    let status = gtk::DropDown::from_strings(&[
-        "All results",
-        "Imported",
-        "Updated",
-        "Skipped",
-        "Created",
-        "Exported",
-        "Failed",
-    ]);
+    let status = gtk::DropDown::from_strings(FileOutcome::FILTER_LABELS);
     controls.append(&status);
     let copy = gtk::Button::with_label("Copy report");
     controls.append(&copy);
@@ -186,12 +179,12 @@ pub(super) fn present(
 impl View {
     fn export_clicked(self: &Rc<Self>) {
         let filtered = ReportSelection {
-            status: self.filter().to_owned(),
+            status: self.filter(),
             search: self.search.text().to_string(),
         };
-        if filtered.status.is_empty() && filtered.search.is_empty() {
+        if filtered.status.is_none() && filtered.search.is_empty() {
             self.choose_csv_path(ReportSelection {
-                status: String::new(),
+                status: None,
                 search: String::new(),
             });
             return;
@@ -213,7 +206,7 @@ impl View {
                 if let Some(view) = weak.upgrade() {
                     match response.as_str() {
                         "all" => view.choose_csv_path(ReportSelection {
-                            status: String::new(),
+                            status: None,
                             search: String::new(),
                         }),
                         "filtered" => view.choose_csv_path(filtered.clone()),
@@ -283,16 +276,8 @@ impl View {
         });
     }
 
-    fn filter(&self) -> &'static str {
-        match self.status.selected() {
-            1 => "imported",
-            2 => "updated",
-            3 => "skipped",
-            4 => "created",
-            5 => "exported",
-            6 => "failed",
-            _ => "",
-        }
+    fn filter(&self) -> Option<FileOutcome> {
+        FileOutcome::filter_at(self.status.selected())
     }
 
     fn load(self: &Rc<Self>, reset: bool) {
@@ -309,7 +294,7 @@ impl View {
         let library = self.library.clone();
         let id = self.id;
         let search = self.search.text().to_string();
-        let filter = self.filter().to_owned();
+        let filter = self.filter().map(|outcome| outcome.key().to_owned()).unwrap_or_default();
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let result = (|| -> rusqlite::Result<Option<ReportPage>> {
@@ -330,7 +315,7 @@ impl View {
                         |row| {
                             Ok(ReportRow {
                                 path: PathBuf::from(row.get::<_, String>(0)?),
-                                outcome: row.get(1)?,
+                                outcome: FileOutcome::from_key(&row.get::<_, String>(1)?),
                                 reason: row.get(2)?,
                             })
                         },
@@ -410,7 +395,7 @@ impl View {
     }
 
     fn append_row(&self, row: ReportRow) {
-        if row.outcome == "failed" {
+        if row.outcome.is_failed() {
             self.append_failed_row(row);
             return;
         }
@@ -424,7 +409,7 @@ impl View {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let title = gtk::Label::new(Some(&format!("{} · {}", name, row.outcome)));
+        let title = gtk::Label::new(Some(&format!("{} · {}", name, row.outcome.key())));
         title.set_xalign(0.0);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         description.append(&title);
@@ -469,7 +454,7 @@ impl View {
         let copied_path = row.path.to_string_lossy().into_owned();
         copy.connect_clicked(move |button| button.clipboard().set_text(&copied_path));
         item.append(&copy);
-        if row.outcome == "failed" && self.retry_supported.get() {
+        if row.outcome.is_failed() && self.retry_supported.get() {
             if let Some(retry) = &self.retry {
                 let button = gtk::Button::from_icon_name("view-refresh-symbolic");
                 button.add_css_class("flat");
@@ -533,8 +518,8 @@ impl View {
                     header.2,
                     header.3
                 );
-                let mut stmt = db.prepare("SELECT path,outcome,reason FROM operation_report_files WHERE report_id=?1 ORDER BY path")?;
-                let rows = stmt.query_map([id.0 as i64], |row| {
+                let mut stmt = db.prepare(REPORT_FILE_QUERY)?;
+                let rows = stmt.query_map(rusqlite::params![id.0 as i64, "", ""], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
@@ -651,7 +636,8 @@ fn write_report_csv(
         let finished = finished_at.map(csv_timestamp).unwrap_or_default();
         let mut statement = db.prepare(REPORT_FILE_QUERY)?;
         let rows = statement.query_map(
-            rusqlite::params![id.0 as i64, selection.status, selection.search],
+            rusqlite::params![id.0 as i64,
+                selection.status.as_ref().map_or("", FileOutcome::key), selection.search],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -726,7 +712,7 @@ mod tests {
                 ActivityId(1),
                 &all,
                 &ReportSelection {
-                    status: String::new(),
+                    status: None,
                     search: String::new()
                 }
             )
@@ -745,7 +731,7 @@ mod tests {
                 ActivityId(1),
                 &filtered,
                 &ReportSelection {
-                    status: "failed".into(),
+                    status: Some(FileOutcome::Failed),
                     search: "café".into()
                 }
             )

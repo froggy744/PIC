@@ -198,7 +198,7 @@ impl ScanTimer {
         if !priority_thumbnail_paths.is_empty() {
             self.parts.context.operation_progress.record_scan_files(
                 priority_thumbnail_paths.iter().map(|path| super::activity::ReportFile {
-                    path: path.clone(), outcome: "created".into(), reason: String::new(),
+                    path: path.clone(), outcome: crate::operation_outcome::FileOutcome::Created, reason: String::new(),
                 }).collect(), true);
         }
         let thumbnail_failures = crate::thumbnail::take_priority_failures()
@@ -285,11 +285,10 @@ impl ScanTimer {
                     .map(|item| super::activity::ReportFile {
                         path: PathBuf::from(&item.photo.path),
                         outcome: if item.newly_discovered {
-                            "imported"
+                            crate::operation_outcome::FileOutcome::Imported
                         } else {
-                            "updated"
-                        }
-                        .into(),
+                            crate::operation_outcome::FileOutcome::Updated
+                        },
                         reason: String::new(),
                     })
                     .collect(),
@@ -297,7 +296,7 @@ impl ScanTimer {
                     .iter()
                     .map(|photo| super::activity::ReportFile {
                         path: PathBuf::from(&photo.path),
-                        outcome: "updated".into(),
+                        outcome: crate::operation_outcome::FileOutcome::Updated,
                         reason: String::new(),
                     })
                     .collect(),
@@ -305,14 +304,14 @@ impl ScanTimer {
                     .iter()
                     .map(|path| super::activity::ReportFile {
                         path: path.clone(),
-                        outcome: "skipped".into(),
+                        outcome: crate::operation_outcome::FileOutcome::Skipped,
                         reason: String::new(),
                     })
                     .collect(),
                 crate::scanner::ScanEvent::ThumbnailCreated { path } => {
                     vec![super::activity::ReportFile {
                         path: path.clone(),
-                        outcome: "created".into(),
+                        outcome: crate::operation_outcome::FileOutcome::Created,
                         reason: String::new(),
                     }]
                 }

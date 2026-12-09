@@ -1,10 +1,11 @@
 //! Typed, library-scoped state for background activity and its durable results.
 //!
-//! This pure model is the shared seam for scan, thumbnail and batch-operation
-//! adapters. GTK and database work stay in their owning adapters.
+//! This model and recorder are the shared seam for scan, thumbnail and batch
+//! operations. GTK stays in its adapter; database writes are queued here.
 
 use rusqlite::Connection;
 use std::sync::{mpsc, Mutex, OnceLock};
+use crate::operation_outcome::FileOutcome;
 
 const MAX_RESOLVED_HISTORY: usize = 500;
 
@@ -64,7 +65,7 @@ fn persist_sender() -> &'static mpsc::Sender<PersistMessage> {
                                 for file in files {
                                     let _ = tx.execute("INSERT INTO operation_report_files(report_id,path,outcome,reason) VALUES(?1,?2,?3,?4)
                                         ON CONFLICT(report_id,path) DO UPDATE SET outcome=excluded.outcome,reason=excluded.reason",
-                                        rusqlite::params![id.0 as i64, file.path.to_string_lossy(), file.outcome, file.reason]);
+                                        rusqlite::params![id.0 as i64, file.path.to_string_lossy(), file.outcome.key(), file.reason]);
                                 }
                                 let _ = tx.commit();
                             }
@@ -72,9 +73,11 @@ fn persist_sender() -> &'static mpsc::Sender<PersistMessage> {
                     }
                     PersistMessage::FinishReport(path, id, summary, _completed, _failed) => {
                         if let Some(db) = report_connection(&path) {
-                            let _ = db.execute("UPDATE operation_reports SET finished_at=?1,summary=?2,
-                                completed=(SELECT COUNT(*) FROM operation_report_files WHERE report_id=?3 AND outcome IN ('imported','updated','created','exported','copied')),
-                                failed=(SELECT COUNT(*) FROM operation_report_files WHERE report_id=?3 AND outcome='failed') WHERE id=?3",
+                            let query = format!("UPDATE operation_reports SET finished_at=?1,summary=?2,
+                                completed=(SELECT COUNT(*) FROM operation_report_files WHERE report_id=?3 AND outcome IN ({})),
+                                failed=(SELECT COUNT(*) FROM operation_report_files WHERE report_id=?3 AND outcome='{}') WHERE id=?3",
+                                FileOutcome::COMPLETED_KEYS_SQL, FileOutcome::Failed.key());
+                            let _ = db.execute(&query,
                                 rusqlite::params![now(), summary, id.0 as i64]);
                             let _ = db.execute("DELETE FROM operation_reports WHERE finished_at IS NOT NULL AND id NOT IN
                                 (SELECT id FROM operation_reports WHERE finished_at IS NOT NULL ORDER BY finished_at DESC,id DESC LIMIT 200)
@@ -153,7 +156,7 @@ pub(super) fn persist_many_async(path: PathBuf, records: Vec<FailureRecord>) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReportFile {
     pub path: PathBuf,
-    pub outcome: String,
+    pub outcome: FileOutcome,
     pub reason: String,
 }
 
@@ -195,7 +198,7 @@ pub(super) fn update_summary_async(library: PathBuf, id: ActivityId, summary: St
 
 pub(super) fn load_reports(connection: &Connection, library: &std::path::Path) -> rusqlite::Result<Vec<ActivityResult>> {
     connection.prepare("SELECT id,summary,finished_at,dismissed FROM operation_reports
-        WHERE finished_at IS NOT NULL AND dismissed=0 ORDER BY finished_at DESC,id DESC LIMIT 200")?
+        WHERE finished_at IS NOT NULL ORDER BY finished_at DESC,id DESC")?
         .query_map([], |row| Ok(ActivityResult {
             id: ActivityId(row.get::<_, i64>(0)? as u64), library: library.to_path_buf(),
             label: row.get(1)?, finished_at: row.get(2)?, dismissed: row.get(3)?,
@@ -441,6 +444,7 @@ impl ActivityManager {
         false
     }
 
+    #[cfg(test)]
     pub fn finish(&mut self, id: ActivityId) -> Option<ActiveOperation> {
         self.finish_with_summary(id, None)
     }
@@ -463,13 +467,14 @@ impl ActivityManager {
         self.results.push_front(result.clone());
         self.report_history.push_front(result);
         self.results.truncate(12);
-        self.report_history.truncate(200);
         Some(operation)
     }
 
     pub fn clear_messages(&mut self, library: &std::path::Path) {
         self.results.retain(|item| item.library != library);
-        self.report_history.retain(|item| item.library != library);
+        for item in self.report_history.iter_mut().filter(|item| item.library == library) {
+            item.dismissed = true;
+        }
         self.failures.retain(|_, record| record.library != library || record.resolved);
         self.acknowledge(library);
     }
@@ -592,6 +597,98 @@ impl ActivityManager {
     }
 }
 
+// Keep each state transition and its durable write on the same recording seam.
+impl ActivityManager {
+    pub fn begin_recorded(&mut self, library: PathBuf, kind: OperationKind, label: String) -> ActivityId {
+        let id = self.begin(library, kind, label);
+        if let Some(operation) = self.operation(id) {
+            begin_report_async(operation.clone());
+        }
+        id
+    }
+
+    pub fn finish_recorded(&mut self, id: ActivityId, summary: Option<&str>) -> Option<ActiveOperation> {
+        let operation = self.finish_with_summary(id, summary)?;
+        let label = summary.map(str::to_owned).unwrap_or_else(|| format!("{} complete", operation.label));
+        finish_report_async(&operation, &label);
+        Some(operation)
+    }
+
+    pub fn set_result_label_recorded(&mut self, library: &std::path::Path, id: ActivityId, label: &str) {
+        if self.set_result_label(id, label) {
+            update_summary_async(library.to_path_buf(), id, label.to_owned());
+        }
+    }
+
+    pub fn record_files(&self, id: ActivityId, files: Vec<ReportFile>) {
+        if let Some(operation) = self.operation(id) {
+            report_files_async(operation.library.clone(), id, files);
+        }
+    }
+
+    pub fn record_file(&mut self, id: ActivityId, file: ReportFile) -> bool {
+        let Some(operation) = self.operation(id).cloned() else { return false; };
+        let failed = file.outcome.is_failed();
+        if failed {
+            let record = self.fail(operation.library.clone(), file.path.clone(), file.reason.clone(),
+                operation.kind, failure_kind_for_reason(&file.reason)).clone();
+            persist_many_async(operation.library.clone(), vec![record]);
+        }
+        report_files_async(operation.library, id, vec![file]);
+        failed
+    }
+
+    pub fn fail_recorded(&mut self, library: PathBuf, path: PathBuf, reason: String,
+        operation: OperationKind, kind: FailureKind, report_id: Option<ActivityId>) {
+        let record = self.fail(library.clone(), path.clone(), reason.clone(), operation, kind).clone();
+        persist_many_async(library, vec![record]);
+        if let Some(id) = report_id {
+            self.record_files(id, vec![ReportFile { path, outcome: FileOutcome::Failed, reason }]);
+        }
+    }
+
+    pub fn fail_many_recorded(&mut self, library: PathBuf,
+        failures: &[(PathBuf, String, String)], operation: OperationKind, report_id: Option<ActivityId>) {
+        if failures.is_empty() { return; }
+        let records = failures.iter().map(|(path, reason, kind)| {
+            self.fail(library.clone(), path.clone(), reason.clone(), operation.clone(), kind.as_str().into()).clone()
+        }).collect();
+        persist_many_async(library, records);
+        if let Some(id) = report_id {
+            self.record_files(id, failures.iter().map(|(path, reason, _)| ReportFile {
+                path: path.clone(), outcome: FileOutcome::Failed, reason: reason.clone(),
+            }).collect());
+        }
+    }
+
+    pub fn resolve_recorded(&mut self, library: &std::path::Path, path: &std::path::Path,
+        operation: OperationKind) {
+        let key = failure_key(library, path, &operation);
+        self.resolve(&key);
+        resolve_async(library.to_path_buf(), key);
+    }
+
+    pub fn resolve_photos_recorded(&mut self, library: &std::path::Path, paths: &[PathBuf]) {
+        for path in paths {
+            for operation in [OperationKind::Import, OperationKind::LibraryRefresh] {
+                self.resolve_if_present(&failure_key(library, path, &operation));
+            }
+        }
+        resolve_photos_async(library.to_path_buf(), paths.to_vec());
+    }
+
+    pub fn acknowledge_recorded(&mut self, library: &std::path::Path) {
+        self.acknowledge(library);
+        acknowledge_async(library.to_path_buf());
+    }
+
+    pub fn clear_messages_recorded(&mut self, library: &std::path::Path) {
+        self.clear_messages(library);
+        dismiss_reports_async(library.to_path_buf());
+        clear_notifications_async(library.to_path_buf());
+    }
+}
+
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -655,19 +752,8 @@ pub(super) fn load_failures(
                 library: library.to_path_buf(),
                 path: PathBuf::from(row.get::<_, String>(1)?),
                 reason: row.get(2)?,
-                operation: match operation.as_str() {
-                    "import" => OperationKind::Import,
-                    "thumbnail" => OperationKind::ThumbnailGeneration,
-                    "refresh" => OperationKind::LibraryRefresh,
-                    other => OperationKind::Other(other.to_owned()),
-                },
-                kind: match kind.as_str() {
-                    "offline" => FailureKind::Offline,
-                    "missing" => FailureKind::Missing,
-                    "corrupt" => FailureKind::Corrupt,
-                    "cancelled" => FailureKind::Cancelled,
-                    _ => FailureKind::Processing,
-                },
+                operation: OperationKind::from(operation.as_str()),
+                kind: FailureKind::from(kind.as_str()),
                 timestamp: row.get(5)?,
                 unread: row.get(6)?,
                 resolved: row.get(7)?,
@@ -686,25 +772,32 @@ mod tests {
         let path = std::env::temp_dir().join(format!("pic-operation-report-{}-{}.db", std::process::id(), now()));
         let db = crate::db::open(&path).unwrap();
         let mut manager = ActivityManager::default();
-        let id = manager.begin(path.clone(), OperationKind::Import, "Import photos".into());
-        let operation = manager.operation(id).unwrap().clone();
-        begin_report_async(operation);
-        report_files_async(path.clone(), id, vec![
-            ReportFile { path: "/photos/a.jpg".into(), outcome: "imported".into(), reason: String::new() },
-            ReportFile { path: "/photos/b.jpg".into(), outcome: "failed".into(), reason: "bad data".into() },
-        ]);
-        let finished = manager.finish_with_summary(id, Some("1 photo imported")).unwrap();
-        finish_report_async(&finished, "1 photo imported");
+        let id = manager.begin_recorded(path.clone(), OperationKind::Import, "Import photos".into());
+        manager.record_file(id, ReportFile {
+            path: "/photos/a.jpg".into(), outcome: FileOutcome::Imported, reason: String::new(),
+        });
+        manager.record_file(id, ReportFile {
+            path: "/photos/b.jpg".into(), outcome: FileOutcome::Failed, reason: "bad data".into(),
+        });
+        manager.finish_recorded(id, Some("1 photo imported")).unwrap();
         flush_persistence();
         let reports = load_reports(&db, &path).unwrap();
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0].id, id);
         let counts: (i64, i64) = db.query_row("SELECT completed,failed FROM operation_reports WHERE id=?1", [id.0 as i64], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
         assert_eq!(counts, (1, 1));
-        manager.clear_messages(&path);
-        dismiss_reports_async(path.clone());
+        manager.clear_messages_recorded(&path);
         flush_persistence();
-        assert!(load_reports(&db, &path).unwrap().is_empty());
+        assert!(manager.results(&path).is_empty());
+        assert_eq!(manager.report_history(&path).len(), 1);
+        assert!(manager.report_history(&path)[0].dismissed);
+        let saved = load_reports(&db, &path).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert!(saved[0].dismissed);
+        let mut reopened = ActivityManager::default();
+        reopened.restore_result(saved[0].clone());
+        assert!(reopened.results(&path).is_empty());
+        assert_eq!(reopened.report_history(&path)[0].id, id);
         let stored: i64 = db.query_row("SELECT COUNT(*) FROM operation_report_files WHERE report_id=?1", [id.0 as i64], |row| row.get(0)).unwrap();
         assert_eq!(stored, 2);
         let reason: String = db.query_row("SELECT reason FROM operation_report_files WHERE report_id=?1 AND outcome='failed'", [id.0 as i64], |row| row.get(0)).unwrap();

@@ -1643,7 +1643,7 @@ impl MetadataPanel {
         };
         if self.operation_progress.borrow().as_ref().is_some_and(|progress| progress.is_running()) { return; }
         let (cancel, receiver) = crate::metadata_index::start(path.clone());
-        let activity_id = self.operation_progress.borrow().as_ref().map(|progress| progress.begin_tracked("Indexing metadata", 0));
+        let activity_id = self.operation_progress.borrow().as_ref().map(|progress| progress.begin_tracked(super::activity::OperationKind::MetadataIndex, "Indexing metadata", 0));
         self.cancel.replace(Some(cancel));
         self.index_button.set_sensitive(false);
         self.cancel_button.set_visible(true);
@@ -1658,7 +1658,7 @@ impl MetadataPanel {
             while let Ok(p) = receiver.try_recv() {
                 if let (Some(progress), Some(id)) = (panel.operation_progress.borrow().as_ref(), activity_id) {
                     for (path, outcome, reason) in &p.outcomes {
-                        progress.record_tracked_file(id, path.clone(), outcome, reason.clone());
+                        progress.record_tracked_file(id, path.clone(), outcome.clone(), reason.clone());
                     }
                 }
                 latest = Some(p);

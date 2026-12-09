@@ -153,7 +153,7 @@ fn start_bulk_recipe_update(
     // noise. Only selections larger than 9 photos get progress feedback.
     let notify = total > 9;
     let activity_id = notify
-        .then(|| context.operation_progress.begin_tracked(name, total));
+        .then(|| context.operation_progress.begin_tracked(activity::OperationKind::Other(name.to_owned()), name, total));
     let state = Rc::new(RefCell::new(Some(BulkRecipeState {
         context: context.clone(),
         plan,
@@ -254,14 +254,14 @@ fn run_bulk_recipe_chunk(work: &mut BulkRecipeState) {
             work.failed = work.failed.saturating_add(updates.len());
             if let Some(id) = work.activity_id {
                 let files = updates.iter().filter_map(|(photo_id, _)| db::photo(&work.context.connection.borrow(), *photo_id).ok().flatten())
-                    .map(|photo| activity::ReportFile { path: photo.path.into(), outcome: "failed".into(), reason: error.to_string() }).collect();
+                    .map(|photo| activity::ReportFile { path: photo.path.into(), outcome: crate::operation_outcome::FileOutcome::Failed, reason: error.to_string() }).collect();
                 work.context.operation_progress.record_tracked_files(id, files);
             }
             eprintln!("Could not apply bulk edit recipes: {error:#}");
         } else {
             if let Some(id) = work.activity_id {
                 let files = updates.iter().filter_map(|(photo_id, _)| db::photo(&work.context.connection.borrow(), *photo_id).ok().flatten())
-                    .map(|photo| activity::ReportFile { path: photo.path.into(), outcome: "updated".into(), reason: String::new() }).collect();
+                    .map(|photo| activity::ReportFile { path: photo.path.into(), outcome: crate::operation_outcome::FileOutcome::Updated, reason: String::new() }).collect();
                 work.context.operation_progress.record_tracked_files(id, files);
             }
             work.history_event = result.unwrap();
@@ -305,7 +305,7 @@ fn finish_bulk_recipe(work: BulkRecipeState, name: &'static str, total: usize) {
     if work.notify || work.failed > 0 {
         let activity_id = work
             .activity_id
-            .unwrap_or_else(|| work.context.operation_progress.begin_tracked(name, total));
+            .unwrap_or_else(|| work.context.operation_progress.begin_tracked(activity::OperationKind::Other(name.to_owned()), name, total));
         work.context
             .operation_progress
             .finish_tracked(activity_id, &summary);

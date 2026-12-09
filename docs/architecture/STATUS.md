@@ -4,6 +4,10 @@
 
 The existing activity notification model now carries persistent operation IDs. Library databases hold report headers and per-file outcomes; the activity persistence worker batches writes and retains the most recent 200 reports while preserving reports with unresolved failures. Completed notification rows open a shared, paged GTK report window with search, status filter and file actions. Scanner, SD import, priority thumbnails, export, bulk edit and metadata-index paths feed outcomes from their processing results. Clearing notification messages dismisses their rows but leaves report details available from activity history. Local verification: activity persistence 6/6, scan view 30/30, scanner 16/16, metadata index 4/4, export outcome 1/1, and two GTK report tests under Xvfb. No main merge is included.
 
+### Background activity deepening (feature/background-activity-system, 2026-12-09)
+
+Candidates 55 and 56 are implemented on this branch and remain unmerged. `ActivityManager` now records operation transitions and queues their report/failure writes together; the GTK adapter keeps display and Stop state. File results use `FileOutcome` across scan, SD import, metadata indexing, export, bulk edits, persistence and report filters. Clear dismisses recent notifications while retaining report history in memory and on library reopen; the existing report window remains reachable through Show more. Report row queries are shared by the window, Copy and CSV only where they have the same selection rules. Focused verification: activity 6/6, outcome 1/1, scan view 30/30, metadata index 4/4, export outcome 1/1, CSV 1/1, and two GTK report/history tests under Xvfb. `cargo check --locked` passed; the repository-wide format check still reports pre-existing differences outside this change.
+
 The single source of truth for the deepening candidates from the architecture reviews. Open the reports in a browser; their status boxes are history, so update this file instead.
 
 - Round one, candidates 1-8: [`architecture-review-2026-11-22.html`](architecture-review-2026-11-22.html), taken at `main` @ `5356ef20`.
@@ -96,6 +100,8 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 | 52 | Toolbar actions: one module builds every header-tools and InfoBar button (native image-button, one class, accessible name, centred); one CSS contract (geometry above the themes, `pic_toolbar_*` colours below them); 4 px gap | Strong | complete on `refactor/toolbar-actions` (stage A, `3b4e216e`) | | `src/toolbar_action.rs`, `src/infobar.rs`, `src/window/toolbar.rs`, `src/window/immersive.rs`, `src/window/metadata_panel.rs`, `src/window/build.rs`, `src/css/components/toolbar_actions.css`, `src/css/components/toolbar_action_colours.css` |
 | 53 | Toolbar action icons: Adwaita baseline, no duplicate glyphs, optical outliers and ambiguous meanings fixed | Worth exploring | complete on `refactor/toolbar-actions` (stage B) | | `src/toolbar_action.rs`, `src/infobar.rs`, `src/window/toolbar.rs`, `resources/custom-icons/*` |
 | 54 | Theme bar heights through one bar contract | Speculative | deferred (owner, 2026-12-08) | | `themes/*/theme.css` |
+| 55 | Background activity: one operation recording seam for transitions and persistence | Strong | implemented on `feature/background-activity-system`, unmerged | | `src/window/activity.rs`, `src/window/operation_progress.rs` |
+| 56 | File outcomes: one typed vocabulary for persistence, counts and report filters | Worth exploring | implemented on `feature/background-activity-system`, unmerged | | `src/operation_outcome.rs`, `src/window/operation_report.rs`, scan/import/export/metadata producers |
 
 ## Outstanding work
 

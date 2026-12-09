@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
 use image::RgbaImage;
+use crate::operation_outcome::FileOutcome;
 
 use super::model::EditRecipe;
 
@@ -663,7 +664,7 @@ where
     F: Fn(&ExportJob) -> Result<R> + Sync,
     R: Into<RenderedExport>,
     P: FnMut(usize, usize, &str, usize),
-    Q: FnMut(PathBuf, &str, String),
+    Q: FnMut(PathBuf, FileOutcome, String),
 {
     let total = jobs.len();
     let mut outcome = BatchExportOutcome::default();
@@ -729,17 +730,17 @@ where
             match result {
                 Ok(provenance) => {
                     outcome.record_export(&jobs[index], &provenance);
-                    on_file(destinations[index].clone().unwrap_or_default(), "exported", String::new());
+                    on_file(destinations[index].clone().unwrap_or_default(), FileOutcome::Exported, String::new());
                 }
                 Err(None) => {
-                    on_file(PathBuf::from(&jobs[index].source_path), "skipped", "Source missing".into());
+                    on_file(PathBuf::from(&jobs[index].source_path), FileOutcome::Skipped, "Source missing".into());
                     outcome.skipped += 1;
                     outcome
                         .errors
                         .push(format!("skipped (missing): {}", jobs[index].source_path));
                 }
                 Err(Some(error)) => {
-                    on_file(PathBuf::from(&jobs[index].source_path), "failed", error.clone());
+                    on_file(PathBuf::from(&jobs[index].source_path), FileOutcome::Failed, error.clone());
                     outcome.failed += 1;
                     outcome.errors.push(error);
                 }
@@ -852,10 +853,10 @@ mod tests {
         let result = run_batch_export_with_workers_and_overwrite_reported(&jobs, &out, 0, 90,
             ExportFormat::Jpeg, 2, false,
             |_| Ok(RgbaImage::from_pixel(2, 2, image::Rgba([1,2,3,255]))),
-            |_,_,_,_| {}, |path,outcome,reason| files.push((path,outcome.to_owned(),reason)), None);
+            |_,_,_,_| {}, |path,outcome,reason| files.push((path,outcome,reason)), None);
         assert_eq!((result.exported,result.skipped,result.failed), (1,1,0));
-        assert!(files.iter().any(|(path,status,_)| path == &out.join("good.jpg") && status == "exported"));
-        assert!(files.iter().any(|(path,status,reason)| path == &folder.join("missing.jpg") && status == "skipped" && !reason.is_empty()));
+        assert!(files.iter().any(|(path,status,_)| path == &out.join("good.jpg") && *status == FileOutcome::Exported));
+        assert!(files.iter().any(|(path,status,reason)| path == &folder.join("missing.jpg") && *status == FileOutcome::Skipped && !reason.is_empty()));
         std::fs::remove_dir_all(folder).ok();
     }
 

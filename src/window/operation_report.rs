@@ -372,11 +372,12 @@ impl View {
                         page.name,
                         report_time(page.started_at),
                         page.finished_at
+                            .filter(|end| *end != page.started_at)
                             .map(report_time)
                             .unwrap_or_else(|| "In progress".into()),
-                        page.completed,
-                        page.skipped,
-                        page.failed
+                        super::format_count(page.completed.max(0) as usize),
+                        super::format_count(page.skipped.max(0) as usize),
+                        super::format_count(page.failed.max(0) as usize)
                     ));
                     let has_more = page.rows.len() > PAGE_SIZE as usize;
                     page.rows.truncate(PAGE_SIZE as usize);
@@ -409,6 +410,10 @@ impl View {
     }
 
     fn append_row(&self, row: ReportRow) {
+        if row.outcome == "failed" {
+            self.append_failed_row(row);
+            return;
+        }
         let item = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         item.set_margin_top(5);
         item.set_margin_bottom(5);
@@ -478,6 +483,34 @@ impl View {
         self.list.append(&item);
         self.list
             .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    }
+
+    fn append_failed_row(&self, row: ReportRow) {
+        let item = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        item.set_margin_top(5);
+        item.set_margin_bottom(5);
+        let details = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        details.set_hexpand(true);
+        let name = gtk::Label::new(Some(&row.path.file_name().map(|value| value.to_string_lossy()).unwrap_or_default()));
+        name.set_xalign(0.0);
+        details.append(&name);
+        super::append_failure_details(&details, &row.path, &row.reason);
+        item.append(&details);
+        let status = gtk::Label::new(Some("Failed"));
+        status.add_css_class("error");
+        item.append(&status);
+        if self.retry_supported.get() {
+            if let Some(retry) = &self.retry {
+                let button = gtk::Button::with_label("Retry");
+                button.add_css_class("flat");
+                button.set_size_request(-1, 32);
+                let path = row.path.clone(); let retry = retry.clone();
+                button.connect_clicked(move |_| retry(path.clone()));
+                item.append(&button);
+            }
+        }
+        self.list.append(&item);
+        self.list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     }
 
     fn copy_report(self: &Rc<Self>) {

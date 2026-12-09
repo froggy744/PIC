@@ -420,8 +420,9 @@ impl OperationProgressUi {
         self.record_tracked_files(id, vec![activity::ReportFile { path: path.clone(), outcome: outcome.into(), reason: reason.clone() }]);
         if outcome == "failed" {
             let Some(operation) = self.activity.borrow().operation(id).cloned() else { return; };
+            let kind = activity::failure_kind_for_reason(&reason);
             let record = self.activity.borrow_mut().fail(operation.library.clone(), path, reason,
-                operation.kind, activity::FailureKind::Processing).clone();
+                operation.kind, kind).clone();
             activity::persist_many_async(operation.library, vec![record]);
             self.update_indicator();
         }
@@ -771,22 +772,8 @@ impl OperationProgressUi {
     }
 
     fn append_failure(self: &Rc<Self>, record: &activity::FailureRecord) {
-        let name = record.path.file_name().and_then(|value| value.to_str()).unwrap_or("Photo");
-        let summary = gtk::Label::new(Some(&format!("{name} · {}", record.reason)));
-        summary.set_xalign(0.0);
-        summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        summary.set_tooltip_text(Some(&record.path.display().to_string()));
         let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        let details = gtk::Label::new(Some(&format!(
-            "{}\n{} · {} · {}",
-            record.path.display(),
-            record.operation.key(),
-            record.kind.key(),
-            format_timestamp(record.timestamp)
-        )));
-        details.set_xalign(0.0);
-        details.set_wrap(true);
-        row.append(&details);
+        append_failure_details(&row, &record.path, &record.reason);
         let actions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         self.append_failure_action(&actions, "find-location-symbolic", "Locate photo", {
             let handler = self.locate_handler.clone();
@@ -820,6 +807,10 @@ impl OperationProgressUi {
                 }
             }
         }, thumbnail || self.retry_handler.borrow().is_some());
+        if let Some(button) = actions.last_child().and_then(|widget| widget.downcast::<gtk::Button>().ok()) {
+            button.set_label("Retry");
+            button.set_size_request(-1, 32);
+        }
         let error_text = format!("{}: {}", record.path.display(), record.reason);
         self.append_failure_action(&actions, "edit-copy-symbolic", "Copy error", move || {
             if let Some(display) = gtk::gdk::Display::default() {
@@ -828,7 +819,15 @@ impl OperationProgressUi {
         }, true);
         row.append(&actions);
         let expander = gtk::Expander::new(None);
-        expander.set_label_widget(Some(&summary));
+        let heading = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let name = gtk::Label::new(Some(&record.path.file_name().map(|value| value.to_string_lossy()).unwrap_or_default()));
+        name.set_xalign(0.0);
+        name.set_hexpand(true);
+        heading.append(&name);
+        let status = gtk::Label::new(Some(&record.kind.key()));
+        status.add_css_class("error");
+        heading.append(&status);
+        expander.set_label_widget(Some(&heading));
         expander.set_child(Some(&row));
         expander.add_css_class("activity-failure");
         self.activity_list.append(&expander);
@@ -986,6 +985,21 @@ impl OperationProgressUi {
         self.rebuild_activity_popover(&self.activity_library.borrow());
     }
 }
+
+pub(super) fn append_failure_details(row: &gtk::Box, path: &std::path::Path, reason: &str) {
+    let error = gtk::Label::new(Some(reason));
+    error.set_xalign(0.0);
+    error.set_wrap(true);
+    error.set_selectable(true);
+    error.add_css_class("error");
+    row.append(&error);
+    let location = gtk::Label::new(Some(&path.display().to_string()));
+    location.set_xalign(0.0);
+    location.set_wrap(true);
+    location.add_css_class("dim-label");
+    row.append(&location);
+}
+
 
 fn operation_icon(kind: &activity::OperationKind) -> &'static str {
     match kind {

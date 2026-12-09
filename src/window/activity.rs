@@ -305,6 +305,21 @@ impl From<&str> for FailureKind {
     }
 }
 
+pub(super) fn failure_kind_for_reason(reason: &str) -> FailureKind {
+    let lower = reason.to_lowercase();
+    if lower.contains("offline") || lower.contains("not mounted") {
+        FailureKind::Offline
+    } else if lower.contains("no such file") || lower.contains("not found") || lower.contains("missing") {
+        FailureKind::Missing
+    } else if lower.contains("corrupt") || lower.contains("decode") || lower.contains("invalid image") || lower.contains("bad data") {
+        FailureKind::Corrupt
+    } else if lower.contains("cancel") {
+        FailureKind::Cancelled
+    } else {
+        FailureKind::Processing
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FailureRecord {
     pub key: String,

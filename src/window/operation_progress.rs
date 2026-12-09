@@ -74,9 +74,9 @@ impl OperationProgressUi {
         let activity_popover = gtk::Popover::new();
         activity_popover.set_has_arrow(true);
         activity_popover.add_css_class("activity-popover");
-        let activity_list = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        activity_list.set_margin_top(12);
-        activity_list.set_margin_bottom(12);
+        let activity_list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        activity_list.set_margin_top(6);
+        activity_list.set_margin_bottom(8);
         activity_list.set_margin_start(12);
         activity_list.set_margin_end(12);
         activity_list.set_size_request(ACTIVITY_POPOVER_LIST_WIDTH, -1);
@@ -472,6 +472,20 @@ impl OperationProgressUi {
             });
             header.append(&acknowledge);
         }
+        if !self.history_mode.get() {
+            let history = gtk::Button::from_icon_name("document-open-recent-symbolic");
+            history.add_css_class("flat");
+            history.set_tooltip_text(Some("View activity history"));
+            history.set_size_request(34, 34);
+            let weak = Rc::downgrade(self);
+            history.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.history_mode.set(true);
+                    this.rebuild_activity_popover(&this.activity_library.borrow());
+                }
+            });
+            header.append(&history);
+        }
         self.activity_list.append(&header);
         self.activity_list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
@@ -517,29 +531,6 @@ impl OperationProgressUi {
                 self.append_failure(record);
             }
 
-            self.activity_list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-            let history = gtk::Button::new();
-            history.add_css_class("flat");
-            let navigation = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            let caption = gtk::Label::new(Some("View activity history"));
-            caption.set_xalign(0.0);
-            caption.set_hexpand(true);
-            navigation.append(&caption);
-            navigation.append(&gtk::Image::from_icon_name("go-next-symbolic"));
-            history.set_child(Some(&navigation));
-            caption.set_attributes(Some(&{
-                let attrs = gtk::pango::AttrList::new();
-                attrs.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Normal));
-                attrs
-            }));
-            let weak = Rc::downgrade(self);
-            history.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.history_mode.set(true);
-                    this.rebuild_activity_popover(&this.activity_library.borrow());
-                }
-            });
-            self.activity_list.append(&history);
         } else {
             if !active.is_empty() || self.preparing.get() {
                 self.append_section_heading("Active operations");
@@ -582,8 +573,8 @@ impl OperationProgressUi {
 
     fn append_result_row(&self, message: &str, timestamp: i64) {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        row.set_margin_top(4);
-        row.set_margin_bottom(4);
+        row.set_margin_top(2);
+        row.set_margin_bottom(2);
         let lower = message.to_lowercase();
         let icon_name = if lower.contains("failed") {
             "dialog-warning-symbolic"
@@ -598,7 +589,7 @@ impl OperationProgressUi {
         icon.set_pixel_size(16);
         icon.set_valign(gtk::Align::Start);
         row.append(&icon);
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 2);
         body.set_hexpand(true);
         let (title, detail) = message.split_once(" · ").unwrap_or((message, ""));
         let label = gtk::Label::new(Some(title));
@@ -613,11 +604,12 @@ impl OperationProgressUi {
             body.append(&summary);
         }
         let time = gtk::Label::new(Some(&format_timestamp(timestamp)));
-        time.set_xalign(0.0);
+        time.set_xalign(1.0);
+        time.set_valign(gtk::Align::Start);
         time.add_css_class("dim-label");
         time.add_css_class("caption");
-        body.append(&time);
         row.append(&body);
+        row.append(&time);
         self.activity_list.append(&row);
     }
 
@@ -909,7 +901,7 @@ fn format_timestamp(timestamp: i64) -> String {
     chrono::DateTime::from_timestamp(timestamp, 0)
         .map(|time| {
             time.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
+                .format(if time.with_timezone(&chrono::Local).date_naive() == chrono::Local::now().date_naive() { "%H:%M" } else { "%d %b, %H:%M" })
                 .to_string()
         })
         .unwrap_or_else(|| timestamp.to_string())

@@ -747,6 +747,9 @@ impl OperationProgressUi {
             this.update_indicator();
             this.rebuild_activity_popover_later();
         });
+        // The popover is a separate surface stacked above the window, so an
+        // in-window dialog would render behind it. Close it first.
+        self.activity_popover.popdown();
         if let Some(parent) = parent.as_ref() {
             dialog.present(Some(parent));
         }
@@ -1319,6 +1322,7 @@ mod progress_timer_regression_tests {
         progress.render_activity_popover(&library);
         assert!(find_button("Clear").is_some());
         let cancelled = progress.confirm_clear_report_history(library.clone());
+        assert!(!progress.activity_popover.is_visible(), "confirmation must not open behind the popover");
         cancelled.emit_by_name::<()>("response", &[&"cancel"]);
         activity::flush_persistence();
         let unchanged: i64 = db.query_row("SELECT COUNT(*) FROM operation_reports", [], |row| row.get(0)).unwrap();

@@ -18,6 +18,7 @@ enum PersistMessage {
     SaveMany(PathBuf, Vec<FailureRecord>),
     Acknowledge(PathBuf),
     ClearNotifications(PathBuf),
+    ClearHistory(PathBuf),
     Resolve(PathBuf, String),
     ResolvePhotos(PathBuf, Vec<PathBuf>),
     #[cfg(test)]
@@ -111,6 +112,16 @@ fn persist_sender() -> &'static mpsc::Sender<PersistMessage> {
                     PersistMessage::ClearNotifications(path) => {
                         if let Ok(db) = crate::db::open_existing(&path) {
                             let _ = db.execute("UPDATE activity_failures SET unread=0,dismissed=1 WHERE resolved=0", []);
+                        }
+                    }
+                    PersistMessage::ClearHistory(path) => {
+                        if let Ok(mut db) = crate::db::open_existing(&path) {
+                            if let Ok(tx) = db.transaction() {
+                                if tx.execute("DELETE FROM operation_reports WHERE finished_at IS NOT NULL", []).is_ok()
+                                    && tx.execute("DELETE FROM activity_failures", []).is_ok() {
+                                    let _ = tx.commit();
+                                }
+                            }
                         }
                     }
                     PersistMessage::Resolve(path, key) => {
@@ -224,7 +235,7 @@ pub(super) fn resolve_photos_async(path: PathBuf, photos: Vec<PathBuf>) {
 }
 
 #[cfg(test)]
-fn flush_persistence() {
+pub(super) fn flush_persistence() {
     let (sender, receiver) = mpsc::channel();
     let _ = persist_sender().send(PersistMessage::Flush(sender));
     let _ = receiver.recv();
@@ -479,6 +490,12 @@ impl ActivityManager {
         self.acknowledge(library);
     }
 
+    fn clear_history(&mut self, library: &std::path::Path) {
+        self.results.retain(|item| item.library != library);
+        self.report_history.retain(|item| item.library != library);
+        self.failures.retain(|_, record| record.library != library);
+    }
+
     pub fn results(&self, library: &std::path::Path) -> Vec<&ActivityResult> {
         self.results
             .iter()
@@ -686,6 +703,11 @@ impl ActivityManager {
         self.clear_messages(library);
         dismiss_reports_async(library.to_path_buf());
         clear_notifications_async(library.to_path_buf());
+    }
+
+    pub fn clear_history_recorded(&mut self, library: &std::path::Path) {
+        self.clear_history(library);
+        let _ = persist_sender().send(PersistMessage::ClearHistory(library.to_path_buf()));
     }
 }
 

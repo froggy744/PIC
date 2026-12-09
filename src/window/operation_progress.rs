@@ -683,10 +683,11 @@ impl OperationProgressUi {
             });
             footer.append(&more);
         }
-        if !results.is_empty() || unread > 0 {
+        if (!show_all && (!results.is_empty() || unread > 0))
+            || (show_all && (history_count > 0 || !records.is_empty())) {
             let clear = gtk::Button::with_label("Clear");
             clear.add_css_class("flat");
-            clear.set_tooltip_text(Some("Clear messages"));
+            clear.set_tooltip_text(Some(if show_all { "Clear history" } else { "Clear messages" }));
             clear.set_size_request(34, 34);
             let weak = Rc::downgrade(self);
             let library = library.to_path_buf();
@@ -694,7 +695,11 @@ impl OperationProgressUi {
                 if let Some(this) = weak.upgrade() {
                     this.activity_load_generation.set(this.activity_load_generation.get().wrapping_add(1));
                     this.history_mode.set(false);
-                    this.activity.borrow_mut().clear_messages_recorded(&library);
+                    if show_all {
+                        this.activity.borrow_mut().clear_history_recorded(&library);
+                    } else {
+                        this.activity.borrow_mut().clear_messages_recorded(&library);
+                    }
                     this.update_indicator();
                     this.rebuild_activity_popover_later();
                 }
@@ -1201,6 +1206,74 @@ mod progress_timer_regression_tests {
         for toplevel in gtk::Window::list_toplevels() {
             if let Ok(window) = toplevel.downcast::<gtk::Window>() { window.close(); }
         }
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run under Xvfb"]
+    fn show_more_clear_removes_historical_reports_and_failures() {
+        gtk::init().unwrap();
+        let library = std::env::temp_dir().join(format!(
+            "pic-clear-history-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let db = crate::db::open(&library).unwrap();
+        for id in 1..=2i64 {
+            db.execute(
+                "INSERT INTO operation_reports(id,kind,name,started_at,finished_at,summary)
+                 VALUES(?1,'import','Import',100,101,'Imported photos')",
+                [id],
+            ).unwrap();
+            db.execute(
+                "INSERT INTO operation_report_files(report_id,path,outcome,reason)
+                 VALUES(?1,?2,'imported','')",
+                rusqlite::params![id, format!("/photos/{id}.jpg")],
+            ).unwrap();
+        }
+        db.execute(
+            "INSERT INTO activity_failures(failure_key,path,reason,operation,kind,timestamp,unread,resolved)
+             VALUES('failed-photo','/photos/broken.jpg','bad data','import','corrupt',100,0,0)",
+            [],
+        ).unwrap();
+        let progress = OperationProgressUi::new();
+        progress.activity_library.replace(library.clone());
+        for report in activity::load_reports(&db, &library).unwrap() {
+            progress.activity.borrow_mut().restore_result(report);
+        }
+        for failure in activity::load_failures(&db, &library).unwrap() {
+            progress.activity.borrow_mut().restore(failure);
+        }
+        let window = gtk::Window::new();
+        window.set_child(Some(progress.slot()));
+        window.present();
+        progress.activity_popover.popup();
+        let find_button = |label: &str| {
+            let mut stack = vec![progress.activity_list.clone().upcast::<gtk::Widget>()];
+            while let Some(widget) = stack.pop() {
+                if let Ok(button) = widget.clone().downcast::<gtk::Button>() {
+                    if button.label().as_deref() == Some(label) { return Some(button); }
+                }
+                let mut child = widget.first_child();
+                while let Some(next) = child { child = next.next_sibling(); stack.push(next); }
+            }
+            None
+        };
+        find_button("Show more").expect("history button").emit_clicked();
+        progress.render_activity_popover(&library);
+        find_button("Clear").expect("history Clear button").emit_clicked();
+        activity::flush_persistence();
+        assert!(progress.activity.borrow().report_history(&library).is_empty());
+        assert!(progress.activity.borrow().failures(&library).is_empty());
+        let report_count: i64 = db.query_row("SELECT COUNT(*) FROM operation_reports", [], |row| row.get(0)).unwrap();
+        let file_count: i64 = db.query_row("SELECT COUNT(*) FROM operation_report_files", [], |row| row.get(0)).unwrap();
+        let failure_count: i64 = db.query_row("SELECT COUNT(*) FROM activity_failures", [], |row| row.get(0)).unwrap();
+        assert_eq!((report_count, file_count, failure_count), (0, 0, 0));
+        window.close();
+        drop(db);
+        let _ = std::fs::remove_file(library);
     }
 
     #[test]

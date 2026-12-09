@@ -456,6 +456,7 @@ impl ScanJobState {
     /// Passive reasons leave every job field untouched.
     fn authorize_photo_scan(&mut self, reason: PhotoScanRequestReason) -> Option<u64> {
         let kind = reason.scan_kind()?;
+        crate::thumbnail::resume_priority_generation();
         if let Some(previous) = self.active.take() {
             previous.cancel();
         }

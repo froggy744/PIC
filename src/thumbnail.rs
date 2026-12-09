@@ -45,6 +45,7 @@ static PRIORITY_QUEUE: OnceLock<Arc<PriorityQueue>> = OnceLock::new();
 static PRIORITY_PENDING: OnceLock<Mutex<HashMap<PathBuf, ThumbnailWorkState>>> = OnceLock::new();
 static PRIORITY_COMPLETIONS: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
 static PRIORITY_FAILURES: OnceLock<Mutex<Vec<(PathBuf, String, &'static str)>>> = OnceLock::new();
+static PRIORITY_GENERATION_STOPPED: AtomicBool = AtomicBool::new(false);
 // The canonical cache path does not encode thumbnail quality, and the cache is
 // shared by every library. A library with High quality off can therefore leave
 // a 320 px file that a High quality library would otherwise reuse forever.
@@ -159,19 +160,28 @@ fn network_prefetch_has_capacity(jobs: &VecDeque<PriorityRequest>) -> bool {
 }
 
 fn release_discarded_generation(jobs: Vec<PriorityRequest>) {
+    release_priority_jobs(jobs, "discarded_by_viewport");
+}
+
+fn release_cancelled_generation(jobs: Vec<PriorityRequest>) {
+    release_priority_jobs(jobs, "cancelled_by_user");
+}
+
+fn release_priority_jobs(jobs: Vec<PriorityRequest>, reason: &'static str) {
     if let Some(pending) = PRIORITY_PENDING.get() {
         if let Ok(mut pending) = pending.lock() {
-            release_discarded_generation_from(&mut pending, jobs);
+            release_priority_jobs_from(&mut pending, jobs, reason);
         }
     }
 }
 
-fn release_discarded_generation_from(
+fn release_priority_jobs_from(
     pending: &mut HashMap<PathBuf, ThumbnailWorkState>,
     jobs: Vec<PriorityRequest>,
+    reason: &'static str,
 ) {
     for job in jobs {
-        crate::thumbnail_trace::event(&job.0, "generation_request", "discarded_by_viewport");
+        crate::thumbnail_trace::event(&job.0, "generation_request", reason);
         if pending.get(&job.3) == Some(&ThumbnailWorkState::Queued) {
             pending.remove(&job.3);
         }
@@ -266,6 +276,7 @@ pub fn request_priority(path: String, mtime: Option<i64>, size_bytes: Option<i64
 }
 
 pub fn retry_priority(path: String) {
+    resume_priority_generation();
     std::thread::spawn(move || {
         if let Ok(destination) = cache_path(&path, None, None) {
             let _ = fs::remove_file(destination.with_extension("failed"));
@@ -360,6 +371,15 @@ fn request_priority_impl(
     let (jobs, wake) = &**queue;
     let mut jobs = jobs.lock().expect("priority queue lock");
     let requested_visible = visible;
+    if PRIORITY_GENERATION_STOPPED.load(Ordering::Acquire) {
+        drop(jobs);
+        if upgrade {
+            clear_priority_upgrade(&destination);
+            forget_quality_upgrade_attempt(&destination);
+        }
+        crate::thumbnail_trace::event(&path, "generation_request", "stopped_by_user");
+        return;
+    }
     // A quality upgrade is background work even when its photo is in the
     // viewport: the sharp thumbnail can wait, the thumbnail the user is
     // scrolling towards cannot.
@@ -487,6 +507,28 @@ pub fn priority_pending_count() -> usize {
         .unwrap_or_default()
 }
 
+pub fn priority_generation_stopped() -> bool {
+    PRIORITY_GENERATION_STOPPED.load(Ordering::Acquire)
+}
+
+/// Stop queued viewport thumbnail generation. A decode already in progress
+/// may finish, but workers will not start another source after that decode.
+pub fn cancel_priority_generation() {
+    PRIORITY_GENERATION_STOPPED.store(true, Ordering::Release);
+    let queue = priority_queue();
+    let mut jobs = queue.0.lock().expect("priority queue lock");
+    let discarded = jobs.drain(..).collect();
+    queue.1.notify_all();
+    drop(jobs);
+    release_cancelled_generation(discarded);
+}
+
+/// Resume generation after the viewport changes or the user explicitly
+/// retries/refreshes thumbnails.
+pub fn resume_priority_generation() {
+    PRIORITY_GENERATION_STOPPED.store(false, Ordering::Release);
+}
+
 // Structural split only: included files remain in this module scope.
 include!("thumbnail/cache.rs");
 include!("thumbnail/maintenance.rs");
@@ -508,6 +550,32 @@ include!("thumbnail/scene2.rs");
 #[cfg(test)]
 mod priority_queue_tests {
     use super::*;
+
+    #[test]
+    fn stopping_priority_generation_clears_queue_and_blocks_new_requests() {
+        PRIORITY_GENERATION_STOPPED.store(true, Ordering::Release);
+        let queue = priority_queue();
+        let mut pending_job = job(true);
+        pending_job.3 = PathBuf::from("/tmp/pic-stopped-generation.jpg");
+        {
+            let mut jobs = queue.0.lock().unwrap();
+            jobs.push_back(pending_job.clone());
+            PRIORITY_PENDING
+                .get_or_init(|| Mutex::new(HashMap::new()))
+                .lock()
+                .unwrap()
+                .insert(pending_job.3.clone(), ThumbnailWorkState::Queued);
+        }
+
+        cancel_priority_generation();
+        assert!(PRIORITY_GENERATION_STOPPED.load(Ordering::Acquire));
+        assert!(queue.0.lock().unwrap().is_empty());
+        assert_eq!(priority_pending_count(), 0);
+        request_priority_impl("/tmp/pic-stopped-request.jpg".into(), None, None, true, false);
+        assert_eq!(priority_pending_count(), 0);
+        resume_priority_generation();
+    }
+
     fn job(visible: bool) -> PriorityRequest {
         (
             "/absent.jpg".into(),
@@ -629,7 +697,7 @@ mod priority_queue_tests {
         dropped.3 = PathBuf::from("queued");
         let mut active = dropped.clone();
         active.3 = PathBuf::from("generating");
-        release_discarded_generation_from(&mut pending, vec![dropped, active]);
+        release_priority_jobs_from(&mut pending, vec![dropped, active], "discarded_by_viewport");
         assert_eq!(pending.len(), 1);
         assert_eq!(
             pending[&PathBuf::from("generating")],
@@ -768,6 +836,7 @@ pub fn retain_visible_generation_requests(requests: &[crate::thumbnail_display::
         .lock()
         .expect("generation viewport lock");
     if current.as_ref() != Some(&wanted) {
+        resume_priority_generation();
         release_discarded_generation(update_generation_visibility(&mut jobs, &wanted));
         NETWORK_PREFETCH_WANTED
             .get_or_init(|| Mutex::new(HashSet::new()))
@@ -793,12 +862,15 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
                     let mut queue = queue.lock().expect("priority queue should not be poisoned");
                     let job = loop {
                         let dispatch = PRIORITY_DISPATCHES.load(Ordering::Relaxed);
-                        if let Some(index) = priority_dispatch_index(
-                            &queue,
-                            dispatch,
-                            RAW_ACTIVE.load(Ordering::Relaxed),
-                            NEF_ACTIVE.load(Ordering::Relaxed),
-                        ) {
+                        let next = (!PRIORITY_GENERATION_STOPPED.load(Ordering::Acquire))
+                            .then(|| priority_dispatch_index(
+                                &queue,
+                                dispatch,
+                                RAW_ACTIVE.load(Ordering::Relaxed),
+                                NEF_ACTIVE.load(Ordering::Relaxed),
+                            ))
+                            .flatten();
+                        if let Some(index) = next {
                             PRIORITY_DISPATCHES.fetch_add(1, Ordering::Relaxed);
                             let job = queue.remove(index).expect("selected queued request");
                             if is_nikon_raw(&job.0) {
@@ -835,7 +907,8 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
                 let deadline = started + PRIORITY_HANDOFF_TIMEOUT;
                 let mut failure_reason = None;
                 crate::thumbnail_trace::event(&path, "generation_worker", "start");
-                while (!destination.is_file() || priority_upgrade_marked(&destination))
+                while !PRIORITY_GENERATION_STOPPED.load(Ordering::Acquire)
+                    && (!destination.is_file() || priority_upgrade_marked(&destination))
                     && !known_decode_failure(&path, &destination)
                 {
                     if cache_entry_in_flight(&destination) {

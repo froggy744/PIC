@@ -5390,9 +5390,16 @@ fn start_photo_export_single(
     let cancel_current: Rc<dyn Fn()> = {
         let cancel = cancel_scan_job.clone();
         let progress = operation_progress.clone();
+        let scan_job = scan_job.clone();
         Rc::new(move || {
             if progress.is_running() {
                 progress.request_cancel();
+            } else if scan_job.borrow().kind.is_none()
+                && crate::thumbnail::priority_pending_count() > 0
+            {
+                scan_job.borrow_mut().stop_requested = true;
+                crate::thumbnail::cancel_priority_generation();
+                progress.request_thumbnail_stop();
             } else {
                 cancel();
             }

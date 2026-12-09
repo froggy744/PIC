@@ -29,6 +29,7 @@ pub struct OperationProgressUi {
     background_operation: Cell<Option<activity::ActivityId>>,
     last_background_result: Cell<Option<activity::ActivityId>>,
     thumbnail_operation: Cell<Option<activity::ActivityId>>,
+    thumbnail_stop_requested: Cell<bool>,
     retry_handler: std::cell::RefCell<Option<Rc<dyn Fn(std::path::PathBuf)>>>,
     locate_handler: std::cell::RefCell<Option<Rc<dyn Fn(std::path::PathBuf)>>>,
     activity_load_generation: Cell<u64>,
@@ -145,6 +146,7 @@ impl OperationProgressUi {
             background_operation: Cell::new(None),
             last_background_result: Cell::new(None),
             thumbnail_operation: Cell::new(None),
+            thumbnail_stop_requested: Cell::new(false),
             retry_handler: std::cell::RefCell::new(None),
             locate_handler: std::cell::RefCell::new(None),
             activity_load_generation: Cell::new(0),
@@ -486,10 +488,18 @@ impl OperationProgressUi {
         if self.thumbnail_operation.get().is_some() {
             return;
         }
+        let stopping = crate::thumbnail::priority_generation_stopped();
+        self.thumbnail_stop_requested.set(stopping);
+        self.stop_available.set(!stopping);
+        let label = if stopping {
+            "Stopping previews"
+        } else {
+            "Creating previews"
+        };
         let id = self.activity.borrow_mut().begin(
             self.activity_library.borrow().clone(),
             activity::OperationKind::ThumbnailGeneration,
-            "Creating previews".to_owned(),
+            label.to_owned(),
         );
         self.thumbnail_operation.set(Some(id));
         if let Some(op) = self.activity.borrow().active(&self.activity_library.borrow()).into_iter().find(|op| op.id == id) {
@@ -501,12 +511,31 @@ impl OperationProgressUi {
 
     pub fn finish_thumbnail_activity(self: &Rc<Self>) {
         if let Some(id) = self.thumbnail_operation.take() {
-            if let Some(op) = self.activity.borrow_mut().finish(id) {
-                activity::finish_report_async(&op, "Previews created");
+            let summary = if self.thumbnail_stop_requested.replace(false) {
+                "Previews stopped"
+            } else {
+                "Previews created"
+            };
+            if let Some(op) = self
+                .activity
+                .borrow_mut()
+                .finish_with_summary(id, Some(summary))
+            {
+                activity::finish_report_async(&op, summary);
             }
         }
         self.update_indicator();
         self.rebuild_activity_popover(&self.activity_library.borrow());
+    }
+
+    pub fn request_thumbnail_stop(self: &Rc<Self>) {
+        self.thumbnail_stop_requested.set(true);
+        if let Some(id) = self.thumbnail_operation.get() {
+            self.activity.borrow_mut().set_label(id, "Stopping previews…");
+        }
+        self.stop_available.set(false);
+        self.update_indicator();
+        self.queue_activity_refresh();
     }
 
     fn update_indicator(&self) {
@@ -1158,6 +1187,26 @@ mod progress_timer_regression_tests {
 
         assert!(requested.get());
         assert!(!button.is_sensitive());
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run under Xvfb"]
+    fn stopping_thumbnail_activity_finishes_report_as_stopped() {
+        gtk::init().unwrap();
+        let progress = OperationProgressUi::new();
+        progress.begin_thumbnail_activity();
+        progress.request_thumbnail_stop();
+        let activity = progress.activity.borrow();
+        let active = activity.active(std::path::Path::new(""));
+        assert_eq!(active[0].label, "Stopping previews…");
+        drop(activity);
+
+        progress.finish_thumbnail_activity();
+
+        assert_eq!(
+            progress.activity.borrow().results(std::path::Path::new(""))[0].label,
+            "Previews stopped"
+        );
     }
 
     #[test]

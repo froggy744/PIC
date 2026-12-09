@@ -75,7 +75,7 @@ impl ActivityIndicator {
         let manager = state.manager();
         let unread = manager.unread_count(&library);
         Self {
-            busy: preparing || !manager.active(&library).is_empty(),
+            busy: preparing || !manager.shown_active(&library).is_empty(),
             badge: (unread > 0).then(|| if unread > 9 { "9+".to_owned() } else { unread.to_string() }),
             tooltip: if unread == 0 {
                 "Activity".to_owned()
@@ -100,7 +100,7 @@ impl ActivityView {
         let library = state.library();
         let preparing = state.preparing();
         let manager = state.manager();
-        let active = manager.active(&library);
+        let active = manager.shown_active(&library);
         let history = manager.report_history(&library);
         let results = match mode {
             ActivityMode::Recent => manager.results(&library),
@@ -376,6 +376,37 @@ mod tests {
         );
         export.finish("Export stopped");
         bulk.finish("Edits applied to 12 photos");
+    }
+
+    #[test]
+    fn a_running_export_stays_in_view_after_a_library_switch() {
+        let state = ActivityState::new();
+        state.switch_library(PathBuf::from("/libraries/one.db"));
+        let export = state.begin(OperationKind::Export, "Exporting photos", Some(4));
+        export.set_stop(None, None);
+        let refresh = state.begin(OperationKind::LibraryRefresh, "Refreshing Trips", None);
+        state.switch_library(PathBuf::from("/libraries/two.db"));
+
+        assert!(ActivityIndicator::of(&state).busy);
+        let active = ActivityView::of(&state, ActivityMode::Recent)
+            .rows
+            .into_iter()
+            .filter_map(|row| match row {
+                ActivityRow::Active { id, stop, .. } => Some((id, stop)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(active, [(export.id(), Some(true))]);
+
+        // Stop still reaches it; its result is saved with the first library.
+        state.stop(export.id());
+        let id = export.id();
+        export.finish("Export stopped — 2 exported · 0 skipped · 0 failed");
+        refresh.finish("Stopped on library switch");
+        assert!(!ActivityIndicator::of(&state).busy);
+        let manager = state.manager();
+        assert!(manager.results(std::path::Path::new("/libraries/two.db")).is_empty());
+        assert!(manager.results(std::path::Path::new("/libraries/one.db")).iter().any(|result| result.id == id));
     }
 
     #[test]

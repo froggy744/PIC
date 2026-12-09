@@ -1,5 +1,9 @@
 # Architecture review status
 
+### Running exports stay in view across a library switch (feature/background-activity-system, 2026-12-09)
+
+Owner choice after testing 57: a running export, which writes files to a folder rather than to a library, now shows (with its Stop) whichever library is open (`ActivityManager::shown_active`, `OperationKind::belongs_to_library`). Its failures, result and report still go to the library it began in. Scans, previews and other library work stay with their own library. Verification: `cargo check --locked` (no warnings), `window::` unit tests 300/300 including the new view test, popover display test under Xvfb. No main merge.
+
 ### Candidate 58: Activity view (feature/background-activity-system, 2026-12-09)
 
 `src/window/activity/view.rs` decides what the Activity button and popover show, without GTK: `ActivityIndicator` (spinner, `9+` badge, tooltip) and `ActivityView` (rows in order, Mark all as read, footer buttons and which Clear each is, past-tense result titles). `OperationProgressUi::render_activity_popover` only draws that description. 6 new plain tests cover the rules that needed Xvfb before; the duplicate idle-indicator display test was removed. Visual check: popover screenshots (idle, active, completed, failed) from `9b348d5a` and this commit compared pixel-identical, except a few pixels in the completed time label; the screenshot test's active refresh now registers its Stop as the scan timer does (an operation without a stop action shows no Stop). `docs/development/notifications.md` describes the handle, the view and failure actions. Candidates 60 and 61 parked. Verification: `cargo check --locked` (no warnings), activity, failure-action and report unit tests 28/28, 7 display tests under Xvfb (one process each). No main merge.

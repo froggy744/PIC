@@ -347,6 +347,13 @@ pub(crate) enum OperationKind {
 }
 
 impl OperationKind {
+    /// Whether this work is about one library. An export only writes files
+    /// to a folder, so it stays in view (with its Stop) whichever library is
+    /// open; its result and report still go to the library it began in.
+    pub fn belongs_to_library(&self) -> bool {
+        !matches!(self, Self::Export)
+    }
+
     pub fn key(&self) -> String {
         match self {
             Self::LibraryRefresh => "refresh".into(),
@@ -656,10 +663,20 @@ impl ActivityManager {
             .count()
     }
 
+    #[cfg(test)]
     pub fn active(&self, library: &std::path::Path) -> Vec<&ActiveOperation> {
         self.active
             .values()
             .filter(|op| op.library == library)
+            .collect()
+    }
+
+    /// What Activity shows as running while `library` is open: its own
+    /// operations, and running work that belongs to no library.
+    pub fn shown_active(&self, library: &std::path::Path) -> Vec<&ActiveOperation> {
+        self.active
+            .values()
+            .filter(|op| op.library == library || !op.kind.belongs_to_library())
             .collect()
     }
 

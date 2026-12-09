@@ -113,15 +113,30 @@ pub(crate) fn camera_image(
     path: &std::path::Path,
     cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<std::sync::Arc<sensor::CameraImage>> {
+    camera_frame(path, cancelled, true)
+}
+
+/// [`camera_image`]; `keep: false` for background work, which never stores
+/// its frame in the cache (it would push out the viewer's or editor's).
+fn camera_frame(
+    path: &std::path::Path,
+    cancelled: &dyn Fn() -> bool,
+    keep: bool,
+) -> anyhow::Result<std::sync::Arc<sensor::CameraImage>> {
     let key = cache::DevelopKey::for_file(path, DevelopSize::Full, None)?;
-    cache::get_or_develop(key, || {
+    let get_or_develop = if keep {
+        cache::get_or_develop
+    } else {
+        cache::get_or_develop_unkept
+    };
+    get_or_develop(key, || {
         let source = raw_source(path)?;
         let raw = crate::thumbnail::rawler_decode(&path.to_string_lossy(), "scene2_sensor", || {
             let decoder = rawler::get_decoder(&source)?;
             Ok(decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false)?)
         })?;
         sensor::develop_camera(raw, cancelled)
-    })
+    }, cancelled)
 }
 
 #[cfg(test)]
@@ -260,7 +275,8 @@ pub fn scene2_thumbnail_float(
             None => return Ok(None),
         }
     } else {
-        camera_image(path, cancelled)?
+        // The background thumbnail worker: never keeps its frame.
+        camera_frame(path, cancelled, false)?
     };
     let step = (camera.width.max(camera.height) / (8 * long_edge.max(1))).max(1);
     let pixel_params = pixel::PixelParams::new(&camera, &settings.raw_params())?;

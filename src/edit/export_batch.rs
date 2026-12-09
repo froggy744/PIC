@@ -179,6 +179,70 @@ pub fn fit_max_edge(image: RgbaImage, max_edge: u32) -> Result<RgbaImage> {
         .context("export resizer returned an invalid RGBA buffer")
 }
 
+/// [`fit_max_edge`] for float frames (Scene2 RAW develops): the same
+/// Lanczos3 through `fast_image_resize` instead of the `image` crate's
+/// single-threaded float resize (776 ms for a 24 MP print in a debug build).
+/// Size as `DynamicImage::resize` fits it; alpha is resized like a colour
+/// channel and values are held to 0..=1, as that resize did.
+pub fn fit_max_edge_float(
+    image: image::Rgba32FImage,
+    max_edge: u32,
+) -> Result<image::Rgba32FImage> {
+    let (width, height) = image.dimensions();
+    if max_edge == 0 || width.max(height) <= max_edge {
+        return Ok(image);
+    }
+    let ratio = f64::min(
+        f64::from(max_edge) / f64::from(width),
+        f64::from(max_edge) / f64::from(height),
+    );
+    let new_width = ((f64::from(width) * ratio).round() as u32).max(1);
+    let new_height = ((f64::from(height) * ratio).round() as u32).max(1);
+    let source = image.as_raw().as_slice();
+    // SAFETY: an f32 slice viewed as its bytes (no invalid bit patterns,
+    // u8 has alignment 1); `F32x4` reads them back as the same f32 values.
+    let source_bytes = unsafe {
+        std::slice::from_raw_parts(source.as_ptr().cast::<u8>(), std::mem::size_of_val(source))
+    };
+    let source = fast_image_resize::images::ImageRef::new(
+        width,
+        height,
+        source_bytes,
+        fast_image_resize::PixelType::F32x4,
+    )?;
+    let mut pixels = vec![0f32; new_width as usize * new_height as usize * 4];
+    {
+        // SAFETY: as above, for the destination; the f32 buffer keeps the
+        // 4-byte alignment `F32x4` needs.
+        let bytes = unsafe {
+            std::slice::from_raw_parts_mut(
+                pixels.as_mut_ptr().cast::<u8>(),
+                std::mem::size_of_val(pixels.as_slice()),
+            )
+        };
+        let mut destination = fast_image_resize::images::Image::from_slice_u8(
+            new_width,
+            new_height,
+            bytes,
+            fast_image_resize::PixelType::F32x4,
+        )?;
+        let options = fast_image_resize::ResizeOptions::new()
+            .resize_alg(fast_image_resize::ResizeAlg::Convolution(
+                fast_image_resize::FilterType::Lanczos3,
+            ))
+            .use_alpha(false);
+        fast_image_resize::Resizer::new().resize(&source, &mut destination, &options)?;
+    }
+    // The previous resize held every value to 0..=1 (Lanczos overshoot at
+    // hard edges included); keep that.
+    {
+        use rayon::prelude::*;
+        pixels.par_iter_mut().for_each(|v| *v = v.clamp(0.0, 1.0));
+    }
+    image::Rgba32FImage::from_raw(new_width, new_height, pixels)
+        .context("export resizer returned an invalid float buffer")
+}
+
 #[derive(Clone, Debug)]
 pub struct ExportJob {
     pub source_path: String,
@@ -1027,6 +1091,40 @@ mod tests {
         let square = RgbaImage::new(2000, 2000);
         let fitted = fit_max_edge(square, 500).unwrap();
         assert_eq!((fitted.width(), fitted.height()), (500, 500));
+    }
+
+    #[test]
+    fn a_float_fit_matches_the_previous_float_resize() {
+        // A detailed float frame (gradients, a hard edge, an over-range
+        // highlight) at an odd size, fitted as Print and capped exports do.
+        let (width, height) = (601, 397);
+        let source = image::Rgba32FImage::from_fn(width, height, |x, y| {
+            let edge = if x > 300 { 1.0 } else { 0.0 };
+            let fx = x as f32 / width as f32;
+            let fy = y as f32 / height as f32;
+            image::Rgba([fx, (fx * 37.0).sin().abs() * fy, edge * 1.2, 1.0])
+        });
+        let old = image::DynamicImage::ImageRgba32F(source.clone())
+            .resize(200, 200, image::imageops::FilterType::Lanczos3)
+            .into_rgba32f();
+        let new = fit_max_edge_float(source.clone(), 200).unwrap();
+        assert_eq!(new.dimensions(), old.dimensions());
+        let max = new
+            .as_raw()
+            .iter()
+            .zip(old.as_raw())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        // Under half an 8-bit level: the same filter, other rounding.
+        assert!(max * 255.0 < 0.5, "max difference {} levels", max * 255.0);
+        assert_eq!(
+            fit_max_edge_float(source.clone(), 0).unwrap().dimensions(),
+            (601, 397)
+        );
+        assert_eq!(
+            fit_max_edge_float(source, 1000).unwrap().dimensions(),
+            (601, 397)
+        );
     }
 
     #[test]

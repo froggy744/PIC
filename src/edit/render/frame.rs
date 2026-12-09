@@ -83,9 +83,8 @@ impl RenderFrame {
             Self::Bytes(i) => super::super::export_batch::fit_max_edge(i, edge)
                 .expect("valid dimensions")
                 .into(),
-            Self::Float(i) => image::DynamicImage::ImageRgba32F(i)
-                .resize(edge, edge, image::imageops::FilterType::Lanczos3)
-                .into_rgba32f()
+            Self::Float(i) => super::super::export_batch::fit_max_edge_float(i, edge)
+                .expect("valid dimensions")
                 .into(),
         }
     }

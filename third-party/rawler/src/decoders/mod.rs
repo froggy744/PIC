@@ -815,7 +815,10 @@ pub(crate) fn apply_linearization(image: &mut PixU16, tbl: &Value, bits: u32) {
       if points.is_empty() {
         return;
       }
-      let table = LookupTable::new_with_bits(points, bits);
+      // PIC: decoded samples can exceed BitsPerSample (issue 290). Cover
+      // the whole u16 range so, as in the DNG SDK, samples past the table
+      // end map to its last entry instead of indexing out of bounds.
+      let table = LookupTable::new_with_bits(points, bits.max(16));
       image.par_pixel_rows_mut().for_each(|row| {
         let mut random = LEu32(row.as_bytes(), 0);
         row.iter_mut().for_each(|p| {
@@ -1120,5 +1123,21 @@ impl RawLoader {
       Ok(val) => val,
       Err(_) => Err(RawlerError::DecoderFailed(format!("Caught a panic while decoding.{}", BUG))),
     }
+  }
+}
+
+#[cfg(test)]
+mod linearization_tests {
+  use super::*;
+
+  /// PIC issue 290: a 14-bit DNG whose decoded samples exceed 14 bits
+  /// panicked indexing the table. Per the DNG SDK, samples past the end of
+  /// a LinearizationTable map to its last entry.
+  #[test]
+  fn samples_beyond_the_table_map_to_its_last_entry() {
+    let table = Value::Short(vec![0, 100, 200, 300]);
+    let mut image = PixU16::new_with(vec![0, 3, 16383, 16384, 64687, u16::MAX], 6, 1);
+    apply_linearization(&mut image, &table, 14);
+    assert_eq!(&image.data[2..], &[300, 300, 300, 300]);
   }
 }

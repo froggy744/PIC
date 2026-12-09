@@ -52,15 +52,15 @@ pub(super) struct ScanTimerParts {
 pub(super) fn install(parts: ScanTimerParts) {
     let retry_job = parts.scan_job.clone();
     let retry_start = parts.start_next_scan.clone();
+    let retry_connection = parts.context.connection.clone();
     parts
         .context
         .operation_progress
         .set_retry_handler(Rc::new(move |path| {
-            let Some(root) = path
-                .parent()
-                .and_then(|parent| parent.to_str())
-                .map(str::to_owned)
-            else {
+            let Some(root) = retry_scan_root(&retry_connection.borrow(), &path) else {
+                return;
+            };
+            let Some(root) = root.to_str().map(str::to_owned) else {
                 return;
             };
             {
@@ -87,6 +87,49 @@ pub(super) fn install(parts: ScanTimerParts) {
         timer.tick();
         glib::ControlFlow::Continue
     });
+}
+
+/// Retry a failed catalogued folder as-is; file failures retry their containing
+/// folder. This avoids broadening a failed folder such as `temp` to its drive.
+fn retry_scan_root(connection: &rusqlite::Connection, path: &std::path::Path) -> Option<PathBuf> {
+    let is_catalogued_folder = connection
+        .query_row(
+            "SELECT 1 FROM folders WHERE path=?1 LIMIT 1",
+            [path.to_string_lossy().as_ref()],
+            |_| Ok(()),
+        )
+        .is_ok();
+    if is_catalogued_folder {
+        Some(path.to_path_buf())
+    } else {
+        path.parent().map(std::path::Path::to_path_buf)
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::retry_scan_root;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn retry_keeps_catalogued_folder_scope_and_uses_parent_for_files() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute("CREATE TABLE folders(path TEXT PRIMARY KEY)", [])
+            .unwrap();
+        connection
+            .execute("INSERT INTO folders(path) VALUES('/media/drive/temp')", [])
+            .unwrap();
+
+        assert_eq!(
+            retry_scan_root(&connection, Path::new("/media/drive/temp")),
+            Some(PathBuf::from("/media/drive/temp"))
+        );
+        assert_eq!(
+            retry_scan_root(&connection, Path::new("/media/drive/temp/photo.jpg")),
+            Some(PathBuf::from("/media/drive/temp"))
+        );
+    }
 }
 
 struct ScanTimer {

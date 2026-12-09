@@ -5394,10 +5394,7 @@ fn start_photo_export_single(
             }
         })
     };
-    {
-        let cancel = cancel_current.clone();
-        refresh_status_stop.connect_clicked(move |_| cancel());
-    }
+    operation_progress.set_stop_handler(cancel_current.clone());
 
     // Recover existing indexed photos at startup, on mount changes, or after
     // manual Refresh. Offline drives may stay disconnected for hours; leave

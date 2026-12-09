@@ -14,6 +14,7 @@ pub struct OperationProgressUi {
     icon: gtk::Image,
     spinner: gtk::Spinner,
     stop: gtk::Button,
+    stop_handler: std::cell::RefCell<Option<Rc<dyn Fn()>>>,
     unread_badge: gtk::Label,
     running: Cell<bool>,
     preparing: Cell<bool>,
@@ -127,6 +128,7 @@ impl OperationProgressUi {
             icon,
             spinner,
             stop,
+            stop_handler: std::cell::RefCell::new(None),
             unread_badge,
             running: Cell::new(false),
             preparing: Cell::new(false),
@@ -170,6 +172,23 @@ impl OperationProgressUi {
 
     pub fn stop(&self) -> &gtk::Button {
         &self.stop
+    }
+
+    pub fn set_stop_handler(&self, handler: Rc<dyn Fn()>) {
+        self.stop_handler.replace(Some(handler));
+    }
+
+    fn create_stop_button(&self) -> gtk::Button {
+        let button = gtk::Button::with_label("Stop");
+        button.set_tooltip_text(Some("Stop the active operation"));
+        button.add_css_class("flat");
+        button.set_size_request(-1, 32);
+        button.set_sensitive(!self.cancel.load(std::sync::atomic::Ordering::Relaxed));
+        if let Some(handler) = self.stop_handler.borrow().as_ref() {
+            let handler = handler.clone();
+            button.connect_clicked(move |_| handler());
+        }
+        button
     }
 
     pub fn is_running(&self) -> bool {
@@ -508,6 +527,9 @@ impl OperationProgressUi {
     }
 
     fn rebuild_activity_popover(self: &Rc<Self>, library: &std::path::Path) {
+        let scroll_position = self.activity_popover.child()
+            .and_then(|child| child.downcast::<gtk::ScrolledWindow>().ok())
+            .map(|scroll| (scroll.vadjustment(), scroll.vadjustment().value()));
         while let Some(child) = self.activity_list.first_child() {
             self.activity_list.remove(&child);
         }
@@ -556,18 +578,14 @@ impl OperationProgressUi {
             }
             if self.preparing.get() && active.is_empty() {
                 if let Some(status) = self.status_message.borrow().as_ref() {
-                    let label = gtk::Label::new(Some(status));
-                    label.set_xalign(0.0);
-                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                    self.activity_list.append(&label);
+                    self.append_preparing_status(status);
                 } else {
                     self.append_empty("Preparing activity…");
                 }
             } else if !active.is_empty() {
-                for operation in &active {
-                    self.append_active_operation(operation);
+                for (index, operation) in active.iter().enumerate() {
+                    self.append_active_operation(operation, index + 1 == active.len());
                 }
-                self.activity_list.append(&self.stop);
             }
 
             let idle = active.is_empty()
@@ -593,19 +611,15 @@ impl OperationProgressUi {
             if !active.is_empty() || self.preparing.get() {
                 self.append_section_heading("Active operations");
             }
-            for operation in &active {
-                self.append_active_operation(operation);
+            for (index, operation) in active.iter().enumerate() {
+                self.append_active_operation(operation, index + 1 == active.len());
             }
             if self.preparing.get() && active.is_empty() {
                 if let Some(status) = self.status_message.borrow().as_ref() {
-                    let label = gtk::Label::new(Some(status));
-                    label.set_xalign(0.0);
-                    self.activity_list.append(&label);
+                    self.append_preparing_status(status);
                 } else {
                     self.append_empty("Preparing activity…");
                 }
-            } else if !active.is_empty() {
-                self.activity_list.append(&self.stop);
             }
             for (index, result) in results.iter().enumerate() {
                 if index > 0 {
@@ -676,6 +690,9 @@ impl OperationProgressUi {
         if footer.first_child().is_some() {
             self.activity_list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
             self.activity_list.append(&footer);
+        }
+        if let Some((adjustment, value)) = scroll_position {
+            glib::idle_add_local_once(move || adjustment.set_value(value));
         }
     }
 
@@ -755,7 +772,7 @@ impl OperationProgressUi {
         self.activity_list.append(&label);
     }
 
-    fn append_active_operation(&self, operation: &activity::ActiveOperation) {
+    fn append_active_operation(&self, operation: &activity::ActiveOperation, show_stop: bool) {
         let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
         let summary = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let icon = gtk::Image::from_icon_name(operation_icon(&operation.kind));
@@ -771,6 +788,9 @@ impl OperationProgressUi {
         label.set_hexpand(true);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         summary.append(&label);
+        if show_stop && self.stop_available.get() {
+            summary.append(&self.create_stop_button());
+        }
         row.append(&summary);
         if let Some(total) = operation.total.filter(|total| *total > 0) {
             let progress = gtk::ProgressBar::new();
@@ -778,6 +798,19 @@ impl OperationProgressUi {
             progress.set_height_request(4);
             progress.set_fraction((operation.completed.min(total) as f64 / total as f64).clamp(0.0, 1.0));
             row.append(&progress);
+        }
+        self.activity_list.append(&row);
+    }
+
+    fn append_preparing_status(&self, status: &str) {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let label = gtk::Label::new(Some(status));
+        label.set_xalign(0.0);
+        label.set_hexpand(true);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        row.append(&label);
+        if self.stop_available.get() {
+            row.append(&self.create_stop_button());
         }
         self.activity_list.append(&row);
     }
@@ -807,14 +840,23 @@ impl OperationProgressUi {
             }
         }, record.path.parent().is_some());
         let thumbnail = record.operation == activity::OperationKind::ThumbnailGeneration;
+        let weak = Rc::downgrade(self);
+        let operation_key = record.operation.key();
+        let record_library = record.library.clone();
         self.append_failure_action(&actions, "view-refresh-symbolic", "Retry", {
             let path = record.path.clone();
             let handler = self.retry_handler.clone();
             move || {
-                if thumbnail {
-                    crate::thumbnail::retry_priority(path.to_string_lossy().into_owned());
-                } else if let Some(callback) = handler.borrow().as_ref() {
-                    callback(path.clone());
+                if let Some(this) = weak.upgrade() {
+                    if *this.activity_library.borrow() != record_library {
+                        return;
+                    }
+                    this.resolve_failure_path(&path, &operation_key);
+                    if thumbnail {
+                        crate::thumbnail::retry_priority(path.to_string_lossy().into_owned());
+                    } else if let Some(callback) = handler.borrow().as_ref() {
+                        callback(path.clone());
+                    }
                 }
             }
         }, thumbnail || self.retry_handler.borrow().is_some());
@@ -842,6 +884,15 @@ impl OperationProgressUi {
         expander.set_child(Some(&row));
         expander.add_css_class("activity-failure");
         self.activity_list.append(&expander);
+    }
+
+    fn resolve_failure_path(self: &Rc<Self>, path: &std::path::Path, operation: &str) {
+        let library = self.activity_library.borrow().clone();
+        let key = activity::failure_key(&library, path, &activity::OperationKind::from(operation));
+        self.activity.borrow_mut().resolve(&key);
+        activity::resolve_async(library.clone(), key);
+        self.update_indicator();
+        self.queue_activity_refresh();
     }
 
     fn append_failure_action<F: Fn() + 'static>(
@@ -894,17 +945,19 @@ impl OperationProgressUi {
         self.stop.set_sensitive(true);
     }
 
-    pub fn set_spinning(&self, active: bool) {
+    pub fn set_spinning(self: &Rc<Self>, active: bool) {
         self.preparing.set(active);
         if !active {
             self.status_message.borrow_mut().take();
         }
         self.update_indicator();
+        self.queue_activity_refresh();
     }
 
-    pub fn set_stop_available(&self, available: bool) {
+    pub fn set_stop_available(self: &Rc<Self>, available: bool) {
         self.stop_available.set(available);
         self.update_indicator();
+        self.queue_activity_refresh();
     }
 
     pub fn set_status(self: &Rc<Self>, text: &str) {

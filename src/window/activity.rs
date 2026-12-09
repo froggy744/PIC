@@ -301,6 +301,11 @@ impl ActivityManager {
         Some(operation)
     }
 
+    pub fn clear_messages(&mut self, library: &std::path::Path) {
+        self.results.retain(|item| item.library != library);
+        self.acknowledge(library);
+    }
+
     pub fn results(&self, library: &std::path::Path) -> Vec<&ActivityResult> {
         self.results
             .iter()

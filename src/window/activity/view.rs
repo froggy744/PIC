@@ -239,7 +239,7 @@ mod tests {
     use std::rc::Rc;
 
     fn state() -> Rc<ActivityState> {
-        let state = ActivityState::new();
+        let state = ActivityState::in_memory();
         state.switch_library(PathBuf::new());
         state
     }
@@ -380,7 +380,7 @@ mod tests {
 
     #[test]
     fn a_running_export_stays_in_view_after_a_library_switch() {
-        let state = ActivityState::new();
+        let state = ActivityState::in_memory();
         state.switch_library(PathBuf::from("/libraries/one.db"));
         let export = state.begin(OperationKind::Export, "Exporting photos", Some(4));
         export.set_stop(None, None);

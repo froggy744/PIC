@@ -8,17 +8,11 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk4 as gtk;
 use libadwaita as adw;
-use rusqlite::OptionalExtension;
-
-use super::activity::{ActivityId, OperationKind};
+use super::activity::{self, ActivityId, FileQuery, OperationKind, ReportFile};
 use super::failure_actions::FailureActions;
 use crate::operation_outcome::FileOutcome;
 
 const PAGE_SIZE: i64 = 100;
-const REPORT_FILE_QUERY: &str = "SELECT path,outcome,reason FROM operation_report_files
-    WHERE report_id=?1 AND (?2='' OR outcome=?2)
-      AND (?3='' OR instr(lower(path),lower(?3))>0 OR instr(lower(reason),lower(?3))>0)
-    ORDER BY path";
 
 #[derive(Clone)]
 struct ReportSelection {
@@ -26,20 +20,16 @@ struct ReportSelection {
     search: String,
 }
 
-struct ReportRow {
-    path: PathBuf,
-    outcome: FileOutcome,
-    reason: String,
+impl ReportSelection {
+    fn query(&self) -> FileQuery {
+        FileQuery { outcome: self.status.clone(), search: self.search.clone(), page: None }
+    }
 }
 
+type ReportRow = ReportFile;
+
 struct ReportPage {
-    kind: String,
-    name: String,
-    started_at: i64,
-    finished_at: Option<i64>,
-    completed: i64,
-    skipped: i64,
-    failed: i64,
+    header: activity::ReportHeader,
     rows: Vec<ReportRow>,
 }
 
@@ -290,43 +280,21 @@ impl View {
         let library = self.library.clone();
         let id = self.id;
         let search = self.search.text().to_string();
-        let filter = self.filter().map(|outcome| outcome.key().to_owned()).unwrap_or_default();
+        let filter = self.filter();
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let result = (|| -> rusqlite::Result<Option<ReportPage>> {
-                let db = crate::db::open_existing(&library)
-                    .map_err(|_| rusqlite::Error::InvalidQuery)?;
-                let header: Option<(String, String, i64, Option<i64>, i64, i64)> = db.query_row(
-                    "SELECT kind,name,started_at,finished_at,completed,failed FROM operation_reports WHERE id=?1",
-                    [id.0 as i64], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?))).optional()?;
-                let Some((kind, name, started_at, finished_at, completed, failed)) = header else {
+            let result = (|| -> anyhow::Result<Option<ReportPage>> {
+                let db = activity::open_reports(&library)?;
+                let Some(header) = activity::report_header(&db, id)? else {
                     return Ok(None);
                 };
-                let skipped: i64 = db.query_row("SELECT COUNT(*) FROM operation_report_files WHERE report_id=?1 AND outcome='skipped'", [id.0 as i64], |row| row.get(0))?;
-                let mut statement =
-                    db.prepare(&format!("{REPORT_FILE_QUERY} LIMIT ?4 OFFSET ?5"))?;
-                let rows = statement
-                    .query_map(
-                        rusqlite::params![id.0 as i64, filter, search, PAGE_SIZE + 1, offset],
-                        |row| {
-                            Ok(ReportRow {
-                                path: PathBuf::from(row.get::<_, String>(0)?),
-                                outcome: FileOutcome::from_key(&row.get::<_, String>(1)?),
-                                reason: row.get(2)?,
-                            })
-                        },
-                    )?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(Some(ReportPage {
-                    kind,
-                    name,
-                    started_at,
-                    finished_at,
-                    completed,
-                    skipped,
-                    failed,
-                    rows,
-                }))
+                let mut rows = Vec::new();
+                let query = FileQuery { outcome: filter, search, page: Some((PAGE_SIZE + 1, offset)) };
+                activity::for_each_file(&db, id, &query, |row| {
+                    rows.push(row);
+                    Ok(())
+                })?;
+                Ok(Some(ReportPage { header, rows }))
             })();
             let _ = sender.send(result);
         });
@@ -343,18 +311,19 @@ impl View {
             };
             match result {
                 Ok(Some(mut page)) => {
-                    view.kind.replace(OperationKind::from(page.kind.as_str()));
+                    let header = &page.header;
+                    view.kind.replace(header.kind.clone());
                     view.summary.set_text(&format!(
                         "{} · {}  |  {}  |  {} completed · {} skipped · {} failed",
-                        page.name,
-                        report_time(page.started_at),
-                        page.finished_at
-                            .filter(|end| *end != page.started_at)
+                        header.name,
+                        report_time(header.started_at),
+                        header.finished_at
+                            .filter(|end| *end != header.started_at)
                             .map(report_time)
                             .unwrap_or_else(|| "In progress".into()),
-                        super::format_count(page.completed.max(0) as usize),
-                        super::format_count(page.skipped.max(0) as usize),
-                        super::format_count(page.failed.max(0) as usize)
+                        super::format_count(header.completed.max(0) as usize),
+                        super::format_count(header.skipped.max(0) as usize),
+                        super::format_count(header.failed.max(0) as usize)
                     ));
                     let has_more = page.rows.len() > PAGE_SIZE as usize;
                     page.rows.truncate(PAGE_SIZE as usize);
@@ -459,33 +428,21 @@ impl View {
         let id = self.id;
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let result = (|| -> rusqlite::Result<String> {
-                let db = crate::db::open_existing(&library)
-                    .map_err(|_| rusqlite::Error::InvalidQuery)?;
-                let header: (String, i64, i64, i64) = db.query_row(
-                    "SELECT name,started_at,completed,failed FROM operation_reports WHERE id=?1",
-                    [id.0 as i64],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )?;
+            let result = (|| -> anyhow::Result<String> {
+                let db = activity::open_reports(&library)?;
+                let header = activity::report_header(&db, id)?
+                    .ok_or_else(|| anyhow::anyhow!("operation report is unavailable"))?;
                 let mut text = format!(
                     "{} · {} · {} completed · {} failed\n",
-                    header.0,
-                    report_time(header.1),
-                    header.2,
-                    header.3
+                    header.name,
+                    report_time(header.started_at),
+                    header.completed,
+                    header.failed
                 );
-                let mut stmt = db.prepare(REPORT_FILE_QUERY)?;
-                let rows = stmt.query_map(rusqlite::params![id.0 as i64, "", ""], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
+                activity::for_each_file(&db, id, &FileQuery::default(), |row| {
+                    text.push_str(&format!("{}\t{}\t{}\n", row.outcome.key(), row.path.display(), row.reason));
+                    Ok(())
                 })?;
-                for row in rows {
-                    let (path, outcome, reason) = row?;
-                    text.push_str(&format!("{outcome}\t{path}\t{reason}\n"));
-                }
                 Ok(text)
             })();
             let _ = sender.send(result);
@@ -548,14 +505,9 @@ fn write_report_csv(
     selection: &ReportSelection,
 ) -> anyhow::Result<usize> {
     use anyhow::Context;
-    let db = crate::db::open_existing(library)?;
-    let (operation, started_at, finished_at): (String, i64, Option<i64>) = db
-        .query_row(
-            "SELECT name,started_at,finished_at FROM operation_reports WHERE id=?1",
-            [id.0 as i64],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .context("operation report is unavailable")?;
+    let db = activity::open_reports(library)?;
+    let header = activity::report_header(&db, id)?.context("operation report is unavailable")?;
+    let (operation, started_at, finished_at) = (header.name, header.started_at, header.finished_at);
     let temporary = destination.with_file_name(format!(
         ".{}.{}.{}.tmp",
         destination
@@ -590,22 +542,11 @@ fn write_report_csv(
         let library_text = library.to_string_lossy();
         let started = csv_timestamp(started_at);
         let finished = finished_at.map(csv_timestamp).unwrap_or_default();
-        let mut statement = db.prepare(REPORT_FILE_QUERY)?;
-        let rows = statement.query_map(
-            rusqlite::params![id.0 as i64,
-                selection.status.as_ref().map_or("", FileOutcome::key), selection.search],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            },
-        )?;
         let mut count = 0;
-        for row in rows {
-            let (path, status, reason) = row?;
-            let filename = std::path::Path::new(&path)
+        activity::for_each_file(&db, id, &selection.query(), |row| {
+            let path = row.path.to_string_lossy();
+            let filename = row
+                .path
                 .file_name()
                 .map(|name| name.to_string_lossy())
                 .unwrap_or_default();
@@ -614,8 +555,8 @@ fn write_report_csv(
                 &[
                     filename.as_ref(),
                     &path,
-                    &status,
-                    &reason,
+                    row.outcome.key(),
+                    &row.reason,
                     &operation,
                     library_text.as_ref(),
                     &started,
@@ -623,7 +564,8 @@ fn write_report_csv(
                 ],
             )?;
             count += 1;
-        }
+            Ok(())
+        })?;
         output.flush()?;
         drop(output);
         std::fs::rename(&temporary, destination)

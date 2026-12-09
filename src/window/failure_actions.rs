@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn retry_resolves_only_the_open_librarys_failure() {
-        let activity = ActivityState::new();
+        let activity = ActivityState::in_memory();
         activity.switch_library(PathBuf::from("/libraries/one.db"));
         activity.record_failure(
             "/photos/a.jpg".into(),

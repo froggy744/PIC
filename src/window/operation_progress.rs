@@ -23,6 +23,8 @@ pub struct OperationProgressUi {
     activity_load_generation: Cell<u64>,
     activity_refresh_pending: Rc<Cell<bool>>,
     activity_rebuild_pending: Rc<Cell<bool>>,
+    /// Collecting saved report summaries while a report is being saved.
+    report_poll: Cell<bool>,
     activity_hovered: Cell<bool>,
     activity_refresh_deferred: Cell<bool>,
     history_mode: Cell<bool>,
@@ -124,6 +126,7 @@ impl OperationProgressUi {
             activity_load_generation: Cell::new(0),
             activity_refresh_pending: Rc::new(Cell::new(false)),
             activity_rebuild_pending: Rc::new(Cell::new(false)),
+            report_poll: Cell::new(false),
             activity_hovered: Cell::new(false),
             activity_refresh_deferred: Cell::new(false),
             history_mode: Cell::new(false),
@@ -133,7 +136,10 @@ impl OperationProgressUi {
             if let Some(this) = weak.upgrade() {
                 this.update_indicator();
                 match change {
-                    activity::ActivityChange::Structure => this.rebuild_activity_popover_soon(),
+                    activity::ActivityChange::Structure => {
+                        this.rebuild_activity_popover_soon();
+                        this.poll_saved_reports();
+                    }
                     activity::ActivityChange::Progress => this.queue_activity_refresh(),
                 }
             }
@@ -247,6 +253,24 @@ impl OperationProgressUi {
     pub fn set_locate_handler(self: &Rc<Self>, handler: Rc<dyn Fn(std::path::PathBuf)>) {
         self.failure_actions.set_locate(handler);
         self.rebuild_activity_popover();
+    }
+
+    /// While a finished report is being saved, collect its saved summary
+    /// (or incomplete-report warning) every 50 ms.
+    fn poll_saved_reports(self: &Rc<Self>) {
+        if self.report_poll.get() || !self.activity.manager().saving_reports() {
+            return;
+        }
+        self.report_poll.set(true);
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+            let Some(this) = weak.upgrade() else { return glib::ControlFlow::Break };
+            if this.activity.apply_report_results() {
+                return glib::ControlFlow::Continue;
+            }
+            this.report_poll.set(false);
+            glib::ControlFlow::Break
+        });
     }
 
     fn update_indicator(&self) {
@@ -789,12 +813,12 @@ mod progress_timer_regression_tests {
         let cancelled = progress.confirm_clear_report_history(library.clone());
         assert!(!progress.activity_popover.is_visible(), "confirmation must not open behind the popover");
         cancelled.emit_by_name::<()>("response", &[&"cancel"]);
-        activity::flush_persistence();
+        activity::flush_report_writes();
         let unchanged: i64 = db.query_row("SELECT COUNT(*) FROM operation_reports", [], |row| row.get(0)).unwrap();
         assert_eq!(unchanged, 2);
         let confirmed = progress.confirm_clear_report_history(library.clone());
         confirmed.emit_by_name::<()>("response", &[&"clear"]);
-        activity::flush_persistence();
+        activity::flush_report_writes();
         assert!(progress.activity.manager().report_history(&library).is_empty());
         assert!(progress.activity.manager().failures(&library).is_empty());
         let report_count: i64 = db.query_row("SELECT COUNT(*) FROM operation_reports", [], |row| row.get(0)).unwrap();

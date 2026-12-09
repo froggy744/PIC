@@ -280,7 +280,6 @@ impl ScanTimer {
         let parts = &self.parts;
         let ui_tick_started = Instant::now();
         let activity = parts.context.operation_progress.activity().clone();
-        activity.apply_report_results();
         // Drain event-triggered recovery requests once the current scan ends.
         // With no request, this checks only a flag and performs no disk probes.
         (parts.start_thumbnail_recovery)();

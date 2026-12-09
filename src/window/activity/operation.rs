@@ -59,9 +59,20 @@ pub(crate) struct ActivityState {
 }
 
 impl ActivityState {
+    /// Activity that saves reports and failures in each library's database.
     pub fn new() -> Rc<Self> {
+        Self::with_recorder(Rc::new(super::report_store::SqliteRecorder::new()))
+    }
+
+    /// Activity that keeps its writes in memory.
+    #[cfg(test)]
+    pub fn in_memory() -> Rc<Self> {
+        Self::with_recorder(Rc::new(super::report_store::MemoryRecorder::default()))
+    }
+
+    fn with_recorder(recorder: Rc<dyn super::report_store::ReportRecorder>) -> Rc<Self> {
         Rc::new(Self {
-            manager: RefCell::new(ActivityManager::default()),
+            manager: RefCell::new(ActivityManager::new(recorder)),
             library: RefCell::new(PathBuf::new()),
             controls: RefCell::new(HashMap::new()),
             preparing: RefCell::new(Preparing::default()),
@@ -245,20 +256,18 @@ impl ActivityState {
         self.changed(ActivityChange::Structure);
     }
 
-    /// Apply report saves finished by the persistence worker.
-    pub fn apply_report_results(&self) {
-        let library = self.library();
-        let results = super::take_report_results(&library);
-        if results.is_empty() {
-            return;
-        }
-        {
+    /// Show report summaries the recorder has saved, in every library.
+    /// Returns whether a finished report is still being saved, so the
+    /// adapter knows to call again.
+    pub fn apply_report_results(&self) -> bool {
+        let (changed, saving) = {
             let mut manager = self.manager.borrow_mut();
-            for (id, summary) in results {
-                manager.set_result_label(id, &summary);
-            }
+            (manager.apply_saved_reports(), manager.saving_reports())
+        };
+        if changed {
+            self.changed(ActivityChange::Structure);
         }
-        self.changed(ActivityChange::Structure);
+        saving
     }
 
     pub fn preparing(&self) -> Preparing {
@@ -314,7 +323,13 @@ impl ActivityState {
 
     fn finish_operation(&self, id: ActivityId, summary: &str) {
         self.controls.borrow_mut().remove(&id);
-        self.manager.borrow_mut().finish_recorded(id, summary);
+        {
+            let mut manager = self.manager.borrow_mut();
+            manager.finish_recorded(id, summary);
+            // A recorder that saves at once (no library, or in memory)
+            // has answered already.
+            manager.apply_saved_reports();
+        }
         self.changed(ActivityChange::Structure);
     }
 }
@@ -481,7 +496,7 @@ mod tests {
     use std::cell::Cell;
 
     fn state(library: &str) -> Rc<ActivityState> {
-        let state = ActivityState::new();
+        let state = ActivityState::in_memory();
         state.switch_library(PathBuf::from(library));
         state
     }

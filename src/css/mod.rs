@@ -181,6 +181,16 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 6,
     );
 
+    // The Activity popover takes its colours from its own surface, above
+    // every theme layer (scrapbook sits at +7) whose header rules reach it.
+    let activity_popover = gtk::CssProvider::new();
+    activity_popover.load_from_string(include_str!("components/activity_popover.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &activity_popover,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
+    );
+
     // Theme rows show the radio choice and pointer hover independently of
     // the selected theme's generic boxed-list styling.
     let theme_picker = gtk::CssProvider::new();

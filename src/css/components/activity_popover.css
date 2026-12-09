@@ -1,0 +1,11 @@
+/* The Activity popover hangs inside the header's Search pill, so theme
+   rules for header buttons and Search icons (light text on a dark bar)
+   also reach its rows. Take text and icon colours from the popover
+   surface instead, so light themes stay readable (issue 294). */
+.activity-popover > contents button,
+.activity-popover > contents image {
+  color: inherit;
+}
+.activity-popover > contents button:hover {
+  background: alpha(currentColor, 0.08);
+}

@@ -95,7 +95,12 @@ pub(super) fn present(
     let more = gtk::Button::with_label("Load more");
     more.set_visible(false);
     content.append(&more);
-    window.set_child(Some(&content));
+    // Themes may paint bare toplevels with their dark bar colour and leave
+    // panes to paint their own surface; the report is such a pane (#294).
+    let surface = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    surface.add_css_class("view");
+    surface.append(&content);
+    window.set_child(Some(&surface));
     let view = Rc::new(View {
         window,
         summary,

@@ -1001,4 +1001,116 @@ mod progress_timer_regression_tests {
             operation.finish("Library refresh complete");
         }
     }
+
+    /// Issue 294: the popover hangs inside the dark header's Search pill, so
+    /// a light theme's header button colour must not reach its rows.
+    #[test]
+    #[ignore = "requires a GTK display; run under Xvfb"]
+    fn activity_popover_buttons_use_popover_text_colour_in_light_theme() {
+        gtk::init().expect("GTK initialization");
+        let display = gtk::gdk::Display::default().expect("display");
+        crate::css::install_foundation(&display);
+        let theme = gtk::CssProvider::new();
+        theme.load_from_path("themes/PIC-Default/theme.css");
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &theme,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
+        );
+        let progress = OperationProgressUi::new();
+        progress
+            .activity()
+            .begin(activity::OperationKind::Import, "Importing photos", Some(1))
+            .finish("1 photo imported");
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        header.add_css_class("layout-right-header");
+        let pill = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        pill.add_css_class("search-status-area");
+        pill.add_css_class("search-field");
+        pill.append(progress.slot());
+        header.append(&pill);
+        let window = gtk::Window::new();
+        window.set_child(Some(&header));
+        window.present();
+        progress.activity_popover.popup();
+        progress.render_activity_popover();
+        let context = glib::MainContext::default();
+        while context.pending() {
+            context.iteration(false);
+        }
+
+        let mut stack = vec![progress.activity_list.clone().upcast::<gtk::Widget>()];
+        let mut buttons = Vec::new();
+        while let Some(widget) = stack.pop() {
+            if widget.is::<gtk::Button>() {
+                buttons.push(widget.clone());
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                child = next.next_sibling();
+                stack.push(next);
+            }
+        }
+        assert!(!buttons.is_empty(), "popover has buttons");
+        let report_button = buttons
+            .iter()
+            .find(|button| button.tooltip_text().as_deref() == Some("Open operation report"))
+            .and_then(|button| button.clone().downcast::<gtk::Button>().ok())
+            .expect("result row opens its report");
+        let text = progress.activity_list.color();
+        for button in buttons {
+            let colour = button.color();
+            assert_eq!(
+                (colour.red(), colour.green(), colour.blue()),
+                (text.red(), text.green(), text.blue()),
+                "{:?} button text must follow the popover surface",
+                button.css_classes()
+            );
+        }
+
+        // The report window's text must sit on a surface that contrasts with
+        // it: the light theme paints bare toplevels with the dark bar colour.
+        report_button.emit_clicked();
+        let report = gtk::Window::list_toplevels()
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
+            .find(|window| window.title().as_deref() == Some("Operation Report"))
+            .expect("report window");
+        while context.pending() {
+            context.iteration(false);
+        }
+        let content = report.child().expect("report content");
+        let text = content.color();
+        let paintable = gtk::WidgetPaintable::new(Some(&content));
+        let (width, height) = (content.width().max(1), content.height().max(1));
+        let snapshot = gtk::Snapshot::new();
+        let surface = gtk::Snapshot::new();
+        // Composite over the colour PIC-Default paints a bare `window` node
+        // (`@pic_bar_bottom`), as on screen.
+        surface.append_color(
+            &gtk::gdk::RGBA::parse("#2b343d").expect("bar colour"),
+            &gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32),
+        );
+        paintable.snapshot(&snapshot, width as f64, height as f64);
+        if let Some(node) = snapshot.to_node() {
+            surface.append_node(node);
+        }
+        let node = surface.to_node().expect("report render node");
+        let renderer = report.native().expect("native").renderer().expect("renderer");
+        let texture = renderer.render_texture(node, None);
+        let stride = texture.width() as usize * 4;
+        let mut pixels = vec![0u8; stride * texture.height() as usize];
+        texture.download(&mut pixels, stride);
+        // A pixel in the content margin, clear of every child widget.
+        let (b, g, r) = (pixels[4 * 4 + 4 * stride], pixels[4 * 4 + 4 * stride + 1], pixels[4 * 4 + 4 * stride + 2]);
+        let luma = |r: f32, g: f32, b: f32| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let background = luma(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+        let foreground = luma(text.red(), text.green(), text.blue());
+        assert!(
+            (background - foreground).abs() > 0.5,
+            "report text {foreground:.2} must contrast with its surface {background:.2}"
+        );
+        report.close();
+        window.close();
+    }
 }

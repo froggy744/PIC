@@ -439,19 +439,7 @@ impl OperationProgressUi {
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
         header.append(&spacer);
-        if self.history_mode.get() {
-            let back = gtk::Button::from_icon_name("go-previous-symbolic");
-            back.set_tooltip_text(Some("Back to recent activity"));
-            back.add_css_class("flat");
-            let weak = Rc::downgrade(self);
-            back.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.history_mode.set(false);
-                    this.rebuild_activity_popover(&this.activity_library.borrow());
-                }
-            });
-            header.append(&back);
-        } else if unread > 0 {
+        if unread > 0 {
             let acknowledge = gtk::Button::from_icon_name("mail-read-symbolic");
             acknowledge.set_tooltip_text(Some("Mark all as read"));
             acknowledge.add_css_class("flat");
@@ -529,10 +517,10 @@ impl OperationProgressUi {
             } else if !active.is_empty() {
                 self.activity_list.append(&self.stop);
             }
-            if !results.is_empty() {
-                self.append_section_heading("Completed");
-            }
-            for result in results.iter() {
+            for (index, result) in results.iter().enumerate() {
+                if index > 0 {
+                    self.activity_list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                }
                 self.append_result_row(&result.label, result.finished_at);
             }
             if !records.is_empty() {
@@ -551,6 +539,18 @@ impl OperationProgressUi {
         }
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         footer.set_homogeneous(true);
+        if show_all {
+            let back = gtk::Button::with_label("Back");
+            back.add_css_class("flat");
+            let weak = Rc::downgrade(self);
+            back.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.history_mode.set(false);
+                    this.rebuild_activity_popover(&this.activity_library.borrow());
+                }
+            });
+            footer.append(&back);
+        }
         if !show_all && (results.len() > 1 || records.len() > 1) {
             let more = gtk::Button::with_label("Show more");
             more.add_css_class("flat");
@@ -588,25 +588,17 @@ impl OperationProgressUi {
 
     fn append_result_row(&self, message: &str, timestamp: i64) {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        row.set_margin_top(2);
-        row.set_margin_bottom(2);
-        let lower = message.to_lowercase();
-        let icon_name = if lower.contains("failed") {
-            "dialog-warning-symbolic"
-        } else if lower.contains("thumbnail") || lower.contains("preview") {
-            "image-x-generic-symbolic"
-        } else if lower.contains("refresh") {
-            "view-refresh-symbolic"
-        } else {
-            "object-select-symbolic"
-        };
-        let icon = gtk::Image::from_icon_name(icon_name);
-        icon.set_pixel_size(16);
-        icon.set_valign(gtk::Align::Start);
-        row.append(&icon);
+        row.set_margin_top(4);
+        row.set_margin_bottom(4);
         let body = gtk::Box::new(gtk::Orientation::Vertical, 2);
         body.set_hexpand(true);
         let (title, detail) = message.split_once(" · ").unwrap_or((message, ""));
+        let title = match title {
+            "Library refresh complete" => "Library refreshed",
+            "Folder refresh complete" => "Folder refreshed",
+            "Creating previews complete" => "Previews created",
+            _ => title,
+        };
         let label = gtk::Label::new(Some(title));
         label.set_xalign(0.0);
         label.set_wrap(true);

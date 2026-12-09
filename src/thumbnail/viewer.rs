@@ -509,8 +509,10 @@ pub fn release_viewer_nef_sources() -> crate::full_resolution::Released {
         .get()
         .map(|cache| cache.lock().unwrap_or_else(|e| e.into_inner()).drain(..).collect())
         .unwrap_or_default();
-    let bytes = frames.iter().map(|entry| entry.bytes).sum();
-    crate::full_resolution::Released::new(frames, bytes)
+    // The viewer-size Scene2 results go with them (rotation reuse).
+    let (scene2, scene2_bytes) = scene2_viewer_frames().take_all();
+    let bytes = frames.iter().map(|entry| entry.bytes).sum::<usize>() + scene2_bytes;
+    crate::full_resolution::Released::new((frames, scene2), bytes)
 }
 
 fn viewer_nef_source_cache_insert(
@@ -893,7 +895,178 @@ fn replicate_blocks(
 /// `None` too for anything [`decode_scene2_float`] would not develop.
 /// An `edited` photo always develops (candidate 46): its thumbnail and
 /// editor show the develop, so Fit must not show the camera JPEG instead.
+///
+/// The last results at viewer size are kept while a viewer pane or the
+/// editor is open ([`Scene2ViewerFrames`]), so rotating the photo or coming
+/// back to it does not run the pixel stages again.
 pub fn decode_scene2_for_viewer_float(
+    reference: &str,
+    settings: &crate::develop::Scene2Settings,
+    edited: bool,
+    viewport_width: u32,
+    viewport_height: u32,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<Option<image::Rgba32FImage>> {
+    let key = Scene2ViewerKey::new(reference, settings, edited, viewport_width, viewport_height);
+    if let Some(image) = key.as_ref().and_then(|key| scene2_viewer_frames().get(key)) {
+        if std::env::var_os("PICASA_TRACE").is_some() {
+            eprintln!(
+                "PIC_DECODE stage=scene2_viewer_cache_hit output={}x{}",
+                image.width(),
+                image.height()
+            );
+        }
+        return Ok(Some(image.as_ref().clone()));
+    }
+    let developed = develop_scene2_for_viewer_float(
+        reference,
+        settings,
+        edited,
+        viewport_width,
+        viewport_height,
+        cancelled,
+    )?;
+    if let (Some(key), Some(image), true) =
+        (key, developed.as_ref(), crate::full_resolution::active())
+    {
+        scene2_viewer_frames().insert(key, Arc::new(image.clone()));
+    }
+    Ok(developed)
+}
+
+/// What a viewer-size Scene2 result depends on. Remote files and native
+/// (1:1) requests are not kept: those frames are full size.
+#[derive(Clone, Debug, PartialEq)]
+struct Scene2ViewerKey {
+    path: PathBuf,
+    modified_ns: u128,
+    file_size: u64,
+    settings: crate::develop::Scene2Settings,
+    edited: bool,
+    viewport: (u32, u32),
+}
+
+impl Scene2ViewerKey {
+    fn new(
+        reference: &str,
+        settings: &crate::develop::Scene2Settings,
+        edited: bool,
+        viewport_width: u32,
+        viewport_height: u32,
+    ) -> Option<Self> {
+        if reference.contains("://") || (viewport_width, viewport_height) == (u32::MAX, u32::MAX) {
+            return None;
+        }
+        let path = PathBuf::from(reference);
+        let (modified_ns, file_size) = viewer_nef_source_fingerprint(&path)?;
+        Some(Self {
+            path,
+            modified_ns,
+            file_size,
+            settings: *settings,
+            edited,
+            viewport: (viewport_width, viewport_height),
+        })
+    }
+}
+
+/// The last viewer-size Scene2 results: two, so a photo's landscape and
+/// portrait requests (a rotation) both stay. A 24 MP photo at a 1080p
+/// viewer is 10-25 MB per entry (float RGBA).
+struct Scene2ViewerFrames {
+    entries: VecDeque<(Scene2ViewerKey, Arc<image::Rgba32FImage>)>,
+}
+
+impl Scene2ViewerFrames {
+    const CAPACITY: usize = 2;
+
+    const fn new() -> Self {
+        Self {
+            entries: VecDeque::new(),
+        }
+    }
+
+    fn get(&mut self, key: &Scene2ViewerKey) -> Option<Arc<image::Rgba32FImage>> {
+        let index = self.entries.iter().position(|(k, _)| k == key)?;
+        let entry = self.entries.remove(index)?;
+        let image = Arc::clone(&entry.1);
+        self.entries.push_back(entry);
+        Some(image)
+    }
+
+    fn insert(&mut self, key: Scene2ViewerKey, image: Arc<image::Rgba32FImage>) {
+        // Another photo, or new settings for this one: earlier results of
+        // other photos and settings are of no further use.
+        self.entries
+            .retain(|(k, _)| k.path == key.path && k.settings == key.settings && k != &key);
+        while self.entries.len() >= Self::CAPACITY {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((key, image));
+    }
+
+    fn take_all(&mut self) -> (Vec<Arc<image::Rgba32FImage>>, usize) {
+        let images: Vec<_> = self.entries.drain(..).map(|(_, image)| image).collect();
+        let bytes = images
+            .iter()
+            .map(|image| image.as_raw().len() * std::mem::size_of::<f32>())
+            .sum();
+        (images, bytes)
+    }
+}
+
+static SCENE2_VIEWER_FRAMES: Mutex<Scene2ViewerFrames> = Mutex::new(Scene2ViewerFrames::new());
+
+#[cfg(test)]
+mod scene2_viewer_frames_tests {
+    use super::*;
+
+    fn key(path: &str, exposure: f32, viewport: (u32, u32)) -> Scene2ViewerKey {
+        Scene2ViewerKey {
+            path: PathBuf::from(path),
+            modified_ns: 1,
+            file_size: 1,
+            settings: crate::develop::Scene2Settings {
+                exposure,
+                ..Default::default()
+            },
+            edited: true,
+            viewport,
+        }
+    }
+
+    fn image(width: u32) -> Arc<image::Rgba32FImage> {
+        Arc::new(image::Rgba32FImage::new(width, 1))
+    }
+
+    #[test]
+    fn a_rotation_back_and_forth_reuses_both_viewer_results() {
+        let mut frames = Scene2ViewerFrames::new();
+        let landscape = key("a.nef", 0.3, (1675, 973));
+        let portrait = key("a.nef", 0.3, (973, 1675));
+        frames.insert(landscape.clone(), image(1));
+        frames.insert(portrait.clone(), image(2));
+        assert_eq!(frames.get(&landscape).unwrap().width(), 1);
+        assert_eq!(frames.get(&portrait).unwrap().width(), 2);
+        // New settings for the photo, or another photo, start over.
+        assert!(frames.get(&key("a.nef", 0.5, (1675, 973))).is_none());
+        frames.insert(key("a.nef", 0.5, (1675, 973)), image(3));
+        assert!(frames.get(&landscape).is_none() && frames.get(&portrait).is_none());
+        frames.insert(key("b.nef", 0.5, (1675, 973)), image(4));
+        assert_eq!(frames.entries.len(), 1);
+        let (released, bytes) = frames.take_all();
+        assert_eq!((released.len(), bytes), (1, 4 * 4 * 4));
+        assert!(frames.entries.is_empty());
+    }
+}
+
+fn scene2_viewer_frames() -> std::sync::MutexGuard<'static, Scene2ViewerFrames> {
+    SCENE2_VIEWER_FRAMES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn develop_scene2_for_viewer_float(
     reference: &str,
     settings: &crate::develop::Scene2Settings,
     edited: bool,

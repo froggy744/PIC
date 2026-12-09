@@ -436,14 +436,9 @@ impl OperationProgressUi {
         records.sort_by(|left, right| right.timestamp.cmp(&left.timestamp));
 
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let title = gtk::Label::new(Some(if self.history_mode.get() {
-            "Activity history"
-        } else {
-            "Activity"
-        }));
-        title.set_xalign(0.0);
-        title.set_hexpand(true);
-        header.append(&title);
+        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+        header.append(&spacer);
         if self.history_mode.get() {
             let back = gtk::Button::from_icon_name("go-previous-symbolic");
             back.set_tooltip_text(Some("Back to recent activity"));
@@ -472,22 +467,26 @@ impl OperationProgressUi {
             });
             header.append(&acknowledge);
         }
-        if !self.history_mode.get() {
-            let history = gtk::Button::from_icon_name("document-open-recent-symbolic");
-            history.add_css_class("flat");
-            history.set_tooltip_text(Some("View activity history"));
-            history.set_size_request(34, 34);
+        if !results.is_empty() || unread > 0 {
+            let clear = gtk::Button::from_icon_name("window-close-symbolic");
+            clear.add_css_class("flat");
+            clear.set_tooltip_text(Some("Clear messages"));
+            clear.set_size_request(34, 34);
             let weak = Rc::downgrade(self);
-            history.connect_clicked(move |_| {
+            let library = library.to_path_buf();
+            clear.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
-                    this.history_mode.set(true);
-                    this.rebuild_activity_popover(&this.activity_library.borrow());
+                    this.activity.borrow_mut().clear_messages(&library);
+                    activity::acknowledge_async(library.clone());
+                    this.update_indicator();
+                    this.rebuild_activity_popover(&library);
                 }
             });
-            header.append(&history);
+            header.append(&clear);
         }
-        self.activity_list.append(&header);
-        self.activity_list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        if header.first_child().and_then(|child| child.next_sibling()).is_some() {
+            self.activity_list.append(&header);
+        }
 
         let show_all = self.history_mode.get();
         if !show_all {
@@ -517,18 +516,27 @@ impl OperationProgressUi {
             if idle {
                 self.append_empty("No recent activity");
             }
-            if !results.is_empty() {
-                self.append_section_heading("Recent activity");
-            }
-            for result in results.iter().take(5) {
+            for result in results.iter().take(1) {
                 self.append_result_row(&result.label, result.finished_at);
             }
 
             if !records.is_empty() {
                 self.append_section_heading("Failures");
             }
-            for record in records.iter().take(12) {
+            for record in records.iter().filter(|record| !record.resolved).take(1) {
                 self.append_failure(record);
+            }
+            if results.len() > 1 || records.len() > 1 {
+                let more = gtk::Button::with_label("Show more");
+                more.add_css_class("flat");
+                let weak = Rc::downgrade(self);
+                more.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        this.history_mode.set(true);
+                        this.rebuild_activity_popover(&this.activity_library.borrow());
+                    }
+                });
+                self.activity_list.append(&more);
             }
 
         } else {
@@ -958,7 +966,7 @@ mod progress_timer_regression_tests {
                 stack.push(next);
             }
         }
-        assert!(labels.iter().any(|label| label == "Activity"));
+        assert!(!labels.iter().any(|label| label == "Activity"));
         assert!(labels.iter().any(|label| label == "Failures"));
         assert!(!labels.iter().any(|label| label == "In progress"));
         assert!(!labels.iter().any(|label| label == "Recent activity"));

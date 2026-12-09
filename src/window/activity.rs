@@ -16,6 +16,7 @@ enum PersistMessage {
     UpdateSummary(PathBuf, ActivityId, String),
     SaveMany(PathBuf, Vec<FailureRecord>),
     Acknowledge(PathBuf),
+    ClearNotifications(PathBuf),
     Resolve(PathBuf, String),
     ResolvePhotos(PathBuf, Vec<PathBuf>),
     #[cfg(test)]
@@ -104,6 +105,11 @@ fn persist_sender() -> &'static mpsc::Sender<PersistMessage> {
                     PersistMessage::Acknowledge(path) => {
                         if let Ok(db) = crate::db::open_existing(&path) { let _ = db.execute("UPDATE activity_failures SET unread=0 WHERE resolved=0", []); }
                     }
+                    PersistMessage::ClearNotifications(path) => {
+                        if let Ok(db) = crate::db::open_existing(&path) {
+                            let _ = db.execute("UPDATE activity_failures SET unread=0,dismissed=1 WHERE resolved=0", []);
+                        }
+                    }
                     PersistMessage::Resolve(path, key) => {
                         if let Ok(mut db) = crate::db::open_existing(&path) {
                             if let Ok(tx) = db.transaction() {
@@ -189,7 +195,7 @@ pub(super) fn update_summary_async(library: PathBuf, id: ActivityId, summary: St
 
 pub(super) fn load_reports(connection: &Connection, library: &std::path::Path) -> rusqlite::Result<Vec<ActivityResult>> {
     connection.prepare("SELECT id,summary,finished_at,dismissed FROM operation_reports
-        WHERE finished_at IS NOT NULL ORDER BY finished_at DESC,id DESC LIMIT 200")?
+        WHERE finished_at IS NOT NULL AND dismissed=0 ORDER BY finished_at DESC,id DESC LIMIT 200")?
         .query_map([], |row| Ok(ActivityResult {
             id: ActivityId(row.get::<_, i64>(0)? as u64), library: library.to_path_buf(),
             label: row.get(1)?, finished_at: row.get(2)?, dismissed: row.get(3)?,
@@ -198,6 +204,10 @@ pub(super) fn load_reports(connection: &Connection, library: &std::path::Path) -
 
 pub(super) fn acknowledge_async(path: PathBuf) {
     let _ = persist_sender().send(PersistMessage::Acknowledge(path));
+}
+
+pub(super) fn clear_notifications_async(path: PathBuf) {
+    let _ = persist_sender().send(PersistMessage::ClearNotifications(path));
 }
 
 pub(super) fn resolve_async(path: PathBuf, key: String) {
@@ -459,6 +469,8 @@ impl ActivityManager {
 
     pub fn clear_messages(&mut self, library: &std::path::Path) {
         self.results.retain(|item| item.library != library);
+        self.report_history.retain(|item| item.library != library);
+        self.failures.retain(|_, record| record.library != library || record.resolved);
         self.acknowledge(library);
     }
 
@@ -600,10 +612,10 @@ pub(super) fn save_failure(
     record: &FailureRecord,
 ) -> rusqlite::Result<()> {
     connection.execute(
-        "INSERT INTO activity_failures(failure_key,path,reason,operation,kind,timestamp,unread,resolved)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+        "INSERT INTO activity_failures(failure_key,path,reason,operation,kind,timestamp,unread,resolved,dismissed)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0)
          ON CONFLICT(failure_key) DO UPDATE SET reason=excluded.reason,kind=excluded.kind,
-         timestamp=excluded.timestamp,unread=excluded.unread,resolved=excluded.resolved",
+         timestamp=excluded.timestamp,unread=excluded.unread,resolved=excluded.resolved,dismissed=0",
         rusqlite::params![record.key, record.path.to_string_lossy(), record.reason,
             record.operation.key(), record.kind.key(),
             record.timestamp, record.unread, record.resolved],
@@ -628,7 +640,7 @@ pub(super) fn load_failures(
     let mut statement = connection.prepare(
         "SELECT failure_key,path,reason,operation,kind,timestamp,unread,resolved
          FROM activity_failures
-         WHERE resolved=0 OR failure_key IN (
+        WHERE (resolved=0 AND dismissed=0) OR failure_key IN (
              SELECT failure_key FROM activity_failures
              WHERE resolved=1 ORDER BY timestamp DESC LIMIT ?1
          )
@@ -692,7 +704,9 @@ mod tests {
         manager.clear_messages(&path);
         dismiss_reports_async(path.clone());
         flush_persistence();
-        assert!(load_reports(&db, &path).unwrap()[0].dismissed);
+        assert!(load_reports(&db, &path).unwrap().is_empty());
+        let stored: i64 = db.query_row("SELECT COUNT(*) FROM operation_report_files WHERE report_id=?1", [id.0 as i64], |row| row.get(0)).unwrap();
+        assert_eq!(stored, 2);
         let reason: String = db.query_row("SELECT reason FROM operation_report_files WHERE report_id=?1 AND outcome='failed'", [id.0 as i64], |row| row.get(0)).unwrap();
         assert_eq!(reason, "bad data");
         drop(db);

@@ -451,6 +451,7 @@ impl OperationProgressUi {
             header.append(&acknowledge);
         }
         self.activity_list.append(&header);
+        self.activity_list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
         let show_all = self.history_mode.get();
         if !show_all {
@@ -484,20 +485,7 @@ impl OperationProgressUi {
                 self.append_section_heading("Recent activity");
             }
             for result in results.iter().take(5) {
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                let icon = gtk::Image::from_icon_name("emblem-ok-symbolic");
-                icon.set_pixel_size(ICON_SIZE);
-                row.append(&icon);
-                let label = gtk::Label::new(Some(&format!(
-                    "{} · {}",
-                    result.label,
-                    format_timestamp(result.finished_at)
-                )));
-                label.set_xalign(0.0);
-                label.set_hexpand(true);
-                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                row.append(&label);
-                self.activity_list.append(&row);
+                self.append_result_row(&result.label, result.finished_at);
             }
 
             if !records.is_empty() {
@@ -507,9 +495,16 @@ impl OperationProgressUi {
                 self.append_failure(record);
             }
 
-            let history = gtk::Button::with_label("View activity history");
+            self.activity_list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            let history = gtk::Button::new();
             history.add_css_class("flat");
-            history.set_halign(gtk::Align::Start);
+            let navigation = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let caption = gtk::Label::new(Some("View activity history"));
+            caption.set_xalign(0.0);
+            caption.set_hexpand(true);
+            navigation.append(&caption);
+            navigation.append(&gtk::Image::from_icon_name("go-next-symbolic"));
+            history.set_child(Some(&navigation));
             let weak = Rc::downgrade(self);
             history.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
@@ -540,20 +535,7 @@ impl OperationProgressUi {
                 self.append_section_heading("Completed");
             }
             for result in results.iter() {
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                let icon = gtk::Image::from_icon_name("emblem-ok-symbolic");
-                icon.set_pixel_size(ICON_SIZE);
-                row.append(&icon);
-                let label = gtk::Label::new(Some(&format!(
-                    "{} · {}",
-                    result.label,
-                    format_timestamp(result.finished_at)
-                )));
-                label.set_xalign(0.0);
-                label.set_hexpand(true);
-                label.set_wrap(true);
-                row.append(&label);
-                self.activity_list.append(&row);
+                self.append_result_row(&result.label, result.finished_at);
             }
             if !records.is_empty() {
                 self.append_section_heading("Failure history");
@@ -571,8 +553,52 @@ impl OperationProgressUi {
         }
     }
 
+    fn append_result_row(&self, message: &str, timestamp: i64) {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        row.set_margin_top(4);
+        row.set_margin_bottom(4);
+        let lower = message.to_lowercase();
+        let icon_name = if lower.contains("failed") {
+            "dialog-warning-symbolic"
+        } else if lower.contains("thumbnail") || lower.contains("preview") {
+            "image-x-generic-symbolic"
+        } else if lower.contains("refresh") {
+            "view-refresh-symbolic"
+        } else {
+            "object-select-symbolic"
+        };
+        let icon = gtk::Image::from_icon_name(icon_name);
+        icon.set_pixel_size(16);
+        icon.set_valign(gtk::Align::Start);
+        row.append(&icon);
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        body.set_hexpand(true);
+        let (title, detail) = message.split_once(" · ").unwrap_or((message, ""));
+        let label = gtk::Label::new(Some(title));
+        label.set_xalign(0.0);
+        label.set_wrap(true);
+        body.append(&label);
+        if !detail.is_empty() {
+            let summary = gtk::Label::new(Some(detail));
+            summary.set_xalign(0.0);
+            summary.set_wrap(true);
+            summary.add_css_class("dim-label");
+            body.append(&summary);
+        }
+        let time = gtk::Label::new(Some(&format_timestamp(timestamp)));
+        time.set_xalign(0.0);
+        time.add_css_class("dim-label");
+        time.add_css_class("caption");
+        body.append(&time);
+        row.append(&body);
+        self.activity_list.append(&row);
+    }
+
     fn append_section_heading(&self, text: &str) {
         let label = gtk::Label::new(Some(text));
+        label.add_css_class("dim-label");
+        label.add_css_class("caption");
+        label.set_margin_top(4);
         label.set_xalign(0.0);
         self.activity_list.append(&label);
     }

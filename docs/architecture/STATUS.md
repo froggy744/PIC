@@ -1,5 +1,9 @@
 # Architecture review status
 
+### Library switch pauses network imports (feature/background-activity-system, 2026-12-09)
+
+Owner choice after testing: leaving a library now stops its scan job as Stop does (`ScanJobState::stop_for_library_switch`) and pauses the running and queued SMB/NFS imports in that library, so they no longer start again by themselves on return. App close and library maintenance still interrupt, so those resume. Verification: new `switching_library_pauses_its_network_imports_instead_of_resuming_them`, `window::` 301/301, `network_import` 7/7. No main merge.
+
 ### Running exports stay in view across a library switch (feature/background-activity-system, 2026-12-09)
 
 Owner choice after testing 57: a running export, which writes files to a folder rather than to a library, now shows (with its Stop) whichever library is open (`ActivityManager::shown_active`, `OperationKind::belongs_to_library`). Its failures, result and report still go to the library it began in. Scans, previews and other library work stay with their own library. Verification: `cargo check --locked` (no warnings), `window::` unit tests 300/300 including the new view test, popover display test under Xvfb. No main merge.

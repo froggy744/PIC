@@ -5865,18 +5865,7 @@ fn start_photo_export_single(
                 eprintln!("Could not save the session before switching library: {error}");
             }
 
-            {
-                let mut job = scan_job.borrow_mut();
-                if let Some(active) = job.active.take() {
-                    active.interrupt();
-                }
-                job.generation = job.generation.wrapping_add(1);
-                job.kind = None;
-                job.active_root = None;
-                job.pending.clear();
-                job.resume_roots.clear();
-                job.stop_requested = true;
-            }
+            scan_job.borrow_mut().stop_for_library_switch(&connection.borrow());
             nav_fade_cancel();
             invalidate_pending_grid_navigation();
             gallery.cancel_folder_destination_hold();

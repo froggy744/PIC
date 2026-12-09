@@ -103,7 +103,7 @@ impl ScanControl {
         self.0.store(1, Ordering::Release);
     }
 
-    /// Closing a window or switching libraries suspends authorized work
+    /// Closing the app or library maintenance suspends authorized work
     /// without turning it into an explicit, persistent user Stop.
     pub fn interrupt(&self) {
         let _ = self

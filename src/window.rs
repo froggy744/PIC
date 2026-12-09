@@ -424,6 +424,26 @@ struct ScanJobState {
 }
 
 impl ScanJobState {
+    /// Leaving a library stops its scan job as Stop does: the running and
+    /// queued network imports are paused in that library, so they do not
+    /// start again by themselves when the library is opened later.
+    fn stop_for_library_switch(&mut self, connection: &Connection) {
+        if let Some(active) = self.active.take() {
+            active.cancel();
+        }
+        for root in self.active_root.iter().chain(self.pending.iter()) {
+            if let Err(error) = crate::db::pause_network_import(connection, root) {
+                eprintln!("Could not save stopped import {root}: {error}");
+            }
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.kind = None;
+        self.active_root = None;
+        self.pending.clear();
+        self.resume_roots.clear();
+        self.stop_requested = true;
+    }
+
     fn enqueue_network_import(&mut self, root: String, resume: bool) -> bool {
         if self.active_root.as_ref() == Some(&root) || self.pending.contains(&root) {
             return false;
@@ -826,6 +846,30 @@ mod photo_scan_authorization_tests {
         assert!(job.resume_roots.contains("nfs://nas/second"));
         assert!(!job.enqueue_network_import("nfs://nas/second".into(), true));
         assert!(!job.enqueue_network_import("nfs://nas/first".into(), true));
+    }
+
+    #[test]
+    fn switching_library_pauses_its_network_imports_instead_of_resuming_them() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection.execute_batch(crate::db::SCHEMA).unwrap();
+        for root in ["smb://nas/first", "nfs://nas/second"] {
+            crate::db::mark_import_root(&connection, root).unwrap();
+            crate::db::register_network_import(&connection, root).unwrap();
+        }
+        let control = crate::scanner::ScanControl::default();
+        let mut job = ScanJobState {
+            generation: 3,
+            kind: Some(ScanJobKind::Import),
+            active: Some(control.clone()),
+            active_root: Some("smb://nas/first".into()),
+            pending: ["nfs://nas/second".to_string()].into(),
+            ..Default::default()
+        };
+        job.stop_for_library_switch(&connection);
+        assert!(control.is_cancelled() && !control.should_resume());
+        assert!(job.active.is_none() && job.active_root.is_none() && job.pending.is_empty());
+        assert_eq!(job.generation, 4);
+        assert!(crate::db::resumable_network_imports(&connection).unwrap().is_empty());
     }
 }
 include!("window/search.rs");

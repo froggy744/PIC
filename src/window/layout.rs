@@ -2319,7 +2319,6 @@
     // The permanent 34px Activity control sits beside Search; operation
     // progress and results live in its popover.
     search_pill.append(operation_progress.slot());
-    operation_progress.connect_dismiss();
     let (suggestion_popover, suggestion_list) = folder_suggestion_popup(&search);
     search_popup_slot.replace(Some(suggestion_popover.clone()));
     connect_search_popup_dismissal(window.upcast_ref(), &search, &suggestion_popover);

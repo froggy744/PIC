@@ -34,7 +34,6 @@ enum ImportMessage {
     Progress {
         done: usize,
         total: usize,
-        filename: String,
     },
     Done {
         copied: usize,
@@ -356,7 +355,6 @@ fn copy_photos(
                 let _ = sender.send(ImportMessage::Progress {
                     done: index + 1,
                     total,
-                    filename: filename.to_string_lossy().into_owned(),
                 });
                 continue;
             }
@@ -383,7 +381,6 @@ fn copy_photos(
         let _ = sender.send(ImportMessage::Progress {
             done: index + 1,
             total,
-            filename: filename.to_string_lossy().into_owned(),
         });
     }
 
@@ -965,8 +962,14 @@ pub fn present(
             // From this point the import belongs to PIC, not to this dialog.
             // Close immediately and continue copy + indexing in the normal
             // header progress surface.
-            let activity_id = progress.begin_tracked(crate::window::OperationKind::Other("Importing photos".into()), "Importing photos", total);
-            let cancelled = progress.cancel_flag();
+            let copy = progress.activity().begin(
+                crate::window::OperationKind::CardImport,
+                "Importing photos",
+                Some(total as u64),
+            );
+            copy.set_stop(None, None);
+            let cancelled = copy.cancel_token();
+            let mut copy = Some(copy);
             window.close();
 
             let (sender, receiver) = mpsc::channel::<ImportMessage>();
@@ -975,21 +978,20 @@ pub fn present(
                 move || copy_photos(files, destination_path, exclude, cancelled, sender)
             });
 
-            let progress = progress.clone();
             let on_imported = on_imported.clone();
 
             glib::timeout_add_local(Duration::from_millis(50), move || {
                 loop {
                     match receiver.try_recv() {
                         Ok(ImportMessage::FileOutcome { path, outcome, reason }) => {
-                            progress.record_tracked_file(activity_id, path, outcome, reason);
+                            if let Some(copy) = copy.as_ref() {
+                                copy.file(path, outcome, reason);
+                            }
                         }
-                        Ok(ImportMessage::Progress {
-                            done,
-                            total,
-                            filename,
-                        }) => {
-                            progress.update_tracked(activity_id, done, total, &filename, 0);
+                        Ok(ImportMessage::Progress { done, total }) => {
+                            if let Some(copy) = copy.as_ref() {
+                                copy.progress(done as u64, Some(total as u64), 0);
+                            }
                         }
                         Ok(ImportMessage::Done {
                             copied,
@@ -1000,9 +1002,11 @@ pub fn present(
                                 "copy_done copied={copied} skipped={skipped} destination={}",
                                 imported_root.display()
                             ));
-                            progress.handoff_tracked(activity_id, &format!(
-                                "Import copy complete — {copied} copied, {skipped} skipped · adding to library…"
-                            ));
+                            if let Some(copy) = copy.take() {
+                                copy.handoff(&format!(
+                                    "Import copy complete — {copied} copied, {skipped} skipped · adding to library…"
+                                ));
+                            }
                             on_imported(imported_root.to_string_lossy().into_owned());
                             return glib::ControlFlow::Break;
                         }
@@ -1016,27 +1020,29 @@ pub fn present(
                                 imported_root.display()
                             ));
                             if copied > 0 {
-                                progress.handoff_tracked(activity_id, &format!(
-                                    "Import stopped — {copied} copied · adding copied photos to library…"
-                                ));
+                                if let Some(copy) = copy.take() {
+                                    copy.handoff(&format!(
+                                        "Import stopped — {copied} copied · adding copied photos to library…"
+                                    ));
+                                }
                                 on_imported(imported_root.to_string_lossy().into_owned());
-                            } else {
-                                progress.finish_tracked(activity_id, "Import cancelled");
+                            } else if let Some(copy) = copy.take() {
+                                copy.finish("Import cancelled");
                             }
                             return glib::ControlFlow::Break;
                         }
                         Ok(ImportMessage::Error(error)) => {
                             trace(format!("copy_failed error={error}"));
-                            progress
-                                .finish_tracked(activity_id, &format!("Import failed — {error}"));
+                            if let Some(copy) = copy.take() {
+                                copy.finish(&format!("Import failed — {error}"));
+                            }
                             return glib::ControlFlow::Break;
                         }
                         Err(mpsc::TryRecvError::Empty) => break,
                         Err(mpsc::TryRecvError::Disconnected) => {
-                            progress.finish_tracked(
-                                activity_id,
-                                "Import failed — worker stopped unexpectedly",
-                            );
+                            if let Some(copy) = copy.take() {
+                                copy.finish("Import failed — worker stopped unexpectedly");
+                            }
                             return glib::ControlFlow::Break;
                         }
                     }

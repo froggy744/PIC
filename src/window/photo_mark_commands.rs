@@ -111,13 +111,16 @@ pub(super) fn run(context: &PhotoActionContext, intent: MarkIntent, anchor: &Pho
             MarkChange::Rating(_) => "rating",
         };
         eprintln!("Could not update {what}: {error:#}");
-        // A running export or scan owns the progress bar; never end it.
-        if !context.operation_progress.is_running() {
-            context.operation_progress.finish(
-                "Could not update photos",
-                &format!("Could not update {what}: {error}"),
-            );
-        }
+        // Its own operation, so the failure shows whatever else is running.
+        context
+            .operation_progress
+            .activity()
+            .begin(
+                super::activity::OperationKind::PhotoMarks,
+                "Updating photos",
+                Some(plan.ids.len() as u64),
+            )
+            .finish(&format!("Could not update {what}: {error}"));
         return;
     }
 

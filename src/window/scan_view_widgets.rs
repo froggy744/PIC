@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 
 use gtk4 as gtk;
 
+use super::activity::{FailureKind, Operation, OperationKind, ReportFile};
 use super::scan_view::{ScanEffect, ScanTrace, ScanView, ScanViewFacts};
+use crate::operation_outcome::FileOutcome;
 use super::{
     browse_scope, photo_changed, refresh_grid, refresh_grid_preserving_folder_viewport,
     refresh_smart_album_counts, restore_section_layout, run_ui_guarded, PhotoActionContext,
@@ -40,6 +42,8 @@ pub(super) struct ScanTimerParts {
     pub scan_receiver: Receiver<ScanUiEvent>,
     pub refresh_prepare_receiver: Receiver<RefreshPrepareEvent>,
     pub start_next_scan: Rc<dyn Fn()>,
+    /// Stop the scan job: Stop on its operation's row.
+    pub cancel_scan_job: Rc<dyn Fn()>,
     pub start_thumbnail_recovery: Rc<dyn Fn()>,
     pub availability_refresh: Rc<dyn Fn()>,
     pub rebuild_folder_watches: Rc<dyn Fn()>,
@@ -81,7 +85,9 @@ pub(super) fn install(parts: ScanTimerParts) {
         view: ScanView::new(Instant::now()),
         parts,
         thumbnail_pending_since: None,
-        thumbnail_activity_visible: false,
+        scan_operation: RefCell::new(None),
+        thumbnail_operation: None,
+        thumbnails_stopped: Rc::new(Cell::new(false)),
     };
     glib::timeout_add_local(Duration::from_millis(50), move || {
         timer.tick();
@@ -136,7 +142,11 @@ struct ScanTimer {
     view: ScanView,
     parts: ScanTimerParts,
     thumbnail_pending_since: Option<Instant>,
-    thumbnail_activity_visible: bool,
+    /// The scan job's current folder (import, refresh or preview recovery).
+    scan_operation: RefCell<Option<Operation>>,
+    /// Priority previews, shown once they have been pending a moment.
+    thumbnail_operation: Option<Operation>,
+    thumbnails_stopped: Rc<Cell<bool>>,
 }
 
 /// The window as the reducer sees it, read when asked.
@@ -175,20 +185,108 @@ impl ScanViewFacts for WindowFacts<'_> {
 }
 
 impl ScanTimer {
+    /// Operations whose scan can no longer report its end finish here: a
+    /// library switch interrupted the job, or another scan replaced it (a
+    /// refresh preempting preview recovery). Their events are discarded, so
+    /// no finish event will come.
+    fn finish_operations_of_closed_library(&mut self) {
+        let library = self.parts.context.operation_progress.activity().library();
+        let job_operation = match self.parts.scan_job.borrow().kind {
+            Some(ScanJobKind::Import) => Some(OperationKind::Import),
+            Some(ScanJobKind::Maintenance) => Some(OperationKind::ThumbnailGeneration),
+            Some(_) => Some(OperationKind::LibraryRefresh),
+            None => None,
+        };
+        let stale = self.scan_operation.borrow().as_ref().map(|operation| {
+            if operation.library() != library {
+                "Stopped on library switch"
+            } else if job_operation.as_ref() != Some(operation.kind()) {
+                "Stopped · another scan started"
+            } else {
+                ""
+            }
+        });
+        if let Some(summary) = stale.filter(|summary| !summary.is_empty()) {
+            if let Some(operation) = self.scan_operation.borrow_mut().take() {
+                operation.finish(summary);
+            }
+        }
+        if self
+            .thumbnail_operation
+            .as_ref()
+            .is_some_and(|operation| operation.library() != library)
+        {
+            if let Some(operation) = self.thumbnail_operation.take() {
+                self.thumbnails_stopped.set(false);
+                operation.finish("Stopped on library switch");
+            }
+        }
+    }
+
+    fn begin_thumbnail_operation(&self) -> Operation {
+        let stopping = crate::thumbnail::priority_generation_stopped();
+        self.thumbnails_stopped.set(stopping);
+        let operation = self.parts.context.operation_progress.activity().begin(
+            OperationKind::ThumbnailGeneration,
+            if stopping { "Stopping previews" } else { "Creating previews" },
+            None,
+        );
+        if !stopping {
+            let scan_job = self.parts.scan_job.clone();
+            let stopped = self.thumbnails_stopped.clone();
+            operation.set_stop(
+                Some("Stopping previews…"),
+                Some(Rc::new(move || {
+                    stopped.set(true);
+                    scan_job.borrow_mut().stop_requested = true;
+                    crate::thumbnail::cancel_priority_generation();
+                })),
+            );
+        }
+        operation
+    }
+
+    /// The operation that reports preview outcomes: the priority previews,
+    /// or a preview-recovery scan. `false` when neither is running.
+    fn with_thumbnail_report(&self, record: impl FnOnce(&Operation)) -> bool {
+        if let Some(operation) = &self.thumbnail_operation {
+            record(operation);
+            return true;
+        }
+        let scan = self.scan_operation.borrow();
+        match scan.as_ref() {
+            Some(operation) if *operation.kind() == OperationKind::ThumbnailGeneration => {
+                record(operation);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// File outcomes of the scan job, or of previews when `thumbnail`.
+    fn record_files(&self, files: Vec<ReportFile>, thumbnail: bool) {
+        if files.is_empty() {
+            return;
+        }
+        if thumbnail {
+            self.with_thumbnail_report(|operation| operation.files(files));
+        } else if let Some(operation) = self.scan_operation.borrow().as_ref() {
+            operation.files(files);
+        }
+    }
+
     fn tick(&mut self) {
+        self.finish_operations_of_closed_library();
         let parts = &self.parts;
         let ui_tick_started = Instant::now();
-        parts.context.operation_progress.apply_persisted_report_results();
+        let activity = parts.context.operation_progress.activity().clone();
+        activity.apply_report_results();
         // Drain event-triggered recovery requests once the current scan ends.
         // With no request, this checks only a flag and performs no disk probes.
         (parts.start_thumbnail_recovery)();
         let mut priority_thumbnail_paths = Vec::new();
         for path in crate::thumbnail::take_priority_completions() {
-            self.parts.context.operation_progress.resolve_failure(
-                &self.parts.context.connection.borrow(),
-                &path,
-                "thumbnail",
-            );
+            activity.resolve(&path, OperationKind::ThumbnailGeneration);
             crate::thumbnail_trace::event(
                 &path.to_string_lossy(),
                 "generation_ui_handoff",
@@ -197,33 +295,34 @@ impl ScanTimer {
             priority_thumbnail_paths.push(path);
         }
         if !priority_thumbnail_paths.is_empty() {
-            self.parts.context.operation_progress.record_scan_files(
-                priority_thumbnail_paths.iter().map(|path| super::activity::ReportFile {
-                    path: path.clone(), outcome: crate::operation_outcome::FileOutcome::Created, reason: String::new(),
-                }).collect(), true);
-        }
-        let thumbnail_failures = crate::thumbnail::take_priority_failures()
-            .into_iter()
-            .map(|(path, reason, kind)| (path, reason, kind.to_owned()))
-            .collect::<Vec<_>>();
-        if !thumbnail_failures.is_empty() {
-            self.parts.context.operation_progress.record_failure_batch(
-                &self.parts.context.connection.borrow(),
-                &thumbnail_failures,
-                "thumbnail",
+            self.record_files(
+                priority_thumbnail_paths
+                    .iter()
+                    .map(|path| ReportFile {
+                        path: path.clone(),
+                        outcome: FileOutcome::Created,
+                        reason: String::new(),
+                    })
+                    .collect(),
+                true,
             );
+        }
+        for (path, reason, kind) in crate::thumbnail::take_priority_failures() {
+            let kind = FailureKind::from(kind);
+            let recorded = self.with_thumbnail_report(|operation| {
+                operation.fail(path.clone(), reason.clone(), kind.clone())
+            });
+            if !recorded {
+                activity.record_failure(path, reason, OperationKind::ThumbnailGeneration, kind);
+            }
         }
         let priority_pending = crate::thumbnail::priority_pending_count();
         let now = Instant::now();
         let visible_pending = if priority_pending > 0 {
             let since = self.thumbnail_pending_since.get_or_insert(now);
             let settled = since.elapsed() >= Duration::from_millis(350);
-            if settled && !self.thumbnail_activity_visible {
-                self.parts
-                    .context
-                    .operation_progress
-                    .begin_thumbnail_activity();
-                self.thumbnail_activity_visible = true;
+            if settled && self.thumbnail_operation.is_none() {
+                self.thumbnail_operation = Some(self.begin_thumbnail_operation());
             }
             if settled {
                 priority_pending
@@ -232,12 +331,12 @@ impl ScanTimer {
             }
         } else {
             self.thumbnail_pending_since = None;
-            if self.thumbnail_activity_visible {
-                self.parts
-                    .context
-                    .operation_progress
-                    .finish_thumbnail_activity();
-                self.thumbnail_activity_visible = false;
+            if let Some(operation) = self.thumbnail_operation.take() {
+                operation.finish(if self.thumbnails_stopped.replace(false) {
+                    "Previews stopped"
+                } else {
+                    "Previews created"
+                });
             }
             0
         };
@@ -280,7 +379,7 @@ impl ScanTimer {
                 )
             };
             self.apply(effects, ui_event.queued_at);
-            let report_files: Vec<super::activity::ReportFile> = match &ui_event.event {
+            let report_files: Vec<ReportFile> = match &ui_event.event {
                 crate::scanner::ScanEvent::PhotosIndexed { photos, .. } => photos
                     .iter()
                     .map(|item| super::activity::ReportFile {
@@ -318,7 +417,7 @@ impl ScanTimer {
                 }
                 _ => Vec::new(),
             };
-            self.parts.context.operation_progress.record_scan_files(
+            self.record_files(
                 report_files,
                 matches!(
                     ui_event.event,
@@ -398,38 +497,66 @@ impl ScanTimer {
     fn apply(&self, effects: Vec<ScanEffect>, queued_at: Instant) {
         let parts = &self.parts;
         let context = &parts.context;
-        let progress = &context.operation_progress;
+        let activity = context.operation_progress.activity();
         for effect in effects {
             match effect {
-                ScanEffect::ShowProgress => progress.show_if_not_dismissed(),
-                ScanEffect::Status(text) => progress.set_status(&text),
+                // The Activity indicator is permanent: there is nothing to
+                // show, hide or reveal.
+                ScanEffect::ShowProgress => {}
+                ScanEffect::StatusVisible(visible) => {
+                    let _ = visible;
+                }
+                ScanEffect::HideProgressAfter(delay) => {
+                    let _ = delay;
+                }
+                ScanEffect::Status(text) => match self.scan_operation.borrow().as_ref() {
+                    Some(operation) => operation.set_label(&text),
+                    None => activity.set_preparing_status(&text),
+                },
                 ScanEffect::Failure {
                     path,
                     reason,
                     operation,
                     kind,
-                } => {
-                    progress.record_activity_failure(
-                        &context.connection.borrow(),
-                        &path,
-                        &reason,
-                        operation,
-                        kind,
-                    );
-                }
+                } => match self.scan_operation.borrow().as_ref() {
+                    Some(scan) if *scan.kind() == operation => scan.fail(path, reason, kind),
+                    _ => {
+                        let recorded = operation == OperationKind::ThumbnailGeneration
+                            && self.with_thumbnail_report(|previews| {
+                                previews.fail(path.clone(), reason.clone(), kind.clone())
+                            });
+                        if !recorded {
+                            activity.record_failure(path, reason, operation, kind);
+                        }
+                    }
+                },
                 ScanEffect::ActivityBegin { name, operation } => {
-                    progress.begin_background(&name, &operation)
+                    if self.scan_operation.borrow().is_none() {
+                        let stopping = if operation == OperationKind::ThumbnailGeneration {
+                            "Stopping previews…"
+                        } else if operation == OperationKind::LibraryRefresh {
+                            "Stopping refresh…"
+                        } else {
+                            "Stopping scan…"
+                        };
+                        let scan = activity.begin(operation, name, None);
+                        scan.set_stop(Some(stopping), Some(parts.cancel_scan_job.clone()));
+                        self.scan_operation.replace(Some(scan));
+                    }
                 }
-                ScanEffect::ActivityFinish => progress.finish_background(),
-                ScanEffect::FailuresResolved { paths } => {
-                    progress.resolve_photo_failures(&context.connection.borrow(), &paths)
+                ScanEffect::ActivityFinish(summary) => {
+                    if let Some(scan) = self.scan_operation.borrow_mut().take() {
+                        scan.finish(&summary);
+                    }
                 }
-                ScanEffect::StatusVisible(visible) => {
-                    let _ = visible;
+                ScanEffect::FailuresResolved { paths } => activity.resolve_photos(&paths),
+                ScanEffect::Spinning(spinning) => activity.set_preparing(spinning),
+                ScanEffect::StopButton(visible) => {
+                    if let Some(scan) = self.scan_operation.borrow().as_ref() {
+                        scan.set_stoppable(visible);
+                    }
+                    activity.set_preparing_stoppable(visible);
                 }
-                ScanEffect::Spinning(spinning) => progress.set_spinning(spinning),
-                ScanEffect::StopButton(visible) => progress.set_stop_available(visible),
-                ScanEffect::HideProgressAfter(delay) => progress.hide_after(delay),
                 ScanEffect::AppendSidebarFolder(folder) => {
                     run_ui_guarded("sidebar folder append", || {
                         sidebar::append_folder(
@@ -564,7 +691,7 @@ impl ScanTimer {
     fn drain_prepare_events(&self) {
         let parts = &self.parts;
         let scan_job = &parts.scan_job;
-        let progress = &parts.context.operation_progress;
+        let activity = parts.context.operation_progress.activity();
         while let Ok(prepare_event) = parts.refresh_prepare_receiver.try_recv() {
             match prepare_event {
                 RefreshPrepareEvent::LibraryReady { generation, roots } => {
@@ -580,10 +707,12 @@ impl ScanTimer {
                             job.active = None;
                             job.active_root = None;
                             job.pending.clear();
-                            progress.set_spinning(false);
-                            progress.set_stop_available(false);
-                            progress.set_status("Could not read library folders");
-                            progress.hide_after(Duration::from_millis(3000));
+                            activity.set_preparing_stoppable(false);
+                            activity.finish_preparing(
+                                OperationKind::LibraryRefresh,
+                                "Library refresh",
+                                "Library refresh failed · could not read library folders",
+                            );
                             continue;
                         }
                     };
@@ -593,10 +722,12 @@ impl ScanTimer {
                         job.active = None;
                         job.active_root = None;
                         job.pending.clear();
-                        progress.set_spinning(false);
-                        progress.set_stop_available(false);
-                        progress.set_status("No library folders to refresh");
-                        progress.hide_after(Duration::from_millis(2500));
+                        activity.set_preparing_stoppable(false);
+                        activity.finish_preparing(
+                            OperationKind::LibraryRefresh,
+                            "Library refresh",
+                            "No library folders to refresh",
+                        );
                         continue;
                     }
                     let should_start = {
@@ -615,10 +746,12 @@ impl ScanTimer {
                     if should_start {
                         (parts.start_next_scan)();
                     } else {
-                        progress.set_spinning(false);
-                        progress.set_stop_available(false);
-                        progress.set_status("Library refresh stopped");
-                        progress.hide_after(Duration::from_millis(2500));
+                        activity.set_preparing_stoppable(false);
+                        activity.finish_preparing(
+                            OperationKind::LibraryRefresh,
+                            "Library refresh",
+                            "Library refresh stopped",
+                        );
                     }
                 }
                 RefreshPrepareEvent::FolderReady {
@@ -653,10 +786,12 @@ impl ScanTimer {
                     if should_start {
                         (parts.start_next_scan)();
                     } else {
-                        progress.set_spinning(false);
-                        progress.set_stop_available(false);
-                        progress.set_status("Folder refresh stopped");
-                        progress.hide_after(Duration::from_millis(2500));
+                        activity.set_preparing_stoppable(false);
+                        activity.finish_preparing(
+                            OperationKind::LibraryRefresh,
+                            "Folder refresh",
+                            "Folder refresh stopped",
+                        );
                     }
                 }
             }

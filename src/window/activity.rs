@@ -8,6 +8,9 @@ use std::collections::HashMap;
 use std::sync::{mpsc, Mutex, OnceLock};
 use crate::operation_outcome::FileOutcome;
 
+mod operation;
+pub(crate) use operation::{ActivityChange, ActivityState, Operation};
+
 const MAX_RESOLVED_HISTORY: usize = 500;
 
 enum PersistMessage {
@@ -15,7 +18,6 @@ enum PersistMessage {
     ReportFiles(PathBuf, ActivityId, Vec<ReportFile>),
     FinishReport(PathBuf, ActivityId, String, u64, u64),
     DismissReports(PathBuf),
-    UpdateSummary(PathBuf, ActivityId, String),
     SaveMany(PathBuf, Vec<FailureRecord>),
     Acknowledge(PathBuf),
     ClearNotifications(PathBuf),
@@ -152,21 +154,6 @@ fn persist_sender() -> &'static mpsc::Sender<PersistMessage> {
                             eprintln!("Could not dismiss activity reports: {error}");
                         }
                     }
-                    PersistMessage::UpdateSummary(path, id, summary) => {
-                        let result = report_connection(&path).and_then(|db| {
-                            Ok(db.execute("UPDATE operation_reports SET summary=?1 WHERE id=?2 AND summary NOT LIKE 'Report incomplete%'",
-                                rusqlite::params![summary, id.0 as i64])?)
-                        });
-                        match result {
-                            Ok(1) => publish_report_result(path, id, summary),
-                            Ok(_) => {},
-                            Err(error) => {
-                                eprintln!("Could not update activity report summary: {error}");
-                                publish_report_result(path, id,
-                                    "Report incomplete · could not update report".to_owned());
-                            }
-                        }
-                    }
                     PersistMessage::SaveMany(path, records) => {
                         let result = (|| -> anyhow::Result<()> {
                             let mut db = report_connection(&path)?;
@@ -286,12 +273,6 @@ pub(super) fn dismiss_reports_async(library: PathBuf) {
     }
 }
 
-pub(super) fn update_summary_async(library: PathBuf, id: ActivityId, summary: String) {
-    if !library.as_os_str().is_empty() {
-        let _ = persist_sender().send(PersistMessage::UpdateSummary(library, id, summary));
-    }
-}
-
 pub(super) fn load_reports(connection: &Connection, library: &std::path::Path) -> rusqlite::Result<Vec<ActivityResult>> {
     connection.prepare("SELECT id,summary,finished_at,dismissed FROM operation_reports
         WHERE finished_at IS NOT NULL ORDER BY finished_at DESC,id DESC")?
@@ -352,6 +333,12 @@ pub(crate) enum OperationKind {
     ThumbnailGeneration,
     Export,
     MetadataIndex,
+    /// Copying photos from a card or camera before they are scanned.
+    CardImport,
+    /// Pasting, resetting or applying edits to many photos.
+    EditBatch,
+    /// Setting ratings or favourites.
+    PhotoMarks,
     Other(String),
 }
 
@@ -363,6 +350,9 @@ impl OperationKind {
             Self::ThumbnailGeneration => "thumbnail".into(),
             Self::Export => "export".into(),
             Self::MetadataIndex => "metadata".into(),
+            Self::CardImport => "card-import".into(),
+            Self::EditBatch => "edit-batch".into(),
+            Self::PhotoMarks => "photo-marks".into(),
             Self::Other(value) => value.clone(),
         }
     }
@@ -376,6 +366,9 @@ impl From<&str> for OperationKind {
             "thumbnail" => Self::ThumbnailGeneration,
             "export" => Self::Export,
             "metadata" => Self::MetadataIndex,
+            "card-import" => Self::CardImport,
+            "edit-batch" => Self::EditBatch,
+            "photo-marks" => Self::PhotoMarks,
             other => Self::Other(other.to_owned()),
         }
     }
@@ -473,20 +466,20 @@ pub(super) struct ActivityManager {
 }
 
 impl ActivityManager {
-    pub fn restore(&mut self, record: FailureRecord) {
+    fn restore(&mut self, record: FailureRecord) {
         let library = record.library.clone();
         self.failures.insert(record.key.clone(), record);
         self.trim_resolved_history(&library);
     }
 
-    pub fn restore_result(&mut self, result: ActivityResult) {
+    fn restore_result(&mut self, result: ActivityResult) {
         if !self.report_history.iter().any(|old| old.id == result.id) {
             if !result.dismissed { self.results.push_back(result.clone()); }
             self.report_history.push_back(result);
         }
     }
 
-    pub fn begin(&mut self, library: PathBuf, kind: OperationKind, label: String) -> ActivityId {
+    fn begin(&mut self, library: PathBuf, kind: OperationKind, label: String) -> ActivityId {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         self.next_id = (SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -511,7 +504,7 @@ impl ActivityManager {
         id
     }
 
-    pub fn update(&mut self, id: ActivityId, completed: u64, total: Option<u64>, failed: u64) {
+    fn update(&mut self, id: ActivityId, completed: u64, total: Option<u64>, failed: u64) {
         if let Some(op) = self.active.get_mut(&id) {
             op.completed = op.completed.max(completed);
             op.total = total;
@@ -519,13 +512,13 @@ impl ActivityManager {
         }
     }
 
-    pub fn set_label(&mut self, id: ActivityId, label: &str) {
+    fn set_label(&mut self, id: ActivityId, label: &str) {
         if let Some(operation) = self.active.get_mut(&id) {
             operation.label = label.to_owned();
         }
     }
 
-    pub fn set_result_label(&mut self, id: ActivityId, label: &str) -> bool {
+    fn set_result_label(&mut self, id: ActivityId, label: &str) -> bool {
         let mut updated = false;
         if let Some(result) = self.results.iter_mut().find(|result| result.id == id) {
             result.label = label.to_owned();
@@ -539,22 +532,16 @@ impl ActivityManager {
     }
 
     #[cfg(test)]
-    pub fn finish(&mut self, id: ActivityId) -> Option<ActiveOperation> {
-        self.finish_with_summary(id, None)
+    fn finish(&mut self, id: ActivityId) -> Option<ActiveOperation> {
+        self.finish_with_summary(id, "done")
     }
 
-    pub fn finish_with_summary(
-        &mut self,
-        id: ActivityId,
-        summary: Option<&str>,
-    ) -> Option<ActiveOperation> {
+    fn finish_with_summary(&mut self, id: ActivityId, summary: &str) -> Option<ActiveOperation> {
         let operation = self.active.remove(&id)?;
         let result = ActivityResult {
             id,
             library: operation.library.clone(),
-            label: summary
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("{} complete", operation.label)),
+            label: summary.to_owned(),
             finished_at: now(),
             dismissed: false,
         };
@@ -564,7 +551,7 @@ impl ActivityManager {
         Some(operation)
     }
 
-    pub fn clear_messages(&mut self, library: &std::path::Path) {
+    fn clear_messages(&mut self, library: &std::path::Path) {
         self.results.retain(|item| item.library != library);
         for item in self.report_history.iter_mut().filter(|item| item.library == library) {
             item.dismissed = true;
@@ -590,7 +577,7 @@ impl ActivityManager {
         self.report_history.iter().filter(|item| item.library == library).collect()
     }
 
-    pub fn fail(
+    fn fail(
         &mut self,
         library: PathBuf,
         path: PathBuf,
@@ -624,7 +611,7 @@ impl ActivityManager {
         self.failures.get(&key).expect("inserted failure record")
     }
 
-    pub fn resolve(&mut self, key: &str) {
+    fn resolve(&mut self, key: &str) {
         let mut library = None;
         if let Some(record) = self.failures.get_mut(key) {
             record.resolved = true;
@@ -636,7 +623,7 @@ impl ActivityManager {
         }
     }
 
-    pub fn resolve_if_present(&mut self, key: &str) -> bool {
+    fn resolve_if_present(&mut self, key: &str) -> bool {
         let Some(library) = self.failures.get_mut(key).map(|record| {
             record.resolved = true;
             record.unread = false;
@@ -648,7 +635,7 @@ impl ActivityManager {
         true
     }
 
-    pub fn acknowledge(&mut self, library: &std::path::Path) {
+    fn acknowledge(&mut self, library: &std::path::Path) {
         for record in self
             .failures
             .values_mut()
@@ -699,7 +686,7 @@ impl ActivityManager {
 
 // Keep each state transition and its durable write on the same recording seam.
 impl ActivityManager {
-    pub fn begin_recorded(&mut self, library: PathBuf, kind: OperationKind, label: String) -> ActivityId {
+    fn begin_recorded(&mut self, library: PathBuf, kind: OperationKind, label: String) -> ActivityId {
         let id = self.begin(library, kind, label);
         if let Some(operation) = self.operation(id) {
             begin_report_async(operation.clone());
@@ -707,31 +694,23 @@ impl ActivityManager {
         id
     }
 
-    pub fn finish_recorded(&mut self, id: ActivityId, summary: Option<&str>) -> Option<ActiveOperation> {
+    /// Finish with `summary`. A saved operation shows "Saving report…" until
+    /// the persistence worker confirms the summary or reports it incomplete.
+    fn finish_recorded(&mut self, id: ActivityId, summary: &str) -> Option<ActiveOperation> {
         let active = self.operation(id)?.clone();
-        let label = summary.map(str::to_owned).unwrap_or_else(|| format!("{} complete", active.label));
-        let visible = if active.library.as_os_str().is_empty() { &label } else { "Saving report…" };
-        let operation = self.finish_with_summary(id, Some(visible))?;
-        finish_report_async(&operation, &label);
+        let visible = if active.library.as_os_str().is_empty() { summary } else { "Saving report…" };
+        let operation = self.finish_with_summary(id, visible)?;
+        finish_report_async(&operation, summary);
         Some(operation)
     }
 
-    pub fn set_result_label_recorded(&mut self, library: &std::path::Path, id: ActivityId, label: &str) {
-        if self.report_history.iter().any(|result| result.id == id && result.label.starts_with("Report incomplete")) {
-            return;
-        }
-        if self.set_result_label(id, label) {
-            update_summary_async(library.to_path_buf(), id, label.to_owned());
-        }
-    }
-
-    pub fn record_files(&self, id: ActivityId, files: Vec<ReportFile>) {
+    fn record_files(&self, id: ActivityId, files: Vec<ReportFile>) {
         if let Some(operation) = self.operation(id) {
             report_files_async(operation.library.clone(), id, files);
         }
     }
 
-    pub fn record_file(&mut self, id: ActivityId, file: ReportFile) -> bool {
+    fn record_file(&mut self, id: ActivityId, file: ReportFile) -> bool {
         let Some(operation) = self.operation(id).cloned() else { return false; };
         let failed = file.outcome.is_failed();
         if failed {
@@ -743,7 +722,7 @@ impl ActivityManager {
         failed
     }
 
-    pub fn fail_recorded(&mut self, library: PathBuf, path: PathBuf, reason: String,
+    fn fail_recorded(&mut self, library: PathBuf, path: PathBuf, reason: String,
         operation: OperationKind, kind: FailureKind, report_id: Option<ActivityId>) {
         let record = self.fail(library.clone(), path.clone(), reason.clone(), operation, kind).clone();
         persist_many_async(library, vec![record]);
@@ -752,28 +731,14 @@ impl ActivityManager {
         }
     }
 
-    pub fn fail_many_recorded(&mut self, library: PathBuf,
-        failures: &[(PathBuf, String, String)], operation: OperationKind, report_id: Option<ActivityId>) {
-        if failures.is_empty() { return; }
-        let records = failures.iter().map(|(path, reason, kind)| {
-            self.fail(library.clone(), path.clone(), reason.clone(), operation.clone(), kind.as_str().into()).clone()
-        }).collect();
-        persist_many_async(library, records);
-        if let Some(id) = report_id {
-            self.record_files(id, failures.iter().map(|(path, reason, _)| ReportFile {
-                path: path.clone(), outcome: FileOutcome::Failed, reason: reason.clone(),
-            }).collect());
-        }
-    }
-
-    pub fn resolve_recorded(&mut self, library: &std::path::Path, path: &std::path::Path,
+    fn resolve_recorded(&mut self, library: &std::path::Path, path: &std::path::Path,
         operation: OperationKind) {
         let key = failure_key(library, path, &operation);
         self.resolve(&key);
         resolve_async(library.to_path_buf(), key);
     }
 
-    pub fn resolve_photos_recorded(&mut self, library: &std::path::Path, paths: &[PathBuf]) {
+    fn resolve_photos_recorded(&mut self, library: &std::path::Path, paths: &[PathBuf]) {
         for path in paths {
             for operation in [OperationKind::Import, OperationKind::LibraryRefresh] {
                 self.resolve_if_present(&failure_key(library, path, &operation));
@@ -782,18 +747,18 @@ impl ActivityManager {
         resolve_photos_async(library.to_path_buf(), paths.to_vec());
     }
 
-    pub fn acknowledge_recorded(&mut self, library: &std::path::Path) {
+    fn acknowledge_recorded(&mut self, library: &std::path::Path) {
         self.acknowledge(library);
         acknowledge_async(library.to_path_buf());
     }
 
-    pub fn clear_messages_recorded(&mut self, library: &std::path::Path) {
+    fn clear_messages_recorded(&mut self, library: &std::path::Path) {
         self.clear_messages(library);
         dismiss_reports_async(library.to_path_buf());
         clear_notifications_async(library.to_path_buf());
     }
 
-    pub fn clear_history_recorded(&mut self, library: &std::path::Path) {
+    fn clear_history_recorded(&mut self, library: &std::path::Path) {
         self.clear_history(library);
         let _ = persist_sender().send(PersistMessage::ClearHistory(library.to_path_buf()));
     }
@@ -890,7 +855,7 @@ mod tests {
         manager.record_file(id, ReportFile {
             path: "/photos/a.jpg".into(), outcome: FileOutcome::Imported, reason: String::new(),
         });
-        manager.finish_recorded(id, Some("1 photo imported")).unwrap();
+        manager.finish_recorded(id, "1 photo imported").unwrap();
         assert_eq!(manager.results(&path)[0].label, "Saving report…");
         flush_persistence();
         let result = take_report_results(&path);
@@ -918,7 +883,7 @@ mod tests {
         manager.record_file(id, ReportFile {
             path: "/photos/b.jpg".into(), outcome: FileOutcome::Failed, reason: "bad data".into(),
         });
-        manager.finish_recorded(id, Some("1 photo imported")).unwrap();
+        manager.finish_recorded(id, "1 photo imported").unwrap();
         flush_persistence();
         let result = take_report_results(&path);
         assert_eq!(result, vec![(id, "1 photo imported".to_owned())]);

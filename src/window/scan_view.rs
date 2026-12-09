@@ -73,11 +73,13 @@ pub(super) enum ScanEffect {
         operation: super::activity::OperationKind,
         kind: super::activity::FailureKind,
     },
+    /// The job's next folder starts: begin its operation.
     ActivityBegin {
         name: String,
-        operation: String,
+        operation: super::activity::OperationKind,
     },
-    ActivityFinish,
+    /// The job's operation ends with this summary.
+    ActivityFinish(String),
     FailuresResolved {
         paths: Vec<PathBuf>,
     },
@@ -298,13 +300,21 @@ impl ScanView {
                     .and_then(|name| name.to_str())
                     .unwrap_or_else(|| root.to_str().unwrap_or("folder"));
                 let (activity_name, activity_operation) = match job.kind {
-                    Some(ScanJobKind::Import) => (format!("Importing {folder_name}"), "import"),
-                    Some(ScanJobKind::Maintenance) => ("Creating previews".to_owned(), "thumbnail"),
-                    _ => (format!("Refreshing {folder_name}"), "refresh"),
+                    Some(ScanJobKind::Import) => {
+                        (format!("Importing {folder_name}"), super::activity::OperationKind::Import)
+                    }
+                    Some(ScanJobKind::Maintenance) => (
+                        "Creating previews".to_owned(),
+                        super::activity::OperationKind::ThumbnailGeneration,
+                    ),
+                    _ => (
+                        format!("Refreshing {folder_name}"),
+                        super::activity::OperationKind::LibraryRefresh,
+                    ),
                 };
                 effects.push(ScanEffect::ActivityBegin {
                     name: activity_name,
-                    operation: activity_operation.to_owned(),
+                    operation: activity_operation,
                 });
                 effects.extend([
                     ScanEffect::StopButton(is_user_job),
@@ -533,11 +543,10 @@ impl ScanView {
                     ScanEffect::RefreshAvailability
                 });
                 effects.extend([
-                    ScanEffect::ActivityFinish,
+                    ScanEffect::ActivityFinish(message),
                     ScanEffect::RebuildFolderWatches,
                     ScanEffect::StopButton(false),
                     ScanEffect::Spinning(false),
-                    ScanEffect::Status(message),
                     ScanEffect::StatusVisible(true),
                     ScanEffect::HideProgressAfter(MESSAGE_HOLD),
                 ]);
@@ -673,8 +682,7 @@ impl ScanView {
         if kind == Some(ScanJobKind::Maintenance) && self.thumbnail_total == 0 {
             job.kind = None;
             effects.extend([
-                ScanEffect::ActivityFinish,
-                ScanEffect::Status("No previews need work".to_owned()),
+                ScanEffect::ActivityFinish("No previews need work".to_owned()),
                 ScanEffect::Spinning(false),
                 ScanEffect::StopButton(false),
                 ScanEffect::HideProgressAfter(MESSAGE_HOLD),
@@ -736,9 +744,8 @@ impl ScanView {
         // A scan may have catalogued new subfolders of a watched folder;
         // give them monitors too.
         effects.extend([
-            ScanEffect::ActivityFinish,
+            ScanEffect::ActivityFinish(message),
             ScanEffect::RebuildFolderWatches,
-            ScanEffect::Status(message),
             ScanEffect::StatusVisible(true),
             ScanEffect::HideProgressAfter(MESSAGE_HOLD),
         ]);
@@ -1043,7 +1050,7 @@ mod tests {
         effects
             .iter()
             .filter_map(|effect| match effect {
-                ScanEffect::Status(text) => Some(text.clone()),
+                ScanEffect::Status(text) | ScanEffect::ActivityFinish(text) => Some(text.clone()),
                 _ => None,
             })
             .collect()

@@ -129,7 +129,7 @@ struct BulkRecipeState {
     failed: usize,
     last_filename: String,
     notify: bool,
-    activity_id: Option<crate::window::activity::ActivityId>,
+    operation: Option<crate::window::activity::Operation>,
     history_event: Option<i64>,
 }
 
@@ -152,8 +152,12 @@ fn start_bulk_recipe_update(
     // Small pastes are instant; flashing the notification bar for them is
     // noise. Only selections larger than 9 photos get progress feedback.
     let notify = total > 9;
-    let activity_id = notify
-        .then(|| context.operation_progress.begin_tracked(activity::OperationKind::Other(name.to_owned()), name, total));
+    let operation = notify.then(|| {
+        context
+            .operation_progress
+            .activity()
+            .begin(activity::OperationKind::EditBatch, name, Some(total as u64))
+    });
     let state = Rc::new(RefCell::new(Some(BulkRecipeState {
         context: context.clone(),
         plan,
@@ -162,7 +166,7 @@ fn start_bulk_recipe_update(
         failed: 0,
         last_filename: String::new(),
         notify,
-        activity_id,
+        operation,
         history_event: None,
     })));
     glib::timeout_add_local(Duration::from_millis(1), move || {
@@ -171,13 +175,11 @@ fn start_bulk_recipe_update(
         };
         run_bulk_recipe_chunk(&mut work);
         let finished = work.index >= work.ids.len();
-        if let Some(activity_id) = work.activity_id {
-            work.context.operation_progress.update_tracked(
-                activity_id,
-                work.index.min(total),
-                total,
-                &work.last_filename,
-                work.failed,
+        if let Some(operation) = work.operation.as_ref() {
+            operation.progress(
+                work.index.min(total) as u64,
+                Some(total as u64),
+                work.failed as u64,
             );
         }
         if finished {
@@ -252,17 +254,17 @@ fn run_bulk_recipe_chunk(work: &mut BulkRecipeState) {
         );
         if let Err(error) = result {
             work.failed = work.failed.saturating_add(updates.len());
-            if let Some(id) = work.activity_id {
+            if let Some(operation) = work.operation.as_ref() {
                 let files = updates.iter().filter_map(|(photo_id, _)| db::photo(&work.context.connection.borrow(), *photo_id).ok().flatten())
                     .map(|photo| activity::ReportFile { path: photo.path.into(), outcome: crate::operation_outcome::FileOutcome::Failed, reason: error.to_string() }).collect();
-                work.context.operation_progress.record_tracked_files(id, files);
+                operation.files(files);
             }
             eprintln!("Could not apply bulk edit recipes: {error:#}");
         } else {
-            if let Some(id) = work.activity_id {
+            if let Some(operation) = work.operation.as_ref() {
                 let files = updates.iter().filter_map(|(photo_id, _)| db::photo(&work.context.connection.borrow(), *photo_id).ok().flatten())
                     .map(|photo| activity::ReportFile { path: photo.path.into(), outcome: crate::operation_outcome::FileOutcome::Updated, reason: String::new() }).collect();
-                work.context.operation_progress.record_tracked_files(id, files);
+                operation.files(files);
             }
             work.history_event = result.unwrap();
             photo_changed(
@@ -278,7 +280,7 @@ fn run_bulk_recipe_chunk(work: &mut BulkRecipeState) {
     work.index = end;
 }
 
-fn finish_bulk_recipe(work: BulkRecipeState, name: &'static str, total: usize) {
+fn finish_bulk_recipe(mut work: BulkRecipeState, name: &'static str, total: usize) {
     // Each slice showed its recipes; the end recounts and rebuilds once.
     photo_changed(
         &work.context,
@@ -303,12 +305,13 @@ fn finish_bulk_recipe(work: BulkRecipeState, name: &'static str, total: usize) {
     // Small selections skip the bar entirely, but failures still surface so
     // a broken paste never fails silently.
     if work.notify || work.failed > 0 {
-        let activity_id = work
-            .activity_id
-            .unwrap_or_else(|| work.context.operation_progress.begin_tracked(activity::OperationKind::Other(name.to_owned()), name, total));
-        work.context
-            .operation_progress
-            .finish_tracked(activity_id, &summary);
+        let operation = work.operation.take().unwrap_or_else(|| {
+            work.context
+                .operation_progress
+                .activity()
+                .begin(activity::OperationKind::EditBatch, name, Some(total as u64))
+        });
+        operation.finish(&summary);
     }
 }
 

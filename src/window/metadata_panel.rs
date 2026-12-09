@@ -667,10 +667,6 @@ impl MetadataPanel {
         panel
     }
     pub fn set_operation_progress(self: &Rc<Self>, progress: Rc<super::OperationProgressUi>) {
-        let weak = Rc::downgrade(self);
-        progress.stop().connect_clicked(move |_| {
-            if let Some(panel) = weak.upgrade() { panel.cancel_index(); }
-        });
         self.operation_progress.replace(Some(progress));
     }
     pub fn cancel_index(&self) {
@@ -1641,9 +1637,18 @@ impl MetadataPanel {
         let Some(path) = self.database.borrow().clone() else {
             return;
         };
-        if self.operation_progress.borrow().as_ref().is_some_and(|progress| progress.is_running()) { return; }
         let (cancel, receiver) = crate::metadata_index::start(path.clone());
-        let activity_id = self.operation_progress.borrow().as_ref().map(|progress| progress.begin_tracked(super::activity::OperationKind::MetadataIndex, "Indexing metadata", 0));
+        // Stop on this operation's Activity row sets only this index's flag.
+        let mut operation = self.operation_progress.borrow().as_ref().map(|progress| {
+            let operation = progress.activity().begin(
+                super::activity::OperationKind::MetadataIndex,
+                "Indexing metadata",
+                None,
+            );
+            let stop = cancel.clone();
+            operation.set_stop(None, Some(Rc::new(move || stop.store(true, AtomicOrdering::Relaxed))));
+            operation
+        });
         self.cancel.replace(Some(cancel));
         self.index_button.set_sensitive(false);
         self.cancel_button.set_visible(true);
@@ -1656,9 +1661,9 @@ impl MetadataPanel {
             };
             let mut latest = None;
             while let Ok(p) = receiver.try_recv() {
-                if let (Some(progress), Some(id)) = (panel.operation_progress.borrow().as_ref(), activity_id) {
+                if let Some(operation) = operation.as_ref() {
                     for (path, outcome, reason) in &p.outcomes {
-                        progress.record_tracked_file(id, path.clone(), outcome.clone(), reason.clone());
+                        operation.file(path.clone(), outcome.clone(), reason.clone());
                     }
                 }
                 latest = Some(p);
@@ -1666,8 +1671,8 @@ impl MetadataPanel {
             if let Some(p) = latest {
                 if *panel.database.borrow() != Some(path.clone()) {
                     panel.cancel_index();
-                    if let (Some(progress), Some(id)) = (panel.operation_progress.borrow().as_ref(), activity_id) {
-                        progress.finish_tracked(id, "Metadata indexing stopped on library switch");
+                    if let Some(operation) = operation.take() {
+                        operation.finish("Metadata indexing stopped on library switch");
                     }
                     panel.cancel.take();
                     panel.index_button.set_sensitive(true);
@@ -1688,16 +1693,17 @@ impl MetadataPanel {
                     p.updated,
                     p.skipped
                 ));
-                if let Some(progress) = panel.operation_progress.borrow().as_ref() {
-                    if p.finished {
-                        let summary = if let Some(error) = &p.error { error.clone() } else {
+                if p.finished {
+                    if let Some(operation) = operation.take() {
+                        let summary = if let Some(error) = &p.error {
+                            format!("Metadata indexing failed — {error}")
+                        } else {
                             format!("{} {} / {} · {} indexed · {} unavailable or changed", if p.cancelled { "Stopped" } else { "Finished" }, p.examined, p.total, p.updated, p.skipped)
                         };
-                        progress.finish("Indexing metadata", &summary);
-                        if p.error.is_none() { progress.hide_after(Duration::from_secs(3)); }
-                    } else {
-                        progress.update("Indexing metadata", p.examined, p.total, "", p.skipped);
+                        operation.finish(&summary);
                     }
+                } else if let Some(operation) = operation.as_ref() {
+                    operation.progress(p.examined as u64, Some(p.total as u64), p.skipped as u64);
                 }
                 if p.finished {
                     panel.cancel.take();

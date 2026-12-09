@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Architecture review for PIC: Activity notifications and operation reports</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+</script>
+<style>
+  .seam { border-style: dashed; }
+  .deep { background: linear-gradient(135deg, #0f172a, #1e293b); color: #f8fafc; }
+  .leak { color: #dc2626; }
+  code { font-size: 0.85em; background: #f1f5f9; padding: 0 3px; border-radius: 3px; }
+  .deep code { background: #334155; color: #f8fafc; }
+</style>
+</head>
+<body class="bg-stone-50 text-slate-900 font-sans">
+<main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+
+<header class="space-y-3">
+  <h1 class="text-3xl font-bold">PIC: Activity notifications architecture review (round nine)</h1>
+  <p class="text-sm text-slate-600 font-mono">feature/background-activity-system @ 9b348d5a · 2026-12-09 · follows candidates 55 (Operation recording) and 56 (File outcome) · numbering continues at 57</p>
+  <p class="text-slate-700">Scope: the Activity button, popover, Operation Report window, and the producers that feed them (scan, previews, SD import, export, bulk edits, metadata). Source: <code>docs/development/notifications.md</code>, checked against the code. Counts: <code>OperationProgressUi</code> has 39 public methods and <code>ActivityManager</code> 31 (19 raw plus 12 <code>*_recorded</code>). All 8 tests in <code>operation_progress.rs</code> need a display, so none run by default.</p>
+  <div class="flex flex-wrap gap-4 text-xs text-slate-600">
+    <span class="flex items-center gap-1"><span class="inline-block w-4 h-3 border border-slate-500"></span> module</span>
+    <span class="flex items-center gap-1"><span class="inline-block w-6 border-t-2 border-dashed border-slate-500"></span> seam</span>
+    <span class="flex items-center gap-1"><span class="leak font-bold">→</span> leakage / copied rule</span>
+    <span class="flex items-center gap-1"><span class="inline-block w-4 h-3 deep"></span> deep module</span>
+  </div>
+</header>
+
+<!-- Bugs -->
+<section class="rounded-xl border border-red-200 bg-red-50 p-6 space-y-2">
+  <h2 class="text-xl font-semibold text-red-800">Bugs found along the way (verified in source)</h2>
+  <ul class="list-disc pl-6 text-sm space-y-1 text-red-900">
+    <li><code>photo_mark_commands.rs:116</code> calls <code>finish("Could not update photos", …)</code>, but nothing begins an operation with that name. <code>finish</code> by name finds nothing, so a failed rating or favourite write is never shown in Activity; it is only logged.</li>
+    <li><code>begin_tracked</code> (<code>operation_progress.rs:1046</code>) clears the single shared cancel flag. If a second tracked operation starts after you press Stop, the first one is no longer cancelled.</li>
+    <li>Popover Retry is enabled for every failure kind once a scan handler exists (<code>operation_progress.rs:911–929</code>). Retry on an export, metadata or SD-import failure therefore rescans the photo's folder.</li>
+    <li>The Retry button in the report window's <code>append_row</code> (<code>operation_report.rs:468–477</code>) can never appear: failed rows return early at line 409.</li>
+  </ul>
+  <p class="text-xs text-red-800">Candidates 57 and 59 below remove the causes. Each bug can also be fixed on its own.</p>
+</section>
+
+<!-- Candidate 57 -->
+<article class="rounded-xl border border-slate-200 bg-white p-6 space-y-5 shadow-sm">
+  <div class="flex items-center justify-between">
+    <h2 class="text-2xl font-semibold">57 · One operation handle for producers</h2>
+    <span class="px-3 py-1 rounded-full bg-emerald-600 text-white text-sm font-semibold">Strong</span>
+  </div>
+  <p class="text-sm"><b>Files:</b> <code>window/operation_progress.rs</code>, <code>window/activity.rs</code>, <code>window/scan_view.rs</code>, <code>window/scan_view_widgets.rs</code>, <code>window/build.rs</code> (export, Stop), <code>sd_import.rs</code>, <code>window/photo_actions.rs</code>, <code>window/metadata_panel.rs</code>, <code>window/photo_mark_commands.rs</code>, <code>thumbnail.rs</code></p>
+  <div class="grid md:grid-cols-2 gap-4 text-sm">
+    <div><h3 class="font-semibold">Problem</h3><p>Producers reach <b>Operation recording</b> through six overlapping interfaces on <code>OperationProgressUi</code>:</p>
+      <ol class="list-[upper-alpha] pl-6"><li>tracked by id</li><li>tracked by name string</li><li>a single background slot for scans</li><li>a single thumbnail slot</li><li>a "preparing" spinner</li><li>one cancel flag shared by everything</li></ol>
+      <p>Failures are recorded three ways, each choosing the failure kind differently (guessed from text, typed, or as a string triple). Each producer has to know which slot it belongs in. The two bugs above (silent <code>finish</code> by name, Stop undone by a new operation) come straight from this.</p></div>
+    <div><h3 class="font-semibold">Solution</h3><p>Starting an operation returns a handle bound to its library, kind and id. Producers report progress, file outcomes and failures through the handle and end with a summary, a handoff, or cancellation. Each operation has its own cancel state, and Stop targets one operation by id. The "background" and "thumbnail" slots become ordinary handles kept by their owners (the scan timer). Kinds and failure kinds stay typed from producer to database. The no-op leftovers (<code>connect_dismiss</code>, <code>hide_after</code>, unused <code>_connection</code> parameters) go.</p></div>
+  </div>
+  <div class="text-sm"><h3 class="font-semibold">Benefits</h3><p><b>Leverage:</b> one small interface replaces about 25 producer-facing methods, and eight producers learn one pattern. <b>Locality:</b> lifecycle rules (only one finish, cancel scoped per operation, a failure always also written as a <b>File outcome</b> in its report) live in one module, not in each producer. <b>Tests:</b> the handle runs against <code>ActivityManager</code> without GTK, so "Stop survives a second operation" and "finish without begin is impossible" become plain unit tests.</p></div>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="border rounded-lg p-3"><p class="text-xs font-semibold text-slate-500 mb-2">BEFORE</p>
+<pre class="mermaid">
+flowchart LR
+  Scan[scan_view ScanEffect] -->|begin_background / set_status| UI
+  Thumb[scan timer polls thumbnail statics] -->|begin_thumbnail_activity / record_failure_batch| UI
+  Exp[export / SD import / bulk] -->|begin_tracked / record_tracked_file| UI
+  Meta[metadata_panel] -->|update by name + finish_tracked| UI
+  Marks[photo_mark_commands] -.->|finish by name: no-op| UI
+  Build[build.rs Stop + spinner] -->|cancel_flag / set_spinning| UI
+  UI[OperationProgressUi 39 methods] --> AM[ActivityManager]
+</pre></div>
+    <div class="border rounded-lg p-3"><p class="text-xs font-semibold text-slate-500 mb-2">AFTER</p>
+<pre class="mermaid">
+flowchart LR
+  P[every producer] -->|begin kind| H
+  subgraph deep[Operation recording]
+    H[Operation handle: progress · file · fail · finish · cancelled]
+    AM[ActivityManager]
+    H --> AM
+  end
+  AM -.->|changes| UI[OperationProgressUi: display + Stop only]
+</pre></div>
+  </div>
+</article>
+
+<!-- Candidate 58 -->
+<article class="rounded-xl border border-slate-200 bg-white p-6 space-y-5 shadow-sm">
+  <div class="flex items-center justify-between">
+    <h2 class="text-2xl font-semibold">58 · Activity view: what the popover shows, decided without GTK</h2>
+    <span class="px-3 py-1 rounded-full bg-emerald-600 text-white text-sm font-semibold">Strong</span>
+  </div>
+  <p class="text-sm"><b>Files:</b> <code>window/operation_progress.rs</code> (<code>render_activity_popover</code> 556–726, <code>update_indicator</code> 474–498, <code>append_result_row</code> 760–830), <code>window/activity.rs</code></p>
+  <div class="grid md:grid-cols-2 gap-4 text-sm">
+    <div><h3 class="font-semibold">Problem</h3><p>The popover's rules are written inside widget construction, including:</p>
+      <ul class="list-disc pl-6"><li>which result and which failure count as "recent"</li><li>when Show more and Clear appear</li><li>which of its two meanings Clear has</li><li>the "9+" badge and tooltip</li><li>title rewriting (<code>"Library refresh complete"</code> → "Library refreshed")</li><li>the <code>" · "</code> split into title and detail</li><li>the <code>"Report incomplete"</code> prefix, which does state work</li></ul>
+      <p>Each of these needs Xvfb to test, so the 8 tests here never run by default. Many recent commits on this branch ("Place Show more and Clear…", "Simplify activity history rows…", "Always open … in compact mode") changed exactly these rules.</p></div>
+    <div><h3 class="font-semibold">Solution</h3><p>A pure Activity view takes the manager's state for the open library plus the mode (recent or history) and returns a description of the popover:</p>
+      <ul class="list-disc pl-6"><li>sections</li><li>rows, with title, detail, time and available actions</li><li>footer buttons, with what each Clear does</li><li>badge text</li></ul>
+      <p>The GTK code only draws that description. A result carries a typed title, detail and report status (complete or incomplete), so nothing parses labels back out of strings.</p></div>
+  </div>
+  <div class="text-sm"><h3 class="font-semibold">Benefits</h3><p><b>Locality:</b> a change like "show Clear only when there is history" is one line in one module, next to its test. <b>Tests:</b> most of the 8 ignored display tests become plain tests that run by default. One display test stays, to check that the description is drawn. <b>Leverage:</b> the report window can reuse the same typed result for its header.</p></div>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="border rounded-lg p-3"><p class="text-xs font-semibold text-slate-500 mb-2">BEFORE: rules mixed into widgets</p>
+      <div class="border rounded p-3 space-y-1 text-xs">
+        <div class="font-semibold">render_activity_popover (≈170 lines)</div>
+        <div class="flex flex-wrap gap-1">
+          <span class="bg-slate-200 px-1">gtk::Box</span><span class="leak">take(1) recent</span><span class="bg-slate-200 px-1">Separator</span><span class="leak">Show more if …</span><span class="bg-slate-200 px-1">Button</span><span class="leak">Clear if …</span><span class="bg-slate-200 px-1">Label</span><span class="leak">split_once(" · ")</span><span class="leak">"… complete" → title</span><span class="bg-slate-200 px-1">AlertDialog</span><span class="leak">9+</span>
+        </div>
+        <div class="text-slate-500">tests: 8 × #[ignore] (Xvfb)</div>
+      </div></div>
+    <div class="border rounded-lg p-3"><p class="text-xs font-semibold text-slate-500 mb-2">AFTER: rules in a deep module, GTK draws</p>
+      <div class="flex gap-2 text-xs">
+        <div class="deep rounded p-3 flex-1 space-y-1"><div class="font-semibold">Activity view (pure)</div><div>state + mode → sections, rows, actions, footer, badge</div><div class="text-emerald-300">plain tests</div></div>
+        <div class="border-l-2 border-dashed border-slate-400"></div>
+        <div class="border rounded p-3 flex-1"><div class="font-semibold">popover adapter</div><div>draws rows, wires clicks</div><div class="text-slate-500">1 display test</div></div>
+      </div></div>
+  </div>
+</article>
+
+<!-- Candidate 59 -->
+<article class="rounded-xl border border-slate-200 bg-white p-6 space-y-5 shadow-sm">
+  <div class="flex items-center justify-between">
+    <h2 class="text-2xl font-semibold">59 · Failure actions: one place decides Locate, Open folder, Copy, Retry</h2>
+    <span class="px-3 py-1 rounded-full bg-amber-500 text-white text-sm font-semibold">Worth exploring</span>
+  </div>
+  <p class="text-sm"><b>Files:</b> <code>window/operation_progress.rs</code> 883–970, <code>window/operation_report.rs</code> 23, 360–365, 439–507, <code>window/scan_view_widgets.rs</code> 53–79</p>
+  <div class="grid md:grid-cols-2 gap-4 text-sm">
+    <div><h3 class="font-semibold">Problem</h3><p>The popover and the report window each build their row actions by hand, and they have drifted apart:</p>
+      <ul class="list-disc pl-6"><li><b>Open folder:</b> <code>gio::File::for_path</code> in the popover vs <code>source::file</code> in the report window, which matters for SMB/NFS.</li><li><b>Copy:</b> "Copy error" vs "Copy path".</li><li><b>Locate:</b> shown for exports in one, hidden in the other.</li><li><b>Retry:</b> the popover resolves the failure first; the report window doesn't.</li></ul>
+      <p>The mapping from operation kind to Retry action is known in five places: a kind check in the popover, a string match on <code>"import"|"refresh"|"thumbnail"</code> in the report window, and three others. This caused the "Retry rescans the folder" bug.</p></div>
+    <div><h3 class="font-semibold">Solution</h3><p>One module answers "for this failed file (path, operation kind, library), which actions exist and what does each do". Retry maps to one of three: thumbnail retry, scan-root retry, or none. Both views ask that module and draw the answer. In the popover, this plugs into candidate 58's row actions.</p></div>
+  </div>
+  <div class="text-sm"><h3 class="font-semibold">Benefits</h3><p><b>Locality:</b> one table says which operation kinds can Retry; it can't drift. <b>Tests:</b> "export failure has no Retry" and "network path opens through source::file" become plain tests. Smaller than 57 or 58, and a good first step if you'd rather fix the visible bugs first.</p></div>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="border rounded-lg p-3"><p class="text-xs font-semibold text-slate-500 mb-2">BEFORE</p>
+<pre class="mermaid">
+flowchart TB
+  Pop[popover failure row] -->|kind == Thumbnail?| R1[retry_thumbnail_failure]
+  Pop -->|else any kind| R2[scan handler: rescan folder]
+  Rep[report row] -->|"import|refresh|thumbnail"| R3[retry_for_report]
+  Pop --> O1[gio::File open folder]
+  Rep --> O2[source::file open folder]
+</pre></div>
+    <div class="border rounded-lg p-3"><p class="text-xs font-semibold text-slate-500 mb-2">AFTER</p>
+<pre class="mermaid">
+flowchart TB
+  Pop[popover row] --> FA
+  Rep[report row] --> FA
+  FA[Failure actions: kind → Retry · Locate · Open folder · Copy]
+  FA --> T[thumbnail retry]
+  FA --> S[scan-root retry]
+</pre></div>
+  </div>
+</article>
+
+<!-- Candidate 60 -->
+<article class="rounded-xl border border-slate-200 bg-white p-6 space-y-5 shadow-sm">
+  <div class="flex items-center justify-between">
+    <h2 class="text-2xl font-semibold">60 · Report store: one owner for the report schema and its persistence worker</h2>
+    <span class="px-3 py-1 rounded-full bg-amber-500 text-white text-sm font-semibold">Worth exploring</span>
+  </div>
+  <p class="text-sm"><b>Files:</b> <code>window/activity.rs</code> 13–330 (11-variant <code>PersistMessage</code>, ≈140-line worker <code>match</code>, globals <code>PERSIST_SENDER</code>, <code>REPORT_RESULTS</code>), <code>window/operation_report.rs</code> (<code>REPORT_FILE_QUERY</code>, header queries 314, 522, 610), <code>db.rs</code>, <code>db/core.rs:30</code></p>
+  <div class="grid md:grid-cols-2 gap-4 text-sm">
+    <div><h3 class="font-semibold">Problem</h3><p>About four files know the column names of <code>operation_reports</code>, <code>operation_report_files</code> and <code>activity_failures</code>. Outcome literals (<code>'failed'</code>, <code>'skipped'</code>, <code>'import','refresh'</code>) are repeated in SQL, outside <b>File outcome</b>. The worker is a global thread reached through six pass-through <code>*_async</code> functions. Finished summaries come back through a global mailbox that only the scan timer's 50 ms tick drains. <code>ActivityManager</code> can't be tested without that global worker, and <code>ActivityManager</code> tests depend on <code>flush_persistence()</code>.</p></div>
+    <div><h3 class="font-semibold">Solution</h3><p>A report store module owns the schema, all report and failure SQL (writes, pruning, loading, paging for the window, CSV rows) and the worker thread. <code>ActivityManager</code> talks to it through a small recorder interface. The SQLite worker is the production adapter, and an in-memory recorder serves tests. That makes two adapters, so it is a real seam. Results come back through a channel the UI owns, not a global mailbox.</p></div>
+  </div>
+  <div class="text-sm"><h3 class="font-semibold">Benefits</h3><p><b>Locality:</b> a schema change touches one module. <b>Tests:</b> manager logic (retention, clear, unread) runs against the in-memory recorder with no file or thread. Store tests run against an in-memory <code>Connection</code>. <b>Risk:</b> this area was just stabilised (incomplete-report handling, transactions), so its value is mostly for the next schema change. That's why it isn't marked Strong.</p></div>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="border rounded-lg p-3"><p class="text-xs font-semibold text-slate-500 mb-2">BEFORE: SQL spread over four files</p>
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <div class="border rounded p-2">activity.rs<br><span class="leak">writes · prune · load · 'failed'</span></div>
+        <div class="border rounded p-2">operation_report.rs<br><span class="leak">REPORT_FILE_QUERY · 'skipped'</span></div>
+        <div class="border rounded p-2">db.rs / db/core.rs<br>DDL · migration</div>
+        <div class="border rounded p-2">globals<br><span class="leak">PERSIST_SENDER · REPORT_RESULTS</span></div>
+      </div></div>
+    <div class="border rounded-lg p-3"><p class="text-xs font-semibold text-slate-500 mb-2">AFTER</p>
+      <div class="flex gap-2 text-xs items-stretch">
+        <div class="border rounded p-2 flex-1">ActivityManager</div>
+        <div class="border-l-2 border-dashed border-slate-400 px-1 self-center">recorder</div>
+        <div class="deep rounded p-2 flex-1">Report store<br>schema · SQL · worker<br><span class="text-emerald-300">SQLite adapter + in-memory adapter</span></div>
+      </div></div>
+  </div>
+</article>
+
+<!-- Candidate 61 -->
+<article class="rounded-xl border border-slate-200 bg-white p-6 space-y-5 shadow-sm">
+  <div class="flex items-center justify-between">
+    <h2 class="text-2xl font-semibold">61 · Library-scoped activity state</h2>
+    <span class="px-3 py-1 rounded-full bg-slate-500 text-white text-sm font-semibold">Speculative</span>
+  </div>
+  <p class="text-sm"><b>Files:</b> <code>window/activity.rs</code> (12 <code>library ==</code> filters, 568–690), <code>window/operation_progress.rs</code> (5 <code>activity_library</code> comparisons), persistence guards for an empty library path (256–290, 713), <code>window/metadata_panel.rs:1667</code></p>
+  <div class="grid md:grid-cols-2 gap-4 text-sm">
+    <div><h3 class="font-semibold">Problem</h3><p><code>ActivityManager</code> holds every library's state and filters by path on each query. Every UI call re-reads <code>activity_library</code> to pass it in. On a library switch, the background and thumbnail operations are finished but tracked operations aren't. The popover's Locate and Copy have no library check; the report window's do.</p></div>
+    <div><h3 class="font-semibold">Solution</h3><p>Keep one activity state per open library and swap it when the library switches. Operations still running belong to their library's state until they finish.</p></div>
+  </div>
+  <div class="text-sm"><h3 class="font-semibold">Benefits</h3><p>About 20 scattered checks go away. <b>Why speculative:</b> the hard part is work that outlives a switch (export to the old library), and candidate 57's handle carries its library anyway. Reconsider after 57.</p></div>
+  <div class="grid md:grid-cols-2 gap-4 text-xs">
+    <div class="border rounded-lg p-3"><p class="font-semibold text-slate-500 mb-2">BEFORE</p><div class="border rounded p-2">ActivityManager {all libraries}<br><span class="leak">filter(library ==) × 12 · UI checks × 5 · empty-path guards × 6</span></div></div>
+    <div class="border rounded-lg p-3"><p class="font-semibold text-slate-500 mb-2">AFTER</p><div class="deep rounded p-2">Activity state for one library, swapped on switch</div></div>
+  </div>
+</article>
+
+<section class="rounded-xl deep p-6 space-y-3">
+  <h2 class="text-2xl font-semibold">Top recommendation: 57, one operation handle</h2>
+  <p>It has the most <b>leverage</b>: eight producers and about 25 methods collapse to one small interface. It removes the cause of two real bugs (Stop undone by a new operation; a mark-write failure silently dropped) and keeps kinds typed from producer to database. It also makes 58 easier, because the view then reads one consistent state instead of slot flags (<code>preparing</code>, <code>last_background_result</code>, <code>running</code>).</p>
+  <p>If you'd rather start smaller, <b>59</b> fixes the visible Retry and Open-folder drift in about a day's work. Then do 57.</p>
+  <p class="text-sm text-slate-300">Not re-proposed: 55 (Operation recording seam) and 56 (File outcome) are already done on this branch.</p>
+</section>
+
+</main>
+</body>
+</html>

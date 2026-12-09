@@ -583,7 +583,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let context_menu_host: Rc<RefCell<Option<glib::WeakRef<gtk::Overlay>>>> =
         Rc::new(RefCell::new(None));
     let operation_progress = OperationProgressUi::new();
-    operation_progress.load_failures(&connection.borrow());
+    operation_progress.show_library(&connection.borrow());
     {
         let (located_sender, located_receiver) = std::sync::mpsc::channel::<(i64, i64)>();
         let sender = located_sender.clone();
@@ -1284,7 +1284,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
 
     crate::startup_trace::mark("actions_configured", Some(build_started));
     let refresh_status_spinner = operation_progress.clone();
-    let refresh_status_stop = operation_progress.stop().clone();
 
     let grid_scroll = gtk::ScrolledWindow::new();
     grid_scroll.set_vexpand(true);
@@ -4592,32 +4591,39 @@ enum ExportProgressMessage {
     File { path: std::path::PathBuf, outcome: crate::operation_outcome::FileOutcome, reason: String },
     Update {
         done: usize,
-        filename: String,
         failed: usize,
     },
     Done(crate::edit::export_batch::BatchExportOutcome),
 }
 
 fn watch_export_progress(
-    progress: Rc<OperationProgressUi>,
+    operation: activity::Operation,
     receiver: std::sync::mpsc::Receiver<ExportProgressMessage>,
     total: usize,
-    activity_id: crate::window::activity::ActivityId,
 ) {
+    let mut operation = Some(operation);
     glib::timeout_add_local(Duration::from_millis(80), move || {
-        let mut flow = glib::ControlFlow::Continue;
-        while let Ok(message) = receiver.try_recv() {
+        loop {
+            let message = match receiver.try_recv() {
+                Ok(message) => message,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if let Some(export) = operation.take() {
+                        export.finish("Export failed — the export stopped unexpectedly");
+                    }
+                    return glib::ControlFlow::Break;
+                }
+            };
             match message {
                 ExportProgressMessage::File { path, outcome, reason } => {
-                    progress.record_tracked_file(activity_id, path, outcome, reason);
+                    if let Some(export) = operation.as_ref() {
+                        export.file(path, outcome, reason);
+                    }
                 }
-                ExportProgressMessage::Update {
-                    done,
-                    filename,
-                    failed,
-                    ..
-                } => {
-                    progress.update_tracked(activity_id, done, total, &filename, failed);
+                ExportProgressMessage::Update { done, failed } => {
+                    if let Some(export) = operation.as_ref() {
+                        export.progress(done as u64, Some(total as u64), failed as u64);
+                    }
                 }
                 ExportProgressMessage::Done(outcome) => {
                     let cancelled = outcome
@@ -4628,6 +4634,11 @@ fn watch_export_progress(
                         format!(
                             "Export stopped — {} exported · {} skipped · {} failed",
                             outcome.exported, outcome.skipped, outcome.failed
+                        )
+                    } else if outcome.exported == 0 && outcome.failed > 0 {
+                        format!(
+                            "Export failed — {} failed · {} skipped",
+                            outcome.failed, outcome.skipped
                         )
                     } else if outcome.failed == 0 && outcome.skipped == 0 {
                         format!("Export complete — {} exported", outcome.exported)
@@ -4644,13 +4655,23 @@ fn watch_export_progress(
                     for error in outcome.errors.iter().take(5) {
                         eprintln!("Export issue: {error}");
                     }
-                    progress.finish_tracked(activity_id, &summary);
-                    flow = glib::ControlFlow::Break;
+                    if let Some(export) = operation.take() {
+                        export.finish(&summary);
+                    }
+                    return glib::ControlFlow::Break;
                 }
             }
         }
-        flow
     });
+}
+
+/// Begin an export operation whose Stop sets its own token.
+fn begin_export(progress: &OperationProgressUi, total: usize) -> activity::Operation {
+    let export = progress
+        .activity()
+        .begin(activity::OperationKind::Export, "Exporting photos", Some(total as u64));
+    export.set_stop(None, None);
+    export
 }
 
 fn start_photo_export_folder(
@@ -4663,10 +4684,10 @@ fn start_photo_export_folder(
     replace_existing: bool,
 ) {
     let total = jobs.len();
-    let activity_id = progress.begin_tracked(activity::OperationKind::Export, "Exporting photos", total);
-    let cancel = progress.cancel_flag();
+    let export = begin_export(&progress, total);
+    let cancel = export.cancel_token();
     let (sender, receiver) = std::sync::mpsc::channel();
-    watch_export_progress(progress, receiver, total, activity_id);
+    watch_export_progress(export, receiver, total);
     std::thread::spawn(move || {
         let outcome = crate::edit::export_batch::run_batch_export_with_workers_and_overwrite_reported(
             &jobs,
@@ -4677,12 +4698,8 @@ fn start_photo_export_folder(
             crate::edit::export_batch::DEFAULT_BATCH_EXPORT_WORKERS,
             replace_existing,
             |job| crate::edit::export_batch::render_job(job),
-            |done, _total, filename, failed| {
-                let _ = sender.send(ExportProgressMessage::Update {
-                    done,
-                    filename: filename.to_string(),
-                    failed,
-                });
+            |done, _total, _filename, failed| {
+                let _ = sender.send(ExportProgressMessage::Update { done, failed });
             },
             |path, outcome, reason| {
                 let _ = sender.send(ExportProgressMessage::File { path, outcome, reason });
@@ -4702,12 +4719,11 @@ fn start_photo_export_single(
     format: crate::edit::export_batch::ExportFormat,
     replace_existing: bool,
 ) {
-    let activity_id = progress.begin_tracked(activity::OperationKind::Export, "Exporting photos", 1);
-    let cancel = progress.cancel_flag();
+    let export = begin_export(&progress, 1);
+    let cancel = export.cancel_token();
     let (sender, receiver) = std::sync::mpsc::channel();
-    watch_export_progress(progress, receiver, 1, activity_id);
+    watch_export_progress(export, receiver, 1);
     std::thread::spawn(move || {
-        let file_name = job.file_name.clone();
         let outcome = if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             crate::edit::export_batch::BatchExportOutcome {
                 errors: vec!["cancelled".into()],
@@ -4757,7 +4773,6 @@ fn start_photo_export_single(
         };
         let _ = sender.send(ExportProgressMessage::Update {
             done: 1,
-            filename: file_name,
             failed: outcome.failed,
         });
         if outcome.exported > 0 {
@@ -5223,21 +5238,13 @@ fn start_photo_export_single(
     {
         let job = scan_job.clone();
         let refresh = refresh.downgrade();
-        let stop = refresh_status_stop.clone();
-        let progress = operation_progress.clone();
         // Includes preparation and cancellation acknowledgement, not merely
         // the time an individual folder worker is active.
         glib::timeout_add_local(Duration::from_millis(50), move || {
             let Some(refresh) = refresh.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            let job = job.borrow();
-            let busy = job.kind.is_some();
-            let exporting = progress.is_running();
-            refresh.set_sensitive(!busy);
-            let can_stop = (busy && !job.stop_requested)
-                || (exporting && !progress.is_cancelled());
-            stop.set_sensitive(can_stop);
+            refresh.set_sensitive(job.borrow().kind.is_none());
             glib::ControlFlow::Continue
         });
     }
@@ -5286,10 +5293,6 @@ fn start_photo_export_single(
             }
             if scan_job.borrow().kind.is_some() {
                 
-                operation_progress.set_status("Refresh already running…");
-                operation_progress.set_spinning(true);
-                operation_progress.present();
-                operation_progress.set_stop_available(true);
                 return;
             }
             // A full Refresh All may still have a background availability/sidebar
@@ -5297,10 +5300,10 @@ fn start_photo_export_single(
             // while a targeted folder refresh is starting.
             refresh.set_sensitive(false);
             invalidate_availability_refreshes();
-            operation_progress.set_status(&format!("Refreshing {}…", crate::source::filename(&path)));
-            operation_progress.set_spinning(true);
-            operation_progress.present();
-            operation_progress.set_stop_available(true);
+            let activity = operation_progress.activity();
+            activity.set_preparing(true);
+            activity.set_preparing_status(&format!("Refreshing {}…", crate::source::filename(&path)));
+            activity.set_preparing_stoppable(true);
             let generation = {
                 let mut job = scan_job.borrow_mut();
                 job.authorize_photo_scan(reason)
@@ -5374,8 +5377,9 @@ fn start_photo_export_single(
             // The thumbnail worker may finish its current decoder batch before
             // it reports cancellation. Hide/disable Stop immediately so the
             // user sees that the request was accepted.
-            refresh_status_progress.set_stop_available(false);
-            refresh_status_progress.set_status(if matches!(job.kind, Some(ScanJobKind::Refresh | ScanJobKind::FolderRefresh)) {
+            let activity = refresh_status_progress.activity();
+            activity.set_preparing_stoppable(false);
+            activity.set_preparing_status(if matches!(job.kind, Some(ScanJobKind::Refresh | ScanJobKind::FolderRefresh)) {
                 "Stopping refresh…"
             } else { "Stopping scan…" });
             for root in job.active_root.iter().chain(job.pending.iter()) {
@@ -5387,25 +5391,9 @@ fn start_photo_export_single(
             job.resume_roots.clear();
         })
     };
-    let cancel_current: Rc<dyn Fn()> = {
-        let cancel = cancel_scan_job.clone();
-        let progress = operation_progress.clone();
-        let scan_job = scan_job.clone();
-        Rc::new(move || {
-            if progress.is_running() {
-                progress.request_cancel();
-            } else if scan_job.borrow().kind.is_none()
-                && crate::thumbnail::priority_pending_count() > 0
-            {
-                scan_job.borrow_mut().stop_requested = true;
-                crate::thumbnail::cancel_priority_generation();
-                progress.request_thumbnail_stop();
-            } else {
-                cancel();
-            }
-        })
-    };
-    operation_progress.set_stop_handler(cancel_current.clone());
+    // Each operation's row stops only that operation; the preparation row
+    // (before a scan's first folder starts) stops the scan job.
+    operation_progress.activity().set_preparing_stop(cancel_scan_job.clone());
 
     // Recover existing indexed photos at startup, on mount changes, or after
     // manual Refresh. Offline drives may stay disconnected for hours; leave
@@ -5450,10 +5438,10 @@ fn start_photo_export_single(
             let control = scanner::ScanControl::default();
             job.active_root = None;
             job.active = Some(control.clone());
-            operation_progress.set_status("Checking previews…");
-            operation_progress.set_spinning(true);
-            operation_progress.set_stop_available(true);
-            operation_progress.present();
+            let activity = operation_progress.activity();
+            activity.set_preparing(true);
+            activity.set_preparing_status("Checking previews…");
+            activity.set_preparing_stoppable(true);
             spawn_thumbnail_recovery(
                 photos,
                 startup_paths.clone(),
@@ -5722,9 +5710,6 @@ fn start_photo_export_single(
             
         } else if scan_job_for_refresh.borrow().kind.is_some() {
             
-            operation_progress_for_refresh_click.set_status("Refresh already running…");
-            operation_progress_for_refresh_click.set_spinning(true);
-            operation_progress_for_refresh_click.set_stop_available(true);
             return;
         }
         button.set_sensitive(false);
@@ -5733,10 +5718,10 @@ fn start_photo_export_single(
         // pass over the entire 66k-photo library immediately after repeated
         // refreshes can monopolize the app. Startup/mount recovery remains.
         recovery_requested_for_refresh.set(false);
-        operation_progress_for_refresh_click.set_status("Refreshing library…");
-        operation_progress_for_refresh_click.set_spinning(true);
-        operation_progress_for_refresh_click.present();
-        operation_progress_for_refresh_click.set_stop_available(true);
+        let activity = operation_progress_for_refresh_click.activity();
+        activity.set_preparing(true);
+        activity.set_preparing_status("Refreshing library…");
+        activity.set_preparing_stoppable(true);
         
 
         let generation = {
@@ -5770,6 +5755,7 @@ fn start_photo_export_single(
         scan_receiver,
         refresh_prepare_receiver,
         start_next_scan: start_next_scan.clone(),
+        cancel_scan_job: cancel_scan_job.clone(),
         start_thumbnail_recovery,
         availability_refresh: availability_refresh.clone(),
         rebuild_folder_watches: rebuild_folder_watches.clone(),
@@ -5895,14 +5881,14 @@ fn start_photo_export_single(
             invalidate_pending_grid_navigation();
             gallery.cancel_folder_destination_hold();
             invalidate_availability_refreshes();
-            refresh_status_spinner.set_spinning(false);
-            refresh_status_spinner.set_stop_available(false);
+            refresh_status_spinner.activity().set_preparing(false);
+            refresh_status_spinner.activity().set_preparing_stoppable(false);
             lightbox.close();
             compare_for_switch.end();
 
             let (library, new_connection) = db::select_library(id)
                 .map_err(|error| format!("{error:#}"))?;
-            operation_progress.load_failures(&new_connection);
+            operation_progress.show_library(&new_connection);
             crate::edit::overlay_store::copy_library_overlays_in_background(library.path.clone());
             crate::startup_trace::mark("switch_database_open", Some(switch_started));
             db::delete_setting(&new_connection,db::filters::SETTING).map_err(|error|error.to_string())?;

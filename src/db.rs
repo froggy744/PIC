@@ -97,6 +97,16 @@ CREATE TABLE IF NOT EXISTS recently_edited (
   event_id INTEGER NOT NULL REFERENCES editing_events(id),
   edited_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS activity_failures (
+  failure_key TEXT PRIMARY KEY NOT NULL,
+  path TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  timestamp INTEGER NOT NULL,
+  unread INTEGER NOT NULL DEFAULT 1,
+  resolved INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS collage_projects (
   photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
   draft TEXT NOT NULL

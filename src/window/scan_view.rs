@@ -67,6 +67,20 @@ pub(super) enum ScanEffect {
     ShowProgress,
     /// Set the status label.
     Status(String),
+    Failure {
+        path: PathBuf,
+        reason: String,
+        operation: String,
+        kind: String,
+    },
+    ActivityBegin {
+        name: String,
+        operation: String,
+    },
+    ActivityFinish,
+    FailuresResolved {
+        paths: Vec<PathBuf>,
+    },
     /// Show (`true`) or hide the status box.
     StatusVisible(bool),
     Spinning(bool),
@@ -223,9 +237,7 @@ impl ScanView {
         let quiet = !self.network_scan && !job.stop_requested && self.thumbnail_total == 0;
         if quiet && priority_pending > 0 {
             vec![
-                ScanEffect::Status(format!(
-                    "Creating visible thumbnails ({priority_pending} queued)"
-                )),
+                ScanEffect::Status("Creating visible thumbnails…".to_owned()),
                 ScanEffect::StatusVisible(true),
             ]
         } else if quiet && priority_completions > 0 {
@@ -285,6 +297,15 @@ impl ScanView {
                     .file_name()
                     .and_then(|name| name.to_str())
                     .unwrap_or_else(|| root.to_str().unwrap_or("folder"));
+                let (activity_name, activity_operation) = match job.kind {
+                    Some(ScanJobKind::Import) => (format!("Importing {folder_name}"), "import"),
+                    Some(ScanJobKind::Maintenance) => ("Creating previews".to_owned(), "thumbnail"),
+                    _ => (format!("Refreshing {folder_name}"), "refresh"),
+                };
+                effects.push(ScanEffect::ActivityBegin {
+                    name: activity_name,
+                    operation: activity_operation.to_owned(),
+                });
                 effects.extend([
                     ScanEffect::StopButton(is_user_job),
                     ScanEffect::Status(format!("Scanning {folder_name}…")),
@@ -347,6 +368,12 @@ impl ScanView {
                 effects.push(ScanEffect::PhotosChanged(photos.clone()));
             }
             ScanEvent::PhotosIndexed { photos, counts } => {
+                effects.push(ScanEffect::FailuresResolved {
+                    paths: photos
+                        .iter()
+                        .map(|indexed| PathBuf::from(&indexed.photo.path))
+                        .collect(),
+                });
                 self.scan_count += photos.len();
                 self.photos_since_sidebar_update += photos.len();
                 self.pending_sidebar_counts = Some(*counts);
@@ -447,6 +474,32 @@ impl ScanView {
                 }
             }
             ScanEvent::Failed { path, error } => {
+                let operation = match job.kind {
+                    Some(ScanJobKind::Import) => "import",
+                    Some(ScanJobKind::Maintenance) => "thumbnail",
+                    _ => "refresh",
+                };
+                let lower = error.to_lowercase();
+                let failure_kind = if lower.contains("offline") || lower.contains("not mounted") {
+                    "offline"
+                } else if lower.contains("no such file") || lower.contains("not found") {
+                    "missing"
+                } else if lower.contains("corrupt")
+                    || lower.contains("decode")
+                    || lower.contains("invalid image")
+                {
+                    "corrupt"
+                } else if lower.contains("cancel") {
+                    "cancelled"
+                } else {
+                    "processing"
+                };
+                effects.push(ScanEffect::Failure {
+                    path: path.clone(),
+                    reason: error.clone(),
+                    operation: operation.to_owned(),
+                    kind: failure_kind.to_owned(),
+                });
                 effects.push(ScanEffect::Trace(ScanTrace::Failed {
                     path: path.clone(),
                     error: error.clone(),
@@ -491,6 +544,7 @@ impl ScanView {
                     ScanEffect::RefreshAvailability
                 });
                 effects.extend([
+                    ScanEffect::ActivityFinish,
                     ScanEffect::RebuildFolderWatches,
                     ScanEffect::StopButton(false),
                     ScanEffect::Spinning(false),
@@ -630,6 +684,7 @@ impl ScanView {
         if kind == Some(ScanJobKind::Maintenance) && self.thumbnail_total == 0 {
             job.kind = None;
             effects.extend([
+                ScanEffect::ActivityFinish,
                 ScanEffect::Status("No previews need work".to_owned()),
                 ScanEffect::Spinning(false),
                 ScanEffect::StopButton(false),
@@ -692,6 +747,7 @@ impl ScanView {
         // A scan may have catalogued new subfolders of a watched folder;
         // give them monitors too.
         effects.extend([
+            ScanEffect::ActivityFinish,
             ScanEffect::RebuildFolderWatches,
             ScanEffect::Status(message),
             ScanEffect::StatusVisible(true),
@@ -1061,7 +1117,11 @@ mod tests {
             path: "/a.jpg".into(),
             error: "bad".into(),
         };
-        step(&mut view, &mut job, 7, &failed, &facts, now);
+        let failure_effects = step(&mut view, &mut job, 7, &failed, &facts, now);
+        assert!(failure_effects.iter().any(|effect| matches!(effect,
+            ScanEffect::Failure { path, reason, operation, kind }
+                if path == std::path::Path::new("/a.jpg") && reason == "bad" && operation == "import" && kind == "processing"
+        )));
         assert_eq!(
             statuses(&step(&mut view, &mut job, 7, &failed, &facts, now)),
             ["Scanning… some files failed"]
@@ -2612,7 +2672,7 @@ mod tests {
         let mut job = job(ScanJobKind::Import);
         assert_eq!(
             statuses(&view.begin_tick(&job, 3, 0)),
-            ["Creating visible thumbnails (3 queued)"]
+            ["Creating visible thumbnails…"]
         );
         assert!(matches!(
             view.begin_tick(&job, 0, 2)[..],

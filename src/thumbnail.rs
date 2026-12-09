@@ -44,6 +44,7 @@ type PriorityQueue = (Mutex<VecDeque<PriorityRequest>>, Condvar);
 static PRIORITY_QUEUE: OnceLock<Arc<PriorityQueue>> = OnceLock::new();
 static PRIORITY_PENDING: OnceLock<Mutex<HashMap<PathBuf, ThumbnailWorkState>>> = OnceLock::new();
 static PRIORITY_COMPLETIONS: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
+static PRIORITY_FAILURES: OnceLock<Mutex<Vec<(PathBuf, String, &'static str)>>> = OnceLock::new();
 // The canonical cache path does not encode thumbnail quality, and the cache is
 // shared by every library. A library with High quality off can therefore leave
 // a 320 px file that a High quality library would otherwise reuse forever.
@@ -264,6 +265,15 @@ pub fn request_priority(path: String, mtime: Option<i64>, size_bytes: Option<i64
     request_priority_impl(path, mtime, size_bytes, visible, false);
 }
 
+pub fn retry_priority(path: String) {
+    std::thread::spawn(move || {
+        if let Ok(destination) = cache_path(&path, None, None) {
+            let _ = fs::remove_file(destination.with_extension("failed"));
+        }
+        request_priority_impl(path, None, None, true, false);
+    });
+}
+
 /// Replace a cache entry that is smaller than the High quality setting.
 ///
 /// The canonical cache path is shared by every library, so a 320 px file
@@ -461,6 +471,14 @@ pub fn take_priority_completions() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+pub fn take_priority_failures() -> Vec<(PathBuf, String, &'static str)> {
+    PRIORITY_FAILURES
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .map(|mut failures| std::mem::take(&mut *failures))
+        .unwrap_or_default()
+}
+
 pub fn priority_pending_count() -> usize {
     PRIORITY_PENDING
         .get_or_init(|| Mutex::new(HashMap::new()))
@@ -480,9 +498,9 @@ mod color;
 #[cfg(test)]
 mod raw_quality;
 mod raw_source;
-pub use raw_source::{NoticeSurface, SourceProvenance};
 #[cfg(test)]
 pub use raw_source::RawFailure;
+pub use raw_source::{NoticeSurface, SourceProvenance};
 include!("thumbnail/decoders.rs");
 include!("thumbnail/batch.rs");
 include!("thumbnail/scene2.rs");
@@ -815,6 +833,7 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
                 let failure_marker = destination.with_extension("failed");
                 let _pending_guard = PendingGuard(destination.clone());
                 let deadline = started + PRIORITY_HANDOFF_TIMEOUT;
+                let mut failure_reason = None;
                 crate::thumbnail_trace::event(&path, "generation_worker", "start");
                 while (!destination.is_file() || priority_upgrade_marked(&destination))
                     && !known_decode_failure(&path, &destination)
@@ -826,7 +845,8 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
                         std::thread::sleep(std::time::Duration::from_millis(25));
                         continue;
                     }
-                    if create(&path, mtime, size_bytes).is_err() {
+                    if let Err(error) = create(&path, mtime, size_bytes) {
+                        failure_reason = Some(format!("{error:#}"));
                         break;
                     }
                     if destination.is_file()
@@ -860,6 +880,30 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
                     // The upgrade did not produce a file, so the photo may
                     // ask for it again later.
                     forget_quality_upgrade_attempt(&destination);
+                    if failure_marker.is_file()
+                        || known_decode_failure(&path, &destination)
+                        || failure_reason.is_some()
+                    {
+                        if let Ok(mut failures) = PRIORITY_FAILURES
+                            .get_or_init(|| Mutex::new(Vec::new()))
+                            .lock()
+                        {
+                            let source = Path::new(&path);
+                            let kind = if !source.exists() {
+                                "missing"
+                            } else if known_decode_failure(&path, &destination) {
+                                "corrupt"
+                            } else {
+                                "processing"
+                            };
+                            failures.push((
+                                PathBuf::from(&path),
+                                failure_reason
+                                    .unwrap_or_else(|| "Thumbnail generation failed".to_owned()),
+                                kind,
+                            ));
+                        }
+                    }
                 }
             });
         }

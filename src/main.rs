@@ -132,6 +132,7 @@ fn main() {
         // `open`; a second launch hands them to the running instance.
         gio::ApplicationFlags::HANDLES_OPEN,
     );
+    application.connect_shutdown(|_| window::shutdown_activity_persistence());
     startup_trace::mark("application_created", None);
     application.connect_open(|application, files, _hint| {
         // Build or present the main window exactly as a plain launch does,

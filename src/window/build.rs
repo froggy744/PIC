@@ -583,6 +583,29 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let context_menu_host: Rc<RefCell<Option<glib::WeakRef<gtk::Overlay>>>> =
         Rc::new(RefCell::new(None));
     let operation_progress = OperationProgressUi::new();
+    operation_progress.load_failures(&connection.borrow());
+    {
+        let database = db::connection_path(&connection.borrow()).unwrap_or_default();
+        let (located_sender, located_receiver) = std::sync::mpsc::channel::<(i64, i64)>();
+        let sender = located_sender.clone();
+        let database_for_lookup = database.clone();
+        operation_progress.set_locate_handler(Rc::new(move |path| {
+            let sender = sender.clone();
+            let database = database_for_lookup.clone();
+            std::thread::spawn(move || {
+                let Ok(connection) = db::open_existing(&database) else { return };
+                let Ok(Some(photo)) = db::photo_by_path(&connection, &path.to_string_lossy()) else { return };
+                if let Some(folder_id) = photo.folder_id { let _ = sender.send((folder_id, photo.id)); }
+            });
+        }));
+        let navigate = navigate_to_folder.clone();
+        glib::timeout_add_local(Duration::from_millis(50), move || {
+            while let Ok((folder_id, photo_id)) = located_receiver.try_recv() {
+                navigate(folder_id, photo_id);
+            }
+            glib::ControlFlow::Continue
+        });
+    }
     let action_context = PhotoActionContext {
         connection: connection.clone(),
         gallery: gallery_for_actions.clone(),
@@ -5894,6 +5917,7 @@ fn start_photo_export_single(
 
             let (library, new_connection) = db::select_library(id)
                 .map_err(|error| format!("{error:#}"))?;
+            operation_progress.load_failures(&new_connection);
             crate::edit::overlay_store::copy_library_overlays_in_background(library.path.clone());
             crate::startup_trace::mark("switch_database_open", Some(switch_started));
             db::delete_setting(&new_connection,db::filters::SETTING).map_err(|error|error.to_string())?;

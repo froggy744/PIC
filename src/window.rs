@@ -45,6 +45,10 @@ mod photo_change_widgets;
 mod photo_mark_commands;
 mod photo_marks;
 mod photo_list;
+mod activity;
+pub(crate) fn shutdown_activity_persistence() {
+    activity::shutdown_persistence();
+}
 mod scan_view;
 mod scan_view_widgets;
 mod album_list;

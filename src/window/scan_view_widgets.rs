@@ -19,7 +19,8 @@ use super::scan_view::{ScanEffect, ScanTrace, ScanView, ScanViewFacts};
 use super::{
     browse_scope, photo_changed, refresh_grid, refresh_grid_preserving_folder_viewport,
     refresh_smart_album_counts, restore_section_layout, run_ui_guarded, PhotoActionContext,
-    PhotoChange, RefreshPrepareEvent, ScanJobState, ScanUiEvent,
+    PhotoChange, PhotoScanRequestReason, RefreshPrepareEvent, ScanJobKind, ScanJobState,
+    ScanUiEvent,
 };
 use crate::{db, grid, sidebar};
 
@@ -50,9 +51,38 @@ pub(super) struct ScanTimerParts {
 
 /// Start the window's scan timer.
 pub(super) fn install(parts: ScanTimerParts) {
+    let retry_job = parts.scan_job.clone();
+    let retry_start = parts.start_next_scan.clone();
+    parts
+        .context
+        .operation_progress
+        .set_retry_handler(Rc::new(move |path| {
+            let Some(root) = path
+                .parent()
+                .and_then(|parent| parent.to_str())
+                .map(str::to_owned)
+            else {
+                return;
+            };
+            {
+                let mut job = retry_job.borrow_mut();
+                if job.kind.is_none() {
+                    job.authorize_photo_scan(PhotoScanRequestReason::UserFolderRefresh);
+                }
+                if job.kind == Some(ScanJobKind::Maintenance) {
+                    return;
+                }
+                if !job.pending.contains(&root) && job.active_root.as_ref() != Some(&root) {
+                    job.pending.push_back(root);
+                }
+            }
+            retry_start();
+        }));
     let mut timer = ScanTimer {
         view: ScanView::new(Instant::now()),
         parts,
+        thumbnail_pending_since: None,
+        thumbnail_activity_visible: false,
     };
     glib::timeout_add_local(Duration::from_millis(50), move || {
         timer.tick();
@@ -63,6 +93,8 @@ pub(super) fn install(parts: ScanTimerParts) {
 struct ScanTimer {
     view: ScanView,
     parts: ScanTimerParts,
+    thumbnail_pending_since: Option<Instant>,
+    thumbnail_activity_visible: bool,
 }
 
 /// The window as the reducer sees it, read when asked.
@@ -109,6 +141,11 @@ impl ScanTimer {
         (parts.start_thumbnail_recovery)();
         let mut priority_thumbnail_paths = Vec::new();
         for path in crate::thumbnail::take_priority_completions() {
+            self.parts.context.operation_progress.resolve_failure(
+                &self.parts.context.connection.borrow(),
+                &path,
+                "thumbnail",
+            );
             crate::thumbnail_trace::event(
                 &path.to_string_lossy(),
                 "generation_ui_handoff",
@@ -116,13 +153,51 @@ impl ScanTimer {
             );
             priority_thumbnail_paths.push(path);
         }
+        let thumbnail_failures = crate::thumbnail::take_priority_failures()
+            .into_iter()
+            .map(|(path, reason, kind)| (path, reason, kind.to_owned()))
+            .collect::<Vec<_>>();
+        if !thumbnail_failures.is_empty() {
+            self.parts.context.operation_progress.record_failure_batch(
+                &self.parts.context.connection.borrow(),
+                &thumbnail_failures,
+                "thumbnail",
+            );
+        }
         let priority_pending = crate::thumbnail::priority_pending_count();
+        let now = Instant::now();
+        let visible_pending = if priority_pending > 0 {
+            let since = self.thumbnail_pending_since.get_or_insert(now);
+            let settled = since.elapsed() >= Duration::from_millis(350);
+            if settled && !self.thumbnail_activity_visible {
+                self.parts
+                    .context
+                    .operation_progress
+                    .begin_thumbnail_activity();
+                self.thumbnail_activity_visible = true;
+            }
+            if settled {
+                priority_pending
+            } else {
+                0
+            }
+        } else {
+            self.thumbnail_pending_since = None;
+            if self.thumbnail_activity_visible {
+                self.parts
+                    .context
+                    .operation_progress
+                    .finish_thumbnail_activity();
+                self.thumbnail_activity_visible = false;
+            }
+            0
+        };
 
         self.drain_prepare_events();
 
         let begin = self.view.begin_tick(
             &self.parts.scan_job.borrow(),
-            priority_pending,
+            visible_pending,
             priority_thumbnail_paths.len(),
         );
         self.apply(begin, Instant::now());
@@ -234,6 +309,27 @@ impl ScanTimer {
             match effect {
                 ScanEffect::ShowProgress => progress.show_if_not_dismissed(),
                 ScanEffect::Status(text) => progress.label().set_text(&text),
+                ScanEffect::Failure {
+                    path,
+                    reason,
+                    operation,
+                    kind,
+                } => {
+                    progress.record_failure(
+                        &context.connection.borrow(),
+                        &path,
+                        &reason,
+                        &operation,
+                        &kind,
+                    );
+                }
+                ScanEffect::ActivityBegin { name, operation } => {
+                    progress.begin_background(&name, &operation)
+                }
+                ScanEffect::ActivityFinish => progress.finish_background(),
+                ScanEffect::FailuresResolved { paths } => {
+                    progress.resolve_photo_failures(&context.connection.borrow(), &paths)
+                }
                 ScanEffect::StatusVisible(visible) => progress.root().set_visible(visible),
                 ScanEffect::Spinning(spinning) => progress.spinner().set_spinning(spinning),
                 ScanEffect::StopButton(visible) => progress.stop().set_visible(visible),

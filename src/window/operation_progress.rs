@@ -145,6 +145,14 @@ impl OperationProgressUi {
             activity_refresh_pending: Rc::new(Cell::new(false)),
             history_mode: Cell::new(false),
         });
+        // Every new opening starts with the latest activity, not history.
+        let weak = Rc::downgrade(&this);
+        this.activity_popover.connect_show(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.history_mode.set(false);
+                this.rebuild_activity_popover(&this.activity_library.borrow());
+            }
+        });
         this.rebuild_activity_popover(&this.activity_library.borrow());
         this
     }

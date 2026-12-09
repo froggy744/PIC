@@ -5371,6 +5371,10 @@ fn start_photo_export_single(
             job.stop_requested = true;
             // Signal before SQLite persistence, which can wait for the writer.
             if let Some(control) = job.active.as_ref() { control.cancel(); }
+            // The thumbnail worker may finish its current decoder batch before
+            // it reports cancellation. Hide/disable Stop immediately so the
+            // user sees that the request was accepted.
+            refresh_status_progress.set_stop_available(false);
             refresh_status_progress.set_status(if matches!(job.kind, Some(ScanJobKind::Refresh | ScanJobKind::FolderRefresh)) {
                 "Stopping refresh…"
             } else { "Stopping scan…" });

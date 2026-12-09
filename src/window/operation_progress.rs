@@ -33,6 +33,8 @@ pub struct OperationProgressUi {
     locate_handler: std::cell::RefCell<Option<Rc<dyn Fn(std::path::PathBuf)>>>,
     activity_load_generation: Cell<u64>,
     activity_refresh_pending: Rc<Cell<bool>>,
+    activity_hovered: Cell<bool>,
+    activity_refresh_deferred: Cell<bool>,
     history_mode: Cell<bool>,
 }
 
@@ -147,7 +149,30 @@ impl OperationProgressUi {
             locate_handler: std::cell::RefCell::new(None),
             activity_load_generation: Cell::new(0),
             activity_refresh_pending: Rc::new(Cell::new(false)),
+            activity_hovered: Cell::new(false),
+            activity_refresh_deferred: Cell::new(false),
             history_mode: Cell::new(false),
+        });
+        let motion = gtk::EventControllerMotion::new();
+        let weak = Rc::downgrade(&this);
+        motion.connect_enter(move |_, _, _| {
+            if let Some(this) = weak.upgrade() {
+                this.activity_hovered.set(true);
+            }
+        });
+        let weak = Rc::downgrade(&this);
+        motion.connect_leave(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.set_activity_hovered(false);
+            }
+        });
+        this.activity_popover.add_controller(motion);
+        let weak = Rc::downgrade(&this);
+        this.activity_popover.connect_hide(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.activity_hovered.set(false);
+                this.activity_refresh_deferred.set(false);
+            }
         });
         // Every new opening starts with the latest activity, not history.
         let weak = Rc::downgrade(&this);
@@ -183,10 +208,20 @@ impl OperationProgressUi {
         button.set_tooltip_text(Some("Stop the active operation"));
         button.add_css_class("flat");
         button.set_size_request(-1, 32);
-        button.set_sensitive(!self.cancel.load(std::sync::atomic::Ordering::Relaxed));
+        button.set_sensitive(
+            self.stop_available.get()
+                && !self.cancel.load(std::sync::atomic::Ordering::Relaxed),
+        );
         if let Some(handler) = self.stop_handler.borrow().as_ref() {
             let handler = handler.clone();
-            button.connect_clicked(move |_| handler());
+            button.connect_clicked(move |button| {
+                // The active worker may need to finish its current decode or
+                // filesystem call before it can acknowledge cancellation.
+                // Disable this row immediately so repeated clicks cannot look
+                // like the first Stop was ignored.
+                button.set_sensitive(false);
+                handler();
+            });
         }
         button
     }
@@ -521,12 +556,32 @@ impl OperationProgressUi {
         glib::idle_add_local_once(move || {
             if let Some(this) = weak.upgrade() {
                 let library = this.activity_library.borrow().clone();
-                this.rebuild_activity_popover(&library);
+                // User actions such as Show more and Clear should take effect
+                // immediately, even though ordinary progress updates are held
+                // while the pointer is over the popover.
+                this.activity_refresh_deferred.set(false);
+                this.render_activity_popover(&library);
             }
         });
     }
 
+    fn set_activity_hovered(self: &Rc<Self>, hovered: bool) {
+        self.activity_hovered.set(hovered);
+        if !hovered && self.activity_refresh_deferred.replace(false) {
+            let library = self.activity_library.borrow().clone();
+            self.rebuild_activity_popover(&library);
+        }
+    }
+
     fn rebuild_activity_popover(self: &Rc<Self>, library: &std::path::Path) {
+        if self.activity_popover.is_visible() && self.activity_hovered.get() {
+            self.activity_refresh_deferred.set(true);
+            return;
+        }
+        self.render_activity_popover(library);
+    }
+
+    fn render_activity_popover(self: &Rc<Self>, library: &std::path::Path) {
         let scroll_position = self.activity_popover.child()
             .and_then(|child| child.downcast::<gtk::ScrolledWindow>().ok())
             .map(|scroll| (scroll.vadjustment(), scroll.vadjustment().value()));
@@ -775,9 +830,6 @@ impl OperationProgressUi {
     fn append_active_operation(&self, operation: &activity::ActiveOperation, show_stop: bool) {
         let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
         let summary = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let icon = gtk::Image::from_icon_name(operation_icon(&operation.kind));
-        icon.set_pixel_size(ICON_SIZE);
-        summary.append(&icon);
         let status = if let Some(total) = operation.total.filter(|total| *total > 0) {
             format!("{} · {} / {}", operation.label, operation.completed.min(total), total)
         } else {
@@ -1065,17 +1117,6 @@ pub(super) fn append_failure_details(row: &gtk::Box, path: &std::path::Path, rea
 }
 
 
-fn operation_icon(kind: &activity::OperationKind) -> &'static str {
-    match kind {
-        activity::OperationKind::LibraryRefresh => "view-refresh-symbolic",
-        activity::OperationKind::Import => "folder-download-symbolic",
-        activity::OperationKind::ThumbnailGeneration => "image-x-generic-symbolic",
-        activity::OperationKind::Export => "document-save-symbolic",
-        activity::OperationKind::MetadataIndex => "emblem-system-symbolic",
-        activity::OperationKind::Other(_) => "system-run-symbolic",
-    }
-}
-
 pub(crate) fn format_count(value: usize) -> String {
     let digits = value.to_string();
     let mut formatted = String::with_capacity(digits.len() + digits.len() / 3);
@@ -1102,6 +1143,54 @@ fn format_timestamp(timestamp: i64) -> String {
 mod progress_timer_regression_tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    #[ignore = "requires a GTK display; run under Xvfb"]
+    fn stop_disables_the_clicked_notification_button_immediately() {
+        gtk::init().unwrap();
+        let progress = OperationProgressUi::new();
+        let requested = Rc::new(Cell::new(false));
+        let requested_by_handler = requested.clone();
+        progress.set_stop_handler(Rc::new(move || requested_by_handler.set(true)));
+        let button = progress.create_stop_button();
+
+        button.emit_clicked();
+
+        assert!(requested.get());
+        assert!(!button.is_sensitive());
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run under Xvfb"]
+    fn progress_refresh_does_not_replace_popover_under_pointer() {
+        gtk::init().unwrap();
+        let progress = OperationProgressUi::new();
+        let window = gtk::Window::new();
+        window.set_child(Some(progress.slot()));
+        window.present();
+        progress.activity_popover.popup();
+        let context = glib::MainContext::default();
+        while context.pending() {
+            context.iteration(false);
+        }
+
+        let initial = progress.activity_list.first_child().unwrap();
+        progress.activity_hovered.set(true);
+        let id = progress.activity.borrow_mut().begin(
+            std::path::PathBuf::new(),
+            activity::OperationKind::ThumbnailGeneration,
+            "Creating previews".to_owned(),
+        );
+        progress.activity.borrow_mut().update(id, 3, Some(8), 0);
+        progress.rebuild_activity_popover(std::path::Path::new(""));
+
+        assert!(progress.activity_refresh_deferred.get());
+        assert_eq!(progress.activity_list.first_child().unwrap(), initial);
+        progress.set_activity_hovered(false);
+        assert!(!progress.activity_refresh_deferred.get());
+        assert_ne!(progress.activity_list.first_child().unwrap(), initial);
+        window.close();
+    }
 
     #[test]
     #[ignore = "requires a GTK display; run under Xvfb"]

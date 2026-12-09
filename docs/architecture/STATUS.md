@@ -1,5 +1,9 @@
 # Architecture review status
 
+### Candidate 61: library-scoped activity state (feature/background-activity-system, 2026-12-09)
+
+`ActivityManager` keeps each library's failures, recent results and report history in its own `LibraryActivity`, and running operations in one list (an operation keeps the library it began in; a running export shows in every library). Queries are a lookup instead of a `library ==` filter on every collection, failure resolution is scoped to its library, and Clear history drops one library's state. Fixed on the way: the 12-result cap of recent results was shared by all libraries, so results of another library (an export left running across a switch) could push this library's out. Decision: the old library's state is kept after a switch rather than dropped, because restore at reopen reads the database asynchronously and could miss a write still queued. Verification: `cargo check --locked`, new `each_library_keeps_its_own_recent_results_and_clearing_one_leaves_the_other`, activity tests 22/22, 4 popover display tests under Xvfb. No main merge.
+
 ### Candidate 60: report store (feature/background-activity-system, 2026-12-09)
 
 `src/window/activity/report_store.rs` owns all SQL on `operation_reports`, `operation_report_files` and `activity_failures` (writes, retention, loading, the report window's header, pages, copy text and CSV rows) and the persistence worker. `ActivityManager` records through `ReportRecorder`: `SqliteRecorder` (worker) in the app, `MemoryRecorder` in tests. The global `REPORT_RESULTS` mailbox and the six `*_async` pass-throughs are gone; saved summaries come back through each recorder, for every library, and the Activity UI collects them on its own 50 ms timer while a report is saving instead of on the scan timer's tick (a report finished while no scan ran, or in a library no longer open, no longer waits for one). Outcome and kind literals in SQL use `FileOutcome`/`OperationKind` keys. Table DDL stays in `db.rs` with its migrations (decision: every catalog table is declared there). Verification: `cargo check --locked` (no warnings), 6 store tests (SQLite in memory and the real worker on a temporary library, including a simulated write failure), 4 manager tests on the memory recorder, `window::` 304/304, 5 report/popover display tests under Xvfb. No main merge.
@@ -138,7 +142,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 | 58 | Activity view: popover rules (sections, footer, Clear meaning, badge, titles) decided without GTK | Strong | implemented on `feature/background-activity-system`, unmerged | | `src/window/activity/view.rs`, `src/window/operation_progress.rs` |
 | 59 | Failure actions: one place decides Locate, Open folder, Copy and Retry for Activity and Operation Reports | Worth exploring | implemented on `feature/background-activity-system`, unmerged | | `src/window/failure_actions.rs`, `src/window/operation_progress.rs`, `src/window/operation_report.rs` |
 | 60 | Report store: one owner for the report schema, SQL and persistence worker | Worth exploring | implemented on `feature/background-activity-system`, unmerged | | `src/window/activity/report_store.rs`, `src/window/activity.rs`, `src/window/operation_report.rs` |
-| 61 | Library-scoped activity state | Speculative | parked (owner, 2026-12-09) | | `src/window/activity.rs`, `src/window/operation_progress.rs` |
+| 61 | Library-scoped activity state | Speculative | implemented on `feature/background-activity-system`, unmerged | | `src/window/activity.rs`, `src/window/operation_progress.rs` |
 
 ## Outstanding work
 

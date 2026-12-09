@@ -31,8 +31,8 @@ pub(crate) struct ReportFile {
     pub reason: String,
 }
 
-use std::collections::{BTreeMap, VecDeque};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -175,15 +175,62 @@ pub(super) struct ActivityResult {
     pub dismissed: bool,
 }
 
+/// One library's notifications: its failures, the results not yet cleared,
+/// and its report history.
+#[derive(Default)]
+struct LibraryActivity {
+    failures: BTreeMap<String, FailureRecord>,
+    results: VecDeque<ActivityResult>,
+    report_history: VecDeque<ActivityResult>,
+}
+
+impl LibraryActivity {
+    fn push_result(&mut self, result: ActivityResult) {
+        self.results.push_front(result.clone());
+        self.report_history.push_front(result);
+        self.results.truncate(12);
+    }
+
+    fn set_result_label(&mut self, id: ActivityId, label: &str) {
+        for result in self.results.iter_mut().chain(self.report_history.iter_mut()) {
+            if result.id == id {
+                result.label = label.to_owned();
+            }
+        }
+    }
+
+    fn resolve(&mut self, key: &str) -> bool {
+        let Some(record) = self.failures.get_mut(key) else { return false };
+        record.resolved = true;
+        record.unread = false;
+        self.trim_resolved_history();
+        true
+    }
+
+    fn trim_resolved_history(&mut self) {
+        let mut resolved = self
+            .failures
+            .values()
+            .filter(|record| record.resolved)
+            .map(|record| (record.timestamp, record.key.clone()))
+            .collect::<Vec<_>>();
+        resolved.sort_by(|left, right| right.cmp(left));
+        for (_, key) in resolved.into_iter().skip(MAX_RESOLVED_HISTORY) {
+            self.failures.remove(&key);
+        }
+    }
+}
+
+/// Running operations of every library, and each library's notifications.
+/// An operation keeps the library it began in; its failures and result go
+/// to that library's state.
 pub(super) struct ActivityManager {
     recorder: Rc<dyn ReportRecorder>,
     /// Finished operations whose report the recorder has not answered yet.
     saving: std::collections::BTreeSet<ActivityId>,
     next_id: u64,
     active: BTreeMap<ActivityId, ActiveOperation>,
-    failures: BTreeMap<String, FailureRecord>,
-    results: VecDeque<ActivityResult>,
-    report_history: VecDeque<ActivityResult>,
+    libraries: HashMap<PathBuf, LibraryActivity>,
 }
 
 impl ActivityManager {
@@ -193,22 +240,31 @@ impl ActivityManager {
             saving: Default::default(),
             next_id: 0,
             active: BTreeMap::new(),
-            failures: BTreeMap::new(),
-            results: VecDeque::new(),
-            report_history: VecDeque::new(),
+            libraries: HashMap::new(),
         }
     }
 
+    fn library(&self, library: &Path) -> Option<&LibraryActivity> {
+        self.libraries.get(library)
+    }
+
+    fn library_mut(&mut self, library: &Path) -> &mut LibraryActivity {
+        self.libraries.entry(library.to_path_buf()).or_default()
+    }
+
     fn restore(&mut self, record: FailureRecord) {
-        let library = record.library.clone();
-        self.failures.insert(record.key.clone(), record);
-        self.trim_resolved_history(&library);
+        let library = self.library_mut(&record.library.clone());
+        library.failures.insert(record.key.clone(), record);
+        library.trim_resolved_history();
     }
 
     fn restore_result(&mut self, result: ActivityResult) {
-        if !self.report_history.iter().any(|old| old.id == result.id) {
-            if !result.dismissed { self.results.push_back(result.clone()); }
-            self.report_history.push_back(result);
+        let library = self.library_mut(&result.library.clone());
+        if !library.report_history.iter().any(|old| old.id == result.id) {
+            if !result.dismissed {
+                library.results.push_back(result.clone());
+            }
+            library.report_history.push_back(result);
         }
     }
 
@@ -251,19 +307,6 @@ impl ActivityManager {
         }
     }
 
-    fn set_result_label(&mut self, id: ActivityId, label: &str) -> bool {
-        let mut updated = false;
-        if let Some(result) = self.results.iter_mut().find(|result| result.id == id) {
-            result.label = label.to_owned();
-            updated = true;
-        }
-        if let Some(history) = self.report_history.iter_mut().find(|history| history.id == id) {
-            history.label = label.to_owned();
-            updated = true;
-        }
-        updated
-    }
-
     #[cfg(test)]
     fn finish(&mut self, id: ActivityId) -> Option<ActiveOperation> {
         self.finish_with_summary(id, "done")
@@ -271,43 +314,35 @@ impl ActivityManager {
 
     fn finish_with_summary(&mut self, id: ActivityId, summary: &str) -> Option<ActiveOperation> {
         let operation = self.active.remove(&id)?;
-        let result = ActivityResult {
+        self.library_mut(&operation.library).push_result(ActivityResult {
             id,
             library: operation.library.clone(),
             label: summary.to_owned(),
             finished_at: now(),
             dismissed: false,
-        };
-        self.results.push_front(result.clone());
-        self.report_history.push_front(result);
-        self.results.truncate(12);
+        });
         Some(operation)
     }
 
-    fn clear_messages(&mut self, library: &std::path::Path) {
-        self.results.retain(|item| item.library != library);
-        for item in self.report_history.iter_mut().filter(|item| item.library == library) {
+    fn clear_messages(&mut self, library: &Path) {
+        let library = self.library_mut(library);
+        library.results.clear();
+        for item in &mut library.report_history {
             item.dismissed = true;
         }
-        self.failures.retain(|_, record| record.library != library || record.resolved);
-        self.acknowledge(library);
+        library.failures.retain(|_, record| record.resolved);
     }
 
-    fn clear_history(&mut self, library: &std::path::Path) {
-        self.results.retain(|item| item.library != library);
-        self.report_history.retain(|item| item.library != library);
-        self.failures.retain(|_, record| record.library != library);
+    fn clear_history(&mut self, library: &Path) {
+        self.libraries.remove(library);
     }
 
-    pub fn results(&self, library: &std::path::Path) -> Vec<&ActivityResult> {
-        self.results
-            .iter()
-            .filter(|item| item.library == library)
-            .collect()
+    pub fn results(&self, library: &Path) -> Vec<&ActivityResult> {
+        self.library(library).map_or_else(Vec::new, |library| library.results.iter().collect())
     }
 
-    pub fn report_history(&self, library: &std::path::Path) -> Vec<&ActivityResult> {
-        self.report_history.iter().filter(|item| item.library == library).collect()
+    pub fn report_history(&self, library: &Path) -> Vec<&ActivityResult> {
+        self.library(library).map_or_else(Vec::new, |library| library.report_history.iter().collect())
     }
 
     fn fail(
@@ -319,8 +354,9 @@ impl ActivityManager {
         kind: FailureKind,
     ) -> &FailureRecord {
         let key = failure_key(&library, &path, &operation);
+        let state = self.library_mut(&library);
         {
-            let record = self
+            let record = state
                 .failures
                 .entry(key.clone())
                 .or_insert_with(|| FailureRecord {
@@ -340,53 +376,31 @@ impl ActivityManager {
             record.unread = true;
             record.resolved = false;
         }
-        self.trim_resolved_history(&library);
-        self.failures.get(&key).expect("inserted failure record")
+        state.trim_resolved_history();
+        state.failures.get(&key).expect("inserted failure record")
     }
 
-    fn resolve(&mut self, key: &str) {
-        let mut library = None;
-        if let Some(record) = self.failures.get_mut(key) {
-            record.resolved = true;
-            record.unread = false;
-            library = Some(record.library.clone());
-        }
-        if let Some(library) = library {
-            self.trim_resolved_history(&library);
-        }
+    /// Resolve one failure of `library`; false if it holds none with `key`.
+    fn resolve(&mut self, library: &Path, key: &str) -> bool {
+        self.libraries.get_mut(library).is_some_and(|library| library.resolve(key))
     }
 
-    fn resolve_if_present(&mut self, key: &str) -> bool {
-        let Some(library) = self.failures.get_mut(key).map(|record| {
-            record.resolved = true;
-            record.unread = false;
-            record.library.clone()
-        }) else {
-            return false;
-        };
-        self.trim_resolved_history(&library);
-        true
-    }
-
-    fn acknowledge(&mut self, library: &std::path::Path) {
-        for record in self
-            .failures
-            .values_mut()
-            .filter(|r| r.library == library && !r.resolved)
-        {
-            record.unread = false;
+    fn acknowledge(&mut self, library: &Path) {
+        if let Some(library) = self.libraries.get_mut(library) {
+            for record in library.failures.values_mut().filter(|record| !record.resolved) {
+                record.unread = false;
+            }
         }
     }
 
-    pub fn unread_count(&self, library: &std::path::Path) -> usize {
-        self.failures
-            .values()
-            .filter(|r| r.library == library && r.unread && !r.resolved)
-            .count()
+    pub fn unread_count(&self, library: &Path) -> usize {
+        self.library(library).map_or(0, |library| {
+            library.failures.values().filter(|record| record.unread && !record.resolved).count()
+        })
     }
 
     #[cfg(test)]
-    pub fn active(&self, library: &std::path::Path) -> Vec<&ActiveOperation> {
+    pub fn active(&self, library: &Path) -> Vec<&ActiveOperation> {
         self.active
             .values()
             .filter(|op| op.library == library)
@@ -395,7 +409,7 @@ impl ActivityManager {
 
     /// What Activity shows as running while `library` is open: its own
     /// operations, and running work that belongs to no library.
-    pub fn shown_active(&self, library: &std::path::Path) -> Vec<&ActiveOperation> {
+    pub fn shown_active(&self, library: &Path) -> Vec<&ActiveOperation> {
         self.active
             .values()
             .filter(|op| op.library == library || !op.kind.belongs_to_library())
@@ -406,24 +420,8 @@ impl ActivityManager {
         self.active.get(&id)
     }
 
-    pub fn failures(&self, library: &std::path::Path) -> Vec<&FailureRecord> {
-        self.failures
-            .values()
-            .filter(|r| r.library == library)
-            .collect()
-    }
-
-    fn trim_resolved_history(&mut self, library: &std::path::Path) {
-        let mut resolved = self
-            .failures
-            .values()
-            .filter(|record| record.library == library && record.resolved)
-            .map(|record| (record.timestamp, record.key.clone()))
-            .collect::<Vec<_>>();
-        resolved.sort_by(|left, right| right.cmp(left));
-        for (_, key) in resolved.into_iter().skip(MAX_RESOLVED_HISTORY) {
-            self.failures.remove(&key);
-        }
+    pub fn failures(&self, library: &Path) -> Vec<&FailureRecord> {
+        self.library(library).map_or_else(Vec::new, |library| library.failures.values().collect())
     }
 }
 
@@ -453,7 +451,9 @@ impl ActivityManager {
         let saved = self.recorder.take_saved();
         for report in &saved {
             self.saving.remove(&report.id);
-            self.set_result_label(report.id, &report.summary);
+            if let Some(library) = self.libraries.get_mut(&report.library) {
+                library.set_result_label(report.id, &report.summary);
+            }
         }
         !saved.is_empty()
     }
@@ -495,7 +495,7 @@ impl ActivityManager {
     fn resolve_recorded(&mut self, library: &std::path::Path, path: &std::path::Path,
         operation: OperationKind) {
         let key = failure_key(library, path, &operation);
-        self.resolve(&key);
+        self.resolve(library, &key);
         self.recorder.record(library, ReportWrite::Resolve(key));
     }
 
@@ -505,7 +505,7 @@ impl ActivityManager {
         }
         for path in paths {
             for operation in [OperationKind::Import, OperationKind::LibraryRefresh] {
-                self.resolve_if_present(&failure_key(library, path, &operation));
+                self.resolve(library, &failure_key(library, path, &operation));
             }
         }
         self.recorder.record(library, ReportWrite::ResolvePhotos(paths.to_vec()));
@@ -625,8 +625,28 @@ mod tests {
         manager.acknowledge(&lib);
         assert_eq!(manager.unread_count(&lib), 0);
         assert_eq!(manager.failures(&lib).len(), 1);
-        manager.resolve(&first);
+        assert!(manager.resolve(&lib, &first));
+        assert!(!manager.resolve(std::path::Path::new("/library/b.db"), &first));
         assert!(manager.failures(&lib)[0].resolved);
+    }
+
+    #[test]
+    fn each_library_keeps_its_own_recent_results_and_clearing_one_leaves_the_other() {
+        let (mut manager, _) = manager();
+        let (one, two) = (PathBuf::from("/catalog/one.db"), PathBuf::from("/catalog/two.db"));
+        let kept = manager.begin(one.clone(), OperationKind::Import, "Import".into());
+        manager.finish(kept);
+        manager.fail(one.clone(), "/photos/a.jpg".into(), "bad".into(), OperationKind::Import, FailureKind::Corrupt);
+        for _ in 0..20 {
+            let id = manager.begin(two.clone(), OperationKind::Export, "Export".into());
+            manager.finish(id);
+        }
+        assert_eq!(manager.results(&one)[0].id, kept);
+        assert_eq!(manager.results(&two).len(), 12);
+        assert_eq!(manager.report_history(&two).len(), 20);
+        manager.clear_history(&two);
+        assert!(manager.report_history(&two).is_empty());
+        assert_eq!((manager.results(&one).len(), manager.unread_count(&one)), (1, 1));
     }
 
     #[test]

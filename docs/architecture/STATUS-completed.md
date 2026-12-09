@@ -1,6 +1,6 @@
 # Architecture review history (completed)
 
-Archived from [`STATUS.md`](STATUS.md) on 2026-12-09: every finished, merged or closed candidate and round, with its decisions, stages and verification, as recorded at the time. Open and parked work is tracked in [`STATUS.md`](STATUS.md). States in the table below were brought up to date on 2026-12-09; the sections keep the wording of their day (so a section may still say "not merged" for work merged later).
+Archived from [`STATUS.md`](STATUS.md) on 2026-12-09: the historical record of review decisions for rounds 1-9 (candidates 1-61). It holds merged candidates with their decisions, stages and verification, and also the write-ups of parked and rejected candidates, as recorded at the time. Round nine is closed; no round ten has started. Open and parked work is tracked in [`STATUS.md`](STATUS.md). States in the table below were brought up to date on 2026-12-09; the sections keep the wording of their day (so a section may still say "not merged" for work merged later).
 
 ### Candidate 61: library-scoped activity state (feature/background-activity-system, 2026-12-09)
 

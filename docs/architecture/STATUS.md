@@ -1,6 +1,6 @@
 # Architecture review status
 
-Open and parked work only. Every finished candidate and round (1-61, with decisions, stages and verification) is in [`STATUS-completed.md`](STATUS-completed.md). When a candidate merges, record it there and remove it from this file.
+Open and parked work only. [`STATUS-completed.md`](STATUS-completed.md) is the historical record of every review decision for rounds 1-9 (candidates 1-61): merged candidates with their stages and verification, and also the full write-ups of parked and rejected candidates. When a candidate merges, record it there and remove it from this file.
 
 Terms (Thumbnail presentation, Sidebar presentation, Properties presentation, ...) are defined in [`GLOSSARY.md`](../../GLOSSARY.md). Code paths are in [`AUDIT-INDEX.md`](../../AUDIT-INDEX.md).
 
@@ -25,11 +25,13 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-09)
 
-Nothing is in progress. `main` is the only branch, local and on GitHub, at `155f59d2`. The last round (nine, Activity and notifications, candidates 55-61) merged on 2026-12-09.
+Nothing is in progress. `main` is the only branch, local and on GitHub. Round nine (Activity and notifications, candidates 55-61) is **closed**: all seven merged on 2026-12-09 as the fast-forward of `feature/background-activity-system` to `155f59d2`; their write-ups are in the archive. Round ten is not started.
+
+**Current phase (owner, 2026-12-09): release stability.** Real-world testing, memory stability and measurable performance improvements. Investigate confirmed problems only; no speculative abstractions, unnecessary refactoring or UI redesign. Preserve all existing architecture decisions. Every architecture candidate below stays parked until the owner explicitly asks for it by number; do not start a new review round.
 
 ## Parked candidates
 
-Each waits for the owner. Their write-ups are in [`STATUS-completed.md`](STATUS-completed.md) under the same number.
+Each waits for an explicit request from the owner. Their write-ups are in [`STATUS-completed.md`](STATUS-completed.md) under the same number.
 
 | # | Candidate | Strength | State | Merged as | Owning modules |
 |---|---|---|---|---|---|

@@ -103,7 +103,7 @@ pub(super) fn present(
     controls.append(&status);
     let copy = gtk::Button::with_label("Copy report");
     controls.append(&copy);
-    let export = gtk::Button::with_label("Export…");
+    let export = gtk::Button::with_label("Export");
     controls.append(&export);
     content.append(&controls);
     let scroll = gtk::ScrolledWindow::new();
@@ -267,12 +267,12 @@ impl View {
                     let weak = Rc::downgrade(&view);
                     glib::timeout_add_local_once(Duration::from_secs(2), move || {
                         if let Some(view) = weak.upgrade() {
-                            view.export.set_label("Export…");
+                            view.export.set_label("Export");
                         }
                     });
                 }
                 Err(error) => {
-                    view.export.set_label("Export…");
+                    view.export.set_label("Export");
                     let dialog =
                         adw::AlertDialog::new(Some("Could not export report"), Some(&error));
                     dialog.add_response("close", "Close");
@@ -780,7 +780,7 @@ mod tests {
                     export_after_copy = button
                         .next_sibling()
                         .and_then(|next| next.downcast::<gtk::Button>().ok())
-                        .is_some_and(|next| next.label().as_deref() == Some("Export…"));
+                        .is_some_and(|next| next.label().as_deref() == Some("Export"));
                 }
             }
             let mut child = widget.first_child();
@@ -789,7 +789,7 @@ mod tests {
                 widgets.push(next);
             }
         }
-        assert!(export_after_copy, "Export… follows Copy report");
+        assert!(export_after_copy, "Export follows Copy report");
         let until = std::time::Instant::now() + Duration::from_secs(2);
         while std::time::Instant::now() < until {
             while glib::MainContext::default().pending() {

@@ -52,7 +52,6 @@ Each waits for an explicit request from the owner. Their write-ups are in [`STAT
 - **RAW (#282), known limitations, parked by the owner 2026-12-07:** opening an edited Scene2 NEF in the viewer can run `develop_sensor` twice for the same frame; Scene2 editor memory is higher (peak RSS 891 MiB vs 480 MiB, VRAM 514 MiB vs ~195 MiB); an edited Scene2 RAW develops at Fit (728 ms debug for a D800) where an unedited one shows the camera JPEG. 47 step 3 and trait consolidation are deferred.
 - **Settings 2.0 (48):** memory stability over repeated Settings opens is not yet shown to plateau (663 → 744 MB over 6 opens, debug, Xvfb); whether Library Manager and Settings window preferences should be app-wide instead of per library is undecided.
 - **Activity (55-61):** library switching during a running scan has no automated test of the scan timer (checked by hand by the owner 2026-12-09); SMB/NFS/offline folder actions are unit-tested only. The scan view still emits `ShowProgress`, `StatusVisible` and `HideProgressAfter`, which the Activity button ignores.
-- **Round five, not carded:** typed settings (the bookshelf background default differs, `settings.rs`). Fixed 2026-12-09: Print rendered full size then shrank; `render_for_print` now passes its 4000 px bound to `render_for_export` (measured, debug: 24 MP JPEG 2.24 → 0.64 s and peak 480 → 390 MiB; 45 MP D850 NEF 4.5 → 2.6 s and 1.47 → 1.29 GiB; same output size, test `print_renders_like_export_at_the_page_bound`).
 
 ## Known check failures (pre-existing, do not chase)
 

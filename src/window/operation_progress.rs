@@ -497,6 +497,16 @@ impl OperationProgressUi {
         });
     }
 
+    fn rebuild_activity_popover_later(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(this) = weak.upgrade() {
+                let library = this.activity_library.borrow().clone();
+                this.rebuild_activity_popover(&library);
+            }
+        });
+    }
+
     fn rebuild_activity_popover(self: &Rc<Self>, library: &std::path::Path) {
         while let Some(child) = self.activity_list.first_child() {
             self.activity_list.remove(&child);
@@ -531,7 +541,7 @@ impl OperationProgressUi {
                     this.activity.borrow_mut().acknowledge(&library);
                     activity::acknowledge_async(library.clone());
                     this.update_indicator();
-                    this.rebuild_activity_popover(&library);
+                    this.rebuild_activity_popover_later();
                 }
             });
             header.append(&acknowledge);
@@ -626,7 +636,7 @@ impl OperationProgressUi {
             back.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.history_mode.set(false);
-                    this.rebuild_activity_popover(&this.activity_library.borrow());
+                    this.rebuild_activity_popover_later();
                 }
             });
             footer.append(&back);
@@ -638,7 +648,7 @@ impl OperationProgressUi {
             more.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.history_mode.set(true);
-                    this.rebuild_activity_popover(&this.activity_library.borrow());
+                    this.rebuild_activity_popover_later();
                 }
             });
             footer.append(&more);
@@ -653,11 +663,12 @@ impl OperationProgressUi {
             clear.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.activity_load_generation.set(this.activity_load_generation.get().wrapping_add(1));
+                    this.history_mode.set(false);
                     this.activity.borrow_mut().clear_messages(&library);
                     activity::dismiss_reports_async(library.clone());
-                    activity::acknowledge_async(library.clone());
+                    activity::clear_notifications_async(library.clone());
                     this.update_indicator();
-                    this.rebuild_activity_popover(&library);
+                    this.rebuild_activity_popover_later();
                 }
             });
             footer.append(&clear);

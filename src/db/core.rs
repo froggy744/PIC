@@ -19,11 +19,22 @@ pub fn open(path: &Path) -> Result<Connection> {
     connection.pragma_update(None, "journal_mode", "WAL")?;
     connection.execute_batch(SCHEMA)?;
     migrate_photo_schema(&connection)?;
+    migrate_activity_failure_schema(&connection)?;
     metadata::seed_existing(&connection)?;
     migrate_folder_schema(&connection)?;
     migrate_album_schema(&connection)?;
     migrate_stored_paths(&connection)?;
     Ok(connection)
+}
+
+fn migrate_activity_failure_schema(connection: &Connection) -> Result<()> {
+    let columns = connection.prepare("PRAGMA table_info(activity_failures)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !columns.iter().any(|column| column == "dismissed") {
+        connection.execute("ALTER TABLE activity_failures ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0", [])?;
+    }
+    Ok(())
 }
 
 /// Open a catalog that was already initialized by `open`. Background query

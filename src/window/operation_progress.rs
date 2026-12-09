@@ -90,6 +90,28 @@ impl OperationProgressUi {
         activity_popover.set_child(Some(&activity_scroll));
         button.set_popover(Some(&activity_popover));
 
+        // The bell is the trailing child of the search container. Match its
+        // allocated width and shift the popover left to align both edges.
+        let anchor = button.clone();
+        let scroll = activity_scroll.clone();
+        let list = activity_list.clone();
+        activity_popover.connect_show(move |popover| {
+            let mut ancestor = anchor.parent();
+            while let Some(widget) = ancestor {
+                if widget.width() >= ACTIVITY_POPOVER_WIDTH {
+                    let width = widget.width();
+                    let content = width - 16;
+                    scroll.set_min_content_width(-1);
+                    scroll.set_max_content_width(content);
+                    scroll.set_min_content_width(content);
+                    list.set_size_request(content - 24, -1);
+                    popover.set_offset(-(width - anchor.width()) / 2, 0);
+                    break;
+                }
+                ancestor = widget.parent();
+            }
+        });
+
         slot.set_child(Some(&root));
 
         let stop = gtk::Button::with_label("Stop");
@@ -505,6 +527,11 @@ impl OperationProgressUi {
             navigation.append(&caption);
             navigation.append(&gtk::Image::from_icon_name("go-next-symbolic"));
             history.set_child(Some(&navigation));
+            caption.set_attributes(Some(&{
+                let attrs = gtk::pango::AttrList::new();
+                attrs.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Normal));
+                attrs
+            }));
             let weak = Rc::downgrade(self);
             history.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {

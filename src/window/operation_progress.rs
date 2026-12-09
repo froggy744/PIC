@@ -176,11 +176,6 @@ impl OperationProgressUi {
         &self.slot
     }
 
-    #[cfg(test)]
-    pub fn root(&self) -> &gtk::Box {
-        &self.root
-    }
-
     /// Where producers begin operations and record failures.
     pub(crate) fn activity(&self) -> &Rc<activity::ActivityState> {
         &self.activity
@@ -255,26 +250,13 @@ impl OperationProgressUi {
     }
 
     fn update_indicator(&self) {
-        let library = self.activity.library();
-        let preparing = self.activity.preparing().active;
-        let manager = self.activity.manager();
-        let active = !manager.active(&library).is_empty() || preparing;
-        let unread = manager.unread_count(&library);
-        drop(manager);
-        self.spinner.set_visible(active);
-        self.spinner.set_spinning(active);
-        self.icon.set_visible(!active);
-        self.unread_badge.set_text(&if unread > 9 {
-            "9+".to_owned()
-        } else {
-            unread.to_string()
-        });
-        self.unread_badge.set_visible(unread > 0);
-        self.button.set_tooltip_text(Some(&if unread == 0 {
-            "Activity".to_owned()
-        } else {
-            format!("Activity, {unread} unread failures")
-        }));
+        let indicator = activity::ActivityIndicator::of(&self.activity);
+        self.spinner.set_visible(indicator.busy);
+        self.spinner.set_spinning(indicator.busy);
+        self.icon.set_visible(!indicator.busy);
+        self.unread_badge.set_text(indicator.badge.as_deref().unwrap_or("0"));
+        self.unread_badge.set_visible(indicator.badge.is_some());
+        self.button.set_tooltip_text(Some(&indicator.tooltip));
         self.slot.set_reveal_child(true);
         self.root.set_visible(true);
     }
@@ -337,36 +319,27 @@ impl OperationProgressUi {
         }
         self.render_activity_popover();
     }
+    /// Draw the popover from `ActivityView`, which decides every row and
+    /// button; this only builds widgets and wires their clicks.
     fn render_activity_popover(self: &Rc<Self>) {
-        let library = self.activity.library();
-        let library = library.as_path();
-        let preparing = self.activity.preparing();
         let scroll_position = self.activity_popover.child()
             .and_then(|child| child.downcast::<gtk::ScrolledWindow>().ok())
             .map(|scroll| (scroll.vadjustment(), scroll.vadjustment().value()));
         while let Some(child) = self.activity_list.first_child() {
             self.activity_list.remove(&child);
         }
-
-        let show_all = self.history_mode.get();
-        let (active, results, mut records, unread, history_count) = {
-            let manager = self.activity.manager();
-            (
-                manager.active(library).into_iter().cloned().collect::<Vec<_>>(),
-                (if show_all { manager.report_history(library) } else { manager.results(library) })
-                    .into_iter().cloned().collect::<Vec<_>>(),
-                manager.failures(library).into_iter().cloned().collect::<Vec<_>>(),
-                manager.unread_count(library),
-                manager.report_history(library).len(),
-            )
+        let mode = if self.history_mode.get() {
+            activity::ActivityMode::History
+        } else {
+            activity::ActivityMode::Recent
         };
-        records.sort_by(|left, right| right.timestamp.cmp(&left.timestamp));
+        let view = activity::ActivityView::of(&self.activity, mode);
 
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        spacer.set_hexpand(true);
-        header.append(&spacer);
-        if unread > 0 {
+        if view.mark_read {
+            let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            spacer.set_hexpand(true);
+            header.append(&spacer);
             let acknowledge = gtk::Button::from_icon_name("mail-read-symbolic");
             acknowledge.set_tooltip_text(Some("Mark all as read"));
             acknowledge.add_css_class("flat");
@@ -378,127 +351,33 @@ impl OperationProgressUi {
                 }
             });
             header.append(&acknowledge);
-        }
-        if header.first_child().and_then(|child| child.next_sibling()).is_some() {
             self.activity_list.append(&header);
         }
 
-        if !show_all {
-            if !active.is_empty() || preparing.active {
-                self.append_section_heading("In progress");
-            }
-            if preparing.active && active.is_empty() {
-                if let Some(status) = preparing.status.as_deref() {
-                    self.append_preparing_status(status, preparing.stoppable);
-                } else {
-                    self.append_empty("Preparing activity…");
+        for row in view.rows {
+            match row {
+                activity::ActivityRow::Heading(text) => self.append_section_heading(text),
+                activity::ActivityRow::Empty(text) => self.append_empty(text),
+                activity::ActivityRow::Active { id, text, fraction, stop } => {
+                    self.append_active_operation(id, &text, fraction, stop)
                 }
-            } else if !active.is_empty() {
-                for operation in &active {
-                    self.append_active_operation(operation);
+                activity::ActivityRow::Preparing { text, stoppable } => {
+                    self.append_preparing_status(&text, stoppable)
                 }
-            }
-
-            let idle = active.is_empty()
-                && !preparing.active
-                && results.is_empty()
-                && records.is_empty();
-            if idle {
-                self.append_empty("No recent activity");
-            }
-            for result in results.iter().take(1) {
-                self.append_result_row(result);
-            }
-
-            if !records.is_empty() {
-                self.append_section_heading("Failures");
-            }
-            for record in records.iter().filter(|record| !record.resolved).take(1) {
-                self.append_failure(record);
-            }
-
-
-        } else {
-            if !active.is_empty() || preparing.active {
-                self.append_section_heading("Active operations");
-            }
-            for operation in &active {
-                self.append_active_operation(operation);
-            }
-            if preparing.active && active.is_empty() {
-                if let Some(status) = preparing.status.as_deref() {
-                    self.append_preparing_status(status, preparing.stoppable);
-                } else {
-                    self.append_empty("Preparing activity…");
+                activity::ActivityRow::Result { id, title, detail, finished_at } => {
+                    self.append_result_row(id, &title, detail.as_deref(), finished_at)
                 }
-            }
-            for (index, result) in results.iter().enumerate() {
-                if index > 0 {
-                    self.activity_list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                activity::ActivityRow::Separator => {
+                    self.activity_list.append(&gtk::Separator::new(gtk::Orientation::Horizontal))
                 }
-                self.append_result_row(result);
-            }
-            if !records.is_empty() {
-                self.append_section_heading("Failure history");
-            }
-            for record in &records {
-                self.append_failure(record);
-            }
-            if active.is_empty()
-                && results.is_empty()
-                && records.is_empty()
-                && !preparing.active
-            {
-                self.append_empty("No recent activity");
+                activity::ActivityRow::Failure(record) => self.append_failure(&record),
             }
         }
+
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         footer.set_homogeneous(true);
-        if show_all {
-            let back = gtk::Button::with_label("Back");
-            back.add_css_class("flat");
-            let weak = Rc::downgrade(self);
-            back.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.history_mode.set(false);
-                    this.rebuild_activity_popover_later();
-                }
-            });
-            footer.append(&back);
-        }
-        if !show_all && (results.len() > 1 || records.len() > 1 || (results.is_empty() && history_count > 0)) {
-            let more = gtk::Button::with_label("Show more");
-            more.add_css_class("flat");
-            let weak = Rc::downgrade(self);
-            more.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.history_mode.set(true);
-                    this.rebuild_activity_popover_later();
-                }
-            });
-            footer.append(&more);
-        }
-        if (!show_all && (!results.is_empty() || unread > 0))
-            || (show_all && (history_count > 0 || !records.is_empty())) {
-            let clear = gtk::Button::with_label("Clear");
-            clear.add_css_class("flat");
-            clear.set_tooltip_text(Some(if show_all { "Clear history" } else { "Clear messages" }));
-            clear.set_size_request(34, 34);
-            let weak = Rc::downgrade(self);
-            let library = library.to_path_buf();
-            clear.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    if show_all {
-                        this.confirm_clear_report_history(library.clone());
-                    } else {
-                        this.activity_load_generation.set(this.activity_load_generation.get().wrapping_add(1));
-                        this.history_mode.set(false);
-                        this.activity.clear_messages();
-                        this.rebuild_activity_popover_later();
-                    }
-                }
-            });
-            footer.append(&clear);
+        for button in view.footer {
+            footer.append(&self.footer_button(button));
         }
         if footer.first_child().is_some() {
             self.activity_list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -506,6 +385,48 @@ impl OperationProgressUi {
         }
         if let Some((adjustment, value)) = scroll_position {
             glib::idle_add_local_once(move || adjustment.set_value(value));
+        }
+    }
+
+    fn footer_button(self: &Rc<Self>, button: activity::FooterButton) -> gtk::Button {
+        let weak = Rc::downgrade(self);
+        match button {
+            activity::FooterButton::Back | activity::FooterButton::ShowMore => {
+                let history = button == activity::FooterButton::ShowMore;
+                let widget = gtk::Button::with_label(if history { "Show more" } else { "Back" });
+                widget.add_css_class("flat");
+                widget.connect_clicked(move |_| {
+                    if let Some(this) = weak.upgrade() {
+                        this.history_mode.set(history);
+                        this.rebuild_activity_popover_later();
+                    }
+                });
+                widget
+            }
+            activity::FooterButton::Clear(scope) => {
+                let widget = gtk::Button::with_label("Clear");
+                widget.add_css_class("flat");
+                widget.set_tooltip_text(Some(match scope {
+                    activity::ClearScope::Messages => "Clear messages",
+                    activity::ClearScope::History => "Clear history",
+                }));
+                widget.set_size_request(34, 34);
+                widget.connect_clicked(move |_| {
+                    let Some(this) = weak.upgrade() else { return };
+                    match scope {
+                        activity::ClearScope::History => {
+                            this.confirm_clear_report_history(this.activity.library());
+                        }
+                        activity::ClearScope::Messages => {
+                            this.activity_load_generation.set(this.activity_load_generation.get().wrapping_add(1));
+                            this.history_mode.set(false);
+                            this.activity.clear_messages();
+                            this.rebuild_activity_popover_later();
+                        }
+                    }
+                });
+                widget
+            }
         }
     }
 
@@ -539,26 +460,23 @@ impl OperationProgressUi {
         dialog
     }
 
-    fn append_result_row(self: &Rc<Self>, result: &activity::ActivityResult) {
-        let message = &result.label;
-        let timestamp = result.finished_at;
+    fn append_result_row(
+        self: &Rc<Self>,
+        id: activity::ActivityId,
+        title: &str,
+        detail: Option<&str>,
+        timestamp: i64,
+    ) {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         row.set_margin_top(4);
         row.set_margin_bottom(4);
         let body = gtk::Box::new(gtk::Orientation::Vertical, 2);
         body.set_hexpand(true);
-        let (title, detail) = message.split_once(" · ").unwrap_or((message, ""));
-        let title = match title {
-            "Library refresh complete" => "Library refreshed",
-            "Folder refresh complete" => "Folder refreshed",
-            "Creating previews complete" => "Previews created",
-            _ => title,
-        };
         let label = gtk::Label::new(Some(title));
         label.set_xalign(0.0);
         label.set_wrap(true);
         body.append(&label);
-        if !detail.is_empty() {
+        if let Some(detail) = detail {
             let summary = gtk::Label::new(Some(detail));
             summary.set_xalign(0.0);
             summary.set_wrap(true);
@@ -578,8 +496,7 @@ impl OperationProgressUi {
         button.set_tooltip_text(Some("Open operation report"));
         button.set_child(Some(&row));
         let weak = Rc::downgrade(self);
-        let id = result.id;
-        let library = result.library.clone();
+        let library = self.activity.library();
         button.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.activity_popover.popdown();
@@ -605,28 +522,29 @@ impl OperationProgressUi {
         self.activity_list.append(&label);
     }
 
-    fn append_active_operation(&self, operation: &activity::ActiveOperation) {
+    fn append_active_operation(
+        &self,
+        id: activity::ActivityId,
+        status: &str,
+        fraction: Option<f64>,
+        stop: Option<bool>,
+    ) {
         let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
         let summary = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let status = if let Some(total) = operation.total.filter(|total| *total > 0) {
-            format!("{} · {} / {}", operation.label, operation.completed.min(total), total)
-        } else {
-            operation.label.clone()
-        };
-        let label = gtk::Label::new(Some(&status));
+        let label = gtk::Label::new(Some(status));
         label.set_xalign(0.0);
         label.set_hexpand(true);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         summary.append(&label);
-        if let Some(enabled) = self.activity.stop_offer(operation.id) {
-            summary.append(&self.create_stop_button(Some(operation.id), enabled));
+        if let Some(enabled) = stop {
+            summary.append(&self.create_stop_button(Some(id), enabled));
         }
         row.append(&summary);
-        if let Some(total) = operation.total.filter(|total| *total > 0) {
+        if let Some(fraction) = fraction {
             let progress = gtk::ProgressBar::new();
             progress.set_show_text(false);
             progress.set_height_request(4);
-            progress.set_fraction((operation.completed.min(total) as f64 / total as f64).clamp(0.0, 1.0));
+            progress.set_fraction(fraction);
             row.append(&progress);
         }
         self.activity_list.append(&row);
@@ -987,30 +905,6 @@ mod progress_timer_regression_tests {
     }
 
     #[test]
-    #[ignore = "requires a GTK display; run under xvfb-run"]
-    fn idle_indicator_stays_visible_and_unread_action_is_conditional() {
-        gtk::init().expect("GTK initialization");
-        let progress = OperationProgressUi::new();
-        assert!(
-            progress.root().property::<bool>("visible"),
-            "the indicator remains accessible while idle"
-        );
-        assert!(progress.button.is_visible());
-        assert!(!progress.unread_badge.is_visible());
-        let mut children = vec![progress.activity_list.clone().upcast::<gtk::Widget>()];
-        while let Some(widget) = children.pop() {
-            if let Ok(button) = widget.clone().downcast::<gtk::Button>() {
-                assert_ne!(button.tooltip_text().as_deref(), Some("Mark all as read"));
-            }
-            let mut child = widget.first_child();
-            while let Some(next) = child {
-                child = next.next_sibling();
-                children.push(next);
-            }
-        }
-    }
-
-    #[test]
     #[ignore = "requires a GTK display; run under Xvfb"]
     fn activity_popover_rendered_states() {
         gtk::init().expect("GTK initialization");
@@ -1021,6 +915,8 @@ mod progress_timer_regression_tests {
             "active" => {
                 let operation = progress.activity().begin(activity::OperationKind::LibraryRefresh, "Library refresh", Some(8));
                 operation.progress(3, Some(8), 0);
+                // As the scan timer does for a refresh.
+                operation.set_stop(Some("Stopping refresh…"), None);
                 running = Some(operation);
             }
             "completed" => {

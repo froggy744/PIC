@@ -9,7 +9,11 @@ use std::sync::{mpsc, Mutex, OnceLock};
 use crate::operation_outcome::FileOutcome;
 
 mod operation;
+mod view;
 pub(crate) use operation::{ActivityChange, ActivityState, Operation};
+pub(super) use view::{
+    ActivityIndicator, ActivityMode, ActivityRow, ActivityView, ClearScope, FooterButton,
+};
 
 const MAX_RESOLVED_HISTORY: usize = 500;
 

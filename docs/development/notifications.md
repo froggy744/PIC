@@ -6,7 +6,9 @@ Verified against `feature/background-activity-system` on 2026-12-09. This descri
 
 The permanent **Activity** button opens a popover for the current library. While work is active, its icon becomes a spinner; a badge counts unread, unresolved failures (shown as `9+` above nine). The recent view shows active work, the latest completed operation, and the latest unresolved failure. **Show more** opens the history view with completed operations and failure history. Clicking a completed operation opens its **Operation Report** window. Opening the popover starts in the recent view, even if the previous opening showed history.
 
-A failure row shows its reason, photo path, and category (`offline`, `missing`, `corrupt`, `cancelled`, or `processing`). It offers **Locate photo**, **Open containing folder**, **Retry**, and **Copy error** when the relevant action is available. **Mark all as read** removes the unread badge without deleting failures. Stop requests cancellation of the active operation; a worker already inside a read or decode may finish that call before stopping.
+A failure row shows its reason, photo path, and category (`offline`, `missing`, `corrupt`, `cancelled`, or `processing`). It offers **Locate photo**, **Open containing folder**, **Retry**, and **Copy error** when the action applies (see [Failure actions](#failure-actions)). **Mark all as read** removes the unread badge without deleting failures.
+
+Each running operation that can be stopped shows its own **Stop**: scans, previews, card import, export and metadata indexing. Stop affects only that operation; starting another operation never cancels or un-cancels it. After Stop the button stays greyed until the operation ends; a worker already inside a read or decode may finish that call first. Bulk edits have no Stop. While a refresh is preparing (before its first folder starts), the preparation row's Stop stops the scan job.
 
 **Clear has two meanings, depending on the view:**
 
@@ -21,20 +23,26 @@ These actions affect the open library's database. A later failure or completed o
 
 ```mermaid
 flowchart LR
-    A[Scan, preview, export, edit, metadata workers] --> B[OperationProgressUi]
-    B --> C[ActivityManager]
+    A[Scan, preview, card import, export, edit, mark, metadata producers] -->|begin| H[Operation handle]
+    H --> S[ActivityState]
+    S --> C[ActivityManager]
     C --> D[Persistence queue and SQLite worker]
-    C --> E[Activity popover]
+    S --> V[ActivityView: rows, footer, badge]
+    V --> E[Activity popover]
     D --> F[Library database]
     F --> G[Operation Report window]
+    X[failure_actions] --> E
+    X --> G
 ```
 
-1. A producer starts an operation, sends progress and file outcomes, and finishes it with a summary. Scanner events also carry failures and files that were imported, updated, skipped, or given previews. Priority thumbnail workers hand completed paths and failures to the scan timer. Export, bulk photo actions, and metadata indexing use the tracked-operation methods.
-2. [`OperationProgressUi`](../../src/window/operation_progress.rs) owns the GTK button, spinner, popover, Stop state, and report-window launch. It passes state changes to [`ActivityManager`](../../src/window/activity.rs), which owns the library-scoped operations, completed results, and failure records. Progress-only updates refresh the UI; report headers and file results go through the recorder.
-3. `ActivityManager` queues persistence messages to one background thread. The thread opens the selected library's SQLite database, batches adjacent file-result messages for the same operation, and writes report headers, file rows, completion summaries, and failure state. File-row batches use transactions; a failed write is logged and marks the report incomplete. A completed operation says **Saving report…** until the persistence worker returns a success summary or an incomplete-report warning. Database I/O for report pages and exports also runs off the GTK thread.
-4. The popover uses the in-memory state. On library open or switch, it asynchronously restores finished reports and failures from that library's database. A library switch finishes operations still attached to the old library with a “Stopped on library switch” summary.
+1. A producer calls `ActivityState::begin(kind, label, total)` ([`activity/operation.rs`](../../src/window/activity/operation.rs)) and gets an `Operation` bound to one id, one typed kind and the library open at that moment. Progress, file outcomes (`file`, `files`), failures with a known kind (`fail`), label changes and the summary (`finish`, or `handoff` when a scan continues the work) go through the handle. `finish` consumes it, so an operation ends exactly once; a handle dropped unfinished records “… · interrupted before it finished”, never a success. Each operation has its own cancel token and optional Stop action (`set_stop`, `cancel_token`). The scan timer ([`scan_view_widgets.rs`](../../src/window/scan_view_widgets.rs)) owns the scan job's operation and the priority-preview operation; export, card import, bulk edits, photo marks and metadata indexing own theirs. Failures that belong to no running operation use `ActivityState::record_failure`.
+2. `ActivityState` holds the `ActivityManager` (library-scoped operations, results and failure records), the live stop controls and the scan job's preparation row. It tells its one listener after each change. [`OperationProgressUi`](../../src/window/operation_progress.rs) is that listener: it draws `ActivityIndicator` (spinner, badge, tooltip) and `ActivityView` ([`activity/view.rs`](../../src/window/activity/view.rs)), which decides the popover's rows, footer buttons and what Clear means, without GTK.
+3. `ActivityManager` queues persistence messages to one background thread. The thread opens the operation's library's SQLite database, batches adjacent file-result messages for the same operation, and writes report headers, file rows, completion summaries, and failure state. File-row batches use transactions; a failed write is logged and marks the report incomplete. A completed operation says **Saving report…** until the persistence worker returns a success summary or an incomplete-report warning. Database I/O for report pages and exports also runs off the GTK thread.
+4. The popover shows the open library's in-memory state. On library open or switch, it asynchronously restores finished reports and failures from that library's database. Operations keep the library they began in: an export started before a switch keeps recording into the old library and appears there. The scan job's and the previews' operations finish with “Stopped on library switch”, because the switch interrupts the scan. A scan replaced by another (a refresh preempting preview recovery) finishes with “Stopped · another scan started”.
 
-The main source files are [`activity.rs`](../../src/window/activity.rs) for state and persistence, [`operation_progress.rs`](../../src/window/operation_progress.rs) for the Activity UI, [`operation_report.rs`](../../src/window/operation_report.rs) for report viewing/export, [`operation_outcome.rs`](../../src/operation_outcome.rs) for file-result vocabulary, and [`db.rs`](../../src/db.rs) for the schema. Scanner and priority-thumbnail handoff are in [`scan_view_widgets.rs`](../../src/window/scan_view_widgets.rs).
+The main source files are [`activity.rs`](../../src/window/activity.rs) for the manager and persistence, [`activity/operation.rs`](../../src/window/activity/operation.rs) for the producer handle, [`activity/view.rs`](../../src/window/activity/view.rs) for what the popover shows, [`failure_actions.rs`](../../src/window/failure_actions.rs) for row actions, [`operation_progress.rs`](../../src/window/operation_progress.rs) for the Activity widgets, [`operation_report.rs`](../../src/window/operation_report.rs) for report viewing/export, [`operation_outcome.rs`](../../src/operation_outcome.rs) for file-result vocabulary, and [`db.rs`](../../src/db.rs) for the schema.
+
+Operation kinds are typed (`OperationKind`) and stored by key: `import`, `refresh`, `thumbnail`, `export`, `metadata`, `card-import`, `edit-batch`, `photo-marks`.
 
 ## Stored data and counts
 
@@ -50,9 +58,20 @@ File outcomes are `imported`, `updated`, `skipped`, `created`, `exported`, `copi
 
 ## Operation Report window
 
-The report opens from a completed operation row and shows its summary and per-file results. Results load in pages of 100. Search matches path or reason without case sensitivity; the status menu filters by outcome. **Copy report** copies all rows as tab-separated text. **Export** writes CSV; when a filter or search is active, the user can choose all results or just the filtered selection. CSV includes filename, full path, status, reason, operation, library, and start/finish timestamps. Each row can offer locating, opening its folder, and copying its path; failed rows can offer Retry for import, refresh, and thumbnail reports.
+The report opens from a completed operation row and shows its summary and per-file results. Results load in pages of 100. Search matches path or reason without case sensitivity; the status menu filters by outcome. **Copy report** copies all rows as tab-separated text. **Export** writes CSV; when a filter or search is active, the user can choose all results or just the filtered selection. CSV includes filename, full path, status, reason, operation, library, and start/finish timestamps. Each row offers the same actions as an Activity failure row.
 
-Retry on a **thumbnail failure notification** or a failed **thumbnail report row** resolves that failure and queues the failed photo's priority thumbnail using its catalogued modification time and size. Import and refresh report retries use the scan-root handler. A new failure can appear if a retry fails.
+## Failure actions
+
+[`failure_actions::offer`](../../src/window/failure_actions.rs) decides a row's actions from its operation kind, outcome and path, for both the Activity popover and the report window:
+
+| Action | Offered when | Does |
+|---|---|---|
+| Locate photo | The path is a library photo: not an exported file, not a card-import source | Finds the photo in its folder |
+| Open containing folder | The path has a folder | Opens it; `smb://` and `nfs://` folders open by URI, an unavailable (offline) folder logs the error |
+| Retry | A failed preview, import or refresh | Resolves the failure, then queues the photo's priority preview (previews) or rescans its catalogued folder (import, refresh) |
+| Copy error / Copy path | Always | Copies `path: reason` for a failure, the path otherwise |
+
+Export, card import, metadata, edit and mark failures offer no Retry: repeat the operation instead. Actions on a row of a library that is no longer open do nothing. A preview retry uses the catalogued modification time and size, so it targets the displayed thumbnail key. A new failure can appear if a retry fails.
 
 ## Network thumbnail failures
 
@@ -61,6 +80,8 @@ A private SMB/NFS thumbnail read failure is recorded as a `processing` failure u
 ## Current boundaries
 
 - This is an in-app activity system, not a desktop notification service.
+- A refresh that ends during preparation (no library folders, folders unreadable, or Stop) records its own result instead of changing an earlier report.
+- A failed rating or favourite write records a **Could not update …** result with no file rows: the write is one statement for the whole selection.
 - A report records outcomes supplied by its producers. An operation with no file outcomes can still have a completed summary but an empty file list.
 - SQLite persistence errors are logged. If a report header, file result, or completion cannot be saved, the Activity row shows an incomplete-report warning instead of a success summary. When possible, the saved report summary carries that warning too. If the database cannot save the report header or completion at all, that report is unavailable after restarting PIC.
 - Clearing history deletes saved notification history, not original photos or edit recipes.

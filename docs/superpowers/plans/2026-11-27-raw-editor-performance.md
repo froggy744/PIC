@@ -26,7 +26,7 @@
 
 - [GPU V1 benchmark](../../../reports/benchmarks/pic-v1-gpu-final/README.md) measured 3.5 ms GPU versus 351 ms CPU for NEF Exposure + Sharpen after decode and upload. The source was the embedded JPEG.
 - [GPU recovery](../../livegpu-recovery-handoff.md) removed the fixed 960 px draft. [GPU acceptance](../../experimental-live-gpu.md) recorded 2.3–6.4 s CPU renders for expensive fallback recipes on a 24 MP input. Treat these as historical observations.
-- [Render pipeline status](../../architecture/STATUS.md#render-pipeline-project-started-2026-11-27-branch-refactorrender-pipeline) records eight D800 NEFs exporting at 2048 px in 8.0 s with half-size develop versus 17.4 s with full develop, with 5.6% lower edge contrast. This path is export-only.
+- [Render pipeline status](../../architecture/STATUS-completed.md#render-pipeline-project-started-2026-11-27-branch-refactorrender-pipeline) records eight D800 NEFs exporting at 2048 px in 8.0 s with half-size develop versus 17.4 s with full develop, with 5.6% lower edge contrast. This path is export-only.
 - Commit `14f46267` uses embedded previews for Fit browsing and native detail for sensor develop. Commit `7a46ea6d` already presents the viewer frame or gallery tile during editor opening. Commit `3ef82830` keeps partial-strength automatic adjustment on CPU for parity.
 
 ## 1. Open a RAW in the editor

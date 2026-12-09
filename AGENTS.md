@@ -74,7 +74,7 @@ dependencies and relevant tests.
 Treat the index as a navigation guide, not as the
 source of truth. Verify against current source code.
 
-Architecture refactors (deepening candidates) and the open review bugs: `docs/architecture/STATUS.md` is the status tracker. Read it before proposing or continuing a candidate or fixing a listed bug, and update it when a candidate starts or merges or a bug is fixed.
+Architecture refactors (deepening candidates) and the open review bugs: `docs/architecture/STATUS.md` is the status tracker. Finished candidates and their write-ups are archived in `docs/architecture/STATUS-completed.md`. Read it before proposing or continuing a candidate or fixing a listed bug, and update it when a candidate starts or merges or a bug is fixed.
 
 Do not modify unrelated code or settings.
 

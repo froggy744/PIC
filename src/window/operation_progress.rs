@@ -497,6 +497,16 @@ impl OperationProgressUi {
         self.stop.set_sensitive(!self.cancel.load(std::sync::atomic::Ordering::Relaxed));
     }
 
+    pub(crate) fn apply_persisted_report_results(self: &Rc<Self>) {
+        let library = self.activity_library.borrow().clone();
+        let results = activity::take_report_results(&library);
+        if results.is_empty() { return; }
+        for (id, summary) in results {
+            self.activity.borrow_mut().set_result_label(id, &summary);
+        }
+        self.rebuild_activity_popover(&library);
+    }
+
     fn queue_activity_refresh(self: &Rc<Self>) {
         if self.activity_refresh_pending.replace(true) {
             return;
@@ -693,15 +703,15 @@ impl OperationProgressUi {
             let library = library.to_path_buf();
             clear.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
-                    this.activity_load_generation.set(this.activity_load_generation.get().wrapping_add(1));
-                    this.history_mode.set(false);
                     if show_all {
-                        this.activity.borrow_mut().clear_history_recorded(&library);
+                        this.confirm_clear_report_history(library.clone());
                     } else {
+                        this.activity_load_generation.set(this.activity_load_generation.get().wrapping_add(1));
+                        this.history_mode.set(false);
                         this.activity.borrow_mut().clear_messages_recorded(&library);
+                        this.update_indicator();
+                        this.rebuild_activity_popover_later();
                     }
-                    this.update_indicator();
-                    this.rebuild_activity_popover_later();
                 }
             });
             footer.append(&clear);
@@ -713,6 +723,34 @@ impl OperationProgressUi {
         if let Some((adjustment, value)) = scroll_position {
             glib::idle_add_local_once(move || adjustment.set_value(value));
         }
+    }
+
+    fn confirm_clear_report_history(self: &Rc<Self>, library: std::path::PathBuf) -> adw::AlertDialog {
+        let dialog = adw::AlertDialog::new(
+            Some("Clear activity history?"),
+            Some("This permanently deletes completed operation reports and failure history for this library."),
+        );
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("clear", "Clear history");
+        dialog.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        let parent = self.button.root().and_then(|root| root.downcast::<gtk::Window>().ok());
+        dialog.connect_response(None, move |_, response| {
+            if response != "clear" { return; }
+            let Some(this) = weak.upgrade() else { return; };
+            if *this.activity_library.borrow() != library { return; }
+            this.activity_load_generation.set(this.activity_load_generation.get().wrapping_add(1));
+            this.history_mode.set(false);
+            this.activity.borrow_mut().clear_history_recorded(&library);
+            this.update_indicator();
+            this.rebuild_activity_popover_later();
+        });
+        if let Some(parent) = parent.as_ref() {
+            dialog.present(Some(parent));
+        }
+        dialog
     }
 
     fn append_result_row(self: &Rc<Self>, result: &activity::ActivityResult) {
@@ -768,8 +806,16 @@ impl OperationProgressUi {
                         }
                     }) as Rc<dyn Fn(std::path::PathBuf)>)
                 };
+                let weak = Rc::downgrade(&this);
+                let thumbnail_library = library.clone();
+                let thumbnail_retry = Rc::new(move |path| {
+                    if let Some(this) = weak.upgrade() {
+                        this.retry_thumbnail_failure(&thumbnail_library, path);
+                    }
+                });
                 operation_report::present(&this.button, library.clone(), id,
-                    guarded(this.locate_handler.borrow().clone()), guarded(this.retry_handler.borrow().clone()));
+                    guarded(this.locate_handler.borrow().clone()),
+                    guarded(this.retry_handler.borrow().clone()), Some(thumbnail_retry));
             }
         });
         self.activity_list.append(&button);
@@ -867,14 +913,13 @@ impl OperationProgressUi {
                     if *this.activity_library.borrow() != record_library {
                         return;
                     }
-                    this.resolve_failure_path(&path, &operation_key);
                     if thumbnail {
-                        crate::thumbnail::retry_priority(
-                            path.to_string_lossy().into_owned(),
-                            record_library.clone(),
-                        );
-                    } else if let Some(callback) = handler.borrow().as_ref() {
-                        callback(path.clone());
+                        this.retry_thumbnail_failure(&record_library, path.clone());
+                    } else {
+                        this.resolve_failure_path(&path, &operation_key);
+                        if let Some(callback) = handler.borrow().as_ref() {
+                            callback(path.clone());
+                        }
                     }
                 }
             }
@@ -910,6 +955,12 @@ impl OperationProgressUi {
         self.activity.borrow_mut().resolve_recorded(&library, path, operation.into());
         self.update_indicator();
         self.queue_activity_refresh();
+    }
+
+    fn retry_thumbnail_failure(self: &Rc<Self>, library: &std::path::Path, path: std::path::PathBuf) {
+        if *self.activity_library.borrow() != library { return; }
+        self.resolve_failure_path(&path, "thumbnail");
+        crate::thumbnail::retry_priority(path.to_string_lossy().into_owned(), library.to_path_buf());
     }
 
     fn append_failure_action<F: Fn() + 'static>(
@@ -1213,7 +1264,7 @@ mod progress_timer_regression_tests {
 
     #[test]
     #[ignore = "requires a GTK display; run under Xvfb"]
-    fn show_more_clear_removes_historical_reports_and_failures() {
+    fn show_more_clear_requires_confirmation_before_removing_history() {
         gtk::init().unwrap();
         let library = std::env::temp_dir().join(format!(
             "pic-clear-history-{}-{}.db",
@@ -1266,7 +1317,14 @@ mod progress_timer_regression_tests {
         };
         find_button("Show more").expect("history button").emit_clicked();
         progress.render_activity_popover(&library);
-        find_button("Clear").expect("history Clear button").emit_clicked();
+        assert!(find_button("Clear").is_some());
+        let cancelled = progress.confirm_clear_report_history(library.clone());
+        cancelled.emit_by_name::<()>("response", &[&"cancel"]);
+        activity::flush_persistence();
+        let unchanged: i64 = db.query_row("SELECT COUNT(*) FROM operation_reports", [], |row| row.get(0)).unwrap();
+        assert_eq!(unchanged, 2);
+        let confirmed = progress.confirm_clear_report_history(library.clone());
+        confirmed.emit_by_name::<()>("response", &[&"clear"]);
         activity::flush_persistence();
         assert!(progress.activity.borrow().report_history(&library).is_empty());
         assert!(progress.activity.borrow().failures(&library).is_empty());

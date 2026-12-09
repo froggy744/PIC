@@ -20,6 +20,11 @@ const REPORT_FILE_QUERY: &str = "SELECT path,outcome,reason FROM operation_repor
     ORDER BY path";
 type PathAction = Rc<dyn Fn(PathBuf)>;
 
+fn retry_for_report<'a>(thumbnail: bool, scan_retry: &'a Option<PathAction>,
+    thumbnail_retry: &'a Option<PathAction>) -> Option<&'a PathAction> {
+    if thumbnail { thumbnail_retry.as_ref() } else { scan_retry.as_ref() }
+}
+
 #[derive(Clone)]
 struct ReportSelection {
     status: Option<FileOutcome>,
@@ -59,7 +64,9 @@ struct View {
     missing_retries: Cell<u8>,
     locate: Option<PathAction>,
     retry: Option<PathAction>,
+    thumbnail_retry: Option<PathAction>,
     retry_supported: Cell<bool>,
+    thumbnail_report: Cell<bool>,
     locate_supported: Cell<bool>,
 }
 
@@ -69,6 +76,7 @@ pub(super) fn present(
     id: ActivityId,
     locate: Option<PathAction>,
     retry: Option<PathAction>,
+    thumbnail_retry: Option<PathAction>,
 ) -> gtk::Window {
     let window = gtk::Window::new();
     window.set_title(Some("Operation Report"));
@@ -124,7 +132,9 @@ pub(super) fn present(
         missing_retries: Cell::new(0),
         locate,
         retry,
+        thumbnail_retry,
         retry_supported: Cell::new(false),
+        thumbnail_report: Cell::new(false),
         locate_supported: Cell::new(false),
     });
     let retained = Rc::new(RefCell::new(Some(view.clone())));
@@ -351,6 +361,7 @@ impl View {
                         page.kind.as_str(),
                         "import" | "refresh" | "thumbnail"
                     ));
+                    view.thumbnail_report.set(page.kind == "thumbnail");
                     view.locate_supported.set(page.kind != "export");
                     view.summary.set_text(&format!(
                         "{} · {}  |  {}  |  {} completed · {} skipped · {} failed",
@@ -485,7 +496,8 @@ impl View {
         status.add_css_class("error");
         item.append(&status);
         if self.retry_supported.get() {
-            if let Some(retry) = &self.retry {
+            if let Some(retry) = retry_for_report(self.thumbnail_report.get(),
+                &self.retry, &self.thumbnail_retry) {
                 let button = gtk::Button::with_label("Retry");
                 button.add_css_class("flat");
                 button.set_size_request(-1, 32);
@@ -685,6 +697,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn thumbnail_report_retry_targets_photo_instead_of_scan_root() {
+        let scan_calls = Rc::new(Cell::new(0));
+        let thumbnail_calls = Rc::new(RefCell::new(Vec::new()));
+        let scan: Option<PathAction> = Some(Rc::new({
+            let scan_calls = scan_calls.clone();
+            move |_| scan_calls.set(scan_calls.get() + 1)
+        }));
+        let thumbnail: Option<PathAction> = Some(Rc::new({
+            let thumbnail_calls = thumbnail_calls.clone();
+            move |path| thumbnail_calls.borrow_mut().push(path)
+        }));
+        retry_for_report(true, &scan, &thumbnail).unwrap()(PathBuf::from("/photos/failed.jpg"));
+        assert_eq!(*thumbnail_calls.borrow(), vec![PathBuf::from("/photos/failed.jpg")]);
+        assert_eq!(scan_calls.get(), 0);
+        retry_for_report(false, &scan, &thumbnail).unwrap()(PathBuf::from("/photos/failed.jpg"));
+        assert_eq!(scan_calls.get(), 1);
+    }
+
+    #[test]
     fn csv_export_streams_all_rows_and_applies_filters_with_utf8_escaping() {
         let root = std::env::temp_dir().join(format!(
             "pic-report-csv-{}-{}",
@@ -757,7 +788,7 @@ mod tests {
         db.execute("INSERT INTO operation_report_files(report_id,path,outcome,reason) VALUES(1,'/photos/b.jpg','failed','bad data')", []).unwrap();
         let anchor = gtk::Window::new();
         anchor.present();
-        let window = present(&anchor, path.clone(), ActivityId(1), None, None);
+        let window = present(&anchor, path.clone(), ActivityId(1), None, None, None);
         let mut widgets = vec![window.clone().upcast::<gtk::Widget>()];
         let mut export_after_copy = false;
         while let Some(widget) = widgets.pop() {

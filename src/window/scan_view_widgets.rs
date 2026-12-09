@@ -178,6 +178,7 @@ impl ScanTimer {
     fn tick(&mut self) {
         let parts = &self.parts;
         let ui_tick_started = Instant::now();
+        parts.context.operation_progress.apply_persisted_report_results();
         // Drain event-triggered recovery requests once the current scan ends.
         // With no request, this checks only a flag and performs no disk probes.
         (parts.start_thumbnail_recovery)();

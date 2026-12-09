@@ -1,5 +1,9 @@
 # Architecture review status
 
+### Activity release polish (feature/background-activity-system, 2026-12-09)
+
+The persistence worker now checks SQLite results, writes file outcomes transactionally, and labels a report incomplete when its header, file results or completion cannot be saved; the Activity UI waits for the persistence result before showing a success summary. Clear in Show more now requires destructive-action confirmation, while recent Clear still only dismisses messages. Thumbnail Retry from a notification or report row targets that photo's priority thumbnail; scan-root Retry remains for import and refresh. Verification: `cargo check --locked`, activity tests 7/7, report Retry test 1/1, and the history confirmation and compact Clear display tests under Xvfb 1/1 each. No main merge.
+
 ### SMB thumbnail notification follow-up (feature/background-activity-system, 2026-12-09)
 
 An observed `smbc_open: Invalid argument (errno=22)` affected four distinct SMB photos in the open library; the thumbnail job finished and the failure count stayed at four. Priority thumbnail generation now suppresses another read of a failed network cache key until the user retries or the source fingerprint changes. Retry uses the catalogued mtime and size so it targets the displayed thumbnail key. SMB read errors are classified as processing failures rather than missing local files. The SMB server's `EINVAL` cause remains undetermined; no running PIC process was restarted for this check. Local verification: `cargo check --locked` and the focused priority failure test passed. The repository-wide format check reports existing differences.

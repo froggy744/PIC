@@ -17,7 +17,7 @@ All facts below were verified from `Cargo.toml`, `build.rs`, `.cargo/config.toml
 ## Commands
 
 - Compile check: `cargo check` (CI uses `cargo check --locked`).
-- Full test suite: `cargo test --locked -- --test-threads=1`. `--test-threads=1` is **mandatory**: the ~1,300 inline unit tests share GTK/GLib globals.
+- Full test suite: `cargo test --locked -- --test-threads=1`. `--test-threads=1` is **mandatory**: the ~1,400 inline unit tests share GTK/GLib globals.
 - Single module: `cargo test --locked edit::render::tests -- --test-threads=1`.
 - Single test: `cargo test --locked -- --test-threads=1 <exact_test_name>`.
 - Format check: `cargo fmt --all -- --check`.
@@ -32,7 +32,7 @@ All facts below were verified from `Cargo.toml`, `build.rs`, `.cargo/config.toml
   - Keep the screen size: Xvfb defaults to 640×480, below the 1050 px sidebar breakpoint, so window tests start with a collapsed sidebar and fail misleadingly. Keep `-u WAYLAND_DISPLAY GDK_BACKEND=x11`: on a Wayland session GTK otherwise ignores Xvfb and opens the test windows on the user's real desktop.
   - Real-photo tests need `PIC_TEST_EDIT_REFERENCE=/path/to/original`.
 - Full GUI regression harness: `scripts/test-gui.sh` (see `scripts/README-gui-tests.md`). Private Xvfb display, private D-Bus, temporary `HOME`/`XDG_*` — it never touches your real library. Select a suite via `PIC_GUI_SUITE=all|startup|library|import|viewer|editing|screensaver|native|wayland`. Artifacts land in `reports/gui-tests/` (gitignored). Full-screen coverage needs an EWMH window manager (openbox), otherwise the run reports BLOCKED.
-- Known non-issues, do not chase: transient `canvas=0x0` during collage init; obsolete lightbox decodes cancelled during fast scroll; RADV "not conformant" Vulkan warning on Fedora/AMD; pre-existing build warnings from deprecated GTK APIs; the display tests `standard_index_controls_preserve_size_and_sort_after_refresh` and `metadata_panel_theme_layout_and_close_reopen` and four `session-state` hits in `src/window/open_files.rs` from `scripts/check-presentation-owners.sh`, all failing on `main` since before Smart Albums.
+- Known non-issues, do not chase: transient `canvas=0x0` during collage init; obsolete lightbox decodes cancelled during fast scroll; RADV "not conformant" Vulkan warning on Fedora/AMD; pre-existing build warnings from deprecated GTK APIs; the display tests `standard_index_controls_preserve_size_and_sort_after_refresh` and `metadata_panel_theme_layout_and_close_reopen` all failing on `main` since before Smart Albums; and the 11 `scripts/check-presentation-owners.sh` hits listed under "Known check failures" in `docs/architecture/STATUS.md`.
 
 ## CI
 
@@ -44,7 +44,7 @@ Opt-in environment variables read at runtime. Never remove them. `PICASA_TRACE` 
 
 ## Architecture
 
-- Single entrypoint `src/main.rs` (~220 lines) declaring every module; feature areas are directories: `edit/`, `grid/`, `lightbox/`, `thumbnail/`, `db/`, `collage/`, `window/`, `scanner/`, `screensaver/`, `css/`, `settings/`.
+- Single entrypoint `src/main.rs` (~300 lines) declaring every module; feature areas are directories: `edit/`, `develop/`, `grid/`, `lightbox/`, `thumbnail/`, `db/`, `collage/`, `window/`, `scanner/`, `screensaver/`, `css/`, `settings/`, `source/`, `albums/`, `library_home/`, `platform/`.
 - Module layout is mixed and **intentional**: `db`, `grid`, `lightbox`, `thumbnail` use `<name>.rs` + sibling `<name>/` directory; `edit` and `collage` use `<name>/mod.rs`. Match the style you are already in; never convert one style to the other.
 - **`edit::render::apply_recipe` (`src/edit/render.rs`) is the single rendering chokepoint.** Thumbnails, lightbox, main viewer, export, print, collage, and filter preview tiles all flow through it, so an edit appears identically everywhere. The editor's live preview deliberately skips the overlay step and draws on a canvas layer. Add rendering here, not in a caller.
 - **`db::album_membership` (`src/db/albums.rs`) is the single album membership predicate.** Manual albums read `album_photos`; Smart Albums (`albums.rules` JSON, `filters::AlbumRules`) reuse the metadata filter predicate. Every album photo or count query goes through it. Smart Albums are read-only photo sources: list destinations with `db::manual_albums`. See `docs/metadata-filters.md`.

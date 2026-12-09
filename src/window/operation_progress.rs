@@ -467,23 +467,6 @@ impl OperationProgressUi {
             });
             header.append(&acknowledge);
         }
-        if !results.is_empty() || unread > 0 {
-            let clear = gtk::Button::from_icon_name("window-close-symbolic");
-            clear.add_css_class("flat");
-            clear.set_tooltip_text(Some("Clear messages"));
-            clear.set_size_request(34, 34);
-            let weak = Rc::downgrade(self);
-            let library = library.to_path_buf();
-            clear.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.activity.borrow_mut().clear_messages(&library);
-                    activity::acknowledge_async(library.clone());
-                    this.update_indicator();
-                    this.rebuild_activity_popover(&library);
-                }
-            });
-            header.append(&clear);
-        }
         if header.first_child().and_then(|child| child.next_sibling()).is_some() {
             self.activity_list.append(&header);
         }
@@ -526,18 +509,7 @@ impl OperationProgressUi {
             for record in records.iter().filter(|record| !record.resolved).take(1) {
                 self.append_failure(record);
             }
-            if results.len() > 1 || records.len() > 1 {
-                let more = gtk::Button::with_label("Show more");
-                more.add_css_class("flat");
-                let weak = Rc::downgrade(self);
-                more.connect_clicked(move |_| {
-                    if let Some(this) = weak.upgrade() {
-                        this.history_mode.set(true);
-                        this.rebuild_activity_popover(&this.activity_library.borrow());
-                    }
-                });
-                self.activity_list.append(&more);
-            }
+
 
         } else {
             if !active.is_empty() || self.preparing.get() {
@@ -576,6 +548,41 @@ impl OperationProgressUi {
             {
                 self.append_empty("No recent activity");
             }
+        }
+        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        footer.set_homogeneous(true);
+        if !show_all && (results.len() > 1 || records.len() > 1) {
+            let more = gtk::Button::with_label("Show more");
+            more.add_css_class("flat");
+            let weak = Rc::downgrade(self);
+            more.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.history_mode.set(true);
+                    this.rebuild_activity_popover(&this.activity_library.borrow());
+                }
+            });
+            footer.append(&more);
+        }
+        if !results.is_empty() || unread > 0 {
+            let clear = gtk::Button::with_label("Clear");
+            clear.add_css_class("flat");
+            clear.set_tooltip_text(Some("Clear messages"));
+            clear.set_size_request(34, 34);
+            let weak = Rc::downgrade(self);
+            let library = library.to_path_buf();
+            clear.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.activity.borrow_mut().clear_messages(&library);
+                    activity::acknowledge_async(library.clone());
+                    this.update_indicator();
+                    this.rebuild_activity_popover(&library);
+                }
+            });
+            footer.append(&clear);
+        }
+        if footer.first_child().is_some() {
+            self.activity_list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            self.activity_list.append(&footer);
         }
     }
 

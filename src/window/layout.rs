@@ -2316,12 +2316,9 @@
     search_pill.set_size_request(180, -1);
     search_pill.append(&search);
     search_area.append(&search_pill);
-    // Refresh/export/batch status lives in the header title area beside the
-    // search entry (hidden when idle), so it never resizes the photo grid.
-    // The search entry keeps its 180px floor; the status row degrades
-    // (bar → label → all) before that floor is threatened.
+    // The permanent 34px Activity control sits beside Search; operation
+    // progress and results live in its popover.
     search_pill.append(operation_progress.slot());
-    operation_progress.watch_space(&search_area);
     operation_progress.connect_dismiss();
     let (suggestion_popover, suggestion_list) = folder_suggestion_popup(&search);
     search_popup_slot.replace(Some(suggestion_popover.clone()));

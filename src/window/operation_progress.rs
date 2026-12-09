@@ -1,161 +1,114 @@
-const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
-const FINISH_HIDE_AFTER: Duration = Duration::from_secs(4);
-/// Search entry floor in the header; the status row yields before this shrinks.
-const SEARCH_MIN_WIDTH: i32 = 180;
-/// `search_area` spacing between the entry and the status row.
-const SEARCH_GAP: i32 = 0;
-const STATUS_WIDTH: i32 = 350;
+const ACTIVITY_REFRESH_THROTTLE: Duration = Duration::from_millis(150);
+const INDICATOR_SIZE: i32 = 34;
+const ICON_SIZE: i32 = 16;
+const ACTIVITY_POPOVER_WIDTH: i32 = 320;
+const ACTIVITY_POPOVER_CONTENT_WIDTH: i32 = ACTIVITY_POPOVER_WIDTH - 16;
+const ACTIVITY_POPOVER_LIST_WIDTH: i32 = ACTIVITY_POPOVER_CONTENT_WIDTH - 24;
+const ACTIVITY_POPOVER_MAX_HEIGHT: i32 = 420;
 
-/// The one status indicator (single row), embedded in the header title area
-/// beside the search entry.
-///
-/// Shared by library refresh and long batch operations (multi-photo export,
-/// bulk paste edits, bulk paste text & overlays). Refresh writes the label /
-/// spinner / visibility directly; batch ops use `begin`/`update`/`finish`,
-/// which also drive the inline progress bar and live `n / total` counts.
-///
-/// It lives in the header rather than above the grid so appearing/disappearing
-/// never resizes the photo grid. Call sites toggle `root()`'s visible flag;
-/// a separate `slot` wrapper is what sits in `search_area`, so a narrow-window
-/// guard can hide the whole row without fighting those call sites.
-///
-/// Narrow windows degrade the status row before the search entry drops below
-/// its 180px floor: full row → no progress bar → spinner + Stop + Close only → hide
-/// the slot (the operation keeps running). See `watch_space`.
-///
-/// Visual refreshes are throttled so a 4000-item batch does not redraw the
-/// GTK main loop thousands of times per second — except when the file counter
-/// advances, which always repaints.
+/// One permanent notification indicator and its library-scoped activity popover.
 pub struct OperationProgressUi {
-    /// Parent of `root`; mounted in `search_area`. Hidden only by the space
-    /// guard, never by operation call sites.
     slot: gtk::Revealer,
     root: gtk::Box,
+    button: gtk::MenuButton,
+    icon: gtk::Image,
     spinner: gtk::Spinner,
-    label: gtk::Label,
-    bar: gtk::ProgressBar,
     stop: gtk::Button,
-    dismiss: gtk::Button,
-    last_paint: Cell<Option<Instant>>,
-    last_done: Cell<usize>,
-    // Incrementing this token invalidates old auto-hide callbacks without
-    // removing a GLib SourceId that may already have dispatched.
-    notice_generation: Rc<Cell<u64>>,
+    unread_badge: gtk::Label,
     running: Cell<bool>,
-    /// Space guard hid the bar; restore it when room returns if still running.
-    bar_suppressed: Cell<bool>,
-    dismissed: Rc<Cell<bool>>,
+    preparing: Cell<bool>,
+    stop_available: Cell<bool>,
+    status_message: std::cell::RefCell<Option<String>>,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     activity: Rc<std::cell::RefCell<activity::ActivityManager>>,
     activity_popover: gtk::Popover,
     activity_list: gtk::Box,
     activity_library: std::cell::RefCell<std::path::PathBuf>,
-    activity_operations: std::cell::RefCell<Vec<activity::ActivityId>>,
+    activity_operations: std::cell::RefCell<Vec<(String, activity::ActivityId)>>,
     background_operation: Cell<Option<activity::ActivityId>>,
     thumbnail_operation: Cell<Option<activity::ActivityId>>,
     retry_handler: std::cell::RefCell<Option<Rc<dyn Fn(std::path::PathBuf)>>>,
     locate_handler: std::cell::RefCell<Option<Rc<dyn Fn(std::path::PathBuf)>>>,
     activity_load_generation: Cell<u64>,
+    activity_refresh_pending: Rc<Cell<bool>>,
+    history_mode: Cell<bool>,
 }
 
 impl OperationProgressUi {
     pub fn new() -> Rc<Self> {
         let slot = gtk::Revealer::new();
-        slot.set_transition_type(gtk::RevealerTransitionType::SlideLeft);
-        slot.set_transition_duration(180);
+        slot.set_transition_duration(0);
         slot.set_valign(gtk::Align::Center);
-        slot.set_reveal_child(false);
+        slot.set_reveal_child(true);
 
-        let root = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        root.set_size_request(STATUS_WIDTH, -1);
-        root.add_css_class("operation-progress");
-        root.set_margin_start(0);
-        root.set_margin_end(0);
-        root.set_margin_top(0);
-        root.set_margin_bottom(0);
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        root.set_size_request(INDICATOR_SIZE, INDICATOR_SIZE);
         root.set_valign(gtk::Align::Center);
-        root.set_visible(false);
-
+        root.set_halign(gtk::Align::Center);
+        let button = gtk::MenuButton::new();
+        button.set_size_request(INDICATOR_SIZE, INDICATOR_SIZE);
+        button.set_tooltip_text(Some("Activity"));
+        button.set_hexpand(false);
+        button.set_vexpand(false);
+        button.add_css_class("flat");
+        let icon = gtk::Image::from_icon_name("preferences-system-notifications-symbolic");
+        icon.set_pixel_size(ICON_SIZE);
         let spinner = gtk::Spinner::new();
+        spinner.set_size_request(ICON_SIZE, ICON_SIZE);
         spinner.set_spinning(false);
-        root.append(&spinner);
-
-        let label = gtk::Label::new(Some("Refreshing library…"));
-        label.set_xalign(0.0);
-        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        // The row's width request sets its allocation, not the changing text.
-        // Keep the label's measured width tiny, then let hexpand fill the row
-        // and ellipsize within that allocation.
-        label.set_max_width_chars(1);
-        label.set_width_chars(1);
-        label.set_hexpand(true);
-        root.append(&label);
-
-        // Inline fraction bar for batch ops only; hidden for plain refresh
-        // text. The space guard also hides it before the search entry shrinks.
-        let bar = gtk::ProgressBar::new();
-        bar.set_show_text(false);
-        bar.set_valign(gtk::Align::Center);
-        bar.set_visible(false);
-        root.append(&bar);
-
-        let stop = gtk::Button::from_icon_name("media-playback-stop-symbolic");
-        stop.set_tooltip_text(Some("Stop the current operation"));
-        stop.add_css_class("flat");
-        root.append(&stop);
-
-        let dismiss = gtk::Button::from_icon_name("window-close-symbolic");
-        dismiss.set_tooltip_text(Some("Dismiss notification"));
-        dismiss.add_css_class("flat");
-        root.append(&dismiss);
+        spinner.set_visible(false);
+        let unread_badge = gtk::Label::new(None);
+        unread_badge.add_css_class("caption");
+        unread_badge.set_halign(gtk::Align::End);
+        unread_badge.set_valign(gtk::Align::Start);
+        unread_badge.set_margin_top(1);
+        unread_badge.set_margin_end(1);
+        unread_badge.set_visible(false);
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&icon));
+        overlay.add_overlay(&spinner);
+        overlay.add_overlay(&unread_badge);
+        button.set_child(Some(&overlay));
+        root.append(&button);
 
         let activity_popover = gtk::Popover::new();
         activity_popover.set_has_arrow(true);
-        activity_popover.add_css_class("menu");
-        let activity_list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        activity_popover.add_css_class("activity-popover");
+        let activity_list = gtk::Box::new(gtk::Orientation::Vertical, 10);
         activity_list.set_margin_top(12);
         activity_list.set_margin_bottom(12);
         activity_list.set_margin_start(12);
         activity_list.set_margin_end(12);
-        activity_list.set_size_request(300, -1);
+        activity_list.set_size_request(ACTIVITY_POPOVER_LIST_WIDTH, -1);
         let activity_scroll = gtk::ScrolledWindow::new();
         activity_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        activity_scroll.set_min_content_width(320);
-        activity_scroll.set_max_content_height(420);
+        activity_scroll.set_min_content_width(ACTIVITY_POPOVER_CONTENT_WIDTH);
+        activity_scroll.set_max_content_width(ACTIVITY_POPOVER_CONTENT_WIDTH);
+        activity_scroll.set_max_content_height(ACTIVITY_POPOVER_MAX_HEIGHT);
+        activity_scroll.set_propagate_natural_height(true);
         activity_scroll.set_child(Some(&activity_list));
         activity_popover.set_child(Some(&activity_scroll));
-        activity_popover.set_parent(&root);
-        let open_activity = gtk::GestureClick::new();
-        let popover_for_click = activity_popover.clone();
-        let root_for_click = root.clone();
-        open_activity.connect_released(move |_, _, x, y| {
-            let target = root_for_click.pick(x, y, gtk::PickFlags::DEFAULT);
-            if target
-                .as_ref()
-                .is_some_and(|widget| !widget.is::<gtk::Button>())
-            {
-                popover_for_click.popup();
-            }
-        });
-        root.add_controller(open_activity);
+        button.set_popover(Some(&activity_popover));
 
         slot.set_child(Some(&root));
 
+        let stop = gtk::Button::with_label("Stop");
+        stop.set_tooltip_text(Some("Stop the active operation"));
+        stop.add_css_class("flat");
+        stop.set_visible(false);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        Rc::new(Self {
+        let this = Rc::new(Self {
             slot,
             root,
+            button,
+            icon,
             spinner,
-            label,
-            bar,
             stop,
-            dismiss,
-            last_paint: Cell::new(None),
-            last_done: Cell::new(0),
-            notice_generation: Rc::new(Cell::new(0)),
+            unread_badge,
             running: Cell::new(false),
-            bar_suppressed: Cell::new(false),
-            dismissed: Rc::new(Cell::new(false)),
+            preparing: Cell::new(false),
+            stop_available: Cell::new(true),
+            status_message: std::cell::RefCell::new(None),
             cancel,
             activity: Rc::new(std::cell::RefCell::new(activity::ActivityManager::default())),
             activity_popover,
@@ -167,24 +120,20 @@ impl OperationProgressUi {
             retry_handler: std::cell::RefCell::new(None),
             locate_handler: std::cell::RefCell::new(None),
             activity_load_generation: Cell::new(0),
-        })
+            activity_refresh_pending: Rc::new(Cell::new(false)),
+            history_mode: Cell::new(false),
+        });
+        this.rebuild_activity_popover(&this.activity_library.borrow());
+        this
     }
 
-    /// Outer wrapper mounted in the header; hide/show `root()` for operations.
     pub fn slot(&self) -> &gtk::Revealer {
         &self.slot
     }
 
+    #[cfg(test)]
     pub fn root(&self) -> &gtk::Box {
         &self.root
-    }
-
-    pub fn spinner(&self) -> &gtk::Spinner {
-        &self.spinner
-    }
-
-    pub fn label(&self) -> &gtk::Label {
-        &self.label
     }
 
     pub fn stop(&self) -> &gtk::Button {
@@ -193,10 +142,6 @@ impl OperationProgressUi {
 
     pub fn is_running(&self) -> bool {
         self.running.get()
-    }
-
-    pub fn is_dismissed(&self) -> bool {
-        self.dismissed.get()
     }
 
     pub fn load_failures(self: &Rc<Self>, connection: &rusqlite::Connection) {
@@ -227,46 +172,67 @@ impl OperationProgressUi {
             for record in records {
                 this.activity.borrow_mut().restore(record);
             }
-            let unread = this.activity.borrow().unread_count(&library);
-            if unread > 0 {
-                this.label.set_text(&format!("{unread} failed"));
-                this.spinner.set_spinning(false);
-                this.stop.set_visible(false);
-                this.root.set_visible(true);
-                this.slot.set_reveal_child(true);
-            }
+            this.update_indicator();
             this.rebuild_activity_popover(&library);
             glib::ControlFlow::Break
         });
     }
 
-    pub fn set_retry_handler(&self, handler: Rc<dyn Fn(std::path::PathBuf)>) {
+    pub fn set_retry_handler(self: &Rc<Self>, handler: Rc<dyn Fn(std::path::PathBuf)>) {
         self.retry_handler.replace(Some(handler));
         self.rebuild_activity_popover(&self.activity_library.borrow());
     }
 
-    pub fn set_locate_handler(&self, handler: Rc<dyn Fn(std::path::PathBuf)>) {
+    pub fn set_locate_handler(self: &Rc<Self>, handler: Rc<dyn Fn(std::path::PathBuf)>) {
         self.locate_handler.replace(Some(handler));
         self.rebuild_activity_popover(&self.activity_library.borrow());
     }
 
+    #[cfg(test)]
     pub fn record_failure(
-        &self,
+        self: &Rc<Self>,
         connection: &rusqlite::Connection,
         path: &std::path::Path,
         reason: &str,
         operation: &str,
         kind: &str,
     ) {
-        self.record_failure_batch(
+        self.record_activity_failure(
             connection,
-            &[(path.to_path_buf(), reason.to_owned(), kind.to_owned())],
-            operation,
+            path,
+            reason,
+            operation.into(),
+            kind.into(),
         );
     }
 
+    pub(crate) fn record_activity_failure(
+        self: &Rc<Self>,
+        _connection: &rusqlite::Connection,
+        path: &std::path::Path,
+        reason: &str,
+        operation: activity::OperationKind,
+        kind: activity::FailureKind,
+    ) {
+        let library = self.activity_library.borrow().clone();
+        let record = self
+            .activity
+            .borrow_mut()
+            .fail(
+                library.clone(),
+                path.to_path_buf(),
+                reason.to_owned(),
+                operation,
+                kind,
+            )
+            .clone();
+        activity::persist_many_async(library.clone(), vec![record]);
+        self.update_indicator();
+        self.rebuild_activity_popover(&library);
+    }
+
     pub fn record_failure_batch(
-        &self,
+        self: &Rc<Self>,
         _connection: &rusqlite::Connection,
         failures: &[(std::path::PathBuf, String, String)],
         operation: &str,
@@ -275,22 +241,10 @@ impl OperationProgressUi {
             return;
         }
         let library = self.activity_library.borrow().clone();
-        let operation_kind = match operation {
-            "import" => activity::OperationKind::Import,
-            "refresh" => activity::OperationKind::LibraryRefresh,
-            "thumbnail" => activity::OperationKind::ThumbnailGeneration,
-            _ => activity::OperationKind::Other(operation.to_owned()),
-        };
+        let operation_kind: activity::OperationKind = operation.into();
         let records = failures
             .iter()
             .map(|(path, reason, kind)| {
-                let failure_kind = match kind.as_str() {
-                    "offline" => activity::FailureKind::Offline,
-                    "missing" => activity::FailureKind::Missing,
-                    "corrupt" => activity::FailureKind::Corrupt,
-                    "cancelled" => activity::FailureKind::Cancelled,
-                    _ => activity::FailureKind::Processing,
-                };
                 self.activity
                     .borrow_mut()
                     .fail(
@@ -298,42 +252,32 @@ impl OperationProgressUi {
                         path.clone(),
                         reason.clone(),
                         operation_kind.clone(),
-                        failure_kind,
+                        kind.as_str().into(),
                     )
                     .clone()
             })
             .collect::<Vec<_>>();
         activity::persist_many_async(library.clone(), records);
-        self.label.set_text(&format!(
-            "{} · {} failed",
-            operation,
-            self.activity.borrow().unread_count(&library)
-        ));
-        self.root.set_visible(true);
-        self.slot.set_reveal_child(true);
+        self.update_indicator();
         self.rebuild_activity_popover(&library);
     }
 
     pub fn resolve_failure(
-        &self,
+        self: &Rc<Self>,
         _connection: &rusqlite::Connection,
         path: &std::path::Path,
         operation: &str,
     ) {
         let library = self.activity_library.borrow().clone();
-        let kind = match operation {
-            "thumbnail" => activity::OperationKind::ThumbnailGeneration,
-            "import" => activity::OperationKind::Import,
-            _ => activity::OperationKind::Other(operation.to_owned()),
-        };
-        let key = activity::failure_key(&library, path, &kind);
+        let key = activity::failure_key(&library, path, &activity::OperationKind::from(operation));
         self.activity.borrow_mut().resolve(&key);
         activity::resolve_async(library.clone(), key);
+        self.update_indicator();
         self.rebuild_activity_popover(&library);
     }
 
     pub fn resolve_photo_failures(
-        &self,
+        self: &Rc<Self>,
         _connection: &rusqlite::Connection,
         paths: &[std::path::PathBuf],
     ) {
@@ -348,36 +292,48 @@ impl OperationProgressUi {
             }
         }
         activity::resolve_photos_async(library.clone(), paths.to_vec());
-        self.rebuild_activity_popover(&library);
+        self.update_indicator();
+        self.queue_activity_refresh();
     }
 
-    pub fn begin_background(&self, name: &str, operation: &str) {
+    pub fn begin_background(self: &Rc<Self>, name: &str, operation: &str) {
         if self.background_operation.get().is_some() {
             return;
         }
-        let kind = match operation {
-            "import" => activity::OperationKind::Import,
-            "refresh" => activity::OperationKind::LibraryRefresh,
-            "thumbnail" => activity::OperationKind::ThumbnailGeneration,
-            _ => activity::OperationKind::Other(operation.to_owned()),
-        };
         let id = self.activity.borrow_mut().begin(
             self.activity_library.borrow().clone(),
-            kind,
+            operation.into(),
             name.to_owned(),
         );
         self.background_operation.set(Some(id));
+        self.preparing.set(false);
+        self.update_indicator();
         self.rebuild_activity_popover(&self.activity_library.borrow());
     }
 
-    pub fn finish_background(&self) {
+    pub fn update_background_status(self: &Rc<Self>, status: &str) {
+        let library = self.activity_library.borrow().clone();
+        let mut activity = self.activity.borrow_mut();
+        if let Some(id) = self.background_operation.get() {
+            activity.set_label(id, status);
+        } else if self.preparing.get() {
+            self.status_message.replace(Some(status.to_owned()));
+        } else {
+            activity.set_latest_result_label(&library, status);
+        }
+        drop(activity);
+        self.queue_activity_refresh();
+    }
+
+    pub fn finish_background(self: &Rc<Self>) {
         if let Some(id) = self.background_operation.take() {
             self.activity.borrow_mut().finish(id);
         }
+        self.update_indicator();
         self.rebuild_activity_popover(&self.activity_library.borrow());
     }
 
-    pub fn begin_thumbnail_activity(&self) {
+    pub fn begin_thumbnail_activity(self: &Rc<Self>) {
         if self.thumbnail_operation.get().is_some() {
             return;
         }
@@ -387,317 +343,368 @@ impl OperationProgressUi {
             "Creating previews".to_owned(),
         );
         self.thumbnail_operation.set(Some(id));
+        self.update_indicator();
         self.rebuild_activity_popover(&self.activity_library.borrow());
     }
 
-    pub fn finish_thumbnail_activity(&self) {
+    pub fn finish_thumbnail_activity(self: &Rc<Self>) {
         if let Some(id) = self.thumbnail_operation.take() {
             self.activity.borrow_mut().finish(id);
         }
+        self.update_indicator();
         self.rebuild_activity_popover(&self.activity_library.borrow());
     }
 
-    fn rebuild_activity_popover(&self, library: &std::path::Path) {
+    fn update_indicator(&self) {
+        let library = self.activity_library.borrow();
+        let activity = self.activity.borrow();
+        let active = !activity.active(&library).is_empty() || self.preparing.get();
+        let unread = activity.unread_count(&library);
+        self.spinner.set_visible(active);
+        self.spinner.set_spinning(active);
+        self.icon.set_visible(!active);
+        self.unread_badge.set_text(&if unread > 9 {
+            "9+".to_owned()
+        } else {
+            unread.to_string()
+        });
+        self.unread_badge.set_visible(unread > 0);
+        self.button.set_tooltip_text(Some(&if unread == 0 {
+            "Activity".to_owned()
+        } else {
+            format!("Activity, {unread} unread failures")
+        }));
+        self.slot.set_reveal_child(true);
+        self.root.set_visible(true);
+        self.stop
+            .set_visible(active && self.stop_available.get());
+        self.stop.set_sensitive(!self.cancel.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    fn queue_activity_refresh(self: &Rc<Self>) {
+        if self.activity_refresh_pending.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(ACTIVITY_REFRESH_THROTTLE, move || {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            this.activity_refresh_pending.set(false);
+            if this.activity_popover.is_visible() {
+                this.rebuild_activity_popover(&this.activity_library.borrow());
+            }
+        });
+    }
+
+    fn rebuild_activity_popover(self: &Rc<Self>, library: &std::path::Path) {
         while let Some(child) = self.activity_list.first_child() {
             self.activity_list.remove(&child);
         }
-        let active = self
-            .activity
-            .borrow()
-            .active(library)
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>();
-        let active_title = gtk::Label::new(Some("Active activity"));
-        active_title.add_css_class("heading");
-        active_title.set_xalign(0.0);
-        self.activity_list.append(&active_title);
-        if active.is_empty() {
-            let idle = gtk::Label::new(Some("No background activity"));
-            idle.set_xalign(0.0);
-            self.activity_list.append(&idle);
-        }
-        for op in active {
-            let label = gtk::Label::new(Some(&op.label));
-            label.set_xalign(0.0);
-            self.activity_list.append(&label);
-        }
-        let results = self
-            .activity
-            .borrow()
-            .results(library)
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>();
-        let results_title = gtk::Label::new(Some("Recent activity"));
-        results_title.add_css_class("heading");
-        results_title.set_xalign(0.0);
-        self.activity_list.append(&results_title);
-        for result in results {
-            let timestamp = format_timestamp(result.finished_at);
-            let label = gtk::Label::new(Some(&format!("{} · {timestamp}", result.label)));
-            label.set_xalign(0.0);
-            self.activity_list.append(&label);
-        }
-        let title = gtk::Label::new(Some("Recent failures"));
-        title.add_css_class("heading");
+
+        let (active, results, mut records, unread) = {
+            let manager = self.activity.borrow();
+            (
+                manager.active(library).into_iter().cloned().collect::<Vec<_>>(),
+                manager.results(library).into_iter().cloned().collect::<Vec<_>>(),
+                manager.failures(library).into_iter().cloned().collect::<Vec<_>>(),
+                manager.unread_count(library),
+            )
+        };
+        records.sort_by(|left, right| right.timestamp.cmp(&left.timestamp));
+
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let title = gtk::Label::new(Some(if self.history_mode.get() {
+            "Activity history"
+        } else {
+            "Activity"
+        }));
         title.set_xalign(0.0);
-        self.activity_list.append(&title);
-        let records: Vec<_> = self
-            .activity
-            .borrow()
-            .failures(library)
-            .into_iter()
-            .cloned()
-            .collect();
-        if records.is_empty() {
-            let empty = gtk::Label::new(Some("No recent failures"));
-            empty.set_xalign(0.0);
-            self.activity_list.append(&empty);
-        }
-        for record in records.into_iter().rev().take(12) {
-            let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            let name = record
-                .path
-                .file_name()
-                .and_then(|v| v.to_str())
-                .unwrap_or("Unknown photo");
-            let summary = gtk::Label::new(Some(&format!("{name} · {}", record.reason)));
-            summary.set_xalign(0.0);
-            summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            summary.set_tooltip_text(Some(&record.path.display().to_string()));
-            row.append(&summary);
-            let actions = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            let locate = gtk::Button::with_label("Locate Photo");
-            locate.add_css_class("flat");
-            let locate_path = record.path.clone();
-            let locate_handler = self.locate_handler.clone();
-            locate.connect_clicked(move |_| {
-                if let Some(handler) = locate_handler.borrow().as_ref() {
-                    handler(locate_path.clone());
+        title.set_hexpand(true);
+        header.append(&title);
+        if self.history_mode.get() {
+            let back = gtk::Button::from_icon_name("go-previous-symbolic");
+            back.set_tooltip_text(Some("Back to recent activity"));
+            back.add_css_class("flat");
+            let weak = Rc::downgrade(self);
+            back.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.history_mode.set(false);
+                    this.rebuild_activity_popover(&this.activity_library.borrow());
                 }
             });
-            if self.locate_handler.borrow().is_none() {
-                locate.set_sensitive(false);
+            header.append(&back);
+        } else if unread > 0 {
+            let acknowledge = gtk::Button::from_icon_name("mail-read-symbolic");
+            acknowledge.set_tooltip_text(Some("Mark all as read"));
+            acknowledge.add_css_class("flat");
+            let weak = Rc::downgrade(self);
+            let library = library.to_path_buf();
+            acknowledge.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.activity.borrow_mut().acknowledge(&library);
+                    activity::acknowledge_async(library.clone());
+                    this.update_indicator();
+                    this.rebuild_activity_popover(&library);
+                }
+            });
+            header.append(&acknowledge);
+        }
+        self.activity_list.append(&header);
+
+        let show_all = self.history_mode.get();
+        if !show_all {
+            if !active.is_empty() || self.preparing.get() {
+                self.append_section_heading("In progress");
             }
-            actions.append(&locate);
-            let folder = gtk::Button::with_label("Open Containing Folder");
-            folder.add_css_class("flat");
-            let folder_path = record.path.parent().map(std::path::Path::to_path_buf);
-            folder.connect_clicked(move |_| {
-                if let Some(path) = &folder_path {
+            if self.preparing.get() && active.is_empty() {
+                if let Some(status) = self.status_message.borrow().as_ref() {
+                    let label = gtk::Label::new(Some(status));
+                    label.set_xalign(0.0);
+                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    self.activity_list.append(&label);
+                } else {
+                    self.append_empty("Preparing activity…");
+                }
+            } else if !active.is_empty() {
+                for operation in &active {
+                    self.append_active_operation(operation);
+                }
+                self.activity_list.append(&self.stop);
+            }
+
+            let idle = active.is_empty()
+                && !self.preparing.get()
+                && results.is_empty()
+                && records.is_empty();
+            if idle {
+                self.append_empty("No recent activity");
+            }
+            if !results.is_empty() {
+                self.append_section_heading("Recent activity");
+            }
+            for result in results.iter().take(5) {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                let icon = gtk::Image::from_icon_name("emblem-ok-symbolic");
+                icon.set_pixel_size(ICON_SIZE);
+                row.append(&icon);
+                let label = gtk::Label::new(Some(&format!(
+                    "{} · {}",
+                    result.label,
+                    format_timestamp(result.finished_at)
+                )));
+                label.set_xalign(0.0);
+                label.set_hexpand(true);
+                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                row.append(&label);
+                self.activity_list.append(&row);
+            }
+
+            if !records.is_empty() {
+                self.append_section_heading("Failures");
+            }
+            for record in records.iter().take(12) {
+                self.append_failure(record);
+            }
+
+            let history = gtk::Button::with_label("View activity history");
+            history.add_css_class("flat");
+            history.set_halign(gtk::Align::Start);
+            let weak = Rc::downgrade(self);
+            history.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.history_mode.set(true);
+                    this.rebuild_activity_popover(&this.activity_library.borrow());
+                }
+            });
+            self.activity_list.append(&history);
+        } else {
+            if !active.is_empty() || self.preparing.get() {
+                self.append_section_heading("Active operations");
+            }
+            for operation in &active {
+                self.append_active_operation(operation);
+            }
+            if self.preparing.get() && active.is_empty() {
+                if let Some(status) = self.status_message.borrow().as_ref() {
+                    let label = gtk::Label::new(Some(status));
+                    label.set_xalign(0.0);
+                    self.activity_list.append(&label);
+                } else {
+                    self.append_empty("Preparing activity…");
+                }
+            } else if !active.is_empty() {
+                self.activity_list.append(&self.stop);
+            }
+            if !results.is_empty() {
+                self.append_section_heading("Completed");
+            }
+            for result in results.iter() {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                let icon = gtk::Image::from_icon_name("emblem-ok-symbolic");
+                icon.set_pixel_size(ICON_SIZE);
+                row.append(&icon);
+                let label = gtk::Label::new(Some(&format!(
+                    "{} · {}",
+                    result.label,
+                    format_timestamp(result.finished_at)
+                )));
+                label.set_xalign(0.0);
+                label.set_hexpand(true);
+                label.set_wrap(true);
+                row.append(&label);
+                self.activity_list.append(&row);
+            }
+            if !records.is_empty() {
+                self.append_section_heading("Failure history");
+            }
+            for record in &records {
+                self.append_failure(record);
+            }
+            if active.is_empty()
+                && results.is_empty()
+                && records.is_empty()
+                && !self.preparing.get()
+            {
+                self.append_empty("No recent activity");
+            }
+        }
+    }
+
+    fn append_section_heading(&self, text: &str) {
+        let label = gtk::Label::new(Some(text));
+        label.set_xalign(0.0);
+        self.activity_list.append(&label);
+    }
+
+    fn append_empty(&self, text: &str) {
+        let label = gtk::Label::new(Some(text));
+        label.add_css_class("dim-label");
+        label.set_xalign(0.0);
+        self.activity_list.append(&label);
+    }
+
+    fn append_active_operation(&self, operation: &activity::ActiveOperation) {
+        let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let summary = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let icon = gtk::Image::from_icon_name(operation_icon(&operation.kind));
+        icon.set_pixel_size(ICON_SIZE);
+        summary.append(&icon);
+        let status = if let Some(total) = operation.total.filter(|total| *total > 0) {
+            format!("{} · {} / {}", operation.label, operation.completed.min(total), total)
+        } else {
+            operation.label.clone()
+        };
+        let label = gtk::Label::new(Some(&status));
+        label.set_xalign(0.0);
+        label.set_hexpand(true);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        summary.append(&label);
+        row.append(&summary);
+        if let Some(total) = operation.total.filter(|total| *total > 0) {
+            let progress = gtk::ProgressBar::new();
+            progress.set_show_text(false);
+            progress.set_height_request(4);
+            progress.set_fraction((operation.completed.min(total) as f64 / total as f64).clamp(0.0, 1.0));
+            row.append(&progress);
+        }
+        self.activity_list.append(&row);
+    }
+
+    fn append_failure(self: &Rc<Self>, record: &activity::FailureRecord) {
+        let name = record.path.file_name().and_then(|value| value.to_str()).unwrap_or("Photo");
+        let summary = gtk::Label::new(Some(&format!("{name} · {}", record.reason)));
+        summary.set_xalign(0.0);
+        summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        summary.set_tooltip_text(Some(&record.path.display().to_string()));
+        let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let details = gtk::Label::new(Some(&format!(
+            "{}\n{} · {} · {}",
+            record.path.display(),
+            record.operation.key(),
+            record.kind.key(),
+            format_timestamp(record.timestamp)
+        )));
+        details.set_xalign(0.0);
+        details.set_wrap(true);
+        row.append(&details);
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        self.append_failure_action(&actions, "find-location-symbolic", "Locate photo", {
+            let handler = self.locate_handler.clone();
+            let path = record.path.clone();
+            move || {
+                if let Some(callback) = handler.borrow().as_ref() {
+                    callback(path.clone());
+                }
+            }
+        }, self.locate_handler.borrow().is_some());
+        self.append_failure_action(&actions, "folder-open-symbolic", "Open containing folder", {
+            let path = record.path.parent().map(std::path::Path::to_path_buf);
+            move || {
+                if let Some(path) = &path {
                     let _ = gio::AppInfo::launch_default_for_uri(
                         &gio::File::for_path(path).uri(),
                         None::<&gio::AppLaunchContext>,
                     );
                 }
-            });
-            actions.append(&folder);
-            let retry = gtk::Button::with_label("Retry");
-            retry.add_css_class("flat");
-            let retry_path = record.path.clone();
-            let retry_handler = self.retry_handler.clone();
-            let is_thumbnail = record.operation == activity::OperationKind::ThumbnailGeneration;
-            retry.connect_clicked(move |_| {
-                if is_thumbnail {
-                    crate::thumbnail::retry_priority(retry_path.to_string_lossy().into_owned());
-                } else if let Some(handler) = retry_handler.borrow().as_ref() {
-                    handler(retry_path.clone());
-                }
-            });
-            if !is_thumbnail && self.retry_handler.borrow().is_none() {
-                retry.set_sensitive(false);
             }
-            actions.append(&retry);
-            let copy = gtk::Button::with_label("Copy Error");
-            copy.add_css_class("flat");
-            let reason = format!("{}: {}", record.path.display(), record.reason);
-            copy.connect_clicked(move |button| {
-                if let Some(display) = gtk::gdk::Display::default() {
-                    display.clipboard().set_text(&reason);
-                }
-                button.set_tooltip_text(Some("Copied"));
-            });
-            actions.append(&copy);
-            row.append(&actions);
-            let timestamp = format_timestamp(record.timestamp);
-            let details = gtk::Label::new(Some(&format!(
-                "{}\n{} · {} · {}\n{}",
-                record.path.display(),
-                record.reason,
-                record.operation.key(),
-                record.kind.key(),
-                timestamp
-            )));
-            details.set_xalign(0.0);
-            details.set_wrap(true);
-            row.append(&details);
-            let expander = gtk::Expander::new(Some(name));
-            expander.set_child(Some(&row));
-            self.activity_list.append(&expander);
-        }
-        let acknowledge = gtk::Button::with_label("Mark failures as read");
-        acknowledge.add_css_class("flat");
-        let manager = self.activity.clone();
-        let lib = library.to_path_buf();
-        let popover = self.activity_popover.clone();
-        let label = self.label.clone();
-        let root = self.root.clone();
-        let slot = self.slot.clone();
-        acknowledge.connect_clicked(move |_| {
-            manager.borrow_mut().acknowledge(&lib);
-            let unread = manager.borrow().unread_count(&lib);
-            label.set_text(if unread == 0 {
-                "Activity"
-            } else {
-                "Activity · unread"
-            });
-            root.set_visible(true);
-            slot.set_reveal_child(true);
-            activity::acknowledge_async(lib.clone());
-            popover.popdown();
-        });
-        self.activity_list.append(&acknowledge);
-    }
-
-    /// Watch header space next to the search entry and degrade the status row
-    /// before the entry would drop below its 180px floor. The operation itself
-    /// is unaffected: hiding `slot` only changes what is drawn.
-    pub fn watch_space(self: &Rc<Self>, search_area: &gtk::Box) {
-        let weak = Rc::downgrade(self);
-        search_area.add_tick_callback(move |area, _| {
-            let Some(this) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            this.apply_space_guard(area.width());
-            glib::ControlFlow::Continue
-        });
-    }
-
-    /// Degradation ladder, re-evaluated every frame while the header lays out:
-    /// full row → no bar → spinner + Stop + Close only → hide the slot.
-    fn apply_space_guard(&self, available: i32) {
-        if self.dismissed.get() {
-            self.slot.set_reveal_child(false);
-            return;
-        }
-        // Idle: reset so the next operation starts with the full row.
-        // Read the `visible` property (not `is_visible`) — the latter is false
-        // whenever an ancestor such as `slot` is hidden.
-        if !self.root.property::<bool>("visible") {
-            self.slot.set_reveal_child(false);
-            if !self.label.is_visible() {
-                self.label.set_visible(true);
-            }
-            if self.bar_suppressed.get() {
-                self.bar_suppressed.set(false);
-                if self.running.get() {
-                    self.bar.set_visible(true);
+        }, record.path.parent().is_some());
+        let thumbnail = record.operation == activity::OperationKind::ThumbnailGeneration;
+        self.append_failure_action(&actions, "view-refresh-symbolic", "Retry", {
+            let path = record.path.clone();
+            let handler = self.retry_handler.clone();
+            move || {
+                if thumbnail {
+                    crate::thumbnail::retry_priority(path.to_string_lossy().into_owned());
+                } else if let Some(callback) = handler.borrow().as_ref() {
+                    callback(path.clone());
                 }
             }
-            return;
-        }
-
-        let budget = available.saturating_sub(SEARCH_MIN_WIDTH + SEARCH_GAP);
-        // GtkBox adds these margins to its measured minimum. Reserve them
-        // before setting the width request, or the panel exceeds its budget
-        // and the guard hides it even in an otherwise roomy header.
-        let content_budget =
-            budget.saturating_sub(self.root.margin_start() + self.root.margin_end());
-        self.root
-            .set_width_request(content_budget.min(STATUS_WIDTH).max(0));
-
-        // What the operation wants right now (bar may have been suppressed).
-        let bar_wanted = if self.bar_suppressed.get() {
-            self.running.get()
-        } else {
-            self.bar.is_visible()
-        };
-
-        // Stage 1: full row (label + bar as the operation left it).
-        if !self.label.is_visible() {
-            self.label.set_visible(true);
-        }
-        if bar_wanted != self.bar.is_visible() {
-            self.bar.set_visible(bar_wanted);
-        }
-        self.bar_suppressed.set(false);
-        if self.fits(budget) {
-            self.slot.set_reveal_child(true);
-            return;
-        }
-
-        // Stage 2: drop the progress bar (largest fixed min-width).
-        if self.bar.is_visible() {
-            self.bar.set_visible(false);
-        }
-        self.bar_suppressed.set(true);
-        if self.fits(budget) {
-            self.slot.set_reveal_child(true);
-            return;
-        }
-
-        // Stage 3: spinner + Stop + Close only.
-        if self.label.is_visible() {
-            self.label.set_visible(false);
-        }
-        if self.fits(budget) {
-            self.slot.set_reveal_child(true);
-            return;
-        }
-
-        // Stage 4: no room even for the controls; hide the row only.
-        self.slot.set_reveal_child(false);
+        }, thumbnail || self.retry_handler.borrow().is_some());
+        let error_text = format!("{}: {}", record.path.display(), record.reason);
+        self.append_failure_action(&actions, "edit-copy-symbolic", "Copy error", move || {
+            if let Some(display) = gtk::gdk::Display::default() {
+                display.clipboard().set_text(&error_text);
+            }
+        }, true);
+        row.append(&actions);
+        let expander = gtk::Expander::new(None);
+        expander.set_label_widget(Some(&summary));
+        expander.set_child(Some(&row));
+        expander.add_css_class("activity-failure");
+        self.activity_list.append(&expander);
     }
 
-    fn fits(&self, budget: i32) -> bool {
-        let (min, ..) = self.root.measure(gtk::Orientation::Horizontal, -1);
-        min <= budget
+    fn append_failure_action<F: Fn() + 'static>(
+        &self,
+        parent: &gtk::Box,
+        icon_name: &str,
+        label: &str,
+        action: F,
+        enabled: bool,
+    ) {
+        let button = gtk::Button::from_icon_name(icon_name);
+        button.set_tooltip_text(Some(label));
+        button.add_css_class("flat");
+        button.set_size_request(32, 32);
+        button.set_sensitive(enabled);
+        button.connect_clicked(move |_| action());
+        parent.append(&button);
     }
 
-    pub fn connect_dismiss(&self) {
-        let slot = self.slot.clone();
-        let dismissed = self.dismissed.clone();
-        self.dismiss.connect_clicked(move |_| {
-            dismissed.set(true);
-            slot.set_reveal_child(false);
-        });
-    }
+    /// Kept as a no-op for older callers; the indicator is always present.
+    pub fn connect_dismiss(&self) {}
 
     pub fn present(&self) {
-        self.dismissed.set(false);
-        self.show_if_not_dismissed();
+        self.update_indicator();
     }
 
-    /// Reveal status for a newly observed job without overriding a dismissal
-    /// made while that job was already running.
     pub fn show_if_not_dismissed(&self) {
-        self.cancel_hide();
-        if self.dismissed.get() {
-            return;
-        }
-        self.slot.set_reveal_child(true);
-        self.root.set_visible(true);
+        self.update_indicator();
     }
 
-    pub fn hide_after(self: &Rc<Self>, delay: Duration) {
-        self.cancel_hide();
-        let generation = self.notice_generation.get();
-        let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(delay, move || {
-            let Some(this) = weak.upgrade() else {
-                return;
-            };
-            // A replacement notice always advances the token; expired
-            // callbacks must never dismiss a more recent operation.
-            if this.notice_generation.get() == generation {
-                this.root.set_visible(false);
-                this.slot.set_reveal_child(false);
-            }
-        });
-    }
+    pub fn hide_after(self: &Rc<Self>, _delay: Duration) {}
 
-    /// Shared flag polled by background workers. Cleared by `begin`.
     pub fn cancel_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         self.cancel.clone()
     }
@@ -705,10 +712,7 @@ impl OperationProgressUi {
     pub fn request_cancel(&self) {
         self.cancel
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        if self.running.get() {
-            self.stop.set_sensitive(false);
-            self.label.set_text("Stopping…");
-        }
+        self.stop.set_sensitive(false);
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -721,15 +725,28 @@ impl OperationProgressUi {
         self.stop.set_sensitive(true);
     }
 
-    fn cancel_hide(&self) {
-        // Invalidate pending auto-hide callbacks rather than calling
-        // SourceId::remove(): removing an already-dispatched once-only
-        // source panics, even when the panic is caught.
-        self.notice_generation
-            .set(self.notice_generation.get().wrapping_add(1));
+    pub fn set_spinning(&self, active: bool) {
+        self.preparing.set(active);
+        if !active {
+            self.status_message.borrow_mut().take();
+        }
+        self.update_indicator();
     }
 
-    pub fn begin(&self, name: &str, total: usize) {
+    pub fn set_stop_available(&self, available: bool) {
+        self.stop_available.set(available);
+        self.update_indicator();
+    }
+
+    pub fn set_status(self: &Rc<Self>, text: &str) {
+        self.update_background_status(text);
+    }
+
+    pub fn begin(self: &Rc<Self>, name: &str, total: usize) {
+        self.begin_tracked(name, total);
+    }
+
+    pub(crate) fn begin_tracked(self: &Rc<Self>, name: &str, total: usize) -> activity::ActivityId {
         let kind = if name.to_lowercase().contains("export") {
             activity::OperationKind::Export
         } else if name.to_lowercase().contains("metadata") {
@@ -737,148 +754,89 @@ impl OperationProgressUi {
         } else {
             activity::OperationKind::Other(name.to_owned())
         };
-        let id = self.activity.borrow_mut().begin(
-            self.activity_library.borrow().clone(),
-            kind,
-            name.to_owned(),
-        );
-        self.activity_operations.borrow_mut().push(id);
-        self.cancel_hide();
-        self.dismissed.set(false);
-        self.slot.set_reveal_child(true);
-        self.clear_cancel();
+        let library = self.activity_library.borrow().clone();
+        let id = self.activity.borrow_mut().begin(library, kind, name.to_owned());
+        self.activity.borrow_mut().update(id, 0, Some(total.max(1) as u64), 0);
+        self.activity_operations.borrow_mut().push((name.to_owned(), id));
         self.running.set(true);
-        let total = total.max(1);
-        self.label.set_tooltip_text(None);
-        self.label.set_text(&format!(
-            "{name} · {} / {}",
-            format_count(0),
-            format_count(total)
-        ));
-        self.bar.set_fraction(0.0);
-        self.bar.set_visible(true);
-        self.spinner.set_spinning(true);
-        self.stop.set_visible(true);
-        self.stop.set_sensitive(true);
-        self.root.set_visible(true);
-        self.last_paint.set(Some(Instant::now()));
-        self.last_done.set(0);
+        self.preparing.set(false);
+        self.clear_cancel();
+        self.update_indicator();
         self.rebuild_activity_popover(&self.activity_library.borrow());
+        id
     }
 
-    pub fn update(&self, name: &str, done: usize, total: usize, filename: &str, failed: usize) {
-        if let Some(id) = self.activity_operations.borrow().last().copied() {
-            self.activity.borrow_mut().update(id, done as u64);
+    pub fn update(self: &Rc<Self>, name: &str, done: usize, total: usize, filename: &str, failed: usize) {
+        if let Some(id) = self
+            .activity_operations
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|(operation, id)| (operation == name).then_some(*id))
+        {
+            self.update_tracked(id, done, total, filename, failed);
         }
-        let total = total.max(1);
-        let done = done.min(total);
-        let finished = done >= total;
-        // Always repaint when the file counter advances so multi-export shows
-        // a live `n / total`. Time-throttle only identical-count spam.
-        let count_changed = self.last_done.get() != done;
-        if !finished && !count_changed {
-            if let Some(last) = self.last_paint.get() {
-                if last.elapsed() < PROGRESS_THROTTLE {
-                    return;
-                }
-            }
-        }
-        self.last_done.set(done);
-        self.last_paint.set(Some(Instant::now()));
-        if !self.root.is_visible() {
-            self.label.set_text(name);
-            self.root.set_visible(true);
-        }
-        let percent = done * 100 / total;
-        let mut text = format!(
-            "{name} · {} / {} · {percent}%",
-            format_count(done),
-            format_count(total)
+    }
+
+    pub(crate) fn update_tracked(
+        self: &Rc<Self>,
+        id: activity::ActivityId,
+        done: usize,
+        total: usize,
+        _filename: &str,
+        failed: usize,
+    ) {
+        self.activity.borrow_mut().update(
+            id,
+            done as u64,
+            Some(total.max(1) as u64),
+            failed as u64,
         );
-        if !filename.is_empty() {
-            text.push_str("    ");
-            text.push_str(filename);
-        }
-        if failed > 0 {
-            text.push_str(&format!("    ({failed} failed)"));
-        }
-        self.label.set_tooltip_text(Some(&text));
-        self.label.set_text(&format!(
-            "{name} · {} / {}",
-            format_count(done),
-            format_count(total)
-        ));
-        self.bar.set_fraction(done as f64 / total as f64);
-        self.bar.set_visible(true);
+        self.queue_activity_refresh();
     }
 
-    /// End a batch operation without scheduling the status row to hide.
-    ///
-    /// Used when another foreground operation immediately takes over the same
-    /// header status surface (for example SD-card copy -> library scan).
-    pub fn handoff(&self, summary: &str) {
-        if let Some(id) = self.activity_operations.borrow_mut().pop() {
-            self.activity
-                .borrow_mut()
-                .finish_with_summary(id, Some(summary));
-        }
-        self.rebuild_activity_popover(&self.activity_library.borrow());
-        self.cancel_hide();
-        self.running.set(false);
-        self.clear_cancel();
-        self.label.set_tooltip_text(None);
-        self.label.set_text(summary);
-        self.bar.set_fraction(1.0);
-        self.bar.set_visible(false);
-        self.spinner.set_spinning(true);
-        // The next library scan reuses this same Stop button.
-        self.stop.set_sensitive(true);
-        self.stop.set_visible(true);
-        self.root.set_visible(true);
-        self.last_paint.set(Some(Instant::now()));
-        self.last_done.set(0);
+    pub(crate) fn handoff_tracked(self: &Rc<Self>, id: activity::ActivityId, summary: &str) {
+        self.finish_tracked(id, summary);
+        self.preparing.set(true);
+        self.update_indicator();
     }
 
-    pub fn finish(&self, name: &str, summary: &str) {
-        if let Some(id) = self.activity_operations.borrow_mut().pop() {
-            self.activity
-                .borrow_mut()
-                .finish_with_summary(id, Some(summary));
+    pub fn finish(self: &Rc<Self>, name: &str, summary: &str) {
+        if let Some(id) = self
+            .activity_operations
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|(operation, id)| (operation == name).then_some(*id))
+        {
+            self.finish_tracked(id, summary);
         }
+    }
+
+    pub(crate) fn finish_tracked(self: &Rc<Self>, id: activity::ActivityId, summary: &str) {
+        self.activity_operations
+            .borrow_mut()
+            .retain(|(_, candidate)| *candidate != id);
+        self.activity
+            .borrow_mut()
+            .finish_with_summary(id, Some(summary));
+        self.running.set(!self.activity_operations.borrow().is_empty());
+        if !self.running.get() {
+            self.clear_cancel();
+        }
+        self.update_indicator();
         self.rebuild_activity_popover(&self.activity_library.borrow());
-        self.cancel_hide();
-        self.running.set(false);
-        self.clear_cancel();
-        // Summary already carries the outcome ("Export complete — 3 exported").
-        if summary.is_empty() {
-            self.label.set_text(name);
-        } else {
-            self.label.set_text(summary);
-        }
-        self.bar.set_fraction(1.0);
-        self.bar.set_visible(false);
-        self.spinner.set_spinning(false);
-        self.stop.set_sensitive(false);
-        self.stop.set_visible(false);
-        self.label.set_tooltip_text(None);
-        self.root.set_visible(true);
-        self.last_paint.set(Some(Instant::now()));
-        self.last_done.set(0);
-        let weak_root = self.root.downgrade();
-        let weak_slot = self.slot.downgrade();
-        let generation = self.notice_generation.get();
-        let current_generation = Rc::clone(&self.notice_generation);
-        glib::timeout_add_local_once(FINISH_HIDE_AFTER, move || {
-            if current_generation.get() != generation {
-                return;
-            }
-            if let Some(root) = weak_root.upgrade() {
-                root.set_visible(false);
-            }
-            if let Some(slot) = weak_slot.upgrade() {
-                slot.set_reveal_child(false);
-            }
-        });
+    }
+}
+
+fn operation_icon(kind: &activity::OperationKind) -> &'static str {
+    match kind {
+        activity::OperationKind::LibraryRefresh => "view-refresh-symbolic",
+        activity::OperationKind::Import => "folder-download-symbolic",
+        activity::OperationKind::ThumbnailGeneration => "image-x-generic-symbolic",
+        activity::OperationKind::Export => "document-save-symbolic",
+        activity::OperationKind::MetadataIndex => "emblem-system-symbolic",
+        activity::OperationKind::Other(_) => "system-run-symbolic",
     }
 }
 
@@ -907,6 +865,7 @@ fn format_timestamp(timestamp: i64) -> String {
 #[cfg(test)]
 mod progress_timer_regression_tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     #[ignore = "requires a GTK display; run under Xvfb"]
@@ -938,17 +897,26 @@ mod progress_timer_regression_tests {
             1
         );
         assert!(progress.activity_popover.child().is_some());
+        let mut stack = vec![progress.activity_list.clone().upcast::<gtk::Widget>()];
         let mut labels = Vec::new();
-        let mut child = progress.activity_list.first_child();
-        while let Some(widget) = child {
+        let mut buttons = Vec::new();
+        while let Some(widget) = stack.pop() {
             if let Ok(label) = widget.clone().downcast::<gtk::Label>() {
                 labels.push(label.text().to_string());
             }
-            child = widget.next_sibling();
+            if let Ok(button) = widget.clone().downcast::<gtk::Button>() {
+                buttons.push(button);
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                child = next.next_sibling();
+                stack.push(next);
+            }
         }
-        assert!(labels.iter().any(|label| label == "Active activity"));
-        assert!(labels.iter().any(|label| label == "Recent activity"));
-        assert!(labels.iter().any(|label| label == "Recent failures"));
+        assert!(labels.iter().any(|label| label == "Activity"));
+        assert!(labels.iter().any(|label| label == "Failures"));
+        assert!(!labels.iter().any(|label| label == "In progress"));
+        assert!(!labels.iter().any(|label| label == "Recent activity"));
         let mut top = progress.activity_list.first_child();
         while let Some(widget) = top {
             if let Ok(expander) = widget.clone().downcast::<gtk::Expander>() {
@@ -957,7 +925,7 @@ mod progress_timer_regression_tests {
             top = widget.next_sibling();
         }
         let mut stack = vec![progress.activity_list.clone().upcast::<gtk::Widget>()];
-        let mut buttons = Vec::new();
+        buttons.clear();
         while let Some(widget) = stack.pop() {
             if let Ok(button) = widget.clone().downcast::<gtk::Button>() {
                 buttons.push(button);
@@ -968,29 +936,29 @@ mod progress_timer_regression_tests {
                 stack.push(next);
             }
         }
-        let button_labels = buttons
+        let button_tooltips = buttons
             .iter()
-            .filter_map(gtk::Button::label)
+            .filter_map(|button| button.tooltip_text())
             .collect::<Vec<_>>();
         for expected in [
             "Retry",
-            "Locate Photo",
-            "Open Containing Folder",
-            "Copy Error",
+            "Locate photo",
+            "Open containing folder",
+            "Copy error",
         ] {
             assert!(
-                button_labels.iter().any(|label| label.as_str() == expected),
-                "missing {expected}; found {button_labels:?}"
+                button_tooltips.iter().any(|label| label.as_str() == expected),
+                "missing {expected}; found {button_tooltips:?}"
             );
         }
         buttons
             .iter()
-            .find(|button| button.label().as_deref() == Some("Retry"))
+            .find(|button| button.tooltip_text().as_deref() == Some("Retry"))
             .unwrap()
             .emit_clicked();
         buttons
             .iter()
-            .find(|button| button.label().as_deref() == Some("Locate Photo"))
+            .find(|button| button.tooltip_text().as_deref() == Some("Locate photo"))
             .unwrap()
             .emit_clicked();
         assert!(retried.get());
@@ -999,46 +967,94 @@ mod progress_timer_regression_tests {
 
     #[test]
     #[ignore = "requires a GTK display; run under xvfb-run"]
-    fn expired_auto_hide_does_not_panic_or_hide_new_notification() {
+    fn idle_indicator_stays_visible_and_unread_action_is_conditional() {
         gtk::init().expect("GTK initialization");
         let progress = OperationProgressUi::new();
-        let drain = |duration: Duration| {
-            let context = glib::MainContext::default();
-            let until = Instant::now() + duration;
-            while Instant::now() < until {
-                while context.pending() {
-                    context.iteration(false);
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-        };
-
         progress.present();
         progress.hide_after(Duration::from_millis(1));
-        drain(Duration::from_millis(30));
-        assert!(
-            !progress.root().property::<bool>("visible"),
-            "expired notification must hide"
-        );
-
-        // The old one-shot source no longer exists. It previously remained
-        // in hide_source and caused a SourceId::remove panic here.
-        progress.present();
-        progress.hide_after(Duration::from_millis(10));
-        progress.present();
-        drain(Duration::from_millis(30));
         assert!(
             progress.root().property::<bool>("visible"),
-            "an expired callback must not dismiss the replacement notice"
+            "the indicator remains accessible while idle"
         );
+        assert!(progress.button.is_visible());
+        assert!(!progress.unread_badge.is_visible());
+        let mut children = vec![progress.activity_list.clone().upcast::<gtk::Widget>()];
+        while let Some(widget) = children.pop() {
+            if let Ok(button) = widget.clone().downcast::<gtk::Button>() {
+                assert_ne!(button.tooltip_text().as_deref(), Some("Mark all as read"));
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                child = next.next_sibling();
+                children.push(next);
+            }
+        }
+    }
 
-        // finish() also schedules a one-shot timeout. A later hide_after()
-        // must invalidate it without trying to remove a stale GLib ID.
-        progress.finish("Export", "Export complete");
-        progress.hide_after(Duration::from_millis(1));
-        drain(Duration::from_millis(30));
-        assert!(!progress.root().property::<bool>("visible"));
-        progress.present();
-        assert!(progress.root().property::<bool>("visible"));
+    #[test]
+    #[ignore = "requires a GTK display; run under Xvfb"]
+    fn activity_popover_rendered_states() {
+        gtk::init().expect("GTK initialization");
+        let state = std::env::var("PIC_ACTIVITY_VISUAL_STATE").unwrap_or_else(|_| "idle".into());
+        let progress = OperationProgressUi::new();
+        match state.as_str() {
+            "active" => {
+                let id = progress.begin_tracked("Library refresh", 8);
+                progress.update_tracked(id, 3, 8, "", 0);
+            }
+            "completed" => {
+                let id = progress.begin_tracked("Library refresh", 8);
+                progress.finish_tracked(id, "Library refresh complete · 8 photos updated");
+            }
+            "failed" => {
+                progress.activity.borrow_mut().fail(
+                    std::path::PathBuf::new(),
+                    "/photos/broken.jpg".into(),
+                    "Invalid image data".into(),
+                    activity::OperationKind::Import,
+                    activity::FailureKind::Corrupt,
+                );
+                progress.update_indicator();
+                progress.rebuild_activity_popover(std::path::Path::new(""));
+                let mut child = progress.activity_list.first_child();
+                while let Some(widget) = child {
+                    if let Ok(expander) = widget.clone().downcast::<gtk::Expander>() {
+                        expander.set_expanded(true);
+                    }
+                    child = widget.next_sibling();
+                }
+            }
+            "idle" => {}
+            other => panic!("unsupported visual state: {other}"),
+        }
+
+        let window = gtk::Window::new();
+        window.set_default_size(900, 600);
+        let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let search = gtk::SearchEntry::new();
+        search.set_hexpand(true);
+        toolbar.append(&search);
+        toolbar.append(progress.slot());
+        window.set_child(Some(&toolbar));
+        window.present();
+        progress.activity_popover.popup();
+
+        let context = glib::MainContext::default();
+        let until = std::time::Instant::now() + Duration::from_millis(400);
+        while std::time::Instant::now() < until {
+            while context.pending() {
+                context.iteration(false);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        if let Ok(path) = std::env::var("PIC_ACTIVITY_SCREENSHOT") {
+            let status = Command::new("import")
+                .args(["-window", "root", &path])
+                .status()
+                .expect("ImageMagick import is available");
+            assert!(status.success(), "screenshot capture failed");
+        }
+        window.close();
     }
 }

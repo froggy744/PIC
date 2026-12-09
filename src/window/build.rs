@@ -1283,13 +1283,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
-    // Status/progress is embedded in the header title area (next to the
-    // search entry) instead of its own row above the grid: appearing or
-    // hiding it must never resize the photo grid.
-    let refresh_status_box = operation_progress.root().clone();
     crate::startup_trace::mark("actions_configured", Some(build_started));
-    let refresh_status_spinner = operation_progress.spinner().clone();
-    let refresh_status_label = operation_progress.label().clone();
+    let refresh_status_spinner = operation_progress.clone();
     let refresh_status_stop = operation_progress.stop().clone();
 
     let grid_scroll = gtk::ScrolledWindow::new();
@@ -4607,6 +4602,7 @@ fn watch_export_progress(
     progress: Rc<OperationProgressUi>,
     receiver: std::sync::mpsc::Receiver<ExportProgressMessage>,
     total: usize,
+    activity_id: crate::window::activity::ActivityId,
 ) {
     glib::timeout_add_local(Duration::from_millis(80), move || {
         let mut flow = glib::ControlFlow::Continue;
@@ -4618,7 +4614,7 @@ fn watch_export_progress(
                     failed,
                     ..
                 } => {
-                    progress.update("Exporting photos", done, total, &filename, failed);
+                    progress.update_tracked(activity_id, done, total, &filename, failed);
                 }
                 ExportProgressMessage::Done(outcome) => {
                     let cancelled = outcome
@@ -4645,12 +4641,7 @@ fn watch_export_progress(
                     for error in outcome.errors.iter().take(5) {
                         eprintln!("Export issue: {error}");
                     }
-                    let title = if cancelled {
-                        "Export stopped"
-                    } else {
-                        "Export complete"
-                    };
-                    progress.finish(title, &summary);
+                    progress.finish_tracked(activity_id, &summary);
                     flow = glib::ControlFlow::Break;
                 }
             }
@@ -4669,10 +4660,10 @@ fn start_photo_export_folder(
     replace_existing: bool,
 ) {
     let total = jobs.len();
-    progress.begin("Exporting photos", total);
+    let activity_id = progress.begin_tracked("Exporting photos", total);
     let cancel = progress.cancel_flag();
     let (sender, receiver) = std::sync::mpsc::channel();
-    watch_export_progress(progress, receiver, total);
+    watch_export_progress(progress, receiver, total, activity_id);
     std::thread::spawn(move || {
         let outcome = crate::edit::export_batch::run_batch_export_with_workers_and_overwrite(
             &jobs,
@@ -4705,10 +4696,10 @@ fn start_photo_export_single(
     format: crate::edit::export_batch::ExportFormat,
     replace_existing: bool,
 ) {
-    progress.begin("Exporting photos", 1);
+    let activity_id = progress.begin_tracked("Exporting photos", 1);
     let cancel = progress.cancel_flag();
     let (sender, receiver) = std::sync::mpsc::channel();
-    watch_export_progress(progress, receiver, 1);
+    watch_export_progress(progress, receiver, 1, activity_id);
     std::thread::spawn(move || {
         let file_name = job.file_name.clone();
         let outcome = if cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -5216,18 +5207,10 @@ fn start_photo_export_single(
         })
     }));
     sidebar::bind_refresh_gate(&sidebar, &refresh);
-    // Keep cancellation reachable after the notification itself is dismissed.
-    let dismissed_stop = gtk::Button::with_label("Stop");
-    dismissed_stop.set_tooltip_text(Some("Stop background task"));
-    dismissed_stop.add_css_class("flat");
-    dismissed_stop.add_css_class("dismissed-task-stop");
-    dismissed_stop.set_visible(false);
-    right_header.pack_end(&dismissed_stop);
     {
         let job = scan_job.clone();
         let refresh = refresh.downgrade();
         let stop = refresh_status_stop.clone();
-        let dismissed_stop = dismissed_stop.clone();
         let progress = operation_progress.clone();
         // Includes preparation and cancellation acknowledgement, not merely
         // the time an individual folder worker is active.
@@ -5242,15 +5225,11 @@ fn start_photo_export_single(
             let can_stop = (busy && !job.stop_requested)
                 || (exporting && !progress.is_cancelled());
             stop.set_sensitive(can_stop);
-            dismissed_stop.set_visible(progress.is_dismissed() && (busy || exporting));
-            dismissed_stop.set_sensitive(can_stop);
             glib::ControlFlow::Continue
         });
     }
     // Scans and batch operations share the compact Stop control in the
     // notification panel beside Search.
-    let stop_scan = operation_progress.stop().clone();
-
     let start_next_scan: Rc<dyn Fn()> = {
         let scan_job = scan_job.clone();
         let scan_sender = scan_sender.clone();
@@ -5284,9 +5263,6 @@ fn start_photo_export_single(
     refresh_folder_slot.replace(Some({
         let scan_job = scan_job.clone();
         let refresh_prepare_sender = refresh_prepare_sender.clone();
-        let refresh_status_spinner = refresh_status_spinner.clone();
-        let refresh_status_label = refresh_status_label.clone();
-        let stop_scan = stop_scan.clone();
         let operation_progress = operation_progress.clone();
         let refresh = refresh.clone();
         Rc::new(move |reason: PhotoScanRequestReason, path: String| {
@@ -5297,10 +5273,10 @@ fn start_photo_export_single(
             }
             if scan_job.borrow().kind.is_some() {
                 
-                refresh_status_label.set_text("Refresh already running…");
-                refresh_status_spinner.set_spinning(true);
+                operation_progress.set_status("Refresh already running…");
+                operation_progress.set_spinning(true);
                 operation_progress.present();
-                stop_scan.set_visible(true);
+                operation_progress.set_stop_available(true);
                 return;
             }
             // A full Refresh All may still have a background availability/sidebar
@@ -5308,10 +5284,10 @@ fn start_photo_export_single(
             // while a targeted folder refresh is starting.
             refresh.set_sensitive(false);
             invalidate_availability_refreshes();
-            refresh_status_label.set_text(&format!("Refreshing {}…", crate::source::filename(&path)));
-            refresh_status_spinner.set_spinning(true);
+            operation_progress.set_status(&format!("Refreshing {}…", crate::source::filename(&path)));
+            operation_progress.set_spinning(true);
             operation_progress.present();
-            stop_scan.set_visible(true);
+            operation_progress.set_stop_available(true);
             let generation = {
                 let mut job = scan_job.borrow_mut();
                 job.authorize_photo_scan(reason)
@@ -5374,7 +5350,7 @@ fn start_photo_export_single(
     let cancel_scan_job: Rc<dyn Fn()> = {
         let scan_job = scan_job.clone();
         let connection = connection.clone();
-        let refresh_status_label = refresh_status_label.clone();
+        let refresh_status_progress = operation_progress.clone();
         Rc::new(move || {
             let mut job = scan_job.borrow_mut();
             // Stop means the whole current job. In particular, a library refresh
@@ -5382,7 +5358,7 @@ fn start_photo_export_single(
             job.stop_requested = true;
             // Signal before SQLite persistence, which can wait for the writer.
             if let Some(control) = job.active.as_ref() { control.cancel(); }
-            refresh_status_label.set_text(if matches!(job.kind, Some(ScanJobKind::Refresh | ScanJobKind::FolderRefresh)) {
+            refresh_status_progress.set_status(if matches!(job.kind, Some(ScanJobKind::Refresh | ScanJobKind::FolderRefresh)) {
                 "Stopping refresh…"
             } else { "Stopping scan…" });
             for root in job.active_root.iter().chain(job.pending.iter()) {
@@ -5408,10 +5384,6 @@ fn start_photo_export_single(
     {
         let cancel = cancel_current.clone();
         refresh_status_stop.connect_clicked(move |_| cancel());
-    }
-    {
-        let cancel = cancel_current.clone();
-        dismissed_stop.connect_clicked(move |_| cancel());
     }
 
     // Recover existing indexed photos at startup, on mount changes, or after
@@ -5457,9 +5429,9 @@ fn start_photo_export_single(
             let control = scanner::ScanControl::default();
             job.active_root = None;
             job.active = Some(control.clone());
-            operation_progress.label().set_text("Checking previews…");
-            operation_progress.spinner().set_spinning(true);
-            operation_progress.stop().set_visible(true);
+            operation_progress.set_status("Checking previews…");
+            operation_progress.set_spinning(true);
+            operation_progress.set_stop_available(true);
             operation_progress.present();
             spawn_thumbnail_recovery(
                 photos,
@@ -5716,10 +5688,6 @@ fn start_photo_export_single(
     let scan_job_for_refresh = scan_job.clone();
     let refresh_prepare_sender_for_click = refresh_prepare_sender.clone();
     let recovery_requested_for_refresh = thumbnail_recovery_requested.clone();
-    let refresh_status_box_for_click = refresh_status_box.clone();
-    let refresh_status_spinner_for_click = refresh_status_spinner.clone();
-    let refresh_status_label_for_click = refresh_status_label.clone();
-    let stop_scan_for_refresh_click = stop_scan.clone();
     let operation_progress_for_refresh_click = operation_progress.clone();
 
     refresh.connect_clicked(move |button| {
@@ -5733,10 +5701,9 @@ fn start_photo_export_single(
             
         } else if scan_job_for_refresh.borrow().kind.is_some() {
             
-            refresh_status_label_for_click.set_text("Refresh already running…");
-            refresh_status_spinner_for_click.set_spinning(true);
-            refresh_status_box_for_click.set_visible(true);
-            stop_scan_for_refresh_click.set_visible(true);
+            operation_progress_for_refresh_click.set_status("Refresh already running…");
+            operation_progress_for_refresh_click.set_spinning(true);
+            operation_progress_for_refresh_click.set_stop_available(true);
             return;
         }
         button.set_sensitive(false);
@@ -5745,10 +5712,10 @@ fn start_photo_export_single(
         // pass over the entire 66k-photo library immediately after repeated
         // refreshes can monopolize the app. Startup/mount recovery remains.
         recovery_requested_for_refresh.set(false);
-        refresh_status_label_for_click.set_text("Refreshing library…");
-        refresh_status_spinner_for_click.set_spinning(true);
+        operation_progress_for_refresh_click.set_status("Refreshing library…");
+        operation_progress_for_refresh_click.set_spinning(true);
         operation_progress_for_refresh_click.present();
-        stop_scan_for_refresh_click.set_visible(true);
+        operation_progress_for_refresh_click.set_stop_available(true);
         
 
         let generation = {
@@ -5863,9 +5830,7 @@ fn start_photo_export_single(
         let rebuild_folder_watches = rebuild_folder_watches.clone();
         let theme_engine = theme_engine.clone();
         let window = window.clone();
-        let refresh_status_box = refresh_status_box.clone();
         let refresh_status_spinner = refresh_status_spinner.clone();
-        let stop_scan = stop_scan.clone();
         let settings_window = settings_window_for_switch.clone();
         let metadata_panel_for_switch = Rc::downgrade(&metadata_panel);
         let start_next_scan = start_next_scan.clone();
@@ -5910,8 +5875,7 @@ fn start_photo_export_single(
             gallery.cancel_folder_destination_hold();
             invalidate_availability_refreshes();
             refresh_status_spinner.set_spinning(false);
-            refresh_status_box.set_visible(false);
-            stop_scan.set_visible(false);
+            refresh_status_spinner.set_stop_available(false);
             lightbox.close();
             compare_for_switch.end();
 

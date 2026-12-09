@@ -129,6 +129,7 @@ struct BulkRecipeState {
     failed: usize,
     last_filename: String,
     notify: bool,
+    activity_id: Option<crate::window::activity::ActivityId>,
     history_event: Option<i64>,
 }
 
@@ -151,9 +152,8 @@ fn start_bulk_recipe_update(
     // Small pastes are instant; flashing the notification bar for them is
     // noise. Only selections larger than 9 photos get progress feedback.
     let notify = total > 9;
-    if notify {
-        context.operation_progress.begin(name, total);
-    }
+    let activity_id = notify
+        .then(|| context.operation_progress.begin_tracked(name, total));
     let state = Rc::new(RefCell::new(Some(BulkRecipeState {
         context: context.clone(),
         plan,
@@ -162,6 +162,7 @@ fn start_bulk_recipe_update(
         failed: 0,
         last_filename: String::new(),
         notify,
+        activity_id,
         history_event: None,
     })));
     glib::timeout_add_local(Duration::from_millis(1), move || {
@@ -170,9 +171,9 @@ fn start_bulk_recipe_update(
         };
         run_bulk_recipe_chunk(&mut work);
         let finished = work.index >= work.ids.len();
-        if work.notify {
-            work.context.operation_progress.update(
-                name,
+        if let Some(activity_id) = work.activity_id {
+            work.context.operation_progress.update_tracked(
+                activity_id,
                 work.index.min(total),
                 total,
                 &work.last_filename,
@@ -292,7 +293,12 @@ fn finish_bulk_recipe(work: BulkRecipeState, name: &'static str, total: usize) {
     // Small selections skip the bar entirely, but failures still surface so
     // a broken paste never fails silently.
     if work.notify || work.failed > 0 {
-        work.context.operation_progress.finish(name, &summary);
+        let activity_id = work
+            .activity_id
+            .unwrap_or_else(|| work.context.operation_progress.begin_tracked(name, total));
+        work.context
+            .operation_progress
+            .finish_tracked(activity_id, &summary);
     }
 }
 

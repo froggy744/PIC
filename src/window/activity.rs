@@ -6,6 +6,8 @@
 use rusqlite::Connection;
 use std::sync::{mpsc, Mutex, OnceLock};
 
+const MAX_RESOLVED_HISTORY: usize = 500;
+
 enum PersistMessage {
     SaveMany(PathBuf, Vec<FailureRecord>),
     Acknowledge(PathBuf),
@@ -29,6 +31,7 @@ fn persist_sender() -> &'static mpsc::Sender<PersistMessage> {
                         if let Ok(db) = crate::db::open_existing(&path) {
                             if let Ok(tx) = db.unchecked_transaction() {
                                 for record in records { let _ = save_failure(&tx, &record); }
+                                prune_resolved(&tx);
                                 let _ = tx.commit();
                             }
                         }
@@ -37,7 +40,13 @@ fn persist_sender() -> &'static mpsc::Sender<PersistMessage> {
                         if let Ok(db) = crate::db::open_existing(&path) { let _ = db.execute("UPDATE activity_failures SET unread=0 WHERE resolved=0", []); }
                     }
                     PersistMessage::Resolve(path, key) => {
-                        if let Ok(db) = crate::db::open_existing(&path) { let _ = db.execute("UPDATE activity_failures SET unread=0,resolved=1 WHERE failure_key=?1", [&key]); }
+                        if let Ok(mut db) = crate::db::open_existing(&path) {
+                            if let Ok(tx) = db.transaction() {
+                                let _ = tx.execute("UPDATE activity_failures SET unread=0,resolved=1 WHERE failure_key=?1", [&key]);
+                                prune_resolved(&tx);
+                                let _ = tx.commit();
+                            }
+                        }
                     }
                     PersistMessage::ResolvePhotos(path, photos) => {
                         if let Ok(db) = crate::db::open_existing(&path) {
@@ -48,6 +57,7 @@ fn persist_sender() -> &'static mpsc::Sender<PersistMessage> {
                                         [photo.to_string_lossy().as_ref()],
                                     );
                                 }
+                                prune_resolved(&tx);
                                 let _ = tx.commit();
                             }
                         }
@@ -107,10 +117,10 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct ActivityId(pub u64);
+pub(crate) struct ActivityId(pub u64);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum OperationKind {
+pub(crate) enum OperationKind {
     LibraryRefresh,
     Import,
     ThumbnailGeneration,
@@ -132,8 +142,21 @@ impl OperationKind {
     }
 }
 
+impl From<&str> for OperationKind {
+    fn from(value: &str) -> Self {
+        match value {
+            "import" => Self::Import,
+            "refresh" => Self::LibraryRefresh,
+            "thumbnail" => Self::ThumbnailGeneration,
+            "export" => Self::Export,
+            "metadata" => Self::MetadataIndex,
+            other => Self::Other(other.to_owned()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum FailureKind {
+pub(crate) enum FailureKind {
     Offline,
     Missing,
     Corrupt,
@@ -149,6 +172,18 @@ impl FailureKind {
             Self::Corrupt => "corrupt",
             Self::Cancelled => "cancelled",
             Self::Processing => "processing",
+        }
+    }
+}
+
+impl From<&str> for FailureKind {
+    fn from(value: &str) -> Self {
+        match value {
+            "offline" => Self::Offline,
+            "missing" => Self::Missing,
+            "corrupt" => Self::Corrupt,
+            "cancelled" => Self::Cancelled,
+            _ => Self::Processing,
         }
     }
 }
@@ -174,6 +209,7 @@ pub(super) struct ActiveOperation {
     pub label: String,
     pub started_at: i64,
     pub completed: u64,
+    pub total: Option<u64>,
     pub failed: u64,
 }
 
@@ -194,7 +230,9 @@ pub(super) struct ActivityManager {
 
 impl ActivityManager {
     pub fn restore(&mut self, record: FailureRecord) {
+        let library = record.library.clone();
         self.failures.insert(record.key.clone(), record);
+        self.trim_resolved_history(&library);
     }
 
     pub fn begin(&mut self, library: PathBuf, kind: OperationKind, label: String) -> ActivityId {
@@ -209,15 +247,36 @@ impl ActivityManager {
                 label,
                 started_at: now(),
                 completed: 0,
+                total: None,
                 failed: 0,
             },
         );
         id
     }
 
-    pub fn update(&mut self, id: ActivityId, completed: u64) {
+    pub fn update(
+        &mut self,
+        id: ActivityId,
+        completed: u64,
+        total: Option<u64>,
+        failed: u64,
+    ) {
         if let Some(op) = self.active.get_mut(&id) {
             op.completed = op.completed.max(completed);
+            op.total = total;
+            op.failed = failed;
+        }
+    }
+
+    pub fn set_label(&mut self, id: ActivityId, label: &str) {
+        if let Some(operation) = self.active.get_mut(&id) {
+            operation.label = label.to_owned();
+        }
+    }
+
+    pub fn set_latest_result_label(&mut self, library: &std::path::Path, label: &str) {
+        if let Some(result) = self.results.iter_mut().find(|result| result.library == library) {
+            result.label = label.to_owned();
         }
     }
 
@@ -258,41 +317,52 @@ impl ActivityManager {
         kind: FailureKind,
     ) -> &FailureRecord {
         let key = failure_key(&library, &path, &operation);
-        let record = self
-            .failures
-            .entry(key.clone())
-            .or_insert_with(|| FailureRecord {
-                key: key.clone(),
-                library: library.clone(),
-                path: path.clone(),
-                reason: reason.clone(),
-                operation: operation.clone(),
-                kind: kind.clone(),
-                timestamp: now(),
-                unread: true,
-                resolved: false,
-            });
-        record.reason = reason;
-        record.kind = kind;
-        record.timestamp = now();
-        record.unread = true;
-        record.resolved = false;
-        record
+        {
+            let record = self
+                .failures
+                .entry(key.clone())
+                .or_insert_with(|| FailureRecord {
+                    key: key.clone(),
+                    library: library.clone(),
+                    path: path.clone(),
+                    reason: reason.clone(),
+                    operation: operation.clone(),
+                    kind: kind.clone(),
+                    timestamp: now(),
+                    unread: true,
+                    resolved: false,
+                });
+            record.reason = reason;
+            record.kind = kind;
+            record.timestamp = now();
+            record.unread = true;
+            record.resolved = false;
+        }
+        self.trim_resolved_history(&library);
+        self.failures.get(&key).expect("inserted failure record")
     }
 
     pub fn resolve(&mut self, key: &str) {
+        let mut library = None;
         if let Some(record) = self.failures.get_mut(key) {
             record.resolved = true;
             record.unread = false;
+            library = Some(record.library.clone());
+        }
+        if let Some(library) = library {
+            self.trim_resolved_history(&library);
         }
     }
 
     pub fn resolve_if_present(&mut self, key: &str) -> bool {
-        let Some(record) = self.failures.get_mut(key) else {
+        let Some(library) = self.failures.get_mut(key).map(|record| {
+            record.resolved = true;
+            record.unread = false;
+            record.library.clone()
+        }) else {
             return false;
         };
-        record.resolved = true;
-        record.unread = false;
+        self.trim_resolved_history(&library);
         true
     }
 
@@ -325,6 +395,19 @@ impl ActivityManager {
             .values()
             .filter(|r| r.library == library)
             .collect()
+    }
+
+    fn trim_resolved_history(&mut self, library: &std::path::Path) {
+        let mut resolved = self
+            .failures
+            .values()
+            .filter(|record| record.library == library && record.resolved)
+            .map(|record| (record.timestamp, record.key.clone()))
+            .collect::<Vec<_>>();
+        resolved.sort_by(|left, right| right.cmp(left));
+        for (_, key) in resolved.into_iter().skip(MAX_RESOLVED_HISTORY) {
+            self.failures.remove(&key);
+        }
     }
 }
 
@@ -359,15 +442,31 @@ pub(super) fn save_failure(
     Ok(())
 }
 
+fn prune_resolved(connection: &Connection) {
+    let _ = connection.execute(
+        "DELETE FROM activity_failures WHERE resolved=1 AND failure_key NOT IN (
+             SELECT failure_key FROM activity_failures
+             WHERE resolved=1 ORDER BY timestamp DESC LIMIT ?1
+         )",
+        [MAX_RESOLVED_HISTORY as i64],
+    );
+}
+
 pub(super) fn load_failures(
     connection: &Connection,
     library: &std::path::Path,
 ) -> rusqlite::Result<Vec<FailureRecord>> {
     let mut statement = connection.prepare(
-        "SELECT failure_key,path,reason,operation,kind,timestamp,unread,resolved FROM activity_failures ORDER BY timestamp DESC LIMIT 500",
+        "SELECT failure_key,path,reason,operation,kind,timestamp,unread,resolved
+         FROM activity_failures
+         WHERE resolved=0 OR failure_key IN (
+             SELECT failure_key FROM activity_failures
+             WHERE resolved=1 ORDER BY timestamp DESC LIMIT ?1
+         )
+         ORDER BY timestamp DESC",
     )?;
     let rows = statement
-        .query_map([], |row| {
+        .query_map([MAX_RESOLVED_HISTORY as i64], |row| {
             let operation: String = row.get(3)?;
             let kind: String = row.get(4)?;
             Ok(FailureRecord {
@@ -442,9 +541,11 @@ mod tests {
             "Previews".into(),
         );
         let c = manager.begin("b".into(), OperationKind::LibraryRefresh, "Refresh".into());
-        manager.update(a, 4);
-        manager.update(b, 9);
+        manager.update(a, 4, Some(10), 0);
+        manager.update(b, 9, Some(20), 2);
         assert_eq!(manager.active(std::path::Path::new("a")).len(), 2);
+        assert_eq!(manager.active(std::path::Path::new("a"))[0].total, Some(10));
+        assert_eq!(manager.active(std::path::Path::new("a"))[1].failed, 2);
         assert_eq!(manager.active(std::path::Path::new("b"))[0].id, c);
         assert_eq!(manager.finish(a).unwrap().completed, 4);
         assert_eq!(manager.active(std::path::Path::new("a"))[0].id, b);

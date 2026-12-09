@@ -957,7 +957,7 @@ pub fn present(
             // From this point the import belongs to PIC, not to this dialog.
             // Close immediately and continue copy + indexing in the normal
             // header progress surface.
-            progress.begin("Importing photos", total);
+            let activity_id = progress.begin_tracked("Importing photos", total);
             let cancelled = progress.cancel_flag();
             window.close();
 
@@ -978,7 +978,7 @@ pub fn present(
                             total,
                             filename,
                         }) => {
-                            progress.update("Importing photos", done, total, &filename, 0);
+                            progress.update_tracked(activity_id, done, total, &filename, 0);
                         }
                         Ok(ImportMessage::Done {
                             copied,
@@ -989,7 +989,7 @@ pub fn present(
                                 "copy_done copied={copied} skipped={skipped} destination={}",
                                 imported_root.display()
                             ));
-                            progress.handoff(&format!(
+                            progress.handoff_tracked(activity_id, &format!(
                                 "Import copy complete — {copied} copied, {skipped} skipped · adding to library…"
                             ));
                             on_imported(imported_root.to_string_lossy().into_owned());
@@ -1005,25 +1005,25 @@ pub fn present(
                                 imported_root.display()
                             ));
                             if copied > 0 {
-                                progress.handoff(&format!(
+                                progress.handoff_tracked(activity_id, &format!(
                                     "Import stopped — {copied} copied · adding copied photos to library…"
                                 ));
                                 on_imported(imported_root.to_string_lossy().into_owned());
                             } else {
-                                progress.finish("Importing photos", "Import cancelled");
+                                progress.finish_tracked(activity_id, "Import cancelled");
                             }
                             return glib::ControlFlow::Break;
                         }
                         Ok(ImportMessage::Error(error)) => {
                             trace(format!("copy_failed error={error}"));
                             progress
-                                .finish("Importing photos", &format!("Import failed — {error}"));
+                                .finish_tracked(activity_id, &format!("Import failed — {error}"));
                             return glib::ControlFlow::Break;
                         }
                         Err(mpsc::TryRecvError::Empty) => break,
                         Err(mpsc::TryRecvError::Disconnected) => {
-                            progress.finish(
-                                "Importing photos",
+                            progress.finish_tracked(
+                                activity_id,
                                 "Import failed — worker stopped unexpectedly",
                             );
                             return glib::ControlFlow::Break;

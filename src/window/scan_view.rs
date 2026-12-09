@@ -70,8 +70,8 @@ pub(super) enum ScanEffect {
     Failure {
         path: PathBuf,
         reason: String,
-        operation: String,
-        kind: String,
+        operation: super::activity::OperationKind,
+        kind: super::activity::FailureKind,
     },
     ActivityBegin {
         name: String,
@@ -475,30 +475,32 @@ impl ScanView {
             }
             ScanEvent::Failed { path, error } => {
                 let operation = match job.kind {
-                    Some(ScanJobKind::Import) => "import",
-                    Some(ScanJobKind::Maintenance) => "thumbnail",
-                    _ => "refresh",
+                    Some(ScanJobKind::Import) => super::activity::OperationKind::Import,
+                    Some(ScanJobKind::Maintenance) => {
+                        super::activity::OperationKind::ThumbnailGeneration
+                    }
+                    _ => super::activity::OperationKind::LibraryRefresh,
                 };
                 let lower = error.to_lowercase();
                 let failure_kind = if lower.contains("offline") || lower.contains("not mounted") {
-                    "offline"
+                    super::activity::FailureKind::Offline
                 } else if lower.contains("no such file") || lower.contains("not found") {
-                    "missing"
+                    super::activity::FailureKind::Missing
                 } else if lower.contains("corrupt")
                     || lower.contains("decode")
                     || lower.contains("invalid image")
                 {
-                    "corrupt"
+                    super::activity::FailureKind::Corrupt
                 } else if lower.contains("cancel") {
-                    "cancelled"
+                    super::activity::FailureKind::Cancelled
                 } else {
-                    "processing"
+                    super::activity::FailureKind::Processing
                 };
                 effects.push(ScanEffect::Failure {
                     path: path.clone(),
                     reason: error.clone(),
-                    operation: operation.to_owned(),
-                    kind: failure_kind.to_owned(),
+                    operation,
+                    kind: failure_kind,
                 });
                 effects.push(ScanEffect::Trace(ScanTrace::Failed {
                     path: path.clone(),
@@ -907,6 +909,7 @@ fn completion_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::window::activity::{FailureKind, OperationKind};
     use std::cell::Cell;
 
     use crate::db::filters::{Field, Selection};
@@ -1120,7 +1123,10 @@ mod tests {
         let failure_effects = step(&mut view, &mut job, 7, &failed, &facts, now);
         assert!(failure_effects.iter().any(|effect| matches!(effect,
             ScanEffect::Failure { path, reason, operation, kind }
-                if path == std::path::Path::new("/a.jpg") && reason == "bad" && operation == "import" && kind == "processing"
+                if path == std::path::Path::new("/a.jpg")
+                    && reason == "bad"
+                    && operation == &OperationKind::Import
+                    && kind == &FailureKind::Processing
         )));
         assert_eq!(
             statuses(&step(&mut view, &mut job, 7, &failed, &facts, now)),

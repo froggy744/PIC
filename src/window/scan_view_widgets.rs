@@ -13,7 +13,6 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use gtk4 as gtk;
-use gtk4::prelude::*;
 
 use super::scan_view::{ScanEffect, ScanTrace, ScanView, ScanViewFacts};
 use super::{
@@ -308,19 +307,19 @@ impl ScanTimer {
         for effect in effects {
             match effect {
                 ScanEffect::ShowProgress => progress.show_if_not_dismissed(),
-                ScanEffect::Status(text) => progress.label().set_text(&text),
+                ScanEffect::Status(text) => progress.set_status(&text),
                 ScanEffect::Failure {
                     path,
                     reason,
                     operation,
                     kind,
                 } => {
-                    progress.record_failure(
+                    progress.record_activity_failure(
                         &context.connection.borrow(),
                         &path,
                         &reason,
-                        &operation,
-                        &kind,
+                        operation,
+                        kind,
                     );
                 }
                 ScanEffect::ActivityBegin { name, operation } => {
@@ -330,9 +329,11 @@ impl ScanTimer {
                 ScanEffect::FailuresResolved { paths } => {
                     progress.resolve_photo_failures(&context.connection.borrow(), &paths)
                 }
-                ScanEffect::StatusVisible(visible) => progress.root().set_visible(visible),
-                ScanEffect::Spinning(spinning) => progress.spinner().set_spinning(spinning),
-                ScanEffect::StopButton(visible) => progress.stop().set_visible(visible),
+                ScanEffect::StatusVisible(visible) => {
+                    let _ = visible;
+                }
+                ScanEffect::Spinning(spinning) => progress.set_spinning(spinning),
+                ScanEffect::StopButton(visible) => progress.set_stop_available(visible),
                 ScanEffect::HideProgressAfter(delay) => progress.hide_after(delay),
                 ScanEffect::AppendSidebarFolder(folder) => {
                     run_ui_guarded("sidebar folder append", || {
@@ -469,10 +470,6 @@ impl ScanTimer {
         let parts = &self.parts;
         let scan_job = &parts.scan_job;
         let progress = &parts.context.operation_progress;
-        let label = progress.label();
-        let spinner = progress.spinner();
-        let status_box = progress.root();
-        let stop_scan = progress.stop();
         while let Ok(prepare_event) = parts.refresh_prepare_receiver.try_recv() {
             match prepare_event {
                 RefreshPrepareEvent::LibraryReady { generation, roots } => {
@@ -488,10 +485,9 @@ impl ScanTimer {
                             job.active = None;
                             job.active_root = None;
                             job.pending.clear();
-                            spinner.set_spinning(false);
-                            stop_scan.set_visible(false);
-                            label.set_text("Could not read library folders");
-                            status_box.set_visible(true);
+                            progress.set_spinning(false);
+                            progress.set_stop_available(false);
+                            progress.set_status("Could not read library folders");
                             progress.hide_after(Duration::from_millis(3000));
                             continue;
                         }
@@ -502,10 +498,9 @@ impl ScanTimer {
                         job.active = None;
                         job.active_root = None;
                         job.pending.clear();
-                        spinner.set_spinning(false);
-                        stop_scan.set_visible(false);
-                        label.set_text("No library folders to refresh");
-                        status_box.set_visible(true);
+                        progress.set_spinning(false);
+                        progress.set_stop_available(false);
+                        progress.set_status("No library folders to refresh");
                         progress.hide_after(Duration::from_millis(2500));
                         continue;
                     }
@@ -525,10 +520,9 @@ impl ScanTimer {
                     if should_start {
                         (parts.start_next_scan)();
                     } else {
-                        spinner.set_spinning(false);
-                        stop_scan.set_visible(false);
-                        label.set_text("Library refresh stopped");
-                        status_box.set_visible(true);
+                        progress.set_spinning(false);
+                        progress.set_stop_available(false);
+                        progress.set_status("Library refresh stopped");
                         progress.hide_after(Duration::from_millis(2500));
                     }
                 }
@@ -564,10 +558,9 @@ impl ScanTimer {
                     if should_start {
                         (parts.start_next_scan)();
                     } else {
-                        spinner.set_spinning(false);
-                        stop_scan.set_visible(false);
-                        label.set_text("Folder refresh stopped");
-                        status_box.set_visible(true);
+                        progress.set_spinning(false);
+                        progress.set_stop_available(false);
+                        progress.set_status("Folder refresh stopped");
                         progress.hide_after(Duration::from_millis(2500));
                     }
                 }

@@ -869,7 +869,10 @@ impl OperationProgressUi {
                     }
                     this.resolve_failure_path(&path, &operation_key);
                     if thumbnail {
-                        crate::thumbnail::retry_priority(path.to_string_lossy().into_owned());
+                        crate::thumbnail::retry_priority(
+                            path.to_string_lossy().into_owned(),
+                            record_library.clone(),
+                        );
                     } else if let Some(callback) = handler.borrow().as_ref() {
                         callback(path.clone());
                     }

@@ -1,5 +1,9 @@
 # Architecture review status
 
+### SMB thumbnail notification follow-up (feature/background-activity-system, 2026-12-09)
+
+An observed `smbc_open: Invalid argument (errno=22)` affected four distinct SMB photos in the open library; the thumbnail job finished and the failure count stayed at four. Priority thumbnail generation now suppresses another read of a failed network cache key until the user retries or the source fingerprint changes. Retry uses the catalogued mtime and size so it targets the displayed thumbnail key. SMB read errors are classified as processing failures rather than missing local files. The SMB server's `EINVAL` cause remains undetermined; no running PIC process was restarted for this check. Local verification: `cargo check --locked` and the focused priority failure test passed. The repository-wide format check reports existing differences.
+
 ### Persistent Operation Reports (feature/background-activity-system, 2026-12-09)
 
 The existing activity notification model now carries persistent operation IDs. Library databases hold report headers and per-file outcomes; the activity persistence worker batches writes and retains the most recent 200 reports while preserving reports with unresolved failures. Completed notification rows open a shared, paged GTK report window with search, status filter and file actions. Scanner, SD import, priority thumbnails, export, bulk edit and metadata-index paths feed outcomes from their processing results. Clearing notification messages dismisses their rows but leaves report details available from activity history. Local verification: activity persistence 6/6, scan view 30/30, scanner 16/16, metadata index 4/4, export outcome 1/1, and two GTK report tests under Xvfb. No main merge is included.

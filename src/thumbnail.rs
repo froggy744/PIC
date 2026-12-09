@@ -45,6 +45,9 @@ static PRIORITY_QUEUE: OnceLock<Arc<PriorityQueue>> = OnceLock::new();
 static PRIORITY_PENDING: OnceLock<Mutex<HashMap<PathBuf, ThumbnailWorkState>>> = OnceLock::new();
 static PRIORITY_COMPLETIONS: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
 static PRIORITY_FAILURES: OnceLock<Mutex<Vec<(PathBuf, String, &'static str)>>> = OnceLock::new();
+// A failed remote read must not be rescheduled on every display refresh. Keep
+// the failed cache key so changed source metadata can still trigger a new try.
+static PRIORITY_NETWORK_FAILURES: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
 static PRIORITY_GENERATION_STOPPED: AtomicBool = AtomicBool::new(false);
 // The canonical cache path does not encode thumbnail quality, and the cache is
 // shared by every library. A library with High quality off can therefore leave
@@ -275,14 +278,46 @@ pub fn request_priority(path: String, mtime: Option<i64>, size_bytes: Option<i64
     request_priority_impl(path, mtime, size_bytes, visible, false);
 }
 
-pub fn retry_priority(path: String) {
+pub fn retry_priority(path: String, library: PathBuf) {
     resume_priority_generation();
     std::thread::spawn(move || {
-        if let Ok(destination) = cache_path(&path, None, None) {
+        let fingerprint = crate::db::open_existing(&library)
+            .ok()
+            .and_then(|db| crate::db::photo_by_path(&db, &path).ok().flatten())
+            .map(|photo| (photo.mtime, photo.size_bytes))
+            .unwrap_or((None, None));
+        clear_priority_network_failure(&path);
+        if let Ok(destination) = cache_path(&path, fingerprint.0, fingerprint.1) {
             let _ = fs::remove_file(destination.with_extension("failed"));
         }
-        request_priority_impl(path, None, None, true, false);
+        request_priority_impl(path, fingerprint.0, fingerprint.1, true, false);
     });
+}
+
+fn priority_network_failure_blocked(path: &str, destination: &Path) -> bool {
+    PRIORITY_NETWORK_FAILURES
+        .get()
+        .and_then(|failures| failures.lock().ok())
+        .and_then(|failures| failures.get(path).cloned())
+        .is_some_and(|failed| failed == destination)
+}
+
+fn clear_priority_network_failure(path: &str) {
+    if let Some(failures) = PRIORITY_NETWORK_FAILURES.get() {
+        if let Ok(mut failures) = failures.lock() {
+            failures.remove(path);
+        }
+    }
+}
+
+fn priority_failure_kind(path: &str, decode_failed: bool) -> &'static str {
+    if !path.contains("://") && !Path::new(path).exists() {
+        "missing"
+    } else if decode_failed {
+        "corrupt"
+    } else {
+        "processing"
+    }
 }
 
 /// Replace a cache entry that is smaller than the High quality setting.
@@ -355,6 +390,11 @@ fn request_priority_impl(
         // The upgrade never runs, so the pending mark has to go. Otherwise the
         // display worker waits for a file that is never rewritten and the tile
         // stays empty for the whole handoff timeout.
+        clear_priority_upgrade(&destination);
+        return;
+    }
+    if private_network_preview(&path) && priority_network_failure_blocked(&path, &destination) {
+        crate::thumbnail_trace::event(&path, "generation_request", "network_failure_suppressed");
         clear_priority_upgrade(&destination);
         return;
     }
@@ -550,6 +590,31 @@ include!("thumbnail/scene2.rs");
 #[cfg(test)]
 mod priority_queue_tests {
     use super::*;
+
+    #[test]
+    fn remote_read_failure_is_not_missing_and_waits_for_explicit_or_changed_source_retry() {
+        let path = format!(
+            "smb://test.invalid/photos/pic-priority-failure-{}.jpg",
+            std::process::id()
+        );
+        let failed_key = cache_path(&path, Some(1), Some(100)).unwrap();
+        let changed_key = cache_path(&path, Some(2), Some(100)).unwrap();
+        assert_eq!(priority_failure_kind(&path, false), "processing");
+        assert_eq!(priority_failure_kind(&path, true), "corrupt");
+        assert_eq!(
+            priority_failure_kind("/missing/pic-priority-failure.jpg", false),
+            "missing"
+        );
+        PRIORITY_NETWORK_FAILURES
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap()
+            .insert(path.clone(), failed_key.clone());
+        assert!(priority_network_failure_blocked(&path, &failed_key));
+        assert!(!priority_network_failure_blocked(&path, &changed_key));
+        clear_priority_network_failure(&path);
+        assert!(!priority_network_failure_blocked(&path, &failed_key));
+    }
 
     #[test]
     fn stopping_priority_generation_clears_queue_and_blocks_new_requests() {
@@ -919,6 +984,14 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
                         continue;
                     }
                     if let Err(error) = create(&path, mtime, size_bytes) {
+                        if private_network_preview(&path) {
+                            if let Ok(mut failures) = PRIORITY_NETWORK_FAILURES
+                                .get_or_init(|| Mutex::new(HashMap::new()))
+                                .lock()
+                            {
+                                failures.insert(path.clone(), destination.clone());
+                            }
+                        }
                         failure_reason = Some(format!("{error:#}"));
                         break;
                     }
@@ -932,6 +1005,7 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
                 }
                 clear_priority_upgrade(&destination);
                 if destination.is_file() {
+                    clear_priority_network_failure(&path);
                     crate::thumbnail_trace::event(&path, "generation_complete", "cache_ready");
                     if let Ok(mut completions) = PRIORITY_COMPLETIONS
                         .get_or_init(|| Mutex::new(Vec::new()))
@@ -961,14 +1035,8 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
                             .get_or_init(|| Mutex::new(Vec::new()))
                             .lock()
                         {
-                            let source = Path::new(&path);
-                            let kind = if !source.exists() {
-                                "missing"
-                            } else if known_decode_failure(&path, &destination) {
-                                "corrupt"
-                            } else {
-                                "processing"
-                            };
+                            let kind = priority_failure_kind(
+                                &path, known_decode_failure(&path, &destination));
                             failures.push((
                                 PathBuf::from(&path),
                                 failure_reason

@@ -384,18 +384,7 @@ pub(crate) fn print_photos<W: IsA<gtk::Window>>(
         // itself instead of sinking the whole job.
         let rendered: Vec<image::RgbaImage> = requests
             .iter()
-            .filter_map(|request| {
-                crate::edit::render::render_for_export(
-                    &request.reference,
-                    request.rotation,
-                    &request.edit_recipe,
-                    request.source_width,
-                    request.source_height,
-                    0,
-                )
-                .map(downscale_for_print)
-                .ok()
-            })
+            .filter_map(|request| render_for_print(request).ok())
             .collect();
 
         glib::MainContext::default().invoke(move || {
@@ -434,19 +423,16 @@ pub(crate) fn print_photos<W: IsA<gtk::Window>>(
 /// 300 DPI print quality.
 const PRINT_MAX_DIMENSION: u32 = 4000;
 
-fn downscale_for_print(image: image::RgbaImage) -> image::RgbaImage {
-    let largest = image.width().max(image.height());
-    if largest == 0 || largest <= PRINT_MAX_DIMENSION {
-        return image;
-    }
-    let factor = PRINT_MAX_DIMENSION as f64 / largest as f64;
-    let width = ((image.width() as f64 * factor).round() as u32).max(1);
-    let height = ((image.height() as f64 * factor).round() as u32).max(1);
-    image::imageops::resize(
-        &image,
-        width,
-        height,
-        image::imageops::FilterType::Lanczos3,
+/// The bound goes to the render itself, so a RAW develops at a smaller size
+/// and tone and detail run on the page raster, not on the full photo.
+fn render_for_print(request: &PhotoPrintRequest) -> anyhow::Result<image::RgbaImage> {
+    crate::edit::render::render_for_export(
+        &request.reference,
+        request.rotation,
+        &request.edit_recipe,
+        request.source_width,
+        request.source_height,
+        PRINT_MAX_DIMENSION,
     )
 }
 
@@ -1305,5 +1291,49 @@ mod print_extras_tests {
         assert!((placements[0].height - 3.5 * PT_PER_INCH).abs() < 0.01);
         assert!((placements[0].x + placements[0].width / 2.0 - A4.0 / 2.0).abs() < 0.01);
         assert!((placements[0].y + placements[0].height / 2.0 - A4.1 / 2.0).abs() < 0.01);
+    }
+
+    /// Print bounds the render itself, so tone and detail run on the page
+    /// raster rather than the full photo: the page is exactly what Export
+    /// renders at the same long edge.
+    #[test]
+    fn print_renders_like_export_at_the_page_bound() {
+        let folder = std::env::temp_dir().join(format!("pic-print-bound-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("wide.png");
+        let (width, height) = (PRINT_MAX_DIMENSION + 400, 120);
+        image::RgbaImage::from_fn(width, height, |x, y| {
+            let v = ((x * 7 + y * 13) % 251) as u8;
+            image::Rgba([v, v.wrapping_mul(3), 255 - v, 255])
+        })
+        .save(&path)
+        .unwrap();
+        let mut recipe = crate::edit::model::EditRecipe::default();
+        recipe.contrast = 0.3;
+        recipe.sharpen = 0.5;
+        recipe.clarity = 0.4;
+        let request = PhotoPrintRequest {
+            reference: path.to_string_lossy().into_owned(),
+            rotation: 0,
+            edit_recipe: recipe.encode(),
+            source_width: width as i64,
+            source_height: height as i64,
+            job_name: String::new(),
+        };
+
+        let printed = render_for_print(&request).unwrap();
+        let exported = crate::edit::render::render_for_export(
+            &request.reference,
+            0,
+            &request.edit_recipe,
+            request.source_width,
+            request.source_height,
+            PRINT_MAX_DIMENSION,
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&folder);
+
+        assert_eq!(printed.width(), PRINT_MAX_DIMENSION);
+        assert!(printed == exported, "print must render like Export at the page bound");
     }
 }

@@ -1,17 +1,29 @@
 //! On-demand, paged view of a library's persisted operation outcomes.
 use std::cell::{Cell, RefCell};
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gtk::prelude::*;
+use adw::prelude::*;
 use gtk4 as gtk;
+use libadwaita as adw;
 use rusqlite::OptionalExtension;
 
 use super::activity::ActivityId;
 
 const PAGE_SIZE: i64 = 100;
+const REPORT_FILE_QUERY: &str = "SELECT path,outcome,reason FROM operation_report_files
+    WHERE report_id=?1 AND (?2='' OR outcome=?2)
+      AND (?3='' OR instr(lower(path),lower(?3))>0 OR instr(lower(reason),lower(?3))>0)
+    ORDER BY path";
 type PathAction = Rc<dyn Fn(PathBuf)>;
+
+#[derive(Clone)]
+struct ReportSelection {
+    status: String,
+    search: String,
+}
 
 struct ReportRow {
     path: PathBuf,
@@ -37,6 +49,7 @@ struct View {
     more: gtk::Button,
     search: gtk::SearchEntry,
     status: gtk::DropDown,
+    export: gtk::Button,
     library: PathBuf,
     id: ActivityId,
     offset: Cell<i64>,
@@ -90,6 +103,8 @@ pub(super) fn present(
     controls.append(&status);
     let copy = gtk::Button::with_label("Copy report");
     controls.append(&copy);
+    let export = gtk::Button::with_label("Export…");
+    controls.append(&export);
     content.append(&controls);
     let scroll = gtk::ScrolledWindow::new();
     scroll.set_vexpand(true);
@@ -107,6 +122,7 @@ pub(super) fn present(
         more,
         search,
         status,
+        export,
         library,
         id,
         offset: Cell::new(0),
@@ -156,12 +172,117 @@ pub(super) fn present(
             view.copy_report();
         }
     });
+    let weak = Rc::downgrade(&view);
+    view.export.connect_clicked(move |_| {
+        if let Some(view) = weak.upgrade() {
+            view.export_clicked();
+        }
+    });
     view.window.present();
     view.load(true);
     view.window.clone()
 }
 
 impl View {
+    fn export_clicked(self: &Rc<Self>) {
+        let filtered = ReportSelection {
+            status: self.filter().to_owned(),
+            search: self.search.text().to_string(),
+        };
+        if filtered.status.is_empty() && filtered.search.is_empty() {
+            self.choose_csv_path(ReportSelection {
+                status: String::new(),
+                search: String::new(),
+            });
+            return;
+        }
+        let dialog = adw::AlertDialog::new(
+            Some("Export report"),
+            Some("Choose which results to export."),
+        );
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("all", "All results");
+        dialog.add_response("filtered", "Filtered results");
+        dialog.set_default_response(Some("all"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        dialog.choose(
+            Some(&self.window),
+            None::<&gio::Cancellable>,
+            move |response| {
+                if let Some(view) = weak.upgrade() {
+                    match response.as_str() {
+                        "all" => view.choose_csv_path(ReportSelection {
+                            status: String::new(),
+                            search: String::new(),
+                        }),
+                        "filtered" => view.choose_csv_path(filtered.clone()),
+                        _ => {}
+                    }
+                }
+            },
+        );
+    }
+
+    fn choose_csv_path(self: &Rc<Self>, selection: ReportSelection) {
+        let weak = Rc::downgrade(self);
+        crate::save_dialog::choose_export_save_path(
+            &self.window,
+            "Export Operation Report",
+            "Export",
+            &format!("operation-report-{}.csv", self.id.0),
+            Some("csv"),
+            None,
+            Rc::new(move |destination, _confirmed_replace| {
+                if let Some(view) = weak.upgrade() {
+                    view.export_csv(destination, selection.clone());
+                }
+            }),
+        );
+    }
+
+    fn export_csv(self: &Rc<Self>, destination: PathBuf, selection: ReportSelection) {
+        self.export.set_sensitive(false);
+        self.export.set_label("Exporting…");
+        let library = self.library.clone();
+        let id = self.id;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = write_report_csv(&library, id, &destination, &selection)
+                .map_err(|error| error.to_string());
+            let _ = sender.send(result);
+        });
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(40), move || {
+            let Some(view) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let Ok(result) = receiver.try_recv() else {
+                return glib::ControlFlow::Continue;
+            };
+            view.export.set_sensitive(true);
+            match result {
+                Ok(_) => {
+                    view.export.set_label("Exported");
+                    let weak = Rc::downgrade(&view);
+                    glib::timeout_add_local_once(Duration::from_secs(2), move || {
+                        if let Some(view) = weak.upgrade() {
+                            view.export.set_label("Export…");
+                        }
+                    });
+                }
+                Err(error) => {
+                    view.export.set_label("Export…");
+                    let dialog =
+                        adw::AlertDialog::new(Some("Could not export report"), Some(&error));
+                    dialog.add_response("close", "Close");
+                    dialog.present(Some(&view.window));
+                }
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
     fn filter(&self) -> &'static str {
         match self.status.selected() {
             1 => "imported",
@@ -201,10 +322,8 @@ impl View {
                     return Ok(None);
                 };
                 let skipped: i64 = db.query_row("SELECT COUNT(*) FROM operation_report_files WHERE report_id=?1 AND outcome='skipped'", [id.0 as i64], |row| row.get(0))?;
-                let mut statement = db.prepare("SELECT path,outcome,reason FROM operation_report_files
-                    WHERE report_id=?1 AND (?2='' OR outcome=?2)
-                      AND (?3='' OR instr(lower(path),lower(?3))>0 OR instr(lower(reason),lower(?3))>0)
-                    ORDER BY path LIMIT ?4 OFFSET ?5")?;
+                let mut statement =
+                    db.prepare(&format!("{REPORT_FILE_QUERY} LIMIT ?4 OFFSET ?5"))?;
                 let rows = statement
                     .query_map(
                         rusqlite::params![id.0 as i64, filter, search, PAGE_SIZE + 1, offset],
@@ -423,9 +542,190 @@ fn report_time(timestamp: i64) -> String {
         .unwrap_or_else(|| timestamp.to_string())
 }
 
+fn csv_timestamp(timestamp: i64) -> String {
+    chrono::DateTime::from_timestamp(timestamp, 0)
+        .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .unwrap_or_default()
+}
+
+fn write_csv_row(output: &mut impl Write, fields: &[&str]) -> std::io::Result<()> {
+    for (index, field) in fields.iter().enumerate() {
+        if index > 0 {
+            output.write_all(b",")?;
+        }
+        output.write_all(b"\"")?;
+        for character in field.chars() {
+            if character == '"' {
+                output.write_all(b"\"\"")?;
+            } else {
+                let mut bytes = [0; 4];
+                output.write_all(character.encode_utf8(&mut bytes).as_bytes())?;
+            }
+        }
+        output.write_all(b"\"")?;
+    }
+    output.write_all(b"\r\n")
+}
+
+fn write_report_csv(
+    library: &std::path::Path,
+    id: ActivityId,
+    destination: &std::path::Path,
+    selection: &ReportSelection,
+) -> anyhow::Result<usize> {
+    use anyhow::Context;
+    let db = crate::db::open_existing(library)?;
+    let (operation, started_at, finished_at): (String, i64, Option<i64>) = db
+        .query_row(
+            "SELECT name,started_at,finished_at FROM operation_reports WHERE id=?1",
+            [id.0 as i64],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .context("operation report is unavailable")?;
+    let temporary = destination.with_file_name(format!(
+        ".{}.{}.{}.tmp",
+        destination
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy(),
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    let result = (|| -> anyhow::Result<usize> {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .with_context(|| format!("could not create {}", temporary.display()))?;
+        let mut output = BufWriter::new(file);
+        write_csv_row(
+            &mut output,
+            &[
+                "filename",
+                "full_path",
+                "status",
+                "reason",
+                "operation",
+                "library",
+                "started_at",
+                "finished_at",
+            ],
+        )?;
+        let library_text = library.to_string_lossy();
+        let started = csv_timestamp(started_at);
+        let finished = finished_at.map(csv_timestamp).unwrap_or_default();
+        let mut statement = db.prepare(REPORT_FILE_QUERY)?;
+        let rows = statement.query_map(
+            rusqlite::params![id.0 as i64, selection.status, selection.search],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )?;
+        let mut count = 0;
+        for row in rows {
+            let (path, status, reason) = row?;
+            let filename = std::path::Path::new(&path)
+                .file_name()
+                .map(|name| name.to_string_lossy())
+                .unwrap_or_default();
+            write_csv_row(
+                &mut output,
+                &[
+                    filename.as_ref(),
+                    &path,
+                    &status,
+                    &reason,
+                    &operation,
+                    library_text.as_ref(),
+                    &started,
+                    &finished,
+                ],
+            )?;
+            count += 1;
+        }
+        output.flush()?;
+        drop(output);
+        std::fs::rename(&temporary, destination)
+            .with_context(|| format!("could not save {}", destination.display()))?;
+        Ok(count)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn csv_export_streams_all_rows_and_applies_filters_with_utf8_escaping() {
+        let root = std::env::temp_dir().join(format!(
+            "pic-report-csv-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let library = root.join("library.db");
+        let db = crate::db::open(&library).unwrap();
+        db.execute("INSERT INTO operation_reports(id,kind,name,started_at,finished_at) VALUES(1,'import','Import',100,101)", []).unwrap();
+        for index in 0..125 {
+            db.execute("INSERT INTO operation_report_files(report_id,path,outcome,reason) VALUES(1,?1,'imported','')",
+                [format!("/photos/photo-{index:03}.jpg")]).unwrap();
+        }
+        let special = "/photos/café,\"bad\".jpg";
+        db.execute("INSERT INTO operation_report_files(report_id,path,outcome,reason) VALUES(1,?1,'failed',?2)",
+            rusqlite::params![special, "line 1\n\"reason\", line 2"]).unwrap();
+        let all = root.join("all.csv");
+        assert_eq!(
+            write_report_csv(
+                &library,
+                ActivityId(1),
+                &all,
+                &ReportSelection {
+                    status: String::new(),
+                    search: String::new()
+                }
+            )
+            .unwrap(),
+            126
+        );
+        let text = std::fs::read_to_string(&all).unwrap();
+        assert!(text.starts_with("\"filename\",\"full_path\",\"status\""));
+        assert!(text.contains("café,\"\"bad\"\".jpg"));
+        assert!(text.contains("line 1\n\"\"reason\"\", line 2"));
+        assert_eq!(text.matches("\r\n").count(), 127);
+        let filtered = root.join("filtered.csv");
+        assert_eq!(
+            write_report_csv(
+                &library,
+                ActivityId(1),
+                &filtered,
+                &ReportSelection {
+                    status: "failed".into(),
+                    search: "café".into()
+                }
+            )
+            .unwrap(),
+            1
+        );
+        let filtered_text = std::fs::read_to_string(&filtered).unwrap();
+        assert!(filtered_text.contains("café"));
+        assert!(!filtered_text.contains("photo-000.jpg"));
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     #[ignore = "requires a GTK display; run under Xvfb"]
     fn report_window_loads_persisted_files() {
@@ -439,6 +739,24 @@ mod tests {
         let anchor = gtk::Window::new();
         anchor.present();
         let window = present(&anchor, path.clone(), ActivityId(1), None, None);
+        let mut widgets = vec![window.clone().upcast::<gtk::Widget>()];
+        let mut export_after_copy = false;
+        while let Some(widget) = widgets.pop() {
+            if let Ok(button) = widget.clone().downcast::<gtk::Button>() {
+                if button.label().as_deref() == Some("Copy report") {
+                    export_after_copy = button
+                        .next_sibling()
+                        .and_then(|next| next.downcast::<gtk::Button>().ok())
+                        .is_some_and(|next| next.label().as_deref() == Some("Export…"));
+                }
+            }
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                child = next.next_sibling();
+                widgets.push(next);
+            }
+        }
+        assert!(export_after_copy, "Export… follows Copy report");
         let until = std::time::Instant::now() + Duration::from_secs(2);
         while std::time::Instant::now() < until {
             while glib::MainContext::default().pending() {

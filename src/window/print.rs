@@ -277,13 +277,6 @@ fn print_page_count(photo_count: usize, per_page: u32) -> usize {
     photo_count.div_ceil(per_page as usize)
 }
 
-/// The per-page DropDown reports a zero-based index; "N per page" sits at
-/// index N - 1. (Clamping the index as if it were a count once made
-/// "2 per page" lay out one cell and "4 per page" lay out three.)
-fn per_page_for_index(index: u32) -> u32 {
-    index.clamp(0, 3) + 1
-}
-
 /// One photo rectangle on the page, in points measured from the page origin.
 struct PagePlacement {
     x: f64,
@@ -457,47 +450,468 @@ fn run_print_dialog(
         return;
     };
     let extras = Rc::new(RefCell::new(initial_extras));
+    let dialog = build_print_dialog(&extras, surfaces.clone(), &job_name, saved_config.as_deref());
 
-    let heading = if surfaces.len() == 1 {
-        "Print photo"
-    } else {
-        "Print photos"
-    };
-    let dialog = adw::AlertDialog::new(Some(heading), Some(&job_name));
-    dialog.add_response("cancel", "Cancel");
-    dialog.add_response("print", "Print");
-    dialog.set_response_appearance("print", adw::ResponseAppearance::Suggested);
-    dialog.set_default_response(Some("print"));
-    dialog.set_close_response("cancel");
-    dialog.set_content_width(440);
-    // The preview mirrors the exact page layout the printer will receive:
-    // same paper (from the previous print, or the system default) and the
-    // same placement math as draw_print_page.
-    dialog.set_extra_child(Some(&build_extras_widget(
-        &extras,
-        surfaces.clone(),
-        preview_paper_size(saved_config.as_deref()),
-    )));
-
-    let extras_for_response = extras.clone();
-    let surfaces_for_print = surfaces;
-    let job_name_for_print = job_name;
-    let parent_for_print = weak_parent;
-    let config_for_print = saved_config;
-    dialog.choose(Some(&parent), None::<&gio::Cancellable>, move |response| {
-        if response == "print" {
+    // Print closes the dialog first; whichever way it closes, `closed` runs
+    // once and either starts the GTK print operation or keeps the options.
+    let print_requested = Rc::new(Cell::new(false));
+    if let Some(print_button) = dialog.default_widget() {
+        if let Ok(print_button) = print_button.downcast::<gtk::Button>() {
+            let dialog_for_print = dialog.clone();
+            let requested = print_requested.clone();
+            print_button.connect_clicked(move |_| {
+                requested.set(true);
+                dialog_for_print.close();
+            });
+        }
+    }
+    let extras_for_close = extras;
+    dialog.connect_closed(move |_| {
+        if print_requested.get() {
             run_print_operation(
-                &parent_for_print,
-                &extras_for_response,
-                surfaces_for_print,
-                &job_name_for_print,
-                config_for_print.as_deref(),
+                &weak_parent,
+                &extras_for_close,
+                surfaces.clone(),
+                &job_name,
+                saved_config.as_deref(),
             );
         } else {
             // Keep whatever sizes the user previewed, even on cancel.
-            persist_print_state(None, &extras_for_response.borrow());
+            persist_print_state(None, &extras_for_close.borrow());
         }
     });
+    dialog.present(Some(&parent));
+}
+
+/// Width below which the options move under the preview.
+const PRINT_DIALOG_NARROW_SP: f64 = 680.0;
+
+/// The photo options dialog: a header bar with Cancel and Print, the live
+/// page preview filling the left side and the options in preference groups
+/// on the right. The Print button is the dialog's default widget.
+fn build_print_dialog(
+    extras: &Rc<RefCell<PrintExtras>>,
+    surfaces: Rc<Vec<gtk::cairo::ImageSurface>>,
+    job_name: &str,
+    saved_config: Option<&str>,
+) -> adw::Dialog {
+    let dialog = adw::Dialog::new();
+    dialog.set_title(if surfaces.len() == 1 {
+        "Print Photo"
+    } else {
+        "Print Photos"
+    });
+    dialog.set_content_width(860);
+    dialog.set_content_height(580);
+    // A dialog with breakpoints must state its minimum size: narrow enough
+    // for the stacked layout, tall enough for the preview and a few rows.
+    dialog.set_width_request(360);
+    dialog.set_height_request(520);
+    dialog.add_css_class("print-options");
+
+    let header = adw::HeaderBar::new();
+    header.set_show_start_title_buttons(false);
+    header.set_show_end_title_buttons(false);
+    let title = adw::WindowTitle::new(&dialog.title(), job_name);
+    header.set_title_widget(Some(&title));
+    let cancel_button = gtk::Button::with_mnemonic("_Cancel");
+    let dialog_for_cancel = dialog.clone();
+    cancel_button.connect_clicked(move |_| {
+        dialog_for_cancel.close();
+    });
+    header.pack_start(&cancel_button);
+    let print_button = gtk::Button::with_mnemonic("_Print");
+    print_button.add_css_class("suggested-action");
+    header.pack_end(&print_button);
+    dialog.set_default_widget(Some(&print_button));
+
+    let page_setup = saved_page_setup(saved_config);
+    let paper = (
+        page_setup.paper_width(gtk::Unit::Points),
+        page_setup.paper_height(gtk::Unit::Points),
+    );
+    let paper_name = page_setup.paper_size().display_name();
+
+    let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    let (preview_pane, redraw_preview) =
+        build_preview_pane(extras, surfaces, paper, paper_name.to_string());
+    body.append(&preview_pane);
+    body.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    let options = build_print_options(extras, redraw_preview);
+    body.append(&options);
+
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&body));
+    dialog.set_child(Some(&toolbar));
+
+    let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        PRINT_DIALOG_NARROW_SP,
+        adw::LengthUnit::Sp,
+    ));
+    narrow.add_setter(&body, "orientation", Some(&gtk::Orientation::Vertical.to_value()));
+    narrow.add_setter(&options, "width-request", Some(&(-1).to_value()));
+    dialog.add_breakpoint(narrow);
+    dialog
+}
+
+/// The live page preview: every page of the job side by side, as large as
+/// the pane allows (one page always fits; more pages scroll sideways),
+/// with a caption naming the page count and paper.
+fn build_preview_pane(
+    extras: &Rc<RefCell<PrintExtras>>,
+    surfaces: Rc<Vec<gtk::cairo::ImageSurface>>,
+    paper: (f64, f64),
+    paper_name: String,
+) -> (gtk::Widget, Rc<dyn Fn()>) {
+    let pane = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    pane.set_hexpand(true);
+    pane.set_vexpand(true);
+    pane.set_margin_top(18);
+    pane.set_margin_bottom(18);
+    pane.set_margin_start(18);
+    pane.set_margin_end(18);
+
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_hexpand(true);
+    scroll.set_vexpand(true);
+    scroll.set_min_content_height(PREVIEW_MIN_HEIGHT);
+    scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+
+    let preview = gtk::DrawingArea::new();
+    preview.set_hexpand(true);
+    preview.set_vexpand(true);
+    let extras_for_draw = extras.clone();
+    let surfaces_for_draw = surfaces.clone();
+    let scroll_for_draw = scroll.clone();
+    preview.set_draw_func(move |_area, cairo, width, height| {
+        let extras = extras_for_draw.borrow();
+        let scale = preview_page_scale(
+            f64::from(scroll_for_draw.width()),
+            f64::from(scroll_for_draw.height()),
+            oriented_paper(paper, extras.orientation),
+        );
+        draw_pages_preview(
+            &cairo,
+            f64::from(width),
+            f64::from(height),
+            &surfaces_for_draw,
+            &extras,
+            paper,
+            scale,
+        );
+    });
+    scroll.set_child(Some(&preview));
+    pane.append(&scroll);
+
+    let caption = gtk::Label::new(None);
+    caption.add_css_class("dim-label");
+    caption.set_wrap(true);
+    caption.set_justify(gtk::Justification::Center);
+    pane.append(&caption);
+
+    let redraw_preview: Rc<dyn Fn()> = {
+        let preview = preview.clone();
+        let scroll = scroll.clone();
+        let extras = extras.clone();
+        Rc::new(move || {
+            let current = extras.borrow();
+            let pages = print_page_count(surfaces.len(), current.per_page).max(1);
+            let oriented = oriented_paper(paper, current.orientation);
+            let scale = preview_page_scale(
+                f64::from(scroll.width()),
+                f64::from(scroll.height()),
+                oriented,
+            );
+            // Grow the drawing area when the pages need more room than the
+            // pane; the scrolled window takes over from there.
+            let width = preview_content_width(pages, scale, oriented.0).ceil() as i32;
+            if preview.width_request() != width {
+                preview.set_width_request(width);
+            }
+            preview.queue_draw();
+            caption.set_text(&preview_caption(pages, &paper_name, current.orientation));
+        })
+    };
+    // The page scale follows the pane size. Re-layout from an idle callback:
+    // changing a size request while GTK allocates would be ignored.
+    let schedule_redraw: Rc<dyn Fn()> = {
+        let redraw = redraw_preview.clone();
+        let pending = Rc::new(Cell::new(false));
+        Rc::new(move || {
+            if pending.replace(true) {
+                return;
+            }
+            let redraw = redraw.clone();
+            let pending = pending.clone();
+            glib::idle_add_local_once(move || {
+                pending.set(false);
+                redraw();
+            });
+        })
+    };
+    let redraw_on_resize = schedule_redraw.clone();
+    preview.connect_resize(move |_, _, _| redraw_on_resize());
+    let redraw_on_viewport = schedule_redraw;
+    scroll
+        .hadjustment()
+        .connect_page_size_notify(move |_| redraw_on_viewport());
+    redraw_preview();
+    (pane.upcast(), redraw_preview)
+}
+
+/// The options column: Page (orientation, prints per page) and Photo
+/// (size, custom size, fit). Every change updates `extras` and redraws.
+fn build_print_options(
+    extras: &Rc<RefCell<PrintExtras>>,
+    redraw_preview: Rc<dyn Fn()>,
+) -> gtk::Widget {
+    let page = adw::PreferencesPage::new();
+    page.set_width_request(PRINT_OPTIONS_WIDTH);
+    page.set_vexpand(true);
+
+    // Page
+    let page_group = adw::PreferencesGroup::new();
+    page_group.set_title("Page");
+
+    let orientation_row = adw::ActionRow::new();
+    orientation_row.set_title("Orientation");
+    let orientation_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    orientation_box.add_css_class("linked");
+    orientation_box.set_valign(gtk::Align::Center);
+    let portrait_button = gtk::ToggleButton::with_mnemonic("P_ortrait");
+    let landscape_button = gtk::ToggleButton::with_mnemonic("_Landscape");
+    landscape_button.set_group(Some(&portrait_button));
+    if extras.borrow().orientation == PageOrientation::Landscape {
+        landscape_button.set_active(true);
+    } else {
+        portrait_button.set_active(true);
+    }
+    for (button, orientation) in [
+        (&portrait_button, PageOrientation::Portrait),
+        (&landscape_button, PageOrientation::Landscape),
+    ] {
+        let extras = extras.clone();
+        let redraw = redraw_preview.clone();
+        button.connect_toggled(move |button| {
+            if button.is_active() {
+                if let Ok(mut current) = extras.try_borrow_mut() {
+                    current.orientation = orientation;
+                }
+                redraw();
+            }
+        });
+        orientation_box.append(button);
+    }
+    orientation_row.add_suffix(&orientation_box);
+    page_group.add(&orientation_row);
+
+    page.add(&page_group);
+
+    // Layout: how many prints share a page, one row each with a small
+    // picture of the arrangement and a check on the chosen one.
+    let layout_group = adw::PreferencesGroup::new();
+    layout_group.set_title("Layout");
+    let layout_checks: Rc<Vec<gtk::Image>> = Rc::new(
+        PRINT_LAYOUTS
+            .iter()
+            .map(|_| gtk::Image::from_icon_name("object-select-symbolic"))
+            .collect(),
+    );
+    let show_layout = {
+        let checks = layout_checks.clone();
+        move |per_page: u32| {
+            for (check, (count, _)) in checks.iter().zip(PRINT_LAYOUTS) {
+                check.set_opacity(if *count == per_page { 1.0 } else { 0.0 });
+            }
+        }
+    };
+    show_layout(extras.borrow().per_page.clamp(1, 4));
+    let show_layout = Rc::new(show_layout);
+    for (check, (count, title)) in layout_checks.iter().zip(PRINT_LAYOUTS) {
+        let row = adw::ActionRow::new();
+        row.set_title(title);
+        row.set_activatable(true);
+        row.add_prefix(&layout_icon(*count));
+        row.add_suffix(check);
+        let count = *count;
+        let extras = extras.clone();
+        let redraw = redraw_preview.clone();
+        let show_layout = show_layout.clone();
+        row.connect_activated(move |_| {
+            if let Ok(mut current) = extras.try_borrow_mut() {
+                current.per_page = count;
+            }
+            show_layout(count);
+            redraw();
+        });
+        layout_group.add(&row);
+    }
+    page.add(&layout_group);
+
+    // Photo
+    let photo_group = adw::PreferencesGroup::new();
+    photo_group.set_title("Photo");
+
+    let size_row = adw::ComboRow::new();
+    size_row.set_title("Print size");
+    size_row.set_model(Some(&gtk::StringList::new(
+        &SIZE_PRESETS.iter().map(|preset| preset.label).collect::<Vec<_>>(),
+    )));
+    let active_index = SIZE_PRESETS
+        .iter()
+        .position(|preset| preset.id == extras.borrow().size_id)
+        .unwrap_or(0);
+    size_row.set_selected(active_index as u32);
+    photo_group.add(&size_row);
+
+    // Custom size (mirrors the collage editor): width and height with a
+    // mm/inch unit, shown only while "Custom…" is the print size. Stored
+    // values are points; the rows show the chosen unit.
+    let custom_width = adw::SpinRow::with_range(10.0, 2000.0, 1.0);
+    custom_width.set_title("Width");
+    let custom_height = adw::SpinRow::with_range(10.0, 2000.0, 1.0);
+    custom_height.set_title("Height");
+    let unit_row = adw::ComboRow::new();
+    unit_row.set_title("Unit");
+    unit_row.set_model(Some(&gtk::StringList::new(&["Millimetres", "Inches"])));
+    {
+        // The rows start in millimetres.
+        let borrowed = extras.borrow();
+        custom_width.set_value(custom_size_from_pt(borrowed.custom_width_pt, false).round());
+        custom_height.set_value(custom_size_from_pt(borrowed.custom_height_pt, false).round());
+        let is_custom = borrowed.size_id == "custom";
+        for row in [
+            custom_width.upcast_ref::<gtk::Widget>(),
+            custom_height.upcast_ref(),
+            unit_row.upcast_ref(),
+        ] {
+            row.set_visible(is_custom);
+        }
+    }
+    photo_group.add(&custom_width);
+    photo_group.add(&custom_height);
+    photo_group.add(&unit_row);
+
+    let apply_custom_size: Rc<dyn Fn()> = {
+        let extras = extras.clone();
+        let unit_row = unit_row.clone();
+        let custom_width = custom_width.clone();
+        let custom_height = custom_height.clone();
+        let redraw = redraw_preview.clone();
+        Rc::new(move || {
+            let inches = unit_row.selected() == 1;
+            let to_pt = |value: f64| custom_size_to_pt(value, inches);
+            if let Ok(mut current) = extras.try_borrow_mut() {
+                current.custom_width_pt = to_pt(custom_width.value())
+                    .clamp(CUSTOM_SIZE_MIN_PT, CUSTOM_SIZE_MAX_PT);
+                current.custom_height_pt = to_pt(custom_height.value())
+                    .clamp(CUSTOM_SIZE_MIN_PT, CUSTOM_SIZE_MAX_PT);
+            }
+            redraw();
+        })
+    };
+    for spin in [&custom_width, &custom_height] {
+        let apply = apply_custom_size.clone();
+        spin.connect_value_notify(move |_| apply());
+    }
+    {
+        let apply = apply_custom_size.clone();
+        let rows = [custom_width.clone(), custom_height.clone()];
+        unit_row.connect_selected_notify(move |row| {
+            let inches = row.selected() == 1;
+            for spin in &rows {
+                if inches {
+                    spin.set_range(0.4, 80.0);
+                    spin.set_digits(1);
+                    spin.adjustment().set_step_increment(0.1);
+                    spin.set_value(custom_size_from_pt(custom_size_to_pt(spin.value(), false), true));
+                } else {
+                    let millimetres =
+                        custom_size_from_pt(custom_size_to_pt(spin.value(), true), false).round();
+                    spin.set_range(10.0, 2000.0);
+                    spin.set_digits(0);
+                    spin.adjustment().set_step_increment(1.0);
+                    spin.set_value(millimetres);
+                }
+            }
+            apply();
+        });
+    }
+    {
+        let extras = extras.clone();
+        let redraw = redraw_preview.clone();
+        let apply = apply_custom_size;
+        let custom_rows = [
+            custom_width.clone().upcast::<gtk::Widget>(),
+            custom_height.clone().upcast(),
+            unit_row.clone().upcast(),
+        ];
+        size_row.connect_selected_notify(move |row| {
+            // try_borrow_mut: the dialog may emit changed signals while the
+            // page draw borrows `extras`; dropping the write then is harmless
+            // because draw_page reads once per print.
+            let index = usize::try_from(row.selected()).unwrap_or(0);
+            if let Some(preset) = SIZE_PRESETS.get(index) {
+                let is_custom = preset.id == "custom";
+                if is_custom {
+                    // Commit the shown values before switching to custom.
+                    apply();
+                }
+                if let Ok(mut current) = extras.try_borrow_mut() {
+                    current.size_id = preset.id.to_string();
+                }
+                for custom_row in &custom_rows {
+                    custom_row.set_visible(is_custom);
+                }
+            }
+            redraw();
+        });
+    }
+
+    // Fit: two radio rows, each saying what it does to the photo.
+    let shrink_check = gtk::CheckButton::new();
+    let crop_check = gtk::CheckButton::new();
+    crop_check.set_group(Some(&shrink_check));
+    if extras.borrow().crop_to_fill {
+        crop_check.set_active(true);
+    } else {
+        shrink_check.set_active(true);
+    }
+    for (check, title, subtitle, crop_to_fill) in [
+        (
+            &shrink_check,
+            "Shrink to fit",
+            "The whole photo, with white space if the shapes differ",
+            false,
+        ),
+        (
+            &crop_check,
+            "Crop to fill",
+            "Fills the print size and trims the edges",
+            true,
+        ),
+    ] {
+        let row = adw::ActionRow::new();
+        row.set_title(title);
+        row.set_subtitle(subtitle);
+        row.add_prefix(check);
+        row.set_activatable_widget(Some(check));
+        let extras = extras.clone();
+        let redraw = redraw_preview.clone();
+        check.connect_toggled(move |check| {
+            if check.is_active() {
+                if let Ok(mut current) = extras.try_borrow_mut() {
+                    current.crop_to_fill = crop_to_fill;
+                }
+                redraw();
+            }
+        });
+        photo_group.add(&row);
+    }
+    page.add(&photo_group);
+    page.upcast()
 }
 
 fn run_print_operation(
@@ -594,338 +1008,126 @@ fn persist_print_state(config_key_file: Option<&glib::KeyFile>, extras: &PrintEx
     }
 }
 
-fn build_extras_widget(
-    extras: &Rc<RefCell<PrintExtras>>,
-    surfaces: Rc<Vec<gtk::cairo::ImageSurface>>,
-    paper: (f64, f64),
-) -> gtk::Widget {
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    content.set_margin_top(12);
-    content.set_margin_bottom(12);
-    content.set_margin_start(12);
-    content.set_margin_end(12);
-
-    // Live page preview: every page of the job in a row, horizontally
-    // scrollable when a larger selection spans multiple pages. It shares the
-    // page_placements math with the printer drawing and is redrawn whenever
-    // any option below changes.
-    let scroll = gtk::ScrolledWindow::new();
-    scroll.set_height_request(PREVIEW_HEIGHT);
-    scroll.set_hexpand(true);
-    scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
-
-    let preview = gtk::DrawingArea::new();
-    let extras_for_preview = extras.clone();
-    let surfaces_for_preview = surfaces.clone();
-    let surfaces_for_sizing = surfaces_for_preview.clone();
-    preview.set_draw_func(move |_area, cairo, width, height| {
-        draw_pages_preview(
-            &cairo,
-            f64::from(width),
-            f64::from(height),
-            &surfaces_for_preview,
-            &extras_for_preview.borrow(),
-            paper,
-        );
-    });
-    scroll.set_child(Some(&preview));
-
-    let redraw_preview: Rc<dyn Fn()> = {
-        let preview = preview.clone();
-        let extras_for_sizing = extras.clone();
-        Rc::new(move || {
-            // Grow the drawing area when the current options need more
-            // pages; the scrolled window takes over from there.
-            preview.set_width_request(preview_width_request(
-                surfaces_for_sizing.len(),
-                &extras_for_sizing.borrow(),
-                paper,
-            ));
-            preview.queue_draw();
-        })
-    };
-    redraw_preview();
-    content.append(&scroll);
-
-    let grid = gtk::Grid::new();
-    grid.set_row_spacing(10);
-    grid.set_column_spacing(12);
-
-    let size_label = gtk::Label::with_mnemonic("Print _size:");
-    size_label.set_halign(gtk::Align::End);
-    let size_model = gtk::StringList::new(
-        &SIZE_PRESETS.iter().map(|preset| preset.label).collect::<Vec<_>>(),
-    );
-    let size_combo = gtk::DropDown::new(Some(size_model), None::<&gtk::Expression>);
-    let active_index = SIZE_PRESETS
-        .iter()
-        .position(|preset| preset.id == extras.borrow().size_id)
-        .unwrap_or(0);
-    size_combo.set_selected(active_index as u32);
-    size_label.set_mnemonic_widget(Some(&size_combo));
-    let extras_for_size = extras.clone();
-    let redraw_for_size = redraw_preview.clone();
-
-    // Custom size row (mirrors the collage editor): width × height spins
-    // with an mm/inch unit selector, revealed only while "Custom…" is the
-    // chosen print size. Stored values are points; the spins are display.
-    let unit_combo = gtk::DropDown::from_strings(&["mm", "in"]);
-    let custom_width = gtk::SpinButton::with_range(10.0, 2000.0, 1.0);
-    let custom_height = gtk::SpinButton::with_range(10.0, 2000.0, 1.0);
-    for spin in [&custom_width, &custom_height] {
-        spin.set_numeric(true);
-        spin.set_digits(0);
-        spin.set_width_chars(6);
-    }
-    let custom_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    custom_box.append(&custom_width);
-    custom_box.append(&gtk::Label::new(Some("×")));
-    custom_box.append(&custom_height);
-    custom_box.append(&unit_combo);
-    {
-        let borrowed = extras.borrow();
-        let inches = false; // spin values start in millimetres
-        let to_display = |pt: f64| {
-            if inches {
-                pt / PT_PER_INCH
-            } else {
-                pt
-            }
-        };
-        custom_width.set_value(to_display(borrowed.custom_width_pt).round());
-        custom_height.set_value(to_display(borrowed.custom_height_pt).round());
-        custom_box.set_visible(borrowed.size_id == "custom");
-    }
-
-    let apply_custom_size: Rc<dyn Fn()> = {
-        let extras = extras.clone();
-        let unit_combo = unit_combo.clone();
-        let custom_width = custom_width.clone();
-        let custom_height = custom_height.clone();
-        let redraw = redraw_preview.clone();
-        Rc::new(move || {
-            let to_pt = |value: f64| {
-                if unit_combo.selected() == 1 {
-                    value * PT_PER_INCH
-                } else {
-                    value
-                }
-            };
-            if let Ok(mut current) = extras.try_borrow_mut() {
-                current.custom_width_pt = to_pt(custom_width.value())
-                    .clamp(CUSTOM_SIZE_MIN_PT, CUSTOM_SIZE_MAX_PT);
-                current.custom_height_pt = to_pt(custom_height.value())
-                    .clamp(CUSTOM_SIZE_MIN_PT, CUSTOM_SIZE_MAX_PT);
-            }
-            redraw();
-        })
-    };
-    let apply_for_width = apply_custom_size.clone();
-    custom_width.connect_value_changed(move |_| apply_for_width());
-    let apply_for_height = apply_custom_size.clone();
-    custom_height.connect_value_changed(move |_| apply_for_height());
-    let apply_for_unit = apply_custom_size.clone();
-    let unit_width = custom_width.clone();
-    let unit_height = custom_height.clone();
-    let redraw_for_unit = redraw_preview.clone();
-    unit_combo.connect_selected_notify(move |dropdown| {
-        let inches = dropdown.selected() == 1;
-        for spin in [&unit_width, &unit_height] {
-            if inches {
-                spin.set_value(spin.value() / PT_PER_INCH);
-                spin.set_range(0.4, 80.0);
-                spin.set_digits(1);
-                spin.set_increments(0.1, 1.0);
-            } else {
-                spin.set_value(spin.value() * PT_PER_INCH);
-                spin.set_range(10.0, 2000.0);
-                spin.set_digits(0);
-                spin.set_increments(1.0, 10.0);
-            }
-        }
-        apply_for_unit();
-        redraw_for_unit();
-    });
-
-    let apply_for_size = apply_custom_size.clone();
-    let custom_box_for_size = custom_box.clone();
-    size_combo.connect_selected_notify(move |dropdown| {
-        // try_borrow_mut: the dialog may emit changed signals while the page
-        // draw borrows `extras`; dropping the write then is harmless because
-        // draw_page reads once per print.
-        let index = usize::try_from(dropdown.selected()).unwrap_or(0);
-        if let Some(preset) = SIZE_PRESETS.get(index) {
-            let is_custom = preset.id == "custom";
-            if is_custom {
-                // Commit the spin values before switching to custom.
-                apply_for_size();
-            }
-            if let Ok(mut current) = extras_for_size.try_borrow_mut() {
-                current.size_id = preset.id.to_string();
-            }
-            custom_box_for_size.set_visible(is_custom);
-        }
-        redraw_for_size();
-    });
-
-    let sizing_label = gtk::Label::with_mnemonic("_Sizing:");
-    sizing_label.set_halign(gtk::Align::End);
-    sizing_label.set_valign(gtk::Align::Start);
-    let sizing_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    let shrink_radio = gtk::CheckButton::with_label("Shrink to fit (whole photo)");
-    let crop_radio = gtk::CheckButton::with_label("Crop to fill (trim edges)");
-    crop_radio.set_group(Some(&shrink_radio));
-    if extras.borrow().crop_to_fill {
-        crop_radio.set_active(true);
-    } else {
-        shrink_radio.set_active(true);
-    }
-    let extras_for_shrink = extras.clone();
-    let redraw_for_shrink = redraw_preview.clone();
-    shrink_radio.connect_toggled(move |button| {
-        if button.is_active() {
-            if let Ok(mut current) = extras_for_shrink.try_borrow_mut() {
-                current.crop_to_fill = false;
-            }
-            redraw_for_shrink();
-        }
-    });
-    let extras_for_crop = extras.clone();
-    let redraw_for_crop = redraw_preview.clone();
-    crop_radio.connect_toggled(move |button| {
-        if button.is_active() {
-            if let Ok(mut current) = extras_for_crop.try_borrow_mut() {
-                current.crop_to_fill = true;
-            }
-            redraw_for_crop();
-        }
-    });
-    sizing_box.append(&shrink_radio);
-    sizing_box.append(&crop_radio);
-
-    let per_page_label = gtk::Label::with_mnemonic("Prints per _page:");
-    per_page_label.set_halign(gtk::Align::End);
-    let per_page_model = gtk::StringList::new(&[
-        "1 per page",
-        "2 per page (side by side)",
-        "3 per page (in a row)",
-        "4 per page (2 × 2 grid)",
-    ]);
-    let per_page_combo = gtk::DropDown::new(Some(per_page_model), None::<&gtk::Expression>);
-    per_page_combo.set_selected(extras.borrow().per_page.clamp(1, 4) - 1);
-    per_page_label.set_mnemonic_widget(Some(&per_page_combo));
-    let extras_for_per_page = extras.clone();
-    let redraw_for_per_page = redraw_preview.clone();
-    per_page_combo.connect_selected_notify(move |dropdown| {
-        // The DropDown reports a zero-based index; "N per page" is index
-        // N - 1, so convert instead of clamping the index as a count.
-        let count = per_page_for_index(dropdown.selected());
-        if let Ok(mut current) = extras_for_per_page.try_borrow_mut() {
-            current.per_page = count;
-        }
-        redraw_for_per_page();
-    });
-
-    let orientation_label = gtk::Label::with_mnemonic("_Orientation:");
-    orientation_label.set_halign(gtk::Align::End);
-    let orientation_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    let portrait_radio = gtk::CheckButton::with_label("Portrait");
-    let landscape_radio = gtk::CheckButton::with_label("Landscape");
-    landscape_radio.set_group(Some(&portrait_radio));
-    if extras.borrow().orientation == PageOrientation::Landscape {
-        landscape_radio.set_active(true);
-    } else {
-        portrait_radio.set_active(true);
-    }
-    let extras_for_portrait = extras.clone();
-    let redraw_for_portrait = redraw_preview.clone();
-    portrait_radio.connect_toggled(move |button| {
-        if button.is_active() {
-            if let Ok(mut current) = extras_for_portrait.try_borrow_mut() {
-                current.orientation = PageOrientation::Portrait;
-            }
-            redraw_for_portrait();
-        }
-    });
-    let extras_for_landscape = extras.clone();
-    let redraw_for_landscape = redraw_preview.clone();
-    landscape_radio.connect_toggled(move |button| {
-        if button.is_active() {
-            if let Ok(mut current) = extras_for_landscape.try_borrow_mut() {
-                current.orientation = PageOrientation::Landscape;
-            }
-            redraw_for_landscape();
-        }
-    });
-    orientation_box.append(&portrait_radio);
-    orientation_box.append(&landscape_radio);
-
-    grid.attach(&size_label, 0, 0, 1, 1);
-    grid.attach(&size_combo, 1, 0, 1, 1);
-    grid.attach(&custom_box, 1, 1, 1, 1);
-    grid.attach(&sizing_label, 0, 2, 1, 1);
-    grid.attach(&sizing_box, 1, 2, 1, 1);
-    grid.attach(&per_page_label, 0, 3, 1, 1);
-    grid.attach(&per_page_combo, 1, 3, 1, 1);
-    grid.attach(&orientation_label, 0, 4, 1, 1);
-    grid.attach(&orientation_box, 1, 4, 1, 1);
-
-    content.append(&grid);
-    content.upcast()
-}
-
 // ---------------------------------------------------------------------------
 // Live page preview
 // ---------------------------------------------------------------------------
 
-/// Live preview geometry inside the photo options dialog (logical pixels).
-const PREVIEW_HEIGHT: i32 = 260;
-const PREVIEW_WIDTH: i32 = 360;
-/// Blank margin between the preview widget edge and the paper rectangles.
-const PREVIEW_MARGIN: f64 = 10.0;
-/// Gap between neighbouring page previews.
-const PREVIEW_PAGE_GAP: f64 = 8.0;
+/// The page layouts offered in the dialog: prints per page and row title.
+const PRINT_LAYOUTS: &[(u32, &str)] = &[
+    (1, "Single"),
+    (2, "Side by Side"),
+    (3, "Three in a Row"),
+    (4, "2 × 2 Grid"),
+];
 
-/// Paper size for the preview, in points, honouring the printer, paper and
-/// orientation chosen on the previous print. Falls back to the system
-/// default paper (A4 or Letter, portrait).
-fn preview_paper_size(saved_config: Option<&str>) -> (f64, f64) {
+/// A small picture of a layout: the cells of `cell_grid(per_page)` as
+/// filled blocks in the row's text colour.
+fn layout_icon(per_page: u32) -> gtk::DrawingArea {
+    let icon = gtk::DrawingArea::new();
+    icon.set_content_width(30);
+    icon.set_content_height(22);
+    icon.set_valign(gtk::Align::Center);
+    icon.set_draw_func(move |area, cairo, width, height| {
+        let (columns, rows) = cell_grid(per_page);
+        let gap = 2.0;
+        let cell_width = (f64::from(width) - gap * f64::from(columns - 1)) / f64::from(columns);
+        let cell_height = (f64::from(height) - gap * f64::from(rows - 1)) / f64::from(rows);
+        let color = area.color();
+        cairo.set_source_rgba(
+            f64::from(color.red()),
+            f64::from(color.green()),
+            f64::from(color.blue()),
+            0.55,
+        );
+        for row in 0..rows {
+            for column in 0..columns {
+                cairo.rectangle(
+                    f64::from(column) * (cell_width + gap),
+                    f64::from(row) * (cell_height + gap),
+                    cell_width,
+                    cell_height,
+                );
+            }
+        }
+        let _ = cairo.fill();
+    });
+    icon
+}
+
+/// Smallest preview height and the options column width (logical pixels).
+const PREVIEW_MIN_HEIGHT: i32 = 300;
+const PRINT_OPTIONS_WIDTH: i32 = 340;
+/// Blank margin between the preview widget edge and the paper rectangles.
+const PREVIEW_MARGIN: f64 = 12.0;
+/// Gap between neighbouring page previews.
+const PREVIEW_PAGE_GAP: f64 = 16.0;
+
+/// The page setup of the previous print (printer, paper, orientation), or
+/// the system default paper (A4 or Letter, portrait).
+fn saved_page_setup(saved_config: Option<&str>) -> gtk::PageSetup {
     if let Some(config) = saved_config {
         let key_file = glib::KeyFile::new();
         if key_file.load_from_data(config, glib::KeyFileFlags::NONE).is_ok() {
             if let Ok(setup) = gtk::PageSetup::from_key_file(&key_file, PRINT_PAGE_SETUP_GROUP) {
-                let width = setup.paper_width(gtk::Unit::Points);
-                let height = setup.paper_height(gtk::Unit::Points);
-                if width > 0.0 && height > 0.0 {
-                    return (width, height);
+                if setup.paper_width(gtk::Unit::Points) > 0.0
+                    && setup.paper_height(gtk::Unit::Points) > 0.0
+                {
+                    return setup;
                 }
             }
         }
     }
-    let default_setup = gtk::PageSetup::new();
-    (
-        default_setup.paper_width(gtk::Unit::Points),
-        default_setup.paper_height(gtk::Unit::Points),
-    )
+    gtk::PageSetup::new()
 }
 
-/// Width the preview canvas needs to show every page side by side at full
-/// preview height; the scrolled window grows or scrolls accordingly.
-fn preview_width_request(photo_count: usize, extras: &PrintExtras, paper: (f64, f64)) -> i32 {
-    let pages = print_page_count(photo_count, extras.per_page).max(1) as f64;
-    let (paper_width, paper_height) = oriented_paper(paper, extras.orientation);
-    let usable_height = f64::from(PREVIEW_HEIGHT) - 2.0 * PREVIEW_MARGIN;
-    if usable_height <= 0.0 || paper_height <= 0.0 {
-        return PREVIEW_WIDTH;
+/// Points-to-pixels scale that fits one whole page inside the visible
+/// preview: the pane's height and width both bound it, so a landscape page
+/// never needs scrolling on its own.
+fn preview_page_scale(viewport_width: f64, viewport_height: f64, paper: (f64, f64)) -> f64 {
+    let (paper_width, paper_height) = paper;
+    let usable_width = viewport_width - 2.0 * PREVIEW_MARGIN;
+    let usable_height = viewport_height - 2.0 * PREVIEW_MARGIN;
+    if usable_width <= 0.0 || usable_height <= 0.0 || paper_width <= 0.0 || paper_height <= 0.0
+    {
+        return 0.0;
     }
-    let page_width = paper_width * (usable_height / paper_height);
-    let total = 2.0 * PREVIEW_MARGIN + pages * (page_width + PREVIEW_PAGE_GAP) - PREVIEW_PAGE_GAP;
-    (total.ceil() as i32).max(PREVIEW_WIDTH)
+    (usable_width / paper_width).min(usable_height / paper_height)
+}
+
+/// A custom print size as shown in the dialog (millimetres, or inches when
+/// `inches`) to print points, and back.
+fn custom_size_to_pt(value: f64, inches: bool) -> f64 {
+    value * if inches { PT_PER_INCH } else { PT_PER_MM }
+}
+
+fn custom_size_from_pt(points: f64, inches: bool) -> f64 {
+    points / if inches { PT_PER_INCH } else { PT_PER_MM }
+}
+
+/// Width the preview canvas needs for `pages` pages side by side.
+fn preview_content_width(pages: usize, scale: f64, paper_width: f64) -> f64 {
+    let pages = pages.max(1) as f64;
+    2.0 * PREVIEW_MARGIN + pages * (paper_width * scale + PREVIEW_PAGE_GAP) - PREVIEW_PAGE_GAP
+}
+
+/// "2 pages · A4, landscape": what the printer will be sent with the paper
+/// of the previous print; the paper itself is chosen in the next dialog.
+fn preview_caption(pages: usize, paper_name: &str, orientation: PageOrientation) -> String {
+    let pages = if pages == 1 {
+        "1 page".to_string()
+    } else {
+        format!("{pages} pages")
+    };
+    let orientation = match orientation {
+        PageOrientation::Portrait => "portrait",
+        PageOrientation::Landscape => "landscape",
+    };
+    format!("{pages} · {paper_name}, {orientation}. Choose the printer and paper in the next step.")
 }
 
 /// Draw the preview: every page of the job in a row, each a white paper
-/// rectangle scaled to the preview height, with the photos placed exactly
-/// where draw_print_page will place them on paper.
+/// rectangle at `scale`, with the photos placed exactly where
+/// draw_print_page will place them on paper.
 fn draw_pages_preview(
     cairo: &gtk::cairo::Context,
     area_width: f64,
@@ -933,31 +1135,29 @@ fn draw_pages_preview(
     surfaces: &[gtk::cairo::ImageSurface],
     extras: &PrintExtras,
     paper: (f64, f64),
+    scale: f64,
 ) {
-    let (saved_paper_width, saved_paper_height) = paper;
     let (paper_width, paper_height) = oriented_paper(paper, extras.orientation);
-    let usable_height = area_height - 2.0 * PREVIEW_MARGIN;
-    if saved_paper_width <= 0.0 || saved_paper_height <= 0.0 || usable_height <= 0.0 {
+    if paper_width <= 0.0 || paper_height <= 0.0 || scale <= 0.0 {
         return;
     }
     let page_count = print_page_count(surfaces.len(), extras.per_page);
     if page_count == 0 {
         return;
     }
-    let scale = usable_height / paper_height;
     let page_width = paper_width * scale;
-    let content_width =
-        page_count as f64 * (page_width + PREVIEW_PAGE_GAP) - PREVIEW_PAGE_GAP;
-    // Centre when the row fits; hug the left edge once it scrolls.
-    let start_x = ((area_width - content_width) / 2.0).max(0.0);
+    let page_height = paper_height * scale;
+    let content_width = page_count as f64 * (page_width + PREVIEW_PAGE_GAP) - PREVIEW_PAGE_GAP;
+    // Centre when the row fits; hug the left margin once it scrolls.
+    let start_x = ((area_width - content_width) / 2.0).max(PREVIEW_MARGIN);
+    let origin_y = ((area_height - page_height) / 2.0).max(PREVIEW_MARGIN);
 
     for page in 0..page_count {
         let origin_x = start_x + page as f64 * (page_width + PREVIEW_PAGE_GAP);
-        let origin_y = PREVIEW_MARGIN;
 
         // Paper: white with a thin border so it reads against dark themes.
         cairo.set_source_rgb(1.0, 1.0, 1.0);
-        cairo.rectangle(origin_x, origin_y, page_width, usable_height);
+        cairo.rectangle(origin_x, origin_y, page_width, page_height);
         let _ = cairo.fill();
         cairo.set_source_rgb(0.55, 0.55, 0.55);
         cairo.set_line_width(1.0);
@@ -965,7 +1165,7 @@ fn draw_pages_preview(
             origin_x + 0.5,
             origin_y + 0.5,
             page_width - 1.0,
-            usable_height - 1.0,
+            page_height - 1.0,
         );
         let _ = cairo.stroke();
 
@@ -1239,16 +1439,6 @@ mod print_extras_tests {
     }
 
     #[test]
-    fn per_page_index_maps_to_counts() {
-        assert_eq!(per_page_for_index(0), 1);
-        assert_eq!(per_page_for_index(1), 2);
-        assert_eq!(per_page_for_index(2), 3);
-        assert_eq!(per_page_for_index(3), 4);
-        // Out-of-range indexes guard to the closest end.
-        assert_eq!(per_page_for_index(99), 4);
-    }
-
-    #[test]
     fn page_count_covers_every_photo() {
         assert_eq!(print_page_count(0, 4), 0);
         assert_eq!(print_page_count(1, 4), 1);
@@ -1335,5 +1525,152 @@ mod print_extras_tests {
 
         assert_eq!(printed.width(), PRINT_MAX_DIMENSION);
         assert!(printed == exported, "print must render like Export at the page bound");
+    }
+
+    #[test]
+    fn custom_sizes_convert_real_millimetres_and_inches() {
+        assert!((custom_size_to_pt(100.0, false) - 100.0 * 72.0 / 25.4).abs() < 1e-9);
+        assert!((custom_size_to_pt(4.0, true) - 288.0).abs() < 1e-9);
+        let a4_width_pt = 210.0 * PT_PER_MM;
+        assert!((custom_size_from_pt(a4_width_pt, false) - 210.0).abs() < 1e-9);
+        assert!((custom_size_from_pt(288.0, true) - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn preview_fits_one_whole_page_and_scrolls_the_rest() {
+        let landscape_a4 = (841.89, 595.28);
+        let (viewport_width, viewport_height) = (500.0, 420.0);
+        let scale = preview_page_scale(viewport_width, viewport_height, landscape_a4);
+        // A landscape page is bound by the width, never cut off.
+        assert!(landscape_a4.0 * scale <= viewport_width - 2.0 * PREVIEW_MARGIN + 1e-9);
+        assert!(landscape_a4.1 * scale <= viewport_height - 2.0 * PREVIEW_MARGIN + 1e-9);
+        assert!(preview_content_width(1, scale, landscape_a4.0) <= viewport_width + 1e-9);
+        assert!(preview_content_width(3, scale, landscape_a4.0) > viewport_width);
+        assert_eq!(preview_page_scale(0.0, 420.0, landscape_a4), 0.0);
+    }
+
+    /// The options dialog: header-bar Print as the default, every option
+    /// writes the print extras, and Custom shows its size rows.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn print_dialog_options_drive_the_extras_and_preview() {
+        fn settle() {
+            let start = std::time::Instant::now();
+            let context = glib::MainContext::default();
+            while start.elapsed() < std::time::Duration::from_millis(350) {
+                while context.pending() {
+                    context.iteration(false);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        fn descendants(widget: &gtk::Widget) -> Vec<gtk::Widget> {
+            let mut result = vec![widget.clone()];
+            let mut child = widget.first_child();
+            while let Some(next) = child {
+                result.extend(descendants(&next));
+                child = next.next_sibling();
+            }
+            result
+        }
+        adw::init().unwrap();
+        let photo = |width, height| {
+            build_page_surface(&image::RgbaImage::from_pixel(
+                width,
+                height,
+                image::Rgba([90, 140, 200, 255]),
+            ))
+            .unwrap()
+        };
+        let surfaces = Rc::new(vec![photo(300, 200), photo(200, 300), photo(300, 300)]);
+        let extras = Rc::new(RefCell::new(PrintExtras::default()));
+        let window = gtk::Window::new();
+        window.set_default_size(1100, 760);
+        window.present();
+        let dialog = build_print_dialog(&extras, surfaces, "three.jpg", None);
+        dialog.present(Some(&window));
+        settle();
+
+        let root = dialog.upcast_ref::<gtk::Widget>();
+        if let Some(path) = std::env::var_os("PIC_PRINT_DIALOG_SNAPSHOT") {
+            let snapshot = gtk::Snapshot::new();
+            let (width, height) = (root.width(), root.height());
+            gtk::WidgetPaintable::new(Some(root)).snapshot(
+                &snapshot,
+                f64::from(width),
+                f64::from(height),
+            );
+            root.native()
+                .and_then(|native| native.renderer())
+                .unwrap()
+                .render_texture(snapshot.to_node().unwrap(), None)
+                .save_to_png(path)
+                .unwrap();
+        }
+        let widgets = descendants(root);
+        let print = dialog
+            .default_widget()
+            .and_downcast::<gtk::Button>()
+            .expect("Print is the default widget");
+        assert!(print.has_css_class("suggested-action"));
+        assert!(print.is_drawable(), "Print must be in the header bar");
+        let combo = |title: &str| {
+            widgets
+                .iter()
+                .find_map(|widget| {
+                    widget
+                        .downcast_ref::<adw::ComboRow>()
+                        .filter(|row| row.title() == title)
+                        .cloned()
+                })
+                .unwrap_or_else(|| panic!("{title} row missing"))
+        };
+        let caption = || {
+            descendants(root)
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+                .map(|label| label.text().to_string())
+                .find(|text| text.contains("Choose the printer"))
+                .expect("preview caption missing")
+        };
+        assert!(caption().starts_with("3 pages · "), "{}", caption());
+
+        let side_by_side = widgets
+            .iter()
+            .find_map(|widget| {
+                widget
+                    .downcast_ref::<adw::ActionRow>()
+                    .filter(|row| row.title() == "Side by Side")
+                    .cloned()
+            })
+            .expect("Side by Side layout row missing");
+        adw::prelude::ActionRowExt::activate(&side_by_side);
+        settle();
+        assert_eq!(extras.borrow().per_page, 2);
+        assert!(caption().starts_with("2 pages · "), "{}", caption());
+
+        let width_row = widgets
+            .iter()
+            .find_map(|widget| {
+                widget
+                    .downcast_ref::<adw::SpinRow>()
+                    .filter(|row| row.title() == "Width")
+                    .cloned()
+            })
+            .expect("custom Width row missing");
+        assert!(!width_row.is_visible(), "custom rows wait for Custom");
+        let custom = SIZE_PRESETS.iter().position(|preset| preset.id == "custom").unwrap();
+        combo("Print size").set_selected(custom as u32);
+        settle();
+        assert!(width_row.is_drawable());
+        width_row.set_value(100.0);
+        settle();
+        assert_eq!(extras.borrow().size_id, "custom");
+        assert!((extras.borrow().custom_width_pt - 100.0 * PT_PER_MM).abs() < 0.01);
+
+        dialog.close();
+        settle();
+        window.close();
+        settle();
     }
 }

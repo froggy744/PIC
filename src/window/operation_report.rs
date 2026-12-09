@@ -10,7 +10,8 @@ use gtk4 as gtk;
 use libadwaita as adw;
 use rusqlite::OptionalExtension;
 
-use super::activity::ActivityId;
+use super::activity::{ActivityId, OperationKind};
+use super::failure_actions::FailureActions;
 use crate::operation_outcome::FileOutcome;
 
 const PAGE_SIZE: i64 = 100;
@@ -18,12 +19,6 @@ const REPORT_FILE_QUERY: &str = "SELECT path,outcome,reason FROM operation_repor
     WHERE report_id=?1 AND (?2='' OR outcome=?2)
       AND (?3='' OR instr(lower(path),lower(?3))>0 OR instr(lower(reason),lower(?3))>0)
     ORDER BY path";
-type PathAction = Rc<dyn Fn(PathBuf)>;
-
-fn retry_for_report<'a>(thumbnail: bool, scan_retry: &'a Option<PathAction>,
-    thumbnail_retry: &'a Option<PathAction>) -> Option<&'a PathAction> {
-    if thumbnail { thumbnail_retry.as_ref() } else { scan_retry.as_ref() }
-}
 
 #[derive(Clone)]
 struct ReportSelection {
@@ -62,21 +57,16 @@ struct View {
     generation: Cell<u64>,
     search_serial: Cell<u64>,
     missing_retries: Cell<u8>,
-    locate: Option<PathAction>,
-    retry: Option<PathAction>,
-    thumbnail_retry: Option<PathAction>,
-    retry_supported: Cell<bool>,
-    thumbnail_report: Cell<bool>,
-    locate_supported: Cell<bool>,
+    actions: Rc<FailureActions>,
+    /// The report's operation, read with its first page.
+    kind: RefCell<OperationKind>,
 }
 
 pub(super) fn present(
     anchor: &impl IsA<gtk::Widget>,
     library: PathBuf,
     id: ActivityId,
-    locate: Option<PathAction>,
-    retry: Option<PathAction>,
-    thumbnail_retry: Option<PathAction>,
+    actions: Rc<FailureActions>,
 ) -> gtk::Window {
     let window = gtk::Window::new();
     window.set_title(Some("Operation Report"));
@@ -130,12 +120,8 @@ pub(super) fn present(
         generation: Cell::new(0),
         search_serial: Cell::new(0),
         missing_retries: Cell::new(0),
-        locate,
-        retry,
-        thumbnail_retry,
-        retry_supported: Cell::new(false),
-        thumbnail_report: Cell::new(false),
-        locate_supported: Cell::new(false),
+        actions,
+        kind: RefCell::new(OperationKind::Other(String::new())),
     });
     let retained = Rc::new(RefCell::new(Some(view.clone())));
     view.window.connect_close_request(move |_| {
@@ -357,12 +343,7 @@ impl View {
             };
             match result {
                 Ok(Some(mut page)) => {
-                    view.retry_supported.set(matches!(
-                        page.kind.as_str(),
-                        "import" | "refresh" | "thumbnail"
-                    ));
-                    view.thumbnail_report.set(page.kind == "thumbnail");
-                    view.locate_supported.set(page.kind != "export");
+                    view.kind.replace(OperationKind::from(page.kind.as_str()));
                     view.summary.set_text(&format!(
                         "{} · {}  |  {}  |  {} completed · {} skipped · {} failed",
                         page.name,
@@ -436,49 +417,22 @@ impl View {
         detail.add_css_class("dim-label");
         description.append(&detail);
         item.append(&description);
-        if let Some(locate) = self.locate.as_ref().filter(|_| self.locate_supported.get()) {
-            let button = gtk::Button::from_icon_name("find-location-symbolic");
-            button.add_css_class("flat");
-            button.set_tooltip_text(Some("Locate in library"));
-            let path = row.path.clone();
-            let locate = locate.clone();
-            button.connect_clicked(move |_| locate(path.clone()));
-            item.append(&button);
-        }
-        let folder = gtk::Button::from_icon_name("folder-open-symbolic");
-        folder.add_css_class("flat");
-        folder.set_tooltip_text(Some("Open containing folder"));
-        let parent = row.path.parent().map(PathBuf::from);
-        folder.connect_clicked(move |_| {
-            if let Some(parent) = &parent {
-                let _ = gio::AppInfo::launch_default_for_uri(
-                    &crate::source::file(&parent.to_string_lossy()).uri(),
-                    None::<&gio::AppLaunchContext>,
-                );
-            }
-        });
-        item.append(&folder);
-        let copy = gtk::Button::from_icon_name("edit-copy-symbolic");
-        copy.add_css_class("flat");
-        copy.set_tooltip_text(Some("Copy path"));
-        // The display is always present for a realized report window.
-        let copied_path = row.path.to_string_lossy().into_owned();
-        copy.connect_clicked(move |button| button.clipboard().set_text(&copied_path));
-        item.append(&copy);
-        if row.outcome.is_failed() && self.retry_supported.get() {
-            if let Some(retry) = &self.retry {
-                let button = gtk::Button::from_icon_name("view-refresh-symbolic");
-                button.add_css_class("flat");
-                button.set_tooltip_text(Some("Retry failed"));
-                let path = row.path.clone();
-                let retry = retry.clone();
-                button.connect_clicked(move |_| retry(path.clone()));
-                item.append(&button);
-            }
-        }
+        self.append_actions(&item, &row);
         self.list.append(&item);
         self.list
             .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    }
+
+    /// The row's Locate, Open folder, Retry and Copy, as Activity offers them.
+    fn append_actions(&self, item: &gtk::Box, row: &ReportRow) {
+        self.actions.append_buttons(
+            item,
+            &self.library,
+            &self.kind.borrow(),
+            &row.outcome,
+            &row.path,
+            &row.reason,
+        );
     }
 
     fn append_failed_row(&self, row: ReportRow) {
@@ -495,17 +449,7 @@ impl View {
         let status = gtk::Label::new(Some("Failed"));
         status.add_css_class("error");
         item.append(&status);
-        if self.retry_supported.get() {
-            if let Some(retry) = retry_for_report(self.thumbnail_report.get(),
-                &self.retry, &self.thumbnail_retry) {
-                let button = gtk::Button::with_label("Retry");
-                button.add_css_class("flat");
-                button.set_size_request(-1, 32);
-                let path = row.path.clone(); let retry = retry.clone();
-                button.connect_clicked(move |_| retry(path.clone()));
-                item.append(&button);
-            }
-        }
+        self.append_actions(&item, &row);
         self.list.append(&item);
         self.list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     }
@@ -697,25 +641,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn thumbnail_report_retry_targets_photo_instead_of_scan_root() {
-        let scan_calls = Rc::new(Cell::new(0));
-        let thumbnail_calls = Rc::new(RefCell::new(Vec::new()));
-        let scan: Option<PathAction> = Some(Rc::new({
-            let scan_calls = scan_calls.clone();
-            move |_| scan_calls.set(scan_calls.get() + 1)
-        }));
-        let thumbnail: Option<PathAction> = Some(Rc::new({
-            let thumbnail_calls = thumbnail_calls.clone();
-            move |path| thumbnail_calls.borrow_mut().push(path)
-        }));
-        retry_for_report(true, &scan, &thumbnail).unwrap()(PathBuf::from("/photos/failed.jpg"));
-        assert_eq!(*thumbnail_calls.borrow(), vec![PathBuf::from("/photos/failed.jpg")]);
-        assert_eq!(scan_calls.get(), 0);
-        retry_for_report(false, &scan, &thumbnail).unwrap()(PathBuf::from("/photos/failed.jpg"));
-        assert_eq!(scan_calls.get(), 1);
-    }
-
-    #[test]
     fn csv_export_streams_all_rows_and_applies_filters_with_utf8_escaping() {
         let root = std::env::temp_dir().join(format!(
             "pic-report-csv-{}-{}",
@@ -788,7 +713,9 @@ mod tests {
         db.execute("INSERT INTO operation_report_files(report_id,path,outcome,reason) VALUES(1,'/photos/b.jpg','failed','bad data')", []).unwrap();
         let anchor = gtk::Window::new();
         anchor.present();
-        let window = present(&anchor, path.clone(), ActivityId(1), None, None, None);
+        let activity = super::super::activity::ActivityState::new();
+        activity.switch_library(path.clone());
+        let window = present(&anchor, path.clone(), ActivityId(1), FailureActions::new(&activity));
         let mut widgets = vec![window.clone().upcast::<gtk::Widget>()];
         let mut export_after_copy = false;
         while let Some(widget) = widgets.pop() {

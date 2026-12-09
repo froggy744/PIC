@@ -19,8 +19,7 @@ pub struct OperationProgressUi {
     activity: Rc<activity::ActivityState>,
     activity_popover: gtk::Popover,
     activity_list: gtk::Box,
-    retry_handler: std::cell::RefCell<Option<Rc<dyn Fn(std::path::PathBuf)>>>,
-    locate_handler: std::cell::RefCell<Option<Rc<dyn Fn(std::path::PathBuf)>>>,
+    failure_actions: Rc<failure_actions::FailureActions>,
     activity_load_generation: Cell<u64>,
     activity_refresh_pending: Rc<Cell<bool>>,
     activity_rebuild_pending: Rc<Cell<bool>>,
@@ -109,6 +108,8 @@ impl OperationProgressUi {
 
         slot.set_child(Some(&root));
 
+        let activity = activity::ActivityState::new();
+        let failure_actions = failure_actions::FailureActions::new(&activity);
         let this = Rc::new(Self {
             slot,
             root,
@@ -116,11 +117,10 @@ impl OperationProgressUi {
             icon,
             spinner,
             unread_badge,
-            activity: activity::ActivityState::new(),
+            activity,
             activity_popover,
             activity_list,
-            retry_handler: std::cell::RefCell::new(None),
-            locate_handler: std::cell::RefCell::new(None),
+            failure_actions,
             activity_load_generation: Cell::new(0),
             activity_refresh_pending: Rc::new(Cell::new(false)),
             activity_rebuild_pending: Rc::new(Cell::new(false)),
@@ -243,13 +243,14 @@ impl OperationProgressUi {
         });
     }
 
+    /// How Retry rescans an import or refresh failure's folder.
     pub fn set_retry_handler(self: &Rc<Self>, handler: Rc<dyn Fn(std::path::PathBuf)>) {
-        self.retry_handler.replace(Some(handler));
+        self.failure_actions.set_scan_retry(handler);
         self.rebuild_activity_popover();
     }
 
     pub fn set_locate_handler(self: &Rc<Self>, handler: Rc<dyn Fn(std::path::PathBuf)>) {
-        self.locate_handler.replace(Some(handler));
+        self.failure_actions.set_locate(handler);
         self.rebuild_activity_popover();
     }
 
@@ -582,25 +583,7 @@ impl OperationProgressUi {
         button.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.activity_popover.popdown();
-                let guarded = |handler: Option<Rc<dyn Fn(std::path::PathBuf)>>| {
-                    let weak = Rc::downgrade(&this);
-                    let library = library.clone();
-                    handler.map(|handler| Rc::new(move |path| {
-                        if let Some(this) = weak.upgrade() {
-                            if this.activity.library() == library { handler(path); }
-                        }
-                    }) as Rc<dyn Fn(std::path::PathBuf)>)
-                };
-                let weak = Rc::downgrade(&this);
-                let thumbnail_library = library.clone();
-                let thumbnail_retry = Rc::new(move |path| {
-                    if let Some(this) = weak.upgrade() {
-                        this.retry_thumbnail_failure(&thumbnail_library, path);
-                    }
-                });
-                operation_report::present(&this.button, library.clone(), id,
-                    guarded(this.locate_handler.borrow().clone()),
-                    guarded(this.retry_handler.borrow().clone()), Some(thumbnail_retry));
+                operation_report::present(&this.button, library.clone(), id, this.failure_actions.clone());
             }
         });
         self.activity_list.append(&button);
@@ -666,59 +649,14 @@ impl OperationProgressUi {
         let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
         append_failure_details(&row, &record.path, &record.reason);
         let actions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        self.append_failure_action(&actions, "find-location-symbolic", "Locate photo", {
-            let handler = self.locate_handler.clone();
-            let path = record.path.clone();
-            move || {
-                if let Some(callback) = handler.borrow().as_ref() {
-                    callback(path.clone());
-                }
-            }
-        }, self.locate_handler.borrow().is_some());
-        self.append_failure_action(&actions, "folder-open-symbolic", "Open containing folder", {
-            let path = record.path.parent().map(std::path::Path::to_path_buf);
-            move || {
-                if let Some(path) = &path {
-                    let _ = gio::AppInfo::launch_default_for_uri(
-                        &gio::File::for_path(path).uri(),
-                        None::<&gio::AppLaunchContext>,
-                    );
-                }
-            }
-        }, record.path.parent().is_some());
-        let thumbnail = record.operation == activity::OperationKind::ThumbnailGeneration;
-        let weak = Rc::downgrade(self);
-        let operation_kind = record.operation.clone();
-        let record_library = record.library.clone();
-        self.append_failure_action(&actions, "view-refresh-symbolic", "Retry", {
-            let path = record.path.clone();
-            let handler = self.retry_handler.clone();
-            move || {
-                if let Some(this) = weak.upgrade() {
-                    if this.activity.library() != record_library {
-                        return;
-                    }
-                    if thumbnail {
-                        this.retry_thumbnail_failure(&record_library, path.clone());
-                    } else {
-                        this.activity.resolve(&path, operation_kind.clone());
-                        if let Some(callback) = handler.borrow().as_ref() {
-                            callback(path.clone());
-                        }
-                    }
-                }
-            }
-        }, thumbnail || self.retry_handler.borrow().is_some());
-        if let Some(button) = actions.last_child().and_then(|widget| widget.downcast::<gtk::Button>().ok()) {
-            button.set_label("Retry");
-            button.set_size_request(-1, 32);
-        }
-        let error_text = format!("{}: {}", record.path.display(), record.reason);
-        self.append_failure_action(&actions, "edit-copy-symbolic", "Copy error", move || {
-            if let Some(display) = gtk::gdk::Display::default() {
-                display.clipboard().set_text(&error_text);
-            }
-        }, true);
+        self.failure_actions.append_buttons(
+            &actions,
+            &record.library,
+            &record.operation,
+            &crate::operation_outcome::FileOutcome::Failed,
+            &record.path,
+            &record.reason,
+        );
         row.append(&actions);
         let expander = gtk::Expander::new(None);
         let heading = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -733,29 +671,6 @@ impl OperationProgressUi {
         expander.set_child(Some(&row));
         expander.add_css_class("activity-failure");
         self.activity_list.append(&expander);
-    }
-
-    fn retry_thumbnail_failure(self: &Rc<Self>, library: &std::path::Path, path: std::path::PathBuf) {
-        if self.activity.library() != library { return; }
-        self.activity.resolve(&path, activity::OperationKind::ThumbnailGeneration);
-        crate::thumbnail::retry_priority(path.to_string_lossy().into_owned(), library.to_path_buf());
-    }
-
-    fn append_failure_action<F: Fn() + 'static>(
-        &self,
-        parent: &gtk::Box,
-        icon_name: &str,
-        label: &str,
-        action: F,
-        enabled: bool,
-    ) {
-        let button = gtk::Button::from_icon_name(icon_name);
-        button.set_tooltip_text(Some(label));
-        button.add_css_class("flat");
-        button.set_size_request(32, 32);
-        button.set_sensitive(enabled);
-        button.connect_clicked(move |_| action());
-        parent.append(&button);
     }
 }
 

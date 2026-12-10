@@ -173,6 +173,7 @@ dialog.alert .response-area button.text-button:not(.destructive-action):not(.sug
 /* The bottom InfoBar changes content for multi-photo selection, not height. */
 .infobar-selection-mode { min-height: 44px; }
 .infobar-selection-count { font-weight: 700; font-size: 12px; }
+.photo-info-bar .infobar-selection-action-label { font-size: 11px; }
 button.infobar-selected-thumb {
   min-width: 40px;
   min-height: 40px;

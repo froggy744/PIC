@@ -346,8 +346,8 @@ pub(crate) struct PhotoPrintRequest {
     pub job_name: String,
 }
 
-/// Render every selected photo in the background, then show the photo
-/// options dialog followed by the print dialog on the main thread.
+/// Open the options immediately and prepare the selected photos on a worker.
+/// The print action becomes available once every readable photo is ready.
 pub(crate) fn print_photos<W: IsA<gtk::Window>>(
     parent: &W,
     connection: &Rc<RefCell<Connection>>,
@@ -356,58 +356,81 @@ pub(crate) fn print_photos<W: IsA<gtk::Window>>(
     if requests.is_empty() {
         return;
     }
-
-    // GTK objects are not Send, so keep a thread-safe weak reference that the
-    // worker thread can hand back to the main loop.
     let weak_parent = glib::SendWeakRef::<gtk::Window>::default();
     weak_parent.set(Some(parent.upcast_ref()));
-
-    // Load persisted state up front (cheap SQLite reads on the main thread).
-    // Only Send-safe plain data crosses back into the main-loop callback.
-    let saved_config = db::setting(&connection.borrow(), PRINT_CONFIG_KEY)
-        .ok()
-        .flatten();
-    let saved_extras = db::setting(&connection.borrow(), PRINT_EXTRAS_KEY)
-        .ok()
-        .flatten();
+    let saved_config = db::setting(&connection.borrow(), PRINT_CONFIG_KEY).ok().flatten();
+    let saved_extras = db::setting(&connection.borrow(), PRINT_EXTRAS_KEY).ok().flatten();
     let initial_extras = parse_extras(saved_extras.as_deref());
+    let count = requests.len();
+    let job_name = if count == 1 {
+        requests[0].job_name.clone()
+    } else {
+        format!("{count} photos")
+    };
+    let surfaces = Rc::new(RefCell::new(Vec::new()));
+    let photo_count = Rc::new(Cell::new(count));
+    let (dialog, redraw) = run_print_dialog(
+        weak_parent,
+        initial_extras,
+        surfaces.clone(),
+        photo_count.clone(),
+        job_name,
+        saved_config,
+    );
+    let print_button = dialog.default_widget().and_downcast::<gtk::Button>();
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cancel_on_close = cancelled.clone();
+    dialog.connect_closed(move |_| {
+        cancel_on_close.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
 
+    let (sender, receiver) = std::sync::mpsc::sync_channel::<Option<image::RgbaImage>>(1);
+    let cancelled_for_worker = cancelled.clone();
     std::thread::spawn(move || {
-        // Render each photo independently; a single unreadable file skips
-        // itself instead of sinking the whole job.
-        let rendered: Vec<image::RgbaImage> = requests
-            .iter()
-            .filter_map(|request| render_for_print(request).ok())
-            .collect();
-
-        glib::MainContext::default().invoke(move || {
-            if rendered.is_empty() {
-                eprintln!("Could not prepare the selected photos for printing");
+        for request in &requests {
+            if cancelled_for_worker.load(std::sync::atomic::Ordering::Relaxed) {
                 return;
             }
-            // Cairo surfaces back both the live preview and the final print;
-            // the raw rasters are dropped right after conversion.
-            let surfaces: Vec<gtk::cairo::ImageSurface> = rendered
-                .iter()
-                .filter_map(|image| build_page_surface(image))
-                .collect();
-            if surfaces.is_empty() {
-                eprintln!("Could not prepare the selected photos for printing");
+            let image = render_for_print(request).ok();
+            if sender.send(image).is_err() {
                 return;
             }
-            let job_name = if surfaces.len() == 1 {
-                requests[0].job_name.clone()
-            } else {
-                format!("{} photos", surfaces.len())
-            };
-            run_print_dialog(
-                weak_parent,
-                initial_extras,
-                Rc::new(surfaces),
-                job_name,
-                saved_config,
-            );
-        });
+        }
+    });
+    let processed = Rc::new(Cell::new(0usize));
+    let cancelled_for_ui = cancelled.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(30), move || {
+        if cancelled_for_ui.load(std::sync::atomic::Ordering::Relaxed) || processed.get() == count {
+            return glib::ControlFlow::Break;
+        }
+        // Convert at most one raster per tick so a large selection cannot
+        // stall the options dialog while the worker keeps rendering.
+        match receiver.try_recv() {
+            Ok(image) => {
+                processed.set(processed.get() + 1);
+                if let Some(surface) = image.as_ref().and_then(build_page_surface) {
+                    surfaces.borrow_mut().push(surface);
+                }
+                if processed.get() == count {
+                    photo_count.set(surfaces.borrow().len());
+                }
+                redraw();
+                if processed.get() == count {
+                    if surfaces.borrow().is_empty() {
+                        eprintln!("Could not prepare the selected photos for printing");
+                        dialog.close();
+                    } else if let Some(button) = &print_button {
+                        button.set_sensitive(true);
+                    }
+                    return glib::ControlFlow::Break;
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                return glib::ControlFlow::Break;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+        glib::ControlFlow::Continue
     });
 }
 
@@ -441,46 +464,46 @@ fn render_for_print(request: &PhotoPrintRequest) -> anyhow::Result<image::RgbaIm
 fn run_print_dialog(
     weak_parent: glib::SendWeakRef<gtk::Window>,
     initial_extras: PrintExtras,
-    surfaces: Rc<Vec<gtk::cairo::ImageSurface>>,
+    surfaces: Rc<RefCell<Vec<gtk::cairo::ImageSurface>>>,
+    photo_count: Rc<Cell<usize>>,
     job_name: String,
     saved_config: Option<String>,
-) {
-    let Some(parent) = weak_parent.upgrade() else {
-        eprintln!("Could not print photo: the window is gone");
-        return;
-    };
+) -> (adw::Dialog, Rc<dyn Fn()>) {
+    let parent = weak_parent.upgrade().expect("print parent is open");
     let extras = Rc::new(RefCell::new(initial_extras));
-    let dialog = build_print_dialog(&extras, surfaces.clone(), &job_name, saved_config.as_deref());
-
-    // Print closes the dialog first; whichever way it closes, `closed` runs
-    // once and either starts the GTK print operation or keeps the options.
+    let (dialog, redraw) = build_print_dialog(
+        &extras,
+        surfaces.clone(),
+        photo_count,
+        &job_name,
+        saved_config.as_deref(),
+    );
     let print_requested = Rc::new(Cell::new(false));
-    if let Some(print_button) = dialog.default_widget() {
-        if let Ok(print_button) = print_button.downcast::<gtk::Button>() {
-            let dialog_for_print = dialog.clone();
-            let requested = print_requested.clone();
-            print_button.connect_clicked(move |_| {
-                requested.set(true);
-                dialog_for_print.close();
-            });
-        }
+    if let Some(print_button) = dialog.default_widget().and_downcast::<gtk::Button>() {
+        print_button.set_sensitive(false);
+        let dialog_for_print = dialog.clone();
+        let requested = print_requested.clone();
+        print_button.connect_clicked(move |_| {
+            requested.set(true);
+            dialog_for_print.close();
+        });
     }
-    let extras_for_close = extras;
     dialog.connect_closed(move |_| {
         if print_requested.get() {
+            let prepared = Rc::new(surfaces.borrow().clone());
             run_print_operation(
                 &weak_parent,
-                &extras_for_close,
-                surfaces.clone(),
+                &extras,
+                prepared,
                 &job_name,
                 saved_config.as_deref(),
             );
         } else {
-            // Keep whatever sizes the user previewed, even on cancel.
-            persist_print_state(None, &extras_for_close.borrow());
+            persist_print_state(None, &extras.borrow());
         }
     });
     dialog.present(Some(&parent));
+    (dialog, redraw)
 }
 
 /// Width below which the options move under the preview.
@@ -491,12 +514,13 @@ const PRINT_DIALOG_NARROW_SP: f64 = 680.0;
 /// on the right. The Print button is the dialog's default widget.
 fn build_print_dialog(
     extras: &Rc<RefCell<PrintExtras>>,
-    surfaces: Rc<Vec<gtk::cairo::ImageSurface>>,
+    surfaces: Rc<RefCell<Vec<gtk::cairo::ImageSurface>>>,
+    photo_count: Rc<Cell<usize>>,
     job_name: &str,
     saved_config: Option<&str>,
-) -> adw::Dialog {
+) -> (adw::Dialog, Rc<dyn Fn()>) {
     let dialog = adw::Dialog::new();
-    dialog.set_title(if surfaces.len() == 1 {
+    dialog.set_title(if photo_count.get() == 1 {
         "Print Photo"
     } else {
         "Print Photos"
@@ -534,10 +558,10 @@ fn build_print_dialog(
 
     let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     let (preview_pane, redraw_preview) =
-        build_preview_pane(extras, surfaces, paper, paper_name.to_string());
+        build_preview_pane(extras, surfaces, photo_count, paper, paper_name.to_string());
     body.append(&preview_pane);
     body.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-    let options = build_print_options(extras, redraw_preview);
+    let options = build_print_options(extras, redraw_preview.clone());
     body.append(&options);
 
     let toolbar = adw::ToolbarView::new();
@@ -553,15 +577,14 @@ fn build_print_dialog(
     narrow.add_setter(&body, "orientation", Some(&gtk::Orientation::Vertical.to_value()));
     narrow.add_setter(&options, "width-request", Some(&(-1).to_value()));
     dialog.add_breakpoint(narrow);
-    dialog
+    (dialog, redraw_preview)
 }
 
-/// The live page preview: every page of the job side by side, as large as
-/// the pane allows (one page always fits; more pages scroll sideways),
-/// with a caption naming the page count and paper.
+/// One page at a time, with explicit page navigation below the preview.
 fn build_preview_pane(
     extras: &Rc<RefCell<PrintExtras>>,
-    surfaces: Rc<Vec<gtk::cairo::ImageSurface>>,
+    surfaces: Rc<RefCell<Vec<gtk::cairo::ImageSurface>>>,
+    photo_count: Rc<Cell<usize>>,
     paper: (f64, f64),
     paper_name: String,
 ) -> (gtk::Widget, Rc<dyn Fn()>) {
@@ -573,37 +596,47 @@ fn build_preview_pane(
     pane.set_margin_start(18);
     pane.set_margin_end(18);
 
-    let scroll = gtk::ScrolledWindow::new();
-    scroll.set_hexpand(true);
-    scroll.set_vexpand(true);
-    scroll.set_min_content_height(PREVIEW_MIN_HEIGHT);
-    scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
-
     let preview = gtk::DrawingArea::new();
     preview.set_hexpand(true);
     preview.set_vexpand(true);
+    preview.set_height_request(PREVIEW_MIN_HEIGHT);
+    let current_page = Rc::new(Cell::new(0usize));
     let extras_for_draw = extras.clone();
     let surfaces_for_draw = surfaces.clone();
-    let scroll_for_draw = scroll.clone();
+    let page_for_draw = current_page.clone();
+    let count_for_draw = photo_count.clone();
     preview.set_draw_func(move |_area, cairo, width, height| {
         let extras = extras_for_draw.borrow();
         let scale = preview_page_scale(
-            f64::from(scroll_for_draw.width()),
-            f64::from(scroll_for_draw.height()),
+            f64::from(width),
+            f64::from(height),
             oriented_paper(paper, extras.orientation),
         );
         draw_pages_preview(
-            &cairo,
+            cairo,
             f64::from(width),
             f64::from(height),
-            &surfaces_for_draw,
+            &surfaces_for_draw.borrow(),
+            page_for_draw.get(),
+            count_for_draw.get(),
             &extras,
             paper,
             scale,
         );
     });
-    scroll.set_child(Some(&preview));
-    pane.append(&scroll);
+    pane.append(&preview);
+
+    let navigation = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    navigation.set_halign(gtk::Align::Center);
+    let previous = gtk::Button::from_icon_name("go-previous-symbolic");
+    previous.set_tooltip_text(Some("Previous page"));
+    let page_label = gtk::Label::new(None);
+    let next = gtk::Button::from_icon_name("go-next-symbolic");
+    next.set_tooltip_text(Some("Next page"));
+    navigation.append(&previous);
+    navigation.append(&page_label);
+    navigation.append(&next);
+    pane.append(&navigation);
 
     let caption = gtk::Label::new(None);
     caption.add_css_class("dim-label");
@@ -613,50 +646,34 @@ fn build_preview_pane(
 
     let redraw_preview: Rc<dyn Fn()> = {
         let preview = preview.clone();
-        let scroll = scroll.clone();
         let extras = extras.clone();
+        let page = current_page.clone();
+        let previous = previous.clone();
+        let next = next.clone();
+        let count = photo_count.clone();
         Rc::new(move || {
             let current = extras.borrow();
-            let pages = print_page_count(surfaces.len(), current.per_page).max(1);
-            let oriented = oriented_paper(paper, current.orientation);
-            let scale = preview_page_scale(
-                f64::from(scroll.width()),
-                f64::from(scroll.height()),
-                oriented,
-            );
-            // Grow the drawing area when the pages need more room than the
-            // pane; the scrolled window takes over from there.
-            let width = preview_content_width(pages, scale, oriented.0).ceil() as i32;
-            if preview.width_request() != width {
-                preview.set_width_request(width);
-            }
-            preview.queue_draw();
+            let pages = print_page_count(count.get(), current.per_page).max(1);
+            let shown = bounded_preview_page(page.get(), count.get(), current.per_page);
+            page.set(shown);
+            previous.set_sensitive(shown > 0);
+            next.set_sensitive(shown + 1 < pages);
+            page_label.set_text(&format!("Page {} of {pages}", shown + 1));
             caption.set_text(&preview_caption(pages, &paper_name, current.orientation));
+            preview.queue_draw();
         })
     };
-    // The page scale follows the pane size. Re-layout from an idle callback:
-    // changing a size request while GTK allocates would be ignored.
-    let schedule_redraw: Rc<dyn Fn()> = {
-        let redraw = redraw_preview.clone();
-        let pending = Rc::new(Cell::new(false));
-        Rc::new(move || {
-            if pending.replace(true) {
-                return;
-            }
-            let redraw = redraw.clone();
-            let pending = pending.clone();
-            glib::idle_add_local_once(move || {
-                pending.set(false);
-                redraw();
-            });
-        })
-    };
-    let redraw_on_resize = schedule_redraw.clone();
-    preview.connect_resize(move |_, _, _| redraw_on_resize());
-    let redraw_on_viewport = schedule_redraw;
-    scroll
-        .hadjustment()
-        .connect_page_size_notify(move |_| redraw_on_viewport());
+    let redraw_previous = redraw_preview.clone();
+    let page_previous = current_page.clone();
+    previous.connect_clicked(move |_| {
+        page_previous.set(page_previous.get().saturating_sub(1));
+        redraw_previous();
+    });
+    let redraw_next = redraw_preview.clone();
+    next.connect_clicked(move |_| {
+        current_page.set(current_page.get() + 1);
+        redraw_next();
+    });
     redraw_preview();
     (pane.upcast(), redraw_preview)
 }
@@ -1059,8 +1076,6 @@ const PREVIEW_MIN_HEIGHT: i32 = 300;
 const PRINT_OPTIONS_WIDTH: i32 = 340;
 /// Blank margin between the preview widget edge and the paper rectangles.
 const PREVIEW_MARGIN: f64 = 12.0;
-/// Gap between neighbouring page previews.
-const PREVIEW_PAGE_GAP: f64 = 16.0;
 
 /// The page setup of the previous print (printer, paper, orientation), or
 /// the system default paper (A4 or Letter, portrait).
@@ -1104,10 +1119,8 @@ fn custom_size_from_pt(points: f64, inches: bool) -> f64 {
     points / if inches { PT_PER_INCH } else { PT_PER_MM }
 }
 
-/// Width the preview canvas needs for `pages` pages side by side.
-fn preview_content_width(pages: usize, scale: f64, paper_width: f64) -> f64 {
-    let pages = pages.max(1) as f64;
-    2.0 * PREVIEW_MARGIN + pages * (paper_width * scale + PREVIEW_PAGE_GAP) - PREVIEW_PAGE_GAP
+fn bounded_preview_page(page: usize, photos: usize, per_page: u32) -> usize {
+    page.min(print_page_count(photos, per_page).saturating_sub(1))
 }
 
 /// "2 pages · A4, landscape": what the printer will be sent with the paper
@@ -1125,14 +1138,14 @@ fn preview_caption(pages: usize, paper_name: &str, orientation: PageOrientation)
     format!("{pages} · {paper_name}, {orientation}. Choose the printer and paper in the next step.")
 }
 
-/// Draw the preview: every page of the job in a row, each a white paper
-/// rectangle at `scale`, with the photos placed exactly where
-/// draw_print_page will place them on paper.
+/// Draw the selected preview page with the same placements used for print.
 fn draw_pages_preview(
     cairo: &gtk::cairo::Context,
     area_width: f64,
     area_height: f64,
     surfaces: &[gtk::cairo::ImageSurface],
+    page: usize,
+    photo_count: usize,
     extras: &PrintExtras,
     paper: (f64, f64),
     scale: f64,
@@ -1141,60 +1154,44 @@ fn draw_pages_preview(
     if paper_width <= 0.0 || paper_height <= 0.0 || scale <= 0.0 {
         return;
     }
-    let page_count = print_page_count(surfaces.len(), extras.per_page);
-    if page_count == 0 {
-        return;
-    }
     let page_width = paper_width * scale;
     let page_height = paper_height * scale;
-    let content_width = page_count as f64 * (page_width + PREVIEW_PAGE_GAP) - PREVIEW_PAGE_GAP;
-    // Centre when the row fits; hug the left margin once it scrolls.
-    let start_x = ((area_width - content_width) / 2.0).max(PREVIEW_MARGIN);
+    let origin_x = ((area_width - page_width) / 2.0).max(PREVIEW_MARGIN);
     let origin_y = ((area_height - page_height) / 2.0).max(PREVIEW_MARGIN);
-
-    for page in 0..page_count {
-        let origin_x = start_x + page as f64 * (page_width + PREVIEW_PAGE_GAP);
-
-        // Paper: white with a thin border so it reads against dark themes.
-        cairo.set_source_rgb(1.0, 1.0, 1.0);
-        cairo.rectangle(origin_x, origin_y, page_width, page_height);
-        let _ = cairo.fill();
-        cairo.set_source_rgb(0.55, 0.55, 0.55);
-        cairo.set_line_width(1.0);
-        cairo.rectangle(
-            origin_x + 0.5,
-            origin_y + 0.5,
-            page_width - 1.0,
-            page_height - 1.0,
-        );
-        let _ = cairo.stroke();
-
-        let placements = page_placements(paper_width, paper_height, extras);
-        for (cell, placement) in placements.iter().enumerate() {
-            // Cells fill round-robin through the selection — the same
-            // photo the printer will draw in this very cell.
-            let Some(surface) =
-                surfaces.get((page * placements.len() + cell) % surfaces.len())
-            else {
-                continue;
-            };
-            let image_width = f64::from(surface.width());
-            let image_height = f64::from(surface.height());
-            if image_width < 1.0 || image_height < 1.0 {
-                continue;
-            }
-            draw_image_into(
-                cairo,
-                surface,
-                image_width,
-                image_height,
-                origin_x + placement.x * scale,
-                origin_y + placement.y * scale,
-                placement.width * scale,
-                placement.height * scale,
-                extras.crop_to_fill,
-            );
+    cairo.set_source_rgb(1.0, 1.0, 1.0);
+    cairo.rectangle(origin_x, origin_y, page_width, page_height);
+    let _ = cairo.fill();
+    cairo.set_source_rgb(0.55, 0.55, 0.55);
+    cairo.set_line_width(1.0);
+    cairo.rectangle(origin_x + 0.5, origin_y + 0.5, page_width - 1.0, page_height - 1.0);
+    let _ = cairo.stroke();
+    let placements = page_placements(paper_width, paper_height, extras);
+    for (cell, placement) in placements.iter().enumerate() {
+        let index = page * placements.len() + cell;
+        let index = if surfaces.len() == photo_count && !surfaces.is_empty() {
+            index % surfaces.len()
+        } else {
+            index
+        };
+        let Some(surface) = surfaces.get(index) else {
+            continue;
+        };
+        let image_width = f64::from(surface.width());
+        let image_height = f64::from(surface.height());
+        if image_width < 1.0 || image_height < 1.0 {
+            continue;
         }
+        draw_image_into(
+            cairo,
+            surface,
+            image_width,
+            image_height,
+            origin_x + placement.x * scale,
+            origin_y + placement.y * scale,
+            placement.width * scale,
+            placement.height * scale,
+            extras.crop_to_fill,
+        );
     }
 }
 
@@ -1537,15 +1534,21 @@ mod print_extras_tests {
     }
 
     #[test]
-    fn preview_fits_one_whole_page_and_scrolls_the_rest() {
+    fn preview_page_stays_in_range_when_layout_changes() {
+        assert_eq!(bounded_preview_page(0, 5, 1), 0);
+        assert_eq!(bounded_preview_page(2, 5, 2), 2);
+        assert_eq!(bounded_preview_page(4, 5, 4), 1);
+        assert_eq!(bounded_preview_page(3, 0, 1), 0);
+    }
+
+    #[test]
+    fn preview_fits_one_whole_page() {
         let landscape_a4 = (841.89, 595.28);
         let (viewport_width, viewport_height) = (500.0, 420.0);
         let scale = preview_page_scale(viewport_width, viewport_height, landscape_a4);
         // A landscape page is bound by the width, never cut off.
         assert!(landscape_a4.0 * scale <= viewport_width - 2.0 * PREVIEW_MARGIN + 1e-9);
         assert!(landscape_a4.1 * scale <= viewport_height - 2.0 * PREVIEW_MARGIN + 1e-9);
-        assert!(preview_content_width(1, scale, landscape_a4.0) <= viewport_width + 1e-9);
-        assert!(preview_content_width(3, scale, landscape_a4.0) > viewport_width);
         assert_eq!(preview_page_scale(0.0, 420.0, landscape_a4), 0.0);
     }
 
@@ -1587,7 +1590,7 @@ mod print_extras_tests {
         let window = gtk::Window::new();
         window.set_default_size(1100, 760);
         window.present();
-        let dialog = build_print_dialog(&extras, surfaces, "three.jpg", None);
+        let (dialog, _) = build_print_dialog(&extras, Rc::new(RefCell::new((*surfaces).clone())), Rc::new(Cell::new(3)), "three.jpg", None);
         dialog.present(Some(&window));
         settle();
 
@@ -1634,6 +1637,22 @@ mod print_extras_tests {
                 .expect("preview caption missing")
         };
         assert!(caption().starts_with("3 pages · "), "{}", caption());
+        let page_label = || {
+            descendants(root)
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+                .map(|label| label.text().to_string())
+                .find(|text| text.starts_with("Page "))
+                .expect("page counter missing")
+        };
+        let next = widgets.iter().find_map(|widget| {
+            widget.downcast_ref::<gtk::Button>()
+                .filter(|button| button.tooltip_text().as_deref() == Some("Next page"))
+                .cloned()
+        }).expect("next page button missing");
+        assert_eq!(page_label(), "Page 1 of 3");
+        next.emit_clicked();
+        assert_eq!(page_label(), "Page 2 of 3");
 
         let side_by_side = widgets
             .iter()

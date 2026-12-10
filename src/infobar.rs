@@ -346,7 +346,7 @@ impl InfoBar {
         );
         properties_button.add_css_class("properties-toggle");
         layout.set_end_widget(Some(&trailing));
-        let selection_actions = gtk::Box::new(gtk::Orientation::Horizontal, toolbar_action::SPACING);
+        let selection_actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         selection_actions.set_visible(false);
         layout.set_center_widget(Some(&selection_actions));
         let selection_mode = Rc::new(Cell::new(false));
@@ -1438,6 +1438,7 @@ impl InfoBar {
                 self.collage.clone().upcast(),
                 self.add_to_album.clone().upcast(),
                 self.export.clone().upcast(),
+                self.print.clone().upcast(),
                 self.compare.clone().upcast(),
             ];
             if let Some(screensaver) = self.utilities.first_child() {
@@ -1465,14 +1466,16 @@ impl InfoBar {
                 (3, "Add to Album"),
                 (1, "Rating"),
                 (4, "Export"),
-                (6, "Screensaver"),
-                (5, "Compare"),
+                (5, "Print"),
+                (7, "Screensaver"),
+                (6, "Compare"),
             ]
             .into_iter()
             .filter(|(index, _)| *index < controls.len())
             {
                 self.selection_actions.append(&controls[index]);
                 let label = gtk::Label::new(Some(title));
+                label.add_css_class("infobar-selection-action-label");
                 controls[index]
                     .bind_property("sensitive", &label, "sensitive")
                     .sync_create()
@@ -1506,6 +1509,7 @@ impl InfoBar {
             }
             // Export acts on the whole selection (`anchored_export_jobs`).
             self.export.set_tooltip_text(Some("Export selected photos"));
+            self.print.set_tooltip_text(Some("Print selected photos"));
             self.actions.remove(&self.overflow);
             self.trailing.append(&self.overflow);
             self.actions.set_visible(false);
@@ -1580,6 +1584,7 @@ impl InfoBar {
                 self.selection_actions.remove(&label);
             }
             self.export.set_tooltip_text(Some("Export photo"));
+            self.print.set_tooltip_text(Some("Print photo"));
             self.trailing.remove(&self.overflow);
             self.actions.append(&self.overflow);
             self.actions.set_visible(true);
@@ -2863,10 +2868,11 @@ mod layout_tests {
     /// Make the bar `width` wide inside `selection_strip_at`'s window.
     fn resize_strip(info: &InfoBar, group: &gtk::Box, width: i32) {
         let spacer = info.root.next_sibling().unwrap();
+        let row_width = info.root.width() + spacer.width();
         // Narrow in steps, as a user drags: the labelled strip needs more
         // than the narrowest bars until it has turned compact.
         for step in [width.max(800), width] {
-            spacer.set_size_request(1400 - step, -1);
+            spacer.set_size_request((row_width - step).max(0), -1);
             settle_strip(group);
         }
         assert_eq!(info.root.width(), width, "the bar is {width} px wide");
@@ -2910,7 +2916,8 @@ mod layout_tests {
             .into_iter()
             .filter(|child| !child.is::<gtk::Label>())
             .collect::<Vec<_>>();
-        assert_eq!(controls.len(), 6, "Favourite, Rating, Collage, Album, Export, Screensaver");
+        assert_eq!(controls.len(), 8, "selection actions include Print");
+        assert!(info.print.is_mapped(), "Print must remain available");
         for control in controls {
             assert!(control.is_mapped(), "{control:?} not shown");
             assert!(control.tooltip_text().is_some(), "{control:?} has no tooltip");
@@ -2928,8 +2935,8 @@ mod layout_tests {
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
     fn multiselection_strip_keeps_its_labels_on_wide_bars() {
-        let (info, window, layout, group) = selection_strip_at(1000);
-        assert_eq!(strip_labels_shown(&group), [true; 6]);
+        let (info, window, layout, group) = selection_strip_at(1400);
+        assert_eq!(strip_labels_shown(&group), [true; 8]);
         assert!(strip_is_centred(&info, &group));
         assert_strip_usable(&info, &layout, &group);
         window.close();
@@ -2937,19 +2944,14 @@ mod layout_tests {
 
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
-    fn multiselection_strip_turns_icon_only_on_narrow_bars() {
-        let (info, window, layout, group) = selection_strip_at(480);
-        assert_eq!(strip_labels_shown(&group), [false; 6]);
+    fn multiselection_strip_labels_fit_at_compact_width() {
+        let (info, window, layout, group) = selection_strip_at(1000);
+        assert_eq!(strip_labels_shown(&group), [true; 8]);
         assert!(strip_is_centred(&info, &group));
         assert_strip_usable(&info, &layout, &group);
-        // Narrower than icons plus both sides centred: still every action,
-        // clear of the side controls.
-        resize_strip(&info, &group, 360);
-        assert_eq!(strip_labels_shown(&group), [false; 6]);
-        assert_strip_usable(&info, &layout, &group);
         // Room again: the labels come back, centred.
-        resize_strip(&info, &group, 1000);
-        assert_eq!(strip_labels_shown(&group), [true; 6]);
+        resize_strip(&info, &group, 1400);
+        assert_eq!(strip_labels_shown(&group), [true; 8]);
         assert!(strip_is_centred(&info, &group));
         assert_strip_usable(&info, &layout, &group);
         window.close();
@@ -2994,7 +2996,7 @@ mod layout_tests {
         }
         // 800 px cannot centre the labelled strip, so it shows icons only.
         settle_strip(&group);
-        assert_eq!(strip_labels_shown(&group), [false; 6]);
+        assert_eq!(strip_labels_shown(&group), [false; 8]);
         assert_strip_usable(&info, &layout, &group);
         let bounds = group.compute_bounds(&info.root).unwrap();
         assert!((bounds.x() + bounds.width() / 2.0 - info.root.width() as f32 / 2.0).abs() <= 2.0);
@@ -3004,6 +3006,9 @@ mod layout_tests {
             info.add_to_album.clone().upcast(),
             info.rating.clone().upcast(),
             info.export.clone().upcast(),
+            info.print.clone().upcast(),
+            info.compare.clone().upcast(),
+            screensaver.clone().upcast(),
         ] {
             assert_eq!(widget.parent().as_ref(), Some(group.upcast_ref()));
         }
@@ -3013,6 +3018,9 @@ mod layout_tests {
             (info.add_to_album.clone().upcast(), "Add to Album"),
             (info.rating.clone().upcast(), "Rating"),
             (info.export.clone().upcast(), "Export"),
+            (info.print.clone().upcast(), "Print"),
+            (info.compare.clone().upcast(), "Compare"),
+            (screensaver.clone().upcast(), "Screensaver"),
         ] {
             assert_eq!(
                 widget

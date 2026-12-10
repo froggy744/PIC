@@ -1135,7 +1135,7 @@ fn preview_caption(pages: usize, paper_name: &str, orientation: PageOrientation)
         PageOrientation::Portrait => "portrait",
         PageOrientation::Landscape => "landscape",
     };
-    format!("{pages} · {paper_name}, {orientation}.")
+    format!("{pages} · {paper_name} · {orientation}")
 }
 
 /// Draw the selected preview page with the same placements used for print.

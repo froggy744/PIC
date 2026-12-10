@@ -687,10 +687,14 @@ fn build_print_options(
     let page = adw::PreferencesPage::new();
     page.set_width_request(PRINT_OPTIONS_WIDTH);
     page.set_vexpand(true);
+    page.set_margin_top(0);
+    page.set_margin_bottom(0);
 
     // Page
     let page_group = adw::PreferencesGroup::new();
     page_group.set_title("Page");
+    page_group.set_margin_top(0);
+    page_group.set_margin_bottom(0);
 
     let orientation_row = adw::ActionRow::new();
     orientation_row.set_title("Orientation");
@@ -729,6 +733,8 @@ fn build_print_options(
     // Layout: how many prints share a page, arranged in two compact columns.
     let layout_group = adw::PreferencesGroup::new();
     layout_group.set_title("Layout");
+    layout_group.set_margin_top(0);
+    layout_group.set_margin_bottom(0);
     let layout_checks: Rc<Vec<gtk::Image>> = Rc::new(
         PRINT_LAYOUTS
             .iter()
@@ -781,6 +787,8 @@ fn build_print_options(
     // Photo
     let photo_group = adw::PreferencesGroup::new();
     photo_group.set_title("Photo");
+    photo_group.set_margin_top(0);
+    photo_group.set_margin_bottom(0);
 
     let size_row = adw::ComboRow::new();
     size_row.set_title("Page Size");

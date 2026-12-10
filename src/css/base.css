@@ -55,11 +55,34 @@ button.filter-tile:focus-visible .filter-tile-preview { border-color: @accent_bg
   opacity: 0.42;
 }
 
-/* Sidebar section dividers: keep the Folders / Network Shares boundary visible on every theme and give the divider a grabbable hit area. */
+/* Sidebar section dividers: a thin line with a rounded grip in the middle,
+ * drawn in the text colour so every theme gets it; a theme may restyle the
+ * separator. The grip is built from pieces that never overlap (two
+ * half-circle caps, a bar, the line on each side), so the translucent
+ * colour stays even. Hovering the divider darkens the grip. */
 paned.sidebar-section-paned > separator {
-  min-height: 6px;
+  min-height: 9px;
+  border: none;
+  box-shadow: none; /* libadwaita draws its own line along the top */
   background-color: transparent;
-  border-top: 1px solid alpha(@theme_fg_color, 0.35);
+  background-image:
+    radial-gradient(circle 2.5px at 100% 50%, alpha(currentColor, 0.35) 70%, transparent 100%),
+    radial-gradient(circle 2.5px at 0% 50%, alpha(currentColor, 0.35) 70%, transparent 100%),
+    linear-gradient(alpha(currentColor, 0.35), alpha(currentColor, 0.35)),
+    linear-gradient(alpha(currentColor, 0.18), alpha(currentColor, 0.18)),
+    linear-gradient(alpha(currentColor, 0.18), alpha(currentColor, 0.18));
+  background-size: 2.5px 5px, 2.5px 5px, 26px 5px, calc(50% - 15px) 1px, calc(50% - 15px) 1px;
+  background-position: calc(50% - 14.25px) center, calc(50% + 14.25px) center, center, left center, right center;
+  background-repeat: no-repeat;
+}
+
+paned.sidebar-section-paned > separator:hover {
+  background-image:
+    radial-gradient(circle 2.5px at 100% 50%, alpha(currentColor, 0.6) 70%, transparent 100%),
+    radial-gradient(circle 2.5px at 0% 50%, alpha(currentColor, 0.6) 70%, transparent 100%),
+    linear-gradient(alpha(currentColor, 0.6), alpha(currentColor, 0.6)),
+    linear-gradient(alpha(currentColor, 0.18), alpha(currentColor, 0.18)),
+    linear-gradient(alpha(currentColor, 0.18), alpha(currentColor, 0.18));
 }
 
 .navigation-sidebar .sidebar-primary-section-heading:hover {

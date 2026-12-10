@@ -49,7 +49,7 @@ Each waits for an explicit request from the owner. Their write-ups are in [`STAT
 
 ## Open follow-ups (not release blockers)
 
-- **Sidebar (#296 and keyboard), merged 2026-12-10; open:** the owner's check of maximise/restore of the section heights on the Wayland desktop. Write-ups in the archive ("Sidebar section heights and keyboard navigation").
+- **Sidebar (#296, keyboard, divider grip), merged 2026-12-10; closed:** the owner checked maximise/restore and the Tab flow on the Wayland desktop (2026-12-10). Write-ups in the archive ("Sidebar section heights and keyboard navigation").
 - **Parked until after the release (owner, 2026-12-10):** splitting `src/sidebar.rs` (~5,000 lines). No refactoring before then.
 Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-completed.md) ("Release stability, #282 follow-ups").
 

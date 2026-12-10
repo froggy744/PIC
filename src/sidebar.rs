@@ -224,6 +224,9 @@ const FOLDER_PANE_ANIMATING_KEY: &str = "picasa-sidebar-folder-pane-animating";
 const FOLDER_LAYOUT_GENERATION_KEY: &str = "picasa-sidebar-folder-layout-generation";
 const SHARE_LIST_KEY: &str = "picasa-sidebar-share-list";
 const KEYBOARD_GRID_TARGET_KEY: &str = "picasa-sidebar-keyboard-grid-target";
+// Each section list remembers the row that last had focus or selection, so
+// Shift+Tab returns to it.
+const LAST_FOCUSED_ROW_KEY: &str = "picasa-sidebar-last-focused-row";
 const SCROLL_LOCATION_FOLDER_KEY: &str = "picasa-sidebar-scroll-location-folder";
 
 thread_local! {
@@ -1038,23 +1041,7 @@ pub fn set_keyboard_grid_target(
         let grid_keyboard = gtk::EventControllerKey::new();
         grid_keyboard.set_propagation_phase(gtk::PropagationPhase::Capture);
         grid_keyboard.connect_key_pressed(move |_, key, _, modifiers| {
-            let shift_tab = key == gtk::gdk::Key::ISO_Left_Tab
-                || (key == gtk::gdk::Key::Tab
-                    && modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK));
-            if key != gtk::gdk::Key::Tab && !shift_tab {
-                return glib::Propagation::Proceed;
-            }
-
-            let sections = navigation_sections(&sidebar_for_grid);
-            if sections.is_empty() {
-                return glib::Propagation::Proceed;
-            }
-            let index = if shift_tab { sections.len() - 1 } else { 0 };
-            if focus_navigation_section(&sections, index, shift_tab) {
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
+            return_to_sidebar(&sidebar_for_grid, key, modifiers)
         });
         grid.add_controller(grid_keyboard);
     }
@@ -1083,43 +1070,34 @@ fn handle_keyboard_navigation(
             .position(|(_, rows)| rows.iter().any(|candidate| candidate == row))
     });
 
-    let shift_tab = key == gtk::gdk::Key::ISO_Left_Tab
-        || (key == gtk::gdk::Key::Tab && modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK));
-    if key == gtk::gdk::Key::Tab || shift_tab {
-        if sections.is_empty() {
+    match tab_key(key, modifiers) {
+        // Tab: straight to the grid, whichever section has focus.
+        Some(false) => {
+            let target = unsafe {
+                scrolled
+                    .data::<Rc<dyn Fn() -> gtk::Widget>>(KEYBOARD_GRID_TARGET_KEY)
+                    .map(|target| target.as_ref().clone())
+            };
+            if let Some(resolve) = target {
+                let widget = resolve();
+                if widget.is_visible() && widget.grab_focus() {
+                    return glib::Propagation::Stop;
+                }
+            }
             return glib::Propagation::Proceed;
         }
-
-        let next_section = if shift_tab {
-            current_section.and_then(|index| index.checked_sub(1))
-        } else {
-            current_section
-                .map(|index| index + 1)
-                .filter(|index| *index < sections.len())
-        };
-
-        if let Some(index) = next_section {
-            if focus_navigation_section(&sections, index, shift_tab) {
-                return glib::Propagation::Stop;
+        // Shift+Tab: the next section, wrapping, on its remembered row.
+        // Focus only: nothing opens until Up/Down or Enter.
+        Some(true) => {
+            if sections.is_empty() {
+                return glib::Propagation::Proceed;
             }
+            let next = current_section.map_or(0, |index| (index + 1) % sections.len());
+            let (list, rows) = &sections[next];
+            focus_section_row(list, rows);
+            return glib::Propagation::Stop;
         }
-
-        // The grid is the fifth keyboard section. Tab from the last sidebar
-        // section (or Shift+Tab from the first) crosses to it without changing
-        // the active Library/Album/Folder/Share selection.
-        let target = unsafe {
-            scrolled
-                .data::<Rc<dyn Fn() -> gtk::Widget>>(KEYBOARD_GRID_TARGET_KEY)
-                .map(|target| target.as_ref().clone())
-        };
-        if let Some(resolve) = target {
-            let widget = resolve();
-            if widget.is_visible() {
-                widget.grab_focus();
-                return glib::Propagation::Stop;
-            }
-        }
-        return glib::Propagation::Proceed;
+        None => {}
     }
 
     let all_rows = sections
@@ -1229,13 +1207,17 @@ fn navigation_sections(
     .into_iter()
     .filter_map(|key| {
         let list = stored_widget::<gtk::ListBox>(scrolled, key)?;
+        // Hidden and collapsed sections are unmapped: keys skip them.
+        if !list.is_mapped() {
+            return None;
+        }
         let mut rows = Vec::new();
         let mut child = list.first_child();
         while let Some(widget) = child {
             let next = widget.next_sibling();
             if let Ok(row) = widget.downcast::<gtk::ListBoxRow>() {
                 let selectable = unsafe { row.data::<SidebarFilter>("picasa-filter") }.is_some();
-                if selectable {
+                if selectable && row.is_mapped() {
                     rows.push(row);
                 }
             }
@@ -1276,32 +1258,79 @@ fn focused_or_selected_folder_navigation_row(
     Some((list.clone(), list.selected_row()?))
 }
 
-fn focus_navigation_section(
-    sections: &[(gtk::ListBox, Vec<gtk::ListBoxRow>)],
-    index: usize,
-    reverse: bool,
-) -> bool {
-    let Some((list, rows)) = sections.get(index) else {
-        return false;
+/// `Some(false)` for Tab, `Some(true)` for Shift+Tab; `None` for anything
+/// else, including Ctrl/Alt+Tab, which GTK keeps for its own focus moves.
+fn tab_key(key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> Option<bool> {
+    let other = gtk::gdk::ModifierType::CONTROL_MASK
+        | gtk::gdk::ModifierType::ALT_MASK
+        | gtk::gdk::ModifierType::SUPER_MASK;
+    if modifiers.intersects(other) {
+        return None;
+    }
+    match key {
+        gtk::gdk::Key::ISO_Left_Tab => Some(true),
+        gtk::gdk::Key::Tab => Some(modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK)),
+        _ => None,
+    }
+}
+
+/// Focus the row a section remembers (last focused or selected), else its
+/// selected row, else its first. Focus never selects, so nothing loads.
+fn focus_section_row(list: &gtk::ListBox, rows: &[gtk::ListBoxRow]) -> bool {
+    let remembered = unsafe {
+        list.data::<glib::WeakRef<gtk::ListBoxRow>>(LAST_FOCUSED_ROW_KEY)
+            .and_then(|row| row.as_ref().upgrade())
     };
-    let selected = list
-        .selected_row()
-        .filter(|row| rows.iter().any(|candidate| candidate == row));
-    let row = selected.or_else(|| {
-        if reverse {
-            rows.last().cloned()
-        } else {
-            rows.first().cloned()
+    let row = remembered
+        .filter(|row| rows.contains(row))
+        .or_else(|| list.selected_row().filter(|row| rows.contains(row)))
+        .or_else(|| rows.first().cloned());
+    row.is_some_and(|row| focus_row(list, &row))
+}
+
+fn focus_row(list: &gtk::ListBox, row: &gtk::ListBoxRow) -> bool {
+    remember_row(list, row);
+    row.grab_focus()
+}
+
+fn remember_row(list: &gtk::ListBox, row: &gtk::ListBoxRow) {
+    unsafe {
+        list.set_data(LAST_FOCUSED_ROW_KEY, row.downgrade());
+    }
+}
+
+/// Tab or Shift+Tab in the grid: back to the sidebar on the destination
+/// being browsed, without reloading it, leaving the grid's selection and
+/// scroll as they are. With no section to land in, the grid keeps focus.
+fn return_to_sidebar(
+    sidebar: &gtk::ScrolledWindow,
+    key: gtk::gdk::Key,
+    modifiers: gtk::gdk::ModifierType,
+) -> glib::Propagation {
+    if tab_key(key, modifiers).is_none() {
+        return glib::Propagation::Proceed;
+    }
+    let sections = navigation_sections(sidebar);
+    let active = sections
+        .iter()
+        .find(|(list, rows)| list.selected_row().is_some_and(|row| rows.contains(&row)));
+    if let Some((list, rows)) = active.or(sections.first()) {
+        let row = list
+            .selected_row()
+            .filter(|row| rows.contains(row))
+            .or_else(|| rows.first().cloned());
+        if let Some(row) = row {
+            focus_row(list, &row);
         }
-    });
-    row.is_some_and(|row| row.grab_focus())
+    }
+    glib::Propagation::Stop
 }
 
 fn select_navigation_row(sections: &[(gtk::ListBox, Vec<gtk::ListBoxRow>)], row: &gtk::ListBoxRow) {
     for (list, rows) in sections {
         if rows.iter().any(|candidate| candidate == row) {
             list.select_row(Some(row));
-            row.grab_focus();
+            focus_row(list, row);
             break;
         }
     }
@@ -2204,11 +2233,12 @@ fn connect_filter_list(
     on_filter: Rc<dyn Fn(SidebarFilter)>,
     syncing: Rc<Cell<bool>>,
 ) {
-    list.connect_row_selected(move |_, row| {
+    list.connect_row_selected(move |list, row| {
+        let Some(row) = row else { return };
+        remember_row(list, row);
         if syncing.get() {
             return;
         }
-        let Some(row) = row else { return };
         if let Some(value) = unsafe { row.data::<SidebarFilter>("picasa-filter") } {
             on_filter(unsafe { *value.as_ref() });
         }
@@ -4458,6 +4488,127 @@ mod tests {
         );
         settle_sidebar_layout(&sidebar);
         assert_eq!(shown(), (200, 120), "the dragged height stays");
+
+        window.close();
+        settle_sidebar_layout(&sidebar);
+    }
+
+    /// Tab jumps between the sidebar and the grid; Shift+Tab steps through
+    /// the shown sections, each on its remembered row. Focus moves never
+    /// select (so never load), and with no section left the grid keeps focus.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn tab_jumps_to_the_grid_and_shift_tab_steps_through_sections() {
+        gtk::init().unwrap();
+        let sidebar = expansion_test_sidebar(true);
+        let grid = gtk::Button::with_label("grid");
+        {
+            let target = grid.clone();
+            set_keyboard_grid_target(
+                &sidebar,
+                Rc::new(move || target.clone().upcast()),
+                &[grid.clone().upcast()],
+            );
+        }
+        let layout = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        layout.append(&sidebar);
+        layout.append(&grid);
+        let window = gtk::Window::new();
+        window.set_default_size(700, 1000);
+        window.set_child(Some(&layout));
+        window.present();
+        settle_sidebar_layout(&sidebar);
+
+        let library = stored_widget::<gtk::ListBox>(&sidebar, LIBRARY_LIST_KEY).unwrap();
+        let folders = stored_widget::<gtk::ListBox>(&sidebar, FOLDER_LIST_KEY).unwrap();
+        let shares = stored_widget::<gtk::ListBox>(&sidebar, SHARE_LIST_KEY).unwrap();
+        let none = gtk::gdk::ModifierType::empty();
+        let shift = gtk::gdk::ModifierType::SHIFT_MASK;
+        let focus = || focused_navigation_row(&sidebar);
+        let selected = || {
+            [&library, &folders, &shares]
+                .iter()
+                .filter_map(|list| list.selected_row())
+                .collect::<Vec<_>>()
+        };
+        set_active_filter(&sidebar, SidebarFilter::Folder(1));
+        let browsing = row_for_filter(&folders, SidebarFilter::Folder(1)).unwrap();
+        grid.grab_focus();
+
+        // Back from the grid lands on the destination being browsed.
+        return_to_sidebar(&sidebar, gtk::gdk::Key::Tab, none);
+        assert_eq!(focus(), Some(browsing.clone()));
+        // Tab goes straight to the grid.
+        handle_keyboard_navigation(&sidebar, gtk::gdk::Key::Tab, none);
+        assert!(grid.has_focus(), "Tab jumps to the grid");
+        return_to_sidebar(&sidebar, gtk::gdk::Key::ISO_Left_Tab, shift);
+        assert_eq!(focus(), Some(browsing.clone()), "Shift+Tab returns too");
+
+        // Shift+Tab: Folders -> Shared -> Library (wraps), focus only.
+        handle_keyboard_navigation(&sidebar, gtk::gdk::Key::ISO_Left_Tab, shift);
+        assert!(focus().is_some_and(|row| row.parent() == Some(shares.clone().upcast())));
+        handle_keyboard_navigation(&sidebar, gtk::gdk::Key::ISO_Left_Tab, shift);
+        assert!(focus().is_some_and(|row| row.parent() == Some(library.clone().upcast())));
+        assert_eq!(
+            selected(),
+            vec![browsing.clone()],
+            "focus moves load nothing"
+        );
+
+        // Down opens the next Library row; that section now remembers it.
+        handle_keyboard_navigation(&sidebar, gtk::gdk::Key::Down, none);
+        let library_row = focus().unwrap();
+        // (The window clears other sections' selection when it navigates;
+        // this sidebar's navigation callback does nothing.)
+        assert_eq!(library.selected_row(), Some(library_row.clone()));
+        // Folders remembers Folder 1, Library its own row.
+        handle_keyboard_navigation(&sidebar, gtk::gdk::Key::ISO_Left_Tab, shift);
+        assert_eq!(focus(), Some(browsing.clone()));
+        handle_keyboard_navigation(&sidebar, gtk::gdk::Key::ISO_Left_Tab, shift);
+        handle_keyboard_navigation(&sidebar, gtk::gdk::Key::ISO_Left_Tab, shift);
+        assert_eq!(focus(), Some(library_row.clone()));
+
+        // A collapsed section is skipped: Library -> Folders -> Library.
+        let share_heading = stored_widget::<gtk::Box>(&sidebar, SHARE_SECTION_KEY)
+            .unwrap()
+            .first_child()
+            .unwrap();
+        share_heading
+            .last_child()
+            .unwrap()
+            .downcast::<gtk::Button>()
+            .unwrap()
+            .emit_clicked();
+        settle_sidebar_layout(&sidebar);
+        library_row.grab_focus();
+        handle_keyboard_navigation(&sidebar, gtk::gdk::Key::ISO_Left_Tab, shift);
+        assert_eq!(focus(), Some(browsing.clone()));
+        handle_keyboard_navigation(&sidebar, gtk::gdk::Key::ISO_Left_Tab, shift);
+        assert_eq!(
+            focus(),
+            Some(library_row.clone()),
+            "collapsed Shared is skipped"
+        );
+
+        // With every section hidden, the grid keeps focus.
+        apply_visibility(
+            &sidebar,
+            SidebarVisibility {
+                library: false,
+                albums: false,
+                folders: false,
+                network_shares: false,
+                ..SidebarVisibility::default()
+            },
+        );
+        settle_sidebar_layout(&sidebar);
+        grid.grab_focus();
+        let propagation = return_to_sidebar(&sidebar, gtk::gdk::Key::Tab, none);
+        assert_eq!(propagation, glib::Propagation::Stop);
+        assert!(
+            grid.has_focus(),
+            "no section to land in: the grid keeps focus"
+        );
 
         window.close();
         settle_sidebar_layout(&sidebar);

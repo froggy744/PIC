@@ -531,3 +531,67 @@ fn scrapbook_reference_capture_layout() {
     drop(conn);
     let _ = std::fs::remove_file(path);
 }
+
+/// A library switch fills the scrapbook again: the photo tiles it replaces
+/// must be freed with their previews, not kept alive by their own click
+/// handlers (each switch leaked the whole strip, 8-38 MiB).
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn scrapbook_refill_frees_the_replaced_photo_tiles() {
+    gtk::init().expect("GTK test display");
+    let (path, conn) = fixture();
+    let album = db::create_album(&conn, "Strip").unwrap();
+    db::add_photos_to_album(&conn, album.id, &[1, 2]).unwrap();
+    let data = db::library_home_data_for_album(&conn, Some(album.id)).unwrap();
+    assert!(
+        !data.scrapbook_photos.is_empty(),
+        "the fixture fills the strip"
+    );
+    let images = data
+        .scrapbook_photos
+        .iter()
+        .map(|photo| {
+            let image = PreviewImage {
+                width: 4,
+                height: 4,
+                pixels: vec![128; 64],
+            };
+            (photo.id, Arc::new(image))
+        })
+        .collect();
+    let snapshot = Snapshot { data, images };
+    let navigate: Navigate = Rc::new(|_| {});
+    let open: OpenPhoto = Rc::new(|_, _, _| {});
+    let dashboard = super::scrapbook::ScrapbookDashboard::new(
+        &navigate,
+        path.clone(),
+        Rc::new(|_| {}),
+        Rc::new(|_| {}),
+        Rc::new(|_| {}),
+    );
+    let tiles = || {
+        let mut buttons = Vec::<gtk::Button>::new();
+        collect(dashboard.root.upcast_ref(), &mut buttons);
+        buttons
+            .into_iter()
+            .filter(|button| button.has_css_class("scrapbook-photo-tile"))
+            .collect::<Vec<_>>()
+    };
+
+    dashboard.populate(&snapshot, &navigate, &open);
+    let replaced: Vec<_> = tiles().iter().map(|tile| tile.downgrade()).collect();
+    assert!(!replaced.is_empty(), "the strip shows photo tiles");
+    dashboard.populate(&snapshot, &navigate, &open);
+    let context = glib::MainContext::default();
+    while context.pending() {
+        context.iteration(false);
+    }
+
+    assert!(!tiles().is_empty(), "the refilled strip shows photo tiles");
+    assert!(
+        replaced.iter().all(|tile| tile.upgrade().is_none()),
+        "replaced photo tiles are freed"
+    );
+    drop(conn);
+    let _ = std::fs::remove_file(path);
+}

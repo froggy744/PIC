@@ -600,11 +600,13 @@ impl ScrapbookDashboard {
             );
             tile.set_tooltip_text(Some(&photo.path));
             let photo_grid = self.photos.clone();
-            let selected = tile.clone();
             let inspector = self.clone();
             let actual_photo = photo.clone();
             let actual_image = image.cloned();
-            tile.connect_clicked(move |_| {
+            // The clicked tile comes in as the argument: a strong copy of
+            // the tile in its own handler would keep every replaced tile
+            // (and its preview) alive after each refill.
+            tile.connect_clicked(move |selected| {
                 inspector.select_photo(&actual_photo, actual_image.as_ref());
                 let mut child = photo_grid.first_child();
                 while let Some(widget) = child {

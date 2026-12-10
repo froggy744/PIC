@@ -645,7 +645,9 @@ fn build_preview_pane(
 
     let caption = gtk::Label::new(None);
     caption.add_css_class("dim-label");
-    caption.set_wrap(true);
+    caption.set_wrap(false);
+    caption.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    caption.set_max_width_chars(32);
     caption.set_justify(gtk::Justification::Center);
     pane.append(&caption);
 
@@ -1226,8 +1228,7 @@ fn preview_caption(pages: usize, paper_name: &str, extras: &PrintExtras) -> Stri
     } else {
         find_size_preset(&extras.size_id).label.to_string()
     };
-    let borderless = if extras.borderless { " · Borderless" } else { "" };
-    format!("{pages} · {size} · {orientation}{borderless}")
+    format!("{pages} · {size} · {orientation}")
 }
 
 /// Draw the selected preview page with the same placements used for print.
@@ -1488,7 +1489,9 @@ mod print_extras_tests {
         let caption = preview_caption(2, "US Letter", &extras);
         assert!(!caption.contains("US Letter"));
         assert!(caption.contains("A4"));
-        assert!(caption.contains("Borderless"));
+        let mut bordered = extras.clone();
+        bordered.borderless = false;
+        assert_eq!(caption, preview_caption(2, "US Letter", &bordered));
         assert!(!PrintExtras::default().borderless);
     }
 

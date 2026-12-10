@@ -684,11 +684,7 @@ fn build_print_options(
     extras: &Rc<RefCell<PrintExtras>>,
     redraw_preview: Rc<dyn Fn()>,
 ) -> gtk::Widget {
-    // PreferencesPage is always backed by a vertical scroller. The print
-    // options are deliberately compact enough to fit the dialog, so use a
-    // plain box here and keep the PreferencesGroups for their row styling.
-    let page = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    page.set_overflow(gtk::Overflow::Hidden);
+    let page = adw::PreferencesPage::new();
     page.set_width_request(PRINT_OPTIONS_WIDTH);
     page.set_vexpand(true);
     page.set_margin_top(0);
@@ -702,7 +698,6 @@ fn build_print_options(
 
     let orientation_row = adw::ActionRow::new();
     orientation_row.set_title("Orientation");
-    orientation_row.set_height_request(44);
     let orientation_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     orientation_box.add_css_class("linked");
     orientation_box.set_valign(gtk::Align::Center);
@@ -733,7 +728,7 @@ fn build_print_options(
     orientation_row.add_suffix(&orientation_box);
     page_group.add(&orientation_row);
 
-    page.append(&page_group);
+    page.add(&page_group);
 
     // Layout: how many prints share a page, arranged in two compact columns.
     let layout_group = adw::PreferencesGroup::new();
@@ -769,7 +764,6 @@ fn build_print_options(
     for (index, (check, (count, title))) in layout_checks.iter().zip(PRINT_LAYOUTS).enumerate() {
         let row = adw::ActionRow::new();
         row.set_title(title);
-        row.set_height_request(44);
         row.set_hexpand(true);
         row.set_activatable(true);
         row.add_prefix(&layout_icon(*count));
@@ -788,7 +782,7 @@ fn build_print_options(
         layout_columns[index % 2].append(&row);
     }
     layout_group.add(&layout_grid);
-    page.append(&layout_group);
+    page.add(&layout_group);
 
     // Photo
     let photo_group = adw::PreferencesGroup::new();
@@ -798,7 +792,6 @@ fn build_print_options(
 
     let size_row = adw::ComboRow::new();
     size_row.set_title("Page Size");
-    size_row.set_height_request(44);
     size_row.set_model(Some(&gtk::StringList::new(
         &SIZE_PRESETS.iter().map(|preset| preset.label).collect::<Vec<_>>(),
     )));
@@ -814,13 +807,10 @@ fn build_print_options(
     // values are points; the rows show the chosen unit.
     let custom_width = adw::SpinRow::with_range(10.0, 2000.0, 1.0);
     custom_width.set_title("Width");
-    custom_width.set_height_request(44);
     let custom_height = adw::SpinRow::with_range(10.0, 2000.0, 1.0);
     custom_height.set_title("Height");
-    custom_height.set_height_request(44);
     let unit_row = adw::ComboRow::new();
     unit_row.set_title("Unit");
-    unit_row.set_height_request(44);
     unit_row.set_model(Some(&gtk::StringList::new(&["Millimetres", "Inches"])));
     {
         // The rows start in millimetres.
@@ -942,7 +932,6 @@ fn build_print_options(
         let row = adw::ActionRow::new();
         row.set_title(title);
         row.set_subtitle(subtitle);
-        row.set_height_request(52);
         row.add_prefix(check);
         row.set_activatable_widget(Some(check));
         let extras = extras.clone();
@@ -957,7 +946,7 @@ fn build_print_options(
         });
         photo_group.add(&row);
     }
-    page.append(&photo_group);
+    page.add(&photo_group);
     page.upcast()
 }
 

@@ -67,6 +67,7 @@
             focus_in_gallery: gallery_keys
                 .as_ref()
                 .is_some_and(|keys| (keys.focus_in_gallery)()),
+            focus_in_sidebar: chain().any(|widget| sidebar::is_sidebar(&widget)),
             help_open: help_keys_for_keys
                 .borrow()
                 .as_ref()

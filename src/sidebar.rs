@@ -1060,6 +1060,14 @@ pub fn set_keyboard_grid_target(
     }
 }
 
+/// Whether `widget` is a sidebar made by [`build`] (the window's keys pass
+/// it the plain arrows it moves between rows with).
+pub(crate) fn is_sidebar(widget: &gtk::Widget) -> bool {
+    widget
+        .downcast_ref::<gtk::ScrolledWindow>()
+        .is_some_and(|scrolled| sidebar_state(scrolled).is_some())
+}
+
 fn handle_keyboard_navigation(
     scrolled: &gtk::ScrolledWindow,
     key: gtk::gdk::Key,

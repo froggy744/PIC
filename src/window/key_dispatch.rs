@@ -42,6 +42,9 @@ pub(super) struct KeyContext {
     /// Focus is inside the gallery's grid (it moves its own focus with
     /// plain arrows).
     pub(super) focus_in_gallery: bool,
+    /// Focus is inside the sidebar (it moves between its rows with plain
+    /// arrows).
+    pub(super) focus_in_sidebar: bool,
     /// Help (the Library home's getting-started guide) is showing.
     pub(super) help_open: bool,
 }
@@ -255,8 +258,10 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
         } else {
             arrow || matches!(key, Key::Page_Up | Key::Page_Down | Key::Home | Key::End)
         };
-        // Plain arrows inside the grid move the grid's own focus.
-        if browse && (!arrow || !context.focus_in_gallery || control) {
+        // Plain arrows inside the grid move the grid's own focus, and inside
+        // the sidebar they move between its rows.
+        let own_arrows = context.focus_in_gallery || context.focus_in_sidebar;
+        if browse && (!arrow || !own_arrows || control) {
             return GalleryBrowse { control };
         }
     }
@@ -324,6 +329,7 @@ mod tests {
             search_suggestions_shown: false,
             search_active: false,
             focus_in_gallery: false,
+            focus_in_sidebar: false,
             help_open: false,
         }
     }
@@ -765,7 +771,34 @@ mod tests {
             focus_in_gallery: true,
             ..gallery
         };
+        let in_sidebar = KeyContext {
+            focus_in_sidebar: true,
+            ..gallery
+        };
         check(&[
+            ("Up inside the sidebar", Key::Up, NONE, in_sidebar, Pass),
+            ("Down inside the sidebar", Key::Down, NONE, in_sidebar, Pass),
+            (
+                "Right inside the sidebar",
+                Key::Right,
+                NONE,
+                in_sidebar,
+                Pass,
+            ),
+            (
+                "Page Down inside the sidebar still browses",
+                Key::Page_Down,
+                NONE,
+                in_sidebar,
+                GalleryBrowse { control: false },
+            ),
+            (
+                "Ctrl+Down inside the sidebar still browses",
+                Key::Down,
+                CTRL,
+                in_sidebar,
+                GalleryBrowse { control: true },
+            ),
             (
                 "arrow outside the grid",
                 Key::Left,

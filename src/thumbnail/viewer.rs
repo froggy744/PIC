@@ -2275,20 +2275,36 @@ pub(super) fn jpeg_orientation_from_header(header: &[u8]) -> u16 {
         .unwrap_or(1)
 }
 
+/// Float frames (RAW develops) are turned in float: an 8-bit detour would
+/// cost two full-size conversions and quantise the develop before the recipe.
+/// Every other image is turned as RGBA8.
 pub fn apply_orientation(image: DynamicImage, orientation: u16) -> DynamicImage {
+    if !(2..=8).contains(&orientation) {
+        return image;
+    }
+    match image {
+        DynamicImage::ImageRgba32F(frame) => {
+            DynamicImage::ImageRgba32F(orient_buffer(&frame, orientation))
+        }
+        other => DynamicImage::ImageRgba8(orient_buffer(&other.to_rgba8(), orientation)),
+    }
+}
+
+/// EXIF orientations 2..=8 on any pixel type; any other value copies.
+fn orient_buffer<P: image::Pixel + 'static>(
+    image: &image::ImageBuffer<P, Vec<P::Subpixel>>,
+    orientation: u16,
+) -> image::ImageBuffer<P, Vec<P::Subpixel>> {
+    use image::imageops::{flip_horizontal, flip_vertical, rotate180, rotate270, rotate90};
     match orientation {
-        2 => DynamicImage::ImageRgba8(image::imageops::flip_horizontal(&image.to_rgba8())),
-        3 => DynamicImage::ImageRgba8(image::imageops::rotate180(&image.to_rgba8())),
-        4 => DynamicImage::ImageRgba8(image::imageops::flip_vertical(&image.to_rgba8())),
-        5 => DynamicImage::ImageRgba8(image::imageops::rotate270(
-            &image::imageops::flip_horizontal(&image.to_rgba8()),
-        )),
-        6 => DynamicImage::ImageRgba8(image::imageops::rotate90(&image.to_rgba8())),
-        7 => DynamicImage::ImageRgba8(image::imageops::rotate90(
-            &image::imageops::flip_horizontal(&image.to_rgba8()),
-        )),
-        8 => DynamicImage::ImageRgba8(image::imageops::rotate270(&image.to_rgba8())),
-        _ => image,
+        2 => flip_horizontal(image),
+        3 => rotate180(image),
+        4 => flip_vertical(image),
+        5 => rotate270(&flip_horizontal(image)),
+        6 => rotate90(image),
+        7 => rotate90(&flip_horizontal(image)),
+        8 => rotate270(image),
+        _ => image.clone(),
     }
 }
 
@@ -2296,6 +2312,27 @@ pub fn apply_orientation(image: DynamicImage, orientation: u16) -> DynamicImage 
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn a_float_frame_is_turned_upright_without_losing_precision() {
+        let mut frame = image::Rgba32FImage::new(3, 2);
+        let marked = image::Rgba([0.123_456_7_f32, 0.5, 1.25, 1.0]);
+        frame.put_pixel(2, 1, marked);
+        for orientation in 2..=8u16 {
+            let DynamicImage::ImageRgba32F(turned) =
+                apply_orientation(DynamicImage::ImageRgba32F(frame.clone()), orientation)
+            else {
+                panic!("orientation {orientation} left float");
+            };
+            let expected = if orientation >= 5 { (2, 3) } else { (3, 2) };
+            assert_eq!(turned.dimensions(), expected, "orientation {orientation}");
+            assert_eq!(
+                turned.pixels().filter(|pixel| **pixel == marked).count(),
+                1,
+                "orientation {orientation}"
+            );
+        }
+    }
 
     struct RetainFixture {
         path: std::path::PathBuf,

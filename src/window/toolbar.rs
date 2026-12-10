@@ -526,6 +526,11 @@
     }
     header_tools.append(&focus_mode_button);
     header_tools.append(&date_browser_button);
+    let date_sort_separator = gtk::Separator::new(gtk::Orientation::Vertical);
+    date_sort_separator.add_css_class("infobar-group-separator");
+    date_sort_separator.set_valign(gtk::Align::Center);
+    date_sort_separator.set_height_request(24);
+    header_tools.append(&date_sort_separator);
     header_tools.append(&sort_button);
     header_tools.append(&metadata_panel.button);
     header_tools.append(&rating_filter_button);
@@ -619,6 +624,9 @@
                     && tool.parent().as_ref() == Some(header_tools.upcast_ref())
             };
             rating_view_separator.set_visible(in_bar(&tools[4].0) && in_bar(&tools[5].0));
+            date_sort_separator.set_visible(
+                in_bar(&tools[2].0) && (in_bar(&tools[0].0) || in_bar(&tools[1].0)),
+            );
             immersive_tools_separator.set_visible(tools.iter().any(|(tool, _)| in_bar(tool)));
             let width = header.width();
             if width <= 0 || header_overflow.is_active() {
@@ -707,9 +715,20 @@
                 if in_bar(&tools[4].0) {
                     header_tools.reorder_child_after(&rating_view_separator, Some(&tools[4].0));
                 }
+                if in_bar(&tools[2].0) {
+                    // Directly before Sort photos, whatever stays to its left.
+                    let before_sort = tools[2]
+                        .0
+                        .prev_sibling()
+                        .filter(|widget| widget != date_sort_separator.upcast_ref::<gtk::Widget>());
+                    header_tools.reorder_child_after(&date_sort_separator, before_sort.as_ref());
+                }
                 header_overflow.set_visible(count > 0);
             }
             rating_view_separator.set_visible(in_bar(&tools[4].0) && in_bar(&tools[5].0));
+            date_sort_separator.set_visible(
+                in_bar(&tools[2].0) && (in_bar(&tools[0].0) || in_bar(&tools[1].0)),
+            );
             immersive_tools_separator.set_visible(tools.iter().any(|(tool, _)| in_bar(tool)));
             glib::ControlFlow::Continue
         });

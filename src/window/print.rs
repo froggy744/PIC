@@ -772,7 +772,7 @@ fn build_print_options(
     photo_group.set_title("Photo");
 
     let size_row = adw::ComboRow::new();
-    size_row.set_title("Print size");
+    size_row.set_title("Page Size");
     size_row.set_model(Some(&gtk::StringList::new(
         &SIZE_PRESETS.iter().map(|preset| preset.label).collect::<Vec<_>>(),
     )));
@@ -1679,7 +1679,7 @@ mod print_extras_tests {
             .expect("custom Width row missing");
         assert!(!width_row.is_visible(), "custom rows wait for Custom");
         let custom = SIZE_PRESETS.iter().position(|preset| preset.id == "custom").unwrap();
-        combo("Print size").set_selected(custom as u32);
+        combo("Page Size").set_selected(custom as u32);
         settle();
         assert!(width_row.is_drawable());
         width_row.set_value(100.0);

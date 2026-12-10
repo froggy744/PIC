@@ -1123,7 +1123,7 @@ fn bounded_preview_page(page: usize, photos: usize, per_page: u32) -> usize {
     page.min(print_page_count(photos, per_page).saturating_sub(1))
 }
 
-/// "2 pages · A4, landscape": what the printer will be sent with the paper
+/// "2 pages · A4 · Landscape": what the printer will be sent with the paper
 /// of the previous print; the paper itself is chosen in the next dialog.
 fn preview_caption(pages: usize, paper_name: &str, orientation: PageOrientation) -> String {
     let pages = if pages == 1 {
@@ -1132,8 +1132,8 @@ fn preview_caption(pages: usize, paper_name: &str, orientation: PageOrientation)
         format!("{pages} pages")
     };
     let orientation = match orientation {
-        PageOrientation::Portrait => "portrait",
-        PageOrientation::Landscape => "landscape",
+        PageOrientation::Portrait => "Portrait",
+        PageOrientation::Landscape => "Landscape",
     };
     format!("{pages} · {paper_name} · {orientation}")
 }

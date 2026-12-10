@@ -747,8 +747,14 @@ fn build_print_options(
     let show_layout = Rc::new(show_layout);
     let layout_grid = gtk::Grid::new();
     layout_grid.set_column_spacing(8);
-    layout_grid.set_row_spacing(6);
     layout_grid.set_column_homogeneous(true);
+    let layout_columns = [gtk::ListBox::new(), gtk::ListBox::new()];
+    for (index, column) in layout_columns.iter().enumerate() {
+        column.set_selection_mode(gtk::SelectionMode::None);
+        column.set_hexpand(true);
+        column.add_css_class("boxed-list");
+        layout_grid.attach(column, index as i32, 0, 1, 1);
+    }
     for (index, (check, (count, title))) in layout_checks.iter().zip(PRINT_LAYOUTS).enumerate() {
         let row = adw::ActionRow::new();
         row.set_title(title);
@@ -767,7 +773,7 @@ fn build_print_options(
             show_layout(count);
             redraw();
         });
-        layout_grid.attach(&row, (index % 2) as i32, (index / 2) as i32, 1, 1);
+        layout_columns[index % 2].append(&row);
     }
     layout_group.add(&layout_grid);
     page.add(&layout_group);

@@ -145,6 +145,7 @@ struct PrintExtras {
     /// false = shrink the whole photo into the target box (letterboxed),
     /// true = fill the box and centre-crop the overflow.
     crop_to_fill: bool,
+    borderless: bool,
     per_page: u32,
     orientation: PageOrientation,
 }
@@ -156,6 +157,7 @@ impl Default for PrintExtras {
             custom_width_pt: 4.0 * PT_PER_INCH,
             custom_height_pt: 6.0 * PT_PER_INCH,
             crop_to_fill: false,
+            borderless: false,
             per_page: 1,
             orientation: PageOrientation::Portrait,
         }
@@ -196,6 +198,7 @@ fn parse_extras(raw: Option<&str>) -> PrintExtras {
                 }
             }
             "crop" => extras.crop_to_fill = value == "1",
+            "borderless" => extras.borderless = value == "1",
             "per" => {
                 if let Ok(count) = value.parse::<u32>() {
                     extras.per_page = count.clamp(1, 4);
@@ -216,11 +219,12 @@ fn parse_extras(raw: Option<&str>) -> PrintExtras {
 
 fn extras_to_string(extras: &PrintExtras) -> String {
     format!(
-        "size={};w={:.2};h={:.2};crop={};per={};orient={}",
+        "size={};w={:.2};h={:.2};crop={};borderless={};per={};orient={}",
         extras.size_id,
         extras.custom_width_pt,
         extras.custom_height_pt,
         u8::from(extras.crop_to_fill),
+        u8::from(extras.borderless),
         extras.per_page,
         match extras.orientation {
             PageOrientation::Landscape => "landscape",
@@ -526,7 +530,7 @@ fn build_print_dialog(
         "Print Photos"
     });
     dialog.set_content_width(860);
-    dialog.set_content_height(580);
+    dialog.set_content_height(640);
     // A dialog with breakpoints must state its minimum size: narrow enough
     // for the stacked layout, tall enough for the preview and a few rows.
     dialog.set_width_request(360);
@@ -550,15 +554,16 @@ fn build_print_dialog(
     dialog.set_default_widget(Some(&print_button));
 
     let page_setup = saved_page_setup(saved_config);
+    let paper_size = page_setup.paper_size();
     let paper = (
-        page_setup.paper_width(gtk::Unit::Points),
-        page_setup.paper_height(gtk::Unit::Points),
+        paper_size.width(gtk::Unit::Points),
+        paper_size.height(gtk::Unit::Points),
     );
-    let paper_name = page_setup.paper_size().display_name();
+    let paper_name = paper_size.display_name();
 
     let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     let (preview_pane, redraw_preview) =
-        build_preview_pane(extras, surfaces, photo_count, paper, paper_name.to_string());
+        build_preview_pane(extras, surfaces, photo_count, paper, paper_name.to_string(), page_setup);
     body.append(&preview_pane);
     body.append(&gtk::Separator::new(gtk::Orientation::Vertical));
     let options = build_print_options(extras, redraw_preview.clone());
@@ -587,6 +592,7 @@ fn build_preview_pane(
     photo_count: Rc<Cell<usize>>,
     paper: (f64, f64),
     paper_name: String,
+    page_setup: gtk::PageSetup,
 ) -> (gtk::Widget, Rc<dyn Fn()>) {
     let pane = gtk::Box::new(gtk::Orientation::Vertical, 8);
     pane.set_hexpand(true);
@@ -622,6 +628,7 @@ fn build_preview_pane(
             &extras,
             paper,
             scale,
+            &page_setup,
         );
     });
     pane.append(&preview);
@@ -659,7 +666,7 @@ fn build_preview_pane(
             previous.set_sensitive(shown > 0);
             next.set_sensitive(shown + 1 < pages);
             page_label.set_text(&format!("Page {} of {pages}", shown + 1));
-            caption.set_text(&preview_caption(pages, &paper_name, current.orientation));
+            caption.set_text(&preview_caption(pages, &paper_name, &current));
             preview.queue_draw();
         })
     };
@@ -735,6 +742,20 @@ fn build_print_options(
     orientation_row.add_suffix(&orientation_box);
     page_group.add(&orientation_row);
 
+    let borderless = adw::SwitchRow::new();
+    borderless.set_title("Borderless");
+    borderless.set_subtitle("Requires printer support");
+    borderless.set_active(extras.borrow().borderless);
+    {
+        let extras = extras.clone();
+        let redraw = redraw_preview.clone();
+        borderless.connect_active_notify(move |row| {
+            extras.borrow_mut().borderless = row.is_active();
+            redraw();
+        });
+    }
+    page_group.add(&borderless);
+
     page.append(&page_group);
 
     // Layout: how many prints share a page, arranged in two compact columns.
@@ -798,7 +819,7 @@ fn build_print_options(
     photo_group.set_margin_bottom(0);
 
     let size_row = adw::ComboRow::new();
-    size_row.set_title("Page Size");
+    size_row.set_title("Photo Size");
     size_row.set_model(Some(&gtk::StringList::new(
         &SIZE_PRESETS.iter().map(|preset| preset.label).collect::<Vec<_>>(),
     )));
@@ -966,6 +987,7 @@ fn run_print_operation(
 ) {
     let operation = gtk::PrintOperation::new();
     operation.set_job_name(job_name);
+    operation.set_use_full_page(extras.borrow().borderless);
     operation.set_n_pages(print_page_count(surfaces.len(), extras.borrow().per_page) as i32);
 
     // Restore the printer, paper and orientation choices from the previous
@@ -1151,17 +1173,23 @@ fn bounded_preview_page(page: usize, photos: usize, per_page: u32) -> usize {
 
 /// "2 pages · A4 · Landscape": what the printer will be sent with the paper
 /// of the previous print; the paper itself is chosen in the next dialog.
-fn preview_caption(pages: usize, paper_name: &str, orientation: PageOrientation) -> String {
+fn preview_caption(pages: usize, paper_name: &str, extras: &PrintExtras) -> String {
     let pages = if pages == 1 {
         "1 page".to_string()
     } else {
         format!("{pages} pages")
     };
-    let orientation = match orientation {
+    let orientation = match extras.orientation {
         PageOrientation::Portrait => "Portrait",
         PageOrientation::Landscape => "Landscape",
     };
-    format!("{pages} · {paper_name} · {orientation}")
+    let size = if extras.size_id == "custom" {
+        format!("{:.0} × {:.0} mm", extras.custom_width_pt / PT_PER_MM, extras.custom_height_pt / PT_PER_MM)
+    } else {
+        find_size_preset(&extras.size_id).label.to_string()
+    };
+    let borderless = if extras.borderless { " · Borderless" } else { "" };
+    format!("{pages} · {orientation}{borderless}\nPaper: {paper_name} · Photo: {size}")
 }
 
 /// Draw the selected preview page with the same placements used for print.
@@ -1175,6 +1203,7 @@ fn draw_pages_preview(
     extras: &PrintExtras,
     paper: (f64, f64),
     scale: f64,
+    page_setup: &gtk::PageSetup,
 ) {
     let (paper_width, paper_height) = oriented_paper(paper, extras.orientation);
     if paper_width <= 0.0 || paper_height <= 0.0 || scale <= 0.0 {
@@ -1191,7 +1220,21 @@ fn draw_pages_preview(
     cairo.set_line_width(1.0);
     cairo.rectangle(origin_x + 0.5, origin_y + 0.5, page_width - 1.0, page_height - 1.0);
     let _ = cairo.stroke();
-    let placements = page_placements(paper_width, paper_height, extras);
+    let (left, top, width, height) = if extras.borderless {
+        (0.0, 0.0, paper_width, paper_height)
+    } else {
+        page_setup.set_orientation(match extras.orientation {
+            PageOrientation::Portrait => gtk::PageOrientation::Portrait,
+            PageOrientation::Landscape => gtk::PageOrientation::Landscape,
+        });
+        let unit = gtk::Unit::Points;
+        let (left, top) = match extras.orientation {
+            PageOrientation::Portrait => (page_setup.left_margin(unit), page_setup.top_margin(unit)),
+            PageOrientation::Landscape => (page_setup.bottom_margin(unit), page_setup.left_margin(unit)),
+        };
+        (left, top, page_setup.page_width(unit), page_setup.page_height(unit))
+    };
+    let placements = page_placements(width, height, extras);
     for (cell, placement) in placements.iter().enumerate() {
         let index = page * placements.len() + cell;
         let index = if surfaces.len() == photo_count && !surfaces.is_empty() {
@@ -1212,8 +1255,8 @@ fn draw_pages_preview(
             surface,
             image_width,
             image_height,
-            origin_x + placement.x * scale,
-            origin_y + placement.y * scale,
+            origin_x + (left + placement.x) * scale,
+            origin_y + (top + placement.y) * scale,
             placement.width * scale,
             placement.height * scale,
             extras.crop_to_fill,
@@ -1392,11 +1435,22 @@ mod print_extras_tests {
             custom_width_pt: 4.0 * PT_PER_INCH,
             custom_height_pt: 6.0 * PT_PER_INCH,
             crop_to_fill: true,
+            borderless: true,
             per_page: 2,
             orientation: PageOrientation::Landscape,
         };
         let parsed = parse_extras(Some(&extras_to_string(&extras)));
         assert_eq!(parsed, extras);
+    }
+
+    #[test]
+    fn preview_caption_distinguishes_paper_and_photo_size() {
+        let extras = parse_extras(Some("size=a4;borderless=1"));
+        let caption = preview_caption(2, "US Letter", &extras);
+        assert!(caption.contains("Paper: US Letter"));
+        assert!(caption.contains("Photo: A4"));
+        assert!(caption.contains("Borderless"));
+        assert!(!PrintExtras::default().borderless);
     }
 
     #[test]

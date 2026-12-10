@@ -23,9 +23,9 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 - **Merged:** set the state to `merged` and give the merge commit (or the commit range if it went straight to `main`), the owning modules, and any follow-up work that is still open.
 - **Owner rule added:** a merged candidate whose adapter must be the only writer of some widgets gets a rule in `scripts/check-presentation-owners.sh` in the same change.
 
-## State (2026-12-09)
+## State (2026-12-10)
 
-Nothing is in progress. `main` is the only branch, local and on GitHub. Round nine (Activity and notifications, candidates 55-61) is **closed**: all seven merged on 2026-12-09 as the fast-forward of `feature/background-activity-system` to `155f59d2`; their write-ups are in the archive. Round ten is not started.
+Nothing is in progress. The 2026-12-10 sidebar work (#296 section heights, collapsed sections, keyboard navigation) is merged; see the open follow-ups. `main` is the only branch, local and on GitHub. Round nine (Activity and notifications, candidates 55-61) is **closed**: all seven merged on 2026-12-09 as the fast-forward of `feature/background-activity-system` to `155f59d2`; their write-ups are in the archive. Round ten is not started.
 
 **Current phase (owner, 2026-12-09): release stability.** Real-world testing, memory stability and measurable performance improvements. Investigate confirmed problems only; no speculative abstractions, unnecessary refactoring or UI redesign. Preserve all existing architecture decisions. Every architecture candidate below stays parked until the owner explicitly asks for it by number; do not start a new review round.
 
@@ -49,10 +49,7 @@ Each waits for an explicit request from the owner. Their write-ups are in [`STAT
 
 ## Open follow-ups (not release blockers)
 
-- **Sidebar section heights (#296), merged** 2026-12-10 as the fast-forward of `feature/sidebar-296-v2` to `5aa1ea37` (owner asked; branch deleted). Open: the owner's check of maximise/restore on the Wayland desktop. Albums and Shared keep the height the user dragged to, Folders takes the rest (two-row minimum), and the heights are saved per library. Only a divider drag end (or Albums Reveal All) saves; restore, resize and library switches only re-show them. Pure module `src/sidebar/section_heights.rs`; replaces the abandoned `feature/sidebar-296` (pointer hit-testing, deleted; tip `2453a19e`). Changed behaviour: a Folders branch expansion scrolls instead of moving the Shared divider.
-- **Sidebar collapsed sections and keyboard divider moves (#296 follow-up), 2026-12-10, owner asked.** Library, Albums, Folders and Shared collapse states are saved per library (`sidebar-*-expanded`, `SessionChange::SectionsOpen`) and restored at startup and on library switch without being saved again; collapsing never touches the saved heights. A divider moved with the keyboard (`move-handle`, `accept-position`, `cancel-position`) is saved like a drag. Owner to check maximise/restore on the Wayland desktop.
-- **Sidebar Up/Down fixed (2026-12-10, owner report).** With focus on a sidebar row, the window key dispatch turned plain arrows into a gallery browse (the "arrow outside the grid" rule), so the gallery moved and focus left the sidebar. `KeyContext::focus_in_sidebar` (filled with `sidebar::is_sidebar`) now passes plain arrows to the sidebar; Page Up/Down, Home/End and Ctrl+arrows still browse the gallery. Checked live: Down, Down, Up moves All Photos → Recent → Favourites → Recent.
-- **Sidebar Tab / Shift+Tab (2026-12-10, owner approved).** Tab jumps between the sidebar and the grid (back to the destination being browsed, focus only); Shift+Tab steps through the shown sections (wrapping), each on its remembered row (`LAST_FOCUSED_ROW_KEY` per list), without loading. Hidden, collapsed and empty sections are skipped (unmapped lists/rows); with none left the grid keeps focus; Ctrl/Alt+Tab stay GTK's. Checked with real keystrokes in the running app (12/12). Merged 2026-12-10 with the Up/Down fix as the fast-forward of `fix/sidebar-arrow-keys` to `365a3fce` (owner asked).
+- **Sidebar (#296 and keyboard), merged 2026-12-10; open:** the owner's check of maximise/restore of the section heights on the Wayland desktop. Write-ups in the archive ("Sidebar section heights and keyboard navigation").
 - **Parked until after the release (owner, 2026-12-10):** splitting `src/sidebar.rs` (~5,000 lines). No refactoring before then.
 Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-completed.md) ("Release stability, #282 follow-ups").
 

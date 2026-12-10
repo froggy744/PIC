@@ -1,3 +1,4 @@
+use super::section_layout::divider_gestures;
 use super::*;
 
 #[test]

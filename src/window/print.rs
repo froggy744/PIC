@@ -36,13 +36,13 @@ struct SizePreset {
 const SIZE_PRESETS: &[SizePreset] = &[
     SizePreset {
         id: "full",
-        label: "Full page",
+        label: "Printer default",
         width_pt: 0.0,
         height_pt: 0.0,
     },
     SizePreset {
         id: "wallet",
-        label: "Wallet (2.5 × 3.5 in)",
+        label: "2.5 × 3.5 in",
         width_pt: 2.5 * PT_PER_INCH,
         height_pt: 3.5 * PT_PER_INCH,
     },
@@ -303,7 +303,8 @@ fn page_placements(page_width: f64, page_height: f64, extras: &PrintExtras) -> V
     } else {
         0.0
     };
-    let (preset_width, preset_height) = print_box_size(extras);
+    // Paper size is selected separately from cell layout; each photo fills its cell.
+    let (preset_width, preset_height) = (0.0_f64, 0.0_f64);
 
     let mut placements = Vec::with_capacity((columns * rows) as usize);
     for row in 0..rows {
@@ -554,16 +555,11 @@ fn build_print_dialog(
     dialog.set_default_widget(Some(&print_button));
 
     let page_setup = saved_page_setup(saved_config);
-    let paper_size = page_setup.paper_size();
-    let paper = (
-        paper_size.width(gtk::Unit::Points),
-        paper_size.height(gtk::Unit::Points),
-    );
-    let paper_name = paper_size.display_name();
+
 
     let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     let (preview_pane, redraw_preview) =
-        build_preview_pane(extras, surfaces, photo_count, paper, paper_name.to_string(), page_setup);
+        build_preview_pane(extras, surfaces, photo_count, page_setup);
     body.append(&preview_pane);
     body.append(&gtk::Separator::new(gtk::Orientation::Vertical));
     let options = build_print_options(extras, redraw_preview.clone());
@@ -590,8 +586,6 @@ fn build_preview_pane(
     extras: &Rc<RefCell<PrintExtras>>,
     surfaces: Rc<RefCell<Vec<gtk::cairo::ImageSurface>>>,
     photo_count: Rc<Cell<usize>>,
-    paper: (f64, f64),
-    paper_name: String,
     page_setup: gtk::PageSetup,
 ) -> (gtk::Widget, Rc<dyn Fn()>) {
     let pane = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -611,8 +605,12 @@ fn build_preview_pane(
     let surfaces_for_draw = surfaces.clone();
     let page_for_draw = current_page.clone();
     let count_for_draw = photo_count.clone();
+    let setup_for_draw = page_setup.clone();
     preview.set_draw_func(move |_area, cairo, width, height| {
         let extras = extras_for_draw.borrow();
+        let page_setup = selected_page_setup(&setup_for_draw, &extras);
+        let size = page_setup.paper_size();
+        let paper = (size.width(gtk::Unit::Points), size.height(gtk::Unit::Points));
         let scale = preview_page_scale(
             f64::from(width),
             f64::from(height),
@@ -666,7 +664,8 @@ fn build_preview_pane(
             previous.set_sensitive(shown > 0);
             next.set_sensitive(shown + 1 < pages);
             page_label.set_text(&format!("Page {} of {pages}", shown + 1));
-            caption.set_text(&preview_caption(pages, &paper_name, &current));
+            let setup = selected_page_setup(&page_setup, &current);
+            caption.set_text(&preview_caption(pages, &setup.paper_size().display_name(), &current));
             preview.queue_draw();
         })
     };
@@ -819,7 +818,7 @@ fn build_print_options(
     photo_group.set_margin_bottom(0);
 
     let size_row = adw::ComboRow::new();
-    size_row.set_title("Photo Size");
+    size_row.set_title("Paper Size");
     size_row.set_model(Some(&gtk::StringList::new(
         &SIZE_PRESETS.iter().map(|preset| preset.label).collect::<Vec<_>>(),
     )));
@@ -828,7 +827,7 @@ fn build_print_options(
         .position(|preset| preset.id == extras.borrow().size_id)
         .unwrap_or(0);
     size_row.set_selected(active_index as u32);
-    photo_group.add(&size_row);
+    page_group.add(&size_row);
 
     // Custom size (mirrors the collage editor): width and height with a
     // mm/inch unit, shown only while "Custom…" is the print size. Stored
@@ -854,9 +853,9 @@ fn build_print_options(
             row.set_visible(is_custom);
         }
     }
-    photo_group.add(&custom_width);
-    photo_group.add(&custom_height);
-    photo_group.add(&unit_row);
+    page_group.add(&custom_width);
+    page_group.add(&custom_height);
+    page_group.add(&unit_row);
 
     let apply_custom_size: Rc<dyn Fn()> = {
         let extras = extras.clone();
@@ -1014,7 +1013,17 @@ fn run_print_operation(
         PageOrientation::Landscape => gtk::PageOrientation::Landscape,
         PageOrientation::Portrait => gtk::PageOrientation::Portrait,
     });
+    let setup = selected_page_setup(&setup, &extras.borrow());
     operation.set_default_page_setup(Some(&setup));
+    operation.set_embed_page_setup(false);
+    if let Some(settings) = operation.print_settings() {
+        settings.set_paper_size(&setup.paper_size());
+        operation.set_print_settings(Some(&settings));
+    } else {
+        let settings = gtk::PrintSettings::new();
+        settings.set_paper_size(&setup.paper_size());
+        operation.set_print_settings(Some(&settings));
+    }
 
     let extras_for_draw = extras.clone();
     let surfaces_for_draw = surfaces;
@@ -1173,6 +1182,33 @@ fn bounded_preview_page(page: usize, photos: usize, per_page: u32) -> usize {
 
 /// "2 pages · A4 · Landscape": what the printer will be sent with the paper
 /// of the previous print; the paper itself is chosen in the next dialog.
+fn selected_page_setup(base: &gtk::PageSetup, extras: &PrintExtras) -> gtk::PageSetup {
+    let setup = base.copy();
+    let (width, height) = print_box_size(extras);
+    if width > 0.0 && height > 0.0 {
+        let name = match extras.size_id.as_str() {
+            "a4" => Some("iso_a4"),
+            "a3" => Some("iso_a3"),
+            "letter" => Some("na_letter"),
+            "legal" => Some("na_legal"),
+            "tabloid" => Some("na_tabloid"),
+            _ => None,
+        };
+        let size = match name {
+            Some(name) => gtk::PaperSize::new(Some(name)),
+            None => gtk::PaperSize::new_custom(&extras.size_id, find_size_preset(&extras.size_id).label, width, height, gtk::Unit::Points),
+        };
+        if size.name() != base.paper_size().name() || (size.width(gtk::Unit::Points) - base.paper_size().width(gtk::Unit::Points)).abs() > 0.01 || (size.height(gtk::Unit::Points) - base.paper_size().height(gtk::Unit::Points)).abs() > 0.01 {
+            setup.set_paper_size_and_default_margins(&size);
+        }
+    }
+    setup.set_orientation(match extras.orientation {
+        PageOrientation::Portrait => gtk::PageOrientation::Portrait,
+        PageOrientation::Landscape => gtk::PageOrientation::Landscape,
+    });
+    setup
+}
+
 fn preview_caption(pages: usize, paper_name: &str, extras: &PrintExtras) -> String {
     let pages = if pages == 1 {
         "1 page".to_string()
@@ -1185,11 +1221,13 @@ fn preview_caption(pages: usize, paper_name: &str, extras: &PrintExtras) -> Stri
     };
     let size = if extras.size_id == "custom" {
         format!("{:.0} × {:.0} mm", extras.custom_width_pt / PT_PER_MM, extras.custom_height_pt / PT_PER_MM)
+    } else if extras.size_id == "full" {
+        paper_name.to_string()
     } else {
         find_size_preset(&extras.size_id).label.to_string()
     };
     let borderless = if extras.borderless { " · Borderless" } else { "" };
-    format!("{pages} · {orientation}{borderless}\nPaper: {paper_name} · Photo: {size}")
+    format!("{pages} · {size} · {orientation}{borderless}")
 }
 
 /// Draw the selected preview page with the same placements used for print.
@@ -1424,8 +1462,9 @@ mod print_extras_tests {
         custom.custom_height_pt = 200.0;
         let placements = page_placements(A4.0, A4.1, &custom);
         assert_eq!(placements.len(), 1);
-        assert!((placements[0].width - 100.0).abs() < 0.01);
-        assert!((placements[0].height - 200.0).abs() < 0.01);
+        assert_eq!(print_box_size(&custom), (100.0, 200.0));
+        assert!((placements[0].width - A4.0).abs() < 0.01);
+        assert!((placements[0].height - A4.1).abs() < 0.01);
     }
 
     #[test]
@@ -1444,11 +1483,11 @@ mod print_extras_tests {
     }
 
     #[test]
-    fn preview_caption_distinguishes_paper_and_photo_size() {
+    fn preview_caption_uses_selected_paper_size() {
         let extras = parse_extras(Some("size=a4;borderless=1"));
         let caption = preview_caption(2, "US Letter", &extras);
-        assert!(caption.contains("Paper: US Letter"));
-        assert!(caption.contains("Photo: A4"));
+        assert!(!caption.contains("US Letter"));
+        assert!(caption.contains("A4"));
         assert!(caption.contains("Borderless"));
         assert!(!PrintExtras::default().borderless);
     }
@@ -1554,8 +1593,8 @@ mod print_extras_tests {
         extras.size_id = "wallet".to_string();
         let placements = page_placements(A4.0, A4.1, &extras);
         assert_eq!(placements.len(), 1);
-        assert!((placements[0].width - 2.5 * PT_PER_INCH).abs() < 0.01);
-        assert!((placements[0].height - 3.5 * PT_PER_INCH).abs() < 0.01);
+        assert!((placements[0].width - A4.0).abs() < 0.01);
+        assert!((placements[0].height - A4.1).abs() < 0.01);
         assert!((placements[0].x + placements[0].width / 2.0 - A4.0 / 2.0).abs() < 0.01);
         assert!((placements[0].y + placements[0].height / 2.0 - A4.1 / 2.0).abs() < 0.01);
     }

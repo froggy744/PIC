@@ -4343,6 +4343,58 @@ mod tests {
         settle_sidebar_layout(&sidebar);
     }
 
+    /// #296: the two-row minimum only applies while the window is
+    /// squeezed. Revealing Folders (its toggle, or a search reveal) gives
+    /// it all the room Albums and Shared leave, never just two rows.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn revealing_folders_fills_the_remaining_room() {
+        gtk::init().unwrap();
+        let sidebar = expansion_test_sidebar(true);
+        set_section_heights(&sidebar, SectionHeights::saved(Some(100), Some(120)));
+        let window = gtk::Window::new();
+        window.set_default_size(340, 1000);
+        window.set_child(Some(&sidebar));
+        window.present();
+        settle_sidebar_layout(&sidebar);
+        let paned = stored_widget::<gtk::Paned>(&sidebar, FOLDER_SHARE_PANED_KEY).unwrap();
+        let scroll = stored_widget::<gtk::ScrolledWindow>(&sidebar, FOLDER_SCROLL_KEY).unwrap();
+        let indicator = stored_widget::<gtk::Button>(&sidebar, FOLDER_INDICATOR_KEY).unwrap();
+        let open_height = scroll.height();
+        assert!(
+            open_height > 3 * FOLDER_MIN_ROWS_HEIGHT,
+            "Folders starts with the remaining room: {open_height}"
+        );
+
+        // Collapse, then reveal with the toggle.
+        indicator.emit_clicked();
+        settle_sidebar_layout(&sidebar);
+        assert!(paned.start_child().is_none());
+        indicator.emit_clicked();
+        settle_sidebar_layout(&sidebar);
+        assert_eq!(
+            (paned.max_position() - paned.position(), scroll.height()),
+            (120, open_height),
+            "the toggle reveals Folders at the remaining room, not two rows"
+        );
+
+        // Collapse, then reveal through search.
+        indicator.emit_clicked();
+        settle_sidebar_layout(&sidebar);
+        assert!(paned.start_child().is_none());
+        set_active_filter(&sidebar, SidebarFilter::Folder(125));
+        scroll_to_folder(&sidebar, 125);
+        settle_sidebar_layout(&sidebar);
+        assert_eq!(
+            (paned.max_position() - paned.position(), scroll.height()),
+            (120, open_height),
+            "a search reveal opens Folders at the remaining room, not two rows"
+        );
+
+        window.close();
+        settle_sidebar_layout(&sidebar);
+    }
+
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
     fn folder_expansion_scrolls_without_moving_dividers() {

@@ -50,7 +50,7 @@ Each waits for an explicit request from the owner. Their write-ups are in [`STAT
 ## Open follow-ups (not release blockers)
 
 - **Sidebar (#296, keyboard, divider grip), merged 2026-12-10; closed:** the owner checked maximise/restore and the Tab flow on the Wayland desktop (2026-12-10). Write-ups in the archive ("Sidebar section heights and keyboard navigation").
-- **Parked until after the release (owner, 2026-12-10):** splitting `src/sidebar.rs` (~5,000 lines). No refactoring before then.
+- **Sidebar module split (owner approved, 2026-12-10), on branch `refactor/sidebar-module-split`, waiting for owner verification before merge:** `src/sidebar.rs` (5,455 lines) split move-only into `sidebar.rs` (1,910: types, keys, `build`, refresh, public API re-exports), `sidebar/tests.rs`, `rows.rs`, `section_layout.rs`, `keyboard.rs`, `folders.rs`; one commit each. Checked: every item identical to `main` apart from `pub(super)`, whitespace and the tests' `include_str!` path; no build warnings; sidebar tests 54 passed; display tests `tab_jumps_to_the_grid_and_shift_tab_steps_through_sections` and `section_heights_survive_a_squeeze_and_only_a_drag_saves` passed (one per process); owner script 11 hits (the known list) and self-test ok, after adding `sidebar/keyboard.rs` to `WIDGET_KEY_MAPS` and `sidebar/tests.rs` to `photo-change`; rustfmt: same 72 files as `main` (the old `append_album_filter` hunk moved to `rows.rs`). Pure folder-tree module (deepening behind `folders.rs`): parked.
 Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-completed.md) ("Release stability, #282 follow-ups").
 
 - **RAW (#282), open limitations** (debug build, 24 MP Z 5 NEF unless noted):

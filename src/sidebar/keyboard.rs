@@ -1,5 +1,6 @@
-//! Sidebar keyboard navigation: arrows and Home/End between rows, Tab to the
-//! grid, Shift+Tab through the sections, and Tab from the grid back again.
+//! Sidebar keyboard navigation: Up/Down between rows, Left/Right to collapse
+//! and expand folder branches, Tab to the grid, Shift+Tab through the
+//! sections, and Tab from the grid back again.
 
 use super::*;
 

@@ -113,7 +113,7 @@ COMPARE_OWNER='src/window/compare_widgets.rs src/window/compare_session.rs'
 TRASH_OWNER='src/window/photo_actions.rs src/window/availability.rs src/db/settings.rs src/db/tests.rs'
 CAPABILITIES_OWNER='src/photo_capabilities.rs src/photo_object.rs src/window/open_files.rs'
 # Widgets with their own key maps (not window shortcuts).
-WIDGET_KEY_MAPS='src/window/search.rs src/albums/coverflow.rs src/edit/draw_ui.rs src/edit/editor.rs src/grid/sectioned_folder.rs src/grid/selection.rs src/lightbox/impl.rs src/screensaver.rs src/settings.rs src/sidebar.rs'
+WIDGET_KEY_MAPS='src/window/search.rs src/albums/coverflow.rs src/edit/draw_ui.rs src/edit/editor.rs src/grid/sectioned_folder.rs src/grid/selection.rs src/lightbox/impl.rs src/screensaver.rs src/settings.rs src/sidebar.rs src/sidebar/keyboard.rs'
 SESSION_FIXTURES='src/window/immersive_tests.rs src/window/responsive_tests.rs'
 ID='[[:alnum:]_]'
 
@@ -134,7 +134,7 @@ RULES=(
   "session-state~$SESSION_OWNER $SESSION_FIXTURES~(LAST_(VIEW|VIEW_PHOTO_ID|ACTIVATED_PHOTO_ID|VIEW_SCROLL|ALBUMS_SCROLL)|WINDOW_(WIDTH|HEIGHT|MAXIMIZED)|SIDEBAR_WIDTH_FRACTION|SIDEBAR_COLLAPSED_WIDTH|SIDEBAR_(ALBUMS|SHARED)_HEIGHT|SIDEBAR_(LIBRARY|ALBUMS|FOLDERS|SHARED)_EXPANDED|PROPERTIES_WIDTH_FRACTION|COMPACT_SIDEBAR_WIDTH)_SETTING_KEY|\"(last-view|last-view-photo-id|last-activated-photo-id|last-view-scroll|last-albums-scroll|window-width|window-height|window-maximized|sidebar-width-fraction|properties-width-fraction|sidebar-collapsed-width|sidebar-albums-height|sidebar-shared-height|sidebar-(library|albums|folders|shared)-expanded|compact-sidebar-width-v2)\"~window session keys (load and save through window::session_state)"
   "scroll-motion~$SCROLL_OWNER~(^|[^[:alnum:]_])(grid|folder)_(direct_)?scrub_(active|generation|frames|last_queue|sampler)([^[:alnum:]_(]|_for|$)|THUMBNAIL_MOTION_PUMP_FRAMES|ScrollbarScrub~a hand-kept gallery scrub, settle or pump state (ask window::scroll_motion)"
   "photo-list~$PHOTO_LIST_OWNER src/image_format.rs~(^|[^[:alnum:]_])(retain_raw_jpeg_pair_mode|limit_recently_added|apply_files_check|collection_photos)\(~a photo-list pipeline step by hand (build lists with window::photo_list)"
-  "photo-change~$PHOTO_CHANGE_OWNER $INFOBAR_OWNER src/infobar_responsive_tests.rs src/sidebar.rs~(^|[^[:alnum:]_])(photo_updated|update_library_counts)\(~the shown photo's facts or the Library counts after a photo change (say photo_changed)"
+  "photo-change~$PHOTO_CHANGE_OWNER $INFOBAR_OWNER src/infobar_responsive_tests.rs src/sidebar.rs src/sidebar/tests.rs~(^|[^[:alnum:]_])(photo_updated|update_library_counts)\(~the shown photo's facts or the Library counts after a photo change (say photo_changed)"
   "collection-navigation~$COLLECTION_NAV_OWNER~\.set_collection_navigation_handler\(~the viewer's Up/Down collection handler (CollectionNavigation)"
   "album-list~$ALBUM_LIST_OWNER~(albums_view::refresh|sidebar::refresh_album_rows)\(~the sidebar album rows or the Albums home (say AlbumList::changed)"
   "metadata-panel~$METADATA_PANEL_OWNER~(metadata_root$ID*|metadata_panel$ID*\.root)\.(set_visible|connect_visible_notify)\(~metadata filter panel visibility (MetadataPanel::set_immersive / set_lightbox_open / set_navigation_view)"

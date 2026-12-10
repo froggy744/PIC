@@ -51,6 +51,7 @@
 |---|---|---|---|
 | `main.rs` | 263 | Entry point; adw app, icon/font registration, library open + recovery dialog. | `db`, `window`, `startup_trace`, `css` |
 | `sidebar.rs` | 4608 | **The sidebar.** `SidebarFilter` enum, `SidebarVisibility`, `sidebar::build()`, refresh/count/row functions, folder tree, pin/hover. | `db` (Folder/Album/SidebarCounts); called by `window/build.rs`; `sidebar-*-visible` keys via `db/settings.rs` |
+| `sidebar/section_heights.rs` | 311 | **Sidebar section heights** (#296, pure): the Albums and Shared heights the user chose (`SectionHeights`), the divider positions that show them (`positions`), and what a drag end or Reveal All saves (`dragged`, `chosen`). Folders takes the rest; GTK's paned clamping does the squeeze. GTK adapter in `sidebar.rs` (`set_section_heights`, `connect_section_heights_changed`, `install_divider_recorder`). Table tests. | saved by `window/session_state.rs` (`sidebar-albums-height`, `sidebar-shared-height`), wired in `window/layout.rs` and the library switch in `window/build.rs` |
 | `albums_view.rs` | 2930 | Album-browse views (incl. Cover Flow album wall); re-exports `albums/` helpers. | `albums/`, `coverflow.rs`, `db` |
 | `app_paths.rs` | 561 | Storage locations (`~/.local/share/pic-rs` etc.) + legacy folder-name migration. | used by `db`, thumbnail cache |
 | `coverflow.rs` | 862 | OpenGL perspective Cover Flow (dlopen GL); shared by albums and screensaver. | `albums/`, `screensaver/` |

@@ -7,6 +7,10 @@ use gtk4 as gtk;
 
 use crate::db::{Album, Folder, SidebarCounts};
 
+mod section_heights;
+pub(crate) use section_heights::SectionHeights;
+use section_heights::{Divider, PaneSpace};
+
 thread_local! {
     static FOLDER_MENU_CSS_INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
@@ -167,6 +171,11 @@ const FOLDER_REFRESH_KEY: &str = "picasa-sidebar-folder-refresh";
 const REFRESH_GATE_KEY: &str = "picasa-sidebar-refresh-gate";
 const ALBUM_PANE_ANIMATION_MS: u32 = 250;
 const STARTUP_VISIBLE_ALBUM_ROWS: usize = 5;
+// Shared opens at up to this many rows until the user drags its divider.
+const STARTUP_VISIBLE_SHARE_ROWS: usize = 3;
+// Folders takes the space left over, but keeps room for two rows before
+// GTK squeezes Shared and then Albums (#296).
+const FOLDER_MIN_ROWS_HEIGHT: i32 = 2 * (SIDEBAR_CONTROL_SIZE + 2 * SIDEBAR_ROW_MARGIN_Y);
 pub(crate) const SIDEBAR_ROOT_INSET: i32 = 10;
 pub(crate) const SIDEBAR_CONTENT_INSET: i32 = 10;
 // The root's 10px outer inset and this 10px start inset form the common baseline.
@@ -207,7 +216,9 @@ const FOLDER_MODE_TOGGLE_KEY: &str = "picasa-sidebar-folder-mode-toggle";
 const SHARE_MODE_TOGGLE_KEY: &str = "picasa-sidebar-share-mode-toggle";
 const FOLDER_MODE_CHANGED_KEY: &str = "picasa-sidebar-folder-mode-changed";
 const FOLDER_SHARE_PANED_KEY: &str = "picasa-sidebar-folder-share-paned";
-const FOLDER_PANE_SAVED_KEY: &str = "picasa-sidebar-folder-pane-saved";
+const SECTION_HEIGHTS_KEY: &str = "picasa-sidebar-section-heights";
+const ALBUM_PANE_ANIMATING_KEY: &str = "picasa-sidebar-album-pane-animating";
+const SHARES_EXPANDED_KEY: &str = "picasa-sidebar-shares-expanded";
 const FOLDER_PANE_ANIMATING_KEY: &str = "picasa-sidebar-folder-pane-animating";
 const FOLDER_LAYOUT_GENERATION_KEY: &str = "picasa-sidebar-folder-layout-generation";
 const SHARE_LIST_KEY: &str = "picasa-sidebar-share-list";
@@ -415,6 +426,7 @@ pub fn build(
     folder_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     folder_scroll.set_hexpand(true);
     folder_scroll.set_vexpand(true);
+    folder_scroll.set_min_content_height(FOLDER_MIN_ROWS_HEIGHT);
     folder_scroll.set_child(Some(&folder_list));
 
     let folder_revealer = gtk::Revealer::new();
@@ -464,9 +476,15 @@ pub fn build(
         let revealer = share_revealer.clone();
         let indicator = share_indicator.clone();
         let expanded = shares_expanded.clone();
+        let sidebar = outer.downgrade();
         Rc::new(move |now| {
             expanded.set(now);
             revealer.set_reveal_child(now);
+            // Collapsed Shared shows its heading only; expanded, it returns
+            // to its saved height. Folders takes the difference.
+            if let Some(sidebar) = sidebar.upgrade() {
+                schedule_section_heights(&sidebar);
+            }
             set_sidebar_action_icon(
                 &indicator,
                 if now {
@@ -540,11 +558,11 @@ pub fn build(
     folder_share_paned.add_css_class("sidebar-section-paned");
     folder_share_paned.set_hexpand(true);
     folder_share_paned.set_vexpand(true);
-    // Folders keeps its height when the window changes and Shared absorbs the
-    // difference.
-    folder_share_paned.set_resize_start_child(false);
-    folder_share_paned.set_resize_end_child(true);
-    folder_share_paned.set_shrink_start_child(true);
+    // Shared keeps its chosen height when the window changes and Folders
+    // absorbs the difference, down to its two-row minimum (#296).
+    folder_share_paned.set_resize_start_child(true);
+    folder_share_paned.set_resize_end_child(false);
+    folder_share_paned.set_shrink_start_child(false);
     folder_share_paned.set_shrink_end_child(false);
     folder_share_paned.set_start_child(Some(&folder_revealer));
     folder_share_paned.set_end_child(Some(&share_section));
@@ -571,58 +589,15 @@ pub fn build(
     root.append(&album_heading);
     root.append(&section_paned);
 
-    // Match the existing Folders pane behavior: remember its divider position
-    // so collapsing the rows does not throw away their height.
-    let saved_folder_pane_position = Rc::new(Cell::new(260));
+    // Section heights (#296): Albums and Shared keep the height the user
+    // dragged them to and Folders takes the rest. Only the end of a divider
+    // drag saves a height (`install_divider_recorder`); the positions GTK
+    // reaches by itself during restore, resize or animation never do.
     let folder_pane_animating = Rc::new(Cell::new(false));
     let folder_pane_animation_generation = Rc::new(Cell::new(0_u64));
-    {
-        let state = state.clone();
-        let saved_position = saved_folder_pane_position.clone();
-        let animating = folder_pane_animating.clone();
-        folder_share_paned.connect_position_notify(move |paned| {
-            let position = paned.position();
-            // Only treat native user dragging as a new saved position. During
-            // our collapse/expand animation the pane position changes every
-            // frame and must not overwrite the user's preferred split.
-            if state.borrow().folders_expanded
-                && !animating.get()
-                && paned.start_child().is_some()
-                && position > 0
-            {
-                saved_position.set(position);
-            }
-        });
-    }
     folder_revealer.set_transition_duration(ALBUM_PANE_ANIMATION_MS);
-
-    // Remember the user's last native divider position so collapsing Albums
-    // does not throw away its preferred height. 260 is only a pre-layout
-    // fallback; once GTK allocates the paned we remember its real position.
-    let saved_album_pane_position = Rc::new(Cell::new(260));
     let album_pane_animating = Rc::new(Cell::new(false));
     let album_pane_animation_generation = Rc::new(Cell::new(0_u64));
-    {
-        let state = state.clone();
-        let saved_position = saved_album_pane_position.clone();
-        let animating = album_pane_animating.clone();
-        section_paned.connect_position_notify(move |paned| {
-            let position = paned.position();
-            // Only treat native user dragging as a new saved position. During
-            // our collapse/expand animation the pane position changes every
-            // frame and must not overwrite the user's preferred split.
-            if state.borrow().albums_expanded
-                && !animating.get()
-                && paned.start_child().is_some()
-                && position > paned.min_position()
-            {
-                let album_height = position.saturating_sub(paned.min_position());
-                if album_height > 0 {
-                    saved_position.set(album_height);
-                }
-            }
-        });
-    }
 
     // Keep GtkPaned as the only resize mechanism. For section collapse/expand,
     // animate the native pane position over the same duration as GtkRevealer,
@@ -634,19 +609,12 @@ pub fn build(
         let paned = section_paned.clone();
         let revealer = album_revealer.clone();
         let indicator = album_indicator.clone();
-        let saved_position = saved_album_pane_position.clone();
+        let sidebar = outer.downgrade();
         let animating = album_pane_animating.clone();
         let animation_generation = album_pane_animation_generation.clone();
         Rc::new(move |expanded| {
             if state.borrow().albums_expanded == expanded {
                 return;
-            }
-
-            if !expanded && !animating.get() {
-                let album_height = paned.position().saturating_sub(paned.min_position());
-                if album_height > 0 {
-                    saved_position.set(album_height);
-                }
             }
 
             state.borrow_mut().albums_expanded = expanded;
@@ -676,9 +644,12 @@ pub fn build(
 
                 let from = paned.position().max(0);
                 revealer.set_reveal_child(true);
-                let target = paned
-                    .min_position()
-                    .saturating_add(saved_position.get().max(0));
+                let album_height = sidebar
+                    .upgrade()
+                    .and_then(|sidebar| section_positions(&sidebar))
+                    .and_then(|positions| positions.albums)
+                    .unwrap_or(0);
+                let target = paned.min_position().saturating_add(album_height);
                 animate_sidebar_pane_position(
                     &paned,
                     from,
@@ -686,7 +657,7 @@ pub fn build(
                     animation_generation.clone(),
                     generation,
                     animating.clone(),
-                    None,
+                    Some(after_section_animation(&sidebar)),
                 );
             } else {
                 let from = paned.position().max(0);
@@ -695,6 +666,7 @@ pub fn build(
                 let paned_for_finish = paned.clone();
                 let revealer_for_finish = revealer.clone();
                 let state_for_finish = state.clone();
+                let settle = after_section_animation(&sidebar);
                 let finish: Rc<dyn Fn()> = Rc::new(move || {
                     if !state_for_finish.borrow().albums_expanded {
                         // Match Folders: remove the collapsed pane so its
@@ -702,6 +674,7 @@ pub fn build(
                         paned_for_finish.set_start_child(None::<&gtk::Widget>);
                         revealer_for_finish.set_reveal_child(false);
                     }
+                    settle();
                 });
                 animate_sidebar_pane_position(
                     &paned,
@@ -743,13 +716,12 @@ pub fn build(
     }
 
     // Right-click the Albums heading: Reveal All. Albums has no nested
-    // branches, so the section is the whole scope. Reveal All ignores the
-    // divider position: the pane grows to
-    // fit every album row instead of returning to the saved bar position.
+    // branches, so the section is the whole scope. Reveal All is a height
+    // choice: the pane grows to fit every album row and stays that tall.
     {
         let set_expanded = set_albums_expanded.clone();
         let album_list_for_reveal = album_list.clone();
-        let saved_album_position_for_reveal = saved_album_pane_position.clone();
+        let sidebar_for_reveal = outer.downgrade();
         attach_section_context_menu(
             &album_heading,
             Rc::new({
@@ -758,8 +730,8 @@ pub fn build(
                     // Measure the full album list (works while detached), aim
                     // the pane there, then let the expand animation target it.
                     let desired = list_natural_height_for_rows(&album_list_for_reveal, usize::MAX);
-                    if desired > 0 {
-                        saved_album_position_for_reveal.set(desired);
+                    if let (true, Some(sidebar)) = (desired > 0, sidebar_for_reveal.upgrade()) {
+                        choose_section_height(&sidebar, Divider::Albums, desired);
                     }
                     set_expanded(true);
                 }
@@ -772,19 +744,12 @@ pub fn build(
         let paned = folder_share_paned.clone();
         let revealer = folder_revealer.clone();
         let indicator = folder_indicator.clone();
-        let saved_position = saved_folder_pane_position.clone();
+        let sidebar = outer.downgrade();
         let animating = folder_pane_animating.clone();
         let animation_generation = folder_pane_animation_generation.clone();
         Rc::new(move |expanded| {
             if state.borrow().folders_expanded == expanded {
                 return;
-            }
-
-            if !expanded && !animating.get() {
-                let position = paned.position();
-                if position > 0 {
-                    saved_position.set(position);
-                }
             }
 
             state.borrow_mut().folders_expanded = expanded;
@@ -815,7 +780,12 @@ pub fn build(
 
                 let from = paned.position().max(0);
                 revealer.set_reveal_child(true);
-                let target = saved_position.get().max(0);
+                // Folders grows to everything Shared does not keep.
+                let target = sidebar
+                    .upgrade()
+                    .and_then(|sidebar| section_positions(&sidebar))
+                    .and_then(|positions| positions.folder_share)
+                    .unwrap_or_else(|| paned.max_position());
                 animate_sidebar_pane_position(
                     &paned,
                     from,
@@ -823,7 +793,7 @@ pub fn build(
                     animation_generation.clone(),
                     generation,
                     animating.clone(),
-                    None,
+                    Some(after_section_animation(&sidebar)),
                 );
             } else {
                 let from = paned.position().max(0);
@@ -904,17 +874,10 @@ pub fn build(
                     }
                 }
                 rebuild_folder_list_from_rows(&list_for_reveal_action, &state_for_reveal_action);
-                // Save the bounded target before starting an expansion animation.
+                // Folders already has all the space Albums and Shared do
+                // not keep, so Reveal All opens branches without moving a
+                // divider.
                 if let Some(sidebar) = sidebar_for_reveal.upgrade() {
-                    if let Some(target) = folder_expansion_target(&sidebar, 0) {
-                        if let Some(saved) = unsafe {
-                            sidebar
-                                .data::<Rc<Cell<i32>>>(FOLDER_PANE_SAVED_KEY)
-                                .map(|saved| saved.as_ref().clone())
-                        } {
-                            saved.set(target);
-                        }
-                    }
                     set_expanded(true);
                     schedule_folder_expansion(&sidebar, None);
                 }
@@ -968,74 +931,27 @@ pub fn build(
 
     outer.set_child(Some(&root));
 
-    // On first presentation, give Albums enough room for five rows when five
-    // are available. Measure the actual row widgets instead of assuming a
-    // fixed pixel height, so font/theme/DPI changes keep the startup split
-    // correct. A short album list still uses only its natural height.
-    {
-        let paned = section_paned.clone();
-        let album_list = album_list.clone();
-        let saved_position = saved_album_pane_position.clone();
-        let applied = Rc::new(Cell::new(false));
-        let applied_for_map = applied.clone();
-        section_paned.connect_map(move |_| {
-            if applied_for_map.replace(true) {
-                return;
-            }
-
-            let paned = paned.clone();
-            let album_list = album_list.clone();
-            let saved_position = saved_position.clone();
-            glib::idle_add_local_once(move || {
-                let desired = list_natural_height_for_rows(&album_list, STARTUP_VISIBLE_ALBUM_ROWS);
-                if desired <= 0 {
-                    return;
-                }
-
-                let min_position = paned.min_position();
-                let max_album_height = paned.max_position().saturating_sub(min_position);
-                let album_height = if max_album_height > 0 {
-                    desired.min(max_album_height)
-                } else {
-                    desired
-                };
-                if album_height > 0 {
-                    saved_position.set(album_height);
-                    let target = min_position.saturating_add(album_height);
-                    paned.set_position(target);
-                }
-            });
-        });
-    }
-
-    // Measure after mapping, using the same bounded split as tree expansion.
-    {
+    // Show the saved section heights (or the five-row Albums and three-row
+    // Shared defaults) once the panes are mapped, and again whenever GTK
+    // gives them a different amount of room: window restore, resize,
+    // maximise, library switch or a section reveal. Every pass recomputes
+    // from the saved heights, so a squeeze is never remembered.
+    for paned in [&section_paned, &folder_share_paned] {
         let sidebar = outer.downgrade();
-        let applied = Cell::new(false);
-        folder_share_paned.connect_map(move |_| {
-            if applied.replace(true) {
-                return;
-            }
-            let sidebar = sidebar.clone();
+        paned.connect_map(move |_| {
             if let Some(sidebar) = sidebar.upgrade() {
-                let Some(paned) = stored_widget::<gtk::Paned>(&sidebar, FOLDER_SHARE_PANED_KEY)
-                else {
-                    return;
-                };
-                let sidebar = sidebar.downgrade();
-                paned.add_tick_callback(move |paned, _| {
-                    let Some(sidebar) = sidebar.upgrade() else {
-                        return glib::ControlFlow::Break;
-                    };
-                    let Some(target) = folder_expansion_target(&sidebar, 0) else {
-                        return glib::ControlFlow::Continue;
-                    };
-                    paned.set_position(target);
-                    glib::ControlFlow::Break
-                });
+                schedule_section_heights(&sidebar);
+            }
+        });
+        let sidebar = outer.downgrade();
+        paned.connect_notify_local(Some("max-position"), move |_, _| {
+            if let Some(sidebar) = sidebar.upgrade() {
+                schedule_section_heights(&sidebar);
             }
         });
     }
+    install_divider_recorder(&outer, &section_paned, Divider::Albums);
+    install_divider_recorder(&outer, &folder_share_paned, Divider::Shared);
 
     // Store stable widget/state handles on the existing GtkScrolledWindow so
     // refresh() and append_folder() can update only the relevant sections
@@ -1059,7 +975,9 @@ pub fn build(
         outer.set_data(FOLDER_MODE_TOGGLE_KEY, folder_mode_toggle);
         outer.set_data(FOLDER_MODE_CHANGED_KEY, on_folder_display_mode_changed);
         outer.set_data(FOLDER_SHARE_PANED_KEY, folder_share_paned);
-        outer.set_data(FOLDER_PANE_SAVED_KEY, saved_folder_pane_position);
+        outer.set_data(SECTION_HEIGHTS_KEY, Rc::new(SectionHeightsSlot::default()));
+        outer.set_data(ALBUM_PANE_ANIMATING_KEY, album_pane_animating);
+        outer.set_data(SHARES_EXPANDED_KEY, shares_expanded.clone());
         outer.set_data(FOLDER_PANE_ANIMATING_KEY, folder_pane_animating);
         outer.set_data(FOLDER_LAYOUT_GENERATION_KEY, Rc::new(Cell::new(0_u64)));
         outer.set_data(SECTION_PANED_KEY, section_paned);
@@ -2016,15 +1934,13 @@ pub fn scroll_to_folder(scrolled: &gtk::ScrolledWindow, folder_id: i64) {
                 paned.set_position(0);
             }
         }
-        // The saved divider height belongs to the outer sidebar, not the paned.
-        if let Some(saved) = unsafe {
-            scrolled
-                .data::<Rc<Cell<i32>>>(FOLDER_PANE_SAVED_KEY)
-                .map(|saved| saved.as_ref().clone())
-        } {
-            paned.set_position(saved.get().max(0));
-        }
+        // Folders takes everything Shared does not keep.
+        let target = section_positions(scrolled)
+            .and_then(|positions| positions.folder_share)
+            .unwrap_or_else(|| paned.max_position());
+        paned.set_position(target);
     }
+    schedule_section_heights(scrolled);
     if let Some(revealer) = stored_widget::<gtk::Revealer>(scrolled, FOLDER_REVEALER_KEY) {
         revealer.set_reveal_child(true);
     }
@@ -2310,6 +2226,7 @@ pub fn apply_visibility(scrolled: &gtk::ScrolledWindow, visibility: SidebarVisib
     }
 
     apply_library_visibility(scrolled, visibility);
+    schedule_section_heights(scrolled);
 }
 
 fn apply_library_visibility(scrolled: &gtk::ScrolledWindow, visibility: SidebarVisibility) {
@@ -3147,16 +3064,240 @@ fn add_folder_context_menu(list: &gtk::ListBox, row: &gtk::ListBoxRow, folder: &
     row.add_controller(right_click);
 }
 
-/// Bound Folders rows by their split with Shared. GTK's max position already
-/// reserves the Shared section's minimum size and the native resize handle.
-fn folder_expansion_target(sidebar: &gtk::ScrolledWindow, current: i32) -> Option<i32> {
-    let paned = stored_widget::<gtk::Paned>(sidebar, FOLDER_SHARE_PANED_KEY)?;
-    let list = stored_widget::<gtk::ListBox>(sidebar, FOLDER_LIST_KEY)?;
-    if paned.height() <= 0 {
-        return None;
+/// The saved section heights of one sidebar, and who to tell when the user
+/// chooses new ones (#296). Kept on the sidebar so a library switch can hand
+/// it that library's saved heights.
+#[derive(Default)]
+struct SectionHeightsSlot {
+    heights: Cell<SectionHeights>,
+    on_change: RefCell<Option<Rc<dyn Fn(SectionHeights)>>>,
+    scheduled: Cell<bool>,
+    /// Divider position when the current drag began, per divider.
+    drag_from: [Cell<Option<i32>>; 2],
+}
+
+fn section_heights_slot(sidebar: &gtk::ScrolledWindow) -> Option<Rc<SectionHeightsSlot>> {
+    unsafe {
+        sidebar
+            .data::<Rc<SectionHeightsSlot>>(SECTION_HEIGHTS_KEY)
+            .map(|slot| slot.as_ref().clone())
     }
-    let desired = list.measure(gtk::Orientation::Vertical, paned.width()).1;
-    Some(current.max(desired).min(paned.max_position().max(0)))
+}
+
+/// Show `saved` (one library's chosen section heights). Called at startup and
+/// after a library switch; it never reports a change.
+pub(crate) fn set_section_heights(sidebar: &gtk::ScrolledWindow, saved: SectionHeights) {
+    if let Some(slot) = section_heights_slot(sidebar) {
+        slot.heights.set(saved);
+    }
+    schedule_section_heights(sidebar);
+}
+
+/// Call `on_change` with the new heights whenever the user chooses a section
+/// height: a divider drag that moved it, or Albums Reveal All.
+pub(crate) fn connect_section_heights_changed(
+    sidebar: &gtk::ScrolledWindow,
+    on_change: Rc<dyn Fn(SectionHeights)>,
+) {
+    if let Some(slot) = section_heights_slot(sidebar) {
+        slot.on_change.replace(Some(on_change));
+    }
+}
+
+fn save_section_heights(sidebar: &gtk::ScrolledWindow, next: Option<SectionHeights>) {
+    let Some(slot) = section_heights_slot(sidebar) else {
+        return;
+    };
+    if let Some(next) = next {
+        slot.heights.set(next);
+        let on_change = slot.on_change.borrow().clone();
+        if let Some(on_change) = on_change {
+            on_change(next);
+        }
+    }
+    schedule_section_heights(sidebar);
+}
+
+fn choose_section_height(sidebar: &gtk::ScrolledWindow, divider: Divider, height: i32) {
+    let next =
+        section_heights_slot(sidebar).and_then(|slot| slot.heights.get().chosen(divider, height));
+    save_section_heights(sidebar, next);
+}
+
+/// The divider positions that show the saved heights in the room GTK gives
+/// the panes right now.
+fn section_positions(sidebar: &gtk::ScrolledWindow) -> Option<section_heights::PanePositions> {
+    let slot = section_heights_slot(sidebar)?;
+    let state = sidebar_state(sidebar)?;
+    let visibility = sidebar_visibility(sidebar);
+    let albums_paned = stored_widget::<gtk::Paned>(sidebar, SECTION_PANED_KEY)?;
+    let folder_share = stored_widget::<gtk::Paned>(sidebar, FOLDER_SHARE_PANED_KEY)?;
+    let album_list = stored_widget::<gtk::ListBox>(sidebar, ALBUM_LIST_KEY)?;
+    let share_list = stored_widget::<gtk::ListBox>(sidebar, SHARE_LIST_KEY)?;
+    let shares_expanded = unsafe {
+        sidebar
+            .data::<Rc<Cell<bool>>>(SHARES_EXPANDED_KEY)
+            .is_none_or(|expanded| expanded.as_ref().get())
+    };
+    let state = state.borrow();
+    Some(slot.heights.get().positions(PaneSpace {
+        albums_open: visibility.albums
+            && state.albums_expanded
+            && albums_paned.start_child().is_some(),
+        folders_open: visibility.folders
+            && state.folders_expanded
+            && folder_share.start_child().is_some(),
+        shared_visible: visibility.network_shares,
+        shared_expanded: shares_expanded,
+        albums_default: list_natural_height_for_rows(&album_list, STARTUP_VISIBLE_ALBUM_ROWS),
+        shared_default: list_natural_height_for_rows(&share_list, STARTUP_VISIBLE_SHARE_ROWS),
+        folder_share_max: folder_share.max_position(),
+    }))
+}
+
+/// Coalesce layout passes into one per main-loop turn: GTK reports new
+/// room from inside its allocation, where moving a divider is not allowed.
+fn schedule_section_heights(sidebar: &gtk::ScrolledWindow) {
+    let Some(slot) = section_heights_slot(sidebar) else {
+        return;
+    };
+    if slot.scheduled.replace(true) {
+        return;
+    }
+    let sidebar = sidebar.downgrade();
+    glib::idle_add_local_once(move || {
+        if let Some(sidebar) = sidebar.upgrade() {
+            if let Some(slot) = section_heights_slot(&sidebar) {
+                slot.scheduled.set(false);
+            }
+            apply_section_heights(&sidebar);
+        }
+    });
+}
+
+/// Move each divider to the position that shows the saved heights, unless
+/// the user is dragging it or a section animation owns it. Albums goes
+/// first so GTK squeezes Folders, then Shared, then Albums.
+fn apply_section_heights(sidebar: &gtk::ScrolledWindow) {
+    let Some(positions) = section_positions(sidebar) else {
+        return;
+    };
+    let animating = |key| unsafe {
+        sidebar
+            .data::<Rc<Cell<bool>>>(key)
+            .is_some_and(|flag| flag.as_ref().get())
+    };
+    if let (Some(albums), Some(paned)) = (
+        positions.albums,
+        stored_widget::<gtk::Paned>(sidebar, SECTION_PANED_KEY),
+    ) {
+        let target = paned.min_position().saturating_add(albums);
+        if paned.is_mapped()
+            && !animating(ALBUM_PANE_ANIMATING_KEY)
+            && !divider_dragging(&paned)
+            && paned.position() != target
+        {
+            paned.set_position(target);
+        }
+    }
+    if let (Some(target), Some(paned)) = (
+        positions.folder_share,
+        stored_widget::<gtk::Paned>(sidebar, FOLDER_SHARE_PANED_KEY),
+    ) {
+        if paned.is_mapped()
+            && !animating(FOLDER_PANE_ANIMATING_KEY)
+            && !divider_dragging(&paned)
+            && paned.position() != target
+        {
+            paned.set_position(target);
+        }
+    }
+}
+
+/// The finish step of a section animation: show the saved heights in the
+/// room the section left or took.
+fn after_section_animation(sidebar: &glib::WeakRef<gtk::ScrolledWindow>) -> Rc<dyn Fn()> {
+    let sidebar = sidebar.clone();
+    Rc::new(move || {
+        if let Some(sidebar) = sidebar.upgrade() {
+            schedule_section_heights(&sidebar);
+        }
+    })
+}
+
+/// GtkPaned's own drag gestures: the handle drag, plus the press tracking
+/// it shares with clicks inside the panes.
+fn divider_gestures(paned: &gtk::Paned) -> Vec<gtk::GestureDrag> {
+    let controllers = paned.observe_controllers();
+    (0..controllers.n_items())
+        .filter_map(|index| controllers.item(index))
+        .filter_map(|item| item.downcast::<gtk::GestureDrag>().ok())
+        .collect()
+}
+
+fn divider_dragging(paned: &gtk::Paned) -> bool {
+    divider_gestures(paned)
+        .iter()
+        .any(|gesture| gesture.is_active())
+}
+
+/// Save a section height when a drag of `paned`'s divider ends somewhere
+/// else than it began. A click inside a pane runs the same gesture but
+/// leaves the divider where it was, so it saves nothing.
+fn install_divider_recorder(sidebar: &gtk::ScrolledWindow, paned: &gtk::Paned, divider: Divider) {
+    let index = match divider {
+        Divider::Albums => 0,
+        Divider::Shared => 1,
+    };
+    for gesture in divider_gestures(paned) {
+        let weak_sidebar = sidebar.downgrade();
+        let weak_paned = paned.downgrade();
+        gesture.connect_drag_begin(move |_, _, _| {
+            if let (Some(sidebar), Some(paned)) = (weak_sidebar.upgrade(), weak_paned.upgrade()) {
+                if let Some(slot) = section_heights_slot(&sidebar) {
+                    slot.drag_from[index].set(Some(paned.position()));
+                }
+            }
+        });
+        let weak_sidebar = sidebar.downgrade();
+        let weak_paned = paned.downgrade();
+        gesture.connect_drag_end(move |_, _, _| {
+            let (Some(sidebar), Some(paned)) = (weak_sidebar.upgrade(), weak_paned.upgrade())
+            else {
+                return;
+            };
+            let Some(slot) = section_heights_slot(&sidebar) else {
+                return;
+            };
+            let Some(from) = slot.drag_from[index].take() else {
+                return;
+            };
+            let to = paned.position();
+            let next = match divider {
+                Divider::Albums => {
+                    let min = paned.min_position();
+                    slot.heights.get().dragged(
+                        divider,
+                        from - min,
+                        to - min,
+                        paned.max_position() - min,
+                    )
+                }
+                Divider::Shared => {
+                    slot.heights
+                        .get()
+                        .dragged(divider, from, to, paned.max_position())
+                }
+            };
+            if std::env::var_os("PIC_SIDEBAR_TRACE").is_some() {
+                eprintln!(
+                    "[sidebar] divider {divider:?} drag {from} -> {to}; saved {:?}",
+                    next
+                );
+            }
+            save_section_heights(&sidebar, next);
+        });
+    }
 }
 
 fn cancel_folder_expansion(sidebar: &gtk::ScrolledWindow) -> Option<(Rc<Cell<u64>>, u64)> {
@@ -3214,12 +3355,10 @@ fn schedule_folder_layout(sidebar: &gtk::ScrolledWindow, reveal: Option<FolderRe
         if animating.get() || !revealer.is_child_revealed() {
             return glib::ControlFlow::Continue;
         }
-        if !positioned.get() {
-            let Some(target) = folder_expansion_target(&sidebar, paned.position()) else {
-                return glib::ControlFlow::Continue;
-            };
-            paned.set_position(target);
-            positioned.set(true);
+        // Folders already fills the space Albums and Shared leave, so a
+        // branch never moves a divider (#296); wait one frame for the new
+        // rows' allocation, then scroll them into view.
+        if !positioned.replace(true) {
             return glib::ControlFlow::Continue;
         }
         match reveal {
@@ -4113,9 +4252,100 @@ mod tests {
         window.close();
     }
 
+    /// #296: a squeeze from a shorter window is shown but never saved; the
+    /// saved heights come back when the room returns. Only a drag that ends
+    /// somewhere else saves a height.
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
-    fn folder_expansion_grows_without_hiding_shares_and_scrolls_overflow() {
+    fn section_heights_survive_a_squeeze_and_only_a_drag_saves() {
+        gtk::init().unwrap();
+        let sidebar = expansion_test_sidebar(true);
+        let saved = Rc::new(RefCell::new(Vec::new()));
+        {
+            let saved = saved.clone();
+            connect_section_heights_changed(
+                &sidebar,
+                Rc::new(move |heights| saved.borrow_mut().push(heights)),
+            );
+        }
+        set_section_heights(&sidebar, SectionHeights::saved(Some(150), Some(120)));
+        // The spacer takes room from the sidebar the way a shorter window does.
+        let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let layout = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        layout.append(&spacer);
+        layout.append(&sidebar);
+        let window = gtk::Window::new();
+        window.set_default_size(340, 1000);
+        window.set_child(Some(&layout));
+        window.present();
+        settle_sidebar_layout(&sidebar);
+
+        let albums = stored_widget::<gtk::Paned>(&sidebar, SECTION_PANED_KEY).unwrap();
+        let folder_share = stored_widget::<gtk::Paned>(&sidebar, FOLDER_SHARE_PANED_KEY).unwrap();
+        let folder_scroll =
+            stored_widget::<gtk::ScrolledWindow>(&sidebar, FOLDER_SCROLL_KEY).unwrap();
+        let shown = || {
+            (
+                albums.position() - albums.min_position(),
+                folder_share.max_position() - folder_share.position(),
+            )
+        };
+        assert_eq!(shown(), (150, 120), "saved heights at startup");
+        let roomy_folders = folder_scroll.height();
+
+        // Take all of Folders' spare room and 60 px more.
+        spacer.set_size_request(-1, roomy_folders - FOLDER_MIN_ROWS_HEIGHT + 60);
+        settle_sidebar_layout(&sidebar);
+        let (squeezed_albums, squeezed_shared) = shown();
+        assert!(
+            folder_scroll.height() < roomy_folders,
+            "Folders gives way first: {} -> {}",
+            roomy_folders,
+            folder_scroll.height()
+        );
+        assert!(
+            folder_scroll.height() >= FOLDER_MIN_ROWS_HEIGHT,
+            "Folders keeps its two-row minimum: {}",
+            folder_scroll.height()
+        );
+        assert!(
+            squeezed_shared < 120 && squeezed_shared >= 40 && squeezed_albums == 150,
+            "Shared is squeezed before Albums: albums={squeezed_albums} shared={squeezed_shared}"
+        );
+
+        spacer.set_size_request(-1, 0);
+        settle_sidebar_layout(&sidebar);
+        assert_eq!(
+            shown(),
+            (150, 120),
+            "the room came back, so did the heights"
+        );
+        assert_eq!(folder_scroll.height(), roomy_folders);
+        assert!(saved.borrow().is_empty(), "nothing but a drag saves");
+
+        // A press that does not move the divider saves nothing; one that
+        // does saves the height it ended at.
+        let gesture = divider_gestures(&albums).into_iter().next().unwrap();
+        gesture.emit_by_name::<()>("drag-begin", &[&0.0_f64, &0.0_f64]);
+        gesture.emit_by_name::<()>("drag-end", &[&0.0_f64, &0.0_f64]);
+        assert!(saved.borrow().is_empty(), "a click is not a choice");
+        gesture.emit_by_name::<()>("drag-begin", &[&0.0_f64, &0.0_f64]);
+        albums.set_position(albums.min_position() + 200);
+        gesture.emit_by_name::<()>("drag-end", &[&0.0_f64, &50.0_f64]);
+        assert_eq!(
+            saved.borrow().as_slice(),
+            &[SectionHeights::saved(Some(200), Some(120))]
+        );
+        settle_sidebar_layout(&sidebar);
+        assert_eq!(shown(), (200, 120), "the dragged height stays");
+
+        window.close();
+        settle_sidebar_layout(&sidebar);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn folder_expansion_scrolls_without_moving_dividers() {
         gtk::init().unwrap();
         for with_shares in [false, true] {
             let sidebar = expansion_test_sidebar(with_shares);
@@ -4127,13 +4357,19 @@ mod tests {
             let list = stored_widget::<gtk::ListBox>(&sidebar, FOLDER_LIST_KEY).unwrap();
             let paned = stored_widget::<gtk::Paned>(&sidebar, FOLDER_SHARE_PANED_KEY).unwrap();
             let scroll = stored_widget::<gtk::ScrolledWindow>(&sidebar, FOLDER_SCROLL_KEY).unwrap();
-            paned.set_position(70);
-            settle_sidebar_layout(&sidebar);
             let old_height = scroll.height();
+            let old_position = paned.position();
             set_active_filter(&sidebar, SidebarFilter::Folder(1));
             double_click_folder(&list, 1);
             settle_sidebar_layout(&sidebar);
-            assert!(scroll.height() > old_height + 20, "expansion must grow into spare space: shares={with_shares} old={old_height} new={} pane={} max={} height={} target={:?} rows={} revealed={}", scroll.height(), paned.position(), paned.max_position(), paned.height(), folder_expansion_target(&sidebar, paned.position()), folder_rows(&list).len(), stored_widget::<gtk::Revealer>(&sidebar, FOLDER_REVEALER_KEY).unwrap().is_child_revealed());
+            // #296: Folders already has the space Albums and Shared leave,
+            // so a branch scrolls instead of moving a divider.
+            assert_eq!(
+                (paned.position(), scroll.height()),
+                (old_position, old_height),
+                "a branch must not move the Shared divider: shares={with_shares} rows={}",
+                folder_rows(&list).len()
+            );
             assert_eq!(current_filter(&sidebar), Some(SidebarFilter::Folder(1)));
             assert!(scroll.vadjustment().upper() <= scroll.vadjustment().page_size() + 1.0,
                 "a small expanded branch should fit without dragging: shares={with_shares} upper={} page={} height={} measured={:?} rowsum={}", scroll.vadjustment().upper(), scroll.vadjustment().page_size(), scroll.height(), list.measure(gtk::Orientation::Vertical, scroll.width()), list_natural_height_for_rows(&list, usize::MAX));
@@ -4173,20 +4409,16 @@ mod tests {
                 );
             }
             let expanded_height = scroll.height();
+            let split = paned.position();
+            disclosure_click_folder(&list, 100);
+            settle_sidebar_layout(&sidebar);
+            assert_eq!(paned.position(), split, "collapse must preserve the split");
             disclosure_click_folder(&list, 100);
             settle_sidebar_layout(&sidebar);
             assert_eq!(
-                scroll.height(),
-                expanded_height,
-                "collapse must preserve the split"
-            );
-            paned.set_position(70);
-            settle_sidebar_layout(&sidebar);
-            disclosure_click_folder(&list, 100);
-            settle_sidebar_layout(&sidebar);
-            assert!(
-                scroll.height() > 70,
-                "the disclosure arrow must also grow the pane"
+                paned.position(),
+                split,
+                "the disclosure arrow scrolls too; it never moves a divider"
             );
 
             // A collapsed shares section should release its viewport to Folders.
@@ -4271,9 +4503,6 @@ mod tests {
         window.set_child(Some(&sidebar));
         window.present();
         settle_sidebar_layout(&sidebar);
-        let paned = stored_widget::<gtk::Paned>(&sidebar, FOLDER_SHARE_PANED_KEY).unwrap();
-        paned.set_position(70);
-        settle_sidebar_layout(&sidebar);
         // GTK can finish the revealer before the native pane animation (for
         // example with animations disabled). Exercise that timing deterministically.
         stored_widget::<gtk::Revealer>(&sidebar, FOLDER_REVEALER_KEY)
@@ -4289,7 +4518,7 @@ mod tests {
         let scroll = stored_widget::<gtk::ScrolledWindow>(&sidebar, FOLDER_SCROLL_KEY).unwrap();
         assert!(
             scroll.height() > 100,
-            "an interrupted section animation must not overwrite branch growth: height={}",
+            "an interrupted section animation must still leave Folders the remaining room: height={}",
             scroll.height()
         );
         window.close();

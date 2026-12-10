@@ -14,7 +14,10 @@ use super::sidebar_presentation::{
     clamp_compact_rail_width, compact_rail_shows_labels, COMPACT_RAIL_MIN_WIDTH,
 };
 use super::{SIDEBAR_COLLAPSED_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH};
-use crate::{db, sidebar::SidebarFilter};
+use crate::{
+    db,
+    sidebar::{SectionHeights, SidebarFilter},
+};
 
 pub(super) const LAST_VIEW_SETTING_KEY: &str = "last-view";
 pub(super) const LAST_VIEW_PHOTO_ID_SETTING_KEY: &str = "last-view-photo-id";
@@ -27,6 +30,9 @@ pub(super) const WINDOW_MAXIMIZED_SETTING_KEY: &str = "window-maximized";
 pub(super) const SIDEBAR_WIDTH_FRACTION_SETTING_KEY: &str = "sidebar-width-fraction";
 pub(super) const PROPERTIES_WIDTH_FRACTION_SETTING_KEY: &str = "properties-width-fraction";
 pub(super) const SIDEBAR_COLLAPSED_WIDTH_SETTING_KEY: &str = "sidebar-collapsed-width";
+// The Albums and Shared section heights the user dragged to (#296).
+const SIDEBAR_ALBUMS_HEIGHT_SETTING_KEY: &str = "sidebar-albums-height";
+const SIDEBAR_SHARED_HEIGHT_SETTING_KEY: &str = "sidebar-shared-height";
 // v2 reset the former 120 px default once; thereafter the chosen compact
 // width persists independently from the normal sidebar.
 const COMPACT_SIDEBAR_WIDTH_SETTING_KEY: &str = "compact-sidebar-width-v2";
@@ -114,6 +120,8 @@ pub(super) enum SessionChange {
     CollapsedWidth(f64),
     CompactWidth(f64),
     PropertiesFraction(f64),
+    /// A section divider drag ended (or Reveal All chose a height).
+    SectionHeights(SectionHeights),
     Leave(LeaveSnapshot),
 }
 
@@ -135,6 +143,7 @@ pub(super) struct SessionState {
     pub collapsed_width: f64,
     pub compact_width: f64,
     pub properties_fraction: f64,
+    pub section_heights: SectionHeights,
 }
 
 impl SessionState {
@@ -171,6 +180,10 @@ impl SessionState {
             properties_fraction: length(store, PROPERTIES_WIDTH_FRACTION_SETTING_KEY)
                 .unwrap_or(DEFAULT_PROPERTIES_FRACTION)
                 .clamp(0.10, 0.55),
+            section_heights: SectionHeights::saved(
+                parsed(store, SIDEBAR_ALBUMS_HEIGHT_SETTING_KEY),
+                parsed(store, SIDEBAR_SHARED_HEIGHT_SETTING_KEY),
+            ),
         }
     }
 
@@ -264,6 +277,15 @@ pub(super) fn record(store: &impl SessionStore, change: SessionChange) -> Result
         }
         SessionChange::PropertiesFraction(fraction) => {
             store.set(PROPERTIES_WIDTH_FRACTION_SETTING_KEY, &fraction.to_string())
+        }
+        SessionChange::SectionHeights(heights) => {
+            let albums = heights.albums.map_or(Ok(()), |height| {
+                store.set(SIDEBAR_ALBUMS_HEIGHT_SETTING_KEY, &height.to_string())
+            });
+            let shared = heights.shared.map_or(Ok(()), |height| {
+                store.set(SIDEBAR_SHARED_HEIGHT_SETTING_KEY, &height.to_string())
+            });
+            albums.and(shared)
         }
         SessionChange::Leave(leave) => record_leave(store, leave),
     }
@@ -420,6 +442,35 @@ mod tests {
         assert_eq!(state.collapsed_width, SIDEBAR_COLLAPSED_DEFAULT_WIDTH);
         assert_eq!(state.compact_width, COMPACT_RAIL_MIN_WIDTH);
         assert_eq!(state.properties_fraction, 0.25);
+        assert_eq!(state.section_heights, SectionHeights::default());
+    }
+
+    #[test]
+    fn section_heights_round_trip_and_unset_ones_stay_unset() {
+        let store = MemoryStore::default();
+        record(
+            &store,
+            SessionChange::SectionHeights(SectionHeights::saved(Some(240), None)),
+        )
+        .unwrap();
+        assert_eq!(
+            store.values.borrow().len(),
+            1,
+            "an unset height writes nothing"
+        );
+        assert_eq!(
+            SessionState::load(&store).section_heights,
+            SectionHeights::saved(Some(240), None)
+        );
+
+        let store = MemoryStore::with(&[
+            (SIDEBAR_ALBUMS_HEIGHT_SETTING_KEY, "-3"),
+            (SIDEBAR_SHARED_HEIGHT_SETTING_KEY, "not a number"),
+        ]);
+        assert_eq!(
+            SessionState::load(&store).section_heights,
+            SectionHeights::saved(Some(0), None)
+        );
     }
 
     #[test]

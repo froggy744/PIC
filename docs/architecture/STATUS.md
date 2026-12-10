@@ -49,6 +49,7 @@ Each waits for an explicit request from the owner. Their write-ups are in [`STAT
 
 ## Open follow-ups (not release blockers)
 
+- **Sidebar section heights (#296), in progress** on `feature/sidebar-296-v2` (2026-12-10, owner asked). Albums and Shared keep the height the user dragged to, Folders takes the rest (two-row minimum), and the heights are saved per library. Only a divider drag end (or Albums Reveal All) saves; restore, resize and library switches only re-show them. Pure module `src/sidebar/section_heights.rs`; replaces the abandoned `feature/sidebar-296` (pointer hit-testing). Changed behaviour: a Folders branch expansion scrolls instead of moving the Shared divider.
 Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-completed.md) ("Release stability, #282 follow-ups").
 
 - **RAW (#282), open limitations** (debug build, 24 MP Z 5 NEF unless noted):

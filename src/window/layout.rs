@@ -673,6 +673,26 @@
         },
         sidebar::SidebarVisibility::from_connection(&connection.borrow()),
     );
+    // Albums and Shared section heights the user dragged to (#296); the
+    // connection is the current library's, also after a library switch.
+    sidebar::set_section_heights(
+        &sidebar,
+        SessionState::load(&*connection.borrow()).section_heights,
+    );
+    {
+        let connection = connection.clone();
+        sidebar::connect_section_heights_changed(
+            &sidebar,
+            Rc::new(move |heights| {
+                if let Err(error) = record_session(
+                    &*connection.borrow(),
+                    SessionChange::SectionHeights(heights),
+                ) {
+                    eprintln!("Could not save sidebar section heights: {error}");
+                }
+            }),
+        );
+    }
     crate::startup_trace::mark("sidebar_widgets_done", Some(sidebar_started));
     {
         let gallery_for_tab = gallery.clone();

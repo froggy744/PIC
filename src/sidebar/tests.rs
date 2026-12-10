@@ -559,6 +559,75 @@ fn tab_jumps_to_the_grid_and_shift_tab_steps_through_sections() {
     settle_sidebar_layout(&sidebar);
 }
 
+/// Left and Right only move within the folder tree: opening or closing a
+/// branch rebuilds the rows, and focus stays on the folder's new row, so
+/// the next arrow is still the sidebar's and never reaches the grid.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn left_and_right_keep_focus_in_the_folder_tree() {
+    gtk::init().unwrap();
+    let sidebar = expansion_test_sidebar(false);
+    let grid = gtk::Button::with_label("grid");
+    let layout = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    layout.append(&sidebar);
+    layout.append(&grid);
+    let window = gtk::Window::new();
+    window.set_default_size(700, 1000);
+    window.set_child(Some(&layout));
+    window.present();
+    settle_sidebar_layout(&sidebar);
+
+    let folders = stored_widget::<gtk::ListBox>(&sidebar, FOLDER_LIST_KEY).unwrap();
+    let none = gtk::gdk::ModifierType::empty();
+    let row = |id| row_for_filter(&folders, SidebarFilter::Folder(id)).unwrap();
+    let expanded = |id| {
+        sidebar_state(&sidebar)
+            .unwrap()
+            .borrow()
+            .expanded_folders
+            .contains(&id)
+    };
+    let press = |key| {
+        let propagation = handle_keyboard_navigation(&sidebar, key, none);
+        assert_eq!(
+            propagation,
+            glib::Propagation::Stop,
+            "{key:?} stays in the sidebar"
+        );
+    };
+    set_active_filter(&sidebar, SidebarFilter::Folder(1));
+    row(1).grab_focus();
+
+    // Right on a closed folder opens it and stays on it.
+    press(gtk::gdk::Key::Right);
+    assert!(expanded(1));
+    assert_eq!(
+        focused_navigation_row(&sidebar),
+        Some(row(1)),
+        "Right opens, focus stays"
+    );
+    // Right on an open folder steps to its first subfolder.
+    press(gtk::gdk::Key::Right);
+    assert_eq!(focused_navigation_row(&sidebar), Some(row(2)));
+    // Right on a folder without subfolders does nothing.
+    press(gtk::gdk::Key::Right);
+    assert_eq!(focused_navigation_row(&sidebar), Some(row(2)));
+    // Left goes to the parent, then closes it and stays on it.
+    press(gtk::gdk::Key::Left);
+    assert_eq!(focused_navigation_row(&sidebar), Some(row(1)));
+    press(gtk::gdk::Key::Left);
+    assert!(!expanded(1));
+    assert_eq!(
+        focused_navigation_row(&sidebar),
+        Some(row(1)),
+        "Left closes, focus stays"
+    );
+    assert!(!grid.has_focus());
+
+    window.close();
+    settle_sidebar_layout(&sidebar);
+}
+
 /// Collapsed sections come back collapsed at startup without being
 /// saved again, and expanding them returns their saved heights.
 #[test]

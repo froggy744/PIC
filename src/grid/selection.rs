@@ -1728,9 +1728,10 @@ impl Gallery {
             let Some(row) = self.folder_header_row_for_target(folder_id) else {
                 return false;
             };
+            // Scroll only: keyboard focus stays where it is (see
+            // SectionedFolderView::scroll_to_index_smooth).
             self.folder_root
-                .scroll_to(row, gtk::ListScrollFlags::FOCUS, None);
-            self.folder_root.grab_focus();
+                .scroll_to(row, gtk::ListScrollFlags::NONE, None);
         } else {
             self.root.scroll_to(
                 photo_position as u32,

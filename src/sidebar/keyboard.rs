@@ -124,12 +124,21 @@ pub(super) fn handle_keyboard_navigation(
                 return glib::Propagation::Proceed;
             };
             let expanded = state.borrow().expanded_folders.contains(&folder.id);
+            // Opening or closing a branch rebuilds the rows, dropping the
+            // focused one: focus the folder's new row, so the next arrow
+            // stays in the tree instead of going to the grid.
+            let focus_folder = || {
+                if let Some(row) = row_for_filter(&list, SidebarFilter::Folder(folder.id)) {
+                    focus_row(&list, &row);
+                }
+            };
 
             if key == gtk::gdk::Key::Right {
                 if has_children && !expanded {
                     state.borrow_mut().expanded_folders.insert(folder.id);
                     rebuild_folder_list_from_rows(&list, &state);
                     set_active_filter(scrolled, SidebarFilter::Folder(folder.id));
+                    focus_folder();
                 } else if has_children {
                     let visible_rows = folder_rows(&list);
                     if let Some(child) = visible_rows
@@ -145,6 +154,7 @@ pub(super) fn handle_keyboard_navigation(
                 state.borrow_mut().expanded_folders.remove(&folder.id);
                 rebuild_folder_list_from_rows(&list, &state);
                 set_active_filter(scrolled, SidebarFilter::Folder(folder.id));
+                focus_folder();
             } else if let Some(parent_id) = folder.parent_id {
                 if let Some(parent) = rows.iter().find(|candidate| unsafe {
                     candidate

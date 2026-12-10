@@ -2232,14 +2232,8 @@ impl SectionedFolderView {
             return false;
         }
 
-        if let Some(photo_id) = self
-            .current_photos
-            .borrow()
-            .get(index as usize)
-            .map(PhotoObject::id)
-        {
-            self.focus_photo(photo_id);
-        }
+        // Keyboard focus stays where it is: a folder chosen in the sidebar
+        // keeps the arrows in the folder tree (Tab moves to the photos).
 
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!(
@@ -2967,6 +2961,99 @@ mod section_lookup_tests {
                 (adjustment.upper() - adjustment.page_size()).max(adjustment.lower())
                     + adjustment.page_size() * 0.5);
         assert!((actual_center - expected_center).abs() <= 1.0);
+        window.close();
+    }
+
+    /// Opening a folder scrolls the stream to it but leaves keyboard focus
+    /// where it is: after a sidebar folder row is chosen, the arrows still
+    /// move in the folder tree, as in every other layout.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn folder_scroll_leaves_keyboard_focus_where_it_is() {
+        fn settle(milliseconds: u64) {
+            let context = glib::MainContext::default();
+            let until = Instant::now() + std::time::Duration::from_millis(milliseconds);
+            while Instant::now() < until {
+                while context.pending() {
+                    context.iteration(false);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+
+        gtk::init().unwrap();
+        let gallery = Rc::new(Gallery::new(
+            &[],
+            120,
+            |_| {},
+            |_, _, _| {},
+            |_, _, _, _| {},
+            |_, _| {},
+            |_| {},
+        ));
+        gallery.group_mode.set(GroupMode::Folder);
+        gallery.current_photos.replace(
+            (0..400_i64)
+                .map(|id| {
+                    let (folder_id, folder_path) = if id < 200 {
+                        (7_i64, "/focus/a")
+                    } else {
+                        (8_i64, "/focus/b")
+                    };
+                    glib::Object::builder::<PhotoObject>()
+                        .property("id", id + 1)
+                        .property("path", format!("{folder_path}/photo-{id}.jpg"))
+                        .property("filename", format!("photo-{id:04}.jpg"))
+                        .property("folder-id", folder_id)
+                        .property("folder-path", folder_path)
+                        .property("original-available", true)
+                        .build()
+                })
+                .collect(),
+        );
+        let folder = |id, path: &str| crate::db::Folder {
+            id,
+            path: path.to_owned(),
+            name: path.rsplit('/').next().unwrap().to_owned(),
+            parent_id: None,
+            imported_root: true,
+            watched: false,
+            photo_count: 200,
+            subfolder_count: 0,
+            available: true,
+        };
+        gallery.set_folder_catalog(&[folder(7, "/focus/a"), folder(8, "/focus/b")], &[7, 8]);
+        gallery.rebuild_group_ranges();
+        gallery.sectioned_folder.refresh_model();
+
+        let sidebar_row = gtk::Button::with_label("sidebar folder row");
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&gallery.folder_sectioned_root)
+            .hexpand(true)
+            .build();
+        gallery.attach_sectioned_folder_scroll(&scroll);
+        let layout = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        layout.append(&sidebar_row);
+        layout.append(&scroll);
+        let window = gtk::Window::builder()
+            .default_width(900)
+            .default_height(650)
+            .child(&layout)
+            .build();
+        window.present();
+        settle(200);
+        assert!(sidebar_row.grab_focus());
+
+        assert!(gallery.scroll_to_folder(8, "/focus/b"));
+        settle(100);
+        assert!(
+            scroll.vadjustment().value() > 0.0,
+            "the stream scrolled to the folder"
+        );
+        assert!(
+            sidebar_row.has_focus(),
+            "the folder scroll kept keyboard focus where it was"
+        );
         window.close();
     }
 

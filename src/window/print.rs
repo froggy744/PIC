@@ -726,8 +726,7 @@ fn build_print_options(
 
     page.add(&page_group);
 
-    // Layout: how many prints share a page, one row each with a small
-    // picture of the arrangement and a check on the chosen one.
+    // Layout: how many prints share a page, arranged in two compact columns.
     let layout_group = adw::PreferencesGroup::new();
     layout_group.set_title("Layout");
     let layout_checks: Rc<Vec<gtk::Image>> = Rc::new(
@@ -746,9 +745,14 @@ fn build_print_options(
     };
     show_layout(extras.borrow().per_page.clamp(1, 4));
     let show_layout = Rc::new(show_layout);
-    for (check, (count, title)) in layout_checks.iter().zip(PRINT_LAYOUTS) {
+    let layout_grid = gtk::Grid::new();
+    layout_grid.set_column_spacing(8);
+    layout_grid.set_row_spacing(6);
+    layout_grid.set_column_homogeneous(true);
+    for (index, (check, (count, title))) in layout_checks.iter().zip(PRINT_LAYOUTS).enumerate() {
         let row = adw::ActionRow::new();
         row.set_title(title);
+        row.set_hexpand(true);
         row.set_activatable(true);
         row.add_prefix(&layout_icon(*count));
         row.add_suffix(check);
@@ -763,8 +767,9 @@ fn build_print_options(
             show_layout(count);
             redraw();
         });
-        layout_group.add(&row);
+        layout_grid.attach(&row, (index % 2) as i32, (index / 2) as i32, 1, 1);
     }
+    layout_group.add(&layout_grid);
     page.add(&layout_group);
 
     // Photo

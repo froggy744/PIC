@@ -6018,6 +6018,7 @@ fn start_photo_export_single(
                     sidebar::SidebarVisibility::from_connection(&connection.borrow()),
                 );
                 sidebar::set_section_heights(sidebar, new_session.section_heights);
+                sidebar::set_sections_open(sidebar, new_session.sections_open);
             }
             // After the connection swap and the rating reset: nothing counted
             // for the old library lands, and the home counts the new one.

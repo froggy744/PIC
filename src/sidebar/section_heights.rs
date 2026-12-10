@@ -20,6 +20,27 @@ pub(crate) struct SectionHeights {
     pub(crate) shared: Option<i32>,
 }
 
+/// Which sections are expanded (rows shown) or collapsed to their heading.
+/// Collapsing never touches [`SectionHeights`]: expanding returns to them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SectionsOpen {
+    pub(crate) library: bool,
+    pub(crate) albums: bool,
+    pub(crate) folders: bool,
+    pub(crate) shared: bool,
+}
+
+impl Default for SectionsOpen {
+    fn default() -> Self {
+        Self {
+            library: true,
+            albums: true,
+            folders: true,
+            shared: true,
+        }
+    }
+}
+
 /// One of the two section dividers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Divider {

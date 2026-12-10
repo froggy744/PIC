@@ -9,6 +9,7 @@ use crate::db::{Album, Folder, SidebarCounts};
 
 mod section_heights;
 pub(crate) use section_heights::SectionHeights;
+pub(crate) use section_heights::SectionsOpen;
 use section_heights::{Divider, PaneSpace};
 
 thread_local! {
@@ -306,12 +307,12 @@ pub fn build(
     library_revealer.set_child(Some(&library_list));
     root.append(&library_revealer);
 
-    {
+    let set_library_expanded: Rc<dyn Fn(bool)> = {
         let state = state.clone();
         let revealer = library_revealer.clone();
         let indicator = library_indicator.clone();
-        library_indicator.connect_clicked(move |_| {
-            let expanded = !state.borrow().library_expanded;
+        let sidebar = outer.downgrade();
+        Rc::new(move |expanded| {
             state.borrow_mut().library_expanded = expanded;
             revealer.set_reveal_child(expanded);
             set_sidebar_action_icon(
@@ -322,30 +323,31 @@ pub fn build(
                     "pan-end-symbolic"
                 },
             );
+            if let Some(sidebar) = sidebar.upgrade() {
+                sections_open_changed(&sidebar);
+            }
+        })
+    };
+    {
+        let state = state.clone();
+        let set_expanded = set_library_expanded.clone();
+        library_indicator.connect_clicked(move |_| {
+            let expanded = !state.borrow().library_expanded;
+            set_expanded(expanded);
         });
     }
 
     // Double-click anywhere on the Library heading to collapse/expand.
     {
         let state = state.clone();
-        let revealer = library_revealer.clone();
-        let indicator = library_indicator.clone();
+        let set_expanded = set_library_expanded.clone();
         let double_click = gtk::GestureClick::new();
         double_click.set_button(1);
         double_click.set_propagation_phase(gtk::PropagationPhase::Capture);
         double_click.connect_pressed(move |gesture, n_press, _, _| {
             if n_press == 2 {
                 let expanded = !state.borrow().library_expanded;
-                state.borrow_mut().library_expanded = expanded;
-                revealer.set_reveal_child(expanded);
-                set_sidebar_action_icon(
-                    &indicator,
-                    if expanded {
-                        "pan-down-symbolic"
-                    } else {
-                        "pan-end-symbolic"
-                    },
-                );
+                set_expanded(expanded);
                 gesture.set_state(gtk::EventSequenceState::Claimed);
             }
         });
@@ -484,6 +486,7 @@ pub fn build(
             // to its saved height. Folders takes the difference.
             if let Some(sidebar) = sidebar.upgrade() {
                 schedule_section_heights(&sidebar);
+                sections_open_changed(&sidebar);
             }
             set_sidebar_action_icon(
                 &indicator,
@@ -618,6 +621,9 @@ pub fn build(
             }
 
             state.borrow_mut().albums_expanded = expanded;
+            if let Some(sidebar) = sidebar.upgrade() {
+                sections_open_changed(&sidebar);
+            }
             set_sidebar_action_icon(
                 &indicator,
                 if expanded {
@@ -753,6 +759,9 @@ pub fn build(
             }
 
             state.borrow_mut().folders_expanded = expanded;
+            if let Some(sidebar) = sidebar.upgrade() {
+                sections_open_changed(&sidebar);
+            }
             set_sidebar_action_icon(
                 &indicator,
                 if expanded {
@@ -975,7 +984,18 @@ pub fn build(
         outer.set_data(FOLDER_MODE_TOGGLE_KEY, folder_mode_toggle);
         outer.set_data(FOLDER_MODE_CHANGED_KEY, on_folder_display_mode_changed);
         outer.set_data(FOLDER_SHARE_PANED_KEY, folder_share_paned);
-        outer.set_data(SECTION_HEIGHTS_KEY, Rc::new(SectionHeightsSlot::default()));
+        outer.set_data(
+            SECTION_HEIGHTS_KEY,
+            Rc::new(SectionHeightsSlot {
+                setters: Some(SectionSetters {
+                    library: set_library_expanded,
+                    albums: set_albums_expanded.clone(),
+                    folders: set_folders_expanded.clone(),
+                    shared: set_shares_expanded.clone(),
+                }),
+                ..SectionHeightsSlot::default()
+            }),
+        );
         outer.set_data(ALBUM_PANE_ANIMATING_KEY, album_pane_animating);
         outer.set_data(SHARES_EXPANDED_KEY, shares_expanded.clone());
         outer.set_data(FOLDER_PANE_ANIMATING_KEY, folder_pane_animating);
@@ -1926,6 +1946,7 @@ pub fn scroll_to_folder(scrolled: &gtk::ScrolledWindow, folder_id: i64) {
     // Rebuild synchronously if needed; focus and scrolling wait for allocation below.
     set_folder_display_mode(scrolled, FolderDisplayMode::Tree);
     state.borrow_mut().folders_expanded = true;
+    sections_open_changed(scrolled);
     if let Some(paned) = stored_widget::<gtk::Paned>(scrolled, FOLDER_SHARE_PANED_KEY) {
         if paned.start_child().is_none() {
             if let Some(revealer) = stored_widget::<gtk::Revealer>(scrolled, FOLDER_REVEALER_KEY) {
@@ -3074,6 +3095,20 @@ struct SectionHeightsSlot {
     scheduled: Cell<bool>,
     /// Divider position when the current drag began, per divider.
     drag_from: [Cell<Option<i32>>; 2],
+    /// Who to tell when a section is expanded or collapsed.
+    on_open_change: RefCell<Option<Rc<dyn Fn(SectionsOpen)>>>,
+    /// Set while saved expand states are being shown, so they are not
+    /// reported back as new choices.
+    restoring: Cell<bool>,
+    setters: Option<SectionSetters>,
+}
+
+/// The sections' own expand/collapse steps (the ones their headings use).
+struct SectionSetters {
+    library: Rc<dyn Fn(bool)>,
+    albums: Rc<dyn Fn(bool)>,
+    folders: Rc<dyn Fn(bool)>,
+    shared: Rc<dyn Fn(bool)>,
 }
 
 fn section_heights_slot(sidebar: &gtk::ScrolledWindow) -> Option<Rc<SectionHeightsSlot>> {
@@ -3101,6 +3136,63 @@ pub(crate) fn connect_section_heights_changed(
 ) {
     if let Some(slot) = section_heights_slot(sidebar) {
         slot.on_change.replace(Some(on_change));
+    }
+}
+
+/// Show one library's saved expand states through the sections' own
+/// steps. Collapsing keeps each section's saved height for its return.
+pub(crate) fn set_sections_open(sidebar: &gtk::ScrolledWindow, open: SectionsOpen) {
+    let Some(slot) = section_heights_slot(sidebar) else {
+        return;
+    };
+    let Some(setters) = slot.setters.as_ref() else {
+        return;
+    };
+    slot.restoring.set(true);
+    (setters.library)(open.library);
+    (setters.albums)(open.albums);
+    (setters.folders)(open.folders);
+    (setters.shared)(open.shared);
+    slot.restoring.set(false);
+}
+
+/// Call `on_change` whenever the user expands or collapses a section.
+pub(crate) fn connect_sections_open_changed(
+    sidebar: &gtk::ScrolledWindow,
+    on_change: Rc<dyn Fn(SectionsOpen)>,
+) {
+    if let Some(slot) = section_heights_slot(sidebar) {
+        slot.on_open_change.replace(Some(on_change));
+    }
+}
+
+fn sections_open_changed(sidebar: &gtk::ScrolledWindow) {
+    let Some(slot) = section_heights_slot(sidebar) else {
+        return;
+    };
+    if slot.restoring.get() {
+        return;
+    }
+    let Some(state) = sidebar_state(sidebar) else {
+        return;
+    };
+    let shared = unsafe {
+        sidebar
+            .data::<Rc<Cell<bool>>>(SHARES_EXPANDED_KEY)
+            .is_none_or(|expanded| expanded.as_ref().get())
+    };
+    let open = {
+        let state = state.borrow();
+        SectionsOpen {
+            library: state.library_expanded,
+            albums: state.albums_expanded,
+            folders: state.folders_expanded,
+            shared,
+        }
+    };
+    let on_change = slot.on_open_change.borrow().clone();
+    if let Some(on_change) = on_change {
+        on_change(open);
     }
 }
 
@@ -3296,6 +3388,24 @@ fn install_divider_recorder(sidebar: &gtk::ScrolledWindow, paned: &gtk::Paned, d
                 );
             }
             save_section_heights(&sidebar, next);
+        });
+    }
+    // The keyboard moves the divider too (F8 focuses it, the arrow keys move
+    // it, Enter accepts, Escape cancels). Each step is a choice, saved after
+    // GtkPaned's own handler; returning whether the divider has focus keeps
+    // GTK's answer for the key.
+    for signal in ["move-handle", "accept-position", "cancel-position"] {
+        let weak_sidebar = sidebar.downgrade();
+        paned.connect_local(signal, true, move |values| {
+            let paned = values[0].get::<gtk::Paned>().ok()?;
+            if let Some(sidebar) = weak_sidebar.upgrade() {
+                let height = match divider {
+                    Divider::Albums => paned.position() - paned.min_position(),
+                    Divider::Shared => paned.max_position() - paned.position(),
+                };
+                choose_section_height(&sidebar, divider, height);
+            }
+            Some(paned.is_focus().to_value())
         });
     }
 }
@@ -3722,7 +3832,9 @@ fn animate_sidebar_pane_position(
     animating: Rc<Cell<bool>>,
     on_complete: Option<Rc<dyn Fn()>>,
 ) {
-    if from == to {
+    // A pane that is not on screen (a collapsed section restored at
+    // startup) has nothing to animate: go straight to the end.
+    if from == to || !paned.is_mapped() {
         if generation.get() == expected_generation {
             paned.set_position(to);
             animating.set(false);
@@ -4338,6 +4450,142 @@ mod tests {
         );
         settle_sidebar_layout(&sidebar);
         assert_eq!(shown(), (200, 120), "the dragged height stays");
+
+        window.close();
+        settle_sidebar_layout(&sidebar);
+    }
+
+    /// Collapsed sections come back collapsed at startup without being
+    /// saved again, and expanding them returns their saved heights.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn collapsed_sections_restore_and_keep_their_heights() {
+        gtk::init().unwrap();
+        let sidebar = expansion_test_sidebar(true);
+        set_section_heights(&sidebar, SectionHeights::saved(Some(100), Some(120)));
+        // As at startup: shown before the change handler is connected.
+        set_sections_open(
+            &sidebar,
+            SectionsOpen {
+                library: false,
+                albums: false,
+                folders: true,
+                shared: false,
+            },
+        );
+        let reported = Rc::new(RefCell::new(Vec::new()));
+        {
+            let reported = reported.clone();
+            connect_sections_open_changed(
+                &sidebar,
+                Rc::new(move |open| reported.borrow_mut().push(open)),
+            );
+        }
+        let window = gtk::Window::new();
+        window.set_default_size(340, 1000);
+        window.set_child(Some(&sidebar));
+        window.present();
+        settle_sidebar_layout(&sidebar);
+
+        let albums = stored_widget::<gtk::Paned>(&sidebar, SECTION_PANED_KEY).unwrap();
+        let folder_share = stored_widget::<gtk::Paned>(&sidebar, FOLDER_SHARE_PANED_KEY).unwrap();
+        let library = stored_widget::<gtk::Revealer>(&sidebar, LIBRARY_REVEALER_KEY).unwrap();
+        let share_list = stored_widget::<gtk::ListBox>(&sidebar, SHARE_LIST_KEY).unwrap();
+        let shares = share_list
+            .ancestor(gtk::Revealer::static_type())
+            .unwrap()
+            .downcast::<gtk::Revealer>()
+            .unwrap();
+        assert!(!library.reveals_child(), "Library restored collapsed");
+        assert!(albums.start_child().is_none(), "Albums restored collapsed");
+        assert!(!shares.reveals_child(), "Shared restored collapsed");
+        assert!(
+            folder_share.start_child().is_some(),
+            "Folders restored open"
+        );
+        assert!(reported.borrow().is_empty(), "restoring saves nothing");
+
+        stored_widget::<gtk::Button>(&sidebar, ALBUM_INDICATOR_KEY)
+            .unwrap()
+            .emit_clicked();
+        // settle_sidebar_layout follows the Folders animation only.
+        pump_sidebar_frames(u64::from(ALBUM_PANE_ANIMATION_MS) + 150);
+        settle_sidebar_layout(&sidebar);
+        assert_eq!(
+            albums.position() - albums.min_position(),
+            100,
+            "Albums returns to its saved height"
+        );
+        let share_heading = stored_widget::<gtk::Box>(&sidebar, SHARE_SECTION_KEY)
+            .unwrap()
+            .first_child()
+            .unwrap();
+        share_heading
+            .last_child()
+            .unwrap()
+            .downcast::<gtk::Button>()
+            .unwrap()
+            .emit_clicked();
+        settle_sidebar_layout(&sidebar);
+        assert_eq!(
+            folder_share.max_position() - folder_share.position(),
+            120,
+            "Shared returns to its saved height"
+        );
+        assert_eq!(
+            reported.borrow().last(),
+            Some(&SectionsOpen {
+                library: false,
+                albums: true,
+                folders: true,
+                shared: true,
+            }),
+            "each expand is saved"
+        );
+
+        window.close();
+        settle_sidebar_layout(&sidebar);
+    }
+
+    /// A divider moved with the keyboard (F8, arrow keys) is a choice too.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn a_keyboard_divider_move_is_saved() {
+        gtk::init().unwrap();
+        let sidebar = expansion_test_sidebar(true);
+        set_section_heights(&sidebar, SectionHeights::saved(Some(100), Some(120)));
+        let saved = Rc::new(RefCell::new(Vec::new()));
+        {
+            let saved = saved.clone();
+            connect_section_heights_changed(
+                &sidebar,
+                Rc::new(move |heights| saved.borrow_mut().push(heights)),
+            );
+        }
+        let window = gtk::Window::new();
+        window.set_default_size(340, 1000);
+        window.set_child(Some(&sidebar));
+        window.present();
+        settle_sidebar_layout(&sidebar);
+
+        let albums = stored_widget::<gtk::Paned>(&sidebar, SECTION_PANED_KEY).unwrap();
+        albums.set_focusable(true);
+        albums.grab_focus();
+        assert!(albums.is_focus(), "the divider takes keyboard focus");
+        let handled = albums.emit_by_name::<bool>("move-handle", &[&gtk::ScrollType::StepDown]);
+        assert!(handled, "GTK still answers for the key");
+        let moved = albums.position() - albums.min_position();
+        assert_ne!(moved, 100, "the arrow key moved the divider");
+        assert_eq!(
+            saved.borrow().last(),
+            Some(&SectionHeights::saved(Some(moved), Some(120)))
+        );
+        settle_sidebar_layout(&sidebar);
+        assert_eq!(
+            albums.position() - albums.min_position(),
+            moved,
+            "the keyboard height stays"
+        );
 
         window.close();
         settle_sidebar_layout(&sidebar);

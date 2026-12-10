@@ -16,7 +16,7 @@ use super::sidebar_presentation::{
 use super::{SIDEBAR_COLLAPSED_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH};
 use crate::{
     db,
-    sidebar::{SectionHeights, SidebarFilter},
+    sidebar::{SectionHeights, SectionsOpen, SidebarFilter},
 };
 
 pub(super) const LAST_VIEW_SETTING_KEY: &str = "last-view";
@@ -33,6 +33,11 @@ pub(super) const SIDEBAR_COLLAPSED_WIDTH_SETTING_KEY: &str = "sidebar-collapsed-
 // The Albums and Shared section heights the user dragged to (#296).
 const SIDEBAR_ALBUMS_HEIGHT_SETTING_KEY: &str = "sidebar-albums-height";
 const SIDEBAR_SHARED_HEIGHT_SETTING_KEY: &str = "sidebar-shared-height";
+// Which sidebar sections are expanded ("false" when collapsed).
+const SIDEBAR_LIBRARY_EXPANDED_SETTING_KEY: &str = "sidebar-library-expanded";
+const SIDEBAR_ALBUMS_EXPANDED_SETTING_KEY: &str = "sidebar-albums-expanded";
+const SIDEBAR_FOLDERS_EXPANDED_SETTING_KEY: &str = "sidebar-folders-expanded";
+const SIDEBAR_SHARED_EXPANDED_SETTING_KEY: &str = "sidebar-shared-expanded";
 // v2 reset the former 120 px default once; thereafter the chosen compact
 // width persists independently from the normal sidebar.
 const COMPACT_SIDEBAR_WIDTH_SETTING_KEY: &str = "compact-sidebar-width-v2";
@@ -122,6 +127,8 @@ pub(super) enum SessionChange {
     PropertiesFraction(f64),
     /// A section divider drag ended (or Reveal All chose a height).
     SectionHeights(SectionHeights),
+    /// A section was expanded or collapsed.
+    SectionsOpen(SectionsOpen),
     Leave(LeaveSnapshot),
 }
 
@@ -144,6 +151,7 @@ pub(super) struct SessionState {
     pub compact_width: f64,
     pub properties_fraction: f64,
     pub section_heights: SectionHeights,
+    pub sections_open: SectionsOpen,
 }
 
 impl SessionState {
@@ -184,6 +192,12 @@ impl SessionState {
                 parsed(store, SIDEBAR_ALBUMS_HEIGHT_SETTING_KEY),
                 parsed(store, SIDEBAR_SHARED_HEIGHT_SETTING_KEY),
             ),
+            sections_open: SectionsOpen {
+                library: expanded(store, SIDEBAR_LIBRARY_EXPANDED_SETTING_KEY),
+                albums: expanded(store, SIDEBAR_ALBUMS_EXPANDED_SETTING_KEY),
+                folders: expanded(store, SIDEBAR_FOLDERS_EXPANDED_SETTING_KEY),
+                shared: expanded(store, SIDEBAR_SHARED_EXPANDED_SETTING_KEY),
+            },
         }
     }
 
@@ -287,6 +301,15 @@ pub(super) fn record(store: &impl SessionStore, change: SessionChange) -> Result
             });
             albums.and(shared)
         }
+        SessionChange::SectionsOpen(open) => [
+            (SIDEBAR_LIBRARY_EXPANDED_SETTING_KEY, open.library),
+            (SIDEBAR_ALBUMS_EXPANDED_SETTING_KEY, open.albums),
+            (SIDEBAR_FOLDERS_EXPANDED_SETTING_KEY, open.folders),
+            (SIDEBAR_SHARED_EXPANDED_SETTING_KEY, open.shared),
+        ]
+        .into_iter()
+        .map(|(key, expanded)| store.set(key, if expanded { "true" } else { "false" }))
+        .fold(Ok(()), Result::and),
         SessionChange::Leave(leave) => record_leave(store, leave),
     }
 }
@@ -342,6 +365,11 @@ fn parsed<T: std::str::FromStr>(store: &impl SessionStore, key: &str) -> Option<
 
 /// A stored length or fraction. A non-finite value ("NaN", "inf") counts as
 /// not saved, so it can never reach a GTK size.
+/// A section is expanded unless it was saved collapsed.
+fn expanded(store: &impl SessionStore, key: &str) -> bool {
+    store.get(key).as_deref() != Some("false")
+}
+
 fn length(store: &impl SessionStore, key: &str) -> Option<f64> {
     parsed::<f64>(store, key).filter(|value| value.is_finite())
 }
@@ -443,6 +471,27 @@ mod tests {
         assert_eq!(state.compact_width, COMPACT_RAIL_MIN_WIDTH);
         assert_eq!(state.properties_fraction, 0.25);
         assert_eq!(state.section_heights, SectionHeights::default());
+        assert_eq!(state.sections_open, SectionsOpen::default());
+    }
+
+    #[test]
+    fn collapsed_sections_round_trip_beside_their_heights() {
+        let store = MemoryStore::default();
+        let heights = SectionHeights::saved(Some(140), Some(90));
+        let open = SectionsOpen {
+            library: true,
+            albums: false,
+            folders: true,
+            shared: false,
+        };
+        record(&store, SessionChange::SectionHeights(heights)).unwrap();
+        record(&store, SessionChange::SectionsOpen(open)).unwrap();
+        let state = SessionState::load(&store);
+        assert_eq!(state.sections_open, open);
+        assert_eq!(
+            state.section_heights, heights,
+            "collapsing keeps the heights"
+        );
     }
 
     #[test]

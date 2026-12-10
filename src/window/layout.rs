@@ -679,6 +679,25 @@
         &sidebar,
         SessionState::load(&*connection.borrow()).section_heights,
     );
+    // Which sections are collapsed, also per library. Restored before the
+    // change handler is connected, so showing them saves nothing.
+    sidebar::set_sections_open(
+        &sidebar,
+        SessionState::load(&*connection.borrow()).sections_open,
+    );
+    {
+        let connection = connection.clone();
+        sidebar::connect_sections_open_changed(
+            &sidebar,
+            Rc::new(move |open| {
+                if let Err(error) =
+                    record_session(&*connection.borrow(), SessionChange::SectionsOpen(open))
+                {
+                    eprintln!("Could not save sidebar sections: {error}");
+                }
+            }),
+        );
+    }
     {
         let connection = connection.clone();
         sidebar::connect_section_heights_changed(

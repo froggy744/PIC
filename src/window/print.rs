@@ -348,6 +348,9 @@ pub(crate) struct PhotoPrintRequest {
     pub edit_recipe: String,
     pub source_width: i64,
     pub source_height: i64,
+    /// The file's catalogue fingerprint: finds its cached thumbnail.
+    pub mtime: Option<i64>,
+    pub size_bytes: Option<i64>,
     pub job_name: String,
 }
 
@@ -389,35 +392,87 @@ pub(crate) fn print_photos<W: IsA<gtk::Window>>(
         cancel_on_close.store(true, std::sync::atomic::Ordering::Relaxed);
     });
 
-    let (sender, receiver) = std::sync::mpsc::sync_channel::<Option<image::RgbaImage>>(1);
-    let cancelled_for_worker = cancelled.clone();
-    std::thread::spawn(move || {
-        for request in &requests {
-            if cancelled_for_worker.load(std::sync::atomic::Ordering::Relaxed) {
-                return;
-            }
-            let image = render_for_print(request).ok();
-            if sender.send(image).is_err() {
-                return;
-            }
-        }
-    });
+    // A RAW's full render takes seconds; its gallery thumbnail stands in on
+    // the preview until then. Only full renders are printed.
+    let (preview_slots, preview_requests): (Vec<usize>, Vec<_>) = requests
+        .iter()
+        .enumerate()
+        .filter(|(_, request)| {
+            crate::image_format::uses(&request.reference, crate::image_format::DecoderKind::Raw)
+        })
+        .map(|(index, request)| (index, print_preview_request(request)))
+        .unzip();
+    let previews = spawn_print_renders(
+        preview_requests,
+        PRINT_PREVIEW_WORKERS,
+        cancelled.clone(),
+        crate::thumbnail_display::cached_image,
+    );
+    let receiver = spawn_print_renders(
+        requests,
+        PRINT_RENDER_WORKERS,
+        cancelled.clone(),
+        |request| render_for_print(request).ok(),
+    );
+    // One slot per photo, so pages keep the selection's order while renders
+    // finish out of order; a grey placeholder holds the place of each photo
+    // that is not ready yet.
+    let placeholder = print_placeholder_surface();
+    let mut slots: Vec<Option<gtk::cairo::ImageSurface>> = vec![None; count];
+    let mut arrived = std::collections::BTreeMap::new();
+    let mut workers_done = false;
     let processed = Rc::new(Cell::new(0usize));
     let cancelled_for_ui = cancelled.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(30), move || {
         if cancelled_for_ui.load(std::sync::atomic::Ordering::Relaxed) || processed.get() == count {
             return glib::ControlFlow::Break;
         }
-        // Convert at most one raster per tick so a large selection cannot
-        // stall the options dialog while the worker keeps rendering.
-        match receiver.try_recv() {
-            Ok(image) => {
-                processed.set(processed.get() + 1);
+        let mut previewed = false;
+        while let Ok((preview, image)) = previews.try_recv() {
+            let index = preview_slots[preview];
+            // A full render that already arrived wins.
+            if index >= processed.get() {
                 if let Some(surface) = image.as_ref().and_then(build_page_surface) {
-                    surfaces.borrow_mut().push(surface);
+                    slots[index] = Some(surface);
+                    previewed = true;
                 }
+            }
+        }
+        if previewed {
+            *surfaces.borrow_mut() = slots
+                .iter()
+                .map(|slot| slot.clone().unwrap_or_else(|| placeholder.clone()))
+                .collect();
+            redraw();
+        }
+        loop {
+            match receiver.try_recv() {
+                Ok((index, image)) => {
+                    arrived.insert(index, image);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    workers_done = true;
+                    break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+            }
+        }
+        // Convert at most one raster per tick so a large selection cannot
+        // stall the options dialog while the workers keep rendering.
+        match arrived.remove(&processed.get()) {
+            Some(image) => {
+                let index = processed.get();
+                // A photo that cannot be rendered is left out of the print.
+                slots[index] = image.as_ref().and_then(build_page_surface);
+                processed.set(index + 1);
                 if processed.get() == count {
+                    *surfaces.borrow_mut() = slots.iter().flatten().cloned().collect();
                     photo_count.set(surfaces.borrow().len());
+                } else {
+                    *surfaces.borrow_mut() = slots
+                        .iter()
+                        .map(|slot| slot.clone().unwrap_or_else(|| placeholder.clone()))
+                        .collect();
                 }
                 redraw();
                 if processed.get() == count {
@@ -430,13 +485,96 @@ pub(crate) fn print_photos<W: IsA<gtk::Window>>(
                     return glib::ControlFlow::Break;
                 }
             }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                return glib::ControlFlow::Break;
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            // The next photo can no longer arrive (a render thread died).
+            None if workers_done => return glib::ControlFlow::Break,
+            None => {}
         }
         glib::ControlFlow::Continue
     });
+}
+
+/// Threads reading RAW stand-ins from the thumbnail cache (milliseconds each).
+const PRINT_PREVIEW_WORKERS: usize = 2;
+
+/// The gallery's thumbnail request for a photo to print: the same cache
+/// entry, rotation and edits the grid shows.
+fn print_preview_request(request: &PhotoPrintRequest) -> crate::thumbnail_display::DisplayRequest {
+    let cached_path = crate::thumbnail::cache_path(&request.reference, request.mtime, request.size_bytes)
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    crate::thumbnail_display::request_for(
+        cached_path,
+        request.reference.clone(),
+        request.mtime.unwrap_or_default(),
+        request.size_bytes.unwrap_or_default(),
+        request.rotation,
+        request.edit_recipe.clone(),
+        request.source_width,
+        request.source_height,
+        false,
+    )
+}
+
+/// Holds the place of a photo that is not ready yet.
+fn print_placeholder_surface() -> gtk::cairo::ImageSurface {
+    let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::Rgb24, 1, 1)
+        .expect("a 1x1 surface");
+    if let Ok(cairo) = gtk::cairo::Context::new(&surface) {
+        cairo.set_source_rgb(0.85, 0.85, 0.85);
+        let _ = cairo.paint();
+    }
+    surface
+}
+
+/// Photos rendered at once. A RAW develop uses all cores only in parts
+/// (decompression and orientation run on one); each render in flight holds
+/// a full-size frame (~400 MB for 24 MP).
+const PRINT_RENDER_WORKERS: usize = 3;
+
+/// Render `requests` on up to `workers` threads, each taking the next photo
+/// in selection order. Every finished photo is sent as `(index, result)`,
+/// in whatever order it finishes; the channel closes when all threads end.
+/// A set `cancelled` stops each thread before its next photo.
+fn spawn_print_renders<T, R, F>(
+    requests: Vec<T>,
+    workers: usize,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    render: F,
+) -> std::sync::mpsc::Receiver<(usize, R)>
+where
+    T: Send + Sync + 'static,
+    R: Send + 'static,
+    F: Fn(&T) -> R + Send + Sync + 'static,
+{
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let requests = std::sync::Arc::new(requests);
+    let render = std::sync::Arc::new(render);
+    let next = std::sync::Arc::new(AtomicUsize::new(0));
+    let workers = workers.clamp(1, requests.len().max(1));
+    // Bounded: finished rasters wait here for the UI, at most one per worker.
+    let (sender, receiver) = std::sync::mpsc::sync_channel(workers);
+    for _ in 0..workers {
+        let (requests, render, next, cancelled, sender) = (
+            requests.clone(),
+            render.clone(),
+            next.clone(),
+            cancelled.clone(),
+            sender.clone(),
+        );
+        std::thread::spawn(move || loop {
+            if cancelled.load(Ordering::Relaxed) {
+                return;
+            }
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some(request) = requests.get(index) else {
+                return;
+            };
+            if sender.send((index, render(request))).is_err() {
+                return;
+            }
+        });
+    }
+    receiver
 }
 
 /// Bound the page raster so a very large photo cannot exhaust memory while
@@ -1423,6 +1561,62 @@ mod print_extras_tests {
     use super::*;
 
     #[test]
+    fn a_raw_preview_is_its_cached_gallery_thumbnail_and_never_a_develop() {
+        let directory = std::env::temp_dir().join(format!("pic-print-preview-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let thumbnail = directory.join("thumb.png");
+        image::RgbaImage::from_pixel(60, 40, image::Rgba([200, 100, 50, 255]))
+            .save(&thumbnail)
+            .unwrap();
+        let request = PhotoPrintRequest {
+            reference: directory.join("never-read.NEF").to_string_lossy().into_owned(),
+            rotation: 90,
+            edit_recipe: String::new(),
+            source_width: 6000,
+            source_height: 4000,
+            mtime: Some(1),
+            size_bytes: Some(2),
+            job_name: String::new(),
+        };
+        let mut preview_request = print_preview_request(&request);
+        preview_request.cached_path = thumbnail.to_string_lossy().into_owned();
+        let preview = crate::thumbnail_display::cached_image(&preview_request).unwrap();
+        assert_eq!(preview.dimensions(), (40, 60), "library rotation applied");
+
+        std::fs::remove_file(&thumbnail).unwrap();
+        assert!(crate::thumbnail_display::cached_image(&preview_request).is_none());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn print_renders_run_side_by_side_and_deliver_every_photo_once() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let running = Arc::new(AtomicUsize::new(0));
+        let most_at_once = Arc::new(AtomicUsize::new(0));
+        let (running_in, most_in) = (running.clone(), most_at_once.clone());
+        // Uneven render times, so photos finish out of order.
+        let photos: Vec<u64> = vec![40, 5, 30, 5, 20, 5, 10];
+        let receiver = spawn_print_renders(
+            photos.clone(),
+            3,
+            Arc::new(AtomicBool::new(false)),
+            move |millis: &u64| {
+                let now = running_in.fetch_add(1, Ordering::SeqCst) + 1;
+                most_in.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(*millis));
+                running_in.fetch_sub(1, Ordering::SeqCst);
+                *millis
+            },
+        );
+        let mut delivered: Vec<(usize, u64)> = receiver.iter().collect();
+        delivered.sort();
+        let expected: Vec<(usize, u64)> = photos.into_iter().enumerate().collect();
+        assert_eq!(delivered, expected);
+        assert_eq!(most_at_once.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
     fn extras_parse_uses_defaults_for_garbage() {
         let extras = parse_extras(None);
         assert_eq!(extras.size_id, "full");
@@ -1627,6 +1821,8 @@ mod print_extras_tests {
             edit_recipe: recipe.encode(),
             source_width: width as i64,
             source_height: height as i64,
+            mtime: None,
+            size_bytes: None,
             job_name: String::new(),
         };
 

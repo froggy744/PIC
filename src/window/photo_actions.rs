@@ -1205,6 +1205,8 @@ fn photo_print_requests(connection: &Connection, ids: &[i64]) -> Vec<PhotoPrintR
             edit_recipe: record.edit_recipe,
             source_width: record.width.unwrap_or(0),
             source_height: record.height.unwrap_or(0),
+            mtime: record.mtime,
+            size_bytes: record.size_bytes,
         })
         .collect()
 }
@@ -1271,6 +1273,8 @@ fn print_request_for_object(photo: &crate::photo_object::PhotoObject) -> PhotoPr
         edit_recipe: photo.edit_recipe(),
         source_width: photo.width(),
         source_height: photo.height(),
+        mtime: Some(photo.mtime()),
+        size_bytes: Some(photo.size_bytes()),
     }
 }
 

@@ -198,6 +198,20 @@ pub fn submit(request: DisplayRequest) -> bool {
     submit_with_policy(request, false)
 }
 
+/// The gallery's thumbnail of a photo, edits and rotation applied, read on
+/// the calling thread from the caches only: a missing or unreadable entry
+/// is `None` and never queues a develop or a regeneration.
+pub fn cached_image(request: &DisplayRequest) -> Option<image::RgbaImage> {
+    match load_thumbnail_with_policy(request, false) {
+        DisplayOutcome::Loaded {
+            width,
+            height,
+            pixels,
+        } => image::RgbaImage::from_raw(width as u32, height as u32, pixels),
+        DisplayOutcome::Missing | DisplayOutcome::Failed => None,
+    }
+}
+
 /// Submit a visible request that represents the newest recycled Folder tile.
 ///
 /// Folder ListView can bind the new viewport while older visible requests from

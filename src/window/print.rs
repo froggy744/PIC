@@ -684,11 +684,18 @@ fn build_print_options(
     extras: &Rc<RefCell<PrintExtras>>,
     redraw_preview: Rc<dyn Fn()>,
 ) -> gtk::Widget {
-    let page = adw::PreferencesPage::new();
-    page.set_width_request(PRINT_OPTIONS_WIDTH);
-    page.set_vexpand(true);
-    page.set_margin_top(0);
-    page.set_margin_bottom(0);
+    // Own the scroll policy instead of relying on PreferencesPage's
+    // internal scroller and its implicit page padding.
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_width_request(PRINT_OPTIONS_WIDTH);
+    scroller.set_vexpand(true);
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 24);
+    page.set_margin_top(18);
+    page.set_margin_bottom(12);
+    page.set_margin_start(18);
+    page.set_margin_end(18);
+    scroller.set_child(Some(&page));
 
     // Page
     let page_group = adw::PreferencesGroup::new();
@@ -728,7 +735,7 @@ fn build_print_options(
     orientation_row.add_suffix(&orientation_box);
     page_group.add(&orientation_row);
 
-    page.add(&page_group);
+    page.append(&page_group);
 
     // Layout: how many prints share a page, arranged in two compact columns.
     let layout_group = adw::PreferencesGroup::new();
@@ -782,7 +789,7 @@ fn build_print_options(
         layout_columns[index % 2].append(&row);
     }
     layout_group.add(&layout_grid);
-    page.add(&layout_group);
+    page.append(&layout_group);
 
     // Photo
     let photo_group = adw::PreferencesGroup::new();
@@ -946,8 +953,8 @@ fn build_print_options(
         });
         photo_group.add(&row);
     }
-    page.add(&photo_group);
-    page.upcast()
+    page.append(&photo_group);
+    scroller.upcast()
 }
 
 fn run_print_operation(

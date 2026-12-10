@@ -1135,7 +1135,7 @@ fn preview_caption(pages: usize, paper_name: &str, orientation: PageOrientation)
         PageOrientation::Portrait => "portrait",
         PageOrientation::Landscape => "landscape",
     };
-    format!("{pages} · {paper_name}, {orientation}. Choose the printer and paper in the next step.")
+    format!("{pages} · {paper_name}, {orientation}.")
 }
 
 /// Draw the selected preview page with the same placements used for print.
@@ -1633,7 +1633,7 @@ mod print_extras_tests {
                 .into_iter()
                 .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
                 .map(|label| label.text().to_string())
-                .find(|text| text.contains("Choose the printer"))
+                .find(|text| text.contains("pages · "))
                 .expect("preview caption missing")
         };
         assert!(caption().starts_with("3 pages · "), "{}", caption());

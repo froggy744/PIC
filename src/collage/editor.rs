@@ -1508,12 +1508,10 @@ fn rebuild_preview(
                 menu_box.set_margin_bottom(6);
                 menu_box.set_margin_start(6);
                 menu_box.set_margin_end(6);
-                let edit_photo = flat_menu_button("document-edit-symbolic", "Edit Photo");
-                let rotate_cw =
-                    flat_menu_button("object-rotate-right-symbolic", "Rotate Clockwise");
-                let rotate_ccw =
-                    flat_menu_button("object-rotate-left-symbolic", "Rotate Counter-Clockwise");
-                let remove = flat_menu_button("edit-delete-symbolic", "Remove Photo");
+                let edit_photo = flat_menu_button("document-edit-symbolic", "Edit");
+                let rotate_cw = flat_menu_button("object-rotate-right-symbolic", "Rotate Right");
+                let rotate_ccw = flat_menu_button("object-rotate-left-symbolic", "Rotate Left");
+                let remove = flat_menu_button("edit-delete-symbolic", "Remove");
                 menu_box.append(&edit_photo);
                 menu_box.append(&rotate_cw);
                 menu_box.append(&rotate_ccw);

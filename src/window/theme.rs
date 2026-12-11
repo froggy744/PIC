@@ -88,6 +88,9 @@ pub(crate) struct ThemeEngine {
     overlay_provider: RefCell<Option<gtk::CssProvider>>,
     dark_brand_dot_provider: RefCell<Option<gtk::CssProvider>>,
     active_id: RefCell<String>,
+    /// The active theme's `dark` flag, kept at activation so checks do not
+    /// rescan the theme folder.
+    active_dark: Cell<bool>,
     active_corner_style: Cell<Option<theme_discovery::ThemeCornerStyle>>,
     appearance_button: RefCell<Option<gtk::Button>>,
     /// Runs after the user switches themes: redraws the albums home so its
@@ -117,6 +120,7 @@ impl ThemeEngine {
             overlay_provider: RefCell::new(None),
             dark_brand_dot_provider: RefCell::new(None),
             active_id: RefCell::new(String::new()),
+            active_dark: Cell::new(false),
             active_corner_style: Cell::new(None),
             appearance_button: RefCell::new(None),
             post_apply: RefCell::new(None),
@@ -184,11 +188,7 @@ impl ThemeEngine {
     }
 
     pub(crate) fn active_is_dark(&self) -> bool {
-        self.themes()
-            .iter()
-            .find(|theme| theme.id == self.active_id())
-            .map(|theme| theme.dark)
-            .unwrap_or(false)
+        self.active_dark.get()
     }
 
     pub(crate) fn set_appearance_button(&self, button: &gtk::Button) {
@@ -335,6 +335,7 @@ impl ThemeEngine {
             self.overlay_provider.borrow_mut().replace(provider);
         }
         *self.active_id.borrow_mut() = theme.id.clone();
+        self.active_dark.set(theme.dark);
         self.active_corner_style.set(theme.corner_style);
         let corner_style = self.effective_corner_style();
         for window in gtk::Window::list_toplevels() {
@@ -883,7 +884,7 @@ mod tests {
 
         // A theme appearing later is picked up by the next scan.
         let root = unique_temp_dir("appears-later");
-        write_theme(&root, "late", "/* picasa-theme\n   name: Late\n*/");
+        write_theme(&root, "late", "/* picasa-theme\n   name: Late\n   dark: true\n*/");
         engine.set_themes_dir(root.clone());
         let themes = engine.themes();
         engine.select(&themes[0]);
@@ -894,7 +895,10 @@ mod tests {
                 .as_deref(),
             Some("late")
         );
+        assert!(engine.active_is_dark());
         std::fs::remove_dir_all(&root).unwrap();
+        // The flag is kept from the activation, not read from disk again.
+        assert!(engine.active_is_dark());
     }
 
     /// Guards against the rebuild path registering more signal handlers than

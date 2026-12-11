@@ -25,7 +25,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-11)
 
-Nothing is in progress. Merged on 2026-12-11 (archived in [`STATUS-completed.md`](STATUS-completed.md), "Merged 2026-12-11"): Print at the chosen size, left title buttons (#297), the Terminal theme's green marks, theme colour seams and `cargo fmt`. The branches `fix/297-left-window-controls` and `terminal-matrix-green` are fully merged into `main` and can be deleted. Round nine (Activity and notifications, candidates 55-61) is **closed**: all seven merged on 2026-12-09 as the fast-forward of `feature/background-activity-system` to `155f59d2`; their write-ups are in the archive. Round ten is not started.
+Nothing is in progress. Merged on 2026-12-11 (archived in [`STATUS-completed.md`](STATUS-completed.md), "Merged 2026-12-11"): Print at the chosen size, left title buttons (#297), the Terminal theme's green marks, theme colour seams and `cargo fmt`. `main` is the only branch, local and on GitHub. Round nine (Activity and notifications, candidates 55-61) is **closed**: all seven merged on 2026-12-09 as the fast-forward of `feature/background-activity-system` to `155f59d2`; their write-ups are in the archive. Round ten is not started.
 
 **Current phase (owner, 2026-12-09): release stability.** Real-world testing, memory stability and measurable performance improvements. Investigate confirmed problems only; no speculative abstractions, unnecessary refactoring or UI redesign. Preserve all existing architecture decisions. Every architecture candidate below stays parked until the owner explicitly asks for it by number; do not start a new review round.
 

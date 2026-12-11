@@ -84,7 +84,10 @@ paned.sidebar-section-paned > separator:hover {
 
 /* The round dot after "PIC" in the header wordmark, coloured like the logo
  * artwork (logo/logo-long-SVG.svg). src/window/brand_heading.rs places it on
- * the text baseline. Themes may override .brand-dot. */
+ * the text baseline. Themes may override .brand-dot. In dark mode the dot
+ * is drawn above every theme (src/window/theme.rs) in pic_brand_dot_dark,
+ * which a theme may redefine. */
+@define-color pic_brand_dot_dark #6465FF;
 .brand-dot {
   min-width: 4px;
   min-height: 4px;

@@ -47,7 +47,10 @@ pub(crate) const THEMES_DIRECTORY: &str = "themes";
 
 /// Fallback when the saved theme id no longer exists on disk.
 const DEFAULT_THEME_ID: &str = "standard";
-const DARK_BRAND_DOT_CSS: &str = ".brand-dot { background-color: #6465FF; }";
+/// Above theme rules (+8); the colour is the named colour
+/// `pic_brand_dot_dark` (default #6465FF in base.css), so a theme can
+/// redefine it (Terminal).
+const DARK_BRAND_DOT_CSS: &str = ".brand-dot { background-color: @pic_brand_dot_dark; }";
 
 pub(crate) struct ThemeEngine {
     display: gdk::Display,

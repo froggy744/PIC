@@ -64,6 +64,19 @@
 @define-color theme_bg_color @view_bg_color;
 @define-color headerbar_bg_color @pic_bar_color;
 @define-color theme_fg_color @pic_text_color;
+/* libadwaita foregrounds default to white on dark: keep every text green
+   (welcome page title-1, cards, dialogs, popovers). */
+@define-color window_fg_color @pic_text_color;
+@define-color view_fg_color @pic_text_color;
+@define-color headerbar_fg_color @pic_bar_text;
+@define-color sidebar_fg_color @pic_bar_text;
+@define-color card_bg_color @pic_background_control;
+@define-color card_fg_color @pic_text_color;
+@define-color popover_fg_color @pic_text_color;
+@define-color dialog_fg_color @pic_text_color;
+/* The big PIC logo on Home, the welcome page and About (library_home.rs). */
+@define-color pic_brand_logo_fg @pic_button_color;
+@define-color pic_brand_logo_dot @pic_button_color;
 
 window { background: @pic_background_color; color: @pic_text_color; }
 
@@ -114,6 +127,9 @@ scrollbar slider:active { background: alpha(@pic_text_color, 0.55); background-c
     outline-offset: -2px;
 }
 .app-title { color: @pic_bar_text; font-weight: 700; text-shadow: none; }
+/* The iDark base layer paints the sidebar toggle and its icon white. */
+.layout-left-header .sidebar-toggle-button,
+.layout-left-header .sidebar-toggle-button image { color: @pic_bar_text; }
 
 /* ---- Sidebar ---- */
 .layout-left-column, .navigation-sidebar {
@@ -189,7 +205,7 @@ scrollbar slider:active { background: alpha(@pic_text_color, 0.55); background-c
     text-shadow: none;
 }
 .group-heading-bar .dim-label { color: @pic_text_muted; opacity: 0.9; }
-.folder-section-count, .folder-section-icon { color: @pic_text_muted; }
+.folder-section-count, .folder-section-icon, .section-count { color: @pic_text_muted; }
 .folder-section-separator { background: @pic_background_border; }
 .section-more-btn {
     color: @pic_text_color;
@@ -784,13 +800,37 @@ dialog.alert .response-area button.text-button.destructive-action {
 }
 
 /* ---- Status and media badges ---- */
+/* Matrix style: every mark is phosphor green, warnings included. */
 .offline-badge, .sidebar-offline-badge {
-    color: #191207;
-    background: #f1bc72;
+    color: @pic_button_ink;
+    background: @pic_button_color;
     border-radius: 0;
 }
-.favorite-btn.active, .favorite-btn.active image, .favorite-badge { color: #f1bc72; }
+.favorite-btn.active, .favorite-btn.active image, .favorite-badge { color: @pic_button_color; }
 .edited-badge { color: @pic_text_muted; }
+
+/* Thumbnail marks (src/css/components/thumbnail_status.css reads these):
+   status bar, selection check and warnings. */
+@define-color pic_thumb_status_bg alpha(#050a07, 0.82);
+@define-color pic_thumb_status_fg @pic_button_color;
+@define-color pic_thumb_status_separator alpha(@pic_button_color, 0.35);
+@define-color pic_thumb_selection_bg @pic_button_color;
+@define-color pic_thumb_selection_fg @pic_button_ink;
+@define-color pic_thumb_selection_ring alpha(#050a07, 0.85);
+@define-color pic_thumb_warning_bg @pic_button_color;
+@define-color pic_thumb_warning_hover_bg @pic_button_primary_hover;
+@define-color pic_thumb_warning_fg @pic_button_ink;
+/* Drag-selection rectangle over the thumbnails (grid/selection.rs). */
+@define-color pic_rubberband_color @pic_button_color;
+
+/* "PIC." wordmark dot (drawn above themes in dark mode, src/window/theme.rs). */
+@define-color pic_brand_dot_dark @pic_button_color;
+
+/* Draw tools: defining this switches them to the recolourable symbolic
+   outlines (edit/draw_ui.rs). The selected tool keeps editor_selected_fg. */
+@define-color pic_draw_tool_icon @pic_button_color;
+.editor-tool-group button.editor-tool-button image.draw-tool-icon { color: @pic_draw_tool_icon; }
+.editor-tool-group button.editor-tool-button:checked image.draw-tool-icon { color: @editor_selected_fg; }
 
 /* ---- Album cards ---- */
 .albums-home-grid > flowboxchild { padding: 0; margin: 0; min-height: 0; }

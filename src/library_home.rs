@@ -1109,9 +1109,70 @@ fn page_is_dark(widget: &gtk::Widget) -> bool {
         .unwrap_or_else(|| libadwaita::StyleManager::default().is_dark())
 }
 
+const BRAND_LOGO_DATA: &str = "pic-brand-logo";
+
+/// Draw the big PIC logo. A theme may recolour it with
+/// `@define-color pic_brand_logo_fg` (the letters) and `pic_brand_logo_dot`
+/// (Terminal); the logo is redrawn each time it is shown, so a theme switch
+/// reaches it the next time the page appears.
 pub(crate) fn set_brand_logo(picture: &gtk::Picture, svg: &[u8], width: i32) {
+    // SAFETY: this key only ever holds `(Vec<u8>, i32)`.
+    let first = unsafe { picture.data::<(Vec<u8>, i32)>(BRAND_LOGO_DATA).is_none() };
+    unsafe { picture.set_data(BRAND_LOGO_DATA, (svg.to_vec(), width)) };
+    if first {
+        picture.connect_map(|picture| {
+            // SAFETY: as above.
+            let stored = unsafe {
+                picture
+                    .data::<(Vec<u8>, i32)>(BRAND_LOGO_DATA)
+                    .map(|data| data.as_ref().clone())
+            };
+            if let Some((svg, width)) = stored {
+                render_brand_logo(picture, &svg, width);
+            }
+        });
+    }
+    render_brand_logo(picture, svg, width);
+}
+
+fn render_brand_logo(picture: &gtk::Picture, svg: &[u8], width: i32) {
     let height = (f64::from(width) * 224.793 / 408.171).round() as i32;
     picture.set_size_request(width, height);
+    #[allow(deprecated)] // Theme colour lookup has no GTK 4.12 replacement.
+    let (letters, dot) = {
+        let context = picture.style_context();
+        (
+            context.lookup_color("pic_brand_logo_fg"),
+            context.lookup_color("pic_brand_logo_dot"),
+        )
+    };
+    let hex = |c: gtk::gdk::RGBA| {
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        format!(
+            "#{:02x}{:02x}{:02x}",
+            byte(c.red()),
+            byte(c.green()),
+            byte(c.blue())
+        )
+    };
+    let themed;
+    let svg = match (letters, dot, std::str::from_utf8(svg)) {
+        (None, None, _) | (_, _, Err(_)) => svg,
+        (letters, dot, Ok(text)) => {
+            let mut text = text.to_owned();
+            if let Some(letters) = letters {
+                let letters = hex(letters);
+                text = text
+                    .replace("#ffffff", &letters)
+                    .replace("#000000", &letters);
+            }
+            if let Some(dot) = dot {
+                text = text.replace("#0c0eed", &hex(dot));
+            }
+            themed = text;
+            themed.as_bytes()
+        }
+    };
     let pixbuf = gtk::gdk_pixbuf::PixbufLoader::with_type("svg").ok().and_then(|loader| {
         loader.set_size(width, height);
         loader.write(svg).ok()?;

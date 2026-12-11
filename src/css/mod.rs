@@ -286,6 +286,16 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
 
     // Gallery thumbnail marks (status bar, selection checkbox, warnings)
     // look the same in every theme, so they sit above every theme layer.
+    // Their colours are named colours defined below every theme, so a theme's
+    // `@define-color pic_thumb_*` wins over the defaults (Terminal).
+    let thumbnail_status_colours = gtk::CssProvider::new();
+    thumbnail_status_colours
+        .load_from_string(include_str!("components/thumbnail_status_colours.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &thumbnail_status_colours,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION - 1,
+    );
     let thumbnail_status = gtk::CssProvider::new();
     thumbnail_status.load_from_string(include_str!("components/thumbnail_status.css"));
     gtk::style_context_add_provider_for_display(

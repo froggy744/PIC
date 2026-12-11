@@ -30,8 +30,10 @@ struct DrawGesture {
 fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
     let icon = gtk::Image::new();
     icon.set_pixel_size(24);
+    icon.add_css_class("draw-tool-icon");
     let button = editor_tool_button(&icon, label);
     let resource_base = icon_name.trim_end_matches("-symbolic").to_owned();
+    let symbolic_name = icon_name.to_owned();
     let style_manager = adw::StyleManager::default();
     let update_icon: Rc<dyn Fn()> = {
         let button = button.downgrade();
@@ -41,6 +43,18 @@ fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
             let (Some(button), Some(icon)) = (button.upgrade(), icon.upgrade()) else {
                 return;
             };
+            // A theme that defines `pic_draw_tool_icon` (Terminal) gets the
+            // symbolic outlines, which CSS recolours like the other editor
+            // tool icons; the theme colours `image.draw-tool-icon`.
+            #[allow(deprecated)]
+            if button
+                .style_context()
+                .lookup_color("pic_draw_tool_icon")
+                .is_some()
+            {
+                icon.set_icon_name(Some(&symbolic_name));
+                return;
+            }
             // The original SVGs keep their outlined strokes. Choose by the
             // selected surface: Teal has white text on a pale translucent
             // selection, while PIC Default uses an opaque dark selection.
@@ -1245,6 +1259,70 @@ mod draw_ui_tests {
             for provider in providers {
                 gtk::style_context_remove_provider_for_display(&display, &provider);
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn draw_tool_icons_take_the_terminal_green() {
+        adw::init().unwrap();
+        crate::register_bundled_icons();
+        let display = gtk::gdk::Display::default().unwrap();
+        gtk::IconTheme::for_display(&display).add_resource_path("/picrs/icons");
+        let mut providers = Vec::new();
+        for (css, priority) in [
+            (crate::css::BASE, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION),
+            (
+                crate::css::EDIT_MODE,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
+            ),
+            (
+                include_str!("../../themes/Terminal/theme.css"),
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
+            ),
+        ] {
+            let provider = gtk::CssProvider::new();
+            provider.load_from_string(css);
+            gtk::style_context_add_provider_for_display(&display, &provider, priority);
+            providers.push(provider);
+        }
+        let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        panel.add_css_class("pic-editor-panel");
+        let group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        group.add_css_class("editor-tool-group");
+        panel.append(&group);
+        let pen = draw_tool_button("draw-pen-symbolic", "Pen");
+        let line = draw_tool_button("draw-line-symbolic", "Line");
+        line.set_group(Some(&pen));
+        pen.set_active(true);
+        group.append(&pen);
+        group.append(&line);
+        let window = gtk::Window::new();
+        window.set_child(Some(&panel));
+        window.present();
+        let context = gtk::glib::MainContext::default();
+        while context.pending() {
+            context.iteration(false);
+        }
+        // Terminal's phosphor green, #72e498.
+        let green = gtk::gdk::RGBA::parse("#72e498").unwrap();
+        for button in [&pen, &line] {
+            let image = button.child().unwrap().downcast::<gtk::Image>().unwrap();
+            assert_eq!(image.resource(), None);
+            assert!(image
+                .icon_name()
+                .is_some_and(|name| name.ends_with("-symbolic")));
+            let colour = image.color();
+            assert!(
+                (colour.red() - green.red()).abs() < 0.01
+                    && (colour.green() - green.green()).abs() < 0.01
+                    && (colour.blue() - green.blue()).abs() < 0.01,
+                "draw icon is {colour}, not Terminal green"
+            );
+        }
+        window.close();
+        for provider in providers {
+            gtk::style_context_remove_provider_for_display(&display, &provider);
         }
     }
 

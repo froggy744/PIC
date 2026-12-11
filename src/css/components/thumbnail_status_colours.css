@@ -1,0 +1,15 @@
+/* Gallery thumbnail mark colours. `thumbnail_status.css` sits at +16 so its
+   geometry beats every theme, which means it must not decide colours itself.
+   It reads these named colours instead; they are defined here, below every
+   theme, so a theme can redefine any of them in its own theme.css (Terminal
+   does). GTK takes a named colour from the highest-priority provider that
+   defines it. Same pattern as quick_filter_colours.css. */
+@define-color pic_thumb_status_bg rgba(24, 24, 27, 0.68);
+@define-color pic_thumb_status_fg rgba(255, 255, 255, 0.94);
+@define-color pic_thumb_status_separator rgba(255, 255, 255, 0.24);
+@define-color pic_thumb_selection_bg @accent_bg_color;
+@define-color pic_thumb_selection_fg white;
+@define-color pic_thumb_selection_ring rgba(255, 255, 255, 0.85);
+@define-color pic_thumb_warning_bg #f2b13d;
+@define-color pic_thumb_warning_hover_bg #f6c25e;
+@define-color pic_thumb_warning_fg #2b1d00;

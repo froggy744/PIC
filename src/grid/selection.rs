@@ -2037,6 +2037,34 @@ fn picked_offline_badge(picked: &gtk::Widget) -> bool {
     false
 }
 
+/// The drag-selection rectangle over the thumbnails. A theme may colour it
+/// with `@define-color pic_rubberband_color` (Terminal); otherwise it keeps
+/// the default blue fill and edge.
+fn paint_rubberband(
+    widget: &gtk::Widget,
+    context: &gtk::cairo::Context,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) {
+    #[allow(deprecated)] // Theme colour lookup has no GTK 4.12 replacement.
+    let themed = widget.style_context().lookup_color("pic_rubberband_color");
+    let (fill, edge) = match themed {
+        Some(c) => {
+            let (r, g, b) = (c.red() as f64, c.green() as f64, c.blue() as f64);
+            ((r, g, b, 0.18), (r, g, b, 0.95))
+        }
+        None => ((0.30, 0.62, 0.86, 0.18), (0.47, 0.73, 0.91, 0.95)),
+    };
+    context.set_source_rgba(fill.0, fill.1, fill.2, fill.3);
+    context.rectangle(x, y, width, height);
+    let _ = context.fill_preserve();
+    context.set_source_rgba(edge.0, edge.1, edge.2, edge.3);
+    context.set_line_width(1.0);
+    let _ = context.stroke();
+}
+
 #[allow(clippy::too_many_arguments)]
 fn install_folder_root_input(
     folder_root: &gtk::ListView,
@@ -2055,7 +2083,7 @@ fn install_folder_root_input(
     rubberband.add_css_class("folder-rubberband");
     let rubberband_rect: Rc<Cell<Option<(f64, f64, f64, f64)>>> = Rc::new(Cell::new(None));
     let rubberband_rect_for_draw = rubberband_rect.clone();
-    rubberband.set_draw_func(move |_, context, width, height| {
+    rubberband.set_draw_func(move |area, context, width, height| {
         let Some((x, y, rect_width, rect_height)) = rubberband_rect_for_draw.get() else {
             return;
         };
@@ -2065,12 +2093,7 @@ fn install_folder_root_input(
         let bottom = (y + rect_height).clamp(0.0, height as f64);
         let width = (right - x).max(0.0);
         let height = (bottom - y).max(0.0);
-        context.set_source_rgba(0.30, 0.62, 0.86, 0.18);
-        context.rectangle(x, y, width, height);
-        let _ = context.fill_preserve();
-        context.set_source_rgba(0.47, 0.73, 0.91, 0.95);
-        context.set_line_width(1.0);
-        let _ = context.stroke();
+        paint_rubberband(area.upcast_ref(), context, x, y, width, height);
     });
     rubberband.set_visible(false);
 

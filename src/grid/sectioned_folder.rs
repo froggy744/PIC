@@ -250,13 +250,15 @@ impl SectionedFolderView {
         let rubberband = gtk::DrawingArea::new();
         rubberband.set_can_target(false);
         rubberband.set_visible(false);
-        rubberband.set_draw_func(|_, context, width, height| {
-            context.set_source_rgba(0.30, 0.62, 0.86, 0.18);
-            context.rectangle(0.0, 0.0, width as f64, height as f64);
-            let _ = context.fill_preserve();
-            context.set_source_rgba(0.47, 0.73, 0.91, 0.95);
-            context.set_line_width(1.0);
-            let _ = context.stroke();
+        rubberband.set_draw_func(|area, context, width, height| {
+            paint_rubberband(
+                area.upcast_ref(),
+                context,
+                0.0,
+                0.0,
+                width as f64,
+                height as f64,
+            );
         });
         root.put(&rubberband, 0.0, 0.0);
 

@@ -121,6 +121,9 @@ fn collage_css() -> String {
 }
 
 struct PreviewFrame {
+    /// The photo this tile shows; tiles are reused while the photos and
+    /// their order stay the same.
+    photo_id: i64,
     outer: gtk::Widget,
     inner: gtk::Fixed,
     photo: gtk::Frame,
@@ -178,7 +181,7 @@ impl CollageEditor {
     /// returning from the photo editor) and redraw the preview.
     pub fn refresh_photo_metadata(&self, photos: &[crate::photo_object::PhotoObject]) {
         self.project.borrow_mut().refresh_photo_metadata(photos);
-        refresh_preview(&self.canvas, &self.frames, &self.project, &self.hooks);
+        rebuild_preview(&self.canvas, &self.frames, &self.project, &self.hooks);
     }
 }
 
@@ -202,15 +205,16 @@ pub fn build(
         );
         COLLAGE_CSS_INSTALLED.with(|cell| cell.set(true));
     }
-    let project = Rc::new(RefCell::new(CollageProject::new(photos.clone())));
+    // A resumed draft restores settings and the saved arrangement before
+    // any widget reads project state, so every control reflects it; it is
+    // never solved first only to be replaced.
+    let project = Rc::new(RefCell::new(match draft.as_ref() {
+        Some(draft) => CollageProject::from_draft(draft, &photos),
+        None => CollageProject::new(photos),
+    }));
     let saved_photo_id = Rc::new(Cell::new(
         draft.as_ref().and_then(|draft| draft.saved_photo_id),
     ));
-    // A resumed draft restores settings and the saved arrangement before
-    // any widget reads project state, so every control reflects it.
-    if let Some(draft) = draft.as_ref() {
-        project.borrow_mut().apply_draft(draft, &photos);
-    }
     let hooks = TileHooks {
         open_edit: on_edit_photo,
     };
@@ -1158,6 +1162,36 @@ fn refresh_preview(
     project: &Rc<RefCell<CollageProject>>,
     hooks: &TileHooks,
 ) {
+    // Same photos in the same order (layout, canvas, Fit, Reset, Spacing):
+    // keep every tile widget and its texture and only move the tiles. A
+    // rebuild re-creates widgets and reloads pictures for each photo.
+    {
+        let data = project.borrow();
+        let same_tiles = {
+            let frames = frames.borrow();
+            !frames.is_empty()
+                && frames.len() == data.items.len()
+                && frames
+                    .iter()
+                    .zip(&data.items)
+                    .all(|(frame, item)| frame.photo_id == item.photo.id)
+        };
+        if same_tiles {
+            update_preview_background(canvas, frames, data.background);
+            update_geometry(canvas, frames, &data);
+            return;
+        }
+    }
+    rebuild_preview(canvas, frames, project, hooks);
+}
+
+/// Re-create every tile: photos were added, removed, reordered or edited.
+fn rebuild_preview(
+    canvas: &gtk::Fixed,
+    frames: &Rc<RefCell<Vec<PreviewFrame>>>,
+    project: &Rc<RefCell<CollageProject>>,
+    hooks: &TileHooks,
+) {
     let generation = PREVIEW_GENERATION.with(|cell| {
         let value = cell.get().wrapping_add(1);
         cell.set(value);
@@ -1226,7 +1260,19 @@ fn refresh_preview(
         picture.set_can_shrink(true);
         picture.set_hexpand(true);
         picture.set_vexpand(true);
-        if let Some(path) = item
+        let sharp = PREVIEW_SHARP_CACHE.with(|cache| {
+            cache
+                .borrow()
+                .get(&(
+                    item.photo.path.clone(),
+                    item.photo.library_rotation,
+                    item.photo.edit_recipe.clone(),
+                ))
+                .cloned()
+        });
+        if let Some(sharp) = sharp.as_ref() {
+            picture.set_paintable(Some(sharp));
+        } else if let Some(path) = item
             .photo
             .thumbnail_path
             .as_deref()
@@ -1247,13 +1293,15 @@ fn refresh_preview(
         }
         // The cached thumbnail is only 320 px; for the canvas tile decode a
         // sharper source from the original off-thread and swap it in.
-        schedule_preview_sharpen(
-            picture.clone(),
-            item.photo.path.clone(),
-            item.photo.library_rotation,
-            item.photo.edit_recipe.clone(),
-            generation,
-        );
+        if sharp.is_none() {
+            schedule_preview_sharpen(
+                picture.clone(),
+                item.photo.path.clone(),
+                item.photo.library_rotation,
+                item.photo.edit_recipe.clone(),
+                generation,
+            );
+        }
         let photo_frame = gtk::Frame::new(None);
         photo_frame.add_css_class("collage-contained-photo");
         photo_frame.set_child(Some(&picture));
@@ -1467,6 +1515,7 @@ fn refresh_preview(
         }
         frame.add_controller(menu);
         frames.borrow_mut().push(PreviewFrame {
+            photo_id: item.photo.id,
             outer: frame.upcast(),
             inner,
             photo: photo_frame,

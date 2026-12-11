@@ -767,6 +767,27 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_that_lost_a_photo_opens_without_a_hole() {
+        let mut saved = smart_project(7, false);
+        saved.relayout();
+        let draft = saved.to_draft();
+        let photos = saved
+            .items
+            .iter()
+            .filter(|item| item.photo.id != 3)
+            .map(|item| item.photo.clone())
+            .collect::<Vec<_>>();
+        let mut restored = smart_project(0, false);
+        restored.restore(&draft, |id| photos.iter().find(|p| p.id == id).cloned());
+        assert_eq!(restored.items.len(), 6);
+        // The six tiles cover the canvas as a fresh layout would, with no
+        // empty slot where photo 3 was.
+        let mut fresh = restored.clone();
+        fresh.relayout();
+        assert_eq!(layout_fingerprint(&restored), layout_fingerprint(&fresh));
+    }
+
+    #[test]
     fn spacing_without_an_arrangement_solves_the_layout_the_user_chose() {
         // A draft that lost a photo has no arrangement; Spacing then solves
         // afresh, and Mosaic/Fit must stay neutral about the hero photo.

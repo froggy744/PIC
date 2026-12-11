@@ -44,9 +44,15 @@ fn photo_aspect_ratio(photo: &PhotoObject) -> f32 {
 /// detail into a visual-interest score.  It deliberately has a neutral
 /// fallback: unavailable/offline thumbnails remain valid collage candidates.
 fn visual_interest(photo: &PhotoObject) -> f32 {
-    let Some(path) = photo.cached_thumbnail_path() else {
-        return 0.5;
-    };
+    match photo.cached_thumbnail_path() {
+        Some(path) => visual_interest_of(&path),
+        None => 0.5,
+    }
+}
+
+/// Visual interest of a cached thumbnail (0.2..1.0; 0.5 when unreadable).
+/// Plain values in and out, so it can run on any thread.
+pub(super) fn visual_interest_of(path: &str) -> f32 {
     let Ok(image) = image::open(path) else {
         return 0.5;
     };
@@ -468,7 +474,36 @@ pub struct CollageProject {
 
 impl CollageProject {
     pub fn new(photos: Vec<PhotoObject>) -> Self {
-        let mut project = Self {
+        let mut project = Self::blank();
+        project.items = photos
+            .into_iter()
+            .enumerate()
+            .map(|(z, photo)| CollageItem {
+                photo: collage_photo_from_object(&photo),
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+                rotation: 0.0,
+                z,
+            })
+            .collect();
+        project.choose_smart_canvas();
+        project.relayout();
+        project
+    }
+
+    /// A resumed collage: the draft's settings and arrangement, with no
+    /// solve and no second read of each photo.
+    pub fn from_draft(draft: &CollageDraft, photos: &[PhotoObject]) -> Self {
+        let mut project = Self::blank();
+        project.apply_draft(draft, photos);
+        project
+    }
+
+    /// Default settings and no photos.
+    fn blank() -> Self {
+        Self {
             aspect: AspectRatio::SixteenNine,
             custom_aspect: 16.0 / 9.0,
             orientation: CollageOrientation::Landscape,
@@ -482,23 +517,8 @@ impl CollageProject {
             spacing: 0.018,
             seed: 1,
             arrangement: None,
-            items: photos
-                .into_iter()
-                .enumerate()
-                .map(|(z, photo)| CollageItem {
-                    photo: collage_photo_from_object(&photo),
-                    x: 0.0,
-                    y: 0.0,
-                    width: 1.0,
-                    height: 1.0,
-                    rotation: 0.0,
-                    z,
-                })
-                .collect(),
-        };
-        project.choose_smart_canvas();
-        project.relayout();
-        project
+            items: Vec::new(),
+        }
     }
 
     /// Pick the closest supported canvas shape for a new Smart AI collage.
@@ -743,7 +763,8 @@ impl CollageProject {
         let complete = items.len() == draft.items.len();
         self.items = items;
         // Spacing must keep the saved arrangement: read it back from the
-        // rectangles. A draft that lost a photo gets a full solve instead.
+        // rectangles. A draft that lost a photo would show a hole where it
+        // was, so it is solved afresh instead.
         self.arrangement = complete
             .then(|| {
                 super::arrangement::Arrangement::from_items(
@@ -754,6 +775,9 @@ impl CollageProject {
                 )
             })
             .flatten();
+        if !complete {
+            self.relayout();
+        }
     }
 }
 

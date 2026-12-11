@@ -1,3 +1,4 @@
+mod arrangement;
 mod editor;
 mod layout;
 mod model;

@@ -1,4 +1,5 @@
 //! Complete-composition search, independent of the legacy Mosaic algorithm.
+use super::arrangement::{self, Arrangement, Gaps, Rect};
 use super::layout::{mixed_seed, next_unit};
 use super::model::CollageProject;
 
@@ -14,22 +15,6 @@ enum Node {
         vertical: bool,
         bias: f32,
     },
-}
-
-/// Runtime-only topology for smooth spacing changes. The project draft
-/// still stores final per-photo geometry and never serializes this cache.
-#[derive(Clone, Debug)]
-pub(super) struct CachedLayout {
-    nodes: Vec<Node>,
-    photo_count: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Rect {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
 }
 
 #[derive(Debug, Default)]
@@ -61,85 +46,49 @@ impl Score {
     }
 }
 
-pub(super) fn apply(project: &mut CollageProject) {
-    project.cached_layout = None;
-    if project.items.is_empty() {
-        return;
-    }
+/// Smart AI's full solve: the lowest-scoring of the seeded candidates.
+pub(super) fn arrangement(project: &CollageProject) -> Arrangement {
+    use rayon::prelude::*;
+    // Candidates are independent and seeded by their number, so they run in
+    // parallel; the first lowest score wins, exactly as in a sequential loop.
+    let candidates = (0..CANDIDATES)
+        .into_par_iter()
+        .map(|number| {
+            let (score, _rectangles, nodes) = candidate(project, number);
+            (score, nodes)
+        })
+        .collect::<Vec<_>>();
     let mut best_score = f32::INFINITY;
-    let mut best_rectangles = Vec::new();
     let mut best_nodes = Vec::new();
-    for number in 0..CANDIDATES {
-        let (score, rectangles, nodes) = candidate(project, number);
+    for (score, nodes) in candidates {
         if score < best_score {
             best_score = score;
-            best_rectangles = rectangles;
             best_nodes = nodes;
         }
     }
-    // Changing a slider must not unexpectedly swap the hero photo.
-    project.cached_layout = Some(CachedLayout {
-        photo_count: project.items.len(),
-        nodes: best_nodes,
-    });
-    write_rectangles(project, best_rectangles);
-}
-
-/// Recompute only gaps in the winning composition, without the 40-by-180
-/// global search or any photo reassignment while the user adjusts spacing.
-pub(super) fn apply_spacing(project: &mut CollageProject) {
-    let rectangles = project
-        .cached_layout
-        .as_ref()
-        .filter(|cached| cached.photo_count == project.items.len() && !cached.nodes.is_empty())
-        .map(|cached| geometry(project, &cached.nodes));
-    if let Some(rectangles) = rectangles {
-        write_rectangles(project, rectangles);
-        if std::env::var("PIC_COLLAGE_TRACE")
-            .ok()
-            .is_some_and(|v| v != "0")
-        {
-            eprintln!(
-                "PIC_COLLAGE_TRACE spacing_topology=reused layout={:?} spacing={:.4} photos={}",
-                project.layout,
-                project.spacing,
-                project.items.len()
-            );
-        }
-    } else {
-        // A restored legacy draft may not yet have a runtime topology.
-        apply(project);
-    }
-}
-
-fn write_rectangles(project: &mut CollageProject, rectangles: Vec<Rect>) {
-    let ratio = project.effective_aspect_ratio();
-    for (index, (item, rect)) in project.items.iter_mut().zip(rectangles).enumerate() {
-        item.x = rect.x / ratio;
-        item.y = rect.y;
-        item.width = (rect.w / ratio).min(1.0 - item.x);
-        item.height = rect.h.min(1.0 - item.y);
-        item.rotation = 0.0;
-        item.z = index;
+    // Changing a slider must not unexpectedly swap the hero photo: the
+    // arrangement keeps the winning tree with its split fractions.
+    Arrangement::Tree {
+        nodes: fractions(project, &best_nodes),
+        gaps: Gaps::Smart,
     }
 }
 
 /// Aspect-aware packing for Mosaic's Fit mode. Mosaic intentionally remains
-/// neutral about which photo is the hero, unlike Smart AI, so visual-interest
-/// weights are temporarily equalized while its geometry is chosen.
-pub(super) fn apply_fit_mosaic(project: &mut CollageProject) {
-    let original_weights = project
-        .items
-        .iter()
-        .map(|item| item.photo.visual_weight)
-        .collect::<Vec<_>>();
-    for item in &mut project.items {
+/// neutral about which photo is the hero, unlike Smart AI, so every photo
+/// counts with the same visual weight while its geometry is chosen.
+pub(super) fn fit_mosaic_arrangement(project: &CollageProject) -> Arrangement {
+    let mut neutral = project.clone();
+    for item in &mut neutral.items {
         item.photo.visual_weight = 0.5;
     }
-    apply(project);
-    for (item, weight) in project.items.iter_mut().zip(original_weights) {
-        item.photo.visual_weight = weight;
-    }
+    arrangement(&neutral)
+}
+
+pub(super) fn trace_enabled() -> bool {
+    std::env::var("PIC_COLLAGE_TRACE")
+        .ok()
+        .is_some_and(|v| v != "0")
 }
 
 fn random_index(state: &mut u64, count: usize) -> usize {
@@ -161,27 +110,29 @@ fn candidate(project: &CollageProject, number: usize) -> (f32, Vec<Rect>, Vec<No
     if count == 1 {
         return best;
     }
+    // Which node positions hold photos and which hold splits never changes
+    // during refinement: swaps exchange two photos, flips keep a split.
+    let leaves = tree
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| matches!(n, Node::Photo(_)).then_some(i))
+        .collect::<Vec<_>>();
+    let branches = tree
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| matches!(n, Node::Split { .. }).then_some(i))
+        .collect::<Vec<_>>();
     // Each proposal is materialized in full. No branch chooses its geometry
     // using a local crop heuristic: acceptance uses only the whole canvas.
     for step in 0..REFINEMENTS {
         let mut proposal = tree.clone();
         match step % 3 {
             0 => {
-                let leaves = proposal
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, n)| matches!(n, Node::Photo(_)).then_some(i))
-                    .collect::<Vec<_>>();
                 let a = leaves[random_index(&mut state, count)];
                 let b = leaves[random_index(&mut state, count)];
                 proposal.swap(a, b);
             }
             _ => {
-                let branches = proposal
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, n)| matches!(n, Node::Split { .. }).then_some(i))
-                    .collect::<Vec<_>>();
                 let branch = branches[random_index(&mut state, branches.len())];
                 if let Node::Split { vertical, bias, .. } = &mut proposal[branch] {
                     if step % 3 == 1 {
@@ -229,75 +180,56 @@ fn build_tree(order: &[usize], tree: &mut Vec<Node>, state: &mut u64) -> usize {
     tree.len() - 1
 }
 
-fn geometry(project: &CollageProject, tree: &[Node]) -> Vec<Rect> {
-    // Natural subtree aspects provide a no-crop starting point. Random tree
-    // topology, photo assignment and whole-layout refinement determine the
-    // composition; no fixed rows, columns or preferred split fraction.
-    let mut aspects = vec![0.0; tree.len()];
+/// The search tree with each split's bias turned into its fixed fraction.
+/// Natural subtree aspects provide a no-crop starting point; random tree
+/// topology, photo assignment and whole-layout refinement determine the
+/// composition; no fixed rows, columns or preferred split fraction.
+fn fractions(project: &CollageProject, tree: &[Node]) -> Vec<arrangement::Node> {
+    let mut aspects = vec![0.0f32; tree.len()];
+    let mut nodes = Vec::with_capacity(tree.len());
     for (i, node) in tree.iter().enumerate() {
-        aspects[i] = match *node {
-            Node::Photo(photo) => project.items[photo].photo.aspect_ratio.max(0.01),
-            Node::Split {
-                first,
-                second,
-                vertical,
-                ..
-            } => {
-                if vertical {
-                    aspects[first] + aspects[second]
-                } else {
-                    1.0 / (1.0 / aspects[first] + 1.0 / aspects[second])
-                }
+        match *node {
+            Node::Photo(photo) => {
+                aspects[i] = project.items[photo].photo.aspect_ratio.max(0.01);
+                nodes.push(arrangement::Node::Photo(photo));
             }
-        };
-    }
-    let ratio = project.effective_aspect_ratio();
-    let gap = project.spacing.clamp(0.0, 0.06) * 0.65;
-    let mut result = vec![Rect::default(); project.items.len()];
-    let mut pending = vec![(
-        tree.len() - 1,
-        Rect {
-            x: gap * ratio,
-            y: gap,
-            w: ratio * (1.0 - 2.0 * gap),
-            h: 1.0 - 2.0 * gap,
-        },
-    )];
-    while let Some((index, rect)) = pending.pop() {
-        match tree[index] {
-            Node::Photo(photo) => result[photo] = rect,
             Node::Split {
                 first,
                 second,
                 vertical,
                 bias,
             } => {
+                aspects[i] = if vertical {
+                    aspects[first] + aspects[second]
+                } else {
+                    1.0 / (1.0 / aspects[first] + 1.0 / aspects[second])
+                };
                 let natural = if vertical {
                     aspects[first] / (aspects[first] + aspects[second])
                 } else {
                     aspects[second] / (aspects[first] + aspects[second])
                 };
                 let odds = (natural / (1.0 - natural).max(0.0001)) * bias.exp();
-                let fraction = (odds / (1.0 + odds)).clamp(0.04, 0.96);
-                let mut a = rect;
-                let mut b = rect;
-                if vertical {
-                    let gutter = (gap * ratio).min(rect.w * 0.15);
-                    a.w = (rect.w - gutter) * fraction;
-                    b.x = rect.x + a.w + gutter;
-                    b.w = rect.w - a.w - gutter;
-                } else {
-                    let gutter = gap.min(rect.h * 0.15);
-                    a.h = (rect.h - gutter) * fraction;
-                    b.y = rect.y + a.h + gutter;
-                    b.h = rect.h - a.h - gutter;
-                }
-                pending.push((first, a));
-                pending.push((second, b));
+                nodes.push(arrangement::Node::Split {
+                    first,
+                    second,
+                    vertical,
+                    fraction: (odds / (1.0 + odds)).clamp(0.04, 0.96),
+                });
             }
         }
     }
-    result
+    nodes
+}
+
+fn geometry(project: &CollageProject, tree: &[Node]) -> Vec<Rect> {
+    Arrangement::tree_rects(
+        &fractions(project, tree),
+        Gaps::Smart,
+        project.items.len(),
+        project.effective_aspect_ratio(),
+        project.spacing,
+    )
 }
 
 fn score(project: &CollageProject, rectangles: &[Rect]) -> Score {
@@ -410,6 +342,11 @@ fn score(project: &CollageProject, rectangles: &[Rect]) -> Score {
 mod tests {
     use super::*;
     use crate::collage::model::{CollageItem, CollageOrientation, CollagePhoto};
+
+    fn apply(project: &mut CollageProject) {
+        let chosen = arrangement(project);
+        crate::collage::layout::place(project, chosen);
+    }
 
     fn fixture(count: usize, portrait: bool, contain: bool) -> CollageProject {
         let mut project = CollageProject::new(Vec::new());

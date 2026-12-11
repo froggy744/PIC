@@ -25,7 +25,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-11)
 
-Nothing is in progress. `main` is the only branch, local and on GitHub.
+Round twelve (Collage, 73-77) is in progress on `refactor/collage-architecture` (local only). `main` is the only branch on GitHub.
 
 - **Round eleven (owner asked):** candidate 67 (Library settings) merged and owner-checked live 2026-12-11. Candidate 68 measured and parked 2026-12-11 (clarity adds ~1.1 ms GPU per pan frame at 100%, no dropped frames; see Parked). Candidates 69-72 wait for an explicit request.
 - **Round ten, appearance themes (owner asked):** Stage 0 and candidate 62 merged and owner-checked live (theme switching, picker order, Terminal's screensaver style). Candidates 63-66 wait for an explicit request.
@@ -46,6 +46,20 @@ Review: `mattpocock-skills:improve-codebase-architecture` on themes (report in t
 | 64 | Theme families: one shared stylesheet, a palette per theme (Christmas, template clones) | Worth exploring | not started | | `themes/christmas-*`, template-clone themes |
 | 65 | One "theme applied" event for code that bakes theme colours | Worth exploring | not started | | `src/window/theme.rs`, `src/albums/coverflow.rs`, `src/library_home.rs`, `src/edit/draw_ui.rs`, `src/settings.rs` |
 | 66 | A neutral base instead of iDark under every theme | Speculative | not started (owner: iDark stays the base for now) | | `themes/iDark`, `src/window/theme.rs` |
+
+## Round twelve (2026-12-11): Collage (owner asked: "optimize collage - smartCollage and more", then "all")
+
+Review: `mattpocock-skills:improve-codebase-architecture` on `src/collage/` (report in the session, not in the repo). Order 73 → 74 → 76 → 75 → 77 (75 and 77 build on 73's arrangement). Owner's terms (grilling, 2026-12-11): one branch `refactor/collage-architecture`, no push or merge without approval; Smart AI speed-ups keep the same layout for the same seed (pinned by a seed test), no search changes that alter results; where preview and export differ, export is the reference (rotation difference shown to the owner before changing it); Custom W/H keeps the arrangement while typing and solves once 400 ms after the last change; a resumed collage opens at once and thumbnails fill in, a fresh Smart collage shows "Arranging…" while weights are computed off the GTK thread; no Collage undo (75 only makes it possible); old drafts and `collage_projects` rows keep loading, the new format is written, no row migration. Agent's choice: an old draft without an arrangement gets one rebuilt from its saved rectangles (guillotine cuts), a full solve only if that fails.
+
+**73 done on the branch (owner check pending):** new `src/collage/arrangement.rs` (**Collage arrangement**) replaces the count-checked `cached_layout`. Grid, Mosaic/Fill, Mosaic/Fit and Smart AI all produce one; Spacing re-places it, a dragged swap exchanges two photos in it (rotation now stays with its photo), and `restore` (the plain-value half of `apply_draft`) rebuilds it from the saved rectangles. A draft that lost a photo has none, and Spacing then runs the layout's own full solve (Mosaic/Fit stays neutral about the hero photo). Smart AI's 40 candidates run in parallel (rayon, lowest index wins ties); the leaf/branch index lists are built once per candidate. Measured once in the dev profile on 12 threads, full solve: 12 photos 13.0 → 3.1 ms, 24 photos 35.9 → 5.6 ms, 60 photos 167.3 → 26.9 ms. Mosaic/Fill now keeps its split choices while Spacing changes, instead of re-searching on every tick. Tests: seed pin `the_same_seed_gives_the_same_layout_in_every_layout_kind` (unchanged output, FNV of the exact bits), and red → green `a_dragged_swap_survives_a_spacing_change_in_every_layout`, `a_restored_draft_keeps_its_arrangement_when_spacing_changes`, `spacing_without_an_arrangement_solves_the_layout_the_user_chose`; all 47 `collage::` tests pass.
+
+| # | Candidate | Strength | State | Branch | Owning modules |
+|---|---|---|---|---|---|
+| 73 | Collage composition: the arrangement (split tree) is the stored state for every layout; Spacing, swap and restore act on it (fixes swap reverted by Spacing, resumed arrangement replaced, Mosaic/Fit fallback weighting) | Strong | done on the branch, owner check pending | `refactor/collage-architecture` | `src/collage/smart_mosaic.rs`, `src/collage/layout.rs`, `src/collage/model.rs` |
+| 74 | Collage tile plan: one pure per-tile plan drawn by the GTK preview and the export | Strong | not started | `refactor/collage-architecture` | `src/collage/editor.rs`, `src/collage/render.rs`, `src/collage/model.rs` |
+| 75 | Collage commands: one transition and one effect per user action (Reset one solve, Custom W/H debounce, one hit-test) | Worth exploring | not started | `refactor/collage-architecture` | `src/collage/editor.rs` |
+| 76 | Collage photo source: aspect and visual weight as plain values, computed once off the GTK thread | Worth exploring | not started | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/editor.rs` |
+| 77 | One collage settings value; the draft is settings + arrangement, one serialiser, one `saved_photo_id` owner | Speculative | not started | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/mod.rs`, `src/collage/editor.rs`, `src/db/history.rs` |
 
 ## Round eleven (2026-12-11): recently changed code
 

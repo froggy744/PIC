@@ -1,99 +1,93 @@
+use super::arrangement::{split, Arrangement, Gaps, Node, Rect};
 use super::model::{CollageProject, LayoutKind};
 
+/// Full solve: choose a new arrangement for the layout, place it, and reset
+/// tile rotation. Layout, canvas, Fit/Fill, selection changes and Shuffle.
 pub fn apply(project: &mut CollageProject) {
-    match project.layout {
-        LayoutKind::Grid => grid(project),
-        LayoutKind::Mosaic => {
-            if project.keep_photo_aspect {
-                // A fitted photo cannot fill an arbitrary tile without
-                // letterboxing. Use the aspect-aware packer so the tiles are
-                // shaped around the selected photos instead of leaving their
-                // backgrounds as large white holes.
-                super::smart_mosaic::apply_fit_mosaic(project);
-            } else {
-                mosaic(project)
-            }
-        }
-        LayoutKind::SmartMosaic => super::smart_mosaic::apply(project),
-    }
-}
-
-/// Lightweight slider path. Smart AI and Mosaic/Fit retain the winning
-/// split tree and change only its gutters. A fresh full solve is reserved for
-/// layout, canvas, Fit/Fill, selection changes and Shuffle.
-pub fn apply_spacing(project: &mut CollageProject) {
-    match project.layout {
-        LayoutKind::Grid => grid(project),
-        LayoutKind::Mosaic if !project.keep_photo_aspect => mosaic(project),
-        LayoutKind::Mosaic | LayoutKind::SmartMosaic => super::smart_mosaic::apply_spacing(project),
-    }
-}
-
-fn grid(project: &mut CollageProject) {
-    let count = project.items.len().max(1);
-    let columns = (count as f32).sqrt().ceil() as usize;
-    let rows = (count + columns - 1) / columns;
-    let gap = project.spacing.clamp(0.0, 0.12);
-    let width = (1.0 - gap * (columns + 1) as f32) / columns as f32;
-    let height = (1.0 - gap * (rows + 1) as f32) / rows as f32;
-    for (index, item) in project.items.iter_mut().enumerate() {
-        let column = index % columns;
-        let row = index / columns;
-        item.x = gap + column as f32 * (width + gap);
-        item.y = gap + row as f32 * (height + gap);
-        item.width = width;
-        item.height = height;
-        item.rotation = 0.0;
-        item.z = index;
-    }
-}
-
-fn mosaic(project: &mut CollageProject) {
-    let count = project.items.len();
-    if count == 0 {
+    project.arrangement = None;
+    if project.items.is_empty() {
         return;
     }
-    let gap = project.spacing.clamp(0.0, 0.08);
-    let canvas_ratio = project.effective_aspect_ratio().max(0.01);
-    // Work in physical canvas coordinates (width = aspect, height = 1.0),
-    // then normalize the finished rectangles for the shared preview/export
-    // model. Splitting a region consumes the gap at the split, so every leaf
-    // is packed into one rectangle without overlap or cumulative drift.
-    let horizontal_gap = gap * canvas_ratio;
+    let arrangement = match project.layout {
+        LayoutKind::Grid => Arrangement::grid(project.items.len()),
+        // A fitted photo cannot fill an arbitrary tile without letterboxing.
+        // Use the aspect-aware packer so the tiles are shaped around the
+        // selected photos instead of leaving large white holes.
+        LayoutKind::Mosaic if project.keep_photo_aspect => {
+            super::smart_mosaic::fit_mosaic_arrangement(project)
+        }
+        LayoutKind::Mosaic => mosaic(project),
+        LayoutKind::SmartMosaic => super::smart_mosaic::arrangement(project),
+    };
+    for item in &mut project.items {
+        item.rotation = 0.0;
+    }
+    place(project, arrangement);
+}
+
+/// Lightweight slider path: keep the arrangement, change only the gutters.
+/// Falls back to a full solve only when there is no arrangement for these
+/// photos (a draft whose rectangles could not be read back).
+pub fn apply_spacing(project: &mut CollageProject) {
+    match project.arrangement.take() {
+        Some(arrangement) if arrangement.photo_count() == project.items.len() => {
+            place(project, arrangement);
+            if super::smart_mosaic::trace_enabled() {
+                eprintln!(
+                    "PIC_COLLAGE_TRACE spacing_topology=reused layout={:?} spacing={:.4} photos={}",
+                    project.layout,
+                    project.spacing,
+                    project.items.len()
+                );
+            }
+        }
+        _ => apply(project),
+    }
+}
+
+/// The gutter rule of the project's layout; `None` for Grid.
+pub(super) fn gaps(project: &CollageProject) -> Option<Gaps> {
+    match project.layout {
+        LayoutKind::Grid => None,
+        LayoutKind::Mosaic if !project.keep_photo_aspect => Some(Gaps::Fill),
+        LayoutKind::Mosaic | LayoutKind::SmartMosaic => Some(Gaps::Smart),
+    }
+}
+
+pub(super) fn place(project: &mut CollageProject, arrangement: Arrangement) {
+    let ratio = project.effective_aspect_ratio();
+    arrangement.place(&mut project.items, ratio, project.spacing);
+    project.arrangement = Some(arrangement);
+}
+
+fn mosaic(project: &CollageProject) -> Arrangement {
+    let count = project.items.len();
+    let ratio = project.effective_aspect_ratio();
+    // Work in physical canvas coordinates (width = aspect, height = 1.0).
+    // Splitting a region consumes the gap at the split, so every leaf is
+    // packed into one rectangle without overlap or cumulative drift.
     let indices = (0..count).collect::<Vec<_>>();
-    split_mosaic_region(
-        project,
-        &indices,
-        horizontal_gap,
-        gap,
-        (canvas_ratio - horizontal_gap * 2.0).max(0.01),
-        (1.0 - gap * 2.0).max(0.01),
-        canvas_ratio,
-        gap,
-    );
+    let mut nodes = Vec::with_capacity(count * 2);
+    let root = Gaps::Fill.root(ratio, project.spacing);
+    split_mosaic_region(project, &indices, root, ratio, &mut nodes);
+    Arrangement::Tree {
+        nodes,
+        gaps: Gaps::Fill,
+    }
 }
 
 fn split_mosaic_region(
-    project: &mut CollageProject,
+    project: &CollageProject,
     indices: &[usize],
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    canvas_ratio: f32,
-    gap: f32,
-) {
+    region: Rect,
+    ratio: f32,
+    nodes: &mut Vec<Node>,
+) -> usize {
     if indices.len() == 1 {
-        let item = &mut project.items[indices[0]];
-        item.x = (x / canvas_ratio).clamp(0.0, 1.0);
-        item.y = y.clamp(0.0, 1.0);
-        item.width = (width / canvas_ratio).min((1.0 - item.x).max(0.0));
-        item.height = height.min((1.0 - item.y).max(0.0));
-        item.rotation = 0.0;
-        item.z = indices[0];
-        return;
+        nodes.push(Node::Photo(indices[0]));
+        return nodes.len() - 1;
     }
-
+    let (width, height) = (region.w, region.h);
     let target = if indices.len() >= 4 { 0.58 } else { 0.5 };
     let mut best = (f32::INFINITY, true, 1, 0.5);
     for split_vertical in [true, false] {
@@ -102,8 +96,8 @@ fn split_mosaic_region(
             .map(|&index| mosaic_weight(&project.items[index], split_vertical))
             .sum::<f32>();
         let mut accumulated = 0.0;
-        for split in 1..indices.len() {
-            accumulated += mosaic_weight(&project.items[indices[split - 1]], split_vertical);
+        for split_at in 1..indices.len() {
+            accumulated += mosaic_weight(&project.items[indices[split_at - 1]], split_vertical);
             let weighted_fraction = accumulated / total_weight.max(0.01);
             let first_fraction = mosaic_split_fraction(
                 weighted_fraction,
@@ -111,25 +105,10 @@ fn split_mosaic_region(
                 indices.len(),
                 project.keep_photo_aspect,
             );
-            let (first_width, first_height, second_width, second_height) = if split_vertical {
-                let split_gap = mosaic_split_gap(width, height, true, canvas_ratio, gap);
-                let available = width - split_gap;
-                let first_width = available * first_fraction;
-                (first_width, height, width - first_width - split_gap, height)
-            } else {
-                let split_gap = mosaic_split_gap(width, height, false, canvas_ratio, gap);
-                let available = height - split_gap;
-                let first_height = available * first_fraction;
-                (
-                    width,
-                    first_height,
-                    width,
-                    height - first_height - split_gap,
-                )
-            };
-            let crop_cost =
-                region_crop_cost(project, &indices[..split], first_width / first_height)
-                    + region_crop_cost(project, &indices[split..], second_width / second_height);
+            let gutter = Gaps::Fill.gutter(region, split_vertical, ratio, project.spacing);
+            let (first, second) = split(region, split_vertical, first_fraction, gutter);
+            let crop_cost = region_crop_cost(project, &indices[..split_at], first.w / first.h)
+                + region_crop_cost(project, &indices[split_at..], second.w / second.h);
             let balance_cost = (first_fraction - target).abs() * 0.12;
             let orientation_cost = if (width / height >= 1.15) == split_vertical {
                 0.0
@@ -138,52 +117,23 @@ fn split_mosaic_region(
             };
             let score = crop_cost + balance_cost + orientation_cost;
             if score < best.0 {
-                best = (score, split_vertical, split, first_fraction);
+                best = (score, split_vertical, split_at, first_fraction);
             }
         }
     }
-    let (_, split_vertical, best_split, first_fraction) = best;
+    let (_, vertical, best_split, fraction) = best;
+    let gutter = Gaps::Fill.gutter(region, vertical, ratio, project.spacing);
+    let (first_region, second_region) = split(region, vertical, fraction, gutter);
     let (first, second) = indices.split_at(best_split);
-
-    if split_vertical {
-        let split_gap = mosaic_split_gap(width, height, true, canvas_ratio, gap);
-        let available = width - split_gap;
-        let first_width = available * first_fraction;
-        let second_x = x + first_width + split_gap;
-        split_mosaic_region(project, first, x, y, first_width, height, canvas_ratio, gap);
-        split_mosaic_region(
-            project,
-            second,
-            second_x,
-            y,
-            width - first_width - split_gap,
-            height,
-            canvas_ratio,
-            gap,
-        );
-    } else {
-        let split_gap = mosaic_split_gap(width, height, false, canvas_ratio, gap);
-        let available = height - split_gap;
-        let first_height = available * first_fraction;
-        let second_y = y + first_height + split_gap;
-        split_mosaic_region(project, first, x, y, width, first_height, canvas_ratio, gap);
-        split_mosaic_region(
-            project,
-            second,
-            x,
-            second_y,
-            width,
-            height - first_height - split_gap,
-            canvas_ratio,
-            gap,
-        );
-    }
-}
-
-fn mosaic_split_gap(width: f32, height: f32, vertical: bool, canvas_ratio: f32, gap: f32) -> f32 {
-    let requested = if vertical { gap * canvas_ratio } else { gap };
-    let available = if vertical { width } else { height };
-    requested.min(available * 0.2)
+    let first = split_mosaic_region(project, first, first_region, ratio, nodes);
+    let second = split_mosaic_region(project, second, second_region, ratio, nodes);
+    nodes.push(Node::Split {
+        first,
+        second,
+        vertical,
+        fraction,
+    });
+    nodes.len() - 1
 }
 
 fn mosaic_weight(item: &super::model::CollageItem, vertical: bool) -> f32 {
@@ -268,7 +218,7 @@ mod tests {
             keep_photo_aspect: true,
             spacing: 0.02,
             seed,
-            cached_layout: None,
+            arrangement: None,
             items: (0..count)
                 .map(|id| CollageItem {
                     photo: CollagePhoto {
@@ -630,8 +580,8 @@ mod tests {
                 .map(|item| item.photo.id)
                 .collect::<Vec<_>>();
             let original_seed = project.seed;
-            let initial_topology = format!("{:?}", project.cached_layout);
-            assert!(project.cached_layout.is_some());
+            let initial_topology = format!("{:?}", project.arrangement);
+            assert!(project.arrangement.is_some());
             let mut previous_centers = project
                 .items
                 .iter()
@@ -641,7 +591,7 @@ mod tests {
                 project.spacing = step as f32 * 0.001;
                 project.relayout_spacing();
                 assert_eq!(project.seed, original_seed);
-                assert_eq!(format!("{:?}", project.cached_layout), initial_topology);
+                assert_eq!(format!("{:?}", project.arrangement), initial_topology);
                 assert_eq!(
                     project
                         .items
@@ -673,8 +623,164 @@ mod tests {
             // Explicit Shuffle remains the action that can choose a new
             // composition; the saved optimisation cache is then replaced.
             project.shuffle();
-            assert_ne!(format!("{:?}", project.cached_layout), initial_topology);
+            assert_ne!(format!("{:?}", project.arrangement), initial_topology);
         }
+    }
+
+    /// Every layout's geometry for a seed, as one hash of the exact f32 bits.
+    fn layout_fingerprint(project: &CollageProject) -> u64 {
+        // FNV-1a: stable across Rust releases, unlike DefaultHasher.
+        let mut hash: u64 = 0xcbf29ce484222325;
+        for item in &project.items {
+            for word in [
+                item.photo.id as u64,
+                item.x.to_bits() as u64,
+                item.y.to_bits() as u64,
+                item.width.to_bits() as u64,
+                item.height.to_bits() as u64,
+                item.z as u64,
+            ] {
+                for byte in word.to_le_bytes() {
+                    hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
+                }
+            }
+        }
+        hash
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_layout_in_every_layout_kind() {
+        // Recorded from the search as it was before candidate 73; a faster
+        // search or a new arrangement model must not change one bit.
+        let cases = [
+            (LayoutKind::Grid, true, 7, 42),
+            (LayoutKind::Mosaic, false, 7, 42),
+            (LayoutKind::Mosaic, false, 12, 9),
+            (LayoutKind::Mosaic, true, 7, 42),
+            (LayoutKind::Mosaic, true, 12, 9),
+            (LayoutKind::SmartMosaic, true, 3, 42),
+            (LayoutKind::SmartMosaic, true, 9, 42),
+            (LayoutKind::SmartMosaic, false, 12, 9),
+            (LayoutKind::SmartMosaic, true, 24, 1),
+        ];
+        let mut found = Vec::new();
+        for (layout, keep, count, seed) in cases {
+            let mut project = smart_project(count, false);
+            project.layout = layout;
+            project.keep_photo_aspect = keep;
+            project.seed = seed;
+            project.items[0].photo.visual_weight = 0.9;
+            project.relayout();
+            found.push(layout_fingerprint(&project));
+        }
+        let expected: [u64; 9] = [
+            1816743993798178503,
+            3836111194300517204,
+            13664182649724753174,
+            16506378975371989043,
+            121889388879534214,
+            10330088579705403706,
+            10023059882029678965,
+            998204560762683971,
+            16928127197954003614,
+        ];
+        assert_eq!(found, expected, "{found:?}");
+    }
+
+    fn centres(project: &CollageProject) -> Vec<(i64, f32, f32)> {
+        let mut centres = project
+            .items
+            .iter()
+            .map(|i| (i.photo.id, i.x + i.width / 2.0, i.y + i.height / 2.0))
+            .collect::<Vec<_>>();
+        centres.sort_by_key(|c| c.0);
+        centres
+    }
+
+    fn assert_same_places(before: &[(i64, f32, f32)], after: &[(i64, f32, f32)], what: &str) {
+        for (b, a) in before.iter().zip(after) {
+            assert_eq!(b.0, a.0);
+            assert!(
+                (b.1 - a.1).abs() < 0.02 && (b.2 - a.2).abs() < 0.02,
+                "{what}: photo {} moved from ({:.3},{:.3}) to ({:.3},{:.3})",
+                b.0,
+                b.1,
+                b.2,
+                a.1,
+                a.2
+            );
+        }
+    }
+
+    const EVERY_LAYOUT: [(LayoutKind, bool); 4] = [
+        (LayoutKind::Grid, true),
+        (LayoutKind::Mosaic, false),
+        (LayoutKind::Mosaic, true),
+        (LayoutKind::SmartMosaic, true),
+    ];
+
+    #[test]
+    fn a_dragged_swap_survives_a_spacing_change_in_every_layout() {
+        for (layout, keep) in EVERY_LAYOUT {
+            let mut project = smart_project(7, false);
+            project.layout = layout;
+            project.keep_photo_aspect = keep;
+            project.relayout();
+            project.swap_item_positions(0, 5);
+            let swapped = centres(&project);
+            project.spacing += 0.004;
+            project.relayout_spacing();
+            assert_same_places(
+                &swapped,
+                &centres(&project),
+                &format!("{layout:?} keep={keep}"),
+            );
+        }
+    }
+
+    #[test]
+    fn a_restored_draft_keeps_its_arrangement_when_spacing_changes() {
+        for (layout, keep) in EVERY_LAYOUT {
+            let mut saved = smart_project(7, false);
+            saved.layout = layout;
+            saved.keep_photo_aspect = keep;
+            saved.relayout();
+            saved.swap_item_positions(1, 4);
+            let draft = saved.to_draft();
+            let photos = saved
+                .items
+                .iter()
+                .map(|item| item.photo.clone())
+                .collect::<Vec<_>>();
+            let mut restored = smart_project(7, false);
+            restored.seed = 7;
+            restored.relayout();
+            restored.restore(&draft, |id| photos.iter().find(|p| p.id == id).cloned());
+            let before = centres(&restored);
+            assert_same_places(&centres(&saved), &before, "restore");
+            restored.spacing += 0.004;
+            restored.relayout_spacing();
+            assert_same_places(
+                &before,
+                &centres(&restored),
+                &format!("{layout:?} keep={keep}"),
+            );
+        }
+    }
+
+    #[test]
+    fn spacing_without_an_arrangement_solves_the_layout_the_user_chose() {
+        // A draft that lost a photo has no arrangement; Spacing then solves
+        // afresh, and Mosaic/Fit must stay neutral about the hero photo.
+        let mut project = smart_project(7, false);
+        project.layout = LayoutKind::Mosaic;
+        project.keep_photo_aspect = true;
+        project.items[3].photo.visual_weight = 1.0;
+        project.relayout();
+        let fresh = layout_fingerprint(&project);
+        project.arrangement = None;
+        project.relayout_spacing();
+        assert_eq!(layout_fingerprint(&project), fresh);
     }
 
     #[test]

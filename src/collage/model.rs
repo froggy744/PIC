@@ -447,9 +447,10 @@ pub struct CollageProject {
     pub spacing: f32,
     pub seed: u64,
     pub items: Vec<CollageItem>,
-    /// Runtime-only Smart/Fit composition topology, invalidated by Shuffle,
-    /// changing photos, layout or canvas shape. Never included in drafts.
-    pub(super) cached_layout: Option<super::smart_mosaic::CachedLayout>,
+    /// Which photo sits where (candidate 73). Chosen by a full solve (layout,
+    /// canvas, Fit/Fill, photos, Shuffle), re-placed by Spacing, changed by a
+    /// dragged swap, rebuilt from the rectangles of a restored draft.
+    pub(super) arrangement: Option<super::arrangement::Arrangement>,
 }
 
 impl CollageProject {
@@ -467,7 +468,7 @@ impl CollageProject {
             keep_photo_aspect: true,
             spacing: 0.018,
             seed: 1,
-            cached_layout: None,
+            arrangement: None,
             items: photos
                 .into_iter()
                 .enumerate()
@@ -535,7 +536,6 @@ impl CollageProject {
     }
 
     pub fn relayout(&mut self) {
-        self.cached_layout = None;
         crate::collage::layout::apply(self);
     }
 
@@ -618,23 +618,28 @@ impl CollageProject {
         self.relayout();
     }
 
+    /// A dragged swap: the two photos exchange places in the arrangement,
+    /// so a later Spacing change keeps them there. Rotation stays with its
+    /// photo.
     pub fn swap_item_positions(&mut self, first: usize, second: usize) {
         if first == second || first >= self.items.len() || second >= self.items.len() {
             return;
         }
-        let (first_item, second_item) = if first < second {
-            let (left, right) = self.items.split_at_mut(second);
-            (&mut left[first], &mut right[0])
-        } else {
-            let (left, right) = self.items.split_at_mut(first);
-            (&mut right[0], &mut left[second])
-        };
-        std::mem::swap(&mut first_item.x, &mut second_item.x);
-        std::mem::swap(&mut first_item.y, &mut second_item.y);
-        std::mem::swap(&mut first_item.width, &mut second_item.width);
-        std::mem::swap(&mut first_item.height, &mut second_item.height);
-        std::mem::swap(&mut first_item.rotation, &mut second_item.rotation);
-        std::mem::swap(&mut first_item.z, &mut second_item.z);
+        if let Some(mut arrangement) = self.arrangement.take() {
+            arrangement.swap(first, second);
+            crate::collage::layout::place(self, arrangement);
+            return;
+        }
+        // No arrangement yet (a restored draft that lost a photo): swap the
+        // rectangles; the next full solve replaces them anyway.
+        let (a, b) = (self.items[first].clone(), self.items[second].clone());
+        for (item, from) in [(first, &b), (second, &a)] {
+            let item = &mut self.items[item];
+            item.x = from.x;
+            item.y = from.y;
+            item.width = from.width;
+            item.height = from.height;
+        }
     }
 
     /// Snapshot of every user-visible project decision, ready to persist.
@@ -677,6 +682,21 @@ impl CollageProject {
     /// are dropped, and the remaining geometry is applied as saved (no
     /// relayout, the saved arrangement is the point of a draft).
     pub fn apply_draft(&mut self, draft: &CollageDraft, photos: &[PhotoObject]) {
+        self.restore(draft, |id| {
+            photos
+                .iter()
+                .find(|photo| photo.id() == id)
+                .map(collage_photo_from_object)
+        });
+    }
+
+    /// `apply_draft` over plain photo values: `photo(id)` is the library's
+    /// current photo, or `None` when it is gone.
+    pub(super) fn restore(
+        &mut self,
+        draft: &CollageDraft,
+        mut photo: impl FnMut(i64) -> Option<CollagePhoto>,
+    ) {
         self.layout = draft.layout;
         self.orientation = draft.orientation;
         self.aspect = draft.aspect;
@@ -689,14 +709,12 @@ impl CollageProject {
         self.spacing = draft.spacing;
         self.keep_photo_aspect = draft.keep_photo_aspect;
         self.seed = draft.seed;
-        self.cached_layout = None;
         let mut items: Vec<CollageItem> = draft
             .items
             .iter()
             .filter_map(|entry| {
-                let photo = photos.iter().find(|photo| photo.id() == entry.id)?;
                 Some(CollageItem {
-                    photo: collage_photo_from_object(photo),
+                    photo: photo(entry.id)?,
                     x: entry.x,
                     y: entry.y,
                     width: entry.width,
@@ -710,7 +728,20 @@ impl CollageProject {
         for (z, item) in items.iter_mut().enumerate() {
             item.z = z;
         }
+        let complete = items.len() == draft.items.len();
         self.items = items;
+        // Spacing must keep the saved arrangement: read it back from the
+        // rectangles. A draft that lost a photo gets a full solve instead.
+        self.arrangement = complete
+            .then(|| {
+                super::arrangement::Arrangement::from_items(
+                    crate::collage::layout::gaps(self),
+                    &self.items,
+                    self.effective_aspect_ratio(),
+                    self.spacing,
+                )
+            })
+            .flatten();
     }
 }
 
@@ -800,7 +831,7 @@ mod draft_tests {
             keep_photo_aspect: false,
             spacing: 0.05,
             seed: 42,
-            cached_layout: None,
+            arrangement: None,
             items: vec![CollageItem {
                 photo: CollagePhoto {
                     id: 7,
@@ -880,7 +911,7 @@ mod draft_tests {
             keep_photo_aspect: true,
             spacing: 0.0,
             seed: 1,
-            cached_layout: None,
+            arrangement: None,
             items: Vec::new(),
         };
         // No photos supplied: every draft entry refers to a missing photo,

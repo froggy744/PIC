@@ -219,6 +219,12 @@ fn show_create_album_dialog(parent: gtk::Widget, photo_ids: Vec<i64>, context: P
     }
     content.append(&gtk::Label::new(Some("Enter a name for the album:")));
     content.append(&entry);
+    let name_error = gtk::Label::new(None);
+    name_error.add_css_class("error");
+    name_error.set_xalign(0.0);
+    name_error.set_wrap(true);
+    name_error.set_visible(false);
+    content.append(&name_error);
     let dialog = adw::AlertDialog::builder()
         .heading("New Album")
         .extra_child(&content)
@@ -228,6 +234,30 @@ fn show_create_album_dialog(parent: gtk::Widget, photo_ids: Vec<i64>, context: P
     dialog.add_response("cancel", "Cancel");
     dialog.add_response("create", "Create");
     dialog.set_response_appearance("create", adw::ResponseAppearance::Suggested);
+    dialog.set_response_enabled("create", false);
+    {
+        let dialog = dialog.clone();
+        let connection = context.connection.clone();
+        entry.connect_changed(move |entry| {
+            let name = entry.text();
+            if name.trim().is_empty() {
+                name_error.set_visible(false);
+                dialog.set_response_enabled("create", false);
+            } else {
+                match db::check_new_album_name(&connection.borrow(), name.as_str()) {
+                    Ok(()) => {
+                        name_error.set_visible(false);
+                        dialog.set_response_enabled("create", true);
+                    }
+                    Err(error) => {
+                        name_error.set_text(&error.to_string());
+                        name_error.set_visible(true);
+                        dialog.set_response_enabled("create", false);
+                    }
+                }
+            }
+        });
+    }
     let weak_dialog = dialog.downgrade();
     smart.connect_toggled(move |smart| {
         if let Some(dialog) = weak_dialog.upgrade() {

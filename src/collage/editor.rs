@@ -2383,3 +2383,117 @@ mod border_parity_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod command_display_tests {
+    use super::*;
+    use crate::collage::model::{CollageItem, CollagePhoto};
+
+    fn spacing_scale(editor: &CollageEditor) -> gtk::Scale {
+        let controls = editor
+            .root
+            .first_child()
+            .and_then(|c| c.downcast::<gtk::Paned>().ok())
+            .and_then(|p| p.start_child())
+            .and_then(|c| c.first_child())
+            .and_then(|c| c.downcast::<gtk::ScrolledWindow>().ok())
+            .and_then(|s| s.child())
+            .and_then(|c| c.downcast::<gtk::Viewport>().ok())
+            .and_then(|v| v.child())
+            .expect("collage controls box");
+        let mut child = controls.first_child();
+        loop {
+            let widget = child.expect("Spacing control");
+            if widget
+                .clone()
+                .downcast::<gtk::Label>()
+                .is_ok_and(|l| l.text() == "Spacing")
+            {
+                return widget.next_sibling().unwrap().downcast().unwrap();
+            }
+            child = widget.next_sibling();
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn commands_redraw_once_and_undo_restores_the_controls() {
+        adw::init().expect("GTK display required");
+        let window = gtk::Window::new();
+        let editor = build(
+            &window,
+            Vec::new(),
+            Rc::new(|| {}),
+            Rc::new(|| {}),
+            None,
+            Rc::new(|_| {}),
+        );
+        editor.project.borrow_mut().items = (0..7)
+            .map(|i| CollageItem {
+                photo: CollagePhoto {
+                    id: i,
+                    folder_id: None,
+                    path: String::new(),
+                    filename: String::new(),
+                    thumbnail_path: None,
+                    library_rotation: 0,
+                    edit_recipe: String::new(),
+                    aspect_ratio: if i % 2 == 0 { 1.5 } else { 0.66 },
+                    visual_weight: 0.5,
+                },
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+                rotation: 0.0,
+                z: i as usize,
+            })
+            .collect();
+        editor.project.borrow_mut().relayout();
+        refresh_preview(
+            &editor.canvas,
+            &editor.frames,
+            &editor.project,
+            &editor.hooks,
+        );
+        let tiles = || {
+            editor
+                .frames
+                .borrow()
+                .iter()
+                .map(|f| f.outer.clone())
+                .collect::<Vec<_>>()
+        };
+        let before = tiles();
+        let spacing = spacing_scale(&editor);
+        let commands = editor.hooks.commands.clone();
+
+        // A layout change keeps the same tile widgets: same photos.
+        send(&commands, CollageCommand::SetLayout(LayoutKind::Grid));
+        assert_eq!(tiles(), before, "tiles rebuilt for a layout change");
+        assert_eq!(editor.project.borrow().layout, LayoutKind::Grid);
+
+        // Moving the real slider is a command; the project follows.
+        spacing.set_value(0.05);
+        assert!((editor.project.borrow().spacing - 0.05).abs() < 1e-6);
+
+        // Reset: one command, and every control shows the result.
+        send(&commands, CollageCommand::Reset);
+        assert!((spacing.value() - 0.018).abs() < 1e-6);
+        assert_eq!(editor.project.borrow().layout, LayoutKind::SmartMosaic);
+
+        // Undo brings the settings and their controls back; Redo again.
+        assert!(editor.undo());
+        assert!((spacing.value() - 0.05).abs() < 1e-6);
+        assert_eq!(editor.project.borrow().layout, LayoutKind::Grid);
+        assert!(editor.redo());
+        assert!((spacing.value() - 0.018).abs() < 1e-6);
+
+        // Removing a photo rebuilds the tiles; Undo brings the photo back.
+        send(&commands, CollageCommand::Remove(0));
+        assert_eq!(editor.frames.borrow().len(), 6);
+        assert!(editor.undo());
+        assert_eq!(editor.frames.borrow().len(), 7);
+        assert_eq!(editor.project.borrow().items[0].photo.id, 0);
+    }
+}

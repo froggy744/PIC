@@ -28,6 +28,21 @@ thread_local! {
         RefCell::new(std::collections::HashMap::new());
 }
 
+/// The preview generation the sharpen workers serve (mirrors
+/// `PREVIEW_GENERATION`, which lives on the GTK thread).
+static SHARPEN_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn sharpen_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(3)
+            .thread_name(|index| format!("collage-sharpen-{index}"))
+            .build()
+            .expect("collage sharpen pool")
+    })
+}
+
 /// Decode a sharper preview source off the GTK thread. The editor preview
 /// otherwise draws the 320 px cached thumbnail scaled up to the canvas tile.
 fn schedule_preview_sharpen(
@@ -44,7 +59,12 @@ fn schedule_preview_sharpen(
     }
     const PREVIEW_SHARP_SIZE: u32 = 1024;
     let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    // A few at a time: thirty RAW develops at once spike CPU and memory,
+    // and a newer preview makes the queued ones stale before they start.
+    sharpen_pool().spawn(move || {
+        if SHARPEN_GENERATION.load(std::sync::atomic::Ordering::Relaxed) != generation {
+            return;
+        }
         let result = crate::edit::render::render_for_viewer(
             &reference,
             rotation,
@@ -1275,6 +1295,7 @@ fn rebuild_preview(
         cell.set(value);
         value
     });
+    SHARPEN_GENERATION.store(generation, std::sync::atomic::Ordering::Relaxed);
     while let Some(child) = canvas.first_child() {
         canvas.remove(&child);
     }

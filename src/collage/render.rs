@@ -63,122 +63,36 @@ pub fn export(project: &CollageProject, destination: &Path, options: &ExportOpti
     let mut canvas = RgbaImage::from_pixel(width, height, background);
     let mut items = project.items.iter().collect::<Vec<_>>();
     items.sort_by_key(|item| item.z);
-    for item in items {
-        // The same plan the preview draws: fit, corners, outline, rotation.
-        let plan = TilePlan::of(project, item, width, height);
-        let geometry = plan.geometry;
-        let fraction = plan.radius;
-        let (target_width, target_height) = if plan.turned_sideways() {
-            (geometry.h, geometry.w)
-        } else {
-            (geometry.w, geometry.h)
-        };
-        if collage_trace_enabled() {
-            eprintln!(
-                "PIC_COLLAGE_TRACE export_tile id={} canvas={}x{} slot=({},{},{}x{}) visible=({},{},{}x{}) center=({:.2},{:.2}) shape={:.3} stroke={} color={:?} rotate={:.2} layout={:?} contain={}",
-                item.photo.id,
-                width, height,
-                geometry.slot_x, geometry.slot_y, geometry.slot_w, geometry.slot_h,
-                geometry.x, geometry.y, geometry.w, geometry.h,
-                geometry.x as f64 + geometry.w as f64 / 2.0,
-                geometry.y as f64 + geometry.h as f64 / 2.0,
-                fraction,
-                plan.stroke,
-                project.border, item.rotation,
-                project.layout,
-                plan.contain,
-            );
+    // Tiles render a few at a time on plain threads (each decodes and
+    // develops one original, itself using the global rayon pool; more at
+    // once only adds memory), then composite in stacking order.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let slots = std::sync::Mutex::new((0..items.len()).map(|_| None).collect::<Vec<_>>());
+    std::thread::scope(|scope| {
+        for _ in 0..EXPORT_WORKERS.min(items.len()) {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(item) = items.get(index) else {
+                    break;
+                };
+                let tile = render_tile(project, item, width, height, background);
+                let failed = tile.is_err();
+                slots.lock().expect("collage export slots")[index] = Some(tile);
+                if failed {
+                    // Stop taking work; the error is reported below.
+                    next.store(items.len(), std::sync::atomic::Ordering::Relaxed);
+                    break;
+                }
+            });
         }
-        let recipe = crate::edit::EditRecipe::decode(&item.photo.edit_recipe);
-        // A Scene2 RAW is developed with its RAW stage; the display stages
-        // below then get the recipe without it.
-        let base = match crate::edit::render::decode_edit_base(
-            &item.photo.path,
-            item.photo.library_rotation,
-            &recipe,
-            target_width.max(1),
-            target_height.max(1),
-        ) {
-            Ok(base) => base,
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!(
-                        "could not decode original {} for collage export",
-                        item.photo.filename
-                    )
-                });
-            }
-        };
-        // decode_edit_base has applied source EXIF orientation and the
-        // database rotation (PIC presentation metadata), once, before the
-        // collage's own placement rotation.
-        let recipe = base.display_recipe(&recipe);
-        let source = base.image;
-        let decoded_size = source.dimensions();
-        let size = crate::edit::render::RenderSize {
-            source_long_edge: crate::thumbnail::source_long_edge(&item.photo.path).unwrap_or(0),
-            max_edge: 0,
-        };
-        let source = DynamicImage::ImageRgba8(
-            crate::edit::render::render_sized(
-                source,
-                0,
-                &recipe,
-                size,
-                &mut crate::edit::render::NoObserver,
-            )
-            .expect("a render nobody cancels always completes"),
-        );
-        // The photo turns inside its own tile, before it is fitted or cropped.
-        let source = match plan.quarter_turns {
-            1 => source.rotate90(),
-            2 => source.rotate180(),
-            3 => source.rotate270(),
-            _ => source,
-        };
-        let contain = plan.contain;
-        if collage_trace_enabled() {
-            eprintln!(
-                "PIC_COLLAGE_TRACE export_content id={} decoded={}x{} edited={}x{} target={}x{} contain={} library_rotation={}",
-                item.photo.id, decoded_size.0, decoded_size.1, source.width(), source.height(),
-                target_width, target_height, contain, item.photo.library_rotation
-            );
-        }
-        // Contain builds a complete background-backed tile before rounding.
-        // The alpha mask therefore affects the letterbox as well as the photo.
-        let mut image = if contain {
-            let rect = plan.content_rect(source.width(), source.height());
-            fit_inside_tile(
-                source,
-                geometry.w,
-                geometry.h,
-                rect,
-                background,
-                project.round_corners.then_some(fraction),
-            )
-        } else {
-            cover(source, geometry.w, geometry.h)
-        };
-        if project.round_corners {
-            round_corners(&mut image, fraction);
-        }
-        // The outline is drawn inside the clipped edge so it never spills
-        // into the neighbouring collage photo or changes tile placement.
-        if let Some(color) = project.border.rgb() {
-            draw_photo_border(&mut image, fraction, color, plan.stroke);
-        }
-        let (x, y) = (geometry.x, geometry.y);
-        if collage_trace_enabled() {
-            eprintln!(
-                "PIC_COLLAGE_TRACE export_composite id={} bitmap={}x{} dest=({},{}) turns={}",
-                item.photo.id,
-                image.width(),
-                image.height(),
-                x,
-                y,
-                plan.quarter_turns,
-            );
-        }
+    });
+    let tiles = slots
+        .into_inner()
+        .expect("collage export slots")
+        .into_iter()
+        .flatten()
+        .collect::<Result<Vec<_>>>()?;
+    for (x, y, image) in tiles {
         image::imageops::overlay(&mut canvas, &image, x, y);
     }
     let parent = destination
@@ -227,6 +141,135 @@ pub fn export(project: &CollageProject, destination: &Path, options: &ExportOpti
             .with_context(|| format!("could not flush collage at {}", destination.display()));
     }
     Ok(())
+}
+
+/// Originals decoded at once during a collage export.
+const EXPORT_WORKERS: usize = 3;
+
+/// One photo's finished tile bitmap and where it goes on the canvas.
+fn render_tile(
+    project: &CollageProject,
+    item: &super::model::CollageItem,
+    width: u32,
+    height: u32,
+    background: image::Rgba<u8>,
+) -> Result<(i64, i64, RgbaImage)> {
+    // The same plan the preview draws: fit, corners, outline, rotation.
+    let plan = TilePlan::of(project, item, width, height);
+    let geometry = plan.geometry;
+    let fraction = plan.radius;
+    let (target_width, target_height) = if plan.turned_sideways() {
+        (geometry.h, geometry.w)
+    } else {
+        (geometry.w, geometry.h)
+    };
+    if collage_trace_enabled() {
+        eprintln!(
+                "PIC_COLLAGE_TRACE export_tile id={} canvas={}x{} slot=({},{},{}x{}) visible=({},{},{}x{}) center=({:.2},{:.2}) shape={:.3} stroke={} color={:?} rotate={:.2} layout={:?} contain={}",
+                item.photo.id,
+                width, height,
+                geometry.slot_x, geometry.slot_y, geometry.slot_w, geometry.slot_h,
+                geometry.x, geometry.y, geometry.w, geometry.h,
+                geometry.x as f64 + geometry.w as f64 / 2.0,
+                geometry.y as f64 + geometry.h as f64 / 2.0,
+                fraction,
+                plan.stroke,
+                project.border, item.rotation,
+                project.layout,
+                plan.contain,
+            );
+    }
+    let recipe = crate::edit::EditRecipe::decode(&item.photo.edit_recipe);
+    // A Scene2 RAW is developed with its RAW stage; the display stages
+    // below then get the recipe without it.
+    let base = match crate::edit::render::decode_edit_base(
+        &item.photo.path,
+        item.photo.library_rotation,
+        &recipe,
+        target_width.max(1),
+        target_height.max(1),
+    ) {
+        Ok(base) => base,
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!(
+                    "could not decode original {} for collage export",
+                    item.photo.filename
+                )
+            });
+        }
+    };
+    // decode_edit_base has applied source EXIF orientation and the
+    // database rotation (PIC presentation metadata), once, before the
+    // collage's own placement rotation.
+    let recipe = base.display_recipe(&recipe);
+    let source = base.image;
+    let decoded_size = source.dimensions();
+    let size = crate::edit::render::RenderSize {
+        source_long_edge: crate::thumbnail::source_long_edge(&item.photo.path).unwrap_or(0),
+        max_edge: 0,
+    };
+    let source = DynamicImage::ImageRgba8(
+        crate::edit::render::render_sized(
+            source,
+            0,
+            &recipe,
+            size,
+            &mut crate::edit::render::NoObserver,
+        )
+        .expect("a render nobody cancels always completes"),
+    );
+    // The photo turns inside its own tile, before it is fitted or cropped.
+    let source = match plan.quarter_turns {
+        1 => source.rotate90(),
+        2 => source.rotate180(),
+        3 => source.rotate270(),
+        _ => source,
+    };
+    let contain = plan.contain;
+    if collage_trace_enabled() {
+        eprintln!(
+                "PIC_COLLAGE_TRACE export_content id={} decoded={}x{} edited={}x{} target={}x{} contain={} library_rotation={}",
+                item.photo.id, decoded_size.0, decoded_size.1, source.width(), source.height(),
+                target_width, target_height, contain, item.photo.library_rotation
+            );
+    }
+    // Contain builds a complete background-backed tile before rounding.
+    // The alpha mask therefore affects the letterbox as well as the photo.
+    let mut image = if contain {
+        let rect = plan.content_rect(source.width(), source.height());
+        fit_inside_tile(
+            source,
+            geometry.w,
+            geometry.h,
+            rect,
+            background,
+            project.round_corners.then_some(fraction),
+        )
+    } else {
+        cover(source, geometry.w, geometry.h)
+    };
+    if project.round_corners {
+        round_corners(&mut image, fraction);
+    }
+    // The outline is drawn inside the clipped edge so it never spills
+    // into the neighbouring collage photo or changes tile placement.
+    if let Some(color) = project.border.rgb() {
+        draw_photo_border(&mut image, fraction, color, plan.stroke);
+    }
+    let (x, y) = (geometry.x, geometry.y);
+    if collage_trace_enabled() {
+        eprintln!(
+            "PIC_COLLAGE_TRACE export_composite id={} bitmap={}x{} dest=({},{}) turns={}",
+            item.photo.id,
+            image.width(),
+            image.height(),
+            x,
+            y,
+            plan.quarter_turns,
+        );
+    }
+    Ok((x, y, image))
 }
 
 /// Match the GTK percentage-based rounding after the visible tile has been

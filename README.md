@@ -21,11 +21,11 @@
   <img alt="Built with Rust and GTK4" src="https://img.shields.io/badge/Rust-GTK4%20%2F%20libadwaita-orange?logo=rust&amp;logoColor=white">
 </p>
 
-## Download PIC
+## Download and install
 
-**[Get the latest PIC release](https://github.com/froggy744/PIC/releases/latest)** · [AppImage and Flatpak downloads](https://github.com/froggy744/PIC/releases/latest) · [Installation guide](docs/build/linux.md)
+**[Get the latest PIC release](https://github.com/froggy744/PIC/releases/latest)**: AppImage, Flatpak, `.deb` (Ubuntu/Debian), `.rpm` (Fedora) and Arch packages, plus source archives. The [Linux installation guide](docs/build/linux.md) covers setup, and the [getting started guide](docs/guides/getting-started.md) walks through first launch, import and browsing.
 
-The [latest release page](https://github.com/froggy744/PIC/releases/latest) has the current version, available packages and source archives. PIC is Linux-focused; Windows builds are experimental and are not a supported V1 download.
+PIC is Linux-focused; Windows builds are experimental and are not a supported V1 download.
 
 <p align="center">
   <img src="docs/assets/github/pic-hero.jpg" alt="PIC photo library and editing experience" width="100%">
@@ -53,35 +53,13 @@ Import from folders and supported cameras or SD cards, and browse supported SMB/
   <img src="screenshots/v1.06/christmas-cranberry.jpg" alt="PIC v1.0.6 Christmas Cranberry theme" width="100%">
 </p>
 
-**New in v1.0.5:** Smart Albums, Focus mode, a redesigned Properties panel and photo editor, quick library switching and much more. Read the [v1.0.5 release notes](docs/releases/v1.0.5.md).
-
-<p align="center">
-  <img src="screenshots/v1.05/main-honeycomb-filters.jpg" alt="PIC v1.0.5 in Honeycomb layout with the metadata filter row" width="100%">
-</p>
-
-<p align="center">
-  <img src="screenshots/v1.05/properties.jpg" alt="PIC v1.0.5 viewer with the redesigned Properties panel" width="100%">
-</p>
-
-Browse a colourful collection in Photo Wall:
-
-<p align="center">
-  <img src="screenshots/v1.01/main-view-photowall.jpg" alt="PIC Photo Wall displaying a colourful photo collection" width="100%">
-</p>
-
 Choose between the Matrix Rain screensaver and Matrix Ken Burns, which overlays animated code on a slowly moving photo:
 
 <p align="center">
   <img src="screenshots/v1.07/screensaver-matrix.jpg" alt="PIC screensaver settings with Matrix Rain selected and Matrix Ken Burns available" width="100%">
 </p>
 
-Explore the [full screenshot gallery](docs/SHOWCASE.md) for albums, editing, collages, themes and more.
-
-## Install
-
-Download the available Linux packages and source code from the [latest release](https://github.com/froggy744/PIC/releases/latest). See the [Linux installation guide](docs/build/linux.md) for setup details.
-
-New to PIC? Start with the [getting started guide](docs/guides/getting-started.md) for first launch, import and browsing.
+Explore the [full screenshot gallery](docs/SHOWCASE.md) for albums, editing, collages, themes and more. Earlier highlights, such as Smart Albums and Focus mode, are in the [v1.0.5 release notes](docs/releases/v1.0.5.md).
 
 ## Documentation
 
@@ -91,7 +69,7 @@ New to PIC? Start with the [getting started guide](docs/guides/getting-started.m
 - [Themes](docs/THEMES.md) · [All user guides](docs/README.md)
 - [Complete visual showcase](docs/SHOWCASE.md) · [All screenshots and videos](screenshots/README.md)
 - [Build from source and Linux packaging](docs/build/linux.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
-- [Creator and press kit](docs/creator-kit.md) · [Linux installation guide](docs/build/linux.md)
+- [Creator and press kit](docs/creator-kit.md)
 
 ## Contribute and connect
 

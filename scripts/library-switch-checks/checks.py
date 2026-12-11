@@ -112,12 +112,44 @@ def pick_list_row(label_text):
     wait(pick, f"{label_text} row")
 
 
+def select_library_row(name):
+    """Select `name` in the Library Manager table. The table starts with no
+    selection, and Open stays disabled until a row is selected."""
+    def inside_table(n):
+        while n is not None:
+            if (n.name or "") == "Libraries" and n.getRoleName() in {"table", "tree table", "list"}:
+                return True
+            n = n.parent
+        return False
+
+    def pick():
+        for n in nodes():
+            try:
+                if n.getRoleName() != "label" or (n.name or "") != name or not showing(n) \
+                        or not inside_table(n):
+                    continue
+                row = n
+                while row is not None and row.parent is not None:
+                    try:
+                        selection = row.parent.querySelection()
+                    except NotImplementedError:
+                        row = row.parent
+                        continue
+                    return selection.selectChild(row.getIndexInParent())
+            except Exception:
+                continue
+        return None
+    wait(pick, f"{name} row in the Libraries table")
+
+
 def switch_to(name):
-    """Settings > Libraries > Open on the one library that is not current."""
+    """Settings > Libraries: select the one library that is not current, then Open library."""
     press("button", "Settings")
     pick_list_row("Libraries")
     time.sleep(1)
-    press_enabled("button", "Open")
+    select_library_row(name)
+    time.sleep(0.5)
+    press_enabled("button", "Open library")
     wait(lambda: f"PIC — {name}" in title(), f"switched to {name}", 15)
     key("Escape")  # close Settings
     time.sleep(3)  # gallery build, then the viewport restore

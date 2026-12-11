@@ -12,7 +12,7 @@ step saves is read back from A's database, so the checks need no screenshots:
 - a restart comes back there too: quitting again at once saves the same.
 
 Run through run.sh; prints PASS/FAIL per check and a SUMMARY line."""
-import sys, os, json, time, sqlite3, traceback
+import sys, os, json, time, shutil, sqlite3, traceback
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "front-surface-checks"))
 from drv import *
 
@@ -199,9 +199,11 @@ try:
     problems = [l for l in log_lines(0) if any(k in l for k in ("panicked at", "Gtk-CRITICAL", "GLib-GObject-CRITICAL"))]
 
     # Restart on the same library and quit at once: startup must restore.
+    shutil.copy(LOG, LOG.with_name("app-first-session.log"))  # start() truncates the log
     proc, win = start(fresh=False, size=SIZE)
     key("Escape")
     time.sleep(4)
+    shot("restarted.png")
     key("alt+F4")
     press("button", "Close Picasa")
     proc.wait(20)

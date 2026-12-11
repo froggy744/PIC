@@ -313,11 +313,22 @@ button:not(.album-card):checked,
         inset -1px -1px 0 @win95_midlight;
 }
 
-/* Header buttons remain readable against the blue title bar. */
+/* Shared header styling clears native title-button backgrounds, so their
+   icons need the title bar's light foreground in every interaction state. */
 .layout-left-header button,
 .layout-right-header button {
     color: @win95_dark;
     background-color: @win95_face;
+}
+.layout-left-header windowcontrols button,
+.layout-right-header windowcontrols button,
+.layout-left-header windowcontrols button:hover,
+.layout-right-header windowcontrols button:hover,
+.layout-left-header windowcontrols button:active,
+.layout-right-header windowcontrols button:active,
+.layout-left-header windowcontrols button image,
+.layout-right-header windowcontrols button image {
+    color: @win95_white;
 }
 
 /* --------------------------------------------------------------------------

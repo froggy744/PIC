@@ -5,6 +5,21 @@
  * reach the editor panels. Colours come from the active theme palette.
  * Geometry stays with base.css and corner radius with the corner-style layer.
  * The primary action (suggested-action, e.g. Apply Crop) keeps the theme. */
+
+/* Keep the Draw and Text palette above theme-wide button gradients. */
+.pic-editor-panel button.text-colour-swatch {
+  background-image: none;
+  box-shadow: none;
+}
+.pic-editor-panel button.text-swatch-white  { background-color: #ffffff; }
+.pic-editor-panel button.text-swatch-black  { background-color: #111111; }
+.pic-editor-panel button.text-swatch-red    { background-color: #f21f1f; }
+.pic-editor-panel button.text-swatch-orange { background-color: #ff7a00; }
+.pic-editor-panel button.text-swatch-yellow { background-color: #ffe60d; }
+.pic-editor-panel button.text-swatch-green  { background-color: #1fb848; }
+.pic-editor-panel button.text-swatch-blue   { background-color: #266bff; }
+.pic-editor-panel button.text-swatch-purple { background-color: #ad4de0; }
+
 .pic-editor-panel button.editor-neutral-button {
   min-height: 32px;
   color: @theme_fg_color;

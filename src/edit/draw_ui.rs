@@ -29,21 +29,55 @@ struct DrawGesture {
 
 fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
     let icon = gtk::Image::new();
-    icon.set_pixel_size(22);
+    icon.set_pixel_size(24);
+    let button = editor_tool_button(&icon, label);
     let resource_base = icon_name.trim_end_matches("-symbolic").to_owned();
-    let set_icon_resource = move |image: &gtk::Image, dark: bool| {
-        let theme = if dark { "dark" } else { "light" };
-        image.set_resource(Some(&format!("/picrs/icons/{resource_base}-{theme}.svg")));
-    };
     let style_manager = adw::StyleManager::default();
-    set_icon_resource(&icon, style_manager.is_dark());
-    let weak_icon = icon.downgrade();
-    style_manager.connect_dark_notify(move |manager| {
-        if let Some(icon) = weak_icon.upgrade() {
-            set_icon_resource(&icon, manager.is_dark());
-        }
+    let update_icon: Rc<dyn Fn()> = {
+        let button = button.downgrade();
+        let icon = icon.downgrade();
+        let style_manager = style_manager.clone();
+        Rc::new(move || {
+            let (Some(button), Some(icon)) = (button.upgrade(), icon.upgrade()) else {
+                return;
+            };
+            // The original SVGs keep their outlined strokes. Choose by the
+            // selected surface: Teal has white text on a pale translucent
+            // selection, while PIC Default uses an opaque dark selection.
+            #[allow(deprecated)]
+            let selected_background_is_dark = button.is_active()
+                && button
+                    .style_context()
+                    .lookup_color("editor_selected_bg")
+                    .is_some_and(|selected| {
+                        let panel = button
+                            .style_context()
+                            .lookup_color("window_bg_color")
+                            .unwrap_or_else(|| gtk::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0));
+                        let alpha = selected.alpha();
+                        let red = selected.red() * alpha + panel.red() * (1.0 - alpha);
+                        let green = selected.green() * alpha + panel.green() * (1.0 - alpha);
+                        let blue = selected.blue() * alpha + panel.blue() * (1.0 - alpha);
+                        0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.5
+                    });
+            let variant = if style_manager.is_dark() || selected_background_is_dark {
+                "dark"
+            } else {
+                "light"
+            };
+            icon.set_resource(Some(&format!("/picrs/icons/{resource_base}-{variant}.svg")));
+        })
+    };
+    button.connect_map({
+        let update_icon = update_icon.clone();
+        move |_| update_icon()
     });
-    editor_tool_button(&icon, label)
+    button.connect_toggled({
+        let update_icon = update_icon.clone();
+        move |_| update_icon()
+    });
+    style_manager.connect_dark_notify(move |_| update_icon());
+    button
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1138,6 +1172,81 @@ fn annotation_intersects_rect(
 #[cfg(test)]
 mod draw_ui_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn draw_tool_keeps_outline_icons_with_contrast_on_light_and_dark_selections() {
+        adw::init().unwrap();
+        crate::register_bundled_icons();
+        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceLight);
+        let display = gtk::gdk::Display::default().unwrap();
+        gtk::IconTheme::for_display(&display).add_resource_path("/picrs/icons");
+        for (theme, priority, selected_variant) in [
+            (
+                include_str!("../../themes/standard/theme.css"),
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+                "light",
+            ),
+            (
+                include_str!("../../themes/teal/theme.css"),
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+                "light",
+            ),
+            (
+                include_str!("../../themes/PIC-Default/theme.css"),
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
+                "dark",
+            ),
+        ] {
+            let mut providers = Vec::new();
+            for (css, priority) in [
+                (crate::css::BASE, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION),
+                (
+                    crate::css::EDIT_MODE,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
+                ),
+                (theme, priority),
+            ] {
+                let provider = gtk::CssProvider::new();
+                provider.load_from_string(css);
+                gtk::style_context_add_provider_for_display(&display, &provider, priority);
+                providers.push(provider);
+            }
+            let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            panel.add_css_class("pic-editor-panel");
+            let group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            group.add_css_class("editor-tool-group");
+            panel.append(&group);
+            let pen = draw_tool_button("draw-pen-symbolic", "Pen");
+            let image = pen.child().unwrap().downcast::<gtk::Image>().unwrap();
+            assert_eq!(image.pixel_size(), 24);
+            pen.set_active(true);
+            group.append(&pen);
+            let window = gtk::Window::new();
+            window.set_child(Some(&panel));
+            window.present();
+            let context = gtk::glib::MainContext::default();
+            while context.pending() {
+                context.iteration(false);
+            }
+            assert_eq!(image.width(), 24);
+            assert!(image.height() >= 24);
+            assert!(pen.height() >= image.height());
+            assert_eq!(
+                image.resource().as_deref(),
+                Some(format!("/picrs/icons/draw-pen-{selected_variant}.svg").as_str())
+            );
+            pen.set_active(false);
+            assert_eq!(
+                image.resource().as_deref(),
+                Some("/picrs/icons/draw-pen-light.svg")
+            );
+            window.close();
+            for provider in providers {
+                gtk::style_context_remove_provider_for_display(&display, &provider);
+            }
+        }
+    }
 
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]

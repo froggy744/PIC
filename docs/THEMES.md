@@ -54,6 +54,16 @@ the stylesheet:
 | `mode` | `overlay` or `base` | `overlay` | `base` marks the one theme that is always loaded beneath every overlay theme (the shipped iDark). |
 | `window-controls` | `native` or `traffic-light` | `native` | `traffic-light` replaces the native GTK minimize/maximize/close buttons with the app's gel-style traffic lights while the theme is active; style them via `button.traffic-light-*` (see the template). |
 | `corner-style` | `user`, `rounded`, `balanced`, or `square` | `user` | Sets the corner style while the theme is active. `user` follows the saved default in Settings → Interface → Corner style. |
+| `layer` | `overlay`, `above-editor` or `above-library` | `overlay` | Where the stylesheet sits among PIC's own CSS (see Layering): `overlay` +1; `above-editor` +3, above the shared editor defaults, for themes that style the edit toolbar and panels; `above-library` +7, above the Library home layout. |
+| `features` | comma list of `scrapbook`, `own-screensaver-style`, or `none` | `none` | `scrapbook` shows the paper decorations, the scrapbook Library home and inspector actions. `own-screensaver-style` makes the screensaver remember a style of its own for this theme. |
+| `picker-group` | `main`, `christmas` or `auto` | `auto` | Section of Settings → Themes. `auto` lists the theme under Light or Dark by its `dark` flag. |
+| `picker-order` | whole number | none | Position within the Main or Christmas section; themes without one follow. |
+
+A theme folder that leaves out `layer`, `features` or `picker-group` gets the
+value PIC gave its folder name before these keys existed (for example
+`Terminal` keeps its own screensaver style, `OLED` sits at +3), so older
+custom themes behave as before. The shipped themes state every key; the table
+is `legacy_defaults` in `src/css/theme_discovery.rs`.
 
 The header only counts as metadata when its first line contains the marker
 `picasa-theme`; ordinary licence comments are ignored.
@@ -78,11 +88,11 @@ Display providers use the following priorities relative to GTK's
 | 0 | Embedded base; the discovered base theme, installed afterwards |
 | +1 | Most selected theme overlays |
 | +2 | Metadata layout, edit mode and bookshelf background |
-| +3 | PIC family, Terminal, iDark and selected other overlays; album components |
+| +3 | Themes with `layer: above-editor` (PIC Default, PIC Dark, Terminal, Monochrome Studio, Windows Old Screen, iDark); album components |
 | +4 | Legacy square-corner rules |
 | +5 | Photo Wall, sidebar resize, header round buttons, gallery scrollbar, editor sliders and Library home |
 | +6 | Search status and theme picker |
-| +7 | Scrapbook overlay |
+| +7 | Themes with `layer: above-library` (Scrapbook) |
 | +8 | Photo notes, InfoBar zoom, editor buttons, Compare, Settings, Activity popover and the dark-desktop brand dot |
 | +10 | Platform typography |
 | +11 | Screensaver controls |
@@ -97,8 +107,8 @@ matching properties. At equal priority GTK's selector specificity and provider
 installation order matter. Album component CSS is installed when the Albums
 view is built, and a later theme switch can install a new overlay at the same
 priority. Some widgets also install local or feature-specific providers. The
-selected iDark base receives an additional foreground copy at +3; other base
-themes do not. See `src/css/mod.rs`, `src/window/theme.rs` and the relevant
+selected base theme receives an additional foreground copy at its `layer`
+when that is not `overlay` (iDark: +3); otherwise nothing is added above it. See `src/css/mod.rs`, `src/window/theme.rs` and the relevant
 component for the authoritative installation details.
 
 ### Quick filter colours
@@ -210,10 +220,9 @@ and Frost use a signature tree, `assets/sidebar-tree.png` (380 x 520, shown at
 snow-frosted tree with cool white lights and winter sparkle. Its base sits in
 the same 124 px reserved bottom padding as Cranberry's garland
 (`assets/sidebar-decoration.png`), and the crown rises into the empty space
-under the last section, so the sidebar sections keep their height. Like Scrapbook, these themes are loaded from
-their stylesheet's path so relative `url("assets/...")` paths resolve; the
-list lives in `loads_theme_assets_from_folder` (`src/window/theme.rs`), and a
-unit test fails if a shipped theme uses `assets/` without being on it. The art
+under the last section, so the sidebar sections keep their height. Every
+theme is loaded from its stylesheet's path, so relative `url("assets/...")`
+paths resolve against the theme folder. The art
 sits in 112 px of reserved padding at the bottom of the sidebar, below the
 rows, so it never covers text, scrolling or controls. The compact rail and
 immersive overlay have no decoration.

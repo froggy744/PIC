@@ -4,6 +4,9 @@
    dark: false
    color-scheme: theme
    mode: overlay
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 
 /* Picasa 3's light Windows-era chrome: soft gray toolbars, blue focus and

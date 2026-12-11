@@ -4,6 +4,9 @@
    dark: true
    color-scheme: system
    mode: overlay
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 
 /* ========================================================================

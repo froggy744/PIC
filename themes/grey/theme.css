@@ -3,6 +3,9 @@
    name: Neutral Grey
    dark: true
    mode: overlay
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 
 @define-color theme_fg_color #D8D8D8;

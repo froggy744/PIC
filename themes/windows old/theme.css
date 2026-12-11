@@ -4,6 +4,9 @@
    dark: false
    mode: overlay
    corner-style: square
+   layer: above-editor
+   features: none
+   picker-group: auto
 */
 
 /* Chicago95-inspired palette: https://github.com/grassmunk/Chicago95 */

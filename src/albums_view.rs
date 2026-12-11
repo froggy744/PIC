@@ -361,22 +361,25 @@ mod tests {
         let display = gtk::gdk::Display::default().unwrap();
         let mut provider: Option<gtk::CssProvider> = None;
         let style_manager = adw::StyleManager::default();
-        let base_provider = themes.iter().find(|theme| theme.is_base).map(|theme| {
-            let provider = gtk::CssProvider::new();
-            provider.load_from_string(&theme.css);
-            gtk::style_context_add_provider_for_display(
-                &display,
-                &provider,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
-            provider
-        });
+        let base_provider = themes
+            .iter()
+            .find(|theme| theme.manifest.is_base)
+            .map(|theme| {
+                let provider = gtk::CssProvider::new();
+                provider.load_from_string(&theme.css);
+                gtk::style_context_add_provider_for_display(
+                    &display,
+                    &provider,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                );
+                provider
+            });
 
         for theme in &themes {
             if let Some(previous) = provider.take() {
                 gtk::style_context_remove_provider_for_display(&display, &previous);
             }
-            if !theme.is_base {
+            if !theme.manifest.is_base {
                 let current = gtk::CssProvider::new();
                 current.load_from_string(&theme.css);
                 gtk::style_context_add_provider_for_display(
@@ -386,7 +389,7 @@ mod tests {
                 );
                 provider = Some(current);
             }
-            style_manager.set_color_scheme(if theme.dark {
+            style_manager.set_color_scheme(if theme.manifest.dark {
                 adw::ColorScheme::ForceDark
             } else {
                 adw::ColorScheme::ForceLight

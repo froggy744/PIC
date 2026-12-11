@@ -5,6 +5,10 @@
    color-scheme: theme
    mode: overlay
    window-controls: native
+   layer: above-editor
+   features: none
+   picker-group: main
+   picker-order: 1
 */
 
 /* PIC Pro: graphite-blue chrome, light neutral content, and a single restrained

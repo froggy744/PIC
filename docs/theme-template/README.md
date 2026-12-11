@@ -30,6 +30,9 @@ rename it, recolor the palette — done.
       mode: overlay
       window-controls: native
       corner-style: user
+      layer: overlay
+      features: none
+      picker-group: auto
    */
    ```
 
@@ -69,6 +72,9 @@ rename it, recolor the palette — done.
 | `mode` | `overlay` / `base` | Leave `overlay`. `base` identifies the theme loaded beneath all overlays, above the embedded foundation — advanced use only. |
 | `window-controls` | `native` / `traffic-light` | `traffic-light` swaps the native GTK minimize/maximize/close buttons for PIC's gel-style traffic lights while your theme is active (style them via the section 10 block in `theme.css`). |
 | `corner-style` | `user` / `rounded` / `balanced` / `square` | `user` follows the saved default in Settings → Interface → Corner style; the other values set the corner style while your theme is active. |
+| `layer` | `overlay` / `above-editor` / `above-library` | Leave `overlay`. `above-editor` puts your stylesheet above PIC's shared editor styling, for themes that restyle the edit toolbar and panels; `above-library` also above the Library home layout. See [Layering](../THEMES.md#layering). |
+| `features` | `none` / `scrapbook` / `own-screensaver-style` | Leave `none`. App behaviour a theme switches on; see [Metadata header](../THEMES.md#metadata-header). |
+| `picker-group` | `auto` / `main` / `christmas` | `auto` lists your theme under Light or Dark in Settings → Themes. `picker-order: <number>` sorts the Main and Christmas sections. |
 
 Unknown keys are ignored, so adding `version: 1` today is forward-compatible.
 

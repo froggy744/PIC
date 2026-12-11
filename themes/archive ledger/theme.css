@@ -4,6 +4,9 @@
    dark: false
    color-scheme: theme
    mode: overlay
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 
 /* PIC theme: "Archive Ledger" — cool grey-green background, deep teal accent.

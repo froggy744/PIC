@@ -555,7 +555,7 @@
             // created. Preserve the actual selection without silently adding
             // the most recently activated photo as a fallback.
             let ids = gallery_for_screensaver.selected_photo_ids(None);
-            crate::screensaver::open(&window, connection_for_screensaver.clone(), ids, &theme_for_screensaver.active_id());
+            crate::screensaver::open(&window, connection_for_screensaver.clone(), ids, theme_for_screensaver.active_features().own_screensaver_style);
         }
     });
     right_header.pack_end(&header_tools);

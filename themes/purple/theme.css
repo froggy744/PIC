@@ -5,6 +5,9 @@
    color-scheme: theme
    mode: overlay
    window-controls: native
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 
 /* ==========================================================================

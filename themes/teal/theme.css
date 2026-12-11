@@ -4,6 +4,9 @@
    dark: false
    color-scheme: theme
    mode: overlay
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 
 /* Teal accent theme — full teal-tinted UI with teal accent colour.

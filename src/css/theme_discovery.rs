@@ -22,6 +22,11 @@
 //! is always loaded beneath every overlay theme). `color-scheme: theme`
 //! explicitly pins GTK chrome to the theme's scheme; otherwise it follows
 //! the desktop color preference.
+//!
+//! The parsed header is the theme's [`ThemeManifest`]: everything the app
+//! does differently per theme. `layer`, `features`, `picker-group` and
+//! `picker-order` fall back to [`legacy_defaults`] when a header leaves them
+//! out, so theme folders written before those keys keep their behaviour.
 
 use std::path::{Path, PathBuf};
 
@@ -42,14 +47,68 @@ pub(crate) enum ThemeCornerStyle {
     Square,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DiscoveredTheme {
-    /// Stable identifier: the theme folder's name. Stored in the settings
-    /// database, so renaming a folder changes the user's selection.
-    pub(crate) id: String,
-    /// Display label from the metadata header, falling back to the folder
-    /// name in humanized form.
-    pub(crate) name: String,
+/// Where the theme's stylesheet sits among the app's own CSS providers
+/// (header key `layer`). The offsets above GTK's application priority are
+/// the ones the engine has always used; see docs/THEMES.md, "Layering".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ThemeLayer {
+    /// `overlay` (+1): above the base theme, below the shared component CSS.
+    #[default]
+    Overlay,
+    /// `above-editor` (+3): above the shared editor defaults (+2), for
+    /// themes that style the edit toolbar and panels themselves.
+    AboveEditor,
+    /// `above-library` (+7): above the Library home layout (+5).
+    AboveLibrary,
+}
+
+impl ThemeLayer {
+    /// Offset above `gtk::STYLE_PROVIDER_PRIORITY_APPLICATION`.
+    pub(crate) fn priority_offset(self) -> u32 {
+        match self {
+            Self::Overlay => 1,
+            Self::AboveEditor => 3,
+            Self::AboveLibrary => 7,
+        }
+    }
+}
+
+/// App behaviour a theme switches on (header key `features`, a comma list).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ThemeFeatures {
+    /// `scrapbook`: the paper decorations, the scrapbook Library home and
+    /// the scrapbook inspector actions.
+    pub(crate) scrapbook: bool,
+    /// `own-screensaver-style`: the screensaver remembers a style of its own
+    /// for this theme (saved as `screensaver-terminal-style`).
+    pub(crate) own_screensaver_style: bool,
+}
+
+/// Section of Settings > Themes that lists the theme (header key
+/// `picker-group`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum PickerGroup {
+    /// `main`: the first section.
+    Main,
+    /// `christmas`: the Christmas collection.
+    Christmas,
+    /// `auto`: Light or Dark, by the theme's `dark` flag.
+    #[default]
+    ByPalette,
+}
+
+/// Where Settings > Themes shows the theme. `order` (header key
+/// `picker-order`) sorts the Main and Christmas sections; themes without
+/// one follow, in discovery order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PickerPlacement {
+    pub(crate) group: PickerGroup,
+    pub(crate) order: Option<u32>,
+}
+
+/// Everything the app does differently for a theme, from its header.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ThemeManifest {
     /// Whether this theme's own palette is dark.
     pub(crate) dark: bool,
     /// Whether GTK/libadwaita chrome is pinned to this theme's light/dark
@@ -61,8 +120,55 @@ pub(crate) struct DiscoveredTheme {
     pub(crate) window_controls: WindowControls,
     /// Optional corner style used while this theme is active.
     pub(crate) corner_style: Option<ThemeCornerStyle>,
+    pub(crate) layer: ThemeLayer,
+    pub(crate) features: ThemeFeatures,
+    pub(crate) picker: PickerPlacement,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DiscoveredTheme {
+    /// Stable identifier: the theme folder's name. Stored in the settings
+    /// database, so renaming a folder changes the user's selection.
+    pub(crate) id: String,
+    /// Display label from the metadata header, falling back to the folder
+    /// name in humanized form.
+    pub(crate) name: String,
+    pub(crate) manifest: ThemeManifest,
+    /// The stylesheet file. Loading from it resolves relative `url(...)`
+    /// paths against the theme folder.
+    pub(crate) path: PathBuf,
     /// Full stylesheet text, ready for a `CssProvider`.
     pub(crate) css: String,
+}
+
+/// What a theme gets when its header leaves out `layer`, `features` or
+/// `picker-group`/`picker-order`: the values the app gave these folder names
+/// before the keys existed. Every shipped theme states its keys; this table
+/// keeps older or custom theme folders with these names unchanged. PIC, PIC2,
+/// Cyberpunk and OLED were shipped until October 2026 and may still exist as
+/// custom folders.
+pub(crate) fn legacy_defaults(id: &str) -> (ThemeLayer, ThemeFeatures, PickerPlacement) {
+    let layer = match id {
+        "scrapbook" => ThemeLayer::AboveLibrary,
+        "PIC" | "PIC2" | "PIC-Default" | "PIC-Dark" | "Terminal" | "Monochrome-Studio"
+        | "windows old" | "Cyberpunk" | "OLED" | "iDark" => ThemeLayer::AboveEditor,
+        _ => ThemeLayer::Overlay,
+    };
+    let features = ThemeFeatures {
+        scrapbook: id == "scrapbook",
+        own_screensaver_style: id.eq_ignore_ascii_case("Terminal"),
+    };
+    let (group, order) = match id {
+        "standard" => (PickerGroup::Main, Some(0)),
+        "PIC-Default" => (PickerGroup::Main, Some(1)),
+        "PIC-Dark" => (PickerGroup::Main, Some(2)),
+        "scrapbook" => (PickerGroup::Main, Some(3)),
+        "christmas-evergreen" => (PickerGroup::Christmas, Some(0)),
+        "christmas-cranberry" => (PickerGroup::Christmas, Some(1)),
+        "christmas-frost" => (PickerGroup::Christmas, Some(2)),
+        _ => (PickerGroup::ByPalette, None),
+    };
+    (layer, features, PickerPlacement { group, order })
 }
 
 /// Scan `directory` for theme folders. A missing or unreadable directory
@@ -94,13 +200,10 @@ pub(crate) fn discover(directory: &Path) -> Vec<DiscoveredTheme> {
         };
         let metadata = metadata_from_css(&css);
         themes.push(DiscoveredTheme {
+            manifest: metadata.manifest(&id),
             name: metadata.name.unwrap_or_else(|| humanize_id(&id)),
             id,
-            dark: metadata.dark,
-            pins_color_scheme: metadata.pins_color_scheme,
-            is_base: metadata.is_base,
-            window_controls: metadata.window_controls,
-            corner_style: metadata.corner_style,
+            path: css_path,
             css,
         });
     }
@@ -152,6 +255,8 @@ fn theme_css_in(directory: &Path) -> Option<PathBuf> {
     }
 }
 
+/// The header as written: keys a theme leaves out stay `None` so the
+/// manifest can tell them from stated values.
 #[derive(Debug, Default, PartialEq)]
 struct ThemeMetadata {
     name: Option<String>,
@@ -160,6 +265,39 @@ struct ThemeMetadata {
     is_base: bool,
     window_controls: WindowControls,
     corner_style: Option<ThemeCornerStyle>,
+    layer: Option<ThemeLayer>,
+    features: Option<ThemeFeatures>,
+    picker_group: Option<PickerGroup>,
+    picker_order: Option<u32>,
+}
+
+impl ThemeMetadata {
+    /// The theme's manifest: stated keys, else the legacy value for `id`.
+    fn manifest(&self, id: &str) -> ThemeManifest {
+        let (layer, features, picker) = legacy_defaults(id);
+        // Group and order travel together: a header that names its group
+        // without an order is not given the legacy order of another group.
+        let picker = match self.picker_group {
+            Some(group) => PickerPlacement {
+                group,
+                order: self.picker_order,
+            },
+            None => PickerPlacement {
+                group: picker.group,
+                order: self.picker_order.or(picker.order),
+            },
+        };
+        ThemeManifest {
+            dark: self.dark,
+            pins_color_scheme: self.pins_color_scheme,
+            is_base: self.is_base,
+            window_controls: self.window_controls,
+            corner_style: self.corner_style,
+            layer: self.layer.unwrap_or(layer),
+            features: self.features.unwrap_or(features),
+            picker,
+        }
+    }
 }
 
 /// Parse the `picasa-theme` metadata comment. The first comment block in the
@@ -248,6 +386,46 @@ fn metadata_from_css(css: &str) -> ThemeMetadata {
                     }
                 };
             }
+            "layer" => {
+                metadata.layer = match value.to_ascii_lowercase().as_str() {
+                    "overlay" => Some(ThemeLayer::Overlay),
+                    "above-editor" => Some(ThemeLayer::AboveEditor),
+                    "above-library" => Some(ThemeLayer::AboveLibrary),
+                    other => {
+                        eprintln!("Theme metadata: ignoring unrecognized layer value '{other}' (expected overlay, above-editor or above-library)");
+                        None
+                    }
+                }
+            }
+            "features" => {
+                let mut features = ThemeFeatures::default();
+                for feature in value.split(',').map(str::trim).filter(|f| !f.is_empty()) {
+                    match feature.to_ascii_lowercase().as_str() {
+                        "scrapbook" => features.scrapbook = true,
+                        "own-screensaver-style" => features.own_screensaver_style = true,
+                        "none" => {}
+                        other => eprintln!("Theme metadata: ignoring unrecognized feature '{other}' (expected scrapbook, own-screensaver-style or none)"),
+                    }
+                }
+                metadata.features = Some(features);
+            }
+            "picker-group" => {
+                metadata.picker_group = match value.to_ascii_lowercase().as_str() {
+                    "main" => Some(PickerGroup::Main),
+                    "christmas" => Some(PickerGroup::Christmas),
+                    "auto" => Some(PickerGroup::ByPalette),
+                    other => {
+                        eprintln!("Theme metadata: ignoring unrecognized picker-group value '{other}' (expected main, christmas or auto)");
+                        None
+                    }
+                }
+            }
+            "picker-order" => match value.parse() {
+                Ok(order) => metadata.picker_order = Some(order),
+                Err(_) => eprintln!(
+                    "Theme metadata: ignoring unrecognized picker-order value '{value}' (expected a whole number)"
+                ),
+            },
             _ => {}
         }
     }
@@ -332,9 +510,9 @@ mod tests {
             .find(|theme| theme.id == "scrapbook")
             .expect("PIC Scrapbook should be offered in Settings > Themes");
         assert_eq!(skin.name, "PIC Scrapbook");
-        assert!(!skin.dark);
-        assert!(skin.pins_color_scheme);
-        assert!(!skin.is_base);
+        assert!(!skin.manifest.dark);
+        assert!(skin.manifest.pins_color_scheme);
+        assert!(!skin.manifest.is_base);
         assert!(skin.css.contains("assets/paper.svg"));
         // The entire Scrapbook UI uses the bundled handwriting faces.
         // Previously a late Poppins override silently restored system fonts
@@ -399,7 +577,55 @@ mod tests {
 
         let themes = discover(&Path::new(env!("CARGO_MANIFEST_DIR")).join("themes"));
         let terminal = themes.iter().find(|theme| theme.id == "Terminal").unwrap();
-        assert_eq!(terminal.corner_style, Some(ThemeCornerStyle::Square));
+        assert_eq!(
+            terminal.manifest.corner_style,
+            Some(ThemeCornerStyle::Square)
+        );
+    }
+
+    /// Every shipped theme states its manifest keys, and they give the
+    /// behaviour the folder had before the keys existed.
+    #[test]
+    fn shipped_themes_state_their_manifest() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("themes");
+        let themes = discover(&root);
+        assert_eq!(themes.len(), 30);
+        for theme in &themes {
+            let header = metadata_from_css(&theme.css);
+            assert!(header.layer.is_some(), "{}: no layer", theme.id);
+            assert!(header.features.is_some(), "{}: no features", theme.id);
+            assert!(
+                header.picker_group.is_some(),
+                "{}: no picker-group",
+                theme.id
+            );
+            let (layer, features, picker) = legacy_defaults(&theme.id);
+            assert_eq!(theme.manifest.layer, layer, "{}", theme.id);
+            assert_eq!(theme.manifest.features, features, "{}", theme.id);
+            assert_eq!(theme.manifest.picker, picker, "{}", theme.id);
+        }
+        let section = |group: PickerGroup| {
+            let mut ids: Vec<_> = themes
+                .iter()
+                .filter(|theme| theme.manifest.picker.group == group)
+                .collect();
+            ids.sort_by_key(|theme| theme.manifest.picker.order);
+            ids.into_iter()
+                .map(|theme| theme.id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            section(PickerGroup::Main),
+            ["standard", "PIC-Default", "PIC-Dark", "scrapbook"]
+        );
+        assert_eq!(
+            section(PickerGroup::Christmas),
+            [
+                "christmas-evergreen",
+                "christmas-cranberry",
+                "christmas-frost"
+            ]
+        );
     }
 
     #[test]
@@ -412,7 +638,7 @@ mod tests {
         assert_eq!(tron.len(), 1);
         assert_eq!(tron[0].id, "tron");
         assert_eq!(tron[0].name, "TRON Cinematic");
-        assert!(tron[0].dark);
+        assert!(tron[0].manifest.dark);
     }
 
     #[test]
@@ -545,9 +771,9 @@ mod tests {
                 &provider,
                 gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
             );
-            let schemes: &[libadwaita::ColorScheme] = if theme.dark {
+            let schemes: &[libadwaita::ColorScheme] = if theme.manifest.dark {
                 &[libadwaita::ColorScheme::ForceDark]
-            } else if theme.pins_color_scheme {
+            } else if theme.manifest.pins_color_scheme {
                 &[libadwaita::ColorScheme::ForceLight]
             } else {
                 &[
@@ -786,11 +1012,8 @@ mod tests {
         let theme = |id: &str| DiscoveredTheme {
             id: id.to_string(),
             name: id.to_string(),
-            dark: false,
-            pins_color_scheme: false,
-            is_base: false,
-            window_controls: WindowControls::Native,
-            corner_style: None,
+            manifest: ThemeManifest::default(),
+            path: PathBuf::new(),
             css: String::new(),
         };
         let themes = [theme("superman"), theme("standard"), theme("teal")];
@@ -857,9 +1080,9 @@ mod tests {
         let theme = &themes[0];
         assert_eq!(theme.id, "my-theme");
         assert_eq!(theme.name, "My Theme");
-        assert!(!theme.dark);
-        assert!(!theme.is_base);
-        assert_eq!(theme.window_controls, WindowControls::Native);
+        assert!(!theme.manifest.dark);
+        assert!(!theme.manifest.is_base);
+        assert_eq!(theme.manifest.window_controls, WindowControls::Native);
         for selector in [
             ".photo-tile",
             ".navigation-sidebar row.sidebar-scroll-location",
@@ -889,7 +1112,7 @@ mod tests {
         let themes = discover(&root);
         // Sorted by display name; the engine loads the first entry as base.
         assert_eq!(themes[0].name, "Alpha Base");
-        assert!(themes[0].is_base && themes[1].is_base);
+        assert!(themes[0].manifest.is_base && themes[1].manifest.is_base);
 
         std::fs::remove_dir_all(&root).unwrap();
     }

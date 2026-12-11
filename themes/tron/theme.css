@@ -3,6 +3,9 @@
    name: TRON Cinematic
    dark: true
    mode: overlay
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 
 /* ==========================================================================

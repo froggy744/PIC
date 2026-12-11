@@ -7,7 +7,8 @@
 //! 1. Foundation (`css::install_foundation`): base + platform CSS.
 //! 2. The `mode: base` theme (shipped as iPhoto Dark) at `APPLICATION`
 //!    priority, added after the foundation so it wins for equal specificity.
-//! 3. The selected overlay theme at `APPLICATION + 1`.
+//! 3. The selected overlay theme at `APPLICATION + 1`, `+ 3` or `+ 7`, as its
+//!    manifest's `layer` asks ([`activation_plan`]).
 //!
 //! The Themes page in Settings is the single picker; the header-bar button
 //! opens it and doubles as the sun/moon appearance indicator.
@@ -48,15 +49,6 @@ pub(crate) fn notify_theme_applied() {
     });
 }
 
-/// Themes whose stylesheet references files in its own folder
-/// (`url("assets/...")`) and so must be loaded from its path, not a string.
-fn loads_theme_assets_from_folder(id: &str) -> bool {
-    matches!(
-        id,
-        "scrapbook" | "christmas-evergreen" | "christmas-cranberry" | "christmas-frost"
-    )
-}
-
 use gtk::gdk;
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -64,7 +56,61 @@ use libadwaita as adw;
 use rusqlite::Connection;
 
 use super::THEME_SETTING_KEY;
-use crate::css::theme_discovery::{self, DiscoveredTheme, WindowControls};
+use crate::css::theme_discovery::{self, DiscoveredTheme, ThemeFeatures, WindowControls};
+
+/// How GTK/libadwaita chrome and the lightbox backdrop follow a theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Chrome {
+    /// Dark palette: dark chrome and the dark viewer backdrop.
+    Dark,
+    /// Light palette pinned with `color-scheme: theme`: light chrome.
+    Light,
+    /// Light palette that follows the desktop's light/dark preference.
+    FollowDesktop,
+}
+
+/// What activating a theme does, decided without GTK so it can be tested
+/// headlessly. [`ThemeEngine`] carries it out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ActivationPlan {
+    /// The theme stylesheet's priority offset above GTK's application
+    /// priority, or `None` when nothing goes above the base theme (the base
+    /// theme itself is selected and has no layer of its own).
+    pub(crate) overlay_priority: Option<u32>,
+    pub(crate) chrome: Chrome,
+    /// Sun or moon on the appearance button.
+    pub(crate) dark: bool,
+    pub(crate) corner_style: Option<theme_discovery::ThemeCornerStyle>,
+    pub(crate) window_controls: WindowControls,
+    pub(crate) features: ThemeFeatures,
+}
+
+/// The plan for activating `theme` while `base_id` is loaded beneath every
+/// theme. Selecting the base theme adds a foreground copy only when it asks
+/// for a layer above the shared CSS (iDark: its editor rules must beat the
+/// shared editor defaults).
+pub(crate) fn activation_plan(theme: &DiscoveredTheme, base_id: Option<&str>) -> ActivationPlan {
+    let manifest = &theme.manifest;
+    let selects_base = base_id == Some(theme.id.as_str());
+    let overlay_priority = (!selects_base
+        || manifest.layer != theme_discovery::ThemeLayer::Overlay)
+        .then(|| manifest.layer.priority_offset());
+    let chrome = if manifest.dark {
+        Chrome::Dark
+    } else if manifest.pins_color_scheme {
+        Chrome::Light
+    } else {
+        Chrome::FollowDesktop
+    };
+    ActivationPlan {
+        overlay_priority,
+        chrome,
+        dark: manifest.dark,
+        corner_style: manifest.corner_style,
+        window_controls: manifest.window_controls,
+        features: manifest.features,
+    }
+}
 
 pub(crate) const THEMES_DIRECTORY: &str = "themes";
 
@@ -88,10 +134,8 @@ pub(crate) struct ThemeEngine {
     overlay_provider: RefCell<Option<gtk::CssProvider>>,
     dark_brand_dot_provider: RefCell<Option<gtk::CssProvider>>,
     active_id: RefCell<String>,
-    /// The active theme's `dark` flag, kept at activation so checks do not
-    /// rescan the theme folder.
-    active_dark: Cell<bool>,
-    active_corner_style: Cell<Option<theme_discovery::ThemeCornerStyle>>,
+    /// The active theme's plan, kept so checks do not rescan the theme folder.
+    active_plan: Cell<Option<ActivationPlan>>,
     appearance_button: RefCell<Option<gtk::Button>>,
     /// Runs after the user switches themes: redraws the albums home so its
     /// covers pick up the new palette. Not invoked during startup, when the
@@ -120,8 +164,7 @@ impl ThemeEngine {
             overlay_provider: RefCell::new(None),
             dark_brand_dot_provider: RefCell::new(None),
             active_id: RefCell::new(String::new()),
-            active_dark: Cell::new(false),
-            active_corner_style: Cell::new(None),
+            active_plan: Cell::new(None),
             appearance_button: RefCell::new(None),
             post_apply: RefCell::new(None),
             window_controls_hook: RefCell::new(None),
@@ -177,18 +220,25 @@ impl ThemeEngine {
     }
 
     pub(crate) fn active_corner_style(&self) -> Option<theme_discovery::ThemeCornerStyle> {
-        self.active_corner_style.get()
+        self.active_plan.get().and_then(|plan| plan.corner_style)
+    }
+
+    /// App behaviour the active theme switches on.
+    pub(crate) fn active_features(&self) -> ThemeFeatures {
+        self.active_plan
+            .get()
+            .map(|plan| plan.features)
+            .unwrap_or_default()
     }
 
     pub(crate) fn effective_corner_style(&self) -> crate::settings::CornerStyle {
-        self.active_corner_style
-            .get()
+        self.active_corner_style()
             .map(Into::into)
             .unwrap_or_else(|| crate::settings::CornerStyle::saved(&self.connection.borrow()))
     }
 
     pub(crate) fn active_is_dark(&self) -> bool {
-        self.active_dark.get()
+        self.active_plan.get().is_some_and(|plan| plan.dark)
     }
 
     pub(crate) fn set_appearance_button(&self, button: &gtk::Button) {
@@ -219,7 +269,7 @@ impl ThemeEngine {
             return;
         }
 
-        if let Some(base) = themes.iter().find(|theme| theme.is_base) {
+        if let Some(base) = themes.iter().find(|theme| theme.manifest.is_base) {
             let provider = gtk::CssProvider::new();
             provider.load_from_string(base.css.as_str());
             gtk::style_context_add_provider_for_display(
@@ -285,88 +335,60 @@ impl ThemeEngine {
     }
 
     fn activate(&self, theme: &DiscoveredTheme) {
-        // Swap the overlay provider. The selected base theme also needs a
-        // foreground copy so its editor controls outrank shared defaults.
+        let plan = activation_plan(theme, self.base_id.borrow().as_deref());
+        // Swap the overlay provider.
         if let Some(old) = self.overlay_provider.borrow_mut().take() {
             gtk::style_context_remove_provider_for_display(&self.display, &old);
         }
-        let selects_base = self.base_id.borrow().as_deref() == Some(theme.id.as_str());
-        if !selects_base || theme.id == "iDark" {
+        if let Some(offset) = plan.overlay_priority {
             let provider = gtk::CssProvider::new();
-            // Scrapbook and the Christmas collection use external SVG assets.
-            // Loading from the CSS file gives relative url("assets/...") a
-            // stable base. All other themes keep the string-based loader.
-            if loads_theme_assets_from_folder(&theme.id) {
-                let css_path = crate::css::resolve_runtime_dir(&self.themes_dir.borrow())
-                    .join(&theme.id)
-                    .join("theme.css");
-                if css_path.is_file() {
-                    provider.load_from_path(&css_path);
-                } else {
-                    provider.load_from_string(theme.css.as_str());
-                }
+            // From the file, so relative url("assets/...") paths resolve
+            // against the theme folder; from the text read at discovery if
+            // the file has gone since.
+            if theme.path.is_file() {
+                provider.load_from_path(&theme.path);
             } else {
                 provider.load_from_string(theme.css.as_str());
             }
-            // Themes with scoped editor-toolbar styling sit above the shared
-            // toolbar defaults without changing precedence for other themes.
-            let priority = if theme.id == "scrapbook" {
-                // The Library dashboard installs shared geometry at +5.
-                // Scrapbook's palette/texture rules must override that layer.
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 7
-            } else if matches!(
-                theme.id.as_str(),
-                "PIC"
-                    | "PIC2"
-                    | "PIC-Default"
-                    | "PIC-Dark"
-                    | "Terminal"
-                    | "Monochrome-Studio"
-                    | "windows old"
-                    | "Cyberpunk"
-                    | "OLED"
-                    | "iDark"
-            ) {
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3
-            } else {
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1
-            };
-            gtk::style_context_add_provider_for_display(&self.display, &provider, priority);
+            gtk::style_context_add_provider_for_display(
+                &self.display,
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + offset,
+            );
             self.overlay_provider.borrow_mut().replace(provider);
         }
         *self.active_id.borrow_mut() = theme.id.clone();
-        self.active_dark.set(theme.dark);
-        self.active_corner_style.set(theme.corner_style);
+        self.active_plan.set(Some(plan));
         let corner_style = self.effective_corner_style();
         for window in gtk::Window::list_toplevels() {
             corner_style.apply(&window);
         }
         if let Some(hook) = self.window_controls_hook.borrow().as_ref() {
-            hook(theme.window_controls);
+            hook(plan.window_controls);
         }
-
-        // Dark palettes need dark GTK chrome; explicitly pinned light
-        // palettes need light chrome even when GNOME is dark. Adaptive themes
-        // leave the scheme at the desktop default.
-        if theme.dark {
-            self.style_manager
-                .set_color_scheme(adw::ColorScheme::ForceDark);
-            self.lightbox.use_iphone_backdrop();
-        } else if theme.pins_color_scheme {
-            self.style_manager
-                .set_color_scheme(adw::ColorScheme::ForceLight);
-            self.lightbox.use_standard_backdrop(false);
-        } else {
-            self.style_manager
-                .set_color_scheme(adw::ColorScheme::Default);
-            self.lightbox
-                .use_standard_backdrop(self.style_manager.is_dark());
+        match plan.chrome {
+            Chrome::Dark => {
+                self.style_manager
+                    .set_color_scheme(adw::ColorScheme::ForceDark);
+                self.lightbox.use_iphone_backdrop();
+            }
+            Chrome::Light => {
+                self.style_manager
+                    .set_color_scheme(adw::ColorScheme::ForceLight);
+                self.lightbox.use_standard_backdrop(false);
+            }
+            Chrome::FollowDesktop => {
+                self.style_manager
+                    .set_color_scheme(adw::ColorScheme::Default);
+                self.lightbox
+                    .use_standard_backdrop(self.style_manager.is_dark());
+            }
         }
-        self.update_appearance_icon(theme.dark);
+        self.update_appearance_icon(plan.dark);
         // These extra labels are genuinely decorative, never active hit targets
         // or replacement UI. Keep them hidden for every other PIC skin.
-        SCRAPBOOK_ACTIVE.store(theme.id == "scrapbook", Ordering::Relaxed);
-        Self::sync_scrapbook_decorations(theme.id == "scrapbook");
+        SCRAPBOOK_ACTIVE.store(plan.features.scrapbook, Ordering::Relaxed);
+        Self::sync_scrapbook_decorations(plan.features.scrapbook);
         notify_theme_applied();
     }
 
@@ -414,37 +436,179 @@ mod tests {
     use super::*;
     use std::cell::Cell as StdCell;
 
+    /// The activation decisions as `activate` made them before theme
+    /// manifests (folder-id lists), frozen here as the reference.
+    fn pre_manifest_plan(theme: &DiscoveredTheme, base_id: Option<&str>) -> ActivationPlan {
+        let id = theme.id.as_str();
+        let selects_base = base_id == Some(id);
+        let overlay_priority = (!selects_base || id == "iDark").then(|| {
+            if id == "scrapbook" {
+                7
+            } else if matches!(
+                id,
+                "PIC"
+                    | "PIC2"
+                    | "PIC-Default"
+                    | "PIC-Dark"
+                    | "Terminal"
+                    | "Monochrome-Studio"
+                    | "windows old"
+                    | "Cyberpunk"
+                    | "OLED"
+                    | "iDark"
+            ) {
+                3
+            } else {
+                1
+            }
+        });
+        let chrome = if theme.manifest.dark {
+            Chrome::Dark
+        } else if theme.manifest.pins_color_scheme {
+            Chrome::Light
+        } else {
+            Chrome::FollowDesktop
+        };
+        ActivationPlan {
+            overlay_priority,
+            chrome,
+            dark: theme.manifest.dark,
+            corner_style: theme.manifest.corner_style,
+            window_controls: theme.manifest.window_controls,
+            features: ThemeFeatures {
+                scrapbook: id == "scrapbook",
+                own_screensaver_style: id.eq_ignore_ascii_case("Terminal"),
+            },
+        }
+    }
+
+    fn shipped_themes() -> Vec<DiscoveredTheme> {
+        theme_discovery::discover(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("themes"))
+    }
+
     #[test]
-    fn shipped_themes_with_folder_assets_load_from_their_path() {
-        let themes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("themes");
-        let mut with_assets = Vec::new();
-        for entry in std::fs::read_dir(&themes).unwrap() {
-            let dir = entry.unwrap().path();
-            let Ok(css) = std::fs::read_to_string(dir.join("theme.css")) else {
-                continue;
-            };
-            // Commented-out rules do not count; strip /* ... */ blocks.
-            let mut live = String::new();
-            let mut rest = css.as_str();
-            while let Some(start) = rest.find("/*") {
-                live.push_str(&rest[..start]);
-                rest = rest[start..]
-                    .find("*/")
-                    .map_or("", |end| &rest[start + end + 2..]);
-            }
-            live.push_str(rest);
-            if live.contains("url(\"assets/") {
-                with_assets.push(dir.file_name().unwrap().to_string_lossy().into_owned());
-            }
-        }
-        assert!(with_assets.iter().any(|id| id == "christmas-frost"));
-        for id in &with_assets {
-            assert!(
-                loads_theme_assets_from_folder(id),
-                "{id} uses assets/ but loads from a string"
+    fn every_shipped_theme_activates_as_before_theme_manifests() {
+        let themes = shipped_themes();
+        assert_eq!(themes.len(), 30);
+        let base = themes.iter().find(|theme| theme.manifest.is_base).unwrap();
+        assert_eq!(base.id, "iDark");
+        for theme in &themes {
+            assert_eq!(
+                activation_plan(theme, Some("iDark")),
+                pre_manifest_plan(theme, Some("iDark")),
+                "{}",
+                theme.id
             );
+            // Every theme loads from its own stylesheet, so relative asset
+            // paths (Scrapbook, the Christmas collection) resolve.
+            assert!(theme.path.is_file(), "{}", theme.id);
+            assert_eq!(theme.path.file_name().unwrap(), "theme.css", "{}", theme.id);
         }
-        assert!(!loads_theme_assets_from_folder("PIC-Dark"));
+        // Spot checks of the table the comparison stands for.
+        let plan = |id: &str| {
+            activation_plan(
+                themes.iter().find(|theme| theme.id == id).unwrap(),
+                Some("iDark"),
+            )
+        };
+        assert_eq!(plan("standard").overlay_priority, Some(1));
+        assert_eq!(plan("PIC-Default").overlay_priority, Some(3));
+        assert_eq!(plan("iDark").overlay_priority, Some(3));
+        assert_eq!(plan("scrapbook").overlay_priority, Some(7));
+        assert!(plan("scrapbook").features.scrapbook);
+        assert!(plan("Terminal").features.own_screensaver_style);
+        assert_eq!(plan("Terminal").chrome, Chrome::Dark);
+        assert_eq!(plan("scrapbook").chrome, Chrome::Light);
+        assert_eq!(plan("standard").chrome, Chrome::FollowDesktop);
+    }
+
+    #[test]
+    fn custom_themes_with_missing_or_legacy_metadata_plan_safely() {
+        let root = unique_temp_dir("custom-manifests");
+        for (id, css) in [
+            // No metadata header at all.
+            ("bare", ".window { color: red; }"),
+            // A folder name the app treated specially before manifests.
+            ("OLED", "/* picasa-theme\n   name: OLED\n   dark: true\n*/"),
+            ("Terminal", "/* picasa-theme\n   dark: true\n*/"),
+            // Stated keys win over the legacy table.
+            (
+                "scrapbook",
+                "/* picasa-theme\n   layer: overlay\n   features: none\n   picker-group: auto\n*/",
+            ),
+            (
+                "mine",
+                "/* picasa-theme\n   layer: above-library\n   features: scrapbook, sparkles\n   picker-group: christmas\n   picker-order: 5\n*/",
+            ),
+            // Unknown values fall back.
+            (
+                "junk",
+                "/* picasa-theme\n   layer: sky\n   picker-group: top\n   picker-order: first\n*/",
+            ),
+            ("my-base", "/* picasa-theme\n   mode: base\n*/"),
+            (
+                "raised-base",
+                "/* picasa-theme\n   mode: base\n   layer: above-editor\n*/",
+            ),
+        ] {
+            let dir = root.join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("theme.css"), css).unwrap();
+        }
+        // An old-style folder whose only stylesheet is not theme.css.
+        std::fs::create_dir_all(root.join("old-name")).unwrap();
+        std::fs::write(root.join("old-name/legacy-v2.css"), ".x {}").unwrap();
+
+        let themes = theme_discovery::discover(&root);
+        let theme = |id: &str| themes.iter().find(|theme| theme.id == id).unwrap();
+        let plan = |id: &str| activation_plan(theme(id), Some("my-base"));
+        use theme_discovery::{PickerGroup, PickerPlacement, ThemeLayer};
+
+        assert_eq!(
+            theme("bare").manifest,
+            theme_discovery::ThemeManifest::default()
+        );
+        assert_eq!(plan("bare").overlay_priority, Some(1));
+        assert_eq!(plan("bare").chrome, Chrome::FollowDesktop);
+        assert_eq!(plan("bare").features, ThemeFeatures::default());
+
+        assert_eq!(plan("OLED").overlay_priority, Some(3));
+        assert_eq!(plan("OLED").chrome, Chrome::Dark);
+        assert!(plan("Terminal").features.own_screensaver_style);
+
+        assert_eq!(plan("scrapbook").overlay_priority, Some(1));
+        assert!(!plan("scrapbook").features.scrapbook);
+        assert_eq!(
+            theme("scrapbook").manifest.picker,
+            PickerPlacement {
+                group: PickerGroup::ByPalette,
+                order: None
+            }
+        );
+
+        assert_eq!(plan("mine").overlay_priority, Some(7));
+        assert!(plan("mine").features.scrapbook);
+        assert_eq!(
+            theme("mine").manifest.picker,
+            PickerPlacement {
+                group: PickerGroup::Christmas,
+                order: Some(5)
+            }
+        );
+
+        assert_eq!(theme("junk").manifest.layer, ThemeLayer::Overlay);
+        assert_eq!(theme("junk").manifest.picker, PickerPlacement::default());
+
+        // The selected base theme adds nothing above itself unless it asks.
+        assert_eq!(plan("my-base").overlay_priority, None);
+        assert_eq!(
+            activation_plan(theme("raised-base"), Some("raised-base")).overlay_priority,
+            Some(3)
+        );
+
+        assert!(theme("old-name").path.ends_with("old-name/legacy-v2.css"));
+        assert_eq!(plan("old-name").overlay_priority, Some(1));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     fn unique_temp_dir(label: &str) -> PathBuf {
@@ -884,7 +1048,11 @@ mod tests {
 
         // A theme appearing later is picked up by the next scan.
         let root = unique_temp_dir("appears-later");
-        write_theme(&root, "late", "/* picasa-theme\n   name: Late\n   dark: true\n*/");
+        write_theme(
+            &root,
+            "late",
+            "/* picasa-theme\n   name: Late\n   dark: true\n*/",
+        );
         engine.set_themes_dir(root.clone());
         let themes = engine.themes();
         engine.select(&themes[0]);

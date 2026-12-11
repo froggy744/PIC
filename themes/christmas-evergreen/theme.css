@@ -6,6 +6,10 @@
    mode: overlay
    window-controls: native
    corner-style: user
+   layer: overlay
+   features: none
+   picker-group: christmas
+   picker-order: 0
 */
 
 /* Christmas Evergreen: premium Christmas packaging. Pine velvet chrome

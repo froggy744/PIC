@@ -3,6 +3,9 @@
    name: Catppuccin Frappe
    dark: true
    mode: overlay
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 
 /* Catppuccin Frappe palette: https://catppuccin.com/palette/ */

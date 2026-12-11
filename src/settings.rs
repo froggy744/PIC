@@ -1937,17 +1937,6 @@ fn set_album_view_style(connection: &Connection, style: AlbumViewStyle) -> anyho
     )
 }
 
-/// Position of a Christmas collection theme in its own picker section, or
-/// `None` for every other theme folder.
-fn christmas_theme_rank(id: &str) -> Option<u8> {
-    match id {
-        "christmas-evergreen" => Some(0),
-        "christmas-cranberry" => Some(1),
-        "christmas-frost" => Some(2),
-        _ => None,
-    }
-}
-
 fn themes_page(
     theme_engine: Rc<crate::window::theme::ThemeEngine>,
     connection: Rc<RefCell<Connection>>,
@@ -1991,24 +1980,22 @@ fn themes_page(
             let mut christmas_themes = Vec::new();
             let mut light_themes = Vec::new();
             let mut dark_themes = Vec::new();
+            // Each theme's header names its section and its place there
+            // (`picker-group`, `picker-order`); the rest go to Light or Dark.
+            use crate::css::theme_discovery::PickerGroup;
             for theme in engine.themes() {
-                match theme.id.as_str() {
-                    "standard" | "PIC-Default" | "PIC-Dark" | "scrapbook" => {
-                        main_themes.push(theme)
-                    }
-                    id if christmas_theme_rank(id).is_some() => christmas_themes.push(theme),
-                    _ if theme.dark => dark_themes.push(theme),
-                    _ => light_themes.push(theme),
+                match theme.manifest.picker.group {
+                    PickerGroup::Main => main_themes.push(theme),
+                    PickerGroup::Christmas => christmas_themes.push(theme),
+                    PickerGroup::ByPalette if theme.manifest.dark => dark_themes.push(theme),
+                    PickerGroup::ByPalette => light_themes.push(theme),
                 }
             }
-            main_themes.sort_by_key(|theme| match theme.id.as_str() {
-                "standard" => 0,
-                "PIC-Default" => 1,
-                "PIC-Dark" => 2,
-                "scrapbook" => 3,
-                _ => 4,
-            });
-            christmas_themes.sort_by_key(|theme| christmas_theme_rank(&theme.id));
+            let placed_first = |theme: &crate::css::theme_discovery::DiscoveredTheme| {
+                theme.manifest.picker.order.unwrap_or(u32::MAX)
+            };
+            main_themes.sort_by_key(placed_first);
+            christmas_themes.sort_by_key(placed_first);
             light_themes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
             dark_themes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
             let groups = [
@@ -2063,7 +2050,7 @@ fn themes_page(
                     // between two columns and one at the same page width.
                     name.set_max_width_chars(14);
                     let tile = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-                    tile.append(&theme_swatch(&theme.css, theme.dark));
+                    tile.append(&theme_swatch(&theme.css, theme.manifest.dark));
                     tile.append(&name);
                     tile.append(&check);
                     let child = gtk::FlowBoxChild::new();
@@ -3552,34 +3539,5 @@ mod tests {
         set_album_layout(&connection, AlbumLayout::CoverFlow).unwrap();
         assert_eq!(album_layout(&connection), AlbumLayout::CoverFlow);
         assert!(album_appearance(&connection).bookshelf_enabled);
-    }
-
-    #[test]
-    fn christmas_themes_form_their_own_ordered_picker_group() {
-        use super::christmas_theme_rank;
-        let mut ids = vec![
-            "christmas-frost",
-            "christmas-evergreen",
-            "christmas-cranberry",
-        ];
-        ids.sort_by_key(|id| christmas_theme_rank(id));
-        assert_eq!(
-            ids,
-            [
-                "christmas-evergreen",
-                "christmas-cranberry",
-                "christmas-frost"
-            ]
-        );
-        for other in [
-            "standard",
-            "PIC-Default",
-            "PIC-Dark",
-            "scrapbook",
-            "aurora",
-            "christmas",
-        ] {
-            assert_eq!(christmas_theme_rank(other), None, "{other}");
-        }
     }
 }

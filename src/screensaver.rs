@@ -689,9 +689,11 @@ pub fn open(
     parent: &adw::ApplicationWindow,
     connection: Rc<RefCell<Connection>>,
     selected_ids: Vec<i64>,
-    theme_id: &str,
+    // The active theme asks the screensaver to remember a style of its own
+    // (theme header `features: own-screensaver-style`; Terminal).
+    own_style: bool,
 ) {
-    let terminal = theme_id.eq_ignore_ascii_case("Terminal");
+    let terminal = own_style;
     let mut current = Preferences::load(&connection.borrow());
     if terminal {
         if let Ok(Some(saved)) = db::setting(&connection.borrow(), TERMINAL_STYLE_KEY) {
@@ -2425,7 +2427,7 @@ mod tests {
         libadwaita::init().unwrap();
         let parent = adw::ApplicationWindow::builder().build();
         let connection = Rc::new(RefCell::new(Connection::open_in_memory().unwrap()));
-        open(&parent, connection, Vec::new(), "PIC-Default");
+        open(&parent, connection, Vec::new(), false);
         let dialog = gtk::Window::list_toplevels()
             .into_iter()
             .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
@@ -2464,7 +2466,7 @@ mod tests {
             &parent,
             Rc::new(RefCell::new(Connection::open_in_memory().unwrap())),
             Vec::new(),
-            "PIC-Default",
+            false,
         );
         let dialog = gtk::Window::list_toplevels()
             .into_iter()
@@ -2525,7 +2527,7 @@ mod tests {
         db::set_setting(&connection.borrow(), CLOCK_KEY, "true").unwrap();
         db::set_setting(&connection.borrow(), DURATION_KEY, "20").unwrap();
         let parent = adw::ApplicationWindow::builder().build();
-        open(&parent, Rc::clone(&connection), vec![42], "PIC-Default");
+        open(&parent, Rc::clone(&connection), vec![42], false);
         let dialog = gtk::Window::list_toplevels()
             .into_iter()
             .filter_map(|widget| widget.downcast::<gtk::Window>().ok())

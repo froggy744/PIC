@@ -6,6 +6,9 @@
    mode: overlay
    window-controls: native
    corner-style: user
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 
 /* ==========================================================================

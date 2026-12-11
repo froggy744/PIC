@@ -5,6 +5,10 @@
    color-scheme: theme
    mode: overlay
    window-controls: native
+   layer: above-editor
+   features: none
+   picker-group: main
+   picker-order: 2
 */
 
 /* PIC Pro Dark: deep charcoal chrome, near-black content surfaces,

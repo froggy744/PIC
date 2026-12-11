@@ -3,6 +3,9 @@
    name: Nord
    dark: true
    mode: overlay
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 
 /* Nord palette: https://www.nordtheme.com/ */

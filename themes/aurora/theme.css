@@ -3,6 +3,9 @@
    name: Aurora
    dark: true
    mode: overlay
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 
 /* Nord Aurora palette: https://www.nordtheme.com/ */

@@ -6,6 +6,10 @@
    mode: overlay
    window-controls: native
    corner-style: balanced
+   layer: above-library
+   features: scrapbook
+   picker-group: main
+   picker-order: 3
 */
 /*
  * PIC Scrapbook: a functional paper-and-polaroid skin for the existing

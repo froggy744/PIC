@@ -4,6 +4,9 @@
    dark: false
    color-scheme: theme
    mode: overlay
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 
 /* Catppuccin Latte Lavender palette: https://catppuccin.com/palette/ */

@@ -4,6 +4,9 @@
    dark: false
    color-scheme: theme
    mode: overlay
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 /* PIC theme: "Contact Sheet" — warm paper background, darkroom-red accent.
    Built on the same selectors as standard.css, with fixed palette colors

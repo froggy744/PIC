@@ -3,6 +3,9 @@
    name: iDark
    dark: true
    mode: base
+   layer: above-editor
+   features: none
+   picker-group: auto
 */
 
 /* iPhoto-inspired dark appearance. Typography is supplied separately by platform CSS. */

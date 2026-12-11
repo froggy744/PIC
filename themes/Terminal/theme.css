@@ -6,6 +6,9 @@
    mode: overlay
    window-controls: native
    corner-style: square
+   layer: above-editor
+   features: own-screensaver-style
+   picker-group: auto
 */
 
 /* Terminal: phosphor-green text on near-black panels, monospace labels,

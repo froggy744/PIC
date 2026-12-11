@@ -3,6 +3,9 @@
    name: LCARS
    dark: true
    mode: overlay
+   layer: overlay
+   features: none
+   picker-group: auto
 */
 
 @define-color theme_fg_color #FF9C00;

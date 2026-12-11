@@ -6,6 +6,10 @@
    mode: overlay
    window-controls: native
    corner-style: user
+   layer: overlay
+   features: none
+   picker-group: christmas
+   picker-order: 2
 */
 
 /* Christmas Frost: premium winter packaging. Midnight-blue velvet chrome

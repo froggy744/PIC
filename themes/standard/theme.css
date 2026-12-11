@@ -4,6 +4,10 @@
    dark: false
    color-scheme: system
    mode: overlay
+   layer: overlay
+   features: none
+   picker-group: main
+   picker-order: 0
 */
 /* Sidebar crossfade cover (and Albums coverflow): the photo page surface (#277). */
 @define-color theme_bg_color @view_bg_color;

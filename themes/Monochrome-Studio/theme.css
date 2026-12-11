@@ -5,6 +5,9 @@
    color-scheme: theme
    mode: overlay
    window-controls: native
+   layer: above-editor
+   features: none
+   picker-group: auto
 */
 
 /* Monochrome Studio: warm off-white photo surfaces, charcoal chrome,

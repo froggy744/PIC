@@ -888,3 +888,7 @@ mod responsive_window_tests;
 #[cfg(test)]
 #[path = "window/immersive_tests.rs"]
 mod immersive_window_tests;
+
+#[cfg(test)]
+#[path = "window/theme_baseline_tests.rs"]
+mod theme_baseline_tests;

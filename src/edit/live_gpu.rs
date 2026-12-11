@@ -711,7 +711,11 @@ impl LiveGpuCanvas {
     pub fn new_for_mode(renderer_mode: EditRendererMode) -> Self {
         let area = gtk::GLArea::new();
         area.set_allowed_apis(gtk::gdk::GLAPI::GL);
-        area.set_auto_render(false);
+        // GTK gives every snapshot a different pooled texture, so a redraw
+        // without a render (a theme switch, #301) would show stale or
+        // never-written video memory. The GLArea is only snapshotted when it
+        // is itself invalidated, so this adds no renders during edits.
+        area.set_auto_render(true);
         area.set_has_depth_buffer(false);
         area.set_has_stencil_buffer(false);
         area.set_required_version(3, 2);
@@ -6214,6 +6218,58 @@ mod tests {
         assert!(
             state.upgrade().is_none(),
             "the window's frame clock kept the canvas state"
+        );
+        window.close();
+    }
+
+    /// #301: a theme switch redraws the canvas without a queued render.
+    /// GTK hands every snapshot a different pooled texture, so a redraw that
+    /// skips the render signal shows stale or never-written video memory.
+    #[test]
+    #[ignore = "requires a GTK display + OpenGL; run under xvfb-run"]
+    fn a_redraw_without_a_queued_render_still_renders_the_canvas() {
+        gtk::init().expect("GTK initialization");
+        let window = gtk::Window::new();
+        window.set_default_size(64, 64);
+        let canvas = LiveGpuCanvas::new();
+        canvas.widget().set_size_request(32, 32);
+        canvas.widget().set_visible(true);
+        window.set_child(Some(&canvas.widget()));
+        window.present();
+        let context = glib::MainContext::default();
+        let wait_for_frame_after = |prior: u64| {
+            let deadline = Instant::now() + std::time::Duration::from_secs(5);
+            while canvas.rendered_frames() <= prior && Instant::now() < deadline {
+                while context.pending() {
+                    context.iteration(false);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            canvas.rendered_frames() > prior
+        };
+        canvas.set_source(
+            "test://redraw",
+            0,
+            &EditRecipe::default(),
+            2,
+            2,
+            glib::Bytes::from_owned(vec![255u8; 16]),
+        );
+        assert!(wait_for_frame_after(0), "the first frame was not rendered");
+        // Let any pending frame settle so the next one comes from the redraw.
+        let settle = Instant::now() + std::time::Duration::from_millis(200);
+        while Instant::now() < settle {
+            while context.pending() {
+                context.iteration(false);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        let before_redraw = canvas.rendered_frames();
+        canvas.widget().queue_draw();
+        assert!(
+            wait_for_frame_after(before_redraw),
+            "a redraw presented a GL texture without rendering into it"
         );
         window.close();
     }

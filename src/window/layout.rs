@@ -461,7 +461,14 @@
     layout_row.append(&compact_dock);
     main_split.set_hexpand(true);
     layout_row.append(&main_split);
-    main_surface.set_child(Some(&layout_row));
+    // The content header is prepended here, above the compact rail, only
+    // while the rail shows and the window controls sit on the left
+    // (`content_header_spans_rail`); otherwise it lives in the content column.
+    let layout_frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    layout_frame.set_hexpand(true);
+    layout_frame.set_vexpand(true);
+    layout_frame.append(&layout_row);
+    main_surface.set_child(Some(&layout_frame));
 
     let folder_display_mode = sidebar::FolderDisplayMode::from_setting(
         db::setting(
@@ -2199,6 +2206,15 @@
     right_header.set_show_start_title_buttons(!main_split.shows_sidebar() || !sidebar_expanded.get());
     right_header.set_show_end_title_buttons(true);
     right_header.add_css_class("layout-right-header");
+    // With the window controls on the left the PIC title sits at the window's
+    // right edge instead of beside them (issue #297). Packed first so it
+    // stays the outermost end item.
+    let end_brand = brand_heading::brand_heading();
+    end_brand.set_valign(gtk::Align::Center);
+    end_brand.set_margin_start(6);
+    end_brand.set_margin_end(6);
+    end_brand.set_visible(false);
+    right_header.pack_end(&end_brand);
 
     // Compact mode hides the wide left header; keep mode switching available
     // in the main header at any compact width.
@@ -2261,6 +2277,13 @@
         let window_controls = window_controls.clone();
         let left_header = left_header.clone();
         let right_header = right_header.clone();
+        let compact_header = compact_header.clone();
+        let brand = brand.clone();
+        let end_brand = end_brand.clone();
+        let compact_button = compact_button.clone();
+        let compact_button_at_end = Rc::new(Cell::new(false));
+        let right_column = right_column.clone();
+        let layout_frame = layout_frame.clone();
         let mode = window_controls_mode.clone();
         // Weak: the adapter itself holds this closure as its controls sync.
         let widgets = Rc::downgrade(&sidebar_widgets);
@@ -2273,10 +2296,45 @@
         Rc::new(move || {
             let traffic = mode.get()
                 == crate::css::theme_discovery::WindowControls::TrafficLight;
-            let Some(chrome) = widgets.upgrade().map(|widgets| widgets.scene().chrome) else {
+            let Some(scene) = widgets.upgrade().map(|widgets| widgets.scene()) else {
                 return;
             };
+            let chrome = scene.chrome;
             let sidebar_visible = chrome.sidebar_hosts_title_buttons;
+            // Left window controls cannot fit the narrow compact rail: lift
+            // the content header over it so they stay in the top-left corner
+            // (issue #297). Only move the header between its two windowed
+            // homes; Immersive Mode owns it while it sits in its revealer.
+            let start_controls = traffic
+                || gtk::Settings::default()
+                    .and_then(|settings| settings.gtk_decoration_layout())
+                    .is_some_and(|layout| {
+                        sidebar_presentation::decoration_layout_has_start_buttons(&layout)
+                    });
+            let spans =
+                sidebar_presentation::content_header_spans_rail(scene.layout, start_controls);
+            compact_header.set_visible(!spans);
+            brand.set_visible(!start_controls);
+            end_brand.set_visible(start_controls);
+            // Keep the window controls alone in the corner: the compact
+            // toggle joins the sidebar toggle at the header's end.
+            if compact_button_at_end.get() != start_controls {
+                left_header.remove(&compact_button);
+                if start_controls {
+                    left_header.pack_end(&compact_button);
+                } else {
+                    left_header.pack_start(&compact_button);
+                }
+                compact_button_at_end.set(start_controls);
+            }
+            let header_parent = right_header.parent();
+            if spans && header_parent.as_ref() == Some(right_column.upcast_ref()) {
+                right_column.remove(&right_header);
+                layout_frame.prepend(&right_header);
+            } else if !spans && header_parent.as_ref() == Some(layout_frame.upcast_ref()) {
+                layout_frame.remove(&right_header);
+                right_column.prepend(&right_header);
+            }
             show_sidebar.set_visible(chrome.show_button);
             // Native start title buttons only exist while traffic lights are
             // off; the traffic-light box replaces them wherever they live.
@@ -2327,6 +2385,12 @@
             place_for_hook();
         })
     });
+    // The desktop's button layout can move the title buttons between sides
+    // while PIC runs; the compact rail's header follows.
+    if let Some(settings) = gtk::Settings::default() {
+        let place_for_settings = place_window_controls.clone();
+        settings.connect_gtk_decoration_layout_notify(move |_| place_for_settings());
+    }
     place_window_controls();
 
     let search = gtk::SearchEntry::new();

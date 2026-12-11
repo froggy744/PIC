@@ -600,6 +600,9 @@ fn immersive_install_chrome_edge(
                 top_revealer.set_child(None::<&gtk::Widget>);
                 column.prepend(&header);
                 header.set_visible(true);
+                // Back in the window: lift it over a compact rail again when
+                // the window controls are on the left (issue #297).
+                sidebar_widgets.sync_controls();
                 bottom_revealer.set_child(None::<&gtk::Widget>);
                 column.append(&info_root);
                 info_root.set_visible(true);

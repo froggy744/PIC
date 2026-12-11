@@ -149,6 +149,15 @@ impl SidebarWidgets {
         self.controls_sync.replace(Some(sync));
     }
 
+    /// Re-run the window-controls sync after the content header was
+    /// reparented outside a sidebar event (startup, leaving Immersive Mode).
+    pub(super) fn sync_controls(&self) {
+        let sync = self.controls_sync.borrow().clone();
+        if let Some(sync) = sync {
+            sync();
+        }
+    }
+
     pub(super) fn attach_immersive_host(&self, host: ImmersiveHost) {
         self.immersive_host.replace(Some(host));
     }

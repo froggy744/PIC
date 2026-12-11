@@ -132,6 +132,27 @@ fn sidebar_chrome(mode: SidebarMode, immersive: bool, shows_sidebar: bool) -> Si
     }
 }
 
+/// Whether GTK's `gtk-decoration-layout` (`"start:end"`, comma-separated
+/// buttons) puts any window button on the start (left) side. Unknown names
+/// such as `appmenu` draw nothing in GTK 4, so they do not count.
+pub(super) fn decoration_layout_has_start_buttons(layout: &str) -> bool {
+    let start = layout.split(':').next().unwrap_or("");
+    start
+        .split(',')
+        .map(str::trim)
+        .any(|name| matches!(name, "close" | "minimize" | "maximize" | "icon"))
+}
+
+/// Whether the content header spans the window's full width, above the
+/// compact rail. The rail is too narrow for start-side window controls (left
+/// title buttons or a theme's traffic lights), so while it is shown the
+/// content header lifts over it to keep those controls in the window's
+/// top-left corner. Without start-side controls the rail keeps its own
+/// header.
+pub(super) fn content_header_spans_rail(target: SidebarTarget, start_controls: bool) -> bool {
+    target.compact_dock && start_controls
+}
+
 /// The widest the full sidebar may be. A collapsed split shows it as an
 /// overlay drawer at the user's saved drawer width, never wider than 70% of
 /// the split, never narrower than the sidebar minimum.
@@ -678,6 +699,32 @@ mod tests {
         assert!(!compact.hover_strip && !compact.show_button);
         // Immersive keeps its edge strip in either mode.
         assert!(sidebar_chrome(SidebarMode::Compact, true, false).hover_strip);
+    }
+
+    #[test]
+    fn content_header_spans_the_compact_rail_only_for_start_side_controls() {
+        assert!(decoration_layout_has_start_buttons(
+            "close,minimize,maximize:"
+        ));
+        assert!(decoration_layout_has_start_buttons("close:menu"));
+        assert!(!decoration_layout_has_start_buttons(
+            "appmenu:minimize,maximize,close"
+        ));
+        assert!(!decoration_layout_has_start_buttons(":close"));
+        assert!(!decoration_layout_has_start_buttons(""));
+        let compact = sidebar_target(SidebarMode::Compact, false);
+        assert!(content_header_spans_rail(compact, true));
+        assert!(!content_header_spans_rail(compact, false));
+        // The full sidebar hosts left controls in its own header, and an
+        // immersive session hides the rail.
+        assert!(!content_header_spans_rail(
+            sidebar_target(SidebarMode::Normal, false),
+            true
+        ));
+        assert!(!content_header_spans_rail(
+            sidebar_target(SidebarMode::Compact, true),
+            true
+        ));
     }
 
     #[test]

@@ -5132,6 +5132,9 @@ fn start_photo_export_single(
     info.root.set_hexpand(true);
     info.root.set_valign(gtk::Align::End);
     right_column.append(&info.root);
+    // The header has a parent now: place it above a compact rail if the
+    // window controls are on the left (issue #297).
+    sidebar_widgets.sync_controls();
     // Build the immersive overlays once from PIC's existing controls.
     include!("immersive.rs");
     {

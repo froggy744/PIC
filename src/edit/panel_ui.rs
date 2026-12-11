@@ -256,3 +256,39 @@ fn editor_position_buttons(parent: &gtk::Box) -> Vec<((u8, u8), gtk::ToggleButto
     parent.append(&row);
     buttons
 }
+
+/// Runs `pick` whenever the user picks a placement button, including the one
+/// already active: after a drag the nearest cell (usually Centre) stays
+/// active, and clicking it must still snap the layer back (#300).
+fn on_position_pick(button: &gtk::ToggleButton, pick: impl Fn() + 'static) {
+    // A grouped toggle emits no `toggled` when an active member is clicked,
+    // but `clicked` always fires; its default handler has already made the
+    // button active by the time this runs.
+    button.connect_clicked(move |_| pick());
+}
+
+#[cfg(test)]
+mod position_button_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs a GTK display"]
+    fn clicking_the_already_active_centre_button_still_picks_it() {
+        gtk::init().expect("GTK test display");
+        let parent = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let buttons = editor_position_buttons(&parent);
+        let (_, centre) = buttons
+            .iter()
+            .find(|(cell, _)| *cell == (1, 1))
+            .expect("Centre button");
+        assert!(centre.is_active());
+        let picks = Rc::new(Cell::new(0));
+        {
+            let picks = picks.clone();
+            on_position_pick(centre, move || picks.set(picks.get() + 1));
+        }
+        centre.emit_clicked();
+        assert_eq!(picks.get(), 1);
+        assert!(centre.is_active());
+    }
+}

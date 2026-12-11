@@ -1346,8 +1346,8 @@ fn build_overlays_panel(
         let update_history_buttons = update_history_buttons.clone();
         let preview_dimensions = preview_dimensions.clone();
         let sync = sync.clone();
-        button.connect_toggled(move |button| {
-            if syncing.get() || !button.is_active() {
+        on_position_pick(button, move || {
+            if syncing.get() {
                 return;
             }
             let Some(index) = selected.get() else {

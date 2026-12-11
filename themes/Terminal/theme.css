@@ -127,9 +127,6 @@ scrollbar slider:active { background: alpha(@pic_text_color, 0.55); background-c
     outline-offset: -2px;
 }
 .app-title { color: @pic_bar_text; font-weight: 700; text-shadow: none; }
-/* The iDark base layer paints the sidebar toggle and its icon white. */
-.layout-left-header .sidebar-toggle-button,
-.layout-left-header .sidebar-toggle-button image { color: @pic_bar_text; }
 
 /* ---- Sidebar ---- */
 .layout-left-column, .navigation-sidebar {
@@ -205,7 +202,7 @@ scrollbar slider:active { background: alpha(@pic_text_color, 0.55); background-c
     text-shadow: none;
 }
 .group-heading-bar .dim-label { color: @pic_text_muted; opacity: 0.9; }
-.folder-section-count, .folder-section-icon, .section-count { color: @pic_text_muted; }
+.folder-section-count, .folder-section-icon { color: @pic_text_muted; }
 .folder-section-separator { background: @pic_background_border; }
 .section-more-btn {
     color: @pic_text_color;

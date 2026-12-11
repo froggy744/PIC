@@ -25,6 +25,29 @@ pub(crate) fn scrapbook_is_active() -> bool {
     SCRAPBOOK_ACTIVE.load(Ordering::Relaxed)
 }
 
+thread_local! {
+    static THEME_APPLIED_LISTENERS: RefCell<Vec<Box<dyn Fn() -> bool>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Run `listener` after every theme switch, for widgets that bake theme
+/// colours into pixels or picked assets (Draw tool icons, the big logo).
+/// The listener returns `false` once its widget is gone, which removes it.
+pub(crate) fn on_theme_applied(listener: impl Fn() -> bool + 'static) {
+    THEME_APPLIED_LISTENERS.with(|listeners| listeners.borrow_mut().push(Box::new(listener)));
+}
+
+pub(crate) fn notify_theme_applied() {
+    // Take the list so a listener may register another without a borrow panic.
+    let current = THEME_APPLIED_LISTENERS.with(|listeners| listeners.take());
+    let kept: Vec<_> = current.into_iter().filter(|listener| listener()).collect();
+    THEME_APPLIED_LISTENERS.with(|listeners| {
+        let mut listeners = listeners.borrow_mut();
+        let added = std::mem::replace(&mut *listeners, kept);
+        listeners.extend(added);
+    });
+}
+
 /// Themes whose stylesheet references files in its own folder
 /// (`url("assets/...")`) and so must be loaded from its path, not a string.
 fn loads_theme_assets_from_folder(id: &str) -> bool {
@@ -343,6 +366,7 @@ impl ThemeEngine {
         // or replacement UI. Keep them hidden for every other PIC skin.
         SCRAPBOOK_ACTIVE.store(theme.id == "scrapbook", Ordering::Relaxed);
         Self::sync_scrapbook_decorations(theme.id == "scrapbook");
+        notify_theme_applied();
     }
 
     fn sync_scrapbook_decorations(enabled: bool) {

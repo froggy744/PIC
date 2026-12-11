@@ -90,6 +90,18 @@ fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
         let update_icon = update_icon.clone();
         move |_| update_icon()
     });
+    {
+        // A theme switch while the Draw panel is open swaps the icon set.
+        let button = button.downgrade();
+        let update_icon = update_icon.clone();
+        crate::window::theme::on_theme_applied(move || {
+            if button.upgrade().is_none() {
+                return false;
+            }
+            update_icon();
+            true
+        });
+    }
     style_manager.connect_dark_notify(move |_| update_icon());
     button
 }
@@ -1264,7 +1276,7 @@ mod draw_ui_tests {
 
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
-    fn draw_tool_icons_take_the_terminal_green() {
+    fn draw_tool_icons_take_the_terminal_green_on_a_live_theme_switch() {
         adw::init().unwrap();
         crate::register_bundled_icons();
         let display = gtk::gdk::Display::default().unwrap();
@@ -1275,10 +1287,6 @@ mod draw_ui_tests {
             (
                 crate::css::EDIT_MODE,
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
-            ),
-            (
-                include_str!("../../themes/Terminal/theme.css"),
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
             ),
         ] {
             let provider = gtk::CssProvider::new();
@@ -1301,6 +1309,24 @@ mod draw_ui_tests {
         window.set_child(Some(&panel));
         window.present();
         let context = gtk::glib::MainContext::default();
+        while context.pending() {
+            context.iteration(false);
+        }
+        // Without Terminal the outlined SVG files are shown.
+        for button in [&pen, &line] {
+            let image = button.child().unwrap().downcast::<gtk::Image>().unwrap();
+            assert!(image.resource().is_some());
+        }
+        // Switch to Terminal with the panel open.
+        let terminal = gtk::CssProvider::new();
+        terminal.load_from_string(include_str!("../../themes/Terminal/theme.css"));
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &terminal,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
+        );
+        providers.push(terminal);
+        crate::window::theme::notify_theme_applied();
         while context.pending() {
             context.iteration(false);
         }

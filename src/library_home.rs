@@ -1113,26 +1113,36 @@ const BRAND_LOGO_DATA: &str = "pic-brand-logo";
 
 /// Draw the big PIC logo. A theme may recolour it with
 /// `@define-color pic_brand_logo_fg` (the letters) and `pic_brand_logo_dot`
-/// (Terminal); the logo is redrawn each time it is shown, so a theme switch
-/// reaches it the next time the page appears.
+/// (Terminal); the logo is redrawn when it is shown and after every theme
+/// switch.
 pub(crate) fn set_brand_logo(picture: &gtk::Picture, svg: &[u8], width: i32) {
     // SAFETY: this key only ever holds `(Vec<u8>, i32)`.
     let first = unsafe { picture.data::<(Vec<u8>, i32)>(BRAND_LOGO_DATA).is_none() };
     unsafe { picture.set_data(BRAND_LOGO_DATA, (svg.to_vec(), width)) };
     if first {
-        picture.connect_map(|picture| {
-            // SAFETY: as above.
-            let stored = unsafe {
-                picture
-                    .data::<(Vec<u8>, i32)>(BRAND_LOGO_DATA)
-                    .map(|data| data.as_ref().clone())
+        picture.connect_map(rerender_brand_logo);
+        let weak = picture.downgrade();
+        crate::window::theme::on_theme_applied(move || {
+            let Some(picture) = weak.upgrade() else {
+                return false;
             };
-            if let Some((svg, width)) = stored {
-                render_brand_logo(picture, &svg, width);
-            }
+            rerender_brand_logo(&picture);
+            true
         });
     }
     render_brand_logo(picture, svg, width);
+}
+
+fn rerender_brand_logo(picture: &gtk::Picture) {
+    // SAFETY: as in `set_brand_logo`.
+    let stored = unsafe {
+        picture
+            .data::<(Vec<u8>, i32)>(BRAND_LOGO_DATA)
+            .map(|data| data.as_ref().clone())
+    };
+    if let Some((svg, width)) = stored {
+        render_brand_logo(picture, &svg, width);
+    }
 }
 
 fn render_brand_logo(picture: &gtk::Picture, svg: &[u8], width: i32) {

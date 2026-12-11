@@ -27,9 +27,9 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 Nothing is in progress. `main` is the only branch, local and on GitHub.
 
-- **Round eleven (owner asked):** candidate 67 (Library settings) merged; not yet owner-checked live. Candidates 68-72 wait for an explicit request.
+- **Round eleven (owner asked):** candidate 67 (Library settings) merged and owner-checked live 2026-12-11. Candidates 68-72 wait for an explicit request.
 - **Round ten, appearance themes (owner asked):** Stage 0 and candidate 62 merged and owner-checked live (theme switching, picker order, Terminal's screensaver style). Candidates 63-66 wait for an explicit request.
-- **Bug #301** (GPU editor canvas corrupts after fast theme switches with Draw open; predates 62, reproduced on a build before v1.0.6): fixed in `7c0447db`, not yet owner-checked, issue still open. GTK 4.22 gives each `GLArea` snapshot a different pooled texture, so the canvas now renders on every redraw (`auto_render`); test `a_redraw_without_a_queued_render_still_renders_the_canvas`.
+- **Bug #301** (GPU editor canvas corrupts after fast theme switches with Draw open; predates 62, reproduced on a build before v1.0.6): fixed in `7c0447db`, owner-checked live 2026-12-11, issue closed. GTK 4.22 gives each `GLArea` snapshot a different pooled texture, so the canvas now renders on every redraw (`auto_render`); test `a_redraw_without_a_queued_render_still_renders_the_canvas`.
 - **Round nine** (Activity and notifications, 55-61): closed, all merged 2026-12-09.
 - Write-ups of everything merged are in [`STATUS-completed.md`](STATUS-completed.md) ("Round eleven", "Round ten", "Merged 2026-12-11", ...).
 

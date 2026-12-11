@@ -27,7 +27,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 Nothing is in progress. `main` is the only branch, local and on GitHub.
 
-- **Round eleven (owner asked):** candidate 67 (Library settings) merged and owner-checked live 2026-12-11. Candidates 68-72 wait for an explicit request.
+- **Round eleven (owner asked):** candidate 67 (Library settings) merged and owner-checked live 2026-12-11. Candidate 68 measured and parked 2026-12-11 (clarity adds ~1.1 ms GPU per pan frame at 100%, no dropped frames; see Parked). Candidates 69-72 wait for an explicit request.
 - **Round ten, appearance themes (owner asked):** Stage 0 and candidate 62 merged and owner-checked live (theme switching, picker order, Terminal's screensaver style). Candidates 63-66 wait for an explicit request.
 - **Bug #301** (GPU editor canvas corrupts after fast theme switches with Draw open; predates 62, reproduced on a build before v1.0.6): fixed in `7c0447db`, owner-checked live 2026-12-11, issue closed. GTK 4.22 gives each `GLArea` snapshot a different pooled texture, so the canvas now renders on every redraw (`auto_render`); test `a_redraw_without_a_queued_render_still_renders_the_canvas`.
 - **Round nine** (Activity and notifications, 55-61): closed, all merged 2026-12-09.
@@ -54,7 +54,6 @@ Review: `mattpocock-skills:improve-codebase-architecture` on the files changed m
 | # | Candidate | Strength | State | Branch | Owning modules |
 |---|---|---|---|---|---|
 | 67 | Library settings: apply a library's saved settings once, at startup and on a switch | Strong | merged 2026-12-11 (fast-forward of `refactor/library-settings` to `d480c058`, branch deleted) | | `src/window/library_settings.rs`, `src/window/build.rs` (startup, switch), `src/grid/virtualization.rs` (`adopt_default_zoom`) |
-| 68 | LiveGPU frame plan: which passes run and which results are reused, decided without GL (clarity and effect luminance re-blur on every pan) | Strong | not started | | `src/edit/live_gpu.rs` (render closure, `GlObjects`, pass helpers) |
 | 69 | The LiveGPU canvas takes one "show this" request: setup order, renderer choice and fallback reason inside the canvas (reopens 7) | Strong | not started | | `src/edit/live_gpu.rs`, `src/edit/editor.rs`, `src/edit/overlays_ui.rs` |
 | 70 | Header homes: where each header and its title buttons live per mode (#297) | Strong | not started | | `src/window/layout.rs` (`place_window_controls`), `src/window/immersive.rs`, `src/window/sidebar_presentation.rs` |
 | 71 | Library Home page state: Home, Setup, Help from one reducer | Worth exploring | not started | | `src/library_home.rs` |
@@ -77,6 +76,7 @@ Each waits for an explicit request from the owner. Their write-ups are in [`STAT
 | 47 | Remove the 8-bit compatibility adapter: float tone in `apply_recipe`, RGBA16F in LiveGPU | Worth exploring | steps 1–2 merged 2026-12-07 with 44; step 3 parked by the owner | | `src/edit/render.rs`, `src/edit/tone.rs`, `src/edit/live_gpu.rs` |
 | 51 | CSS layers: shared providers above the themes set geometry only; themes own surfaces and colours | Speculative | small version: quick filters 2026-12-08 and thumbnail marks 2026-12-11 (named colours below the themes), owner asked; full 51 parked | | `src/css/mod.rs`, `src/css/components/quick_filters.css`, `src/css/components/thumbnail_status_colours.css`, `themes/*/theme.css`, `docs/THEMES.md` |
 | 54 | Theme bar heights through one bar contract | Speculative | deferred (owner, 2026-12-08) | | `themes/*/theme.css` |
+| 68 | LiveGPU frame plan: which passes run and which results are reused, decided without GL (clarity and effect luminance re-blur on every pan) | Strong | parked by the owner (2026-12-11) after a live benchmark: clarity adds ~1.1 ms GPU per pan frame at 100% (RX 9070 XT, 24 MP JPEG), nothing renders at Fit or idle. Reopen only if a weaker GPU shows noticeable pan problems, RAW costs materially more, Pencil Sketch or Dream Glow show significant redundant work, or a measurable regression appears. Issue #302. Benchmark: [`benchmarks/candidate-68-editor-pan-clarity/`](benchmarks/candidate-68-editor-pan-clarity/README.md) | | `src/edit/live_gpu.rs` (render closure, `GlObjects`, pass helpers) |
 
 ## Open follow-ups (not release blockers)
 

@@ -1,0 +1,6 @@
+fit_clarity_off: bars=0 frames=0 views=0 wall_s=4.50 gpu_total_ms=0.0 gpu_per_frame_ms=nan submit_med=nan submit_p95=nan present_med=nan q2p_med=nan q2p_p95=nan
+fit_clarity_on: bars=0 frames=0 views=0 wall_s=4.50 gpu_total_ms=0.0 gpu_per_frame_ms=nan submit_med=nan submit_p95=nan present_med=nan q2p_med=nan q2p_p95=nan
+one_to_one_clarity_off: bars=2 frames=247 views=247 wall_s=4.80 gpu_total_ms=312.7 gpu_per_frame_ms=1.266 submit_med=0.024 submit_p95=0.031 present_med=2.352 q2p_med=2.509 q2p_p95=2.851
+one_to_one_clarity_on: bars=2 frames=240 views=240 wall_s=4.87 gpu_total_ms=571.5 gpu_per_frame_ms=2.381 submit_med=0.033 submit_p95=0.041 present_med=3.383 q2p_med=3.543 q2p_p95=4.789
+one_to_one_clarity_off_again: bars=2 frames=239 views=239 wall_s=4.79 gpu_total_ms=305.0 gpu_per_frame_ms=1.276 submit_med=0.024 submit_p95=0.032 present_med=2.353 q2p_med=2.514 q2p_p95=2.805
+one_to_one_clarity_on_again: bars=2 frames=241 views=241 wall_s=4.87 gpu_total_ms=568.1 gpu_per_frame_ms=2.357 submit_med=0.033 submit_p95=0.042 present_med=3.358 q2p_med=3.519 q2p_p95=4.701

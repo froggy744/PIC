@@ -1,0 +1,7 @@
+PIC_EDIT_RENDERER renderer=gpu status=initialization_attempt mode=Auto
+PIC_EDIT_RENDERER renderer=gpu source_ready=4016x6016
+PIC_EDIT_GPU capabilities version="4.6 (Core Profile) Mesa 26.2.8" glsl="4.60" renderer="AMD Radeon RX 9070 XT (radeonsi, gfx1201, ACO, DRM 3.64, 7.3.6-200.fc44.x86_64)" software=false max_texture=65536 fragment_units=32 vertex_units=32 mode=Auto
+PIC_EDIT_GPU initialization_validation=passed small_frame=true framebuffer=true
+PIC_EDIT_GPU renderer=gpu status=initialized initialization_total_ms=155.443 validation_cached=false
+PIC_EDIT_GPU source_upload_ms=17.266 dimensions=4016x6016 bytes=96641024
+PIC_EDIT_GPU renderer=gpu status=presented first_frame=true

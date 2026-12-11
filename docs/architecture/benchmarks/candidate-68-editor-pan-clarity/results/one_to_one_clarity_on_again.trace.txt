@@ -1,0 +1,723 @@
+PIC_EDIT_GPU view viewport=733x724 scroll=631x1024 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.071 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.194
+PIC_EDIT_GPU frame_present_after_paint_ms=3.551 queue_to_after_paint_ms=3.819
+PIC_EDIT_GPU view viewport=733x724 scroll=661x1073 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.048 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.140
+PIC_EDIT_GPU frame_present_after_paint_ms=3.463 queue_to_after_paint_ms=3.653
+PIC_EDIT_GPU view viewport=733x724 scroll=691x1121 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.042 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.148
+PIC_EDIT_GPU frame_present_after_paint_ms=3.266 queue_to_after_paint_ms=3.457
+PIC_EDIT_GPU view viewport=733x724 scroll=721x1170 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=3.300 queue_to_after_paint_ms=3.467
+PIC_EDIT_GPU view viewport=733x724 scroll=751x1219 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=3.385 queue_to_after_paint_ms=3.550
+PIC_EDIT_GPU view viewport=733x724 scroll=781x1268 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.031 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.161
+PIC_EDIT_GPU frame_present_after_paint_ms=3.308 queue_to_after_paint_ms=3.500
+PIC_EDIT_GPU view viewport=733x724 scroll=811x1317 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.137
+PIC_EDIT_GPU frame_present_after_paint_ms=3.243 queue_to_after_paint_ms=3.414
+PIC_EDIT_GPU view viewport=733x724 scroll=841x1365 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.037 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.141
+PIC_EDIT_GPU frame_present_after_paint_ms=4.326 queue_to_after_paint_ms=4.505
+PIC_EDIT_GPU view viewport=733x724 scroll=871x1414 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.037 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.157
+PIC_EDIT_GPU frame_present_after_paint_ms=3.377 queue_to_after_paint_ms=3.573
+PIC_EDIT_GPU view viewport=733x724 scroll=902x1463 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.133
+PIC_EDIT_GPU frame_present_after_paint_ms=3.169 queue_to_after_paint_ms=3.338
+PIC_EDIT_GPU view viewport=733x724 scroll=932x1512 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.132
+PIC_EDIT_GPU frame_present_after_paint_ms=3.938 queue_to_after_paint_ms=4.105
+PIC_EDIT_GPU view viewport=733x724 scroll=962x1560 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.139
+PIC_EDIT_GPU frame_present_after_paint_ms=3.238 queue_to_after_paint_ms=3.413
+PIC_EDIT_GPU view viewport=733x724 scroll=992x1609 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=3.444 queue_to_after_paint_ms=3.607
+PIC_EDIT_GPU view viewport=733x724 scroll=1022x1658 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.038 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.139
+PIC_EDIT_GPU frame_present_after_paint_ms=3.470 queue_to_after_paint_ms=3.649
+PIC_EDIT_GPU view viewport=733x724 scroll=1052x1707 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.046 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=3.541 queue_to_after_paint_ms=3.716
+PIC_EDIT_GPU view viewport=733x724 scroll=1082x1755 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.126
+PIC_EDIT_GPU frame_present_after_paint_ms=3.173 queue_to_after_paint_ms=3.333
+PIC_EDIT_GPU view viewport=733x724 scroll=1112x1804 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=3.220 queue_to_after_paint_ms=3.382
+PIC_EDIT_GPU view viewport=733x724 scroll=1142x1853 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.134
+PIC_EDIT_GPU frame_present_after_paint_ms=3.546 queue_to_after_paint_ms=3.715
+PIC_EDIT_GPU view viewport=733x724 scroll=1172x1902 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.138
+PIC_EDIT_GPU frame_present_after_paint_ms=3.337 queue_to_after_paint_ms=3.511
+PIC_EDIT_GPU view viewport=733x724 scroll=1202x1950 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.127
+PIC_EDIT_GPU frame_present_after_paint_ms=3.277 queue_to_after_paint_ms=3.439
+PIC_EDIT_GPU view viewport=733x724 scroll=1232x1999 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.122
+PIC_EDIT_GPU frame_present_after_paint_ms=3.648 queue_to_after_paint_ms=3.800
+PIC_EDIT_GPU view viewport=733x724 scroll=1262x2048 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.125
+PIC_EDIT_GPU frame_present_after_paint_ms=2.445 queue_to_after_paint_ms=2.604
+PIC_EDIT_GPU view viewport=733x724 scroll=1292x2097 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.138
+PIC_EDIT_GPU frame_present_after_paint_ms=4.766 queue_to_after_paint_ms=4.937
+PIC_EDIT_GPU view viewport=733x724 scroll=1322x2145 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.036 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.144
+PIC_EDIT_GPU frame_present_after_paint_ms=2.535 queue_to_after_paint_ms=2.716
+PIC_EDIT_GPU view viewport=733x724 scroll=1352x2194 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.036 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.133
+PIC_EDIT_GPU frame_present_after_paint_ms=3.514 queue_to_after_paint_ms=3.683
+PIC_EDIT_GPU view viewport=733x724 scroll=1382x2243 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.045 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.147
+PIC_EDIT_GPU frame_present_after_paint_ms=3.616 queue_to_after_paint_ms=3.809
+PIC_EDIT_GPU view viewport=733x724 scroll=1412x2292 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.117
+PIC_EDIT_GPU frame_present_after_paint_ms=2.766 queue_to_after_paint_ms=2.919
+PIC_EDIT_GPU view viewport=733x724 scroll=1442x2340 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.037 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.135
+PIC_EDIT_GPU frame_present_after_paint_ms=2.331 queue_to_after_paint_ms=2.504
+PIC_EDIT_GPU view viewport=733x724 scroll=1472x2389 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.129
+PIC_EDIT_GPU frame_present_after_paint_ms=4.232 queue_to_after_paint_ms=4.396
+PIC_EDIT_GPU view viewport=733x724 scroll=1503x2438 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.037 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.154
+PIC_EDIT_GPU frame_present_after_paint_ms=3.138 queue_to_after_paint_ms=3.330
+PIC_EDIT_GPU view viewport=733x724 scroll=1533x2487 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.036 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=3.358 queue_to_after_paint_ms=3.526
+PIC_EDIT_GPU view viewport=733x724 scroll=1563x2536 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.031 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.116
+PIC_EDIT_GPU frame_present_after_paint_ms=2.453 queue_to_after_paint_ms=2.601
+PIC_EDIT_GPU view viewport=733x724 scroll=1593x2584 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.132
+PIC_EDIT_GPU frame_present_after_paint_ms=4.237 queue_to_after_paint_ms=4.404
+PIC_EDIT_GPU view viewport=733x724 scroll=1623x2633 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.116
+PIC_EDIT_GPU frame_present_after_paint_ms=2.304 queue_to_after_paint_ms=2.450
+PIC_EDIT_GPU view viewport=733x724 scroll=1653x2682 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.036 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.135
+PIC_EDIT_GPU frame_present_after_paint_ms=3.462 queue_to_after_paint_ms=3.634
+PIC_EDIT_GPU view viewport=733x724 scroll=1683x2731 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=3.494 queue_to_after_paint_ms=3.659
+PIC_EDIT_GPU view viewport=733x724 scroll=1713x2779 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.138
+PIC_EDIT_GPU frame_present_after_paint_ms=3.392 queue_to_after_paint_ms=3.566
+PIC_EDIT_GPU view viewport=733x724 scroll=1743x2828 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=2.786 queue_to_after_paint_ms=2.951
+PIC_EDIT_GPU view viewport=733x724 scroll=1773x2877 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=3.579 queue_to_after_paint_ms=3.741
+PIC_EDIT_GPU view viewport=733x724 scroll=1803x2926 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.132
+PIC_EDIT_GPU frame_present_after_paint_ms=2.322 queue_to_after_paint_ms=2.489
+PIC_EDIT_GPU view viewport=733x724 scroll=1833x2974 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=3.371 queue_to_after_paint_ms=3.538
+PIC_EDIT_GPU view viewport=733x724 scroll=1863x3023 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.132
+PIC_EDIT_GPU frame_present_after_paint_ms=2.411 queue_to_after_paint_ms=2.580
+PIC_EDIT_GPU view viewport=733x724 scroll=1893x3072 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=3.291 queue_to_after_paint_ms=3.455
+PIC_EDIT_GPU view viewport=733x724 scroll=1923x3121 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.134
+PIC_EDIT_GPU frame_present_after_paint_ms=3.478 queue_to_after_paint_ms=3.645
+PIC_EDIT_GPU view viewport=733x724 scroll=1953x3169 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.126
+PIC_EDIT_GPU frame_present_after_paint_ms=2.614 queue_to_after_paint_ms=2.773
+PIC_EDIT_GPU view viewport=733x724 scroll=1983x3218 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=5.012 queue_to_after_paint_ms=5.175
+PIC_EDIT_GPU view viewport=733x724 scroll=2013x3267 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.028 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.113
+PIC_EDIT_GPU frame_present_after_paint_ms=2.555 queue_to_after_paint_ms=2.698
+PIC_EDIT_GPU view viewport=733x724 scroll=2043x3316 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.043 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.166
+PIC_EDIT_GPU frame_present_after_paint_ms=3.872 queue_to_after_paint_ms=4.082
+PIC_EDIT_GPU view viewport=733x724 scroll=2073x3364 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.139
+PIC_EDIT_GPU frame_present_after_paint_ms=4.416 queue_to_after_paint_ms=4.592
+PIC_EDIT_GPU view viewport=733x724 scroll=2104x3413 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=3.258 queue_to_after_paint_ms=3.424
+PIC_EDIT_GPU view viewport=733x724 scroll=2134x3462 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.127
+PIC_EDIT_GPU frame_present_after_paint_ms=3.464 queue_to_after_paint_ms=3.626
+PIC_EDIT_GPU view viewport=733x724 scroll=2164x3511 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.129
+PIC_EDIT_GPU frame_present_after_paint_ms=3.659 queue_to_after_paint_ms=3.822
+PIC_EDIT_GPU view viewport=733x724 scroll=2194x3559 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.126
+PIC_EDIT_GPU frame_present_after_paint_ms=2.576 queue_to_after_paint_ms=2.738
+PIC_EDIT_GPU view viewport=733x724 scroll=2224x3608 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.123
+PIC_EDIT_GPU frame_present_after_paint_ms=3.331 queue_to_after_paint_ms=3.489
+PIC_EDIT_GPU view viewport=733x724 scroll=2254x3608 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.144
+PIC_EDIT_GPU frame_present_after_paint_ms=2.534 queue_to_after_paint_ms=2.714
+PIC_EDIT_GPU view viewport=733x724 scroll=2254x3657 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=2.272 queue_to_after_paint_ms=2.438
+PIC_EDIT_GPU view viewport=733x724 scroll=2284x3706 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=3.530 queue_to_after_paint_ms=3.695
+PIC_EDIT_GPU view viewport=733x724 scroll=2314x3755 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.044 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=4.427 queue_to_after_paint_ms=4.600
+PIC_EDIT_GPU view viewport=733x724 scroll=2344x3803 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.028 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.108
+PIC_EDIT_GPU frame_present_after_paint_ms=2.377 queue_to_after_paint_ms=2.513
+PIC_EDIT_GPU view viewport=733x724 scroll=2374x3852 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.122
+PIC_EDIT_GPU frame_present_after_paint_ms=3.450 queue_to_after_paint_ms=3.605
+PIC_EDIT_GPU view viewport=733x724 scroll=2404x3901 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.134
+PIC_EDIT_GPU frame_present_after_paint_ms=4.573 queue_to_after_paint_ms=4.742
+PIC_EDIT_GPU view viewport=733x724 scroll=2374x3852 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.112
+PIC_EDIT_GPU frame_present_after_paint_ms=2.481 queue_to_after_paint_ms=2.624
+PIC_EDIT_GPU view viewport=733x724 scroll=2344x3803 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.133
+PIC_EDIT_GPU frame_present_after_paint_ms=3.987 queue_to_after_paint_ms=4.156
+PIC_EDIT_GPU view viewport=733x724 scroll=2314x3755 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.127
+PIC_EDIT_GPU frame_present_after_paint_ms=3.194 queue_to_after_paint_ms=3.358
+PIC_EDIT_GPU view viewport=733x724 scroll=2284x3706 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.135
+PIC_EDIT_GPU frame_present_after_paint_ms=3.751 queue_to_after_paint_ms=3.920
+PIC_EDIT_GPU view viewport=733x724 scroll=2254x3657 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.142
+PIC_EDIT_GPU frame_present_after_paint_ms=4.484 queue_to_after_paint_ms=4.660
+PIC_EDIT_GPU view viewport=733x724 scroll=2224x3608 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.030 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.114
+PIC_EDIT_GPU frame_present_after_paint_ms=2.548 queue_to_after_paint_ms=2.693
+PIC_EDIT_GPU view viewport=733x724 scroll=2194x3559 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.134
+PIC_EDIT_GPU frame_present_after_paint_ms=4.171 queue_to_after_paint_ms=4.339
+PIC_EDIT_GPU view viewport=733x724 scroll=2164x3511 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.136
+PIC_EDIT_GPU frame_present_after_paint_ms=3.969 queue_to_after_paint_ms=4.139
+PIC_EDIT_GPU view viewport=733x724 scroll=2134x3462 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.136
+PIC_EDIT_GPU frame_present_after_paint_ms=2.358 queue_to_after_paint_ms=2.529
+PIC_EDIT_GPU view viewport=733x724 scroll=2104x3413 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=3.396 queue_to_after_paint_ms=3.557
+PIC_EDIT_GPU view viewport=733x724 scroll=2073x3364 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.135
+PIC_EDIT_GPU frame_present_after_paint_ms=2.436 queue_to_after_paint_ms=2.607
+PIC_EDIT_GPU view viewport=733x724 scroll=2043x3316 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.129
+PIC_EDIT_GPU frame_present_after_paint_ms=4.153 queue_to_after_paint_ms=4.316
+PIC_EDIT_GPU view viewport=733x724 scroll=2013x3267 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.120
+PIC_EDIT_GPU frame_present_after_paint_ms=2.451 queue_to_after_paint_ms=2.604
+PIC_EDIT_GPU view viewport=733x724 scroll=1983x3218 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.030 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.117
+PIC_EDIT_GPU frame_present_after_paint_ms=3.533 queue_to_after_paint_ms=3.680
+PIC_EDIT_GPU view viewport=733x724 scroll=1953x3169 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=4.195 queue_to_after_paint_ms=4.361
+PIC_EDIT_GPU view viewport=733x724 scroll=1923x3121 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.050 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.137
+PIC_EDIT_GPU frame_present_after_paint_ms=2.742 queue_to_after_paint_ms=2.931
+PIC_EDIT_GPU view viewport=733x724 scroll=1893x3072 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.040 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.141
+PIC_EDIT_GPU frame_present_after_paint_ms=4.333 queue_to_after_paint_ms=4.514
+PIC_EDIT_GPU view viewport=733x724 scroll=1863x3023 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.140
+PIC_EDIT_GPU frame_present_after_paint_ms=2.846 queue_to_after_paint_ms=3.022
+PIC_EDIT_GPU view viewport=733x724 scroll=1833x2974 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=4.047 queue_to_after_paint_ms=4.209
+PIC_EDIT_GPU view viewport=733x724 scroll=1773x2877 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.134
+PIC_EDIT_GPU frame_present_after_paint_ms=4.724 queue_to_after_paint_ms=4.893
+PIC_EDIT_GPU view viewport=733x724 scroll=1743x2828 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.127
+PIC_EDIT_GPU frame_present_after_paint_ms=4.421 queue_to_after_paint_ms=4.582
+PIC_EDIT_GPU view viewport=733x724 scroll=1713x2779 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.115
+PIC_EDIT_GPU frame_present_after_paint_ms=2.468 queue_to_after_paint_ms=2.614
+PIC_EDIT_GPU view viewport=733x724 scroll=1683x2731 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.132
+PIC_EDIT_GPU frame_present_after_paint_ms=4.316 queue_to_after_paint_ms=4.483
+PIC_EDIT_GPU view viewport=733x724 scroll=1653x2731 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.039 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.141
+PIC_EDIT_GPU frame_present_after_paint_ms=2.702 queue_to_after_paint_ms=2.883
+PIC_EDIT_GPU view viewport=733x724 scroll=1653x2682 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.039 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.137
+PIC_EDIT_GPU frame_present_after_paint_ms=2.486 queue_to_after_paint_ms=2.663
+PIC_EDIT_GPU view viewport=733x724 scroll=1623x2633 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.036 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.145
+PIC_EDIT_GPU frame_present_after_paint_ms=4.107 queue_to_after_paint_ms=4.289
+PIC_EDIT_GPU view viewport=733x724 scroll=1593x2584 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.117
+PIC_EDIT_GPU frame_present_after_paint_ms=2.402 queue_to_after_paint_ms=2.552
+PIC_EDIT_GPU view viewport=733x724 scroll=1563x2536 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.036 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.133
+PIC_EDIT_GPU frame_present_after_paint_ms=5.047 queue_to_after_paint_ms=5.218
+PIC_EDIT_GPU view viewport=733x724 scroll=1533x2487 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.119
+PIC_EDIT_GPU frame_present_after_paint_ms=2.245 queue_to_after_paint_ms=2.398
+PIC_EDIT_GPU view viewport=733x724 scroll=1503x2438 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=3.456 queue_to_after_paint_ms=3.622
+PIC_EDIT_GPU view viewport=733x724 scroll=1472x2389 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.133
+PIC_EDIT_GPU frame_present_after_paint_ms=4.400 queue_to_after_paint_ms=4.569
+PIC_EDIT_GPU view viewport=733x724 scroll=1442x2340 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.036 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.122
+PIC_EDIT_GPU frame_present_after_paint_ms=2.632 queue_to_after_paint_ms=2.791
+PIC_EDIT_GPU view viewport=733x724 scroll=1412x2292 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.046 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.188
+PIC_EDIT_GPU frame_present_after_paint_ms=4.113 queue_to_after_paint_ms=4.349
+PIC_EDIT_GPU view viewport=733x724 scroll=1382x2243 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.135
+PIC_EDIT_GPU frame_present_after_paint_ms=3.100 queue_to_after_paint_ms=3.271
+PIC_EDIT_GPU view viewport=733x724 scroll=1352x2194 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.136
+PIC_EDIT_GPU frame_present_after_paint_ms=4.003 queue_to_after_paint_ms=4.175
+PIC_EDIT_GPU view viewport=733x724 scroll=1322x2145 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=3.860 queue_to_after_paint_ms=4.025
+PIC_EDIT_GPU view viewport=733x724 scroll=1292x2097 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.037 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.136
+PIC_EDIT_GPU frame_present_after_paint_ms=2.364 queue_to_after_paint_ms=2.537
+PIC_EDIT_GPU view viewport=733x724 scroll=1262x2048 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.134
+PIC_EDIT_GPU frame_present_after_paint_ms=4.535 queue_to_after_paint_ms=4.703
+PIC_EDIT_GPU view viewport=733x724 scroll=1232x1999 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.138
+PIC_EDIT_GPU frame_present_after_paint_ms=2.372 queue_to_after_paint_ms=2.546
+PIC_EDIT_GPU view viewport=733x724 scroll=1202x1950 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.125
+PIC_EDIT_GPU frame_present_after_paint_ms=4.133 queue_to_after_paint_ms=4.291
+PIC_EDIT_GPU view viewport=733x724 scroll=1142x1853 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.134
+PIC_EDIT_GPU frame_present_after_paint_ms=3.187 queue_to_after_paint_ms=3.357
+PIC_EDIT_GPU view viewport=733x724 scroll=1112x1804 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=4.042 queue_to_after_paint_ms=4.204
+PIC_EDIT_GPU view viewport=733x724 scroll=1082x1755 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.126
+PIC_EDIT_GPU frame_present_after_paint_ms=2.618 queue_to_after_paint_ms=2.779
+PIC_EDIT_GPU view viewport=733x724 scroll=1052x1707 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.137
+PIC_EDIT_GPU frame_present_after_paint_ms=4.466 queue_to_after_paint_ms=4.638
+PIC_EDIT_GPU view viewport=733x724 scroll=1022x1658 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.129
+PIC_EDIT_GPU frame_present_after_paint_ms=2.440 queue_to_after_paint_ms=2.602
+PIC_EDIT_GPU view viewport=733x724 scroll=992x1609 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=2.639 queue_to_after_paint_ms=2.804
+PIC_EDIT_GPU view viewport=733x724 scroll=962x1560 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.142
+PIC_EDIT_GPU frame_present_after_paint_ms=4.010 queue_to_after_paint_ms=4.187
+PIC_EDIT_GPU view viewport=733x724 scroll=932x1512 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.122
+PIC_EDIT_GPU frame_present_after_paint_ms=2.523 queue_to_after_paint_ms=2.676
+PIC_EDIT_GPU view viewport=733x724 scroll=902x1463 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.126
+PIC_EDIT_GPU frame_present_after_paint_ms=3.781 queue_to_after_paint_ms=3.941
+PIC_EDIT_GPU view viewport=733x724 scroll=871x1414 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.028 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.113
+PIC_EDIT_GPU frame_present_after_paint_ms=2.610 queue_to_after_paint_ms=2.752
+PIC_EDIT_GPU view viewport=733x724 scroll=841x1365 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.125
+PIC_EDIT_GPU frame_present_after_paint_ms=3.582 queue_to_after_paint_ms=3.742
+PIC_EDIT_GPU view viewport=733x724 scroll=811x1317 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.136
+PIC_EDIT_GPU frame_present_after_paint_ms=4.391 queue_to_after_paint_ms=4.560
+PIC_EDIT_GPU view viewport=733x724 scroll=781x1268 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.112
+PIC_EDIT_GPU frame_present_after_paint_ms=2.579 queue_to_after_paint_ms=2.721
+PIC_EDIT_GPU view viewport=733x724 scroll=751x1219 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.126
+PIC_EDIT_GPU frame_present_after_paint_ms=3.356 queue_to_after_paint_ms=3.516
+PIC_EDIT_GPU view viewport=733x724 scroll=721x1170 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=4.360 queue_to_after_paint_ms=4.521
+PIC_EDIT_GPU view viewport=733x724 scroll=691x1121 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.028 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.108
+PIC_EDIT_GPU frame_present_after_paint_ms=2.662 queue_to_after_paint_ms=2.799
+PIC_EDIT_GPU view viewport=733x724 scroll=661x1073 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.123
+PIC_EDIT_GPU frame_present_after_paint_ms=3.820 queue_to_after_paint_ms=3.976
+PIC_EDIT_GPU view viewport=733x724 scroll=631x1024 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.028 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.119
+PIC_EDIT_GPU frame_present_after_paint_ms=2.364 queue_to_after_paint_ms=2.511
+PIC_EDIT_GPU view viewport=733x724 scroll=601x975 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=2.358 queue_to_after_paint_ms=2.521
+PIC_EDIT_GPU view viewport=733x724 scroll=631x1024 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=4.495 queue_to_after_paint_ms=4.658
+PIC_EDIT_GPU view viewport=733x724 scroll=661x1073 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.115
+PIC_EDIT_GPU frame_present_after_paint_ms=2.342 queue_to_after_paint_ms=2.488
+PIC_EDIT_GPU view viewport=733x724 scroll=691x1121 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=3.355 queue_to_after_paint_ms=3.517
+PIC_EDIT_GPU view viewport=733x724 scroll=721x1170 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.132
+PIC_EDIT_GPU frame_present_after_paint_ms=4.451 queue_to_after_paint_ms=4.617
+PIC_EDIT_GPU view viewport=733x724 scroll=751x1219 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.028 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.112
+PIC_EDIT_GPU frame_present_after_paint_ms=2.433 queue_to_after_paint_ms=2.574
+PIC_EDIT_GPU view viewport=733x724 scroll=781x1268 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.122
+PIC_EDIT_GPU frame_present_after_paint_ms=3.985 queue_to_after_paint_ms=4.141
+PIC_EDIT_GPU view viewport=733x724 scroll=811x1317 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.137
+PIC_EDIT_GPU frame_present_after_paint_ms=2.602 queue_to_after_paint_ms=2.776
+PIC_EDIT_GPU view viewport=733x724 scroll=841x1365 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.129
+PIC_EDIT_GPU frame_present_after_paint_ms=4.410 queue_to_after_paint_ms=4.573
+PIC_EDIT_GPU view viewport=733x724 scroll=871x1414 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=2.465 queue_to_after_paint_ms=2.626
+PIC_EDIT_GPU view viewport=733x724 scroll=902x1463 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.125
+PIC_EDIT_GPU frame_present_after_paint_ms=3.248 queue_to_after_paint_ms=3.408
+PIC_EDIT_GPU view viewport=733x724 scroll=932x1512 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.045 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=2.416 queue_to_after_paint_ms=2.591
+PIC_EDIT_GPU view viewport=733x724 scroll=962x1560 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.113
+PIC_EDIT_GPU frame_present_after_paint_ms=4.002 queue_to_after_paint_ms=4.145
+PIC_EDIT_GPU view viewport=733x724 scroll=992x1609 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=2.500 queue_to_after_paint_ms=2.664
+PIC_EDIT_GPU view viewport=733x724 scroll=1022x1658 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.127
+PIC_EDIT_GPU frame_present_after_paint_ms=3.333 queue_to_after_paint_ms=3.494
+PIC_EDIT_GPU view viewport=733x724 scroll=1052x1707 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=2.515 queue_to_after_paint_ms=2.676
+PIC_EDIT_GPU view viewport=733x724 scroll=1082x1755 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.126
+PIC_EDIT_GPU frame_present_after_paint_ms=4.740 queue_to_after_paint_ms=4.899
+PIC_EDIT_GPU view viewport=733x724 scroll=1112x1804 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.028 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.113
+PIC_EDIT_GPU frame_present_after_paint_ms=2.521 queue_to_after_paint_ms=2.663
+PIC_EDIT_GPU view viewport=733x724 scroll=1142x1853 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.126
+PIC_EDIT_GPU frame_present_after_paint_ms=4.139 queue_to_after_paint_ms=4.299
+PIC_EDIT_GPU view viewport=733x724 scroll=1172x1902 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.114
+PIC_EDIT_GPU frame_present_after_paint_ms=2.711 queue_to_after_paint_ms=2.855
+PIC_EDIT_GPU view viewport=733x724 scroll=1202x1950 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.055 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.145
+PIC_EDIT_GPU frame_present_after_paint_ms=3.364 queue_to_after_paint_ms=3.564
+PIC_EDIT_GPU view viewport=733x724 scroll=1232x1999 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.134
+PIC_EDIT_GPU frame_present_after_paint_ms=2.694 queue_to_after_paint_ms=2.862
+PIC_EDIT_GPU view viewport=733x724 scroll=1262x2048 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.113
+PIC_EDIT_GPU frame_present_after_paint_ms=2.521 queue_to_after_paint_ms=2.664
+PIC_EDIT_GPU view viewport=733x724 scroll=1292x2097 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=4.309 queue_to_after_paint_ms=4.473
+PIC_EDIT_GPU view viewport=733x724 scroll=1322x2145 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.038 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.143
+PIC_EDIT_GPU frame_present_after_paint_ms=3.855 queue_to_after_paint_ms=4.038
+PIC_EDIT_GPU view viewport=733x724 scroll=1352x2194 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.037 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.122
+PIC_EDIT_GPU frame_present_after_paint_ms=2.626 queue_to_after_paint_ms=2.787
+PIC_EDIT_GPU view viewport=733x724 scroll=1382x2243 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.142
+PIC_EDIT_GPU frame_present_after_paint_ms=4.034 queue_to_after_paint_ms=4.213
+PIC_EDIT_GPU view viewport=733x724 scroll=1412x2292 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.141
+PIC_EDIT_GPU frame_present_after_paint_ms=2.362 queue_to_after_paint_ms=2.539
+PIC_EDIT_GPU view viewport=733x724 scroll=1442x2340 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=3.360 queue_to_after_paint_ms=3.523
+PIC_EDIT_GPU view viewport=733x724 scroll=1472x2389 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.117
+PIC_EDIT_GPU frame_present_after_paint_ms=2.553 queue_to_after_paint_ms=2.704
+PIC_EDIT_GPU view viewport=733x724 scroll=1503x2438 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.127
+PIC_EDIT_GPU frame_present_after_paint_ms=4.361 queue_to_after_paint_ms=4.521
+PIC_EDIT_GPU view viewport=733x724 scroll=1533x2487 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.114
+PIC_EDIT_GPU frame_present_after_paint_ms=2.561 queue_to_after_paint_ms=2.705
+PIC_EDIT_GPU view viewport=733x724 scroll=1563x2536 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.042 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.129
+PIC_EDIT_GPU frame_present_after_paint_ms=5.004 queue_to_after_paint_ms=5.176
+PIC_EDIT_GPU view viewport=733x724 scroll=1593x2584 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.028 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.114
+PIC_EDIT_GPU frame_present_after_paint_ms=2.589 queue_to_after_paint_ms=2.733
+PIC_EDIT_GPU view viewport=733x724 scroll=1623x2633 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.137
+PIC_EDIT_GPU frame_present_after_paint_ms=4.436 queue_to_after_paint_ms=4.608
+PIC_EDIT_GPU view viewport=733x724 scroll=1683x2731 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.134
+PIC_EDIT_GPU frame_present_after_paint_ms=3.899 queue_to_after_paint_ms=4.067
+PIC_EDIT_GPU view viewport=733x724 scroll=1713x2779 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.125
+PIC_EDIT_GPU frame_present_after_paint_ms=4.561 queue_to_after_paint_ms=4.720
+PIC_EDIT_GPU view viewport=733x724 scroll=1743x2828 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.116
+PIC_EDIT_GPU frame_present_after_paint_ms=2.491 queue_to_after_paint_ms=2.636
+PIC_EDIT_GPU view viewport=733x724 scroll=1773x2877 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.140
+PIC_EDIT_GPU frame_present_after_paint_ms=4.140 queue_to_after_paint_ms=4.316
+PIC_EDIT_GPU view viewport=733x724 scroll=1803x2926 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=4.242 queue_to_after_paint_ms=4.408
+PIC_EDIT_GPU view viewport=733x724 scroll=1833x2974 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.125
+PIC_EDIT_GPU frame_present_after_paint_ms=2.459 queue_to_after_paint_ms=2.619
+PIC_EDIT_GPU view viewport=733x724 scroll=1863x3023 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.133
+PIC_EDIT_GPU frame_present_after_paint_ms=4.008 queue_to_after_paint_ms=4.176
+PIC_EDIT_GPU view viewport=733x724 scroll=1893x3072 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.126
+PIC_EDIT_GPU frame_present_after_paint_ms=2.526 queue_to_after_paint_ms=2.687
+PIC_EDIT_GPU view viewport=733x724 scroll=1923x3121 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.123
+PIC_EDIT_GPU frame_present_after_paint_ms=4.137 queue_to_after_paint_ms=4.294
+PIC_EDIT_GPU view viewport=733x724 scroll=1953x3169 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.143
+PIC_EDIT_GPU frame_present_after_paint_ms=2.587 queue_to_after_paint_ms=2.764
+PIC_EDIT_GPU view viewport=733x724 scroll=1983x3218 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.124
+PIC_EDIT_GPU frame_present_after_paint_ms=4.371 queue_to_after_paint_ms=4.529
+PIC_EDIT_GPU view viewport=733x724 scroll=2013x3267 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.115
+PIC_EDIT_GPU frame_present_after_paint_ms=2.510 queue_to_after_paint_ms=2.655
+PIC_EDIT_GPU view viewport=733x724 scroll=2043x3316 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=4.575 queue_to_after_paint_ms=4.739
+PIC_EDIT_GPU view viewport=733x724 scroll=2073x3364 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.114
+PIC_EDIT_GPU frame_present_after_paint_ms=2.437 queue_to_after_paint_ms=2.581
+PIC_EDIT_GPU view viewport=733x724 scroll=2104x3413 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.129
+PIC_EDIT_GPU frame_present_after_paint_ms=3.349 queue_to_after_paint_ms=3.511
+PIC_EDIT_GPU view viewport=733x724 scroll=2134x3462 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=3.774 queue_to_after_paint_ms=3.937
+PIC_EDIT_GPU view viewport=733x724 scroll=2164x3511 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.111
+PIC_EDIT_GPU frame_present_after_paint_ms=2.559 queue_to_after_paint_ms=2.699
+PIC_EDIT_GPU view viewport=733x724 scroll=2194x3559 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=3.914 queue_to_after_paint_ms=4.078
+PIC_EDIT_GPU view viewport=733x724 scroll=2224x3608 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.142
+PIC_EDIT_GPU frame_present_after_paint_ms=4.052 queue_to_after_paint_ms=4.229
+PIC_EDIT_GPU view viewport=733x724 scroll=2254x3657 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.136
+PIC_EDIT_GPU frame_present_after_paint_ms=2.339 queue_to_after_paint_ms=2.511
+PIC_EDIT_GPU view viewport=733x724 scroll=2284x3706 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.126
+PIC_EDIT_GPU frame_present_after_paint_ms=3.906 queue_to_after_paint_ms=4.066
+PIC_EDIT_GPU view viewport=733x724 scroll=2314x3755 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.140
+PIC_EDIT_GPU frame_present_after_paint_ms=2.311 queue_to_after_paint_ms=2.487
+PIC_EDIT_GPU view viewport=733x724 scroll=2344x3803 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.126
+PIC_EDIT_GPU frame_present_after_paint_ms=3.479 queue_to_after_paint_ms=3.639
+PIC_EDIT_GPU view viewport=733x724 scroll=2374x3803 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.126
+PIC_EDIT_GPU frame_present_after_paint_ms=2.356 queue_to_after_paint_ms=2.515
+PIC_EDIT_GPU view viewport=733x724 scroll=2374x3852 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.132
+PIC_EDIT_GPU frame_present_after_paint_ms=2.536 queue_to_after_paint_ms=2.704
+PIC_EDIT_GPU view viewport=733x724 scroll=2404x3901 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.129
+PIC_EDIT_GPU frame_present_after_paint_ms=3.503 queue_to_after_paint_ms=3.666
+PIC_EDIT_GPU view viewport=733x724 scroll=2374x3852 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.043 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.129
+PIC_EDIT_GPU frame_present_after_paint_ms=3.939 queue_to_after_paint_ms=4.112
+PIC_EDIT_GPU view viewport=733x724 scroll=2344x3803 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=2.338 queue_to_after_paint_ms=2.502
+PIC_EDIT_GPU view viewport=733x724 scroll=2314x3755 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.124
+PIC_EDIT_GPU frame_present_after_paint_ms=3.653 queue_to_after_paint_ms=3.810
+PIC_EDIT_GPU view viewport=733x724 scroll=2284x3706 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=2.357 queue_to_after_paint_ms=2.518
+PIC_EDIT_GPU view viewport=733x724 scroll=2254x3657 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.125
+PIC_EDIT_GPU frame_present_after_paint_ms=3.673 queue_to_after_paint_ms=3.831
+PIC_EDIT_GPU view viewport=733x724 scroll=2224x3608 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.143
+PIC_EDIT_GPU frame_present_after_paint_ms=2.300 queue_to_after_paint_ms=2.477
+PIC_EDIT_GPU view viewport=733x724 scroll=2194x3559 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.123
+PIC_EDIT_GPU frame_present_after_paint_ms=3.870 queue_to_after_paint_ms=4.027
+PIC_EDIT_GPU view viewport=733x724 scroll=2164x3511 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.127
+PIC_EDIT_GPU frame_present_after_paint_ms=2.276 queue_to_after_paint_ms=2.436
+PIC_EDIT_GPU view viewport=733x724 scroll=2134x3462 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.137
+PIC_EDIT_GPU frame_present_after_paint_ms=3.365 queue_to_after_paint_ms=3.536
+PIC_EDIT_GPU view viewport=733x724 scroll=2104x3413 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=2.338 queue_to_after_paint_ms=2.501
+PIC_EDIT_GPU view viewport=733x724 scroll=2073x3364 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.125
+PIC_EDIT_GPU frame_present_after_paint_ms=3.361 queue_to_after_paint_ms=3.519
+PIC_EDIT_GPU view viewport=733x724 scroll=2043x3316 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=2.263 queue_to_after_paint_ms=2.425
+PIC_EDIT_GPU view viewport=733x724 scroll=2013x3267 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.119
+PIC_EDIT_GPU frame_present_after_paint_ms=4.021 queue_to_after_paint_ms=4.174
+PIC_EDIT_GPU view viewport=733x724 scroll=1983x3218 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.135
+PIC_EDIT_GPU frame_present_after_paint_ms=2.475 queue_to_after_paint_ms=2.646
+PIC_EDIT_GPU view viewport=733x724 scroll=1953x3169 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=3.437 queue_to_after_paint_ms=3.600
+PIC_EDIT_GPU view viewport=733x724 scroll=1923x3121 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.137
+PIC_EDIT_GPU frame_present_after_paint_ms=2.410 queue_to_after_paint_ms=2.583
+PIC_EDIT_GPU view viewport=733x724 scroll=1893x3072 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=3.928 queue_to_after_paint_ms=4.091
+PIC_EDIT_GPU view viewport=733x724 scroll=1863x3023 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.028 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.114
+PIC_EDIT_GPU frame_present_after_paint_ms=2.463 queue_to_after_paint_ms=2.606
+PIC_EDIT_GPU view viewport=733x724 scroll=1833x2974 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.133
+PIC_EDIT_GPU frame_present_after_paint_ms=4.224 queue_to_after_paint_ms=4.392
+PIC_EDIT_GPU view viewport=733x724 scroll=1803x2926 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=2.469 queue_to_after_paint_ms=2.635
+PIC_EDIT_GPU view viewport=733x724 scroll=1773x2877 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.127
+PIC_EDIT_GPU frame_present_after_paint_ms=4.320 queue_to_after_paint_ms=4.481
+PIC_EDIT_GPU view viewport=733x724 scroll=1743x2828 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=2.458 queue_to_after_paint_ms=2.620
+PIC_EDIT_GPU view viewport=733x724 scroll=1713x2779 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.037 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.146
+PIC_EDIT_GPU frame_present_after_paint_ms=4.116 queue_to_after_paint_ms=4.300
+PIC_EDIT_GPU view viewport=733x724 scroll=1683x2731 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.047 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.132
+PIC_EDIT_GPU frame_present_after_paint_ms=2.473 queue_to_after_paint_ms=2.653
+PIC_EDIT_GPU view viewport=733x724 scroll=1653x2682 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=2.617 queue_to_after_paint_ms=2.781
+PIC_EDIT_GPU view viewport=733x724 scroll=1623x2633 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=2.505 queue_to_after_paint_ms=2.672
+PIC_EDIT_GPU view viewport=733x724 scroll=1593x2584 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.134
+PIC_EDIT_GPU frame_present_after_paint_ms=4.377 queue_to_after_paint_ms=4.548
+PIC_EDIT_GPU view viewport=733x724 scroll=1563x2536 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.040 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.137
+PIC_EDIT_GPU frame_present_after_paint_ms=2.347 queue_to_after_paint_ms=2.525
+PIC_EDIT_GPU view viewport=733x724 scroll=1533x2487 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.140
+PIC_EDIT_GPU frame_present_after_paint_ms=3.418 queue_to_after_paint_ms=3.593
+PIC_EDIT_GPU view viewport=733x724 scroll=1503x2438 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.129
+PIC_EDIT_GPU frame_present_after_paint_ms=2.382 queue_to_after_paint_ms=2.544
+PIC_EDIT_GPU view viewport=733x724 scroll=1472x2389 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.138
+PIC_EDIT_GPU frame_present_after_paint_ms=4.109 queue_to_after_paint_ms=4.280
+PIC_EDIT_GPU view viewport=733x724 scroll=1442x2340 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.147
+PIC_EDIT_GPU frame_present_after_paint_ms=2.420 queue_to_after_paint_ms=2.603
+PIC_EDIT_GPU view viewport=733x724 scroll=1412x2292 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.036 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.134
+PIC_EDIT_GPU frame_present_after_paint_ms=3.386 queue_to_after_paint_ms=3.556
+PIC_EDIT_GPU view viewport=733x724 scroll=1382x2243 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=2.488 queue_to_after_paint_ms=2.654
+PIC_EDIT_GPU view viewport=733x724 scroll=1352x2194 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.135
+PIC_EDIT_GPU frame_present_after_paint_ms=3.957 queue_to_after_paint_ms=4.127
+PIC_EDIT_GPU view viewport=733x724 scroll=1322x2145 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.127
+PIC_EDIT_GPU frame_present_after_paint_ms=2.483 queue_to_after_paint_ms=2.644
+PIC_EDIT_GPU view viewport=733x724 scroll=1292x2097 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.133
+PIC_EDIT_GPU frame_present_after_paint_ms=3.959 queue_to_after_paint_ms=4.125
+PIC_EDIT_GPU view viewport=733x724 scroll=1262x2048 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.112
+PIC_EDIT_GPU frame_present_after_paint_ms=2.458 queue_to_after_paint_ms=2.600
+PIC_EDIT_GPU view viewport=733x724 scroll=1232x1999 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=5.000 queue_to_after_paint_ms=5.166
+PIC_EDIT_GPU view viewport=733x724 scroll=1202x1950 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.038 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.147
+PIC_EDIT_GPU frame_present_after_paint_ms=2.492 queue_to_after_paint_ms=2.679
+PIC_EDIT_GPU view viewport=733x724 scroll=1172x1902 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.137
+PIC_EDIT_GPU frame_present_after_paint_ms=2.552 queue_to_after_paint_ms=2.725
+PIC_EDIT_GPU view viewport=733x724 scroll=1142x1853 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.130
+PIC_EDIT_GPU frame_present_after_paint_ms=4.693 queue_to_after_paint_ms=4.858
+PIC_EDIT_GPU view viewport=733x724 scroll=1112x1804 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.114
+PIC_EDIT_GPU frame_present_after_paint_ms=2.746 queue_to_after_paint_ms=2.890
+PIC_EDIT_GPU view viewport=733x724 scroll=1082x1755 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.184
+PIC_EDIT_GPU frame_present_after_paint_ms=4.481 queue_to_after_paint_ms=4.701
+PIC_EDIT_GPU view viewport=733x724 scroll=1052x1707 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.035 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.136
+PIC_EDIT_GPU frame_present_after_paint_ms=2.703 queue_to_after_paint_ms=2.876
+PIC_EDIT_GPU view viewport=733x724 scroll=1022x1658 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.122
+PIC_EDIT_GPU frame_present_after_paint_ms=4.071 queue_to_after_paint_ms=4.223
+PIC_EDIT_GPU view viewport=733x724 scroll=992x1609 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=2.647 queue_to_after_paint_ms=2.813
+PIC_EDIT_GPU view viewport=733x724 scroll=962x1560 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.137
+PIC_EDIT_GPU frame_present_after_paint_ms=4.409 queue_to_after_paint_ms=4.581
+PIC_EDIT_GPU view viewport=733x724 scroll=932x1512 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.116
+PIC_EDIT_GPU frame_present_after_paint_ms=2.639 queue_to_after_paint_ms=2.785
+PIC_EDIT_GPU view viewport=733x724 scroll=902x1463 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.129
+PIC_EDIT_GPU frame_present_after_paint_ms=3.129 queue_to_after_paint_ms=3.292
+PIC_EDIT_GPU view viewport=733x724 scroll=871x1414 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.135
+PIC_EDIT_GPU frame_present_after_paint_ms=3.638 queue_to_after_paint_ms=3.808
+PIC_EDIT_GPU view viewport=733x724 scroll=841x1365 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.127
+PIC_EDIT_GPU frame_present_after_paint_ms=2.399 queue_to_after_paint_ms=2.560
+PIC_EDIT_GPU view viewport=733x724 scroll=811x1317 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.124
+PIC_EDIT_GPU frame_present_after_paint_ms=3.509 queue_to_after_paint_ms=3.667
+PIC_EDIT_GPU view viewport=733x724 scroll=781x1268 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.126
+PIC_EDIT_GPU frame_present_after_paint_ms=4.484 queue_to_after_paint_ms=4.644
+PIC_EDIT_GPU view viewport=733x724 scroll=751x1219 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.134
+PIC_EDIT_GPU frame_present_after_paint_ms=2.521 queue_to_after_paint_ms=2.690
+PIC_EDIT_GPU view viewport=733x724 scroll=721x1170 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.032 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.123
+PIC_EDIT_GPU frame_present_after_paint_ms=3.784 queue_to_after_paint_ms=3.941
+PIC_EDIT_GPU view viewport=733x724 scroll=691x1121 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.028 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.116
+PIC_EDIT_GPU frame_present_after_paint_ms=2.503 queue_to_after_paint_ms=2.648
+PIC_EDIT_GPU view viewport=733x724 scroll=661x1073 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.033 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.137
+PIC_EDIT_GPU frame_present_after_paint_ms=3.610 queue_to_after_paint_ms=3.782
+PIC_EDIT_GPU view viewport=733x724 scroll=631x1073 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.128
+PIC_EDIT_GPU frame_present_after_paint_ms=2.429 queue_to_after_paint_ms=2.592
+PIC_EDIT_GPU view viewport=733x724 scroll=631x1024 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.029 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.113
+PIC_EDIT_GPU frame_present_after_paint_ms=2.321 queue_to_after_paint_ms=2.464
+PIC_EDIT_GPU view viewport=733x724 scroll=601x975 scale=0.9309 pad=0x0
+PIC_EDIT_GPU gpu_draw_submit_ms=0.034 viewport=733x724 framebuffer=733x724 scale_factor=1 sharpen=0.000 queue_to_render_ms=0.131
+PIC_EDIT_GPU frame_present_after_paint_ms=3.484 queue_to_after_paint_ms=3.650

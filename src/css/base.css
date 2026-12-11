@@ -293,8 +293,10 @@ button.infobar-selected-thumb:hover {
     border-color: alpha(@theme_fg_color, 0.18);
 }
 /* Native title buttons are intentionally controlled by GTK/libadwaita,
- * separate from PIC's compact action strip. */
-.layout-right-header windowcontrols { margin-left: 8px; }
+ * separate from PIC's compact action strip. Only the end (right) controls
+ * get the gap: left controls moved here while the sidebar is hidden must
+ * stay where they sat in the sidebar header. */
+.layout-right-header windowcontrols.end { margin-left: 8px; }
 
 /* Shared normal/compact divider: subtle edge until hovered. */
 .sidebar-resize-handle {

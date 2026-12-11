@@ -788,6 +788,29 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_draft_restores_inside_the_controls_ranges() {
+        let mut saved = smart_project(4, false);
+        saved.relayout();
+        let mut draft = saved.to_draft();
+        draft.spacing = 3.0;
+        draft.corner_radius = -1.0;
+        draft.custom_aspect = 0.0;
+        draft.border_width = 9.0;
+        let photos = saved
+            .items
+            .iter()
+            .map(|item| item.photo.clone())
+            .collect::<Vec<_>>();
+        let mut restored = smart_project(0, false);
+        restored.restore(&draft, |id| photos.iter().find(|p| p.id == id).cloned());
+        assert_eq!(restored.spacing, 0.08);
+        assert_eq!(restored.corner_radius, 0.0);
+        assert!(!restored.round_corners);
+        assert!(restored.custom_aspect >= 0.01);
+        assert_eq!(restored.border_width, 0.04);
+    }
+
+    #[test]
     fn spacing_without_an_arrangement_solves_the_layout_the_user_chose() {
         // A draft that lost a photo has no arrangement; Spacing then solves
         // afresh, and Mosaic/Fit must stay neutral about the hero photo.

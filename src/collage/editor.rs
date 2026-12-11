@@ -201,7 +201,7 @@ impl CollageEditor {
     pub fn draft_json(&self) -> String {
         let mut draft = self.project.borrow().to_draft();
         draft.saved_photo_id = self.saved_photo_id.get();
-        serde_json::to_string(&draft).unwrap_or_default()
+        draft.to_json()
     }
 
     /// Refresh embedded photo metadata for the given ids (used when

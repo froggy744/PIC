@@ -732,13 +732,15 @@ impl CollageProject {
         self.layout = draft.layout;
         self.orientation = draft.orientation;
         self.aspect = draft.aspect;
-        self.custom_aspect = draft.custom_aspect;
+        // A draft is outside data: every value comes back inside the range
+        // its control can show.
+        self.custom_aspect = draft.custom_aspect.clamp(0.01, 100.0);
         self.background = draft.background;
         self.border = draft.border;
         self.border_width = draft.border_width.clamp(0.005, 0.04);
-        self.round_corners = draft.round_corners;
-        self.corner_radius = draft.corner_radius;
-        self.spacing = draft.spacing;
+        self.corner_radius = draft.corner_radius.clamp(0.0, 0.5);
+        self.round_corners = draft.round_corners && self.corner_radius > 0.0;
+        self.spacing = draft.spacing.clamp(0.0, 0.08);
         self.keep_photo_aspect = draft.keep_photo_aspect;
         self.seed = draft.seed;
         let mut items: Vec<CollageItem> = draft
@@ -837,7 +839,15 @@ pub struct DraftItem {
 }
 
 pub fn draft_to_json(project: &CollageProject) -> String {
-    serde_json::to_string(&project.to_draft()).unwrap_or_else(|_| "null".to_string())
+    project.to_draft().to_json()
+}
+
+impl CollageDraft {
+    /// The one JSON form of a draft, for the settings key and the saved
+    /// collage alike.
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "null".to_string())
+    }
 }
 
 pub fn draft_from_json(json: &str) -> Option<CollageDraft> {

@@ -342,6 +342,19 @@ pub struct CollageItem {
     pub z: usize,
 }
 
+impl CollageItem {
+    /// The photo's width over height as it shows in the collage: a photo
+    /// turned a quarter in its tile counts as standing the other way.
+    pub fn shown_aspect(&self) -> f32 {
+        let aspect = self.photo.aspect_ratio;
+        if super::tile_plan::quarter_turns(self.rotation) % 2 == 1 {
+            1.0 / aspect.max(0.01)
+        } else {
+            aspect
+        }
+    }
+}
+
 /// Shared, pixel-aligned tile position for the live GTK canvas and export.
 /// Both use the *same* rounding and centred inset so stroke never changes
 /// layout, and screenshots can be compared with exported pixel positions.
@@ -520,8 +533,7 @@ impl CollageProject {
                             .iter()
                             .map(|item| {
                                 let importance = item.photo.visual_weight.max(0.2);
-                                importance
-                                    * (canvas / item.photo.aspect_ratio.max(0.01)).ln().powi(2)
+                                importance * (canvas / item.shown_aspect().max(0.01)).ln().powi(2)
                             })
                             .sum::<f32>()
                     };

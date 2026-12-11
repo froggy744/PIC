@@ -1,11 +1,10 @@
+use super::model::{Background, CollageProject};
+use super::tile_plan::{border_band, trace_enabled as collage_trace_enabled, TilePlan};
 use anyhow::{Context, Result};
 use image::{DynamicImage, ImageEncoder, RgbaImage};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
-use std::sync::OnceLock;
-
-use super::model::{Background, CollageProject};
 
 #[derive(Clone, Copy, Debug)]
 pub enum ExportFormat {
@@ -62,20 +61,18 @@ pub fn export(project: &CollageProject, destination: &Path, options: &ExportOpti
         Background::LightGray => image::Rgba([238, 238, 238, 255]),
     };
     let mut canvas = RgbaImage::from_pixel(width, height, background);
-    // Resolution-scaled but uniform across every photo in the collage.
-    // Matching the GTK preview, do not derive stroke width from each tile.
-    let border_thickness = super::model::border_pixels(width.min(height), project.border_width);
     let mut items = project.items.iter().collect::<Vec<_>>();
     items.sort_by_key(|item| item.z);
     for item in items {
-        let fraction = if project.round_corners {
-            project.corner_radius.clamp(0.0, 0.5)
+        // The same plan the preview draws: fit, corners, outline, rotation.
+        let plan = TilePlan::of(project, item, width, height);
+        let geometry = plan.geometry;
+        let fraction = plan.radius;
+        let (target_width, target_height) = if plan.turned_sideways() {
+            (geometry.h, geometry.w)
         } else {
-            0.0
+            (geometry.w, geometry.h)
         };
-        let geometry = super::model::tile_geometry(item, width, height, fraction);
-        let target_width = geometry.w;
-        let target_height = geometry.h;
         if collage_trace_enabled() {
             eprintln!(
                 "PIC_COLLAGE_TRACE export_tile id={} canvas={}x{} slot=({},{},{}x{}) visible=({},{},{}x{}) center=({:.2},{:.2}) shape={:.3} stroke={} color={:?} rotate={:.2} layout={:?} contain={}",
@@ -86,11 +83,10 @@ pub fn export(project: &CollageProject, destination: &Path, options: &ExportOpti
                 geometry.x as f64 + geometry.w as f64 / 2.0,
                 geometry.y as f64 + geometry.h as f64 / 2.0,
                 fraction,
-                if project.border.rgb().is_some() { border_thickness } else { 0 },
+                plan.stroke,
                 project.border, item.rotation,
                 project.layout,
-                matches!(project.layout, super::model::LayoutKind::Mosaic | super::model::LayoutKind::SmartMosaic)
-                    && project.keep_photo_aspect,
+                plan.contain,
             );
         }
         let recipe = crate::edit::EditRecipe::decode(&item.photo.edit_recipe);
@@ -133,10 +129,14 @@ pub fn export(project: &CollageProject, destination: &Path, options: &ExportOpti
             )
             .expect("a render nobody cancels always completes"),
         );
-        let contain = matches!(
-            project.layout,
-            super::model::LayoutKind::Mosaic | super::model::LayoutKind::SmartMosaic
-        ) && project.keep_photo_aspect;
+        // The photo turns inside its own tile, before it is fitted or cropped.
+        let source = match plan.quarter_turns {
+            1 => source.rotate90(),
+            2 => source.rotate180(),
+            3 => source.rotate270(),
+            _ => source,
+        };
+        let contain = plan.contain;
         if collage_trace_enabled() {
             eprintln!(
                 "PIC_COLLAGE_TRACE export_content id={} decoded={}x{} edited={}x{} target={}x{} contain={} library_rotation={}",
@@ -147,44 +147,36 @@ pub fn export(project: &CollageProject, destination: &Path, options: &ExportOpti
         // Contain builds a complete background-backed tile before rounding.
         // The alpha mask therefore affects the letterbox as well as the photo.
         let mut image = if contain {
+            let rect = plan.content_rect(source.width(), source.height());
             fit_inside_tile(
                 source,
-                target_width,
-                target_height,
+                geometry.w,
+                geometry.h,
+                rect,
                 background,
-                project.round_corners.then_some(project.corner_radius),
+                project.round_corners.then_some(fraction),
             )
         } else {
-            cover(source, target_width, target_height)
+            cover(source, geometry.w, geometry.h)
         };
-        // Clip BEFORE rotating so circles stay circular rather than turning
-        // into an ellipse around a rotated rectangular bounding box.
         if project.round_corners {
             round_corners(&mut image, fraction);
         }
         // The outline is drawn inside the clipped edge so it never spills
         // into the neighbouring collage photo or changes tile placement.
         if let Some(color) = project.border.rgb() {
-            draw_photo_border(&mut image, fraction, color, border_thickness);
+            draw_photo_border(&mut image, fraction, color, plan.stroke);
         }
-        if item.rotation.abs() > 0.1 {
-            let rotate_bg = if project.round_corners {
-                image::Rgba([0, 0, 0, 0])
-            } else {
-                background
-            };
-            image = rotate(&image, item.rotation.to_radians(), rotate_bg);
-        }
-        // The visible shape stays centered in its original collage slot,
-        // including when its image has a rotation-expanded bounding box.
-        let x = geometry.x + (geometry.w as i64 - image.width() as i64) / 2;
-        let y = geometry.y + (geometry.h as i64 - image.height() as i64) / 2;
+        let (x, y) = (geometry.x, geometry.y);
         if collage_trace_enabled() {
             eprintln!(
-                "PIC_COLLAGE_TRACE export_composite id={} bitmap={}x{} dest=({},{}) expected_center=({:.2},{:.2})",
-                item.photo.id, image.width(), image.height(), x, y,
-                geometry.x as f64 + geometry.w as f64 / 2.0,
-                geometry.y as f64 + geometry.h as f64 / 2.0,
+                "PIC_COLLAGE_TRACE export_composite id={} bitmap={}x{} dest=({},{}) turns={}",
+                item.photo.id,
+                image.width(),
+                image.height(),
+                x,
+                y,
+                plan.quarter_turns,
             );
         }
         image::imageops::overlay(&mut canvas, &image, x, y);
@@ -239,16 +231,7 @@ pub fn export(project: &CollageProject, destination: &Path, options: &ExportOpti
 
 /// Match the GTK percentage-based rounding after the visible tile has been
 /// made square at full radius. The 2x2 samples soften the cutout edge.
-fn collage_trace_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var("PIC_COLLAGE_TRACE")
-            .ok()
-            .is_some_and(|value| value != "0")
-    })
-}
-
-fn round_corners(image: &mut RgbaImage, radius_ratio: f32) {
+pub(super) fn round_corners(image: &mut RgbaImage, radius_ratio: f32) {
     let fraction = radius_ratio.clamp(0.0, 0.5);
     if fraction <= 0.0 {
         return;
@@ -296,23 +279,23 @@ fn round_corners(image: &mut RgbaImage, radius_ratio: f32) {
 /// Draw an inset photo outline that follows straight, rounded and circular
 /// edges. Use the same normalized radius as the GTK preview. The existing
 /// alpha mask (if rounded) is preserved, including anti-aliased corner pixels.
-fn draw_photo_border(image: &mut RgbaImage, radius_ratio: f32, color: [u8; 3], thickness: u32) {
+pub(super) fn draw_photo_border(
+    image: &mut RgbaImage,
+    radius_ratio: f32,
+    color: [u8; 3],
+    thickness: u32,
+) {
     let width = image.width();
     let height = image.height();
-    if width == 0 || height == 0 {
+    let Some(band) = border_band(width, height, radius_ratio, thickness) else {
         return;
-    }
-    let inset = thickness.max(1).min(width.min(height) / 2);
-    if inset == 0 {
-        return;
-    }
-    let left = inset as f32;
-    let top = inset as f32;
+    };
+    let left = band.inset;
+    let top = band.inset;
     let right = width as f32 - left;
     let bottom = height as f32 - top;
-    let fraction = radius_ratio.clamp(0.0, 0.5);
-    let radius_x = (width as f32 * fraction - left).max(0.0);
-    let radius_y = (height as f32 * fraction - top).max(0.0);
+    let radius_x = band.inner_rx;
+    let radius_y = band.inner_ry;
     for y in 0..height {
         for x in 0..width {
             if image.get_pixel(x, y).0[3] == 0 {
@@ -355,36 +338,6 @@ fn draw_photo_border(image: &mut RgbaImage, radius_ratio: f32, color: [u8; 3], t
     }
 }
 
-fn rotate(source: &RgbaImage, angle: f32, background: image::Rgba<u8>) -> RgbaImage {
-    let (width, height) = source.dimensions();
-    let sin = angle.sin().abs();
-    let cos = angle.cos().abs();
-    let output_width = (width as f32 * cos + height as f32 * sin).ceil() as u32;
-    let output_height = (width as f32 * sin + height as f32 * cos).ceil() as u32;
-    let mut output = RgbaImage::from_pixel(output_width.max(1), output_height.max(1), background);
-    let center_x = width as f32 / 2.0;
-    let center_y = height as f32 / 2.0;
-    let output_center_x = output.width() as f32 / 2.0;
-    let output_center_y = output.height() as f32 / 2.0;
-    let (sin, cos) = angle.sin_cos();
-    for y in 0..output.height() {
-        for x in 0..output.width() {
-            let dx = x as f32 - output_center_x;
-            let dy = y as f32 - output_center_y;
-            let source_x = dx * cos + dy * sin + center_x;
-            let source_y = -dx * sin + dy * cos + center_y;
-            if source_x >= 0.0
-                && source_y >= 0.0
-                && source_x < width as f32
-                && source_y < height as f32
-            {
-                output.put_pixel(x, y, *source.get_pixel(source_x as u32, source_y as u32));
-            }
-        }
-    }
-    output
-}
-
 fn cover(source: DynamicImage, width: u32, height: u32) -> RgbaImage {
     let width = width.max(1);
     let height = height.max(1);
@@ -408,13 +361,12 @@ fn fit_inside_tile(
     source: DynamicImage,
     width: u32,
     height: u32,
+    (x, y, fitted_width, fitted_height): (u32, u32, u32, u32),
     background: image::Rgba<u8>,
     photo_corner_radius: Option<f32>,
 ) -> RgbaImage {
     let width = width.max(1);
     let height = height.max(1);
-    let (x, y, fitted_width, fitted_height) =
-        super::model::fit_content_rect(source.width(), source.height(), width, height);
     let image = source.resize_exact(
         fitted_width,
         fitted_height,
@@ -499,7 +451,8 @@ mod tests {
             image::Rgba([220, 20, 20, 255]),
         ));
         let background = image::Rgba([30, 40, 50, 255]);
-        let mut tile = fit_inside_tile(source, 40, 40, background, Some(0.2));
+        let rect = super::super::model::fit_content_rect(80, 20, 40, 40);
+        let mut tile = fit_inside_tile(source, 40, 40, rect, background, Some(0.2));
 
         // Before masking, the letterbox is part of the opaque tile.
         assert_eq!(*tile.get_pixel(20, 0), background);
@@ -519,7 +472,8 @@ mod tests {
             image::Rgba([220, 20, 20, 255]),
         ));
         let background = image::Rgba([30, 40, 50, 255]);
-        let tile = fit_inside_tile(source, 40, 40, background, Some(0.4));
+        let rect = super::super::model::fit_content_rect(80, 20, 40, 40);
+        let tile = fit_inside_tile(source, 40, 40, rect, background, Some(0.4));
 
         // The fitted 40x10 photo starts at y=15. Its own corner is masked,
         // while the adjacent letterbox remains opaque tile background.

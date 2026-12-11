@@ -1,8 +1,9 @@
 use super::arrangement::{split, Arrangement, Gaps, Node, Rect};
 use super::model::{CollageProject, LayoutKind};
 
-/// Full solve: choose a new arrangement for the layout, place it, and reset
-/// tile rotation. Layout, canvas, Fit/Fill, selection changes and Shuffle.
+/// Full solve: choose a new arrangement for the layout and place it. Layout,
+/// canvas, Fit/Fill, selection changes and Shuffle. A photo's turn in its
+/// tile is the user's and survives; the solve uses the turned shape.
 pub fn apply(project: &mut CollageProject) {
     project.arrangement = None;
     if project.items.is_empty() {
@@ -19,9 +20,6 @@ pub fn apply(project: &mut CollageProject) {
         LayoutKind::Mosaic => mosaic(project),
         LayoutKind::SmartMosaic => super::smart_mosaic::arrangement(project),
     };
-    for item in &mut project.items {
-        item.rotation = 0.0;
-    }
     place(project, arrangement);
 }
 
@@ -137,7 +135,7 @@ fn split_mosaic_region(
 }
 
 fn mosaic_weight(item: &super::model::CollageItem, vertical: bool) -> f32 {
-    let aspect = item.photo.aspect_ratio.max(0.1);
+    let aspect = item.shown_aspect().max(0.1);
     if vertical {
         aspect
     } else {
@@ -170,7 +168,7 @@ fn region_crop_cost(project: &CollageProject, indices: &[usize], tile_ratio: f32
     indices
         .iter()
         .map(|&index| {
-            let source_ratio = project.items[index].photo.aspect_ratio.max(0.1);
+            let source_ratio = project.items[index].shown_aspect().max(0.1);
             let mismatch = (tile_ratio.max(0.01) / source_ratio).ln().abs();
             let weight = if project.keep_photo_aspect { 5.0 } else { 1.0 };
             let extreme_penalty = if project.keep_photo_aspect && mismatch > 1.2 {
@@ -781,6 +779,24 @@ mod tests {
         project.arrangement = None;
         project.relayout_spacing();
         assert_eq!(layout_fingerprint(&project), fresh);
+    }
+
+    #[test]
+    fn photos_turned_in_their_tiles_count_with_their_turned_shape() {
+        let mut project = project(6, LayoutKind::SmartMosaic, 3);
+        for item in &mut project.items {
+            item.photo.aspect_ratio = 0.66;
+        }
+        project.choose_smart_canvas();
+        assert!(project.effective_aspect_ratio() < 1.0);
+        for item in &mut project.items {
+            item.rotation = 90.0;
+        }
+        project.choose_smart_canvas();
+        assert!(project.effective_aspect_ratio() > 1.0);
+        // A full solve keeps the turn: it is the user's, not the layout's.
+        project.relayout();
+        assert!(project.items.iter().all(|item| item.rotation == 90.0));
     }
 
     #[test]

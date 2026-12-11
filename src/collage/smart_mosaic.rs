@@ -190,7 +190,7 @@ fn fractions(project: &CollageProject, tree: &[Node]) -> Vec<arrangement::Node> 
     for (i, node) in tree.iter().enumerate() {
         match *node {
             Node::Photo(photo) => {
-                aspects[i] = project.items[photo].photo.aspect_ratio.max(0.01);
+                aspects[i] = project.items[photo].shown_aspect().max(0.01);
                 nodes.push(arrangement::Node::Photo(photo));
             }
             Node::Split {
@@ -257,7 +257,7 @@ fn score(project: &CollageProject, rectangles: &[Rect]) -> Score {
     let mut worst_tiny: f32 = 0.0;
     for (i, rect) in rectangles.iter().enumerate() {
         let aspect = rect.w / rect.h;
-        let mismatch = (aspect / project.items[i].photo.aspect_ratio.max(0.01))
+        let mismatch = (aspect / project.items[i].shown_aspect().max(0.01))
             .ln()
             .abs();
         let loss = 1.0 - (-mismatch).exp();

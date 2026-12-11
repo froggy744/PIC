@@ -5,6 +5,7 @@ mod model;
 mod persistence;
 mod render;
 mod smart_mosaic;
+mod tile_plan;
 
 pub use editor::{build as build_editor, CollageEditor};
 pub use model::{draft_from_json, CollageDraft};

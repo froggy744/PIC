@@ -53,7 +53,7 @@ Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-c
 
 - **RAW (#282), open limitations** (debug build, 24 MP Z 5 NEF unless noted):
   - *Edited RAW at first Fit* develops (~0.8-1.1 s; 728 ms for a D800) where an unedited one shows the camera JPEG (~20 ms).
-  - *Print* keeps every page raster at 4000 px (1.9 GB RSS for 52 photos, 4.5 GB for 120) and develops each RAW at full size (~1.5 s per 24 MP NEF, 3 at once). **Next (owner, for 2026-12-11): render at the chosen print size**, so small prints (wallet, 4×6, several per page) use the half-size develop (`thumbnail::scene2_export_size`: half covers a bound up to ~2,005 px) and smaller rasters. Rendering starts when the dialog opens, before a size is chosen: plan first (wait for the size, or re-render on a change). Speed-ups merged 2026-12-10 are in the archive.
+  - *Print* keeps every page raster at 4000 px (1.9 GB RSS for 52 photos, 4.5 GB for 120) and develops each RAW at full size (~1.5 s per 24 MP NEF, 3 at once). **Next (owner, for 2026-12-11): render each photo at the size it prints at** (paper size ÷ prints per page: the dialog has no separate print size; `size_id` is the paper), so small prints (several per page, small paper) use the half-size develop (`thumbnail::scene2_export_size`: half covers a bound up to ~2,005 px) and smaller rasters. Rendering starts when the dialog opens, before a size is chosen: plan first (wait for the size, or re-render on a change). Speed-ups merged 2026-12-10 are in the archive.
   - *Editor memory:* ~740 MiB RSS while open, up to ~1.1 GiB during slider drags, returned on close. Unexplained 4.5-9 MiB kept per editor session (possibly a GL context per filter tile).
   - *1:1 rotation of an edited RAW:* ~1.3-1.6 s per click; left as is (owner).
   - Deferred: 47 step 3, trait consolidation.
@@ -62,6 +62,8 @@ Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-c
 
 ## Known check failures (pre-existing, do not chase)
 
+- Runtime noise, not bugs: transient `canvas=0x0` during collage init; obsolete lightbox decodes cancelled during fast scroll; RADV "not conformant" Vulkan warning on Fedora/AMD; build warnings from deprecated GTK APIs.
+- Display tests `standard_index_controls_preserve_size_and_sort_after_refresh` and `metadata_panel_theme_layout_and_close_reopen` fail on `main` since before Smart Albums.
 - `scripts/check-presentation-owners.sh`: 11 hits on `main` @ `155f59d2`. `[session-state]` in `src/window/open_files.rs` (7, test setup), `[front-surface]` in `src/window/build.rs` (1), `[window-keys]` in `src/infobar.rs` (1), and two `[infobar-actions]` false positives in `src/window/operation_report.rs` (the report window's own Export button matches the InfoBar `export` pattern).
 - `PIC_GUI_SUITE=browse-navigation scripts/test-gui.sh`: 5 of 16 checks FAIL (run 2026-12-10): Browse folder Home/End and Ctrl+Up/Down, Page Up/Down across folders, Photo Wall and Masonry folder Page Up/Down, Grid folder view switch (`saved=missing`). The owner checked this browsing by hand on 2026-12-10 and it works; closed, do not chase.
 - Display test `normal_window_shrinks_like_immersive_by_folding_header_tools` fails on `main` @ `340f7c09` (checked 2026-12-10): the window shrinks to 360 px but no header tool moves into the More menu (line 878).

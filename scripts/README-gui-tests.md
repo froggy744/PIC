@@ -67,3 +67,16 @@ The native suite requires an active Fedora Wayland session, Vulkan-capable GTK 4
 ## Front-surface interaction checks
 
 `scripts/front-surface-checks/run.sh` starts PIC with `cargo run` (debug build) on its own private Xvfb, D-Bus and AT-SPI bus, against a copy of the newest harness run's temporary library, and checks that the zoom slider, Space, 1:1, Escape and sort reach the surface in front (gallery, viewer, editor, date overview). It judges from `PICASA_TRACE` route lines, the slider's range, value and tooltip, and screenshots, and prints one PASS/FAIL line per check. Run a harness suite once first so a library exists. To compare with another tree, set `PIC_CHECK_REPO` to a worktree of it (the build shares this repository's `target/`). Output: `reports/front-surface-checks/<time>/`.
+
+## Ignored Rust tests (display, OpenGL, real photos)
+
+Inline tests that need a display, OpenGL, real photos or hardware are `#[ignore]`d with a reason string. Run one by name, one per process:
+
+```sh
+xvfb-run -a -s "-screen 0 1920x1080x24" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 GSK_RENDERER=cairo cargo test --locked <name> -- --ignored --test-threads=1
+```
+
+- Keep the screen size: Xvfb defaults to 640×480, below the 1050 px sidebar breakpoint, so window tests start with a collapsed sidebar and fail misleadingly.
+- Keep `-u WAYLAND_DISPLAY GDK_BACKEND=x11`: on a Wayland session GTK otherwise ignores Xvfb and opens the test windows on the real desktop.
+- Real-photo tests need `PIC_TEST_EDIT_REFERENCE=/path/to/original`.
+- `tests/compact_sidebar_x11_drag.py` is a standalone Python X11 drag repro; run it under Xvfb only.

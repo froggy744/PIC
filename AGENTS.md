@@ -9,7 +9,7 @@ All facts below were verified from `Cargo.toml`, `build.rs`, `.cargo/config.toml
 ## Build & run
 
 - Linker is forced to `clang` + **mold** by `.cargo/config.toml`; builds fail without both installed.
-- `build.rs` **requires** `libsmbclient-dev` and `libnfs-dev` (it `pkg_config::probe`s them and panics otherwise). `turbojpeg` additionally needs `cmake` and `nasm`. Full CI dependency list: `build-essential clang mold cmake nasm patchelf pkg-config libgtk-4-dev libadwaita-1-dev libsmbclient-dev libnfs-dev librsvg2-common libgdk-pixbuf2.0-bin`.
+- `build.rs` **requires** `libsmbclient-dev` and `libnfs-dev` (it `pkg_config::probe`s them and panics otherwise). `turbojpeg` additionally needs `cmake` and `nasm`. Full dependency list: the `apt-get install` step in `.github/workflows/`.
 - `build.rs` compiles `native/private_smb.c` + `native/private_nfs.c` into a static lib linked with `-Wl,--exclude-libs,ALL` so static TurboJPEG symbols cannot override GTK's shared JPEG ABI. Do not "fix" this by exporting those symbols; `appimage-release.yml` greps for exactly that regression (`jpeg_*` symbols) and also enforces a GLIBC ceiling (≤ 2.39).
 - `build.rs` stages `themes/` and `images/` into the profile dir (`target/debug`) after every build; the app resolves these relative to the working directory (`resolve_runtime_dir` in `src/css/mod.rs`), so **always run from the repository root**.
 - `dev` profile is already tuned (`opt-level=1` for the crate, `opt-level=3` for all dependencies). Do not add ad-hoc optimization flags.
@@ -26,13 +26,10 @@ All facts below were verified from `Cargo.toml`, `build.rs`, `.cargo/config.toml
 
 ## Testing quirks
 
-- All Rust tests are inline `#[cfg(test)]` modules in `src/`. `tests/` holds only `compact_sidebar_x11_drag.py`, a standalone Python X11 drag repro (run it under Xvfb only).
-- Tests needing a display, OpenGL, real photos, or hardware are `#[ignore]`d with a reason string. Run explicitly:
-  - `xvfb-run -a -s "-screen 0 1920x1080x24" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 GSK_RENDERER=cairo cargo test --locked <name> -- --ignored --test-threads=1`
-  - Keep the screen size: Xvfb defaults to 640×480, below the 1050 px sidebar breakpoint, so window tests start with a collapsed sidebar and fail misleadingly. Keep `-u WAYLAND_DISPLAY GDK_BACKEND=x11`: on a Wayland session GTK otherwise ignores Xvfb and opens the test windows on the user's real desktop.
-  - Real-photo tests need `PIC_TEST_EDIT_REFERENCE=/path/to/original`.
+- All Rust tests are inline `#[cfg(test)]` modules in `src/`.
+- Running an `#[ignore]`d test (display, OpenGL, real photos, hardware): use the exact Xvfb command in `scripts/README-gui-tests.md`, "Ignored Rust tests"; its flags prevent misleading failures and windows on the real desktop.
 - Full GUI regression harness: `scripts/test-gui.sh` (see `scripts/README-gui-tests.md`). Private Xvfb display, private D-Bus, temporary `HOME`/`XDG_*` — it never touches your real library. Select a suite via `PIC_GUI_SUITE=all|startup|library|import|viewer|editing|screensaver|native|wayland`. Artifacts land in `reports/gui-tests/` (gitignored). Full-screen coverage needs an EWMH window manager (openbox), otherwise the run reports BLOCKED.
-- Known non-issues, do not chase: transient `canvas=0x0` during collage init; obsolete lightbox decodes cancelled during fast scroll; RADV "not conformant" Vulkan warning on Fedora/AMD; pre-existing build warnings from deprecated GTK APIs; the display tests `standard_index_controls_preserve_size_and_sort_after_refresh` and `metadata_panel_theme_layout_and_close_reopen` all failing on `main` since before Smart Albums; and the 11 `scripts/check-presentation-owners.sh` hits listed under "Known check failures" in `docs/architecture/STATUS.md`.
+- Before chasing a failure or warning, check "Known check failures" in `docs/architecture/STATUS.md`; anything listed there is known and left alone.
 
 ## CI
 
@@ -52,7 +49,7 @@ Opt-in environment variables read at runtime. Never remove them. `PICASA_TRACE` 
 - Export runs on plain `std::thread`s, so `render_for_export` intentionally accepts only plain Rust values and rejects GTK objects (`PhotoObject` is neither `Send` nor `Sync`).
 - Runtime themes are discovered folders under `themes/<id>/` (docs: `docs/THEMES.md`); platform typography lives outside the theme folders.
 - Packaging entry point: `./scripts/PIC-build-linux-one-script.sh local` (add `--appimage-only` or `--flatpak-only`). Only run when packaging is actually the task.
-- `.deb`/`.rpm`/Arch packages: `scripts/build-native-packages.sh` repackages the **GitHub-built** AppImage with nFPM (it refuses a Fedora-built one: glibc > 2.39), then `scripts/test-native-packages.sh --packages DIR` installs, starts and uninstalls each in throwaway podman containers; upload only after it ends `All packages passed`. Steps: `docs/build/linux.md`.
+- `.deb`/`.rpm`/Arch packages: follow `docs/build/linux.md`, ".deb, .rpm and Arch packages".
 
 ## Working rules
 
@@ -75,6 +72,4 @@ Treat the index as a navigation guide, not as the
 source of truth. Verify against current source code.
 
 Architecture refactors (deepening candidates) and the open review bugs: `docs/architecture/STATUS.md` is the status tracker. Finished candidates and their write-ups are archived in `docs/architecture/STATUS-completed.md` (about 1,750 lines): never read it whole; `grep -n` for the candidate number or topic and read only that section. Read it before proposing or continuing a candidate or fixing a listed bug, and update it when a candidate starts or merges or a bug is fixed.
-
-Do not modify unrelated code or settings.
 

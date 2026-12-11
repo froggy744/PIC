@@ -753,23 +753,55 @@ impl Gallery {
     /// size. Falls back to the ladder level nearest the legacy fixed default
     /// before the first real layout is known.
     pub fn reset_zoom(self: &Rc<Self>) {
-        let folder_sectioned_mode = self.using_virtual_photo_surface();
-        let folder_list_mode = self.group_mode.get() == GroupMode::Folder
-            && !folder_sectioned_mode
-            && !crate::grid::folder_gridview_experiment_enabled();
-        let width = if folder_sectioned_mode {
-            self.folder_sectioned_root.width()
-        } else if folder_list_mode {
-            self.folder_root.width()
-        } else {
-            self.root.width()
-        };
+        let width = self.zoom_surface_width();
         let target = if width > 0 {
             zoom_level_for_four_columns(width)
         } else {
             nearest_zoom_level(DEFAULT_TILE_WIDTH)
         };
         self.request_zoom(target);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn zoom_surface_width_for_tests(&self) -> i32 {
+        self.zoom_surface_width()
+    }
+
+    /// The width of the surface whose columns the zoom level counts.
+    fn zoom_surface_width(&self) -> i32 {
+        let folder_sectioned_mode = self.using_virtual_photo_surface();
+        let folder_list_mode = self.group_mode.get() == GroupMode::Folder
+            && !folder_sectioned_mode
+            && !crate::grid::folder_gridview_experiment_enabled();
+        if folder_sectioned_mode {
+            self.folder_sectioned_root.width()
+        } else if folder_list_mode {
+            self.folder_root.width()
+        } else {
+            self.root.width()
+        }
+    }
+
+    /// A library with no thumbnail size of its own was opened: adopt the
+    /// ~4-thumbnails-per-row default as startup does, for the session only.
+    /// While the surface has no width yet (another page is in front) the
+    /// gallery takes `fallback_width`, the size startup builds it with, and
+    /// adopts the default on its first real layout. Nothing is saved, and a
+    /// debounced zoom still pending from the library before cannot land
+    /// (and be saved) in this one.
+    pub fn adopt_default_zoom(self: &Rc<Self>, fallback_width: i32) {
+        if let Some(source) = self.zoom_reflow_source.borrow_mut().take() {
+            source.remove();
+        }
+        self.pending_zoom_width.set(None);
+        let width = self.zoom_surface_width();
+        if width > 0 {
+            self.auto_default_zoom.set(false);
+            self.apply_tile_size(zoom_level_for_four_columns(width), false);
+        } else {
+            self.apply_tile_size(fallback_width, false);
+            self.auto_default_zoom.set(true);
+        }
     }
 
     /// Adopt the ~4-thumbnails-per-row default on the first real layout.

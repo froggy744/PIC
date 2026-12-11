@@ -62,6 +62,7 @@ use photo_change_widgets::{photo_changed, PhotoChange};
 use photo_list::{photo_list, photo_list_has_photos, PhotoList, PhotoListRequest};
 mod front_mirrors;
 mod front_surface;
+mod library_settings;
 mod session_state;
 mod zoom_slider;
 mod zoom_slider_widgets;

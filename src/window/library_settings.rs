@@ -1,0 +1,496 @@
+//! Library settings: what a library brings with it when it opens.
+//!
+//! Startup and the library switch both open a library through this module,
+//! so a per-library preference is read in one place and both paths apply
+//! the same values. Opening also clears what lasts one session only (the
+//! rating filter and the saved metadata filters). The GTK adapter applies
+//! the thumbnail preferences to the gallery without writing them back.
+//!
+//! Corner style stays with the theme engine, and the per-library window
+//! session (view, scroll, sidebar sections) with `SessionState`.
+
+use std::rc::Rc;
+
+use rusqlite::Connection;
+
+use super::{
+    grid, grid_thumbnail_size_from_setting, group_date_for_sort, group_mode_from_key, PhotoSort,
+    RatingFilter, SortDirection, SortField, GROUP_MODE_SETTING_KEY, RATING_FILTER_SETTING_KEY,
+    SORT_DIRECTION_SETTING_KEY, SORT_FIELD_SETTING_KEY,
+};
+use crate::db;
+
+/// How a library's gallery draws its thumbnails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ThumbnailPreferences {
+    pub(super) fit_whole_photo: bool,
+    pub(super) show_file_names: bool,
+    /// Generate 640 px cache thumbnails instead of 320 px (process-wide).
+    pub(super) high_quality: bool,
+    pub(super) zoom_animations: bool,
+    pub(super) honeycomb_border_width: u32,
+    /// The thumbnail size the user picked. `None`: no size of their own, so
+    /// the gallery adopts the ~4-per-row default for the session only.
+    pub(super) grid_size: Option<i32>,
+}
+
+/// Everything a library brings with it when it opens.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LibrarySettings {
+    pub(super) sort: PhotoSort,
+    /// The saved date grouping, or `None` when the sort is not by a date.
+    pub(super) group_mode: grid::GroupMode,
+    pub(super) thumbnails: ThumbnailPreferences,
+}
+
+impl LibrarySettings {
+    /// Open a library: clear what lasts one session, then read its settings.
+    /// The error is the metadata filters that could not be cleared; the
+    /// rating filter reset only logs, as both callers always did.
+    pub(super) fn open(connection: &Connection) -> Result<Self, String> {
+        let cleared =
+            db::delete_setting(connection, db::filters::SETTING).map_err(|error| error.to_string());
+        // The rating filter is session-only: a stale saved star filter would
+        // hide photos while the rating picker shows Clear.
+        if let Err(error) = db::set_setting(
+            connection,
+            RATING_FILTER_SETTING_KEY,
+            RatingFilter::All.key(),
+        ) {
+            eprintln!("Could not clear the photo rating filter of the opened library: {error}");
+        }
+        cleared.map(|()| Self::read(connection))
+    }
+
+    /// Read a library's settings without changing anything.
+    pub(super) fn read(connection: &Connection) -> Self {
+        let text = |key| {
+            db::setting(connection, key)
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+        };
+        let sort = PhotoSort {
+            field: SortField::from_key(&text(SORT_FIELD_SETTING_KEY)),
+            direction: SortDirection::from_key(&text(SORT_DIRECTION_SETTING_KEY)),
+        };
+        let group_mode = if group_date_for_sort(sort).is_some() {
+            group_mode_from_key(&text(GROUP_MODE_SETTING_KEY))
+        } else {
+            grid::GroupMode::None
+        };
+        let saved_bool = |key| crate::settings::saved_bool(connection, key).unwrap_or(false);
+        Self {
+            sort,
+            group_mode,
+            thumbnails: ThumbnailPreferences {
+                fit_whole_photo: saved_bool(db::THUMBNAIL_FIT_WHOLE_PHOTO_SETTING_KEY),
+                show_file_names: saved_bool(db::THUMBNAIL_FILE_NAMES_SETTING_KEY),
+                high_quality: db::high_quality_thumbnails_enabled(connection),
+                zoom_animations: db::zoom_animations_enabled(connection),
+                honeycomb_border_width: crate::settings::honeycomb_border_width(connection),
+                grid_size: grid_thumbnail_size_from_setting(connection),
+            },
+        }
+    }
+}
+
+/// Apply the process-wide part of a library's thumbnail preferences. The
+/// thumbnail cache is shared by every library and does not encode quality:
+/// an entry smaller than the new quality is rebuilt in place when shown
+/// (`thumbnail_needs_quality_upgrade`), as at startup.
+pub(super) fn apply_process_wide(preferences: &ThumbnailPreferences) {
+    crate::thumbnail::set_high_quality_thumbnails_enabled(preferences.high_quality);
+}
+
+/// Apply a library's thumbnail preferences to the gallery. None of these
+/// setters persists anything, so applying cannot write a value back.
+pub(super) fn apply_to_gallery(gallery: &Rc<grid::Gallery>, preferences: &ThumbnailPreferences) {
+    apply_process_wide(preferences);
+    gallery.set_fit_whole_photo(preferences.fit_whole_photo);
+    gallery.set_show_file_names(preferences.show_file_names);
+    gallery.set_zoom_animations_enabled(preferences.zoom_animations);
+    gallery.set_honeycomb_border_width(preferences.honeycomb_border_width);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn library(settings: &[(&str, &str)]) -> Connection {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .unwrap();
+        for (key, value) in settings {
+            db::set_setting(&connection, key, value).unwrap();
+        }
+        connection
+    }
+
+    #[test]
+    fn a_library_with_no_saved_values_opens_with_the_startup_defaults() {
+        let settings = LibrarySettings::open(&library(&[])).unwrap();
+        assert_eq!(settings.sort.field, SortField::DateTaken);
+        assert_eq!(settings.sort.direction, SortDirection::Descending);
+        assert_eq!(settings.group_mode, grid::GroupMode::None);
+        assert_eq!(
+            settings.thumbnails,
+            ThumbnailPreferences {
+                fit_whole_photo: false,
+                show_file_names: false,
+                high_quality: false,
+                zoom_animations: true,
+                honeycomb_border_width: crate::settings::honeycomb_border_width(&library(&[])),
+                grid_size: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_library_keeps_every_saved_preference() {
+        let settings = LibrarySettings::read(&library(&[
+            (SORT_FIELD_SETTING_KEY, "date-added"),
+            (SORT_DIRECTION_SETTING_KEY, "ascending"),
+            (GROUP_MODE_SETTING_KEY, "year"),
+            (db::THUMBNAIL_FIT_WHOLE_PHOTO_SETTING_KEY, "true"),
+            (db::THUMBNAIL_FILE_NAMES_SETTING_KEY, "true"),
+            (db::THUMBNAIL_HIGH_QUALITY_SETTING_KEY, "true"),
+            (db::ZOOM_ANIMATIONS_ENABLED_SETTING_KEY, "false"),
+            ("honeycomb.gap", "borderless"),
+            (super::super::GRID_THUMBNAIL_SIZE_SETTING_KEY, "256"),
+        ]));
+        assert_eq!(settings.sort.field, SortField::DateAdded);
+        assert_eq!(settings.sort.direction, SortDirection::Ascending);
+        assert_eq!(settings.group_mode, grid::GroupMode::Year);
+        assert_eq!(
+            settings.thumbnails,
+            ThumbnailPreferences {
+                fit_whole_photo: true,
+                show_file_names: true,
+                high_quality: true,
+                zoom_animations: false,
+                honeycomb_border_width: 0,
+                grid_size: Some(256),
+            }
+        );
+    }
+
+    /// Drift bug 2: the switch grouped by date under a name sort.
+    #[test]
+    fn date_grouping_needs_a_date_sort() {
+        for (sort, expected) in [
+            ("date-taken", grid::GroupMode::Month),
+            ("date-added", grid::GroupMode::Month),
+            ("name", grid::GroupMode::None),
+            ("rating", grid::GroupMode::None),
+        ] {
+            let settings = LibrarySettings::read(&library(&[
+                (SORT_FIELD_SETTING_KEY, sort),
+                (GROUP_MODE_SETTING_KEY, "month"),
+            ]));
+            assert_eq!(settings.group_mode, expected, "sort {sort}");
+        }
+    }
+
+    /// Drift bug 3: the untouched legacy default is no size of the user's own.
+    #[test]
+    fn the_legacy_default_size_is_no_saved_size() {
+        let settings = LibrarySettings::read(&library(&[(
+            super::super::GRID_THUMBNAIL_SIZE_SETTING_KEY,
+            &super::super::LEGACY_GRID_THUMBNAIL_SIZE.to_string(),
+        )]));
+        assert_eq!(settings.thumbnails.grid_size, None);
+    }
+
+    #[test]
+    fn opening_clears_the_session_only_filters_and_reading_does_not() {
+        let saved = [
+            (RATING_FILTER_SETTING_KEY, "4"),
+            (db::filters::SETTING, "{\"rules\":[]}"),
+        ];
+        let read_only = library(&saved);
+        LibrarySettings::read(&read_only);
+        assert_eq!(
+            db::setting(&read_only, RATING_FILTER_SETTING_KEY)
+                .unwrap()
+                .as_deref(),
+            Some("4")
+        );
+
+        let opened = library(&saved);
+        LibrarySettings::open(&opened).unwrap();
+        assert_eq!(
+            db::setting(&opened, RATING_FILTER_SETTING_KEY)
+                .unwrap()
+                .as_deref(),
+            Some(RatingFilter::All.key())
+        );
+        assert_eq!(db::setting(&opened, db::filters::SETTING).unwrap(), None);
+    }
+
+    /// Drift bug 1: High quality follows each library through A → B → A,
+    /// including a library that never saved the preference.
+    #[test]
+    fn high_quality_follows_each_library_through_a_switch() {
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                crate::thumbnail::set_high_quality_thumbnails_enabled(self.0);
+            }
+        }
+        let _restore = Restore(crate::thumbnail::high_quality_thumbnails_enabled());
+        let a = library(&[(db::THUMBNAIL_HIGH_QUALITY_SETTING_KEY, "true")]);
+        let b = library(&[]);
+        for (connection, expected) in [(&a, true), (&b, false), (&a, true)] {
+            apply_process_wide(&LibrarySettings::open(connection).unwrap().thumbnails);
+            assert_eq!(
+                crate::thumbnail::high_quality_thumbnails_enabled(),
+                expected
+            );
+            // A 320 px entry left in the shared cache by the other library is
+            // rebuilt in place only when this library wants 640 px.
+            assert_eq!(
+                crate::thumbnail::thumbnail_needs_quality_upgrade(320, 213),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn opening_never_writes_a_preference() {
+        let connection = library(&[]);
+        LibrarySettings::open(&connection).unwrap();
+        let mut keys: Vec<String> = connection
+            .prepare("SELECT key FROM settings ORDER BY key")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        keys.retain(|key| key != RATING_FILTER_SETTING_KEY);
+        assert!(keys.is_empty(), "opening saved {keys:?}");
+    }
+}
+
+/// What the library switch display test drives: the window's real switch
+/// and the state it must leave behind. Test builds only.
+#[cfg(test)]
+pub(super) const SWITCH_PROBE: &str = "pic-test-library-switch-probe";
+
+#[cfg(test)]
+pub(super) struct SwitchProbe {
+    pub(super) switch: Rc<dyn Fn(&str) -> Result<(), String>>,
+    pub(super) gallery: Rc<grid::Gallery>,
+    pub(super) group_mode: Rc<std::cell::Cell<grid::GroupMode>>,
+}
+
+/// The real window switching A → B → A. Each library differs in the three
+/// preferences the switch used to drift on; B saves none of them.
+///
+/// Uses the library registry, so it refuses to run unless `XDG_DATA_HOME`
+/// and `XDG_CACHE_HOME` point into the temporary directory:
+///
+///   d=$(mktemp -d); xvfb-run -a -s "-screen 0 1920x1080x24" env -u WAYLAND_DISPLAY \
+///     GDK_BACKEND=x11 GSK_RENDERER=cairo XDG_DATA_HOME=$d/data XDG_CACHE_HOME=$d/cache \
+///     XDG_CONFIG_HOME=$d/config cargo test --locked \
+///     a_library_switch_applies_the_settings_startup_applies -- --ignored --test-threads=1
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+    use gtk4::{gio, glib};
+    use libadwaita as adw;
+    use libadwaita::prelude::*;
+    use std::time::{Duration, Instant};
+
+    fn settle() {
+        let context = glib::MainContext::default();
+        let until = Instant::now() + Duration::from_millis(900);
+        while Instant::now() < until {
+            while context.pending() {
+                context.iteration(false);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn private_directory(variable: &str) -> std::path::PathBuf {
+        let path = std::path::PathBuf::from(
+            std::env::var_os(variable)
+                .unwrap_or_else(|| panic!("{variable} must point into the temporary directory")),
+        );
+        assert!(
+            path.starts_with(std::env::temp_dir()),
+            "{variable} must point into the temporary directory, not {}",
+            path.display()
+        );
+        path
+    }
+
+    /// A few photos in one folder, shown in All Photos when the library opens.
+    fn add_photos(connection: &Connection, directory: &std::path::Path) {
+        std::fs::create_dir_all(directory).unwrap();
+        connection
+            .execute(
+                "INSERT INTO folders(id,path,name) VALUES (1,?1,'Switch test')",
+                [directory.to_str().unwrap()],
+            )
+            .unwrap();
+        for id in 1..=6 {
+            let path = directory.join(format!("photo-{id}.png"));
+            image::RgbImage::from_pixel(32, 24, image::Rgb([80, 140, 210]))
+                .save(&path)
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO photos(id,path,folder_id,width,height,added_at) VALUES (?1,?2,1,32,24,?1)",
+                    rusqlite::params![id, path.to_str().unwrap()],
+                )
+                .unwrap();
+        }
+        super::super::record_session(
+            connection,
+            super::super::SessionChange::View(crate::sidebar::SidebarFilter::All),
+        )
+        .unwrap();
+    }
+
+    fn saved_size(path: &std::path::Path) -> Option<String> {
+        db::setting(
+            &db::open_existing(path).unwrap(),
+            super::super::GRID_THUMBNAIL_SIZE_SETTING_KEY,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display and private XDG directories; see the module comment"]
+    fn a_library_switch_applies_the_settings_startup_applies() {
+        let data = private_directory("XDG_DATA_HOME");
+        private_directory("XDG_CACHE_HOME");
+        adw::init().unwrap();
+        let app = adw::Application::builder()
+            .application_id("io.pic.LibrarySwitchTest")
+            .build();
+        app.register(None::<&gio::Cancellable>).unwrap();
+
+        let root = data.join(format!("library-switch-{}", std::process::id()));
+        let a = db::create_library(&root.join("a.db"), "A", "").unwrap();
+        let b = db::create_library(&root.join("b.db"), "B", "").unwrap();
+        // C is empty, so it opens on the Library page with the gallery hidden.
+        let c = db::create_library(&root.join("c.db"), "C", "").unwrap();
+        let connection_a = db::open(&a.path).unwrap();
+        add_photos(&connection_a, &root.join("photos-a"));
+        for (key, value) in [
+            (db::THUMBNAIL_HIGH_QUALITY_SETTING_KEY, "true"),
+            (SORT_FIELD_SETTING_KEY, "date-taken"),
+            (GROUP_MODE_SETTING_KEY, "month"),
+            (super::super::GRID_THUMBNAIL_SIZE_SETTING_KEY, "256"),
+        ] {
+            db::set_setting(&connection_a, key, value).unwrap();
+        }
+        {
+            // B saves a name sort with month grouping, and no quality or size.
+            let connection_b = db::open(&b.path).unwrap();
+            add_photos(&connection_b, &root.join("photos-b"));
+            db::set_setting(&connection_b, SORT_FIELD_SETTING_KEY, "name").unwrap();
+            db::set_setting(&connection_b, GROUP_MODE_SETTING_KEY, "month").unwrap();
+        }
+
+        let window = super::super::build(&app, connection_a);
+        window.present();
+        settle();
+        let probe = unsafe { window.data::<SwitchProbe>(SWITCH_PROBE).unwrap().as_ref() };
+        let gallery_width = || probe.gallery.current_zoom_width();
+        assert!(
+            crate::thumbnail::high_quality_thumbnails_enabled(),
+            "startup: A's quality"
+        );
+        assert_eq!(
+            probe.group_mode.get(),
+            grid::GroupMode::Month,
+            "startup: A's grouping"
+        );
+        assert_eq!(gallery_width(), 256, "startup: A's size");
+
+        (probe.switch)(&b.id).unwrap();
+        settle();
+        // Collect every drift so one run shows each bug red or green.
+        let mut drift = Vec::new();
+        if crate::thumbnail::high_quality_thumbnails_enabled() {
+            drift.push("bug 1: B keeps A's High quality thumbnails");
+        }
+        if probe.group_mode.get() != grid::GroupMode::None {
+            drift.push("bug 2: B groups by month under a name sort");
+        }
+        if gallery_width() == 256 {
+            drift.push("bug 3: B keeps A's thumbnail size");
+        }
+        assert!(drift.is_empty(), "{drift:#?}");
+        assert_eq!(saved_size(&b.path), None, "B's missing size was saved");
+        let surface = probe.gallery.zoom_surface_width_for_tests();
+        assert!(surface > 0, "B's gallery is on screen");
+        assert_eq!(
+            gallery_width(),
+            crate::grid::zoom_level_for_four_columns(surface),
+            "B adopts the ~4-per-row default, as at startup"
+        );
+
+        (probe.switch)(&a.id).unwrap();
+        settle();
+        assert!(
+            crate::thumbnail::high_quality_thumbnails_enabled(),
+            "back to A's quality"
+        );
+        assert_eq!(
+            probe.group_mode.get(),
+            grid::GroupMode::Month,
+            "back to A's grouping"
+        );
+        assert_eq!(gallery_width(), 256, "back to A's size");
+        assert_eq!(
+            saved_size(&a.path).as_deref(),
+            Some("256"),
+            "A's size changed"
+        );
+        // Applying B's settings wrote none of the preferences B never saved.
+        let connection_b = db::open_existing(&b.path).unwrap();
+        for key in [
+            super::super::GRID_THUMBNAIL_SIZE_SETTING_KEY,
+            db::THUMBNAIL_HIGH_QUALITY_SETTING_KEY,
+            db::THUMBNAIL_FIT_WHOLE_PHOTO_SETTING_KEY,
+            db::THUMBNAIL_FILE_NAMES_SETTING_KEY,
+            db::ZOOM_ANIMATIONS_ENABLED_SETTING_KEY,
+            "honeycomb.border-width",
+            SORT_DIRECTION_SETTING_KEY,
+        ] {
+            assert_eq!(
+                db::setting(&connection_b, key).unwrap(),
+                None,
+                "B saved {key}"
+            );
+        }
+        assert_eq!(
+            db::setting(&connection_b, GROUP_MODE_SETTING_KEY)
+                .unwrap()
+                .as_deref(),
+            Some("month"),
+            "B's own grouping preference must survive, only its use is gated"
+        );
+
+        // An empty library opens on the Library page: the gallery adopts the
+        // default for the width it last had, or startup's fallback size if
+        // it never had one.
+        (probe.switch)(&c.id).unwrap();
+        settle();
+        let surface = probe.gallery.zoom_surface_width_for_tests();
+        let expected = if surface > 0 {
+            crate::grid::zoom_level_for_four_columns(surface)
+        } else {
+            super::super::DEFAULT_GRID_THUMBNAIL_SIZE
+        };
+        assert_eq!(gallery_width(), expected, "C's size");
+        assert_eq!(saved_size(&c.path), None, "C's missing size was saved");
+        window.close();
+    }
+}

@@ -72,7 +72,13 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         window.maximize();
     }
 
-    let _ = db::delete_setting(&connection.borrow(), db::filters::SETTING);
+    // Opening clears the session-only filters (rating, metadata) before any
+    // query, exactly as a library switch does.
+    let library_settings = library_settings::LibrarySettings::open(&connection.borrow())
+        .unwrap_or_else(|error| {
+            eprintln!("Could not clear the metadata filters at startup: {error}");
+            library_settings::LibrarySettings::read(&connection.borrow())
+        });
     let startup_catalog_started = Instant::now();
     let folders = db::folders(&connection.borrow()).unwrap_or_default();
     let folder_cache = Rc::new(RefCell::new(folders.clone()));
@@ -92,42 +98,13 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let saved_view_scroll = session.gallery_scroll;
     let saved_albums_scroll = session.albums_scroll;
     crate::startup_trace::mark("startup_catalog_metadata", Some(startup_catalog_started));
-    let sort = Rc::new(Cell::new(PhotoSort {
-        field: SortField::from_key(
-            &db::setting(&connection.borrow(), SORT_FIELD_SETTING_KEY)
-                .ok()
-                .flatten()
-                .unwrap_or_default(),
-        ),
-        direction: SortDirection::from_key(
-            &db::setting(&connection.borrow(), SORT_DIRECTION_SETTING_KEY)
-                .ok()
-                .flatten()
-                .unwrap_or_default(),
-        ),
-    }));
-    // Rating filtering is session-only. Starting PIC with a stale saved
-    // star filter is surprising and can make rating shortcuts appear to throw
-    // the gallery around or hide the photo immediately.
+    let sort = Rc::new(Cell::new(library_settings.sort));
+    // Rating filtering is session-only (LibrarySettings::open cleared the
+    // saved one). Starting PIC with a stale saved star filter is surprising
+    // and can make rating shortcuts appear to throw the gallery around or
+    // hide the photo immediately.
     let rating_filter = Rc::new(Cell::new(RatingFilter::All));
-    if let Err(error) = db::set_setting(
-        &connection.borrow(),
-        RATING_FILTER_SETTING_KEY,
-        RatingFilter::All.key(),
-    ) {
-        eprintln!("Could not clear photo rating filter at startup: {error}");
-    }
-    let saved_group_mode = group_mode_from_key(
-        &db::setting(&connection.borrow(), GROUP_MODE_SETTING_KEY)
-            .ok()
-            .flatten()
-            .unwrap_or_default(),
-    );
-    let group_mode = Rc::new(Cell::new(if group_date_for_sort(sort.get()).is_some() {
-        saved_group_mode
-    } else {
-        grid::GroupMode::None
-    }));
+    let group_mode = Rc::new(Cell::new(library_settings.group_mode));
     let startup_photos_started = Instant::now();
     // The same pipeline as a grid refresh (History in its own order).
     let startup_list = photo_list(
@@ -633,7 +610,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         properties: Rc::downgrade(&properties),
     };
     properties.set_context(action_context.clone());
-    let saved_grid_thumbnail_size = grid_thumbnail_size_from_setting(&connection.borrow());
+    let saved_grid_thumbnail_size = library_settings.thumbnails.grid_size;
     let grid_zoom_syncing = Rc::new(Cell::new(false));
     // The one writer of what the shared zoom slider shows (zoom_slider.rs).
     let zoom_slider = ZoomSliderWidgets::new(
@@ -828,24 +805,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // Corner style belongs to the whole application, not just thumbnails.
     // Balanced is the default; prior square-thumbnail settings migrate.
     crate::settings::CornerStyle::saved(&connection.borrow()).apply(&window);
-    gallery.set_fit_whole_photo(
-        crate::settings::saved_bool(
-            &connection.borrow(),
-            crate::db::THUMBNAIL_FIT_WHOLE_PHOTO_SETTING_KEY,
-        )
-        .unwrap_or(false),
-    );
-    gallery.set_show_file_names(
-        crate::settings::saved_bool(
-            &connection.borrow(),
-            crate::db::THUMBNAIL_FILE_NAMES_SETTING_KEY,
-        )
-        .unwrap_or(false),
-    );
-    crate::thumbnail::set_high_quality_thumbnails_enabled(
-        crate::db::high_quality_thumbnails_enabled(&connection.borrow()),
-    );
-    gallery.set_zoom_animations_enabled(db::zoom_animations_enabled(&connection.borrow()));
+    library_settings::apply_to_gallery(&gallery, &library_settings.thumbnails);
     gallery_for_actions.replace(Rc::downgrade(&gallery));
     apply_gallery_grouping(&gallery, filter.get(), sort.get(), group_mode.get(), true);
     crate::startup_trace::mark("gallery_configured", Some(build_started));
@@ -2021,10 +1981,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
 
     // Restore the startup layout without a transition. The interactive
     // Grid/Wall/Masonry selector is connected after page_overlay exists so
-    // layout changes can reuse the same retained-frame crossfade.
-    gallery.set_honeycomb_border_width(crate::settings::honeycomb_border_width(
-        &connection.borrow(),
-    ));
+    // layout changes can reuse the same retained-frame crossfade (the
+    // Honeycomb border came with the library settings above).
     restore_section_layout(&connection.borrow(), &gallery, &info, initial_filter);
     crate::startup_trace::mark("initial_layout_restored", Some(build_started));
 
@@ -5883,7 +5841,8 @@ fn start_photo_export_single(
             operation_progress.show_library(&new_connection);
             crate::edit::overlay_store::copy_library_overlays_in_background(library.path.clone());
             crate::startup_trace::mark("switch_database_open", Some(switch_started));
-            db::delete_setting(&new_connection,db::filters::SETTING).map_err(|error|error.to_string())?;
+            // Clears the session-only filters (rating, metadata) as startup does.
+            let new_settings = library_settings::LibrarySettings::open(&new_connection)?;
             let folders = db::folders(&new_connection).map_err(|error| error.to_string())?;
             // The sidebar's whole albums; the home is counted after the
             // rating reset (AlbumChange::LibraryOpened below).
@@ -5895,29 +5854,11 @@ fn start_photo_export_single(
             } else {
                 new_session.view(SessionEntry::LibrarySwitch, &folders, &albums)
             };
-            let new_sort = PhotoSort {
-                field: SortField::from_key(
-                    &db::setting(&new_connection, SORT_FIELD_SETTING_KEY)
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default(),
-                ),
-                direction: SortDirection::from_key(
-                    &db::setting(&new_connection, SORT_DIRECTION_SETTING_KEY)
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default(),
-                ),
-            };
-            let new_group = group_mode_from_key(
-                &db::setting(&new_connection, GROUP_MODE_SETTING_KEY)
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default(),
-            );
+            let new_sort = new_settings.sort;
+            let new_group = new_settings.group_mode;
             let switch_photos_started = Instant::now();
-            // The new library opens unfiltered by rating (the setting is
-            // reset below), so its list must not use a stale saved one.
+            // The new library opens unfiltered by rating (opening reset the
+            // setting), so its list must not use a stale saved one.
             let switch_scope = db::BrowseScope {
                 rating: RatingFilter::All,
                 ..browse_scope(&new_connection, new_filter, "")
@@ -5935,17 +5876,6 @@ fn start_photo_export_single(
             .unwrap_or_default();
             crate::startup_trace::mark("switch_photo_query", Some(switch_photos_started));
 
-            // The rating filter is session-only (see startup), but it is stored
-            // per library, so the new library may still hold one from earlier.
-            // Reset it as startup does, or the grid stays filtered while the
-            // rating picker already shows Clear and Clear can no longer fire.
-            if let Err(error) = db::set_setting(
-                &new_connection,
-                RATING_FILTER_SETTING_KEY,
-                RatingFilter::All.key(),
-            ) {
-                eprintln!("Could not clear photo rating filter for library switch: {error}");
-            }
             exit_date_browser();
             // No refresh started for the old library may land on the new one.
             invalidate_pending_grid_navigation();
@@ -5980,27 +5910,18 @@ fn start_photo_export_single(
             );
             gallery.set_folder_catalog(&folders, &folder_stream_order(&folders, display_mode));
             crate::settings::CornerStyle::saved(&connection.borrow()).apply(&window);
-            gallery.set_fit_whole_photo(
-                crate::settings::saved_bool(
-                    &connection.borrow(),
-                    crate::db::THUMBNAIL_FIT_WHOLE_PHOTO_SETTING_KEY,
-                )
-                .unwrap_or(false),
-            );
-            gallery.set_show_file_names(
-                crate::settings::saved_bool(
-                    &connection.borrow(),
-                    crate::db::THUMBNAIL_FILE_NAMES_SETTING_KEY,
-                )
-                .unwrap_or(false),
-            );
-            gallery.set_zoom_animations_enabled(db::zoom_animations_enabled(&connection.borrow()));
-            gallery.set_honeycomb_border_width(crate::settings::honeycomb_border_width(
-                &connection.borrow(),
-            ));
-            if let Some(width) = grid_thumbnail_size_from_setting(&connection.borrow()) {
-                gallery.request_slider_zoom(width);
-                zoom_slider.show_thumbnail_width(width);
+            library_settings::apply_to_gallery(&gallery, &new_settings.thumbnails);
+            match new_settings.thumbnails.grid_size {
+                Some(width) => {
+                    gallery.request_slider_zoom(width);
+                    zoom_slider.show_thumbnail_width(width);
+                }
+                // No size of its own: the session default, as at startup,
+                // never the size of the library before.
+                None => {
+                    gallery.adopt_default_zoom(DEFAULT_GRID_THUMBNAIL_SIZE);
+                    zoom_slider.show_thumbnail_width(gallery.current_zoom_width());
+                }
             }
             apply_gallery_grouping(&gallery, new_filter, new_sort, new_group, true);
             show_photo_list_now(&gallery, switch_list);
@@ -6071,6 +5992,20 @@ fn start_photo_export_single(
             Ok(())
         })
     }));
+    #[cfg(test)]
+    unsafe {
+        window.set_data(
+            library_settings::SWITCH_PROBE,
+            library_settings::SwitchProbe {
+                switch: switch_library_slot
+                    .borrow()
+                    .clone()
+                    .expect("library switch installed"),
+                gallery: gallery.clone(),
+                group_mode: group_mode.clone(),
+            },
+        );
+    }
 
     // Persist the browsing destination and its viewport only after the user
     // confirms Exit. Destination changes are also written immediately in

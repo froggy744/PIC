@@ -1,6 +1,6 @@
 //! Cancellable metadata-only backfill. Reads and commits happen off the GTK thread.
-use crate::{db, scanner};
 use crate::operation_outcome::FileOutcome;
+use crate::{db, scanner};
 use anyhow::Result;
 use gio::prelude::*;
 use std::{
@@ -108,15 +108,27 @@ fn run(
             match result {
                 Ok(true) => {
                     progress.updated += 1;
-                    progress.outcomes.push((PathBuf::from(&source), FileOutcome::Updated, String::new()));
+                    progress.outcomes.push((
+                        PathBuf::from(&source),
+                        FileOutcome::Updated,
+                        String::new(),
+                    ));
                 }
                 Ok(false) => {
                     progress.skipped += 1;
-                    progress.outcomes.push((PathBuf::from(&source), FileOutcome::Skipped, "No metadata update".into()));
+                    progress.outcomes.push((
+                        PathBuf::from(&source),
+                        FileOutcome::Skipped,
+                        "No metadata update".into(),
+                    ));
                 }
                 Err(error) => {
                     progress.skipped += 1;
-                    progress.outcomes.push((PathBuf::from(&source), FileOutcome::Failed, error.to_string()));
+                    progress.outcomes.push((
+                        PathBuf::from(&source),
+                        FileOutcome::Failed,
+                        error.to_string(),
+                    ));
                 }
             }
             progress.examined += 1;

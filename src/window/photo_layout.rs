@@ -66,8 +66,8 @@ pub(super) fn clear_saved_layouts(connection: &Connection) -> anyhow::Result<()>
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::navigation_filter::NavigationFilter;
+    use super::*;
 
     fn connection() -> Connection {
         let connection = Connection::open_in_memory().unwrap();

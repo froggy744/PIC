@@ -218,8 +218,10 @@ fn shared_glsl() -> String {
         source += &format!("const float {name} = {value:?};\n");
     }
     for (ret, name, args, body) in SHARED_FUNCTIONS {
-        let args: Vec<String> =
-            args.iter().map(|(arg, ty)| format!("{} {arg}", glsl_type(ty))).collect();
+        let args: Vec<String> = args
+            .iter()
+            .map(|(arg, ty)| format!("{} {arg}", glsl_type(ty)))
+            .collect();
         source += &format!("{} {name}({}) ", glsl_type(ret), args.join(", "));
         let mut rest = *body;
         while let Some(at) = find_let(rest) {
@@ -260,7 +262,11 @@ fn find_let(text: &str) -> Option<usize> {
 }
 
 pub(crate) fn raw_fragment_shader() -> String {
-    format!("#version 150\n{}{}", shared_glsl(), include_str!("scene2.frag"))
+    format!(
+        "#version 150\n{}{}",
+        shared_glsl(),
+        include_str!("scene2.frag")
+    )
 }
 
 #[cfg(test)]
@@ -288,7 +294,10 @@ mod tests {
             assert!(shader.contains(needle), "{needle} missing:\n{shader}");
         }
         assert!(find_let(&shader).is_none(), "untranslated let:\n{shader}");
-        assert!(!shader.contains("f32") && !shader.contains("Rgb"), "{shader}");
+        assert!(
+            !shader.contains("f32") && !shader.contains("Rgb"),
+            "{shader}"
+        );
         let compact: String = shader.split_whitespace().collect();
         assert!(!compact.contains(",)"), "trailing comma:\n{shader}");
     }

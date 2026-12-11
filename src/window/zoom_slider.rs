@@ -164,22 +164,52 @@ mod tests {
 
     #[test]
     fn each_mode_has_its_range_steps_and_tooltip() {
-        assert_eq!(spec(SliderMode::Thumbnails), SliderSpec {
-            lower: 0.0, upper: 10.0, step: 1.0, page: 1.0, round_digits: 0,
-            tooltip: "Thumbnail size (Ctrl + wheel)",
-        });
-        assert_eq!(spec(SliderMode::Photo), SliderSpec {
-            lower: 0.0, upper: 100.0, step: 0.25, page: 5.0, round_digits: -1,
-            tooltip: "Photo zoom — left: Fit, middle: 100%, right: 200%",
-        });
-        assert_eq!(spec(SliderMode::Edit), SliderSpec {
-            lower: 0.0, upper: 100.0, step: 0.25, page: 5.0, round_digits: -1,
-            tooltip: "Edit zoom — left: Fit, middle: 100%, right: 200%",
-        });
+        assert_eq!(
+            spec(SliderMode::Thumbnails),
+            SliderSpec {
+                lower: 0.0,
+                upper: 10.0,
+                step: 1.0,
+                page: 1.0,
+                round_digits: 0,
+                tooltip: "Thumbnail size (Ctrl + wheel)",
+            }
+        );
+        assert_eq!(
+            spec(SliderMode::Photo),
+            SliderSpec {
+                lower: 0.0,
+                upper: 100.0,
+                step: 0.25,
+                page: 5.0,
+                round_digits: -1,
+                tooltip: "Photo zoom — left: Fit, middle: 100%, right: 200%",
+            }
+        );
+        assert_eq!(
+            spec(SliderMode::Edit),
+            SliderSpec {
+                lower: 0.0,
+                upper: 100.0,
+                step: 0.25,
+                page: 5.0,
+                round_digits: -1,
+                tooltip: "Edit zoom — left: Fit, middle: 100%, right: 200%",
+            }
+        );
         // The thumbnail range has one stop per zoom level.
-        assert_eq!(spec(SliderMode::Thumbnails).upper as usize, grid::ZOOM_LEVELS.len() - 1);
-        assert_eq!(thumbnail_upper(&grid::ZOOM_LEVELS), spec(SliderMode::Thumbnails).upper);
-        assert_eq!(thumbnail_upper(grid::zoom_levels(grid::PhotoLayout::Masonry)), 7.0);
+        assert_eq!(
+            spec(SliderMode::Thumbnails).upper as usize,
+            grid::ZOOM_LEVELS.len() - 1
+        );
+        assert_eq!(
+            thumbnail_upper(&grid::ZOOM_LEVELS),
+            spec(SliderMode::Thumbnails).upper
+        );
+        assert_eq!(
+            thumbnail_upper(grid::zoom_levels(grid::PhotoLayout::Masonry)),
+            7.0
+        );
         assert_eq!(wheel_step(SliderMode::Thumbnails), 1.0);
         assert_eq!(wheel_step(SliderMode::Photo), 20.0);
         assert_eq!(wheel_step(SliderMode::Edit), 10.0);
@@ -191,7 +221,15 @@ mod tests {
         for (width, value) in [(100, 0.0), (117, 1.0), (160, 3.0), (300, 7.0), (470, 10.0)] {
             assert_eq!(thumbnail_value(width), value, "width {width}");
         }
-        for (value, width) in [(0.0, 100), (3.4, 160), (3.5, 187), (7.0, 300), (10.0, 470), (12.0, 470), (-1.0, 100)] {
+        for (value, width) in [
+            (0.0, 100),
+            (3.4, 160),
+            (3.5, 187),
+            (7.0, 300),
+            (10.0, 470),
+            (12.0, 470),
+            (-1.0, 100),
+        ] {
             assert_eq!(thumbnail_width(value), width, "value {value}");
         }
     }
@@ -204,33 +242,61 @@ mod tests {
     fn photo_zoom_maps_fit_100_percent_and_maximum() {
         // A photo that fits at 50%: Fit 0, 75% 25, 100% 50, 150% 75, 200% 100.
         let rows = [
-            (0.0, 0.0), (0.25, 0.0), (0.5, 0.0), (0.75, 25.0), (1.0, 50.0),
-            (1.5, 75.0), (2.0, 100.0), (3.0, 100.0),
+            (0.0, 0.0),
+            (0.25, 0.0),
+            (0.5, 0.0),
+            (0.75, 25.0),
+            (1.0, 50.0),
+            (1.5, 75.0),
+            (2.0, 100.0),
+            (3.0, 100.0),
         ];
         for (scale, value) in rows {
-            assert!(close(photo_value(scale, 0.5), value), "scale {scale}: {}", photo_value(scale, 0.5));
+            assert!(
+                close(photo_value(scale, 0.5), value),
+                "scale {scale}: {}",
+                photo_value(scale, 0.5)
+            );
         }
         // A small photo that fits at 100%: the slider runs 100%..200%.
         for (scale, value) in [(1.0, 0.0), (1.5, 50.0), (2.0, 100.0)] {
-            assert!(close(photo_value(scale, 1.0), value), "small photo, scale {scale}");
+            assert!(
+                close(photo_value(scale, 1.0), value),
+                "small photo, scale {scale}"
+            );
         }
     }
 
     #[test]
     fn slider_values_map_back_to_zoom() {
         let rows = [
-            (-5.0, 0.0), (0.0, 0.0), (25.0, 0.75), (50.0, 1.0), (75.0, 1.5),
-            (100.0, 2.0), (150.0, 2.0),
+            (-5.0, 0.0),
+            (0.0, 0.0),
+            (25.0, 0.75),
+            (50.0, 1.0),
+            (75.0, 1.5),
+            (100.0, 2.0),
+            (150.0, 2.0),
         ];
         for (value, scale) in rows {
-            assert!(close(photo_scale(value, 0.5), scale), "value {value}: {}", photo_scale(value, 0.5));
+            assert!(
+                close(photo_scale(value, 0.5), scale),
+                "value {value}: {}",
+                photo_scale(value, 0.5)
+            );
         }
         for (value, scale) in [(0.0, 0.0), (50.0, 1.5), (100.0, 2.0)] {
-            assert!(close(photo_scale(value, 1.0), scale), "small photo, value {value}");
+            assert!(
+                close(photo_scale(value, 1.0), scale),
+                "small photo, value {value}"
+            );
         }
         // Round trip inside the range.
         for value in [10.0, 37.5, 50.0, 62.0, 99.0] {
-            assert!(close(photo_value(photo_scale(value, 0.4), 0.4), value), "round trip {value}");
+            assert!(
+                close(photo_value(photo_scale(value, 0.4), 0.4), value),
+                "round trip {value}"
+            );
         }
     }
 }

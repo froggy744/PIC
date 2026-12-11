@@ -869,7 +869,9 @@ mod photo_scan_authorization_tests {
         assert!(control.is_cancelled() && !control.should_resume());
         assert!(job.active.is_none() && job.active_root.is_none() && job.pending.is_empty());
         assert_eq!(job.generation, 4);
-        assert!(crate::db::resumable_network_imports(&connection).unwrap().is_empty());
+        assert!(crate::db::resumable_network_imports(&connection)
+            .unwrap()
+            .is_empty());
     }
 }
 include!("window/search.rs");

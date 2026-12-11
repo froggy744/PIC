@@ -335,8 +335,17 @@ pub fn decode_edit_base(
     width: u32,
     height: u32,
 ) -> Result<EditBase> {
-    let is_raw = crate::image_format::uses(std::path::Path::new(reference), crate::image_format::DecoderKind::Raw);
-    decode_edit_base_raw(reference, rotation, recipe.scene2_settings(is_raw), width, height)
+    let is_raw = crate::image_format::uses(
+        std::path::Path::new(reference),
+        crate::image_format::DecoderKind::Raw,
+    );
+    decode_edit_base_raw(
+        reference,
+        rotation,
+        recipe.scene2_settings(is_raw),
+        width,
+        height,
+    )
 }
 
 /// [`decode_edit_base`] from the RAW-stage settings alone (`None`: no RAW
@@ -391,8 +400,10 @@ pub fn render_for_viewer(
 ) -> Result<RgbaImage> {
     let base = decode_edit_base(reference, 0, recipe, width, height)?;
     let recipe = base.display_recipe(recipe);
-    Ok(render_decoded(base.image, rotation, &recipe, &mut NoObserver)
-        .expect("a render nobody cancels always completes"))
+    Ok(
+        render_decoded(base.image, rotation, &recipe, &mut NoObserver)
+            .expect("a render nobody cancels always completes"),
+    )
 }
 
 /// Render a full-quality export from plain Rust values.
@@ -2044,8 +2055,8 @@ mod tests {
             raw_process: crate::develop::RawProcess::Scene2,
             ..EditRecipe::default()
         };
-        let base = decode_edit_base(path.to_str().unwrap(), 0, &recipe, u32::MAX, u32::MAX)
-            .unwrap();
+        let base =
+            decode_edit_base(path.to_str().unwrap(), 0, &recipe, u32::MAX, u32::MAX).unwrap();
         std::fs::remove_file(path).ok();
         assert!(!base.raw_stage_applied);
         assert_eq!(base.image.dimensions(), (40, 30));

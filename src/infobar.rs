@@ -97,7 +97,8 @@ impl InfoBar {
     pub fn connect_metadata_right_click(&self, toggle: impl Fn() + 'static) {
         let toggle: Rc<dyn Fn()> = Rc::new(toggle);
         let toggle_for_button = toggle.clone();
-        self.properties_button.connect_clicked(move |_| toggle_for_button());
+        self.properties_button
+            .connect_clicked(move |_| toggle_for_button());
         let gesture = gtk::GestureClick::new();
         gesture.set_button(3);
         let properties_button = self.properties_button.clone();
@@ -158,14 +159,27 @@ impl InfoBar {
         present_infobar_picker(button, popover, &self.overflow);
     }
 
-    fn append_menu_action_with_default(&self, button: &gtk::Button, title: &str, shown_by_default: bool) {
+    fn append_menu_action_with_default(
+        &self,
+        button: &gtk::Button,
+        title: &str,
+        shown_by_default: bool,
+    ) {
         configure_action_button(button, title);
         let row = photo_action_menu_row(title);
         row.prepend(button);
         make_photo_action_row_clickable(&row, button.upcast_ref());
         self.overflow_actions.append(&row);
-        let key = format!("infobar_show_{}", title.to_ascii_lowercase().replace(' ', "_"));
-        let selected = match self.visibility_connection.as_ref().and_then(|db| crate::db::setting(&db.borrow(), &key).ok().flatten()).as_deref() {
+        let key = format!(
+            "infobar_show_{}",
+            title.to_ascii_lowercase().replace(' ', "_")
+        );
+        let selected = match self
+            .visibility_connection
+            .as_ref()
+            .and_then(|db| crate::db::setting(&db.borrow(), &key).ok().flatten())
+            .as_deref()
+        {
             Some("1") => true,
             Some("0") => false,
             _ => shown_by_default,
@@ -195,15 +209,21 @@ impl InfoBar {
         let action_row = row.clone();
         let connection = self.visibility_connection.clone();
         let wants_bar = Rc::new(Cell::new(false));
-        self.squeeze_homes
-            .borrow_mut()
-            .push((button.clone().upcast(), row.clone(), wants_bar.clone()));
+        self.squeeze_homes.borrow_mut().push((
+            button.clone().upcast(),
+            row.clone(),
+            wants_bar.clone(),
+        ));
         let squeezed = self.squeezed_actions.clone();
         let toolbar_order = Rc::downgrade(&self.toolbar_order);
         let apply: Rc<dyn Fn(bool)> = Rc::new(move |show: bool| {
             wants_bar.set(show);
             // A narrow bar keeps a chosen action in the drawer until it fits.
-            let show = show && !squeezed.borrow().iter().any(|widget| widget == action.upcast_ref::<gtk::Widget>());
+            let show = show
+                && !squeezed
+                    .borrow()
+                    .iter()
+                    .any(|widget| widget == action.upcast_ref::<gtk::Widget>());
             if show && action.parent().as_ref() == Some(action_row.upcast_ref()) {
                 action_row.remove(&action);
                 actions.insert_child_after(&action, overflow.prev_sibling().as_ref());
@@ -229,13 +249,21 @@ impl InfoBar {
         let menu_only = self.menu_only_option.downgrade();
         check.connect_toggled(move |check| {
             let show = check.is_active();
-            if let Some(db) = &connection { let _ = crate::db::set_setting(&db.borrow(), &key, if show { "1" } else { "0" }); }
-            apply(show && menu_only.upgrade().is_some_and(|option| !option.is_active()));
+            if let Some(db) = &connection {
+                let _ = crate::db::set_setting(&db.borrow(), &key, if show { "1" } else { "0" });
+            }
+            apply(
+                show && menu_only
+                    .upgrade()
+                    .is_some_and(|option| !option.is_active()),
+            );
         });
         let row_for_visibility = row.downgrade();
         button.connect_visible_notify(move |button| {
             if let Some(row) = row_for_visibility.upgrade() {
-                row.set_visible(button.get_visible() && button.parent().as_ref() == Some(row.upcast_ref()));
+                row.set_visible(
+                    button.get_visible() && button.parent().as_ref() == Some(row.upcast_ref()),
+                );
             }
         });
         let popover = self.overflow_popover.downgrade();
@@ -509,7 +537,8 @@ impl InfoBar {
         });
         view_toggle.add_controller(right_click);
 
-        let add_to_album = toolbar_action::menu(icons::ADD_TO_ALBUM, "Add to Album", "Add to Album");
+        let add_to_album =
+            toolbar_action::menu(icons::ADD_TO_ALBUM, "Add to Album", "Add to Album");
 
         // Direct grid-size slider; keep the trough free of overlay widgets
         // so pointer motion and dragging stay with GtkScale.
@@ -548,7 +577,11 @@ impl InfoBar {
 
         let export = action_button(icons::EXPORT, "Export", "Export photo");
 
-        let import_photos = action_button(icons::IMPORT, "Import", "Import photos from camera or SD card");
+        let import_photos = action_button(
+            icons::IMPORT,
+            "Import",
+            "Import photos from camera or SD card",
+        );
 
         let more = action_button(icons::SETTINGS, "Settings", "Settings");
 
@@ -589,7 +622,13 @@ impl InfoBar {
             show_only_menu_for_toggle.set(check.is_active());
         });
         let preferences: Rc<RefCell<Option<Vec<bool>>>> = Rc::new(RefCell::new(
-            connection.as_ref().and_then(|db| crate::db::setting(&db.borrow(), "infobar_visible_actions").ok().flatten())
+            connection
+                .as_ref()
+                .and_then(|db| {
+                    crate::db::setting(&db.borrow(), "infobar_visible_actions")
+                        .ok()
+                        .flatten()
+                })
                 .and_then(|value| serde_json::from_str::<Vec<bool>>(&value).ok())
                 .and_then(migrate_visible_actions),
         ));
@@ -679,7 +718,9 @@ impl InfoBar {
         overflow_scroll.hadjustment().connect_value_changed({
             let scroll = overflow_scroll.downgrade();
             move |adjustment| {
-                let Some(scroll) = scroll.upgrade() else { return };
+                let Some(scroll) = scroll.upgrade() else {
+                    return;
+                };
                 let start = if scroll.direction() == gtk::TextDirection::Rtl {
                     (adjustment.upper() - adjustment.page_size()).max(adjustment.lower())
                 } else {
@@ -698,8 +739,9 @@ impl InfoBar {
         let update_overflow_section = {
             let actions = overflow_actions.clone();
             move || {
-                let has_actions = std::iter::successors(actions.first_child(), gtk::Widget::next_sibling)
-                    .any(|row| row.get_visible());
+                let has_actions =
+                    std::iter::successors(actions.first_child(), gtk::Widget::next_sibling)
+                        .any(|row| row.get_visible());
                 overflow_section.set_visible(has_actions);
             }
         };
@@ -710,12 +752,16 @@ impl InfoBar {
         let mode_label = gtk::Label::new(None);
         let quick_toggle = photo_action_menu_button(icons::MORE, &mode_label);
         quick_toggle.update_relation(&[gtk::accessible::Relation::LabelledBy(&[
-            mode_label.upcast_ref(),
+            mode_label.upcast_ref()
         ])]);
         hide_buttons_option
             .bind_property("active", &mode_label, "label")
             .transform_to(|_, menu_only: bool| {
-                Some(if menu_only { "Show toolbar" } else { "Hide toolbar" })
+                Some(if menu_only {
+                    "Show toolbar"
+                } else {
+                    "Hide toolbar"
+                })
             })
             .sync_create()
             .build();
@@ -775,7 +821,12 @@ impl InfoBar {
                 }
             }
             let check = gtk::CheckButton::new();
-            check.set_active(preferences.borrow().as_ref().map_or(index != 9, |values| values[index]));
+            check.set_active(
+                preferences
+                    .borrow()
+                    .as_ref()
+                    .map_or(index != 9, |values| values[index]),
+            );
             check.connect_toggled({
                 let prefs = preferences.clone();
                 let controls = choice_controls.clone();
@@ -783,10 +834,20 @@ impl InfoBar {
                 let syncing = syncing.clone();
                 let changed = preferences_changed.clone();
                 move |_| {
-                    if syncing.get() { return; }
-                    let values: Vec<bool> = controls.borrow().iter().map(|item| item.is_active()).collect();
+                    if syncing.get() {
+                        return;
+                    }
+                    let values: Vec<bool> = controls
+                        .borrow()
+                        .iter()
+                        .map(|item| item.is_active())
+                        .collect();
                     if let Some(db) = &db {
-                        let _ = crate::db::set_setting(&db.borrow(), "infobar_visible_actions", &serde_json::to_string(&values).unwrap_or_default());
+                        let _ = crate::db::set_setting(
+                            &db.borrow(),
+                            "infobar_visible_actions",
+                            &serde_json::to_string(&values).unwrap_or_default(),
+                        );
                     }
                     *prefs.borrow_mut() = Some(values);
                     changed.set(true);
@@ -830,7 +891,9 @@ impl InfoBar {
             let row = overflow_entries[2].1.downgrade();
             let value = rating_value.clone();
             move |button| {
-                let (Some(parent), Some(row)) = (button.parent(), row.upgrade()) else { return };
+                let (Some(parent), Some(row)) = (button.parent(), row.upgrade()) else {
+                    return;
+                };
                 let target = if parent == *row.upcast_ref::<gtk::Widget>() {
                     &row
                 } else {
@@ -931,7 +994,10 @@ impl InfoBar {
                             row.insert_child_after(control, None::<&gtk::Widget>);
                         }
                     }
-                    row.set_visible(control.get_visible() && control.parent().as_ref() == Some(row.upcast_ref()));
+                    row.set_visible(
+                        control.get_visible()
+                            && control.parent().as_ref() == Some(row.upcast_ref()),
+                    );
                 }
                 utility_row.set_visible(false);
                 if overflow.is_active() {
@@ -976,14 +1042,29 @@ impl InfoBar {
                     900..=1199 => 6,
                     _ => overflow_entries.len(),
                 };
-                let order: Vec<_> = order_for_resize.indices().into_iter()
+                let order: Vec<_> = order_for_resize
+                    .indices()
+                    .into_iter()
                     .filter(|&index| index < ACTION_COUNT)
                     .collect();
                 let position = |index: usize| {
-                    order.iter().position(|&entry| entry == index).unwrap_or(index)
+                    order
+                        .iter()
+                        .position(|&entry| entry == index)
+                        .unwrap_or(index)
                 };
                 let manual = preferences.borrow().clone();
-                let mask = manual.as_ref().map(|values| values.iter().enumerate().fold(0usize, |mask, (i, &visible)| mask | ((visible as usize) << i))).unwrap_or(usize::MAX);
+                let mask = manual
+                    .as_ref()
+                    .map(|values| {
+                        values
+                            .iter()
+                            .enumerate()
+                            .fold(0usize, |mask, (i, &visible)| {
+                                mask | ((visible as usize) << i)
+                            })
+                    })
+                    .unwrap_or(usize::MAX);
                 let wanted = |index: usize| {
                     !hide_all
                         && manual.as_ref().map_or_else(
@@ -999,9 +1080,14 @@ impl InfoBar {
                     const SPARE: i32 = 24;
                     const SPACING: i32 = 6;
                     let movable = |widget: &gtk::Widget| {
-                        overflow_entries.iter().any(|(control, _)| control == widget)
+                        overflow_entries
+                            .iter()
+                            .any(|(control, _)| control == widget)
                             || widget == utilities_for_resize.upcast_ref::<gtk::Widget>()
-                            || homes_for_resize.borrow().iter().any(|(home, _, _)| home == widget)
+                            || homes_for_resize
+                                .borrow()
+                                .iter()
+                                .any(|(home, _, _)| home == widget)
                     };
                     let width_of = |widget: &gtk::Widget| {
                         widget.measure(gtk::Orientation::Horizontal, -1).0 + SPACING
@@ -1014,7 +1100,8 @@ impl InfoBar {
                         let mut found = None;
                         while let Some(widget) = candidate {
                             candidate = widget.prev_sibling();
-                            if widget.get_visible() && !stack.contains(&widget) && movable(&widget) {
+                            if widget.get_visible() && !stack.contains(&widget) && movable(&widget)
+                            {
                                 found = Some(widget);
                                 break;
                             }
@@ -1147,10 +1234,17 @@ impl InfoBar {
                 if layout_changed || !keep_menu_stable && order_changed {
                     let rows = order_for_resize.rows.borrow();
                     let ordered = order_for_resize.indices();
-                    order_configured_widgets(&overflow_actions_for_resize, ordered.iter().map(|&i| rows[i].menu_row.upcast_ref()));
-                    order_configured_widgets(&actions_for_resize, ordered.iter().map(|&i| &rows[i].control));
+                    order_configured_widgets(
+                        &overflow_actions_for_resize,
+                        ordered.iter().map(|&i| rows[i].menu_row.upcast_ref()),
+                    );
+                    order_configured_widgets(
+                        &actions_for_resize,
+                        ordered.iter().map(|&i| &rows[i].control),
+                    );
                     if !hide_all {
-                        actions_for_resize.reorder_child_after(&zoom_separator, Some(&grid_zoom_for_resize));
+                        actions_for_resize
+                            .reorder_child_after(&zoom_separator, Some(&grid_zoom_for_resize));
                     }
                 }
                 // GTK caches label measurements. Only eight small metrics are
@@ -1574,7 +1668,8 @@ impl InfoBar {
             for (control, parent, previous) in self.selection_action_parents.borrow_mut().drain(..)
             {
                 self.selection_actions.remove(&control);
-                let previous = previous.filter(|sibling| sibling.parent().as_ref() == Some(parent.upcast_ref()));
+                let previous = previous
+                    .filter(|sibling| sibling.parent().as_ref() == Some(parent.upcast_ref()));
                 parent.insert_child_after(&control, previous.as_ref());
                 if parent != self.actions && parent != self.utilities {
                     parent.set_visible(control.get_visible());
@@ -1614,7 +1709,9 @@ impl InfoBar {
 
     pub fn dismiss_action_menus(&self) {
         self.overflow_popover.popdown();
-        for child in std::iter::successors(self.overflow.first_child(), |child| child.next_sibling()) {
+        for child in
+            std::iter::successors(self.overflow.first_child(), |child| child.next_sibling())
+        {
             if let Ok(picker) = child.downcast::<gtk::Popover>() {
                 if picker.is_visible() {
                     picker.popdown();
@@ -1782,15 +1879,16 @@ impl InfoBar {
             let preview = self.preview.downgrade();
             let active_id = self.preview_photo_id.clone();
             let expected_id = photo.id();
-            let handler = photo.connect_notify_local(Some("thumbnail-available"), move |photo, _| {
-                if photo.thumbnail_available() && active_id.get() == expected_id {
-                    if let (Some(preview), Some(path)) =
-                        (preview.upgrade(), existing_info_thumbnail(photo))
-                    {
-                        set_info_preview(&preview, &path.to_string_lossy(), photo);
+            let handler =
+                photo.connect_notify_local(Some("thumbnail-available"), move |photo, _| {
+                    if photo.thumbnail_available() && active_id.get() == expected_id {
+                        if let (Some(preview), Some(path)) =
+                            (preview.upgrade(), existing_info_thumbnail(photo))
+                        {
+                            set_info_preview(&preview, &path.to_string_lossy(), photo);
+                        }
                     }
-                }
-            });
+                });
             self.preview_thumbnail_notify
                 .replace(Some((photo.clone(), handler)));
         }
@@ -1816,7 +1914,10 @@ const COMPARE_ACTION: usize = 13;
 fn default_action_order() -> Vec<usize> {
     let mut order: Vec<usize> = (0..DRAW_ACTION).collect();
     order.insert(EDIT_ACTION + 1, DRAW_ACTION);
-    let collage = order.iter().position(|&entry| entry == COLLAGE_ACTION).unwrap_or(0);
+    let collage = order
+        .iter()
+        .position(|&entry| entry == COLLAGE_ACTION)
+        .unwrap_or(0);
     order.insert(collage + 1, COMPARE_ACTION);
     order
 }
@@ -1875,7 +1976,10 @@ fn move_in_order(order: &mut [usize], index: usize, step: isize) -> bool {
 
 fn mirror_toolbar_icon(source: &impl IsA<glib::Object>) -> gtk::Image {
     let icon = gtk::Image::new();
-    source.bind_property("icon-name", &icon, "icon-name").sync_create().build();
+    source
+        .bind_property("icon-name", &icon, "icon-name")
+        .sync_create()
+        .build();
     icon
 }
 
@@ -1897,8 +2001,13 @@ struct ToolbarOrder {
 
 impl ToolbarOrder {
     fn new(connection: Option<Rc<RefCell<rusqlite::Connection>>>) -> Rc<Self> {
-        let order = connection.as_ref()
-            .and_then(|db| crate::db::setting(&db.borrow(), "infobar_action_order").ok().flatten())
+        let order = connection
+            .as_ref()
+            .and_then(|db| {
+                crate::db::setting(&db.borrow(), "infobar_action_order")
+                    .ok()
+                    .flatten()
+            })
             .and_then(|value| serde_json::from_str::<Vec<usize>>(&value).ok())
             .and_then(|order| {
                 if order.len() > ACTION_COUNT {
@@ -1997,17 +2106,26 @@ impl ToolbarOrder {
 
         let drag = gtk::DragSource::new();
         drag.set_actions(gtk::gdk::DragAction::MOVE);
-        drag.set_content(Some(&gtk::gdk::ContentProvider::for_value(&(index as u32).to_value())));
+        drag.set_content(Some(&gtk::gdk::ContentProvider::for_value(
+            &(index as u32).to_value(),
+        )));
         handle.add_controller(drag);
         let drop = gtk::DropTarget::new(u32::static_type(), gtk::gdk::DragAction::MOVE);
         drop.connect_drop({
             let owner = Rc::downgrade(self);
             let row = row.downgrade();
             move |_, value, _, y| {
-                let (Some(owner), Some(row), Ok(source)) = (owner.upgrade(), row.upgrade(), value.get::<u32>()) else {
+                let (Some(owner), Some(row), Ok(source)) =
+                    (owner.upgrade(), row.upgrade(), value.get::<u32>())
+                else {
                     return false;
                 };
-                let moved = drop_in_order(&mut owner.order.borrow_mut(), source as usize, index, y >= f64::from(row.height()) / 2.0);
+                let moved = drop_in_order(
+                    &mut owner.order.borrow_mut(),
+                    source as usize,
+                    index,
+                    y >= f64::from(row.height()) / 2.0,
+                );
                 if moved {
                     owner.save();
                 }
@@ -2018,15 +2136,23 @@ impl ToolbarOrder {
 
         self.list.append(&row);
         self.rows.borrow_mut().push(ToolbarChoice {
-            check: check.clone(), default_visible, row,
-            control: control.clone(), menu_row: menu_row.clone(),
+            check: check.clone(),
+            default_visible,
+            row,
+            control: control.clone(),
+            menu_row: menu_row.clone(),
         });
         self.arrange();
     }
 
     fn indices(&self) -> Vec<usize> {
         let count = self.rows.borrow().len();
-        self.order.borrow().iter().copied().filter(|&index| index < count).collect()
+        self.order
+            .borrow()
+            .iter()
+            .copied()
+            .filter(|&index| index < count)
+            .collect()
     }
 
     fn arrange(&self) {
@@ -2070,7 +2196,9 @@ fn drop_in_order(order: &mut Vec<usize>, source: usize, target: usize, after: bo
     if source == target || !order.contains(&target) {
         return false;
     }
-    let Some(from) = order.iter().position(|&index| index == source) else { return false };
+    let Some(from) = order.iter().position(|&index| index == source) else {
+        return false;
+    };
     order.remove(from);
     let to = order.iter().position(|&index| index == target).unwrap() + usize::from(after);
     order.insert(to, source);
@@ -2079,9 +2207,15 @@ fn drop_in_order(order: &mut Vec<usize>, source: usize, target: usize, after: bo
 
 /// Reorder the configurable children in their existing slots. Keep Properties,
 /// Screensaver and the More button in their own places.
-fn order_configured_widgets<'a>(container: &gtk::Box, ordered: impl Iterator<Item = &'a gtk::Widget>) {
-    let ordered: Vec<_> = ordered.filter(|widget| widget.parent().as_ref() == Some(container.upcast_ref())).collect();
-    let children: Vec<_> = std::iter::successors(container.first_child(), |child| child.next_sibling()).collect();
+fn order_configured_widgets<'a>(
+    container: &gtk::Box,
+    ordered: impl Iterator<Item = &'a gtk::Widget>,
+) {
+    let ordered: Vec<_> = ordered
+        .filter(|widget| widget.parent().as_ref() == Some(container.upcast_ref()))
+        .collect();
+    let children: Vec<_> =
+        std::iter::successors(container.first_child(), |child| child.next_sibling()).collect();
     let mut replacements = ordered.iter().copied();
     let mut previous = None;
     for child in &children {
@@ -2158,15 +2292,18 @@ fn format_aperture(value: f64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        default_action_order, format_aperture, format_date, is_action_order,
-        migrate_action_order, migrate_visible_actions, move_in_order, rating_label,
-        ACTION_COUNT, COLLAGE_ACTION, COMPARE_ACTION, DRAW_ACTION, EDIT_ACTION,
+        default_action_order, format_aperture, format_date, is_action_order, migrate_action_order,
+        migrate_visible_actions, move_in_order, rating_label, ACTION_COUNT, COLLAGE_ACTION,
+        COMPARE_ACTION, DRAW_ACTION, EDIT_ACTION,
     };
 
     #[test]
     fn compare_defaults_beside_collage_and_migrates_into_saved_preferences() {
         let order = default_action_order();
-        let collage = order.iter().position(|&entry| entry == COLLAGE_ACTION).unwrap();
+        let collage = order
+            .iter()
+            .position(|&entry| entry == COLLAGE_ACTION)
+            .unwrap();
         assert_eq!(order[collage + 1], COMPARE_ACTION);
 
         // An order saved with Draw but before Compare: Compare follows
@@ -2233,15 +2370,22 @@ mod tests {
         let visible = migrate_visible_actions(hidden).unwrap();
         assert_eq!(visible.len(), ACTION_COUNT);
         assert!(!visible[4] && visible[DRAW_ACTION]);
-        assert_eq!(migrate_visible_actions(vec![false; ACTION_COUNT]).unwrap()[DRAW_ACTION], false);
+        assert_eq!(
+            migrate_visible_actions(vec![false; ACTION_COUNT]).unwrap()[DRAW_ACTION],
+            false
+        );
         assert_eq!(migrate_visible_actions(vec![true; 5]), None);
     }
 
     #[test]
     fn saved_action_order_must_name_every_action_once() {
-        assert!(is_action_order(&[13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]));
+        assert!(is_action_order(&[
+            13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0
+        ]));
         assert!(!is_action_order(&[0, 1, 2]));
-        assert!(!is_action_order(&[0, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]));
+        assert!(!is_action_order(&[
+            0, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
+        ]));
         assert!(!is_action_order(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12]));
     }
 
@@ -2288,7 +2432,11 @@ fn toolbar_separator() -> gtk::Separator {
 
 /// A picker uses its toolbar button normally. In More, close the drawer
 /// before opening the picker on the toolbar's More anchor.
-fn present_infobar_picker(button: &gtk::MenuButton, picker: &gtk::Popover, overflow: &gtk::MenuButton) {
+fn present_infobar_picker(
+    button: &gtk::MenuButton,
+    picker: &gtk::Popover,
+    overflow: &gtk::MenuButton,
+) {
     let in_more = button.ancestor(gtk::Popover::static_type()).is_some();
     if !in_more {
         if picker.parent().is_none() {
@@ -2302,7 +2450,9 @@ fn present_infobar_picker(button: &gtk::MenuButton, picker: &gtk::Popover, overf
     let overflow = overflow.downgrade();
     let picker = picker.clone();
     glib::idle_add_local_once(move || {
-        let Some(anchor) = overflow.upgrade().filter(|anchor| anchor.is_mapped()) else { return };
+        let Some(anchor) = overflow.upgrade().filter(|anchor| anchor.is_mapped()) else {
+            return;
+        };
         if picker.parent().is_some() {
             return;
         }
@@ -2430,7 +2580,11 @@ fn suppress_more_tooltip(control: &gtk::Widget, moving_widget: &gtk::Widget) {
 /// narrow windows. Runs from the InfoBar's tick callback before layout.
 /// `labelled_width` remembers the labelled strip's width: hidden labels
 /// measure 0. The strip is rebuilt with visible labels on every entry.
-fn fit_selection_strip_labels(layout: &gtk::CenterBox, strip: &gtk::Box, labelled_width: &Cell<i32>) {
+fn fit_selection_strip_labels(
+    layout: &gtk::CenterBox,
+    strip: &gtk::Box,
+    labelled_width: &Cell<i32>,
+) {
     let labels = std::iter::successors(strip.first_child(), |child| child.next_sibling())
         .filter_map(|child| child.downcast::<gtk::Label>().ok())
         .collect::<Vec<_>>();
@@ -2445,7 +2599,9 @@ fn fit_selection_strip_labels(layout: &gtk::CenterBox, strip: &gtk::Box, labelle
     let natural = |widget: Option<gtk::Widget>| {
         widget
             .filter(|widget| widget.is_visible())
-            .map_or(0, |widget| widget.measure(gtk::Orientation::Horizontal, -1).1)
+            .map_or(0, |widget| {
+                widget.measure(gtk::Orientation::Horizontal, -1).1
+            })
     };
     let side = natural(layout.start_widget()).max(natural(layout.end_widget()));
     let labelled = labelled_strip_fits(labelled_width.get(), side, width);
@@ -2498,11 +2654,9 @@ fn set_metric_values<const N: usize>(details: &gtk::Box, values: [impl AsRef<str
 }
 
 fn set_info_preview(preview: &gtk::Image, path: &str, photo: &PhotoObject) {
-    if let Some(rotated) = crate::photo_texture::edited_thumbnail(
-        path,
-        photo.rotation(),
-        &photo.edit_recipe(),
-    ) {
+    if let Some(rotated) =
+        crate::photo_texture::edited_thumbnail(path, photo.rotation(), &photo.edit_recipe())
+    {
         preview.set_paintable(Some(&rotated));
     } else {
         preview.set_from_file(Some(path));
@@ -2554,9 +2708,18 @@ pub(crate) fn format_timestamp(value: &str) -> String {
 #[cfg(test)]
 #[test]
 fn timestamps_keep_the_time_of_every_stored_shape() {
-    assert_eq!(format_timestamp("2022-09-23 14:05:31"), "23 Sep 2022, 14:05:31");
-    assert_eq!(format_timestamp("2022-09-23 14-05-31"), "23 Sep 2022, 14:05:31");
-    assert_eq!(format_timestamp("2022-09-23T14:05:31+02:00"), "23 Sep 2022, 14:05:31");
+    assert_eq!(
+        format_timestamp("2022-09-23 14:05:31"),
+        "23 Sep 2022, 14:05:31"
+    );
+    assert_eq!(
+        format_timestamp("2022-09-23 14-05-31"),
+        "23 Sep 2022, 14:05:31"
+    );
+    assert_eq!(
+        format_timestamp("2022-09-23T14:05:31+02:00"),
+        "23 Sep 2022, 14:05:31"
+    );
     assert_eq!(format_timestamp("2022-09-23"), "23 Sep 2022");
 }
 
@@ -2808,10 +2971,8 @@ mod layout_tests {
     fn selected_preview_appears_when_grid_thumbnail_finishes() {
         gtk::init().unwrap();
         let info = InfoBar::new();
-        let path = std::env::temp_dir().join(format!(
-            "pic-infobar-preview-{}.png",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("pic-infobar-preview-{}.png", std::process::id()));
         let photo: PhotoObject = glib::Object::builder()
             .property("id", 777_i64)
             .property("filename", "preview.png")
@@ -2858,7 +3019,11 @@ mod layout_tests {
         window.present();
         while glib::MainContext::default().iteration(false) {}
         info.show_gallery_selection(2, &[]);
-        let layout = info.root.first_child().and_downcast::<gtk::CenterBox>().unwrap();
+        let layout = info
+            .root
+            .first_child()
+            .and_downcast::<gtk::CenterBox>()
+            .unwrap();
         let group = layout.center_widget().and_downcast::<gtk::Box>().unwrap();
         settle_strip(&group);
         resize_strip(&info, &group, width);
@@ -2908,10 +3073,24 @@ mod layout_tests {
     /// clear of the side controls.
     fn assert_strip_usable(info: &InfoBar, layout: &gtk::CenterBox, group: &gtk::Box) {
         let bounds = group.compute_bounds(&info.root).unwrap();
-        let start = layout.start_widget().unwrap().compute_bounds(&info.root).unwrap();
-        let end = layout.end_widget().unwrap().compute_bounds(&info.root).unwrap();
-        assert!(bounds.x() >= start.x() + start.width(), "strip under the start controls");
-        assert!(bounds.x() + bounds.width() <= end.x(), "strip under the end controls");
+        let start = layout
+            .start_widget()
+            .unwrap()
+            .compute_bounds(&info.root)
+            .unwrap();
+        let end = layout
+            .end_widget()
+            .unwrap()
+            .compute_bounds(&info.root)
+            .unwrap();
+        assert!(
+            bounds.x() >= start.x() + start.width(),
+            "strip under the start controls"
+        );
+        assert!(
+            bounds.x() + bounds.width() <= end.x(),
+            "strip under the end controls"
+        );
         let controls = strip_children(group)
             .into_iter()
             .filter(|child| !child.is::<gtk::Label>())
@@ -2920,10 +3099,16 @@ mod layout_tests {
         assert!(info.print.is_mapped(), "Print must remain available");
         for control in controls {
             assert!(control.is_mapped(), "{control:?} not shown");
-            assert!(control.tooltip_text().is_some(), "{control:?} has no tooltip");
+            assert!(
+                control.tooltip_text().is_some(),
+                "{control:?} has no tooltip"
+            );
             let own = control.compute_bounds(&info.root).unwrap();
             assert!(own.width() > 0.0, "{control:?} has no width");
-            assert!(own.x() >= 0.0 && own.x() + own.width() <= info.root.width() as f32, "{control:?} clipped");
+            assert!(
+                own.x() >= 0.0 && own.x() + own.width() <= info.root.width() as f32,
+                "{control:?} clipped"
+            );
         }
     }
 

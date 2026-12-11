@@ -15,11 +15,11 @@ mod library_home;
 mod lightbox;
 mod metadata_index;
 mod nav_transition_trace;
-mod operation_outcome;
 #[cfg(target_os = "linux")]
 mod network_picker;
 #[cfg(target_os = "linux")]
 mod network_shares;
+mod operation_outcome;
 mod photo_capabilities;
 mod photo_object;
 mod photo_texture;
@@ -66,7 +66,10 @@ fn register_scrapbook_fonts() {
     let root = crate::css::resolve_runtime_dir(Path::new("themes"))
         .join("scrapbook")
         .join("fonts");
-    let candidates = [root.join("Caveat-Variable.ttf"), root.join("PatrickHand-Regular.ttf")];
+    let candidates = [
+        root.join("Caveat-Variable.ttf"),
+        root.join("PatrickHand-Regular.ttf"),
+    ];
     if !candidates.iter().any(|path| path.is_file()) {
         return;
     }
@@ -78,18 +81,34 @@ fn register_scrapbook_fonts() {
         type ConfigGetCurrent = unsafe extern "C" fn() -> *mut c_void;
         type AppFontAddFile = unsafe extern "C" fn(*mut c_void, *const u8) -> i32;
         type ConfigBuildFonts = unsafe extern "C" fn(*mut c_void) -> i32;
-        let Ok(get_current): Result<Symbol<ConfigGetCurrent>, _> = library.get(b"FcConfigGetCurrent") else { return; };
-        let Ok(add_file): Result<Symbol<AppFontAddFile>, _> = library.get(b"FcConfigAppFontAddFile") else { return; };
-        let Ok(build_fonts): Result<Symbol<ConfigBuildFonts>, _> = library.get(b"FcConfigBuildFonts") else { return; };
+        let Ok(get_current): Result<Symbol<ConfigGetCurrent>, _> =
+            library.get(b"FcConfigGetCurrent")
+        else {
+            return;
+        };
+        let Ok(add_file): Result<Symbol<AppFontAddFile>, _> =
+            library.get(b"FcConfigAppFontAddFile")
+        else {
+            return;
+        };
+        let Ok(build_fonts): Result<Symbol<ConfigBuildFonts>, _> =
+            library.get(b"FcConfigBuildFonts")
+        else {
+            return;
+        };
         let config = get_current();
-        if config.is_null() { return; }
+        if config.is_null() {
+            return;
+        }
         let mut registered = false;
         for path in candidates.iter().filter(|path| path.is_file()) {
             if let Ok(cpath) = CString::new(path.to_string_lossy().as_bytes()) {
                 registered |= add_file(config, cpath.as_ptr().cast()) != 0;
             }
         }
-        if registered { let _ = build_fonts(config); }
+        if registered {
+            let _ = build_fonts(config);
+        }
     }
 }
 

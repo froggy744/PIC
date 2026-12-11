@@ -80,7 +80,11 @@ impl ReportRecorder for SqliteRecorder {
         // Without a library database there is nothing to save.
         if library.as_os_str().is_empty() {
             if let Some((id, summary)) = finished {
-                let _ = self.sender.send(SavedSummary { library: library.into(), id, summary });
+                let _ = self.sender.send(SavedSummary {
+                    library: library.into(),
+                    id,
+                    summary,
+                });
             }
             return;
         }
@@ -165,7 +169,11 @@ fn run_worker(receiver: mpsc::Receiver<Message>) {
             Err(_) => break,
         };
         let (library, write, saved) = match message {
-            Message::Write { library, write, saved } => (library, write, saved),
+            Message::Write {
+                library,
+                write,
+                saved,
+            } => (library, write, saved),
             #[cfg(test)]
             Message::Flush(done) => {
                 let _ = done.send(());
@@ -178,8 +186,11 @@ fn run_worker(receiver: mpsc::Receiver<Message>) {
             ReportWrite::Files(id, mut files) => {
                 while files.len() < 128 {
                     match receiver.try_recv() {
-                        Ok(Message::Write { library: next, write: ReportWrite::Files(next_id, more), .. })
-                            if next == library && next_id == id => files.extend(more),
+                        Ok(Message::Write {
+                            library: next,
+                            write: ReportWrite::Files(next_id, more),
+                            ..
+                        }) if next == library && next_id == id => files.extend(more),
                         Ok(other) => {
                             pending = Some(other);
                             break;
@@ -205,7 +216,11 @@ fn run_worker(receiver: mpsc::Receiver<Message>) {
                         INCOMPLETE_REPORT.to_owned()
                     }
                 };
-                let _ = saved.send(SavedSummary { library, id, summary });
+                let _ = saved.send(SavedSummary {
+                    library,
+                    id,
+                    summary,
+                });
             }
             write => {
                 let stage = match &write {
@@ -214,7 +229,10 @@ fn run_worker(receiver: mpsc::Receiver<Message>) {
                     _ => None,
                 };
                 if let Err(error) = open(&library).and_then(|mut db| apply(&mut db, &write)) {
-                    eprintln!("Could not save activity {}: {error}", stage.map_or("state", |(_, stage)| stage));
+                    eprintln!(
+                        "Could not save activity {}: {error}",
+                        stage.map_or("state", |(_, stage)| stage)
+                    );
                     if let Some((id, stage)) = stage {
                         errors.entry((library, id)).or_insert(stage);
                     }
@@ -259,7 +277,12 @@ fn apply(db: &mut Connection, write: &ReportWrite) -> anyhow::Result<()> {
         ReportWrite::Begin(operation) => {
             db.execute(
                 "INSERT INTO operation_reports(id,kind,name,started_at) VALUES(?1,?2,?3,?4)",
-                rusqlite::params![operation.id.0 as i64, operation.kind.key(), operation.label, operation.started_at],
+                rusqlite::params![
+                    operation.id.0 as i64,
+                    operation.kind.key(),
+                    operation.label,
+                    operation.started_at
+                ],
             )?;
         }
         ReportWrite::Files(id, files) => {
@@ -275,7 +298,10 @@ fn apply(db: &mut Connection, write: &ReportWrite) -> anyhow::Result<()> {
         }
         ReportWrite::Finish(..) => unreachable!("finish is answered by the worker"),
         ReportWrite::DismissReports => {
-            db.execute("UPDATE operation_reports SET dismissed=1 WHERE finished_at IS NOT NULL", [])?;
+            db.execute(
+                "UPDATE operation_reports SET dismissed=1 WHERE finished_at IS NOT NULL",
+                [],
+            )?;
         }
         ReportWrite::SaveFailures(records) => {
             let tx = db.transaction()?;
@@ -289,17 +315,26 @@ fn apply(db: &mut Connection, write: &ReportWrite) -> anyhow::Result<()> {
             db.execute("UPDATE activity_failures SET unread=0 WHERE resolved=0", [])?;
         }
         ReportWrite::ClearNotifications => {
-            db.execute("UPDATE activity_failures SET unread=0,dismissed=1 WHERE resolved=0", [])?;
+            db.execute(
+                "UPDATE activity_failures SET unread=0,dismissed=1 WHERE resolved=0",
+                [],
+            )?;
         }
         ReportWrite::ClearHistory => {
             let tx = db.transaction()?;
-            tx.execute("DELETE FROM operation_reports WHERE finished_at IS NOT NULL", [])?;
+            tx.execute(
+                "DELETE FROM operation_reports WHERE finished_at IS NOT NULL",
+                [],
+            )?;
             tx.execute("DELETE FROM activity_failures", [])?;
             tx.commit()?;
         }
         ReportWrite::Resolve(key) => {
             let tx = db.transaction()?;
-            tx.execute("UPDATE activity_failures SET unread=0,resolved=1 WHERE failure_key=?1", [key])?;
+            tx.execute(
+                "UPDATE activity_failures SET unread=0,resolved=1 WHERE failure_key=?1",
+                [key],
+            )?;
             prune_resolved(&tx)?;
             tx.commit()?;
         }
@@ -330,7 +365,15 @@ fn finish_report(db: &Connection, id: ActivityId, summary: &str) -> anyhow::Resu
         FileOutcome::COMPLETED_KEYS_SQL
     );
     anyhow::ensure!(
-        db.execute(&query, rusqlite::params![super::now(), summary, id.0 as i64, FileOutcome::Failed.key()])? == 1,
+        db.execute(
+            &query,
+            rusqlite::params![
+                super::now(),
+                summary,
+                id.0 as i64,
+                FileOutcome::Failed.key()
+            ]
+        )? == 1,
         "report header was not saved"
     );
     if let Err(error) = prune_reports(db) {
@@ -378,7 +421,10 @@ fn prune_resolved(db: &Connection) -> rusqlite::Result<()> {
 }
 
 /// Finished reports of `library`, newest first.
-pub(in crate::window) fn load_reports(db: &Connection, library: &Path) -> rusqlite::Result<Vec<ActivityResult>> {
+pub(in crate::window) fn load_reports(
+    db: &Connection,
+    library: &Path,
+) -> rusqlite::Result<Vec<ActivityResult>> {
     db.prepare(
         "SELECT id,summary,finished_at,dismissed FROM operation_reports
          WHERE finished_at IS NOT NULL ORDER BY finished_at DESC,id DESC",
@@ -396,7 +442,10 @@ pub(in crate::window) fn load_reports(db: &Connection, library: &Path) -> rusqli
 }
 
 /// Unresolved, undismissed failures and the newest resolved ones.
-pub(in crate::window) fn load_failures(db: &Connection, library: &Path) -> rusqlite::Result<Vec<FailureRecord>> {
+pub(in crate::window) fn load_failures(
+    db: &Connection,
+    library: &Path,
+) -> rusqlite::Result<Vec<FailureRecord>> {
     db.prepare(
         "SELECT failure_key,path,reason,operation,kind,timestamp,unread,resolved
          FROM activity_failures
@@ -436,7 +485,10 @@ pub(in crate::window) struct ReportHeader {
     pub failed: i64,
 }
 
-pub(in crate::window) fn report_header(db: &Connection, id: ActivityId) -> rusqlite::Result<Option<ReportHeader>> {
+pub(in crate::window) fn report_header(
+    db: &Connection,
+    id: ActivityId,
+) -> rusqlite::Result<Option<ReportHeader>> {
     db.query_row(
         "SELECT kind,name,started_at,finished_at,completed,failed,
             (SELECT COUNT(*) FROM operation_report_files WHERE report_id=?1 AND outcome=?2)
@@ -528,7 +580,11 @@ mod tests {
     }
 
     fn file(path: &str, outcome: FileOutcome, reason: &str) -> ReportFile {
-        ReportFile { path: path.into(), outcome, reason: reason.into() }
+        ReportFile {
+            path: path.into(),
+            outcome,
+            reason: reason.into(),
+        }
     }
 
     fn failure(key: &str, path: &str) -> FailureRecord {
@@ -549,33 +605,71 @@ mod tests {
     fn a_finished_report_counts_its_outcomes_and_pages_its_files() {
         let mut db = catalog();
         apply(&mut db, &ReportWrite::Begin(operation(1))).unwrap();
-        apply(&mut db, &ReportWrite::Files(ActivityId(1), vec![
-            file("/photos/a.jpg", FileOutcome::Imported, ""),
-            file("/photos/b.jpg", FileOutcome::Failed, "bad data"),
-            file("/photos/c.jpg", FileOutcome::Skipped, "duplicate"),
-        ])).unwrap();
+        apply(
+            &mut db,
+            &ReportWrite::Files(
+                ActivityId(1),
+                vec![
+                    file("/photos/a.jpg", FileOutcome::Imported, ""),
+                    file("/photos/b.jpg", FileOutcome::Failed, "bad data"),
+                    file("/photos/c.jpg", FileOutcome::Skipped, "duplicate"),
+                ],
+            ),
+        )
+        .unwrap();
         // A later outcome for the same file replaces the earlier one.
-        apply(&mut db, &ReportWrite::Files(ActivityId(1), vec![
-            file("/photos/c.jpg", FileOutcome::Updated, ""),
-            file("/photos/d.jpg", FileOutcome::Skipped, "duplicate"),
-        ])).unwrap();
+        apply(
+            &mut db,
+            &ReportWrite::Files(
+                ActivityId(1),
+                vec![
+                    file("/photos/c.jpg", FileOutcome::Updated, ""),
+                    file("/photos/d.jpg", FileOutcome::Skipped, "duplicate"),
+                ],
+            ),
+        )
+        .unwrap();
         finish_report(&db, ActivityId(1), "3 photos imported").unwrap();
 
         let header = report_header(&db, ActivityId(1)).unwrap().unwrap();
-        assert_eq!((header.kind, header.completed, header.skipped, header.failed), (OperationKind::Import, 2, 1, 1));
-        assert_eq!(load_reports(&db, Path::new("/catalog/one.db")).unwrap()[0].label, "3 photos imported");
+        assert_eq!(
+            (header.kind, header.completed, header.skipped, header.failed),
+            (OperationKind::Import, 2, 1, 1)
+        );
+        assert_eq!(
+            load_reports(&db, Path::new("/catalog/one.db")).unwrap()[0].label,
+            "3 photos imported"
+        );
         assert!(report_header(&db, ActivityId(2)).unwrap().is_none());
 
         let mut paths = Vec::new();
-        let page = FileQuery { page: Some((2, 1)), ..Default::default() };
+        let page = FileQuery {
+            page: Some((2, 1)),
+            ..Default::default()
+        };
         for_each_file(&db, ActivityId(1), &page, |row| Ok(paths.push(row.path))).unwrap();
-        assert_eq!(paths, [PathBuf::from("/photos/b.jpg"), PathBuf::from("/photos/c.jpg")]);
+        assert_eq!(
+            paths,
+            [
+                PathBuf::from("/photos/b.jpg"),
+                PathBuf::from("/photos/c.jpg")
+            ]
+        );
         let mut found = Vec::new();
-        let search = FileQuery { search: "BAD".into(), ..Default::default() };
+        let search = FileQuery {
+            search: "BAD".into(),
+            ..Default::default()
+        };
         for_each_file(&db, ActivityId(1), &search, |row| Ok(found.push(row))).unwrap();
-        assert_eq!(found, [file("/photos/b.jpg", FileOutcome::Failed, "bad data")]);
+        assert_eq!(
+            found,
+            [file("/photos/b.jpg", FileOutcome::Failed, "bad data")]
+        );
         let mut skipped = 0;
-        let filter = FileQuery { outcome: Some(FileOutcome::Skipped), ..Default::default() };
+        let filter = FileQuery {
+            outcome: Some(FileOutcome::Skipped),
+            ..Default::default()
+        };
         for_each_file(&db, ActivityId(1), &filter, |_| Ok(skipped += 1)).unwrap();
         assert_eq!(skipped, 1);
     }
@@ -589,14 +683,22 @@ mod tests {
         }
         tx.execute("INSERT INTO operation_report_files(report_id,path,outcome,reason) VALUES(1,'/failed.jpg','failed','unavailable')", []).unwrap();
         tx.commit().unwrap();
-        apply(&mut db, &ReportWrite::SaveFailures(vec![FailureRecord {
-            operation: OperationKind::Import,
-            ..failure("kept", "/failed.jpg")
-        }])).unwrap();
+        apply(
+            &mut db,
+            &ReportWrite::SaveFailures(vec![FailureRecord {
+                operation: OperationKind::Import,
+                ..failure("kept", "/failed.jpg")
+            }]),
+        )
+        .unwrap();
         prune_reports(&db).unwrap();
-        let ids = db.prepare("SELECT id FROM operation_reports ORDER BY id").unwrap()
-            .query_map([], |row| row.get::<_, i64>(0)).unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        let ids = db
+            .prepare("SELECT id FROM operation_reports ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
         assert_eq!(ids.len(), 201);
         assert_eq!(ids[..2], [1, 3]);
     }
@@ -606,14 +708,25 @@ mod tests {
         let mut db = catalog();
         let library = Path::new("/catalog/one.db");
         let record = failure("one", "/photos/a.jpg");
-        apply(&mut db, &ReportWrite::SaveFailures(vec![record.clone(), failure("two", "/photos/b.jpg")])).unwrap();
+        apply(
+            &mut db,
+            &ReportWrite::SaveFailures(vec![record.clone(), failure("two", "/photos/b.jpg")]),
+        )
+        .unwrap();
         let mut loaded = load_failures(&db, library).unwrap();
         loaded.sort_by(|left, right| left.key.cmp(&right.key));
         assert_eq!(loaded[0], record);
 
         apply(&mut db, &ReportWrite::Acknowledge).unwrap();
-        assert!(load_failures(&db, library).unwrap().iter().all(|record| !record.unread));
-        apply(&mut db, &ReportWrite::ResolvePhotos(vec!["/photos/a.jpg".into()])).unwrap();
+        assert!(load_failures(&db, library)
+            .unwrap()
+            .iter()
+            .all(|record| !record.unread));
+        apply(
+            &mut db,
+            &ReportWrite::ResolvePhotos(vec!["/photos/a.jpg".into()]),
+        )
+        .unwrap();
         apply(&mut db, &ReportWrite::ClearNotifications).unwrap();
         // The resolved failure stays in history; the dismissed one is gone.
         let loaded = load_failures(&db, library).unwrap();
@@ -630,8 +743,12 @@ mod tests {
     }
 
     fn temporary_library(name: &str) -> PathBuf {
-        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let path = std::env::temp_dir().join(format!("pic-{name}-{}-{unique}.db", std::process::id()));
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("pic-{name}-{}-{unique}.db", std::process::id()));
         crate::db::open(&path).unwrap();
         path
     }
@@ -647,13 +764,32 @@ mod tests {
         let library = temporary_library("report-store");
         let recorder = SqliteRecorder::new();
         recorder.record(&library, ReportWrite::Begin(operation(7)));
-        recorder.record(&library, ReportWrite::Files(ActivityId(7), vec![file("/photos/a.jpg", FileOutcome::Imported, "")]));
-        recorder.record(&library, ReportWrite::Files(ActivityId(7), vec![file("/photos/b.jpg", FileOutcome::Failed, "bad")]));
-        recorder.record(&library, ReportWrite::Finish(ActivityId(7), "1 photo imported".into()));
+        recorder.record(
+            &library,
+            ReportWrite::Files(
+                ActivityId(7),
+                vec![file("/photos/a.jpg", FileOutcome::Imported, "")],
+            ),
+        );
+        recorder.record(
+            &library,
+            ReportWrite::Files(
+                ActivityId(7),
+                vec![file("/photos/b.jpg", FileOutcome::Failed, "bad")],
+            ),
+        );
+        recorder.record(
+            &library,
+            ReportWrite::Finish(ActivityId(7), "1 photo imported".into()),
+        );
         flush();
         assert_eq!(
             recorder.take_saved(),
-            [SavedSummary { library: library.clone(), id: ActivityId(7), summary: "1 photo imported".into() }]
+            [SavedSummary {
+                library: library.clone(),
+                id: ActivityId(7),
+                summary: "1 photo imported".into()
+            }]
         );
         assert!(recorder.take_saved().is_empty());
         let db = open(&library).unwrap();
@@ -666,18 +802,33 @@ mod tests {
     #[test]
     fn a_report_whose_files_could_not_be_saved_is_marked_incomplete() {
         let library = temporary_library("report-write-failure");
-        open(&library).unwrap().execute_batch(
-            "CREATE TRIGGER reject_report_file BEFORE INSERT ON operation_report_files
+        open(&library)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_report_file BEFORE INSERT ON operation_report_files
              BEGIN SELECT RAISE(ABORT, 'simulated report write failure'); END;",
-        ).unwrap();
+            )
+            .unwrap();
         let recorder = SqliteRecorder::new();
         recorder.record(&library, ReportWrite::Begin(operation(8)));
-        recorder.record(&library, ReportWrite::Files(ActivityId(8), vec![file("/photos/a.jpg", FileOutcome::Imported, "")]));
-        recorder.record(&library, ReportWrite::Finish(ActivityId(8), "1 photo imported".into()));
+        recorder.record(
+            &library,
+            ReportWrite::Files(
+                ActivityId(8),
+                vec![file("/photos/a.jpg", FileOutcome::Imported, "")],
+            ),
+        );
+        recorder.record(
+            &library,
+            ReportWrite::Finish(ActivityId(8), "1 photo imported".into()),
+        );
         flush();
         assert_eq!(recorder.take_saved()[0].summary, INCOMPLETE_FILES);
         let db = open(&library).unwrap();
-        assert_eq!(load_reports(&db, &library).unwrap()[0].label, INCOMPLETE_FILES);
+        assert_eq!(
+            load_reports(&db, &library).unwrap()[0].label,
+            INCOMPLETE_FILES
+        );
         drop(db);
         remove_library(&library);
     }
@@ -687,7 +838,10 @@ mod tests {
         let recorder = SqliteRecorder::new();
         let missing = std::env::temp_dir().join(format!("pic-missing-{}.db", std::process::id()));
         recorder.record(&missing, ReportWrite::Finish(ActivityId(9), "done".into()));
-        recorder.record(Path::new(""), ReportWrite::Finish(ActivityId(10), "done".into()));
+        recorder.record(
+            Path::new(""),
+            ReportWrite::Finish(ActivityId(10), "done".into()),
+        );
         flush();
         let mut saved = recorder.take_saved();
         saved.sort_by_key(|saved| saved.id);

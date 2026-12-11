@@ -63,7 +63,12 @@ pub fn rule_fields() -> Vec<Field> {
 
 pub fn operators(field: Field) -> &'static [RuleOp] {
     if field.ranged() {
-        &[RuleOp::AnyOf, RuleOp::Between, RuleOp::AtLeast, RuleOp::AtMost]
+        &[
+            RuleOp::AnyOf,
+            RuleOp::Between,
+            RuleOp::AtLeast,
+            RuleOp::AtMost,
+        ]
     } else {
         &[RuleOp::AnyOf]
     }
@@ -263,7 +268,10 @@ pub fn present_rules_dialog(
     let page = adw::PreferencesPage::new();
     let name = spec.name.as_ref().map(|text| {
         let group = adw::PreferencesGroup::new();
-        let row = adw::EntryRow::builder().title("Album name").text(text).build();
+        let row = adw::EntryRow::builder()
+            .title("Album name")
+            .text(text)
+            .build();
         group.add(&row);
         page.add(&group);
         row
@@ -388,9 +396,7 @@ impl Editor {
         let conditions = self.conditions.borrow();
         rule_fields()
             .into_iter()
-            .filter(|field| {
-                Some(*field) == keep || !conditions.iter().any(|c| c.field == *field)
-            })
+            .filter(|field| Some(*field) == keep || !conditions.iter().any(|c| c.field == *field))
             .collect()
     }
 
@@ -561,7 +567,11 @@ impl Editor {
         button: &gtk::MenuButton,
     ) -> gtk::Popover {
         const SHOWN: usize = 300;
-        let mut choices = filters::facets(&self.connection.borrow(), &db::BrowseScope::default(), field)
+        let mut choices = filters::facets(
+            &self.connection.borrow(),
+            &db::BrowseScope::default(),
+            field,
+        )
         .unwrap_or_default()
         .into_iter()
         .map(|facet| (facet.value, Some(facet.count)))
@@ -604,7 +614,9 @@ impl Editor {
             let choices = choices.clone();
             let button = button.downgrade();
             Rc::new(move |query: &str| {
-                let Some(editor) = editor.upgrade() else { return };
+                let Some(editor) = editor.upgrade() else {
+                    return;
+                };
                 while let Some(child) = list.first_child() {
                     list.remove(&child);
                 }
@@ -792,7 +804,10 @@ mod tests {
             ..Default::default()
         };
         let conditions = conditions_from_rules(&rules);
-        assert_eq!(conditions, vec![values(Field::Rating, &["1", "2", "3", "4", "5"])]);
+        assert_eq!(
+            conditions,
+            vec![values(Field::Rating, &["1", "2", "3", "4", "5"])]
+        );
         // Saving it again matches the same photos through the Rating field.
         let saved = rules_from_conditions(&conditions).unwrap();
         assert!(saved.rating.is_empty());
@@ -809,7 +824,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(conditions_from_rules(&both), vec![values(Field::Rating, &["4"])]);
+        assert_eq!(
+            conditions_from_rules(&both),
+            vec![values(Field::Rating, &["4"])]
+        );
     }
 
     #[test]
@@ -874,7 +892,10 @@ mod tests {
             )
             .unwrap();
         let connection = Rc::new(RefCell::new(connection));
-        let window = adw::ApplicationWindow::builder().default_width(900).default_height(700).build();
+        let window = adw::ApplicationWindow::builder()
+            .default_width(900)
+            .default_height(700)
+            .build();
         window.present();
         let saved: Rc<RefCell<Option<(String, AlbumRules)>>> = Rc::default();
         let saved_in = saved.clone();
@@ -888,7 +909,10 @@ mod tests {
                 accept_label: "Save",
                 notice: Some("Online, offline and corrupt photo filters cannot be saved.".into()),
             },
-            Some(&AlbumRules { rating: "stars".into(), ..Default::default() }),
+            Some(&AlbumRules {
+                rating: "stars".into(),
+                ..Default::default()
+            }),
             Rc::new(move |name, rules| {
                 saved_in.replace(Some((name.to_string(), rules.clone())));
                 Ok(())
@@ -912,7 +936,11 @@ mod tests {
             .iter()
             .find(|button| button.tooltip_text().as_deref() == Some("Remove condition"))
             .unwrap();
-        let save = buttons.iter().find(|button| button.label().as_deref() == Some("Save")).unwrap().clone();
+        let save = buttons
+            .iter()
+            .find(|button| button.label().as_deref() == Some("Save"))
+            .unwrap()
+            .clone();
         assert!(save.is_sensitive());
 
         // Removing the only condition leaves nothing to save.
@@ -932,12 +960,18 @@ mod tests {
             .iter()
             .find(|drop| drop.tooltip_text().as_deref() == Some("Metadata field"))
             .unwrap();
-        let rating = rule_fields().iter().position(|f| *f == Field::Rating).unwrap();
+        let rating = rule_fields()
+            .iter()
+            .position(|f| *f == Field::Rating)
+            .unwrap();
         field.set_selected(rating as u32);
         settle();
         let mut menus = Vec::<gtk::MenuButton>::new();
         descendants(&root, &mut menus);
-        let values = menus.iter().find(|menu| menu.has_css_class("smart-album-values")).unwrap();
+        let values = menus
+            .iter()
+            .find(|menu| menu.has_css_class("smart-album-values"))
+            .unwrap();
         values.popup();
         settle();
         let popover = values.popover().unwrap();
@@ -956,6 +990,9 @@ mod tests {
         settle();
         let (name, rules) = saved.borrow().clone().unwrap();
         assert_eq!(name, "Rated");
-        assert_eq!(rules.categories[&Field::Rating].values, vec!["5".to_string()]);
+        assert_eq!(
+            rules.categories[&Field::Rating].values,
+            vec!["5".to_string()]
+        );
     }
 }

@@ -10,9 +10,9 @@ mod operation;
 mod report_store;
 mod view;
 pub(crate) use operation::{ActivityChange, ActivityState, Operation};
-pub(crate) use report_store::shutdown as shutdown_persistence;
 #[cfg(test)]
 pub(super) use report_store::flush as flush_report_writes;
+pub(crate) use report_store::shutdown as shutdown_persistence;
 pub(super) use report_store::{
     for_each_file, load_failures, load_reports, open as open_reports, report_header, FileQuery,
     ReportHeader,
@@ -130,9 +130,16 @@ pub(super) fn failure_kind_for_reason(reason: &str) -> FailureKind {
     let lower = reason.to_lowercase();
     if lower.contains("offline") || lower.contains("not mounted") {
         FailureKind::Offline
-    } else if lower.contains("no such file") || lower.contains("not found") || lower.contains("missing") {
+    } else if lower.contains("no such file")
+        || lower.contains("not found")
+        || lower.contains("missing")
+    {
         FailureKind::Missing
-    } else if lower.contains("corrupt") || lower.contains("decode") || lower.contains("invalid image") || lower.contains("bad data") {
+    } else if lower.contains("corrupt")
+        || lower.contains("decode")
+        || lower.contains("invalid image")
+        || lower.contains("bad data")
+    {
         FailureKind::Corrupt
     } else if lower.contains("cancel") {
         FailureKind::Cancelled
@@ -192,7 +199,11 @@ impl LibraryActivity {
     }
 
     fn set_result_label(&mut self, id: ActivityId, label: &str) {
-        for result in self.results.iter_mut().chain(self.report_history.iter_mut()) {
+        for result in self
+            .results
+            .iter_mut()
+            .chain(self.report_history.iter_mut())
+        {
             if result.id == id {
                 result.label = label.to_owned();
             }
@@ -200,7 +211,9 @@ impl LibraryActivity {
     }
 
     fn resolve(&mut self, key: &str) -> bool {
-        let Some(record) = self.failures.get_mut(key) else { return false };
+        let Some(record) = self.failures.get_mut(key) else {
+            return false;
+        };
         record.resolved = true;
         record.unread = false;
         self.trim_resolved_history();
@@ -314,13 +327,14 @@ impl ActivityManager {
 
     fn finish_with_summary(&mut self, id: ActivityId, summary: &str) -> Option<ActiveOperation> {
         let operation = self.active.remove(&id)?;
-        self.library_mut(&operation.library).push_result(ActivityResult {
-            id,
-            library: operation.library.clone(),
-            label: summary.to_owned(),
-            finished_at: now(),
-            dismissed: false,
-        });
+        self.library_mut(&operation.library)
+            .push_result(ActivityResult {
+                id,
+                library: operation.library.clone(),
+                label: summary.to_owned(),
+                finished_at: now(),
+                dismissed: false,
+            });
         Some(operation)
     }
 
@@ -338,11 +352,13 @@ impl ActivityManager {
     }
 
     pub fn results(&self, library: &Path) -> Vec<&ActivityResult> {
-        self.library(library).map_or_else(Vec::new, |library| library.results.iter().collect())
+        self.library(library)
+            .map_or_else(Vec::new, |library| library.results.iter().collect())
     }
 
     pub fn report_history(&self, library: &Path) -> Vec<&ActivityResult> {
-        self.library(library).map_or_else(Vec::new, |library| library.report_history.iter().collect())
+        self.library(library)
+            .map_or_else(Vec::new, |library| library.report_history.iter().collect())
     }
 
     fn fail(
@@ -382,12 +398,18 @@ impl ActivityManager {
 
     /// Resolve one failure of `library`; false if it holds none with `key`.
     fn resolve(&mut self, library: &Path, key: &str) -> bool {
-        self.libraries.get_mut(library).is_some_and(|library| library.resolve(key))
+        self.libraries
+            .get_mut(library)
+            .is_some_and(|library| library.resolve(key))
     }
 
     fn acknowledge(&mut self, library: &Path) {
         if let Some(library) = self.libraries.get_mut(library) {
-            for record in library.failures.values_mut().filter(|record| !record.resolved) {
+            for record in library
+                .failures
+                .values_mut()
+                .filter(|record| !record.resolved)
+            {
                 record.unread = false;
             }
         }
@@ -395,7 +417,11 @@ impl ActivityManager {
 
     pub fn unread_count(&self, library: &Path) -> usize {
         self.library(library).map_or(0, |library| {
-            library.failures.values().filter(|record| record.unread && !record.resolved).count()
+            library
+                .failures
+                .values()
+                .filter(|record| record.unread && !record.resolved)
+                .count()
         })
     }
 
@@ -421,16 +447,23 @@ impl ActivityManager {
     }
 
     pub fn failures(&self, library: &Path) -> Vec<&FailureRecord> {
-        self.library(library).map_or_else(Vec::new, |library| library.failures.values().collect())
+        self.library(library)
+            .map_or_else(Vec::new, |library| library.failures.values().collect())
     }
 }
 
 // Keep each state transition and its durable write on the same recording seam.
 impl ActivityManager {
-    fn begin_recorded(&mut self, library: PathBuf, kind: OperationKind, label: String) -> ActivityId {
+    fn begin_recorded(
+        &mut self,
+        library: PathBuf,
+        kind: OperationKind,
+        label: String,
+    ) -> ActivityId {
         let id = self.begin(library.clone(), kind, label);
         if let Some(operation) = self.operation(id) {
-            self.recorder.record(&library, ReportWrite::Begin(operation.clone()));
+            self.recorder
+                .record(&library, ReportWrite::Begin(operation.clone()));
         }
         id
     }
@@ -441,7 +474,10 @@ impl ActivityManager {
     fn finish_recorded(&mut self, id: ActivityId, summary: &str) -> Option<ActiveOperation> {
         let operation = self.finish_with_summary(id, "Saving report…")?;
         self.saving.insert(id);
-        self.recorder.record(&operation.library, ReportWrite::Finish(id, summary.to_owned()));
+        self.recorder.record(
+            &operation.library,
+            ReportWrite::Finish(id, summary.to_owned()),
+        );
         Some(operation)
     }
 
@@ -466,34 +502,73 @@ impl ActivityManager {
     fn record_files(&self, id: ActivityId, files: Vec<ReportFile>) {
         if let Some(operation) = self.operation(id) {
             if !files.is_empty() {
-                self.recorder.record(&operation.library, ReportWrite::Files(id, files));
+                self.recorder
+                    .record(&operation.library, ReportWrite::Files(id, files));
             }
         }
     }
 
     fn record_file(&mut self, id: ActivityId, file: ReportFile) -> bool {
-        let Some(operation) = self.operation(id).cloned() else { return false; };
+        let Some(operation) = self.operation(id).cloned() else {
+            return false;
+        };
         let failed = file.outcome.is_failed();
         if failed {
-            let record = self.fail(operation.library.clone(), file.path.clone(), file.reason.clone(),
-                operation.kind, failure_kind_for_reason(&file.reason)).clone();
-            self.recorder.record(&operation.library, ReportWrite::SaveFailures(vec![record]));
+            let record = self
+                .fail(
+                    operation.library.clone(),
+                    file.path.clone(),
+                    file.reason.clone(),
+                    operation.kind,
+                    failure_kind_for_reason(&file.reason),
+                )
+                .clone();
+            self.recorder
+                .record(&operation.library, ReportWrite::SaveFailures(vec![record]));
         }
-        self.recorder.record(&operation.library, ReportWrite::Files(id, vec![file]));
+        self.recorder
+            .record(&operation.library, ReportWrite::Files(id, vec![file]));
         failed
     }
 
-    fn fail_recorded(&mut self, library: PathBuf, path: PathBuf, reason: String,
-        operation: OperationKind, kind: FailureKind, report_id: Option<ActivityId>) {
-        let record = self.fail(library.clone(), path.clone(), reason.clone(), operation, kind).clone();
-        self.recorder.record(&library, ReportWrite::SaveFailures(vec![record]));
+    fn fail_recorded(
+        &mut self,
+        library: PathBuf,
+        path: PathBuf,
+        reason: String,
+        operation: OperationKind,
+        kind: FailureKind,
+        report_id: Option<ActivityId>,
+    ) {
+        let record = self
+            .fail(
+                library.clone(),
+                path.clone(),
+                reason.clone(),
+                operation,
+                kind,
+            )
+            .clone();
+        self.recorder
+            .record(&library, ReportWrite::SaveFailures(vec![record]));
         if let Some(id) = report_id {
-            self.record_files(id, vec![ReportFile { path, outcome: FileOutcome::Failed, reason }]);
+            self.record_files(
+                id,
+                vec![ReportFile {
+                    path,
+                    outcome: FileOutcome::Failed,
+                    reason,
+                }],
+            );
         }
     }
 
-    fn resolve_recorded(&mut self, library: &std::path::Path, path: &std::path::Path,
-        operation: OperationKind) {
+    fn resolve_recorded(
+        &mut self,
+        library: &std::path::Path,
+        path: &std::path::Path,
+        operation: OperationKind,
+    ) {
         let key = failure_key(library, path, &operation);
         self.resolve(library, &key);
         self.recorder.record(library, ReportWrite::Resolve(key));
@@ -508,7 +583,8 @@ impl ActivityManager {
                 self.resolve(library, &failure_key(library, path, &operation));
             }
         }
-        self.recorder.record(library, ReportWrite::ResolvePhotos(paths.to_vec()));
+        self.recorder
+            .record(library, ReportWrite::ResolvePhotos(paths.to_vec()));
     }
 
     fn acknowledge_recorded(&mut self, library: &std::path::Path) {
@@ -519,7 +595,8 @@ impl ActivityManager {
     fn clear_messages_recorded(&mut self, library: &std::path::Path) {
         self.clear_messages(library);
         self.recorder.record(library, ReportWrite::DismissReports);
-        self.recorder.record(library, ReportWrite::ClearNotifications);
+        self.recorder
+            .record(library, ReportWrite::ClearNotifications);
     }
 
     fn clear_history_recorded(&mut self, library: &std::path::Path) {
@@ -557,33 +634,59 @@ mod tests {
     fn a_finished_report_says_saving_until_the_recorder_answers() {
         let (mut manager, recorder) = manager();
         let library = PathBuf::from("/catalog/one.db");
-        let id = manager.begin_recorded(library.clone(), OperationKind::Import, "Import photos".into());
-        assert!(manager.record_file(id, ReportFile {
-            path: "/photos/b.jpg".into(), outcome: FileOutcome::Failed, reason: "bad data".into(),
-        }));
+        let id = manager.begin_recorded(
+            library.clone(),
+            OperationKind::Import,
+            "Import photos".into(),
+        );
+        assert!(manager.record_file(
+            id,
+            ReportFile {
+                path: "/photos/b.jpg".into(),
+                outcome: FileOutcome::Failed,
+                reason: "bad data".into(),
+            }
+        ));
         manager.finish_recorded(id, "1 photo imported").unwrap();
         assert_eq!(manager.results(&library)[0].label, "Saving report…");
         assert!(manager.saving_reports());
         assert!(manager.apply_saved_reports());
         assert_eq!(manager.results(&library)[0].label, "1 photo imported");
-        assert_eq!(manager.report_history(&library)[0].label, "1 photo imported");
+        assert_eq!(
+            manager.report_history(&library)[0].label,
+            "1 photo imported"
+        );
         assert!(!manager.saving_reports() && !manager.apply_saved_reports());
-        let writes = recorder.writes.borrow().iter().map(|(path, write)| {
-            assert_eq!(path, &library);
-            std::mem::discriminant(write)
-        }).collect::<Vec<_>>();
-        assert_eq!(writes, [
-            std::mem::discriminant(&ReportWrite::Begin(manager_operation(id))),
-            std::mem::discriminant(&ReportWrite::SaveFailures(Vec::new())),
-            std::mem::discriminant(&ReportWrite::Files(id, Vec::new())),
-            std::mem::discriminant(&ReportWrite::Finish(id, String::new())),
-        ]);
+        let writes = recorder
+            .writes
+            .borrow()
+            .iter()
+            .map(|(path, write)| {
+                assert_eq!(path, &library);
+                std::mem::discriminant(write)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            writes,
+            [
+                std::mem::discriminant(&ReportWrite::Begin(manager_operation(id))),
+                std::mem::discriminant(&ReportWrite::SaveFailures(Vec::new())),
+                std::mem::discriminant(&ReportWrite::Files(id, Vec::new())),
+                std::mem::discriminant(&ReportWrite::Finish(id, String::new())),
+            ]
+        );
     }
 
     fn manager_operation(id: ActivityId) -> ActiveOperation {
         ActiveOperation {
-            id, library: PathBuf::new(), kind: OperationKind::Import, label: String::new(),
-            started_at: 0, completed: 0, total: None, failed: 0,
+            id,
+            library: PathBuf::new(),
+            kind: OperationKind::Import,
+            label: String::new(),
+            started_at: 0,
+            completed: 0,
+            total: None,
+            failed: 0,
         }
     }
 
@@ -599,7 +702,12 @@ mod tests {
         assert!(manager.results(&library).is_empty());
         assert!(manager.report_history(&library)[0].dismissed);
         assert_eq!(
-            recorder.writes.borrow().iter().map(|(_, write)| write.clone()).collect::<Vec<_>>(),
+            recorder
+                .writes
+                .borrow()
+                .iter()
+                .map(|(_, write)| write.clone())
+                .collect::<Vec<_>>(),
             [ReportWrite::DismissReports, ReportWrite::ClearNotifications]
         );
 
@@ -616,10 +724,22 @@ mod tests {
         let path = PathBuf::from("/photos/broken.jpg");
         let (mut manager, _) = manager();
         let first = manager
-            .fail(lib.clone(), path.clone(), "bad image".into(), OperationKind::Import, FailureKind::Corrupt)
+            .fail(
+                lib.clone(),
+                path.clone(),
+                "bad image".into(),
+                OperationKind::Import,
+                FailureKind::Corrupt,
+            )
             .key
             .clone();
-        manager.fail(lib.clone(), path, "still bad".into(), OperationKind::Import, FailureKind::Corrupt);
+        manager.fail(
+            lib.clone(),
+            path,
+            "still bad".into(),
+            OperationKind::Import,
+            FailureKind::Corrupt,
+        );
         assert_eq!(manager.failures(&lib).len(), 1);
         assert_eq!(manager.unread_count(&lib), 1);
         manager.acknowledge(&lib);
@@ -633,10 +753,19 @@ mod tests {
     #[test]
     fn each_library_keeps_its_own_recent_results_and_clearing_one_leaves_the_other() {
         let (mut manager, _) = manager();
-        let (one, two) = (PathBuf::from("/catalog/one.db"), PathBuf::from("/catalog/two.db"));
+        let (one, two) = (
+            PathBuf::from("/catalog/one.db"),
+            PathBuf::from("/catalog/two.db"),
+        );
         let kept = manager.begin(one.clone(), OperationKind::Import, "Import".into());
         manager.finish(kept);
-        manager.fail(one.clone(), "/photos/a.jpg".into(), "bad".into(), OperationKind::Import, FailureKind::Corrupt);
+        manager.fail(
+            one.clone(),
+            "/photos/a.jpg".into(),
+            "bad".into(),
+            OperationKind::Import,
+            FailureKind::Corrupt,
+        );
         for _ in 0..20 {
             let id = manager.begin(two.clone(), OperationKind::Export, "Export".into());
             manager.finish(id);
@@ -646,14 +775,21 @@ mod tests {
         assert_eq!(manager.report_history(&two).len(), 20);
         manager.clear_history(&two);
         assert!(manager.report_history(&two).is_empty());
-        assert_eq!((manager.results(&one).len(), manager.unread_count(&one)), (1, 1));
+        assert_eq!(
+            (manager.results(&one).len(), manager.unread_count(&one)),
+            (1, 1)
+        );
     }
 
     #[test]
     fn concurrent_operations_and_libraries_are_isolated() {
         let (mut manager, _) = manager();
         let a = manager.begin("a".into(), OperationKind::Import, "Import".into());
-        let b = manager.begin("a".into(), OperationKind::ThumbnailGeneration, "Previews".into());
+        let b = manager.begin(
+            "a".into(),
+            OperationKind::ThumbnailGeneration,
+            "Previews".into(),
+        );
         let c = manager.begin("b".into(), OperationKind::LibraryRefresh, "Refresh".into());
         manager.update(a, 4, Some(10), 0);
         manager.update(b, 9, Some(20), 2);

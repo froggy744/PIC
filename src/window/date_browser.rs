@@ -1,10 +1,10 @@
+use crate::photo_object::PhotoObject;
 use chrono::Datelike;
-use gtk4 as gtk;
 use gtk::prelude::*;
+use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use crate::photo_object::PhotoObject;
 
 /// The calendar bucket used by the existing capture-date presentation.
 pub(super) fn capture_month(value: Option<&str>) -> Option<(i32, u32)> {
@@ -13,15 +13,22 @@ pub(super) fn capture_month(value: Option<&str>) -> Option<(i32, u32)> {
 }
 
 /// Photo indices grouped by year and month. Unknown dates remain selectable.
-pub(super) fn buckets<'a>(dates: impl IntoIterator<Item = Option<&'a str>>) -> BTreeMap<Option<(i32, u32)>, Vec<usize>> {
+pub(super) fn buckets<'a>(
+    dates: impl IntoIterator<Item = Option<&'a str>>,
+) -> BTreeMap<Option<(i32, u32)>, Vec<usize>> {
     let mut buckets = BTreeMap::new();
     for (index, date) in dates.into_iter().enumerate() {
-        buckets.entry(capture_month(date)).or_insert_with(Vec::new).push(index);
+        buckets
+            .entry(capture_month(date))
+            .or_insert_with(Vec::new)
+            .push(index);
     }
     buckets
 }
 
-fn year_groups(groups: &BTreeMap<Option<(i32, u32)>, Vec<usize>>) -> Vec<(Option<i32>, usize, usize)> {
+fn year_groups(
+    groups: &BTreeMap<Option<(i32, u32)>, Vec<usize>>,
+) -> Vec<(Option<i32>, usize, usize)> {
     let mut years = BTreeMap::<i32, (usize, usize)>::new();
     for (key, indices) in groups {
         if let Some((year, _)) = key {
@@ -32,9 +39,15 @@ fn year_groups(groups: &BTreeMap<Option<(i32, u32)>, Vec<usize>>) -> Vec<(Option
             }
         }
     }
-    let mut result = years.into_iter().rev().map(|(year, (cover, count))| (Some(year), cover, count)).collect::<Vec<_>>();
+    let mut result = years
+        .into_iter()
+        .rev()
+        .map(|(year, (cover, count))| (Some(year), cover, count))
+        .collect::<Vec<_>>();
     if let Some(indices) = groups.get(&None) {
-        if let Some(&first) = indices.first() { result.push((None, first, indices.len())); }
+        if let Some(&first) = indices.first() {
+            result.push((None, first, indices.len()));
+        }
     }
     result
 }
@@ -71,7 +84,11 @@ enum BrowserLevel {
 }
 
 impl DateBrowser {
-    pub(super) fn new(on_month: Rc<dyn Fn(Option<(i32, u32)>)>, on_overview: Rc<dyn Fn()>, on_exit: Rc<dyn Fn()>) -> Self {
+    pub(super) fn new(
+        on_month: Rc<dyn Fn(Option<(i32, u32)>)>,
+        on_overview: Rc<dyn Fn()>,
+        on_exit: Rc<dyn Fn()>,
+    ) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.set_vexpand(true);
         let breadcrumbs = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -91,14 +108,36 @@ impl DateBrowser {
         tiles.set_margin_end(20);
         tiles.set_margin_top(12);
         tiles.set_margin_bottom(20);
-        let scroll = gtk::ScrolledWindow::builder().vexpand(true).child(&tiles).build();
+        let scroll = gtk::ScrolledWindow::builder()
+            .vexpand(true)
+            .child(&tiles)
+            .build();
         root.append(&breadcrumbs);
         root.append(&scroll);
-        Self(Rc::new(BrowserInner { root, breadcrumbs, scroll, tiles, photos: RefCell::new(Vec::new()), groups: RefCell::new(BTreeMap::new()), level: Cell::new(BrowserLevel::Years), forward: RefCell::new(Vec::new()), descending: Cell::new(true), sort_field: Cell::new(super::SortField::DateTaken), tile_width: Cell::new(180), on_month, on_overview, on_exit }))
+        Self(Rc::new(BrowserInner {
+            root,
+            breadcrumbs,
+            scroll,
+            tiles,
+            photos: RefCell::new(Vec::new()),
+            groups: RefCell::new(BTreeMap::new()),
+            level: Cell::new(BrowserLevel::Years),
+            forward: RefCell::new(Vec::new()),
+            descending: Cell::new(true),
+            sort_field: Cell::new(super::SortField::DateTaken),
+            tile_width: Cell::new(180),
+            on_month,
+            on_overview,
+            on_exit,
+        }))
     }
 
-    pub(super) fn root(&self) -> &gtk::Box { &self.0.root }
-    pub(super) fn is_overview_visible(&self) -> bool { self.0.scroll.is_visible() }
+    pub(super) fn root(&self) -> &gtk::Box {
+        &self.0.root
+    }
+    pub(super) fn is_overview_visible(&self) -> bool {
+        self.0.scroll.is_visible()
+    }
     /// Called whenever the overview is shown or hidden.
     pub(super) fn connect_overview_visible(&self, f: impl Fn() + 'static) {
         self.0.scroll.connect_visible_notify(move |_| f());
@@ -108,12 +147,20 @@ impl DateBrowser {
         // Entering or resuming the browser starts a new history.
         self.0.forward.borrow_mut().clear();
         let dates = photos.iter().map(PhotoObject::taken_at).collect::<Vec<_>>();
-        self.0.groups.replace(buckets(dates.iter().map(|date| date.as_deref())));
+        self.0
+            .groups
+            .replace(buckets(dates.iter().map(|date| date.as_deref())));
         self.0.photos.replace(photos.to_vec());
     }
 
     pub(super) fn indices(&self, bucket: Option<(i32, u32)>) -> Vec<usize> {
-        let mut indices = self.0.groups.borrow().get(&bucket).cloned().unwrap_or_default();
+        let mut indices = self
+            .0
+            .groups
+            .borrow()
+            .get(&bucket)
+            .cloned()
+            .unwrap_or_default();
         let photos = self.0.photos.borrow();
         let field = self.0.sort_field.get();
         indices.sort_by(|&left, &right| {
@@ -121,23 +168,39 @@ impl DateBrowser {
             let b = &photos[right];
             let order = match field {
                 super::SortField::DateTaken => {
-                    let a = a.taken_at().and_then(|date| crate::grid::parse_photo_date(&date)).map(|date| date.timestamp_millis());
-                    let b = b.taken_at().and_then(|date| crate::grid::parse_photo_date(&date)).map(|date| date.timestamp_millis());
+                    let a = a
+                        .taken_at()
+                        .and_then(|date| crate::grid::parse_photo_date(&date))
+                        .map(|date| date.timestamp_millis());
+                    let b = b
+                        .taken_at()
+                        .and_then(|date| crate::grid::parse_photo_date(&date))
+                        .map(|date| date.timestamp_millis());
                     a.cmp(&b)
                 }
                 super::SortField::DateAdded => a.mtime().cmp(&b.mtime()),
                 super::SortField::Rating => a.rating().cmp(&b.rating()),
-                super::SortField::Name => std::path::Path::new(&a.path()).file_name().cmp(&std::path::Path::new(&b.path()).file_name()),
+                super::SortField::Name => std::path::Path::new(&a.path())
+                    .file_name()
+                    .cmp(&std::path::Path::new(&b.path()).file_name()),
                 super::SortField::FileSize => a.size_bytes().cmp(&b.size_bytes()),
-                super::SortField::Dimensions => (a.width() * a.height()).cmp(&(b.width() * b.height())),
+                super::SortField::Dimensions => {
+                    (a.width() * a.height()).cmp(&(b.width() * b.height()))
+                }
             };
-            let order = if self.0.descending.get() { order.reverse() } else { order };
+            let order = if self.0.descending.get() {
+                order.reverse()
+            } else {
+                order
+            };
             order.then_with(|| a.path().to_lowercase().cmp(&b.path().to_lowercase()))
         });
         indices
     }
 
-    pub(super) fn is_photo_view(&self) -> bool { matches!(self.0.level.get(), BrowserLevel::Photos(_)) }
+    pub(super) fn is_photo_view(&self) -> bool {
+        matches!(self.0.level.get(), BrowserLevel::Photos(_))
+    }
     pub(super) fn current_bucket(&self) -> Option<Option<(i32, u32)>> {
         match self.0.level.get() {
             BrowserLevel::Photos(bucket) => Some(bucket),
@@ -146,15 +209,20 @@ impl DateBrowser {
     }
 
     pub(super) fn resume_month(&self, bucket: Option<(i32, u32)>) {
-        if let Some((year, _)) = bucket { self.show_months(year); }
-        else { self.show_years(); }
+        if let Some((year, _)) = bucket {
+            self.show_months(year);
+        } else {
+            self.show_years();
+        }
         self.open_month(bucket);
     }
 
     pub(super) fn set_photo_sort(&self, field: super::SortField, descending: bool) {
         self.0.sort_field.set(field);
         self.0.descending.set(descending);
-        if let BrowserLevel::Photos(bucket) = self.0.level.get() { (self.0.on_month)(bucket); }
+        if let BrowserLevel::Photos(bucket) = self.0.level.get() {
+            (self.0.on_month)(bucket);
+        }
     }
 
     pub(super) fn set_descending(&self, descending: bool) {
@@ -197,8 +265,11 @@ impl DateBrowser {
                 if let Some(inner) = weak.upgrade() {
                     let browser = DateBrowser(inner);
                     browser.0.forward.borrow_mut().clear();
-                    if let Some(year) = year { browser.show_months(year); }
-                    else { browser.open_month(None); }
+                    if let Some(year) = year {
+                        browser.show_months(year);
+                    } else {
+                        browser.open_month(None);
+                    }
                 }
             });
         }
@@ -212,17 +283,24 @@ impl DateBrowser {
         self.clear_tiles();
         self.0.scroll.set_visible(true);
         let groups = self.0.groups.borrow();
-        let months = groups.iter().filter_map(|(key, indices)| {
-            let Some((group_year, month)) = key else { return None; };
-            (*group_year == year).then_some((*month, indices))
-        }).collect::<Vec<_>>();
+        let months = groups
+            .iter()
+            .filter_map(|(key, indices)| {
+                let Some((group_year, month)) = key else {
+                    return None;
+                };
+                (*group_year == year).then_some((*month, indices))
+            })
+            .collect::<Vec<_>>();
         let months: Box<dyn Iterator<Item = (u32, &Vec<usize>)>> = if self.0.descending.get() {
             Box::new(months.into_iter().rev())
         } else {
             Box::new(months.into_iter())
         };
         for (month, indices) in months {
-            let Some(&cover) = indices.first() else { continue; };
+            let Some(&cover) = indices.first() else {
+                continue;
+            };
             let weak = Rc::downgrade(&self.0);
             self.add_tile(month_name(month), cover, indices.len(), move || {
                 if let Some(inner) = weak.upgrade() {
@@ -260,7 +338,9 @@ impl DateBrowser {
     /// Return to the level `back` last left (mouse Forward). `false` when
     /// there is none.
     pub(super) fn forward(&self) -> bool {
-        let Some(level) = self.0.forward.borrow_mut().pop() else { return false; };
+        let Some(level) = self.0.forward.borrow_mut().pop() else {
+            return false;
+        };
         match level {
             BrowserLevel::Years => self.show_years(),
             BrowserLevel::Months(year) => self.show_months(year),
@@ -275,11 +355,15 @@ impl DateBrowser {
     }
 
     fn clear_tiles(&self) {
-        while let Some(child) = self.0.tiles.first_child() { self.0.tiles.remove(&child); }
+        while let Some(child) = self.0.tiles.first_child() {
+            self.0.tiles.remove(&child);
+        }
     }
 
     fn breadcrumbs(&self, year: Option<i32>, month: Option<Option<(i32, u32)>>) {
-        while let Some(child) = self.0.breadcrumbs.first_child() { self.0.breadcrumbs.remove(&child); }
+        while let Some(child) = self.0.breadcrumbs.first_child() {
+            self.0.breadcrumbs.remove(&child);
+        }
         let all = gtk::Button::with_label("All Photos");
         all.add_css_class("flat");
         let weak = Rc::downgrade(&self.0);
@@ -349,8 +433,15 @@ impl DateBrowser {
             let source = photo.path();
             let mtime = (photo.mtime() > 0).then_some(photo.mtime());
             let size = (photo.size_bytes() > 0).then_some(photo.size_bytes());
-            if let Some(path) = photo.cached_thumbnail_path().map(std::path::PathBuf::from)
-                .or_else(|| crate::thumbnail::existing_cache_path(&source, mtime, size).ok().flatten()) {
+            if let Some(path) = photo
+                .cached_thumbnail_path()
+                .map(std::path::PathBuf::from)
+                .or_else(|| {
+                    crate::thumbnail::existing_cache_path(&source, mtime, size)
+                        .ok()
+                        .flatten()
+                })
+            {
                 picture.set_filename(Some(path));
             } else if !source.is_empty() {
                 // Request only the cover, through the same deduplicated worker
@@ -360,13 +451,18 @@ impl DateBrowser {
                 for delay in [2, 8] {
                     let picture = picture.downgrade();
                     let source = source.clone();
-                    glib::timeout_add_local_once(std::time::Duration::from_secs(delay), move || {
-                        if let Some(picture) = picture.upgrade() {
-                            if let Ok(Some(path)) = crate::thumbnail::existing_cache_path(&source, mtime, size) {
-                                picture.set_filename(Some(path));
+                    glib::timeout_add_local_once(
+                        std::time::Duration::from_secs(delay),
+                        move || {
+                            if let Some(picture) = picture.upgrade() {
+                                if let Ok(Some(path)) =
+                                    crate::thumbnail::existing_cache_path(&source, mtime, size)
+                                {
+                                    picture.set_filename(Some(path));
+                                }
                             }
-                        }
-                    });
+                        },
+                    );
                 }
             }
         }
@@ -376,7 +472,10 @@ impl DateBrowser {
         title.set_xalign(0.0);
         title.add_css_class("heading");
         column.append(&title);
-        let count = gtk::Label::new(Some(&format!("{count} {}", if count == 1 { "photo" } else { "photos" })));
+        let count = gtk::Label::new(Some(&format!(
+            "{count} {}",
+            if count == 1 { "photo" } else { "photos" }
+        )));
         count.set_xalign(0.0);
         count.add_css_class("dim-label");
         column.append(&count);
@@ -388,8 +487,19 @@ impl DateBrowser {
 
 fn month_name(month: u32) -> &'static str {
     match month {
-        1 => "January", 2 => "February", 3 => "March", 4 => "April", 5 => "May", 6 => "June",
-        7 => "July", 8 => "August", 9 => "September", 10 => "October", 11 => "November", 12 => "December", _ => "Unknown Date",
+        1 => "January",
+        2 => "February",
+        3 => "March",
+        4 => "April",
+        5 => "May",
+        6 => "June",
+        7 => "July",
+        8 => "August",
+        9 => "September",
+        10 => "October",
+        11 => "November",
+        12 => "December",
+        _ => "Unknown Date",
     }
 }
 
@@ -399,7 +509,13 @@ mod tests {
 
     #[test]
     fn groups_capture_dates_and_keeps_unknown_photos() {
-        let buckets = buckets([Some("2026-03-01 12:00:00"), Some("2026-03-03 12-00-00"), Some("invalid"), None, Some("2025-07-01 12:00:00")]);
+        let buckets = buckets([
+            Some("2026-03-01 12:00:00"),
+            Some("2026-03-03 12-00-00"),
+            Some("invalid"),
+            None,
+            Some("2025-07-01 12:00:00"),
+        ]);
         assert_eq!(buckets[&Some((2026, 3))], [0, 1]);
         assert_eq!(buckets[&Some((2025, 7))], [4]);
         assert_eq!(buckets[&None], [2, 3]);
@@ -407,9 +523,17 @@ mod tests {
 
     #[test]
     fn year_tiles_are_descending_and_include_unknown() {
-        let groups = buckets([Some("2024-04-02 12:00:00"), None, Some("2026-01-01 12:00:00"), Some("2024-05-01 12:00:00")]);
+        let groups = buckets([
+            Some("2024-04-02 12:00:00"),
+            None,
+            Some("2026-01-01 12:00:00"),
+            Some("2024-05-01 12:00:00"),
+        ]);
         let years = year_groups(&groups);
-        assert_eq!(years, vec![(Some(2026), 2, 1), (Some(2024), 0, 2), (None, 1, 1)]);
+        assert_eq!(
+            years,
+            vec![(Some(2026), 2, 1), (Some(2024), 0, 2), (None, 1, 1)]
+        );
     }
 
     #[test]
@@ -420,10 +544,19 @@ mod tests {
         let output = chosen.clone();
         let exits = Rc::new(Cell::new(0));
         let exit_count = exits.clone();
-        let browser = DateBrowser::new(Rc::new(move |bucket| output.borrow_mut().push(bucket)), Rc::new(|| {}), Rc::new(move || exit_count.set(exit_count.get() + 1)));
+        let browser = DateBrowser::new(
+            Rc::new(move |bucket| output.borrow_mut().push(bucket)),
+            Rc::new(|| {}),
+            Rc::new(move || exit_count.set(exit_count.get() + 1)),
+        );
         let photos = [
-            glib::Object::builder::<PhotoObject>().property("id", 1_i64).property("taken-at", "2026-03-01 12:00:00").build(),
-            glib::Object::builder::<PhotoObject>().property("id", 2_i64).build(),
+            glib::Object::builder::<PhotoObject>()
+                .property("id", 1_i64)
+                .property("taken-at", "2026-03-01 12:00:00")
+                .build(),
+            glib::Object::builder::<PhotoObject>()
+                .property("id", 2_i64)
+                .build(),
         ];
         browser.set_photos(&photos);
         browser.show_years();
@@ -459,14 +592,22 @@ mod tests {
 
     /// The first tile or breadcrumb button the browser shows.
     fn first_tile(browser: &DateBrowser) -> gtk::Button {
-        browser.0.tiles.first_child().and_then(|child| child.first_child()).and_downcast().unwrap()
+        browser
+            .0
+            .tiles
+            .first_child()
+            .and_then(|child| child.first_child())
+            .and_downcast()
+            .unwrap()
     }
 
     fn breadcrumb(browser: &DateBrowser, label: &str) -> gtk::Button {
-        std::iter::successors(browser.0.breadcrumbs.first_child(), |child| child.next_sibling())
-            .filter_map(|child| child.downcast::<gtk::Button>().ok())
-            .find(|button| button.label().as_deref() == Some(label))
-            .unwrap()
+        std::iter::successors(browser.0.breadcrumbs.first_child(), |child| {
+            child.next_sibling()
+        })
+        .filter_map(|child| child.downcast::<gtk::Button>().ok())
+        .find(|button| button.label().as_deref() == Some(label))
+        .unwrap()
     }
 
     #[test]
@@ -475,10 +616,20 @@ mod tests {
         gtk::init().unwrap();
         let exits = Rc::new(Cell::new(0));
         let exit_count = exits.clone();
-        let browser = DateBrowser::new(Rc::new(|_| {}), Rc::new(|| {}), Rc::new(move || exit_count.set(exit_count.get() + 1)));
+        let browser = DateBrowser::new(
+            Rc::new(|_| {}),
+            Rc::new(|| {}),
+            Rc::new(move || exit_count.set(exit_count.get() + 1)),
+        );
         let photos = [
-            glib::Object::builder::<PhotoObject>().property("id", 1_i64).property("taken-at", "2026-03-01 12:00:00").build(),
-            glib::Object::builder::<PhotoObject>().property("id", 2_i64).property("taken-at", "2025-07-01 12:00:00").build(),
+            glib::Object::builder::<PhotoObject>()
+                .property("id", 1_i64)
+                .property("taken-at", "2026-03-01 12:00:00")
+                .build(),
+            glib::Object::builder::<PhotoObject>()
+                .property("id", 2_i64)
+                .property("taken-at", "2025-07-01 12:00:00")
+                .build(),
         ];
         let at_photos = |browser: &DateBrowser| {
             browser.show_years();

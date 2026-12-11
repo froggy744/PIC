@@ -527,7 +527,12 @@ mod tests {
         let mut smart = album(2);
         smart.rules = Some(r#"{"rating":"5"}"#.into());
         let albums = vec![album(1), smart];
-        let ids = |kind| albums_of_type(&albums, kind).iter().map(|a| a.id).collect::<Vec<_>>();
+        let ids = |kind| {
+            albums_of_type(&albums, kind)
+                .iter()
+                .map(|a| a.id)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(ids(0), vec![1, 2]);
         assert_eq!(ids(1), vec![1]);
         assert_eq!(ids(2), vec![2]);
@@ -554,12 +559,22 @@ mod tests {
         db::create_smart_album(
             &connection.borrow(),
             "Five stars",
-            &db::filters::AlbumRules { rating: "5".into(), ..Default::default() },
+            &db::filters::AlbumRules {
+                rating: "5".into(),
+                ..Default::default()
+            },
         )
         .unwrap();
         let albums = db::albums(&connection.borrow()).unwrap();
         let open = || {
-            build(&albums, connection.clone(), 100, Rc::new(|_| {}), Rc::new(|| {}), Rc::new(|| {}))
+            build(
+                &albums,
+                connection.clone(),
+                100,
+                Rc::new(|_| {}),
+                Rc::new(|| {}),
+                Rc::new(|| {}),
+            )
         };
         let names = |view: &gtk::ScrolledWindow| {
             let mut found = Vec::new();
@@ -593,9 +608,13 @@ mod tests {
         assert_eq!(icons(&view), 1);
         assert_eq!(count(&view), "2 albums");
         // The mark and the shortened name together keep the card's width.
-        let smart_name = find_descendant_with_css_class(view.upcast_ref(), "smart-album-name")
-            .unwrap();
-        let row_width = smart_name.parent().unwrap().measure(gtk::Orientation::Horizontal, -1).0;
+        let smart_name =
+            find_descendant_with_css_class(view.upcast_ref(), "smart-album-name").unwrap();
+        let row_width = smart_name
+            .parent()
+            .unwrap()
+            .measure(gtk::Orientation::Horizontal, -1)
+            .0;
         let plain_width = names_width(&view, "Trips");
         assert_eq!(row_width, plain_width);
 
@@ -1906,7 +1925,11 @@ mod tests {
         assert_eq!(flow_album.cover_photo_id, Some(2));
         let flow_photos = db::browse_photos(
             &connection.borrow(),
-            &db::BrowseScope::load(&connection.borrow(), db::Destination::Album(flow_album.id), ""),
+            &db::BrowseScope::load(
+                &connection.borrow(),
+                db::Destination::Album(flow_album.id),
+                "",
+            ),
         )
         .unwrap_or_default();
         assert_eq!(

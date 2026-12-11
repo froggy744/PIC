@@ -545,11 +545,25 @@ mod tests {
         };
         assert!(!enabled(&[]), "no photo");
         assert!(enabled(&[GalleryFocus(Some(1))]), "one photo");
-        assert!(enabled(&[GalleryFocus(Some(1)), GallerySelection(sel(2, &[1, 2]))]));
-        assert!(enabled(&[GalleryFocus(Some(1)), LightboxShown(true)]), "over the viewer or Compare");
+        assert!(enabled(&[
+            GalleryFocus(Some(1)),
+            GallerySelection(sel(2, &[1, 2]))
+        ]));
+        assert!(
+            enabled(&[GalleryFocus(Some(1)), LightboxShown(true)]),
+            "over the viewer or Compare"
+        );
         assert!(!enabled(&[GalleryFocus(Some(1)), DateOverviewShown(true)]));
-        assert!(enabled(&[GalleryFocus(Some(1)), GallerySelection(sel(1, &[1])), LightboxShown(true), LightboxShown(false)]));
-        assert!(!enabled(&[GalleryFocus(Some(1)), Page(InfoBarPage::Collage)]));
+        assert!(enabled(&[
+            GalleryFocus(Some(1)),
+            GallerySelection(sel(1, &[1])),
+            LightboxShown(true),
+            LightboxShown(false)
+        ]));
+        assert!(!enabled(&[
+            GalleryFocus(Some(1)),
+            Page(InfoBarPage::Collage)
+        ]));
     }
 
     #[test]
@@ -645,16 +659,7 @@ mod tests {
                     filename: "scan.png".into(),
                     ..PhotoFacts::default()
                 },
-                [
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                ],
+                ["", "", "", "", "", "", "", ""],
                 0,
             ),
             (

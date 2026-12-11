@@ -124,7 +124,13 @@ pub(super) fn run(context: &PhotoActionContext, intent: MarkIntent, anchor: &Pho
         return;
     }
 
-    photo_changed(context, PhotoChange::Marks { plan: &plan, anchor });
+    photo_changed(
+        context,
+        PhotoChange::Marks {
+            plan: &plan,
+            anchor,
+        },
+    );
 
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
@@ -177,18 +183,31 @@ mod tests {
         let mut rules = db::filters::AlbumRules::default();
         rules.categories.insert(
             db::filters::Field::Favorite,
-            db::filters::Selection { values: vec!["1".into()], ..Default::default() },
+            db::filters::Selection {
+                values: vec!["1".into()],
+                ..Default::default()
+            },
         );
         db::create_smart_album(&connection.borrow(), "Loved", &rules).unwrap();
         let photos = (1..=2)
             .map(|id| db::photo(&connection.borrow(), id).unwrap().unwrap())
             .collect::<Vec<_>>();
         let gallery = Rc::new(grid::Gallery::new(
-            &photos, 148, |_| {}, |_, _, _| {}, |_, _, _, _| {}, |_, _| {}, |_| {},
+            &photos,
+            148,
+            |_| {},
+            |_, _, _| {},
+            |_, _, _, _| {},
+            |_, _| {},
+            |_| {},
         ));
         let select = |id: i64| {
             gallery.set_selected_photo_ids(&[id]);
-            gallery.selected_photos().into_iter().find(|photo| photo.id() == id).unwrap()
+            gallery
+                .selected_photos()
+                .into_iter()
+                .find(|photo| photo.id() == id)
+                .unwrap()
         };
         let applied: Rc<RefCell<Vec<i64>>> = Rc::default();
         let applied_in = applied.clone();
@@ -200,9 +219,12 @@ mod tests {
                     connection.clone(),
                     NavigationFilter::new(sidebar::SidebarFilter::Albums),
                 );
-                list.attach_recorders(Rc::new(|_| {}), Rc::new(move |albums: &[db::Album]| {
-                    applied_in.borrow_mut().push(albums[0].photo_count);
-                }));
+                list.attach_recorders(
+                    Rc::new(|_| {}),
+                    Rc::new(move |albums: &[db::Album]| {
+                        applied_in.borrow_mut().push(albums[0].photo_count);
+                    }),
+                );
                 list
             },
             ..PhotoActionContext::for_tests(&connection)
@@ -250,7 +272,10 @@ mod tests {
         let mut rules = db::filters::AlbumRules::default();
         rules.categories.insert(
             db::filters::Field::Favorite,
-            db::filters::Selection { values: vec!["1".into()], ..Default::default() },
+            db::filters::Selection {
+                values: vec!["1".into()],
+                ..Default::default()
+            },
         );
         db::create_smart_album(&connection.borrow(), "Loved", &rules).unwrap();
         // Browsing narrowed to five stars: each album holds one matching photo.
@@ -265,11 +290,17 @@ mod tests {
                     connection.clone(),
                     NavigationFilter::new(sidebar::SidebarFilter::Albums),
                 );
-                list.attach_recorders(Rc::new(|_| {}), Rc::new(move |albums: &[db::Album]| {
-                    home_in
-                        .borrow_mut()
-                        .push(albums.iter().map(|a| (a.name.clone(), a.photo_count)).collect());
-                }));
+                list.attach_recorders(
+                    Rc::new(|_| {}),
+                    Rc::new(move |albums: &[db::Album]| {
+                        home_in.borrow_mut().push(
+                            albums
+                                .iter()
+                                .map(|a| (a.name.clone(), a.photo_count))
+                                .collect(),
+                        );
+                    }),
+                );
                 list
             },
             ..PhotoActionContext::for_tests(&connection)
@@ -311,7 +342,10 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(whole, [("Loved".to_string(), 2), ("Trips".to_string(), 2)]);
         let chooser = db::manual_albums(&connection.borrow()).unwrap();
-        assert_eq!(chooser.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Trips"]);
+        assert_eq!(
+            chooser.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            ["Trips"]
+        );
     }
 
     /// A library file in a fresh temporary directory.
@@ -324,7 +358,9 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        Rc::new(RefCell::new(db::open(&directory.join("library.db")).unwrap()))
+        Rc::new(RefCell::new(
+            db::open(&directory.join("library.db")).unwrap(),
+        ))
     }
 
     fn spin_for(millis: u64) {
@@ -349,7 +385,10 @@ mod tests {
         let mut rules = db::filters::AlbumRules::default();
         rules.categories.insert(
             db::filters::Field::Favorite,
-            db::filters::Selection { values: vec!["1".into()], ..Default::default() },
+            db::filters::Selection {
+                values: vec!["1".into()],
+                ..Default::default()
+            },
         );
         db::create_smart_album(&connection.borrow(), "Loved", &rules).unwrap();
         let home: Rc<RefCell<Vec<Vec<(String, i64)>>>> = Rc::default();
@@ -361,11 +400,17 @@ mod tests {
                     connection.clone(),
                     NavigationFilter::new(sidebar::SidebarFilter::Albums),
                 );
-                list.attach_recorders(Rc::new(|_| {}), Rc::new(move |albums: &[db::Album]| {
-                    home_in
-                        .borrow_mut()
-                        .push(albums.iter().map(|a| (a.name.clone(), a.photo_count)).collect());
-                }));
+                list.attach_recorders(
+                    Rc::new(|_| {}),
+                    Rc::new(move |albums: &[db::Album]| {
+                        home_in.borrow_mut().push(
+                            albums
+                                .iter()
+                                .map(|a| (a.name.clone(), a.photo_count))
+                                .collect(),
+                        );
+                    }),
+                );
                 list
             },
             ..PhotoActionContext::for_tests(&connection)
@@ -378,7 +423,12 @@ mod tests {
         assert_eq!(home.borrow().last(), Some(&vec![("Loved".to_string(), 2)]));
         spin_for(600);
         // The edit is newer: the older recount's lists are dropped.
-        assert_eq!(home.borrow().len(), 1, "an older recount landed: {:?}", home.borrow());
+        assert_eq!(
+            home.borrow().len(),
+            1,
+            "an older recount landed: {:?}",
+            home.borrow()
+        );
     }
 
     #[test]
@@ -396,11 +446,17 @@ mod tests {
                     first.clone(),
                     NavigationFilter::new(sidebar::SidebarFilter::Albums),
                 );
-                list.attach_recorders(Rc::new(|_| {}), Rc::new(move |albums: &[db::Album]| {
-                    home_in
-                        .borrow_mut()
-                        .push(albums.iter().map(|a| (a.name.clone(), a.photo_count)).collect());
-                }));
+                list.attach_recorders(
+                    Rc::new(|_| {}),
+                    Rc::new(move |albums: &[db::Album]| {
+                        home_in.borrow_mut().push(
+                            albums
+                                .iter()
+                                .map(|a| (a.name.clone(), a.photo_count))
+                                .collect(),
+                        );
+                    }),
+                );
                 list
             },
             ..PhotoActionContext::for_tests(&first)
@@ -448,9 +504,18 @@ mod tests {
             .unwrap_or_default();
         context.info.add_to_album.popdown();
         // Manual albums of the open library only: Smart Albums are sources.
-        assert!(labels.iter().any(|label| label == "New library album"), "{labels:?}");
-        assert!(!labels.iter().any(|label| label == "Old library album"), "{labels:?}");
-        assert!(!labels.iter().any(|label| label == "Smart source"), "{labels:?}");
+        assert!(
+            labels.iter().any(|label| label == "New library album"),
+            "{labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|label| label == "Old library album"),
+            "{labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|label| label == "Smart source"),
+            "{labels:?}"
+        );
     }
 
     #[test]

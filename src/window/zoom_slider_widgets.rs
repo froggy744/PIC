@@ -39,7 +39,11 @@ pub(super) struct ZoomSliderWidgets {
 impl ZoomSliderWidgets {
     /// The slider starts in Thumbnails mode, showing `thumbnail_width` on
     /// the whole thumbnail range until `connect` names the gallery's layout.
-    pub(super) fn new(scale: &gtk::Scale, syncing: Rc<Cell<bool>>, thumbnail_width: i32) -> Rc<Self> {
+    pub(super) fn new(
+        scale: &gtk::Scale,
+        syncing: Rc<Cell<bool>>,
+        thumbnail_width: i32,
+    ) -> Rc<Self> {
         let slider = Rc::new(Self {
             scale: scale.clone(),
             syncing,
@@ -160,7 +164,12 @@ mod tests {
         stack.set_visible_child_name("photos");
         let lightbox = Lightbox::new();
         lightbox.root.set_visible(false);
-        let front = FrontSurface::new(&stack, &lightbox, Rc::new(Cell::new(false)), Rc::new(RefCell::new(None)));
+        let front = FrontSurface::new(
+            &stack,
+            &lightbox,
+            Rc::new(Cell::new(false)),
+            Rc::new(RefCell::new(None)),
+        );
         let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 7.0, 1.0);
         let syncing = Rc::new(Cell::new(false));
         // Every write the adapter makes must be marked as not from the user.
@@ -176,43 +185,83 @@ mod tests {
         }
         let slider = ZoomSliderWidgets::new(&scale, syncing.clone(), 160);
         assert_eq!(scale.value(), 3.0, "starts on the saved thumbnail size");
-        slider.connect(&front, ZoomSources {
-            thumbnail_width: Box::new(|| 187),
-            thumbnail_levels: Box::new(|| &crate::grid::ZOOM_LEVELS),
-            photo_zoom: Box::new(|| (1.0, 0.5)),
-            edit_zoom: Box::new(|| Some((1.5, 0.5))),
-        });
-        let tooltip = || scale.tooltip_text().map(|text| text.to_string()).unwrap_or_default();
+        slider.connect(
+            &front,
+            ZoomSources {
+                thumbnail_width: Box::new(|| 187),
+                thumbnail_levels: Box::new(|| &crate::grid::ZOOM_LEVELS),
+                photo_zoom: Box::new(|| (1.0, 0.5)),
+                edit_zoom: Box::new(|| Some((1.5, 0.5))),
+            },
+        );
+        let tooltip = || {
+            scale
+                .tooltip_text()
+                .map(|text| text.to_string())
+                .unwrap_or_default()
+        };
         let range = || (scale.adjustment().lower(), scale.adjustment().upper());
 
         lightbox.root.set_visible(true);
-        assert_eq!((range(), scale.value()), ((0.0, 100.0), 50.0), "viewer at 100%");
+        assert_eq!(
+            (range(), scale.value()),
+            ((0.0, 100.0), 50.0),
+            "viewer at 100%"
+        );
         assert!(tooltip().starts_with("Photo zoom"));
         slider.show_thumbnail_width(100);
-        assert_eq!(scale.value(), 50.0, "a gallery zoom does not move the viewer's slider");
+        assert_eq!(
+            scale.value(),
+            50.0,
+            "a gallery zoom does not move the viewer's slider"
+        );
         slider.show_photo_zoom(2.0, 0.5);
         assert_eq!(scale.value(), 100.0);
 
         lightbox.root.set_visible(false);
-        assert_eq!((range(), scale.value()), ((0.0, 10.0), 4.0), "back on thumbnails (187)");
+        assert_eq!(
+            (range(), scale.value()),
+            ((0.0, 10.0), 4.0),
+            "back on thumbnails (187)"
+        );
         assert_eq!(tooltip(), "Thumbnail size (Ctrl + wheel)");
         slider.show_photo_zoom(1.0, 0.5);
-        assert_eq!(scale.value(), 4.0, "a viewer zoom does not move the gallery's slider");
+        assert_eq!(
+            scale.value(),
+            4.0,
+            "a viewer zoom does not move the gallery's slider"
+        );
 
         stack.set_visible_child_name("edit");
-        assert_eq!((range(), scale.value()), ((0.0, 100.0), 75.0), "editor at 150%");
+        assert_eq!(
+            (range(), scale.value()),
+            ((0.0, 100.0), 75.0),
+            "editor at 150%"
+        );
         assert!(tooltip().starts_with("Edit zoom"));
         slider.show_thumbnail_width(300);
-        assert_eq!(scale.value(), 75.0, "a late gallery zoom does not move the editor's slider");
+        assert_eq!(
+            scale.value(),
+            75.0,
+            "a late gallery zoom does not move the editor's slider"
+        );
         slider.show_edit_zoom(1.0, 0.5);
         assert_eq!(scale.value(), 50.0);
 
         stack.set_visible_child_name("collage");
-        assert_eq!(range(), (0.0, 10.0), "Collage takes the thumbnail range at once");
+        assert_eq!(
+            range(),
+            (0.0, 10.0),
+            "Collage takes the thumbnail range at once"
+        );
         slider.show_thumbnail_width(100);
         assert_eq!(scale.value(), 0.0);
 
-        assert_eq!(unsynced_writes.get(), 0, "every adapter write is marked syncing");
+        assert_eq!(
+            unsynced_writes.get(),
+            0,
+            "every adapter write is marked syncing"
+        );
         assert!(!syncing.get());
     }
 }

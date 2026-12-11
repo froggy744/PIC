@@ -6,12 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, UNIX_EPOCH};
 
+use crate::operation_outcome::FileOutcome;
 use gio::prelude::*;
 use gtk::prelude::*;
 use gtk4 as gtk;
 use libadwaita as adw;
 use walkdir::WalkDir;
-use crate::operation_outcome::FileOutcome;
 
 #[derive(Debug)]
 enum PreviewMessage {
@@ -30,7 +30,11 @@ enum PreviewMessage {
 
 #[derive(Debug)]
 enum ImportMessage {
-    FileOutcome { path: PathBuf, outcome: FileOutcome, reason: String },
+    FileOutcome {
+        path: PathBuf,
+        outcome: FileOutcome,
+        reason: String,
+    },
     Progress {
         done: usize,
         total: usize,
@@ -343,7 +347,11 @@ fn copy_photos(
 
         let Some(filename) = source.file_name() else {
             skipped += 1;
-            let _ = sender.send(ImportMessage::FileOutcome { path: source.clone(), outcome: FileOutcome::Skipped, reason: "No filename".into() });
+            let _ = sender.send(ImportMessage::FileOutcome {
+                path: source.clone(),
+                outcome: FileOutcome::Skipped,
+                reason: "No filename".into(),
+            });
             continue;
         };
 
@@ -351,7 +359,11 @@ fn copy_photos(
         let target = if direct.exists() {
             if exclude_duplicates && same_file(&source, &direct) {
                 skipped += 1;
-                let _ = sender.send(ImportMessage::FileOutcome { path: source.clone(), outcome: FileOutcome::Skipped, reason: "Duplicate".into() });
+                let _ = sender.send(ImportMessage::FileOutcome {
+                    path: source.clone(),
+                    outcome: FileOutcome::Skipped,
+                    reason: "Duplicate".into(),
+                });
                 let _ = sender.send(ImportMessage::Progress {
                     done: index + 1,
                     total,
@@ -366,10 +378,18 @@ fn copy_photos(
         match std::fs::copy(&source, &target) {
             Ok(_) => {
                 copied += 1;
-                let _ = sender.send(ImportMessage::FileOutcome { path: target, outcome: FileOutcome::Imported, reason: String::new() });
+                let _ = sender.send(ImportMessage::FileOutcome {
+                    path: target,
+                    outcome: FileOutcome::Imported,
+                    reason: String::new(),
+                });
             }
             Err(error) => {
-                let _ = sender.send(ImportMessage::FileOutcome { path: source.clone(), outcome: FileOutcome::Failed, reason: error.to_string() });
+                let _ = sender.send(ImportMessage::FileOutcome {
+                    path: source.clone(),
+                    outcome: FileOutcome::Failed,
+                    reason: error.to_string(),
+                });
                 let _ = sender.send(ImportMessage::Error(format!(
                     "Could not copy {}: {error}",
                     source.display()
@@ -983,7 +1003,11 @@ pub fn present(
             glib::timeout_add_local(Duration::from_millis(50), move || {
                 loop {
                     match receiver.try_recv() {
-                        Ok(ImportMessage::FileOutcome { path, outcome, reason }) => {
+                        Ok(ImportMessage::FileOutcome {
+                            path,
+                            outcome,
+                            reason,
+                        }) => {
                             if let Some(copy) = copy.as_ref() {
                                 copy.file(path, outcome, reason);
                             }

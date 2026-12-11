@@ -8,9 +8,9 @@
 //! count and the album counts cannot drift apart. A scope is a plain value
 //! (`Send`), so worker threads take a snapshot and callers compare snapshots
 //! to drop stale results.
+use super::FilesChoice;
 use super::*;
 use rusqlite::types::Value;
-use super::FilesChoice;
 
 /// The session rating setting the toolbar writes (cleared at startup and on a
 /// library switch). [`BrowseScope::load`] is its only reader.
@@ -195,7 +195,10 @@ impl BrowseScope {
     /// Whether the toolbar rating narrows this destination. Ratings and
     /// Rating(n) choose their own ratings and ignore it.
     pub fn toolbar_rating_applies(&self) -> bool {
-        !matches!(self.destination, Destination::Ratings | Destination::Rating(_))
+        !matches!(
+            self.destination,
+            Destination::Ratings | Destination::Rating(_)
+        )
     }
 
     /// The toolbar rating as it applies here: All where the destination
@@ -213,9 +216,7 @@ impl BrowseScope {
     pub fn effective_rating(&self) -> RatingFilter {
         match self.destination {
             Destination::Ratings => RatingFilter::AllStars,
-            Destination::Rating(stars) => {
-                RatingFilter::from_key(&stars.min(5).to_string())
-            }
+            Destination::Rating(stars) => RatingFilter::from_key(&stars.min(5).to_string()),
             _ => self.rating,
         }
     }
@@ -321,17 +322,35 @@ mod tests {
         for (destination, toolbar, effective, toolbar_applied) in [
             (Destination::AllPhotos, Three, Three, Three),
             (Destination::Favorites, Unrated, Unrated, Unrated),
-            (Destination::Album(4), Files(FilesChoice::Corrupt), Files(FilesChoice::Corrupt), Files(FilesChoice::Corrupt)),
+            (
+                Destination::Album(4),
+                Files(FilesChoice::Corrupt),
+                Files(FilesChoice::Corrupt),
+                Files(FilesChoice::Corrupt),
+            ),
             (Destination::History, AllStars, AllStars, AllStars),
             (Destination::Albums, Five, Five, Five),
             (Destination::Ratings, Unrated, AllStars, All),
             (Destination::Ratings, All, AllStars, All),
             (Destination::Rating(3), Unrated, Three, All),
-            (Destination::Rating(5), Files(FilesChoice::Offline), Five, All),
+            (
+                Destination::Rating(5),
+                Files(FilesChoice::Offline),
+                Five,
+                All,
+            ),
         ] {
             let scope = scope(destination, toolbar);
-            assert_eq!(scope.effective_rating(), effective, "{destination:?} {toolbar:?}");
-            assert_eq!(scope.toolbar_rating(), toolbar_applied, "{destination:?} {toolbar:?}");
+            assert_eq!(
+                scope.effective_rating(),
+                effective,
+                "{destination:?} {toolbar:?}"
+            );
+            assert_eq!(
+                scope.toolbar_rating(),
+                toolbar_applied,
+                "{destination:?} {toolbar:?}"
+            );
         }
     }
 
@@ -342,13 +361,25 @@ mod tests {
         for (scope, narrowed) in [
             (scope(Destination::AllPhotos, RatingFilter::All), false),
             (scope(Destination::AllPhotos, RatingFilter::Three), true),
-            (scope(Destination::AllPhotos, RatingFilter::Files(FilesChoice::Online)), true),
+            (
+                scope(
+                    Destination::AllPhotos,
+                    RatingFilter::Files(FilesChoice::Online),
+                ),
+                true,
+            ),
             (scope(Destination::Favorites, RatingFilter::All), false),
             // The destination's own rating is not a narrowing of it.
             (scope(Destination::Ratings, RatingFilter::Unrated), false),
             (scope(Destination::Rating(2), RatingFilter::Five), false),
-            (scope(Destination::Album(1), RatingFilter::All).with_filters(camera.clone()), true),
-            (scope(Destination::Ratings, RatingFilter::All).with_filters(camera), true),
+            (
+                scope(Destination::Album(1), RatingFilter::All).with_filters(camera.clone()),
+                true,
+            ),
+            (
+                scope(Destination::Ratings, RatingFilter::All).with_filters(camera),
+                true,
+            ),
         ] {
             assert_eq!(scope.is_narrowed(), narrowed, "{scope:?}");
         }
@@ -362,25 +393,37 @@ mod tests {
             assert_eq!(rating.files_choice(), Some(choice));
             assert_eq!(rating.tooltip(), choice.row().tooltip);
             assert_eq!(rating.icon(), choice.row().icon);
-            assert_eq!(scope(Destination::AllPhotos, rating).files_check(), Some(choice));
+            assert_eq!(
+                scope(Destination::AllPhotos, rating).files_check(),
+                Some(choice)
+            );
             assert_eq!(scope(Destination::Ratings, rating).files_check(), None);
         }
         assert_eq!(RatingFilter::Three.files_choice(), None);
         assert_eq!(RatingFilter::Three.icon(), "starred-symbolic");
-        assert_eq!(scope(Destination::AllPhotos, RatingFilter::Three).files_check(), None);
+        assert_eq!(
+            scope(Destination::AllPhotos, RatingFilter::Three).files_check(),
+            None
+        );
     }
 
     #[test]
     fn rating_keys_round_trip_and_read_saved_rule_spellings() {
         use RatingFilter::*;
-        for rating in [All, AllStars, Unrated, One, Two, Three, Four, Five].into_iter().chain(FilesChoice::ALL.map(Files)) {
+        for rating in [All, AllStars, Unrated, One, Two, Three, Four, Five]
+            .into_iter()
+            .chain(FilesChoice::ALL.map(Files))
+        {
             assert_eq!(RatingFilter::from_key(rating.key()), rating);
         }
         // Smart Album rules may hold "0"; the setting may hold "" or junk.
         assert_eq!(RatingFilter::from_key("0"), Unrated);
         assert_eq!(RatingFilter::from_key(""), All);
         assert_eq!(RatingFilter::from_key("7"), All);
-        assert_eq!(RatingFilter::from_key("missing"), Files(FilesChoice::Missing));
+        assert_eq!(
+            RatingFilter::from_key("missing"),
+            Files(FilesChoice::Missing)
+        );
         assert_eq!(Unrated.sql("p"), "p.rating=0");
         assert_eq!(AllStars.sql("mp"), "mp.rating BETWEEN 1 AND 5");
     }
@@ -432,7 +475,10 @@ mod tests {
             (scope(AllPhotos, Unrated), vec![1]),
             (scope(AllPhotos, AllStars), vec![2, 3, 4]),
             // Files choices are not SQL: every photo, checked afterwards.
-            (scope(AllPhotos, Files(FilesChoice::Corrupt)), vec![1, 2, 3, 4]),
+            (
+                scope(AllPhotos, Files(FilesChoice::Corrupt)),
+                vec![1, 2, 3, 4],
+            ),
             (scope(Folder(1), All), vec![1, 2]),
             (scope(Folder(2), All), vec![2]),
             (scope(Favorites, All), vec![2]),
@@ -485,11 +531,23 @@ mod tests {
         let snapshot = BrowseSnapshot::new(&first, scope.clone());
         assert!(snapshot.is_current(&first, &scope));
         // The toolbar rating, the metadata filters or the destination moved on.
-        assert!(!snapshot.is_current(&first, &BrowseScope { rating: RatingFilter::Four, ..scope.clone() }));
+        assert!(!snapshot.is_current(
+            &first,
+            &BrowseScope {
+                rating: RatingFilter::Four,
+                ..scope.clone()
+            }
+        ));
         let mut camera = filters::Filters::default();
         camera.toggle(filters::Field::Camera, "Canon".into(), true);
         assert!(!snapshot.is_current(&first, &scope.with_filters(camera)));
-        assert!(!snapshot.is_current(&first, &BrowseScope { destination: Destination::AllPhotos, ..scope.clone() }));
+        assert!(!snapshot.is_current(
+            &first,
+            &BrowseScope {
+                destination: Destination::AllPhotos,
+                ..scope.clone()
+            }
+        ));
         // Another library is open, even under an equal scope.
         assert!(!snapshot.is_current(&second, &scope));
         drop((first, second));

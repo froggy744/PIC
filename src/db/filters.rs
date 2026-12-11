@@ -304,15 +304,20 @@ impl Filters {
             for value in &selection.values {
                 if *field == Field::Tags {
                     if value == MISSING {
-                        or.push("NOT EXISTS (SELECT 1 FROM scrapbook_details sd
+                        or.push(
+                            "NOT EXISTS (SELECT 1 FROM scrapbook_details sd
                             JOIN json_each(sd.tags) jt ON 1=1
-                            WHERE sd.photo_id=mp.id)".to_string());
+                            WHERE sd.photo_id=mp.id)"
+                                .to_string(),
+                        );
                     } else {
                         let n = first + args.len();
                         args.push(Value::Text(value.clone()));
-                        or.push(format!("EXISTS (SELECT 1 FROM scrapbook_details sd
+                        or.push(format!(
+                            "EXISTS (SELECT 1 FROM scrapbook_details sd
                             JOIN json_each(sd.tags) jt ON 1=1
-                            WHERE sd.photo_id=mp.id AND jt.value=?{n})"));
+                            WHERE sd.photo_id=mp.id AND jt.value=?{n})"
+                        ));
                     }
                 } else if value == MISSING {
                     or.push(format!("{expr} IS NULL"));
@@ -430,10 +435,20 @@ impl AlbumRules {
             "Unsupported rating rule"
         );
         for (field, selection) in &self.categories {
-            anyhow::ensure!(*field != Field::Files, "Online, offline and corrupt photos cannot be saved in a Smart Album");
-            anyhow::ensure!(!selection.is_empty(), "The {} rule has no value", field.label());
             anyhow::ensure!(
-                selection.values.iter().all(|value| !value.trim().is_empty()),
+                *field != Field::Files,
+                "Online, offline and corrupt photos cannot be saved in a Smart Album"
+            );
+            anyhow::ensure!(
+                !selection.is_empty(),
+                "The {} rule has no value",
+                field.label()
+            );
+            anyhow::ensure!(
+                selection
+                    .values
+                    .iter()
+                    .all(|value| !value.trim().is_empty()),
                 "The {} rule has an empty value",
                 field.label()
             );
@@ -475,7 +490,10 @@ impl AlbumRules {
     /// Membership in terms of `p`, parameters numbered from `first`.
     pub fn predicate(&self, first: usize) -> (String, Vec<Value>) {
         let (metadata, args) = self.to_filters().predicate(first);
-        (format!("({metadata}) AND {}", self.rating_filter().sql("p")), args)
+        (
+            format!("({metadata}) AND {}", self.rating_filter().sql("p")),
+            args,
+        )
     }
 }
 
@@ -497,7 +515,11 @@ pub fn facets(c: &Connection, scope: &super::BrowseScope, field: Field) -> Resul
     }
     let mut params = Vec::new();
     let membership = scope.predicate(c, &mut params)?;
-    let expr = if field == Field::Tags { "NULLIF(TRIM(jt.value),'')" } else { field.expression() };
+    let expr = if field == Field::Tags {
+        "NULLIF(TRIM(jt.value),'')"
+    } else {
+        field.expression()
+    };
     let tags_join = if field == Field::Tags {
         "LEFT JOIN scrapbook_details sd ON sd.photo_id=mp.id
          LEFT JOIN json_each(CASE WHEN json_valid(sd.tags) THEN sd.tags ELSE '[]' END) jt ON 1=1"
@@ -601,8 +623,12 @@ mod tests {
         scrapbook_add_tag(&c, 1, "Holiday").unwrap();
         scrapbook_add_tag(&c, 2, "Family").unwrap();
         let rows = facets(&c, &BrowseScope::default(), Field::Tags).unwrap();
-        assert!(rows.iter().any(|row| row.value == "Family" && row.count == 2));
-        assert!(rows.iter().any(|row| row.value == "Holiday" && row.count == 1));
+        assert!(rows
+            .iter()
+            .any(|row| row.value == "Family" && row.count == 2));
+        assert!(rows
+            .iter()
+            .any(|row| row.value == "Holiday" && row.count == 1));
         let mut f = Filters::default();
         f.toggle(Field::Tags, "Family".into(), true);
         assert_eq!(ids(&c, &f), vec![1, 2]);
@@ -610,7 +636,10 @@ mod tests {
         assert_eq!(ids(&c, &f), vec![1, 2]);
         f.toggle(Field::Tags, "Family".into(), false);
         assert_eq!(ids(&c, &f), vec![1]);
-        assert_eq!(count_matching(&c, &BrowseScope::default().with_filters(f.clone())).unwrap(), 1);
+        assert_eq!(
+            count_matching(&c, &BrowseScope::default().with_filters(f.clone())).unwrap(),
+            1
+        );
     }
 
     #[test]
@@ -636,7 +665,10 @@ mod tests {
         // Inclusive "HH:MM" bounds, any date; "6" reads as 06:00.
         let mut f = Filters::default();
         f.range(Field::CaptureTime, "6", "08:59").unwrap();
-        assert_eq!(f.categories[&Field::CaptureTime].min.as_deref(), Some("06:00"));
+        assert_eq!(
+            f.categories[&Field::CaptureTime].min.as_deref(),
+            Some("06:00")
+        );
         assert_eq!(ids(&c, &f), vec![1, 2]);
         f.range(Field::CaptureTime, "08:00", "").unwrap();
         assert_eq!(ids(&c, &f), vec![2, 3]);
@@ -650,11 +682,18 @@ mod tests {
         let mut rules = AlbumRules::default();
         rules.categories.insert(
             Field::CaptureTime,
-            Selection { min: Some("06:00".into()), max: Some("09:00".into()), ..Default::default() },
+            Selection {
+                min: Some("06:00".into()),
+                max: Some("09:00".into()),
+                ..Default::default()
+            },
         );
         rules.categories.insert(
             Field::CaptureDate,
-            Selection { min: Some("2025-01-01".into()), ..Default::default() },
+            Selection {
+                min: Some("2025-01-01".into()),
+                ..Default::default()
+            },
         );
         let rules = AlbumRules::parse(&rules.to_json().unwrap()).unwrap();
         assert_eq!(ids(&c, &rules.to_filters()), vec![1]);
@@ -720,14 +759,16 @@ mod tests {
     #[test]
     fn count_applies_the_files_choice_like_the_grid() {
         // Seen in the app: "10 photos" while Files → Missing showed 2.
-        let directory = std::env::temp_dir().join(format!("pic-files-count-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("pic-files-count-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let present = directory.join("present.jpg");
         std::fs::write(&present, [0xff, 0xd8, 0xff, 0xe0]).unwrap();
         let gone = directory.join("gone.jpg");
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(SCHEMA).unwrap();
-        c.execute_batch("INSERT INTO folders(id,path) VALUES (1,'/online'),(2,'/offline');").unwrap();
+        c.execute_batch("INSERT INTO folders(id,path) VALUES (1,'/online'),(2,'/offline');")
+            .unwrap();
         for (id, folder, path) in [
             (1, 1, present.to_str().unwrap()),
             (2, 1, gone.to_str().unwrap()),
@@ -739,8 +780,20 @@ mod tests {
             )
             .unwrap();
         }
-        crate::source::replace_folder_availability(std::collections::HashMap::from([(1, true), (2, false)]));
-        let count = |rating| count_matching(&c, &BrowseScope { rating, ..BrowseScope::default() }).unwrap();
+        crate::source::replace_folder_availability(std::collections::HashMap::from([
+            (1, true),
+            (2, false),
+        ]));
+        let count = |rating| {
+            count_matching(
+                &c,
+                &BrowseScope {
+                    rating,
+                    ..BrowseScope::default()
+                },
+            )
+            .unwrap()
+        };
         let counts = [
             count(RatingFilter::All),
             count(RatingFilter::Files(super::super::FilesChoice::Missing)),
@@ -797,10 +850,10 @@ mod tests {
         .unwrap();
 
         let facets = facets(&c, &BrowseScope::default(), Field::SourceFolder)
-        .unwrap()
-        .into_iter()
-        .map(|facet| (facet.value, facet.count))
-        .collect::<Vec<_>>();
+            .unwrap()
+            .into_iter()
+            .map(|facet| (facet.value, facet.count))
+            .collect::<Vec<_>>();
         assert_eq!(
             facets,
             vec![
@@ -841,7 +894,12 @@ mod tests {
             filters: f.clone(),
             ..BrowseScope::default()
         };
-        assert_eq!(browse_photos(&c, &scope(Destination::Folder(2), "")).unwrap().len(), 0);
+        assert_eq!(
+            browse_photos(&c, &scope(Destination::Folder(2), ""))
+                .unwrap()
+                .len(),
+            0
+        );
         assert_eq!(
             browse_photos(&c, &scope(Destination::Album(1), ""))
                 .unwrap()
@@ -880,7 +938,12 @@ mod tests {
         let rows = facets(&c, &album, Field::Camera).unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|r| r.count == 1));
-        let rows = facets(&c, &BrowseScope::default().with_filters(f.clone()), Field::Iso).unwrap();
+        let rows = facets(
+            &c,
+            &BrowseScope::default().with_filters(f.clone()),
+            Field::Iso,
+        )
+        .unwrap();
         assert_eq!(rows.len(), 2);
     }
     #[test]

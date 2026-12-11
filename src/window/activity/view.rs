@@ -46,7 +46,10 @@ pub(in crate::window) enum ActivityRow {
         stop: Option<bool>,
     },
     /// The scan job before its first operation begins.
-    Preparing { text: String, stoppable: bool },
+    Preparing {
+        text: String,
+        stoppable: bool,
+    },
     /// A completed operation; opens its report.
     Result {
         id: ActivityId,
@@ -76,7 +79,13 @@ impl ActivityIndicator {
         let unread = manager.unread_count(&library);
         Self {
             busy: preparing || !manager.shown_active(&library).is_empty(),
-            badge: (unread > 0).then(|| if unread > 9 { "9+".to_owned() } else { unread.to_string() }),
+            badge: (unread > 0).then(|| {
+                if unread > 9 {
+                    "9+".to_owned()
+                } else {
+                    unread.to_string()
+                }
+            }),
             tooltip: if unread == 0 {
                 "Activity".to_owned()
             } else {
@@ -175,7 +184,11 @@ impl ActivityView {
                 if !records.is_empty() {
                     rows.push(ActivityRow::Heading("Failure history"));
                 }
-                rows.extend(records.iter().map(|record| ActivityRow::Failure((*record).clone())));
+                rows.extend(
+                    records
+                        .iter()
+                        .map(|record| ActivityRow::Failure((*record).clone())),
+                );
                 if idle {
                     rows.push(ActivityRow::Empty("No recent activity"));
                 }
@@ -185,7 +198,10 @@ impl ActivityView {
         let mut footer = Vec::new();
         match mode {
             ActivityMode::Recent => {
-                if results.len() > 1 || records.len() > 1 || (results.is_empty() && !history.is_empty()) {
+                if results.len() > 1
+                    || records.len() > 1
+                    || (results.is_empty() && !history.is_empty())
+                {
                     footer.push(FooterButton::ShowMore);
                 }
                 if !results.is_empty() || unread > 0 {
@@ -228,7 +244,10 @@ fn result_title(summary: &str) -> (String, Option<String>) {
         "Creating previews complete" => "Previews created",
         _ => title,
     };
-    (title.to_owned(), (!detail.is_empty()).then(|| detail.to_owned()))
+    (
+        title.to_owned(),
+        (!detail.is_empty()).then(|| detail.to_owned()),
+    )
 }
 
 #[cfg(test)]
@@ -245,7 +264,12 @@ mod tests {
     }
 
     fn fail(state: &ActivityState, path: &str) {
-        state.record_failure(path.into(), "bad data".into(), OperationKind::Import, FailureKind::Corrupt);
+        state.record_failure(
+            path.into(),
+            "bad data".into(),
+            OperationKind::Import,
+            FailureKind::Corrupt,
+        );
     }
 
     fn headings(view: &ActivityView) -> Vec<&'static str> {
@@ -273,8 +297,13 @@ mod tests {
     #[test]
     fn recent_shows_running_work_the_latest_result_and_the_latest_unresolved_failure() {
         let state = state();
-        for summary in ["Export complete — 1 exported", "Library refresh complete · 3 photos updated"] {
-            state.begin(OperationKind::Export, "Exporting", None).finish(summary);
+        for summary in [
+            "Export complete — 1 exported",
+            "Library refresh complete · 3 photos updated",
+        ] {
+            state
+                .begin(OperationKind::Export, "Exporting", None)
+                .finish(summary);
         }
         fail(&state, "/photos/a.jpg");
         let running = state.begin(OperationKind::LibraryRefresh, "Refreshing Trips", Some(8));
@@ -298,19 +327,31 @@ mod tests {
                 },
             ]
         );
-        assert!(matches!(&view.rows[2], ActivityRow::Result { title, detail, .. }
-            if title == "Library refreshed" && detail.as_deref() == Some("3 photos updated")));
+        assert!(
+            matches!(&view.rows[2], ActivityRow::Result { title, detail, .. }
+            if title == "Library refreshed" && detail.as_deref() == Some("3 photos updated"))
+        );
         assert_eq!(view.rows[3], ActivityRow::Heading("Failures"));
-        assert!(matches!(&view.rows[4], ActivityRow::Failure(record) if record.path == PathBuf::from("/photos/a.jpg")));
+        assert!(
+            matches!(&view.rows[4], ActivityRow::Failure(record) if record.path == PathBuf::from("/photos/a.jpg"))
+        );
         assert_eq!(view.rows.len(), 5);
-        assert_eq!(view.footer, [FooterButton::ShowMore, FooterButton::Clear(ClearScope::Messages)]);
+        assert_eq!(
+            view.footer,
+            [
+                FooterButton::ShowMore,
+                FooterButton::Clear(ClearScope::Messages)
+            ]
+        );
         running.finish("Library refresh complete");
     }
 
     #[test]
     fn clear_means_dismiss_on_recent_and_delete_on_history() {
         let state = state();
-        state.begin(OperationKind::Import, "Importing", None).finish("1 photo imported");
+        state
+            .begin(OperationKind::Import, "Importing", None)
+            .finish("1 photo imported");
         assert_eq!(
             ActivityView::of(&state, ActivityMode::Recent).footer,
             [FooterButton::Clear(ClearScope::Messages)]
@@ -326,8 +367,14 @@ mod tests {
         assert_eq!(recent.footer, [FooterButton::ShowMore]);
         assert_eq!(headings(&recent), ["No recent activity"]);
         let history = ActivityView::of(&state, ActivityMode::History);
-        assert!(history.rows.iter().any(|row| matches!(row, ActivityRow::Result { .. })));
-        assert_eq!(history.footer, [FooterButton::Back, FooterButton::Clear(ClearScope::History)]);
+        assert!(history
+            .rows
+            .iter()
+            .any(|row| matches!(row, ActivityRow::Result { .. })));
+        assert_eq!(
+            history.footer,
+            [FooterButton::Back, FooterButton::Clear(ClearScope::History)]
+        );
     }
 
     #[test]
@@ -342,7 +389,11 @@ mod tests {
         assert!(!ActivityView::of(&state, ActivityMode::Recent).mark_read);
         assert_eq!(
             ActivityIndicator::of(&state),
-            ActivityIndicator { busy: false, badge: None, tooltip: "Activity".into() }
+            ActivityIndicator {
+                busy: false,
+                badge: None,
+                tooltip: "Activity".into()
+            }
         );
     }
 
@@ -350,13 +401,18 @@ mod tests {
     fn preparation_shows_its_status_and_a_stopping_operation_greys_its_stop() {
         let state = state();
         state.set_preparing(true);
-        assert_eq!(headings(&ActivityView::of(&state, ActivityMode::Recent)), ["In progress", "Preparing activity…"]);
+        assert_eq!(
+            headings(&ActivityView::of(&state, ActivityMode::Recent)),
+            ["In progress", "Preparing activity…"]
+        );
         state.set_preparing_status("Refreshing library…");
         state.set_preparing_stoppable(true);
-        assert!(ActivityView::of(&state, ActivityMode::Recent).rows.contains(&ActivityRow::Preparing {
-            text: "Refreshing library…".into(),
-            stoppable: true,
-        }));
+        assert!(ActivityView::of(&state, ActivityMode::Recent)
+            .rows
+            .contains(&ActivityRow::Preparing {
+                text: "Refreshing library…".into(),
+                stoppable: true,
+            }));
 
         let export = state.begin(OperationKind::Export, "Exporting photos", None);
         export.set_stop(None, None);
@@ -372,7 +428,10 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             stops,
-            [("Exporting photos".to_owned(), Some(false)), ("Applying edits".to_owned(), None)]
+            [
+                ("Exporting photos".to_owned(), Some(false)),
+                ("Applying edits".to_owned(), None)
+            ]
         );
         export.finish("Export stopped");
         bulk.finish("Edits applied to 12 photos");
@@ -405,8 +464,13 @@ mod tests {
         refresh.finish("Stopped on library switch");
         assert!(!ActivityIndicator::of(&state).busy);
         let manager = state.manager();
-        assert!(manager.results(std::path::Path::new("/libraries/two.db")).is_empty());
-        assert!(manager.results(std::path::Path::new("/libraries/one.db")).iter().any(|result| result.id == id));
+        assert!(manager
+            .results(std::path::Path::new("/libraries/two.db"))
+            .is_empty());
+        assert!(manager
+            .results(std::path::Path::new("/libraries/one.db"))
+            .iter()
+            .any(|result| result.id == id));
     }
 
     #[test]
@@ -415,10 +479,16 @@ mod tests {
             result_title("Folder refresh complete · 2 photos updated"),
             ("Folder refreshed".into(), Some("2 photos updated".into()))
         );
-        assert_eq!(result_title("Previews created"), ("Previews created".into(), None));
+        assert_eq!(
+            result_title("Previews created"),
+            ("Previews created".into(), None)
+        );
         assert_eq!(
             result_title("Report incomplete · could not save report"),
-            ("Report incomplete".into(), Some("could not save report".into()))
+            (
+                "Report incomplete".into(),
+                Some("could not save report".into())
+            )
         );
     }
 }

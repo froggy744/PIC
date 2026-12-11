@@ -129,14 +129,23 @@ fn camera_frame(
     } else {
         cache::get_or_develop_unkept
     };
-    get_or_develop(key, || {
-        let source = raw_source(path)?;
-        let raw = crate::thumbnail::rawler_decode(&path.to_string_lossy(), "scene2_sensor", || {
-            let decoder = rawler::get_decoder(&source)?;
-            Ok(decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false)?)
-        })?;
-        sensor::develop_camera(raw, cancelled)
-    }, cancelled)
+    get_or_develop(
+        key,
+        || {
+            let source = raw_source(path)?;
+            let raw =
+                crate::thumbnail::rawler_decode(&path.to_string_lossy(), "scene2_sensor", || {
+                    let decoder = rawler::get_decoder(&source)?;
+                    Ok(decoder.raw_image(
+                        &source,
+                        &rawler::decoders::RawDecodeParams::default(),
+                        false,
+                    )?)
+                })?;
+            sensor::develop_camera(raw, cancelled)
+        },
+        cancelled,
+    )
 }
 
 #[cfg(test)]
@@ -178,7 +187,10 @@ fn raw_source(path: &std::path::Path) -> anyhow::Result<rawler::rawsource::RawSo
         return Ok(rawler::rawsource::RawSource::new(path)?);
     }
     let bytes = crate::source::read(&reference)?;
-    Ok(rawler::rawsource::RawSource::new_from_shared_vec(std::sync::Arc::new(bytes)).with_path(path))
+    Ok(
+        rawler::rawsource::RawSource::new_from_shared_vec(std::sync::Arc::new(bytes))
+            .with_path(path),
+    )
 }
 
 /// Long edge of a Scene2 [`DevelopSize::Half`] develop (any sensor layout:
@@ -412,7 +424,13 @@ mod tests {
             [0.019_333_9, 0.119_192_0, 0.950_304_1],
         ];
         let white = [0.950_47, 1.0, 1.088_83];
-        let f = |t: f32| if t > 0.008_856 { t.cbrt() } else { 7.787 * t + 16.0 / 116.0 };
+        let f = |t: f32| {
+            if t > 0.008_856 {
+                t.cbrt()
+            } else {
+                7.787 * t + 16.0 / 116.0
+            }
+        };
         let xyz: [f32; 3] = std::array::from_fn(|r| {
             (m[r][0] * linear[0] + m[r][1] * linear[1] + m[r][2] * linear[2]) / white[r]
         });
@@ -444,7 +462,13 @@ mod tests {
             let started = std::time::Instant::now();
             // Served from the cache: only the pixel stages run. Full size,
             // so each output pixel is its camera pixel.
-            let out = scene2_rgba8(&path, DevelopSize::Full, &Scene2Settings::default(), &|| false).unwrap();
+            let out = scene2_rgba8(
+                &path,
+                DevelopSize::Full,
+                &Scene2Settings::default(),
+                &|| false,
+            )
+            .unwrap();
             let rendered = started.elapsed();
             // Fully clipped: every camera channel at the sensor's white.
             let mut chroma: Vec<f32> = camera
@@ -459,7 +483,10 @@ mod tests {
                 .collect();
             chroma.sort_unstable_by(f32::total_cmp);
             let p95 = chroma.get(chroma.len() * 95 / 100).copied().unwrap_or(0.0);
-            let mean_l = out.pixels().map(|p| lab([p[0], p[1], p[2]])[0]).sum::<f32>()
+            let mean_l = out
+                .pixels()
+                .map(|p| lab([p[0], p[1], p[2]])[0])
+                .sum::<f32>()
                 / (out.width() * out.height()) as f32;
             eprintln!(
                 "SCENE2 {name} {}x{} sensor {} ms pixels {} ms mean_L {mean_l:.1} clipped {} p95|a*,b*| {p95:.2} max {:.2}",
@@ -473,7 +500,10 @@ mod tests {
             assert!(p95 < 3.0, "{name}: blown areas tinted (p95 {p95})");
             if let Some(dir) = &save {
                 let file = dir.join(format!("{}.jpg", name.replace('/', "_")));
-                image::DynamicImage::ImageRgba8(out).to_rgb8().save(file).unwrap();
+                image::DynamicImage::ImageRgba8(out)
+                    .to_rgb8()
+                    .save(file)
+                    .unwrap();
             }
         }
     }

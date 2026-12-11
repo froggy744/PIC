@@ -177,7 +177,10 @@ mod tests {
                 (dot_bottom - text_baseline).abs() <= 0.5,
                 "dot bottom {dot_bottom} must sit on the text baseline {text_baseline}"
             );
-            assert!(dot_bounds.width() >= 3.0 && dot_bounds.height() >= 3.0, "dot is visible");
+            assert!(
+                dot_bounds.width() >= 3.0 && dot_bounds.height() >= 3.0,
+                "dot is visible"
+            );
             assert!(
                 dot_bounds.x() >= word_bounds.x() + word_bounds.width(),
                 "dot follows the text"

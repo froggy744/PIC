@@ -13,9 +13,9 @@ use crate::{db, photo_object::PhotoObject, sidebar::SidebarFilter, thumbnail_dis
 mod hero;
 mod scrapbook;
 mod setup;
+use scrapbook::ScrapbookDashboard;
 pub(crate) use setup::HomeSetupActions;
 use setup::SetupHome;
-use scrapbook::ScrapbookDashboard;
 
 type OpenPhoto = Rc<dyn Fn(Vec<PhotoObject>, usize, bool)>;
 type PhotoCommand = Rc<dyn Fn(i64)>;
@@ -124,12 +124,19 @@ impl HeroView {
         for (index, photo) in self.sources.borrow().iter().enumerate() {
             let photo = photo.clone();
             let task = gtk::gio::spawn_blocking(move || {
-                hero::sharp_preview(&photo, panel.0, panel.1)
-                    .map(|image| (image.width() as i32, image.height() as i32, image.into_raw()))
+                hero::sharp_preview(&photo, panel.0, panel.1).map(|image| {
+                    (
+                        image.width() as i32,
+                        image.height() as i32,
+                        image.into_raw(),
+                    )
+                })
             });
             let view = Rc::downgrade(self);
             glib::spawn_future_local(async move {
-                let Ok(Some((width, height, pixels))) = task.await else { return };
+                let Ok(Some((width, height, pixels))) = task.await else {
+                    return;
+                };
                 let Some(view) = view.upgrade() else { return };
                 if view.generation.get() != generation {
                     return;
@@ -238,7 +245,11 @@ impl LibraryHome {
             }
         });
         let scrapbook = ScrapbookDashboard::new(
-            &navigate, database.clone(), on_album, edit_photo, export_photo,
+            &navigate,
+            database.clone(),
+            on_album,
+            edit_photo,
+            export_photo,
         );
         let pages = gtk::Box::new(gtk::Orientation::Vertical, 0);
         pages.append(&content);
@@ -447,7 +458,9 @@ impl LibraryHome {
         let manual = self.manual_setup.clone();
         let populated = self.has_photos.clone();
         Rc::new(move || {
-            let Some(stack) = stack.upgrade() else { return; };
+            let Some(stack) = stack.upgrade() else {
+                return;
+            };
             manual.set(populated.get() != Some(false));
             setup.close.set_visible(populated.get() == Some(true));
             setup.restart();
@@ -462,7 +475,11 @@ impl LibraryHome {
         let help_return = self.help_return.clone();
         Rc::new(move |back| {
             if let Some(close) = close.upgrade() {
-                close.set_label(if back.is_some() { "Back" } else { "Back to Library" });
+                close.set_label(if back.is_some() {
+                    "Back"
+                } else {
+                    "Back to Library"
+                });
             }
             help_return.replace(back);
         })
@@ -572,7 +589,11 @@ fn worker(
                 .chain(&data.edited)
                 .chain(&data.favorites)
                 .chain(data.albums.iter().filter_map(|(_, cover)| cover.as_ref()))
-                .chain(data.scrapbook_albums.iter().filter_map(|(_, cover)| cover.as_ref()))
+                .chain(
+                    data.scrapbook_albums
+                        .iter()
+                        .filter_map(|(_, cover)| cover.as_ref()),
+                )
                 .chain(&data.scrapbook_photos)
                 .chain(&data.hero_pinned)
                 .chain(&data.hero_album)
@@ -628,7 +649,12 @@ fn worker(
 }
 
 impl CinematicHome {
-    fn new(root: &gtk::ScrolledWindow, content: &gtk::Box, navigate: &Navigate, edit_photo: &PhotoCommand) -> Self {
+    fn new(
+        root: &gtk::ScrolledWindow,
+        content: &gtk::Box,
+        navigate: &Navigate,
+        edit_photo: &PhotoCommand,
+    ) -> Self {
         let hero_frame = gtk::Overlay::new();
         hero_frame.add_css_class("home-cinema-hero");
         hero_frame.set_overflow(gtk::Overflow::Hidden);
@@ -672,7 +698,12 @@ impl CinematicHome {
                 let scale = f64::from(area.scale_factor());
                 let panel = hero::panels(width, height, pixbufs.len(), start)
                     .iter()
-                    .map(|p| (((p[1].0 - p[0].0).max(p[2].0 - p[3].0) * scale).ceil() as u32, (height * scale).ceil() as u32))
+                    .map(|p| {
+                        (
+                            ((p[1].0 - p[0].0).max(p[2].0 - p[3].0) * scale).ceil() as u32,
+                            (height * scale).ceil() as u32,
+                        )
+                    })
                     .fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)));
                 let view = view.clone();
                 glib::idle_add_local_once(move || view.panels_drawn(panel));
@@ -697,7 +728,9 @@ impl CinematicHome {
             bottom.add_color_stop_rgba(0.84, r, g, b, 0.0);
             bottom.add_color_stop_rgba(1.0, r, g, b, 0.10);
             cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
-            if cr.set_source(&bottom).is_ok() { let _ = cr.fill(); }
+            if cr.set_source(&bottom).is_ok() {
+                let _ = cr.fill();
+            }
         });
         hero_frame.add_overlay(&gradient);
 
@@ -714,7 +747,10 @@ impl CinematicHome {
         let dark_page = page_is_dark(content.upcast_ref());
         for (svg, white) in [
             (include_bytes!("../logo/logo-big-SVG.svg").as_slice(), true),
-            (include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(), false),
+            (
+                include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(),
+                false,
+            ),
         ] {
             let image = gtk::Picture::new();
             set_brand_logo(&image, svg, 180);
@@ -761,7 +797,9 @@ impl CinematicHome {
         // An image child, not an icon name, keeps GTK's icon-only
         // .image-button styling off it.
         let hero_menu = gtk::Button::new();
-        hero_menu.set_child(Some(&gtk::Image::from_icon_name("image-x-generic-symbolic")));
+        hero_menu.set_child(Some(&gtk::Image::from_icon_name(
+            "image-x-generic-symbolic",
+        )));
         hero_menu.add_css_class("home-cinema-action");
         hero_menu.add_css_class("home-cinema-hero-menu");
         hero_menu.set_valign(gtk::Align::Center);
@@ -782,9 +820,21 @@ impl CinematicHome {
         let mut cards = Vec::new();
         let mut frames = Vec::new();
         for (label, destination, icon) in [
-            ("Recently Added", SidebarFilter::RecentlyAdded, "image-x-generic-symbolic"),
-            ("Recently Edited", SidebarFilter::History, "document-edit-symbolic"),
-            ("Favourites", SidebarFilter::Favorites, "emblem-favorite-symbolic"),
+            (
+                "Recently Added",
+                SidebarFilter::RecentlyAdded,
+                "image-x-generic-symbolic",
+            ),
+            (
+                "Recently Edited",
+                SidebarFilter::History,
+                "document-edit-symbolic",
+            ),
+            (
+                "Favourites",
+                SidebarFilter::Favorites,
+                "emblem-favorite-symbolic",
+            ),
             ("Albums", SidebarFilter::Albums, "folder-symbolic"),
         ] {
             let button = gtk::Button::new();
@@ -856,7 +906,9 @@ impl CinematicHome {
             }
             previous.set(size);
             let (w, h) = size;
-            let scale = (f64::from(w) / 1100.0).min(f64::from(h) / 650.0).clamp(0.75, 1.85);
+            let scale = (f64::from(w) / 1100.0)
+                .min(f64::from(h) / 650.0)
+                .clamp(0.75, 1.85);
             let px = |base: f64| (base * scale).round() as i32;
             content.remove_css_class("home-cinema-medium");
             content.remove_css_class("home-cinema-large");
@@ -905,23 +957,41 @@ impl CinematicHome {
     fn populate(&self, snapshot: &Snapshot) {
         let data = &snapshot.data;
         self.show_hero(snapshot);
-        let latest = data.edited.iter().find(|photo| {
-            !photo.history_caption.as_deref().unwrap_or("").starts_with("Collage")
-        }).map(|photo| photo.id);
+        let latest = data
+            .edited
+            .iter()
+            .find(|photo| {
+                !photo
+                    .history_caption
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Collage")
+            })
+            .map(|photo| photo.id);
         self.latest_edit.set(latest);
         self.resume.set_sensitive(latest.is_some());
         let previews = [
-            data.added.iter().find_map(|photo| snapshot.images.get(&photo.id)),
-            data.edited.iter().find_map(|photo| snapshot.images.get(&photo.id)),
-            data.favorites.iter().find_map(|photo| snapshot.images.get(&photo.id)),
-            data.albums.iter().filter_map(|(_, cover)| cover.as_ref())
+            data.added
+                .iter()
+                .find_map(|photo| snapshot.images.get(&photo.id)),
+            data.edited
+                .iter()
+                .find_map(|photo| snapshot.images.get(&photo.id)),
+            data.favorites
+                .iter()
+                .find_map(|photo| snapshot.images.get(&photo.id)),
+            data.albums
+                .iter()
+                .filter_map(|(_, cover)| cover.as_ref())
                 .find_map(|photo| snapshot.images.get(&photo.id)),
         ];
         for (picture, image) in self.cards.iter().zip(previews) {
             set_picture(picture, image);
         }
-        self.summary.set_text(&format!("{} photos   ·   {} favourites   ·   {} folders",
-            data.photo_count, data.favorite_count, data.folder_count));
+        self.summary.set_text(&format!(
+            "{} photos   ·   {} favourites   ·   {} folders",
+            data.photo_count, data.favorite_count, data.folder_count
+        ));
     }
 }
 
@@ -954,7 +1024,12 @@ impl CinematicHome {
         self.hero_state.shuffled.set(data.hero_shuffle != 0);
         let shown: Vec<(i64, usize)> = ids
             .iter()
-            .filter_map(|id| snapshot.images.get(id).map(|image| (*id, Arc::as_ptr(image) as usize)))
+            .filter_map(|id| {
+                snapshot
+                    .images
+                    .get(id)
+                    .map(|image| (*id, Arc::as_ptr(image) as usize))
+            })
             .collect();
         if *self.shown.borrow() == shown {
             return;
@@ -1003,7 +1078,9 @@ fn install_hero_menu(
 ) {
     let actions = gtk::gio::SimpleActionGroup::new();
     let run: Rc<dyn Fn(&gtk::Button, HeroCommand)> = Rc::new(move |button, command| {
-        let Some(handler) = handler.borrow().clone() else { return };
+        let Some(handler) = handler.borrow().clone() else {
+            return;
+        };
         match handler(command) {
             Ok(()) => refresh(),
             Err(error) => {
@@ -1076,7 +1153,11 @@ fn page_color(widget: &gtk::Widget) -> (f64, f64, f64) {
                 gtk::gdk::RGBA::new(0.97, 0.97, 0.97, 1.0)
             }
         });
-    (f64::from(color.red()), f64::from(color.green()), f64::from(color.blue()))
+    (
+        f64::from(color.red()),
+        f64::from(color.green()),
+        f64::from(color.blue()),
+    )
 }
 
 // Conservative automatic-selection heuristic only: never alter image pixels,
@@ -1088,10 +1169,18 @@ fn strong_magenta_cast(image: &PreviewImage) -> bool {
     let mut total = 0;
     let mut magenta = 0;
     for pixel in pixels.step_by(stride) {
-        let (r, g, b) = (i32::from(pixel[0]), i32::from(pixel[1]), i32::from(pixel[2]));
-        if pixel[3] == 0 { continue; }
+        let (r, g, b) = (
+            i32::from(pixel[0]),
+            i32::from(pixel[1]),
+            i32::from(pixel[2]),
+        );
+        if pixel[3] == 0 {
+            continue;
+        }
         total += 1;
-        if r > 50 && b > 50 && r - g > 30 && b - g > 30 { magenta += 1; }
+        if r > 50 && b > 50 && r - g > 30 && b - g > 30 {
+            magenta += 1;
+        }
     }
     total > 0 && magenta * 2 > total
 }
@@ -1103,9 +1192,7 @@ fn strong_magenta_cast(image: &PreviewImage) -> bool {
 fn page_is_dark(widget: &gtk::Widget) -> bool {
     crate::coverflow::lookup_theme_color(widget, "theme_bg_color")
         .or_else(|| crate::coverflow::lookup_theme_color(widget, "window_bg_color"))
-        .map(|color| {
-            0.2126 * color.red() + 0.7152 * color.green() + 0.0722 * color.blue() < 0.5
-        })
+        .map(|color| 0.2126 * color.red() + 0.7152 * color.green() + 0.0722 * color.blue() < 0.5)
         .unwrap_or_else(|| libadwaita::StyleManager::default().is_dark())
 }
 
@@ -1183,12 +1270,14 @@ fn render_brand_logo(picture: &gtk::Picture, svg: &[u8], width: i32) {
             themed.as_bytes()
         }
     };
-    let pixbuf = gtk::gdk_pixbuf::PixbufLoader::with_type("svg").ok().and_then(|loader| {
-        loader.set_size(width, height);
-        loader.write(svg).ok()?;
-        loader.close().ok()?;
-        loader.pixbuf()
-    });
+    let pixbuf = gtk::gdk_pixbuf::PixbufLoader::with_type("svg")
+        .ok()
+        .and_then(|loader| {
+            loader.set_size(width, height);
+            loader.write(svg).ok()?;
+            loader.close().ok()?;
+            loader.pixbuf()
+        });
     if let Some(pixbuf) = pixbuf {
         let texture = gtk::gdk::Texture::for_pixbuf(&pixbuf);
         picture.set_paintable(Some(&texture));
@@ -1198,8 +1287,11 @@ fn render_brand_logo(picture: &gtk::Picture, svg: &[u8], width: i32) {
 fn set_picture(picture: &gtk::Picture, image: Option<&Arc<PreviewImage>>) {
     if let Some(image) = image {
         let texture = gtk::gdk::MemoryTexture::new(
-            image.width, image.height, gtk::gdk::MemoryFormat::R8g8b8a8,
-            &glib::Bytes::from_owned(image.pixels.clone()), image.width as usize * 4,
+            image.width,
+            image.height,
+            gtk::gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_owned(image.pixels.clone()),
+            image.width as usize * 4,
         );
         picture.set_paintable(Some(&texture));
     } else {

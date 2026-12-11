@@ -63,7 +63,11 @@ fn fingerprint(path: &Path) -> Result<(Option<SystemTime>, u64)> {
             std::fs::metadata(path).with_context(|| format!("RAW file {}", path.display()))?;
         return Ok((metadata.modified().ok(), metadata.len()));
     }
-    let seconds = |s: i64| u64::try_from(s).ok().map(|s| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(s));
+    let seconds = |s: i64| {
+        u64::try_from(s)
+            .ok()
+            .map(|s| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(s))
+    };
     #[cfg(target_os = "linux")]
     if crate::network_shares::private(&reference) {
         let metadata = crate::network_shares::stat(&reference)?;
@@ -77,7 +81,9 @@ fn fingerprint(path: &Path) -> Result<(Option<SystemTime>, u64)> {
             gtk4::gio::Cancellable::NONE,
         )
         .with_context(|| format!("RAW file {reference}"))?;
-    let modified = info.modification_date_time().and_then(|time| seconds(time.to_unix()));
+    let modified = info
+        .modification_date_time()
+        .and_then(|time| seconds(time.to_unix()));
     Ok((modified, u64::try_from(info.size()).unwrap_or(0)))
 }
 
@@ -438,9 +444,13 @@ mod tests {
     #[test]
     fn a_failed_or_cancelled_develop_is_not_cached() {
         let cache = Mutex::new(DevelopCache::new(10_000));
-        let error = get_or_develop_in(&cache, key("x"), || {
-            anyhow::bail!("cancelled at develop_demosaic")
-        }, || true, &|| false)
+        let error = get_or_develop_in(
+            &cache,
+            key("x"),
+            || anyhow::bail!("cancelled at develop_demosaic"),
+            || true,
+            &|| false,
+        )
         .err()
         .unwrap();
         assert_eq!(
@@ -449,10 +459,16 @@ mod tests {
         );
         assert!(cache.lock().unwrap().entries.is_empty());
         let developed = std::cell::Cell::new(false);
-        get_or_develop_in(&cache, key("x"), || {
-            developed.set(true);
-            Ok(frame(1))
-        }, || true, &|| false)
+        get_or_develop_in(
+            &cache,
+            key("x"),
+            || {
+                developed.set(true);
+                Ok(frame(1))
+            },
+            || true,
+            &|| false,
+        )
         .unwrap();
         assert!(developed.get(), "the next request develops again");
     }

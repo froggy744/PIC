@@ -18,9 +18,9 @@ use super::front_surface::{DateBrowser, FrontChange, FrontState, FrontSurface, P
 use super::metadata_panel::MetadataPanel;
 use super::navigation_filter::NavigationFilter;
 use super::properties_widgets::PropertiesWidgets;
+use crate::grid;
 use crate::infobar::presentation::InfoBarPage;
 use crate::infobar::InfoBar;
-use crate::grid;
 
 pub(super) struct FrontMirrors {
     pub(super) info: Rc<InfoBar>,
@@ -63,8 +63,12 @@ impl FrontMirrors {
             if pending.replace(true) {
                 return;
             }
-            let (pending, panel, filter, front) =
-                (pending.clone(), panel.clone(), filter.clone(), front.clone());
+            let (pending, panel, filter, front) = (
+                pending.clone(),
+                panel.clone(),
+                filter.clone(),
+                front.clone(),
+            );
             glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
                 pending.set(false);
                 if let (Some(panel), Some(filter), Some(front)) =

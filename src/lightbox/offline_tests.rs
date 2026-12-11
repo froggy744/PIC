@@ -33,7 +33,8 @@ fn photo(path: &str, id: i64, available: bool) -> PhotoObject {
 
 fn texture(lightbox: &Lightbox) -> gtk::gdk::Texture {
     lightbox
-        .pane.picture
+        .pane
+        .picture
         .paintable()
         .expect("offline preview should be visible")
         .downcast::<gtk::gdk::Texture>()
@@ -111,7 +112,12 @@ fn offline_navigation_clears_previous_photo_when_cache_is_missing() {
     lightbox.open(vec![photo(&source, 1, false), photo(&missing, 2, false)], 0);
     settle();
     assert!(lightbox.pane.offline.badge.is_visible());
-    assert!(lightbox.pane.offline.notice.label().contains("Cached thumbnail"));
+    assert!(lightbox
+        .pane
+        .offline
+        .notice
+        .label()
+        .contains("Cached thumbnail"));
     lightbox.pane.offline.badge.emit_clicked();
     assert_eq!(clicked.get(), 1);
     lightbox.navigate_photo(1);
@@ -516,7 +522,8 @@ fn lightbox_one_to_one_recipe_refresh_preserves_panned_viewport() {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline
         && lightbox
-            .pane.native_texture
+            .pane
+            .native_texture
             .borrow()
             .as_ref()
             .is_none_or(|cache| cache.edit_recipe != recipe.encode())
@@ -525,7 +532,8 @@ fn lightbox_one_to_one_recipe_refresh_preserves_panned_viewport() {
     }
     assert_eq!(lightbox.pane.load_generation.get(), generation);
     assert!(lightbox
-        .pane.native_texture
+        .pane
+        .native_texture
         .borrow()
         .as_ref()
         .is_some_and(|cache| cache.edit_recipe == recipe.encode()));
@@ -581,7 +589,11 @@ fn raw_fallback_notice_follows_the_texture_on_screen() {
     lightbox.pane.picture.set_paintable(Some(&camera_jpeg));
     assert_eq!(notice(), viewer_notice, "fallback texture on screen");
     offline.online();
-    assert_eq!(notice(), viewer_notice, "navigation start keeps it until the next texture");
+    assert_eq!(
+        notice(),
+        viewer_notice,
+        "navigation start keeps it until the next texture"
+    );
 
     lightbox
         .pane
@@ -591,9 +603,16 @@ fn raw_fallback_notice_follows_the_texture_on_screen() {
 
     // The same texture again, as a cache hit would show it.
     lightbox.pane.picture.set_paintable(Some(&camera_jpeg));
-    assert_eq!(notice(), viewer_notice, "a cached fallback texture shows it again");
+    assert_eq!(
+        notice(),
+        viewer_notice,
+        "a cached fallback texture shows it again"
+    );
 
-    offline.cached(&glib::Object::new::<crate::photo_object::PhotoObject>(), false);
+    offline.cached(
+        &glib::Object::new::<crate::photo_object::PhotoObject>(),
+        false,
+    );
     lightbox
         .pane
         .picture

@@ -53,7 +53,11 @@ pub(super) struct AlbumRefresh {
 /// counts). `None`: nothing to refresh.
 pub(super) fn plan(change: AlbumChange, home_shown: bool, has_smart: bool) -> Option<AlbumRefresh> {
     let refresh = |sidebar, home, timing| {
-        (sidebar || home).then_some(AlbumRefresh { sidebar, home, timing })
+        (sidebar || home).then_some(AlbumRefresh {
+            sidebar,
+            home,
+            timing,
+        })
     };
     match change {
         AlbumChange::Edited | AlbumChange::Appearance | AlbumChange::LibraryOpened => {
@@ -150,7 +154,11 @@ mod tests {
     use AlbumChange::*;
 
     fn r(sidebar: bool, home: bool, timing: Timing) -> Option<AlbumRefresh> {
-        Some(AlbumRefresh { sidebar, home, timing })
+        Some(AlbumRefresh {
+            sidebar,
+            home,
+            timing,
+        })
     }
 
     #[test]
@@ -173,12 +181,20 @@ mod tests {
             (LibraryOpened, false, false, r(true, false, Now)),
             (LibraryOpened, true, true, r(true, true, Now)),
         ] {
-            assert_eq!(plan(change, home_shown, has_smart), expected, "{change:?} shown={home_shown} smart={has_smart}");
+            assert_eq!(
+                plan(change, home_shown, has_smart),
+                expected,
+                "{change:?} shown={home_shown} smart={has_smart}"
+            );
         }
     }
 
     fn both(timing: Timing) -> AlbumRefresh {
-        AlbumRefresh { sidebar: true, home: true, timing }
+        AlbumRefresh {
+            sidebar: true,
+            home: true,
+            timing,
+        }
     }
 
     #[test]
@@ -188,7 +204,11 @@ mod tests {
         assert!(state.sidebar_current(recount) && state.home_current(recount));
         // A browse change while the recount counts: its home list is stale,
         // its sidebar list is not.
-        let browse = state.begin(AlbumRefresh { sidebar: false, home: true, timing: Timing::Worker });
+        let browse = state.begin(AlbumRefresh {
+            sidebar: false,
+            home: true,
+            timing: Timing::Worker,
+        });
         assert!(state.sidebar_current(recount));
         assert!(!state.home_current(recount));
         assert!(state.home_current(browse));
@@ -206,7 +226,10 @@ mod tests {
         let waiting = state.request_batch().expect("schedule a batch");
         state.library_opened();
         assert!(!state.sidebar_current(recount) && !state.home_current(recount));
-        assert!(!state.take_batch(waiting), "a batch for the old library never runs");
+        assert!(
+            !state.take_batch(waiting),
+            "a batch for the old library never runs"
+        );
         // The new library batches again; the old timer firing late changes nothing.
         let fresh = state.request_batch().expect("schedule a batch");
         assert!(!state.take_batch(waiting));
@@ -221,6 +244,9 @@ mod tests {
         assert_eq!(state.request_batch(), None);
         assert!(state.take_batch(first));
         assert!(!state.take_batch(first), "it runs once");
-        assert!(state.request_batch().is_some(), "the next change batches again");
+        assert!(
+            state.request_batch().is_some(),
+            "the next change batches again"
+        );
     }
 }

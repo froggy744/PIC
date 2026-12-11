@@ -25,14 +25,26 @@ impl Default for HomeSetupActions {
 }
 
 const STEPS: [(&str, &str, &[u8]); 4] = [
-    ("Welcome to PIC", "A personal workspace for your photographs. Add a folder to get started.",
-        include_bytes!("../../images/onboarding/welcome-photos.png")),
-    ("Bring your photos together", "Add existing folders without moving or changing your original photographs.",
-        include_bytes!("../../images/onboarding/wiz-browse.jpg")),
-    ("Organise your collection", "Create albums and mark favourites to find the photographs that matter.",
-        include_bytes!("../../images/onboarding/wiz-albums.jpg")),
-    ("Make every photograph yours", "Adjust your photos non-destructively, then export the results.",
-        include_bytes!("../../images/onboarding/wiz-edit.jpg")),
+    (
+        "Welcome to PIC",
+        "A personal workspace for your photographs. Add a folder to get started.",
+        include_bytes!("../../images/onboarding/welcome-photos.png"),
+    ),
+    (
+        "Bring your photos together",
+        "Add existing folders without moving or changing your original photographs.",
+        include_bytes!("../../images/onboarding/wiz-browse.jpg"),
+    ),
+    (
+        "Organise your collection",
+        "Create albums and mark favourites to find the photographs that matter.",
+        include_bytes!("../../images/onboarding/wiz-albums.jpg"),
+    ),
+    (
+        "Make every photograph yours",
+        "Adjust your photos non-destructively, then export the results.",
+        include_bytes!("../../images/onboarding/wiz-edit.jpg"),
+    ),
 ];
 
 pub(super) struct SetupHome {
@@ -63,8 +75,14 @@ impl SetupHome {
         let logo_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let manager = libadwaita::StyleManager::default();
         for (svg, dark) in [
-            (include_bytes!("../../logo/logo-big-SVG.svg").as_slice(), true),
-            (include_bytes!("../../logo/logo-big-PNG-dark.svg").as_slice(), false),
+            (
+                include_bytes!("../../logo/logo-big-SVG.svg").as_slice(),
+                true,
+            ),
+            (
+                include_bytes!("../../logo/logo-big-PNG-dark.svg").as_slice(),
+                false,
+            ),
         ] {
             let logo = gtk::Picture::new();
             logo.set_can_shrink(true);
@@ -72,8 +90,14 @@ impl SetupHome {
             set_brand_logo(&logo, svg, 160);
             logo.set_halign(gtk::Align::Start);
             logo_box.append(&logo);
-            let binding = manager.bind_property("dark", &logo, "visible").sync_create();
-            if dark { binding.build(); } else { binding.invert_boolean().build(); }
+            let binding = manager
+                .bind_property("dark", &logo, "visible")
+                .sync_create();
+            if dark {
+                binding.build();
+            } else {
+                binding.invert_boolean().build();
+            }
         }
         copy.append(&logo_box);
         let title = gtk::Label::new(None);
@@ -130,10 +154,30 @@ impl SetupHome {
         let shortcuts = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         shortcuts.set_homogeneous(true);
         for (name, description, icon, action) in [
-            ("Add Folder", "Index existing photos", "folder-new-symbolic", actions.add_folder),
-            ("Import Photos", "From camera or SD card", "camera-photo-symbolic", actions.import_photos),
-            ("Open Library", "Manage your libraries", "folder-open-symbolic", actions.open_library),
-            ("Appearance", "Choose your theme", "preferences-desktop-appearance-symbolic", actions.appearance),
+            (
+                "Add Folder",
+                "Index existing photos",
+                "folder-new-symbolic",
+                actions.add_folder,
+            ),
+            (
+                "Import Photos",
+                "From camera or SD card",
+                "camera-photo-symbolic",
+                actions.import_photos,
+            ),
+            (
+                "Open Library",
+                "Manage your libraries",
+                "folder-open-symbolic",
+                actions.open_library,
+            ),
+            (
+                "Appearance",
+                "Choose your theme",
+                "preferences-desktop-appearance-symbolic",
+                actions.appearance,
+            ),
         ] {
             let button = gtk::Button::new();
             button.add_css_class("card");
@@ -170,15 +214,23 @@ impl SetupHome {
                 title.set_text(name);
                 description.set_text(text);
                 position.set_text(&format!("{} / {}", step + 1, STEPS.len()));
-                if let Some(button) = previous.upgrade() { button.set_sensitive(step > 0); }
-                if let Some(button) = next.upgrade() { button.set_sensitive(step + 1 < STEPS.len()); }
+                if let Some(button) = previous.upgrade() {
+                    button.set_sensitive(step > 0);
+                }
+                if let Some(button) = next.upgrade() {
+                    button.set_sensitive(step + 1 < STEPS.len());
+                }
                 // Reuse bundled onboarding artwork, decoded only on demand.
                 let texture = image::load_from_memory(bytes).ok().map(|image| {
                     let image = image.thumbnail(1000, 700).to_rgba8();
                     let (w, h) = image.dimensions();
-                    gtk::gdk::MemoryTexture::new(w as i32, h as i32,
+                    gtk::gdk::MemoryTexture::new(
+                        w as i32,
+                        h as i32,
                         gtk::gdk::MemoryFormat::R8g8b8a8,
-                        &glib::Bytes::from_owned(image.into_raw()), w as usize * 4)
+                        &glib::Bytes::from_owned(image.into_raw()),
+                        w as usize * 4,
+                    )
                 });
                 art.set_paintable(texture.as_ref());
             })
@@ -192,7 +244,12 @@ impl SetupHome {
             let render = render.clone();
             next.connect_clicked(move |_| render(index.get() + 1));
         }
-        Self { root, close, active: Cell::new(false), render }
+        Self {
+            root,
+            close,
+            active: Cell::new(false),
+            render,
+        }
     }
 
     pub fn restart(&self) {

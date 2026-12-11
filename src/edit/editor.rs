@@ -489,7 +489,7 @@ pub fn build(
     let overlays_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
     overlays_box.add_css_class("pic-editor-overlay-controls");
     overlays_box.add_css_class("pic-editor-panel");
-        overlays_box.set_valign(gtk::Align::Start);
+    overlays_box.set_valign(gtk::Align::Start);
     overlays_box.set_hexpand(true);
     overlays_box.set_vexpand(true);
     overlays_box.set_margin_top(14);
@@ -499,7 +499,7 @@ pub fn build(
     let text_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
     text_box.add_css_class("pic-editor-text-controls");
     text_box.add_css_class("pic-editor-panel");
-        text_box.set_valign(gtk::Align::Start);
+    text_box.set_valign(gtk::Align::Start);
     text_box.set_hexpand(true);
     text_box.set_vexpand(true);
     text_box.set_halign(gtk::Align::Fill);
@@ -510,7 +510,7 @@ pub fn build(
     let draw_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
     draw_box.add_css_class("pic-editor-draw-controls");
     draw_box.add_css_class("pic-editor-panel");
-        draw_box.set_valign(gtk::Align::Start);
+    draw_box.set_valign(gtk::Align::Start);
     draw_box.set_hexpand(true);
     draw_box.set_vexpand(true);
     draw_box.set_margin_top(14);
@@ -848,8 +848,9 @@ pub fn build(
     // Owned by the editor (`EditEditor::drop` ends it): closures only
     // borrow the sender, so no closure that outlives the editor can keep
     // the worker thread, and the full-size frames it holds, alive.
-    let preview_worker: PreviewWorker =
-        Rc::new(RefCell::new(Some(spawn_preview_worker(preview_base_cache.clone()))));
+    let preview_worker: PreviewWorker = Rc::new(RefCell::new(Some(spawn_preview_worker(
+        preview_base_cache.clone(),
+    ))));
     let gpu_failed = Rc::new(Cell::new(false));
     let sync_gpu_view: Rc<dyn Fn()> = if let Some(gpu_canvas) = gpu_canvas.clone() {
         let gpu_canvas = gpu_canvas.clone();
@@ -1091,7 +1092,9 @@ pub fn build(
             format!("{n:.0}%")
         });
     filter_amount.set_digits(0);
-    filter_amount.set_tooltip_text(Some("Opacity of enabled filters and Quick Fixes (0–100%). Manual adjustments stay unchanged."));
+    filter_amount.set_tooltip_text(Some(
+        "Opacity of enabled filters and Quick Fixes (0–100%). Manual adjustments stay unchanged.",
+    ));
 
     let mut filter_buttons = Vec::new();
     let mut filter_pictures = Vec::new();
@@ -1798,9 +1801,9 @@ pub fn build(
                                         // Only problems are reported here; a RAW
                                         // edited from its camera JPEG is one
                                         // (candidate 44). Any other frame clears it.
-                                        match provenance.notice(
-                                            crate::thumbnail::NoticeSurface::Editor,
-                                        ) {
+                                        match provenance
+                                            .notice(crate::thumbnail::NoticeSurface::Editor)
+                                        {
                                             Some(notice) => {
                                                 status.set_text(&notice);
                                                 status.set_visible(true);
@@ -1953,10 +1956,16 @@ pub fn build(
         // follows the recipe.
         let session = session.clone();
         let row = use_current_raw_row.clone();
-        let is_raw = crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw);
+        let is_raw =
+            crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw);
         Rc::new(move || {
             update_history();
-            row.set_visible(session.borrow().recipe.offers_current_raw_processing(is_raw));
+            row.set_visible(
+                session
+                    .borrow()
+                    .recipe
+                    .offers_current_raw_processing(is_raw),
+            );
         })
     };
     update_history_buttons();
@@ -2966,7 +2975,10 @@ pub fn build(
         Rc::new(move || {
             let unsaved = photo.is_outside_library()
                 && session.borrow().recipe.encode() != photo.edit_recipe()
-                && super::export_batch::recipe_is_edited(&session.borrow().recipe.encode(), &photo.path());
+                && super::export_batch::recipe_is_edited(
+                    &session.borrow().recipe.encode(),
+                    &photo.path(),
+                );
             if !unsaved {
                 on_close();
                 return;
@@ -3384,9 +3396,7 @@ pub fn build(
                     .enumerate()
                     .rev()
                     .filter(|(_, text)| text.visible)
-                    .find(|(_, text)| {
-                        text_norm_rect(text, photo_w, photo_h).is_some_and(contains)
-                    })
+                    .find(|(_, text)| text_norm_rect(text, photo_w, photo_h).is_some_and(contains))
                     .map(|(index, _)| index);
                 let overlay_hit = recipe
                     .recipe
@@ -3645,7 +3655,11 @@ pub fn build(
         _full_resolution: crate::full_resolution::FullResolutionUse::acquire(),
         preview_worker,
         preview_base_cache,
-        closure_slots: vec![sync_overlays_slot, sync_text_slot, forget_drawing_selection_slot],
+        closure_slots: vec![
+            sync_overlays_slot,
+            sync_text_slot,
+            forget_drawing_selection_slot,
+        ],
         picture: picture.clone(),
         gpu_canvas: gpu_canvas.clone(),
         photo_id: photo.id(),

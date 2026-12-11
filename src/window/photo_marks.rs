@@ -132,8 +132,9 @@ fn membership(change: MarkChange, view: &MarkView) -> Membership {
                     .is_some_and(|selection| !selection.is_empty())
             })
     };
-    let album_rating_rule =
-        view.album_rules.is_some_and(|rules| rules.rating_filter() != RatingFilter::All);
+    let album_rating_rule = view
+        .album_rules
+        .is_some_and(|rules| rules.rating_filter() != RatingFilter::All);
     match change {
         MarkChange::Favorite(false) if view.sidebar == SidebarFilter::Favorites => {
             Membership::Remove
@@ -198,27 +199,75 @@ mod tests {
     #[test]
     fn smart_album_rules_on_marks_rebuild_the_album() {
         let favourites = AlbumRules {
-            categories: [(Field::Favorite, Selection { values: vec!["1".into()], ..Default::default() })]
-                .into_iter()
-                .collect(),
+            categories: [(
+                Field::Favorite,
+                Selection {
+                    values: vec!["1".into()],
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
             rating: String::new(),
         };
         // A saved rule written as "0" (Unrated) is a rating rule too.
-        let rated = AlbumRules { rating: "stars".into(), ..Default::default() };
-        let unrated = AlbumRules { rating: "0".into(), ..Default::default() };
+        let rated = AlbumRules {
+            rating: "stars".into(),
+            ..Default::default()
+        };
+        let unrated = AlbumRules {
+            rating: "0".into(),
+            ..Default::default()
+        };
         let camera = AlbumRules {
-            categories: [(Field::Camera, Selection { values: vec!["x".into()], ..Default::default() })]
-                .into_iter()
-                .collect(),
+            categories: [(
+                Field::Camera,
+                Selection {
+                    values: vec!["x".into()],
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
             rating: String::new(),
         };
         let cases: [(&str, MarkIntent, &AlbumRules, Membership); 6] = [
-            ("favourite rule, heart", MarkIntent::ToggleFavorite, &favourites, Membership::Rebuild),
-            ("favourite rule, stars", MarkIntent::SetRating(3), &favourites, Membership::Keep),
-            ("rating rule, stars", MarkIntent::SetRating(3), &rated, Membership::Rebuild),
-            ("rating rule, heart", MarkIntent::ToggleFavorite, &rated, Membership::Keep),
-            ("saved \"0\" rule, stars", MarkIntent::SetRating(2), &unrated, Membership::Rebuild),
-            ("camera rule, stars", MarkIntent::SetRating(2), &camera, Membership::Keep),
+            (
+                "favourite rule, heart",
+                MarkIntent::ToggleFavorite,
+                &favourites,
+                Membership::Rebuild,
+            ),
+            (
+                "favourite rule, stars",
+                MarkIntent::SetRating(3),
+                &favourites,
+                Membership::Keep,
+            ),
+            (
+                "rating rule, stars",
+                MarkIntent::SetRating(3),
+                &rated,
+                Membership::Rebuild,
+            ),
+            (
+                "rating rule, heart",
+                MarkIntent::ToggleFavorite,
+                &rated,
+                Membership::Keep,
+            ),
+            (
+                "saved \"0\" rule, stars",
+                MarkIntent::SetRating(2),
+                &unrated,
+                Membership::Rebuild,
+            ),
+            (
+                "camera rule, stars",
+                MarkIntent::SetRating(2),
+                &camera,
+                Membership::Keep,
+            ),
         ];
         for (name, intent, rules, expected) in cases {
             let anchor = marks(1, false, 5);
@@ -227,9 +276,17 @@ mod tests {
                 front: MarkFront::Gallery,
                 anchor,
                 selection: &[anchor],
-                view: MarkView { sidebar: SidebarFilter::Album(7), album_rules: Some(rules), ..view() },
+                view: MarkView {
+                    sidebar: SidebarFilter::Album(7),
+                    album_rules: Some(rules),
+                    ..view()
+                },
             };
-            assert_eq!(plan(&request).map(|plan| plan.membership), Some(expected), "case: {name}");
+            assert_eq!(
+                plan(&request).map(|plan| plan.membership),
+                Some(expected),
+                "case: {name}"
+            );
         }
     }
 

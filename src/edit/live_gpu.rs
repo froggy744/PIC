@@ -403,7 +403,10 @@ struct SourceKey {
 
 /// Whether `reference` is a RAW photo: only a RAW has a RAW stage (45.8).
 fn is_raw_reference(reference: &str) -> bool {
-    crate::image_format::uses(std::path::Path::new(reference), crate::image_format::DecoderKind::Raw)
+    crate::image_format::uses(
+        std::path::Path::new(reference),
+        crate::image_format::DecoderKind::Raw,
+    )
 }
 
 /// The RAW stage (candidate 45, Scene2) a source texture was built with.
@@ -4070,7 +4073,12 @@ mod tests {
             };
             let scale = canvas.widget().scale_factor().max(1) as usize;
             assert_eq!(scale, 1, "run at device scale 1");
-            let gpu: Vec<u8> = actual.chunks_exact(size * 4).rev().flatten().copied().collect();
+            let gpu: Vec<u8> = actual
+                .chunks_exact(size * 4)
+                .rev()
+                .flatten()
+                .copied()
+                .collect();
             let developed = image::imageops::rotate90(&crate::develop::test_camera_render_float(
                 &frame,
                 recipe.scene2_settings(true).unwrap(),
@@ -4091,7 +4099,10 @@ mod tests {
             let max = deltas.iter().copied().max().unwrap();
             let mean = deltas.iter().map(|d| f64::from(*d)).sum::<f64>() / deltas.len() as f64;
             eprintln!("RAW display {name}: mean {mean:.3} levels, max {max}");
-            assert!(mean < 0.5 && max <= 2, "{name}: mean {mean:.3}, max {max} levels");
+            assert!(
+                mean < 0.5 && max <= 2,
+                "{name}: mean {mean:.3}, max {max} levels"
+            );
         }
         window.close();
     }
@@ -6200,7 +6211,10 @@ mod tests {
         while context.pending() {
             context.iteration(false);
         }
-        assert!(state.upgrade().is_none(), "the window's frame clock kept the canvas state");
+        assert!(
+            state.upgrade().is_none(),
+            "the window's frame clock kept the canvas state"
+        );
         window.close();
     }
 

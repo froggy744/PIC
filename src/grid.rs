@@ -245,9 +245,10 @@ include!("grid/selection.rs");
 #[cfg(test)]
 mod zoom_ladder_tests {
     use super::{
-        ease_in_out_cubic, in_cell_zoom_start_scale, nearest_zoom_level, next_zoom_level,
-        grid_columns, folder_line_height, prev_zoom_level, zoom_level_for_four_columns, ZOOM_LEVELS,
-        DEFAULT_TILE_HEIGHT, DEFAULT_TILE_WIDTH, clamp_zoom_for_layout, zoom_levels, PhotoLayout,
+        clamp_zoom_for_layout, ease_in_out_cubic, folder_line_height, grid_columns,
+        in_cell_zoom_start_scale, nearest_zoom_level, next_zoom_level, prev_zoom_level,
+        zoom_level_for_four_columns, zoom_levels, PhotoLayout, DEFAULT_TILE_HEIGHT,
+        DEFAULT_TILE_WIDTH, ZOOM_LEVELS,
     };
 
     #[test]
@@ -300,7 +301,8 @@ mod zoom_ladder_tests {
         }
         // Three photo rows (tile plus row spacing, filenames hidden as by
         // default) fit in the fullscreen gallery height below the toolbar.
-        let tile_height = (DEFAULT_TILE_HEIGHT as f64 * top as f64 / DEFAULT_TILE_WIDTH as f64).round() as i32;
+        let tile_height =
+            (DEFAULT_TILE_HEIGHT as f64 * top as f64 / DEFAULT_TILE_WIDTH as f64).round() as i32;
         assert!(3 * folder_line_height(tile_height, false) <= 1000);
         // 1080p with the sidebar open: the level below the top shows 3 columns.
         assert_eq!(grid_columns(1498, 405), 3);
@@ -312,7 +314,11 @@ mod zoom_ladder_tests {
     #[test]
     fn wall_layouts_stop_at_the_old_maximum() {
         assert_eq!(zoom_levels(PhotoLayout::Grid), &ZOOM_LEVELS);
-        for layout in [PhotoLayout::PhotoWall, PhotoLayout::Masonry, PhotoLayout::Honeycomb] {
+        for layout in [
+            PhotoLayout::PhotoWall,
+            PhotoLayout::Masonry,
+            PhotoLayout::Honeycomb,
+        ] {
             assert_eq!(zoom_levels(layout), &ZOOM_LEVELS[..8], "{layout:?}");
             assert_eq!(clamp_zoom_for_layout(layout, 470), 300, "{layout:?}");
             assert_eq!(clamp_zoom_for_layout(layout, 187), 187, "{layout:?}");

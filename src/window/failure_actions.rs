@@ -52,7 +52,12 @@ pub(super) fn retry_for(kind: &OperationKind) -> Option<Retry> {
 
 /// The actions for `path`, which ended with `outcome` in an operation of
 /// `kind`.
-pub(super) fn offer(kind: &OperationKind, outcome: &FileOutcome, path: &Path, reason: &str) -> Offer {
+pub(super) fn offer(
+    kind: &OperationKind,
+    outcome: &FileOutcome,
+    path: &Path,
+    reason: &str,
+) -> Offer {
     let failed = outcome.is_failed();
     // An exported row names the new file and a card import names a file on
     // the card; neither is in the library. Export failures name the source.
@@ -166,21 +171,29 @@ impl FailureActions {
             let this = Rc::downgrade(self);
             let library = library.to_path_buf();
             let path = path.to_path_buf();
-            parent.append(&icon_button("find-location-symbolic", "Locate photo", move |_| {
-                if let Some(this) = this.upgrade() {
-                    this.locate(&library, path.clone());
-                }
-            }));
+            parent.append(&icon_button(
+                "find-location-symbolic",
+                "Locate photo",
+                move |_| {
+                    if let Some(this) = this.upgrade() {
+                        this.locate(&library, path.clone());
+                    }
+                },
+            ));
         }
         if let Some(folder) = offer.open_folder {
-            parent.append(&icon_button("folder-open-symbolic", "Open containing folder", move |_| {
-                if let Err(error) = gio::AppInfo::launch_default_for_uri(
-                    &crate::source::file(&folder).uri(),
-                    None::<&gio::AppLaunchContext>,
-                ) {
-                    eprintln!("Could not open {folder}: {error}");
-                }
-            }));
+            parent.append(&icon_button(
+                "folder-open-symbolic",
+                "Open containing folder",
+                move |_| {
+                    if let Err(error) = gio::AppInfo::launch_default_for_uri(
+                        &crate::source::file(&folder).uri(),
+                        None::<&gio::AppLaunchContext>,
+                    ) {
+                        eprintln!("Could not open {folder}: {error}");
+                    }
+                },
+            ));
         }
         if let Some(retry) = offer.retry {
             let button = gtk::Button::with_label("Retry");
@@ -236,7 +249,10 @@ mod tests {
         ] {
             assert_eq!(offer(&kind, &failed, path, "bad").retry, retry, "{kind:?}");
         }
-        assert_eq!(offer(&OperationKind::Import, &FileOutcome::Imported, path, "").retry, None);
+        assert_eq!(
+            offer(&OperationKind::Import, &FileOutcome::Imported, path, "").retry,
+            None
+        );
     }
 
     #[test]
@@ -244,11 +260,23 @@ mod tests {
         let failed = FileOutcome::Failed;
         let kind = OperationKind::ThumbnailGeneration;
         let folder = |path: &str| offer(&kind, &failed, Path::new(path), "x").open_folder;
-        assert_eq!(folder("/home/me/Pictures/a.jpg").as_deref(), Some("/home/me/Pictures"));
+        assert_eq!(
+            folder("/home/me/Pictures/a.jpg").as_deref(),
+            Some("/home/me/Pictures")
+        );
         // An offline drive keeps its path; opening it reports the error.
-        assert_eq!(folder("/run/media/me/Drive/2024/a.jpg").as_deref(), Some("/run/media/me/Drive/2024"));
-        assert_eq!(folder("smb://nas/photos/2024/a.jpg").as_deref(), Some("smb://nas/photos/2024"));
-        assert_eq!(folder("nfs://server/export/a.jpg").as_deref(), Some("nfs://server/export"));
+        assert_eq!(
+            folder("/run/media/me/Drive/2024/a.jpg").as_deref(),
+            Some("/run/media/me/Drive/2024")
+        );
+        assert_eq!(
+            folder("smb://nas/photos/2024/a.jpg").as_deref(),
+            Some("smb://nas/photos/2024")
+        );
+        assert_eq!(
+            folder("nfs://server/export/a.jpg").as_deref(),
+            Some("nfs://server/export")
+        );
         assert_eq!(folder("smb://nas").as_deref(), None);
         assert_eq!(folder("a.jpg"), None);
         // Network folders open through their URI, not as a local path.
@@ -261,12 +289,25 @@ mod tests {
     #[test]
     fn locate_and_copy_follow_what_the_row_names() {
         let path = Path::new("/photos/a.jpg");
-        let exported = offer(&OperationKind::Export, &FileOutcome::Exported, Path::new("/out/a.jpg"), "");
+        let exported = offer(
+            &OperationKind::Export,
+            &FileOutcome::Exported,
+            Path::new("/out/a.jpg"),
+            "",
+        );
         assert!(!exported.locate);
         assert_eq!(exported.copy, ("/out/a.jpg".to_owned(), "Copy path"));
-        let export_failure = offer(&OperationKind::Export, &FileOutcome::Failed, path, "disk full");
+        let export_failure = offer(
+            &OperationKind::Export,
+            &FileOutcome::Failed,
+            path,
+            "disk full",
+        );
         assert!(export_failure.locate);
-        assert_eq!(export_failure.copy, ("/photos/a.jpg: disk full".to_owned(), "Copy error"));
+        assert_eq!(
+            export_failure.copy,
+            ("/photos/a.jpg: disk full".to_owned(), "Copy error")
+        );
         assert!(!offer(&OperationKind::CardImport, &FileOutcome::Failed, path, "x").locate);
         assert!(offer(&OperationKind::Import, &FileOutcome::Failed, path, "x").locate);
     }
@@ -286,12 +327,32 @@ mod tests {
         let record = scanned.clone();
         actions.set_scan_retry(Rc::new(move |path| record.borrow_mut().push(path)));
 
-        actions.retry(Retry::ScanFolder, Path::new("/libraries/two.db"), "/photos/a.jpg".into(), &OperationKind::Import);
+        actions.retry(
+            Retry::ScanFolder,
+            Path::new("/libraries/two.db"),
+            "/photos/a.jpg".into(),
+            &OperationKind::Import,
+        );
         assert!(scanned.borrow().is_empty());
-        assert_eq!(activity.manager().unread_count(Path::new("/libraries/one.db")), 1);
+        assert_eq!(
+            activity
+                .manager()
+                .unread_count(Path::new("/libraries/one.db")),
+            1
+        );
 
-        actions.retry(Retry::ScanFolder, Path::new("/libraries/one.db"), "/photos/a.jpg".into(), &OperationKind::Import);
+        actions.retry(
+            Retry::ScanFolder,
+            Path::new("/libraries/one.db"),
+            "/photos/a.jpg".into(),
+            &OperationKind::Import,
+        );
         assert_eq!(*scanned.borrow(), vec![PathBuf::from("/photos/a.jpg")]);
-        assert_eq!(activity.manager().unread_count(Path::new("/libraries/one.db")), 0);
+        assert_eq!(
+            activity
+                .manager()
+                .unread_count(Path::new("/libraries/one.db")),
+            0
+        );
     }
 }

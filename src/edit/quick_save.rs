@@ -80,16 +80,13 @@ pub fn copy_to_clipboard(
     done: impl FnOnce(std::result::Result<(), String>) + 'static,
 ) {
     glib::MainContext::default().spawn_local(async move {
-        let png = gio::spawn_blocking(move || {
-            clipboard_png(&job).map_err(|error| format!("{error:#}"))
-        })
-        .await
-        .unwrap_or_else(|_| Err("the renderer stopped unexpectedly".to_string()));
+        let png =
+            gio::spawn_blocking(move || clipboard_png(&job).map_err(|error| format!("{error:#}")))
+                .await
+                .unwrap_or_else(|_| Err("the renderer stopped unexpectedly".to_string()));
         let copied = png.and_then(|png| {
-            let content = gtk4::gdk::ContentProvider::for_bytes(
-                "image/png",
-                &glib::Bytes::from_owned(png),
-            );
+            let content =
+                gtk4::gdk::ContentProvider::for_bytes("image/png", &glib::Bytes::from_owned(png));
             clipboard
                 .set_content(Some(&content))
                 .map_err(|error| error.to_string())

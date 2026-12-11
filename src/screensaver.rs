@@ -1078,9 +1078,8 @@ pub fn open(
         relayout_for_style(style);
     });
     let update_for_picker = Rc::clone(&update_style);
-    let (style_picker, style_selected) = style_picker(current.style, move |style| {
-        update_for_picker(style)
-    });
+    let (style_picker, style_selected) =
+        style_picker(current.style, move |style| update_for_picker(style));
     gallery.append(&style_picker);
     update_style(current.style);
 

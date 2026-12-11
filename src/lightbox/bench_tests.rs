@@ -64,7 +64,8 @@ fn pump(duration: Duration) {
 
 fn shown(lightbox: &Lightbox) -> Option<gtk::gdk::Texture> {
     lightbox
-        .pane.picture
+        .pane
+        .picture
         .paintable()
         .and_then(|paintable| paintable.downcast::<gtk::gdk::Texture>().ok())
 }

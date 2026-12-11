@@ -340,7 +340,10 @@ mod tests {
             help_open: true,
             ..on(Front::Gallery)
         };
-        assert_eq!(key_command(Key::Escape, ModifierType::empty(), &help), KeyCommand::CloseHelp);
+        assert_eq!(
+            key_command(Key::Escape, ModifierType::empty(), &help),
+            KeyCommand::CloseHelp
+        );
         assert_eq!(mouse_command(MOUSE_BACK, &help), KeyCommand::CloseHelp);
         let typing = KeyContext {
             typing: Typing::Text,
@@ -397,7 +400,10 @@ mod tests {
         }
         assert_eq!(mouse_command(MOUSE_BACK, &editor), EditorEscape);
         assert_eq!(mouse_command(MOUSE_BACK, &on(Front::Lightbox)), CloseViewer);
-        assert_eq!(mouse_command(MOUSE_BACK, &on(Front::DateOverview)), DateBrowserBack);
+        assert_eq!(
+            mouse_command(MOUSE_BACK, &on(Front::DateOverview)),
+            DateBrowserBack
+        );
         // Forward: only the date browser has a forward step.
         for (case, context, command) in [
             ("gallery", on(Front::Gallery), DateBrowserForward),
@@ -408,10 +414,18 @@ mod tests {
             ("Albums", on(Front::Albums), Pass),
             ("Collage", on(Front::Collage), Pass),
         ] {
-            assert_eq!(mouse_command(MOUSE_FORWARD, &context), command, "Forward over the {case}");
+            assert_eq!(
+                mouse_command(MOUSE_FORWARD, &context),
+                command,
+                "Forward over the {case}"
+            );
         }
         for button in [1, 2, 3] {
-            assert_eq!(mouse_command(button, &on(Front::Gallery)), Pass, "button {button}");
+            assert_eq!(
+                mouse_command(button, &on(Front::Gallery)),
+                Pass,
+                "button {button}"
+            );
         }
     }
 
@@ -437,16 +451,52 @@ mod tests {
             ..compare
         };
         check(&[
-            ("Escape steps back in Compare", Key::Escape, NONE, compare, CompareBack),
+            (
+                "Escape steps back in Compare",
+                Key::Escape,
+                NONE,
+                compare,
+                CompareBack,
+            ),
             ("before a search", Key::Escape, NONE, searching, CompareBack),
             ("Backspace too", Key::BackSpace, NONE, compare, CompareBack),
-            ("a context menu first", Key::Escape, NONE, menu, DismissContextMenu),
-            ("Left: previous candidate", Key::Left, NONE, compare, CompareCandidate(-1)),
-            ("Right: next candidate", Key::Right, NONE, compare, CompareCandidate(1)),
-            ("Up does not change collection", Key::Up, NONE, compare, Consume),
+            (
+                "a context menu first",
+                Key::Escape,
+                NONE,
+                menu,
+                DismissContextMenu,
+            ),
+            (
+                "Left: previous candidate",
+                Key::Left,
+                NONE,
+                compare,
+                CompareCandidate(-1),
+            ),
+            (
+                "Right: next candidate",
+                Key::Right,
+                NONE,
+                compare,
+                CompareCandidate(1),
+            ),
+            (
+                "Up does not change collection",
+                Key::Up,
+                NONE,
+                compare,
+                Consume,
+            ),
             ("Down neither", Key::Down, NONE, compare, Consume),
             ("Ctrl+Right is consumed", Key::Right, CTRL, compare, Consume),
-            ("Space toggles 1:1", Key::space, NONE, compare, ViewerToggleOneToOne),
+            (
+                "Space toggles 1:1",
+                Key::space,
+                NONE,
+                compare,
+                ViewerToggleOneToOne,
+            ),
             ("digits rate", Key::_3, NONE, compare, SetRating(3)),
             ("0 clears", Key::_0, NONE, compare, SetRating(0)),
             ("P promotes", Key::p, NONE, compare, ComparePromote),
@@ -457,8 +507,20 @@ mod tests {
             ("Tab stays GTK focus", Key::Tab, NONE, compare, Pass),
             ("typing keeps P", Key::p, NONE, typing, Pass),
             ("typing keeps Left", Key::Left, NONE, typing, Pass),
-            ("a text field does not keep Escape", Key::Escape, NONE, typing, CompareBack),
-            ("I toggles Immersive Mode", Key::i, NONE, compare, ToggleImmersive),
+            (
+                "a text field does not keep Escape",
+                Key::Escape,
+                NONE,
+                typing,
+                CompareBack,
+            ),
+            (
+                "I toggles Immersive Mode",
+                Key::i,
+                NONE,
+                compare,
+                ToggleImmersive,
+            ),
         ]);
         assert_eq!(mouse_command(MOUSE_BACK, &compare), CompareBack);
         assert_eq!(mouse_command(MOUSE_FORWARD, &compare), Pass);
@@ -467,28 +529,91 @@ mod tests {
             ("no gallery browse", Key::Page_Down, NONE, compare, Pass),
             ("no select all", Key::a, CTRL, compare, Pass),
             ("no clear selection", Key::d, CTRL, compare, Pass),
-            ("P in the gallery is not promote", Key::p, NONE, on(Front::Gallery), Pass),
+            (
+                "P in the gallery is not promote",
+                Key::p,
+                NONE,
+                on(Front::Gallery),
+                Pass,
+            ),
         ]);
         // C opens Compare from the gallery's selection, not while typing,
         // not over the date overview (no selection on screen) or the viewer.
         check(&[
-            ("Shift+C in the gallery", Key::C, SHIFT, on(Front::Gallery), OpenCompare),
-            ("plain C is not Compare (search typing)", Key::c, NONE, on(Front::Gallery), Pass),
-            ("Ctrl+Shift+C is not Compare", Key::C, CTRL | SHIFT, on(Front::Gallery), Pass),
-            ("Ctrl+C is not Compare", Key::c, CTRL, on(Front::Gallery), Pass),
+            (
+                "Shift+C in the gallery",
+                Key::C,
+                SHIFT,
+                on(Front::Gallery),
+                OpenCompare,
+            ),
+            (
+                "plain C is not Compare (search typing)",
+                Key::c,
+                NONE,
+                on(Front::Gallery),
+                Pass,
+            ),
+            (
+                "Ctrl+Shift+C is not Compare",
+                Key::C,
+                CTRL | SHIFT,
+                on(Front::Gallery),
+                Pass,
+            ),
+            (
+                "Ctrl+C is not Compare",
+                Key::c,
+                CTRL,
+                on(Front::Gallery),
+                Pass,
+            ),
             (
                 "typing keeps Shift+C",
                 Key::C,
                 SHIFT,
-                KeyContext { typing: Typing::EmptySearch, ..on(Front::Gallery) },
+                KeyContext {
+                    typing: Typing::EmptySearch,
+                    ..on(Front::Gallery)
+                },
                 Pass,
             ),
-            ("not over the date overview", Key::C, SHIFT, on(Front::DateOverview), Pass),
-            ("over the viewer, on its photo", Key::C, SHIFT, on(Front::Lightbox), OpenCompare),
-            ("plain C over the viewer", Key::c, NONE, on(Front::Lightbox), Pass),
-            ("Shift+C again closes Compare", Key::C, SHIFT, compare, CloseCompare),
+            (
+                "not over the date overview",
+                Key::C,
+                SHIFT,
+                on(Front::DateOverview),
+                Pass,
+            ),
+            (
+                "over the viewer, on its photo",
+                Key::C,
+                SHIFT,
+                on(Front::Lightbox),
+                OpenCompare,
+            ),
+            (
+                "plain C over the viewer",
+                Key::c,
+                NONE,
+                on(Front::Lightbox),
+                Pass,
+            ),
+            (
+                "Shift+C again closes Compare",
+                Key::C,
+                SHIFT,
+                compare,
+                CloseCompare,
+            ),
             ("plain C in Compare", Key::c, NONE, compare, Pass),
-            ("Ctrl+C in Compare is not Compare", Key::c, CTRL, compare, Pass),
+            (
+                "Ctrl+C in Compare is not Compare",
+                Key::c,
+                CTRL,
+                compare,
+                Pass,
+            ),
         ]);
     }
 
@@ -534,15 +659,36 @@ mod tests {
             ..on(Front::Lightbox)
         };
         check(&[
-            ("the viewer before a search", Key::Escape, NONE, searching_viewer, CloseViewer),
+            (
+                "the viewer before a search",
+                Key::Escape,
+                NONE,
+                searching_viewer,
+                CloseViewer,
+            ),
             ("then a search", Key::Escape, NONE, searching, ClearSearch),
-            ("a search before Immersive Mode", Key::Escape, NONE, searching_immersive, ClearSearch),
-            ("Backspace does not clear a search", Key::BackSpace, NONE, searching, DateBrowserBack),
+            (
+                "a search before Immersive Mode",
+                Key::Escape,
+                NONE,
+                searching_immersive,
+                ClearSearch,
+            ),
+            (
+                "Backspace does not clear a search",
+                Key::BackSpace,
+                NONE,
+                searching,
+                DateBrowserBack,
+            ),
             (
                 "a focused text field keeps Escape",
                 Key::Escape,
                 NONE,
-                KeyContext { typing: Typing::Text, ..searching },
+                KeyContext {
+                    typing: Typing::Text,
+                    ..searching
+                },
                 DateBrowserBack,
             ),
             ("editor first", Key::Escape, NONE, editor, EditorEscape),

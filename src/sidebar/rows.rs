@@ -130,7 +130,11 @@ pub(super) fn append_album_filter(list: &gtk::ListBox, album: &Album, on_delete:
     let no_unavailable_action: Rc<dyn Fn()> = Rc::new(|| {});
     let row = append_filter(
         list,
-        if album.is_smart() { smart_album_icon_name() } else { album_icon_name() },
+        if album.is_smart() {
+            smart_album_icon_name()
+        } else {
+            album_icon_name()
+        },
         &album.name,
         None,
         Some(album.photo_count),

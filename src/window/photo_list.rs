@@ -108,7 +108,11 @@ pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) ->
     } else {
         HashSet::new()
     };
-    Some(PhotoList { photos, pair_mode, pair_folders })
+    Some(PhotoList {
+        photos,
+        pair_mode,
+        pair_folders,
+    })
 }
 
 /// Whether `request` shows any photo: the same membership as [`photo_list`]
@@ -150,7 +154,11 @@ fn collection_photos(
     Some(db::browse_photos(connection, scope).unwrap_or_default())
 }
 
-fn limit_recently_added(connection: &Connection, filter: SidebarFilter, photos: &mut Vec<db::Photo>) {
+fn limit_recently_added(
+    connection: &Connection,
+    filter: SidebarFilter,
+    photos: &mut Vec<db::Photo>,
+) {
     if filter != SidebarFilter::RecentlyAdded {
         return;
     }
@@ -179,7 +187,10 @@ mod tests {
     use super::*;
     use crate::window::RATING_FILTER_SETTING_KEY;
 
-    const BY_NAME: PhotoSort = PhotoSort { field: SortField::Name, direction: SortDirection::Ascending };
+    const BY_NAME: PhotoSort = PhotoSort {
+        field: SortField::Name,
+        direction: SortDirection::Ascending,
+    };
 
     /// Folders /lib and /lib/sub; a RAW+JPEG pair (a.NEF, a.jpg), PNGs, ratings,
     /// favourites, added times, an edit history and a Smart Album of 5 stars.
@@ -206,7 +217,8 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         if !columns.iter().any(|name| name == "rules") {
-            c.execute("ALTER TABLE albums ADD COLUMN rules TEXT", []).unwrap();
+            c.execute("ALTER TABLE albums ADD COLUMN rules TEXT", [])
+                .unwrap();
         }
         c.execute(
             "INSERT INTO albums(id,name,rules) VALUES (7,'Best','{\"categories\":{},\"rating\":\"5\"}')",
@@ -217,7 +229,12 @@ mod tests {
     }
 
     fn ids(connection: &Connection, request: &PhotoListRequest) -> Vec<i64> {
-        photo_list(connection, request).unwrap().photos.iter().map(|photo| photo.id).collect()
+        photo_list(connection, request)
+            .unwrap()
+            .photos
+            .iter()
+            .map(|photo| photo.id)
+            .collect()
     }
 
     fn view(connection: &Connection, filter: SidebarFilter) -> PhotoListRequest {
@@ -252,14 +269,25 @@ mod tests {
     #[test]
     fn formats_pairing_and_the_toolbar_rating_apply_everywhere() {
         let c = library();
-        crate::image_format::set_enabled(&c, crate::image_format::for_path("x.png").unwrap(), false).unwrap();
+        crate::image_format::set_enabled(
+            &c,
+            crate::image_format::for_path("x.png").unwrap(),
+            false,
+        )
+        .unwrap();
         crate::image_format::set_raw_jpeg_pair_mode(&c, RawJpegPairMode::PreferRaw).unwrap();
         db::set_setting(&c, RATING_FILTER_SETTING_KEY, "5").unwrap();
         let list = photo_list(&c, &view(&c, SidebarFilter::All)).unwrap();
         // PNGs hidden, the pair collapsed to its RAW, the toolbar keeps 5 stars.
-        assert_eq!(list.photos.iter().map(|photo| photo.id).collect::<Vec<_>>(), [1]);
+        assert_eq!(
+            list.photos.iter().map(|photo| photo.id).collect::<Vec<_>>(),
+            [1]
+        );
         assert_eq!(list.pair_mode, RawJpegPairMode::PreferRaw);
-        assert!(list.pair_folders.is_empty(), "only the Folder stream offers the toggle");
+        assert!(
+            list.pair_folders.is_empty(),
+            "only the Folder stream offers the toggle"
+        );
         crate::image_format::set_raw_jpeg_pair_mode(&c, RawJpegPairMode::PreferJpeg).unwrap();
         assert_eq!(ids(&c, &view(&c, SidebarFilter::Album(7))), [2]);
         // Ratings ignores the toolbar rating (round-three bug 1).
@@ -282,8 +310,14 @@ mod tests {
         let c = library();
         let page = |favorites_only| PhotoListRequest {
             filter: SidebarFilter::Folder(2),
-            scope: db::BrowseScope { destination: db::Destination::Folder(2), ..db::BrowseScope::default() },
-            sort: PhotoSort { field: SortField::Name, direction: SortDirection::Descending },
+            scope: db::BrowseScope {
+                destination: db::Destination::Folder(2),
+                ..db::BrowseScope::default()
+            },
+            sort: PhotoSort {
+                field: SortField::Name,
+                direction: SortDirection::Descending,
+            },
             favorites_only,
         };
         // Not the stream: only /lib/sub, in the chosen order.
@@ -291,7 +325,10 @@ mod tests {
         assert_eq!(ids(&c, &page(true)), [5]);
         assert!(photo_list_has_photos(&c, &page(true)));
         let empty = PhotoListRequest {
-            scope: db::BrowseScope { rating: db::RatingFilter::One, ..page(false).scope },
+            scope: db::BrowseScope {
+                rating: db::RatingFilter::One,
+                ..page(false).scope
+            },
             ..page(false)
         };
         assert!(!photo_list_has_photos(&c, &empty));
@@ -300,14 +337,16 @@ mod tests {
     #[test]
     fn folder_stream_offers_the_pair_toggle_for_paired_folders() {
         let c = library();
-        c.execute("UPDATE folders SET raw_jpeg_pair_count=1 WHERE id=1", []).unwrap();
+        c.execute("UPDATE folders SET raw_jpeg_pair_count=1 WHERE id=1", [])
+            .unwrap();
         let stream = photo_list(&c, &view(&c, SidebarFilter::Folder(1))).unwrap();
         assert_eq!(stream.pair_folders, HashSet::from([1]));
     }
 
     #[test]
     fn missing_filter_keeps_absent_originals_of_reachable_sources_only() {
-        let directory = std::env::temp_dir().join(format!("pic-missing-filter-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("pic-missing-filter-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let present = directory.join("present.jpg");
         std::fs::write(&present, [0xff, 0xd8, 0xff, 0xe0]).unwrap();
@@ -325,7 +364,10 @@ mod tests {
             .unwrap();
         }
         // Folder 2's imported source is unreachable: its photo is Offline, not Missing.
-        crate::source::replace_folder_availability(std::collections::HashMap::from([(1, true), (2, false)]));
+        crate::source::replace_folder_availability(std::collections::HashMap::from([
+            (1, true),
+            (2, false),
+        ]));
         db::set_setting(&c, RATING_FILTER_SETTING_KEY, "missing").unwrap();
         let missing = ids(&c, &view(&c, SidebarFilter::All));
         db::set_setting(&c, RATING_FILTER_SETTING_KEY, "offline").unwrap();
@@ -342,7 +384,8 @@ mod tests {
 
     #[test]
     fn corrupt_filter_uses_the_same_status_as_the_badge() {
-        let directory = std::env::temp_dir().join(format!("pic-corrupt-filter-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("pic-corrupt-filter-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let good_path = directory.join("good.jpg");
         let bad_path = directory.join("bad.jpg");
@@ -351,8 +394,11 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(db::SCHEMA).unwrap();
         for (id, path) in [(1, &good_path), (2, &bad_path)] {
-            c.execute("INSERT INTO photos(id,path) VALUES (?1,?2)", rusqlite::params![id, path.to_str().unwrap()])
-                .unwrap();
+            c.execute(
+                "INSERT INTO photos(id,path) VALUES (?1,?2)",
+                rusqlite::params![id, path.to_str().unwrap()],
+            )
+            .unwrap();
         }
         db::set_setting(&c, RATING_FILTER_SETTING_KEY, "corrupt").unwrap();
         assert_eq!(ids(&c, &view(&c, SidebarFilter::All)), [2]);

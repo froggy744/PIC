@@ -1964,7 +1964,10 @@ mod tests {
         assert_eq!(EditRecipe::decode(old).raw_process, RawProcess::Legacy1);
         assert!(!EditRecipe::decode(old).encode().contains("rawproc"));
         // Unedited photos and new edits get the process for new edits.
-        assert_eq!(EditRecipe::decode("").raw_process, RawProcess::FOR_NEW_EDITS);
+        assert_eq!(
+            EditRecipe::decode("").raw_process,
+            RawProcess::FOR_NEW_EDITS
+        );
         assert_eq!(EditRecipe::default().raw_process, RawProcess::FOR_NEW_EDITS);
         // Scene2 is written and read back, even with no other edit.
         let scene2 = EditRecipe {
@@ -1978,8 +1981,14 @@ mod tests {
             raw_process: RawProcess::Scene2,
             ..EditRecipe::default()
         };
-        assert_eq!(bare.is_default(), RawProcess::FOR_NEW_EDITS == RawProcess::Scene2);
-        assert_eq!(EditRecipe::decode(&bare.encode()).raw_process, RawProcess::Scene2);
+        assert_eq!(
+            bare.is_default(),
+            RawProcess::FOR_NEW_EDITS == RawProcess::Scene2
+        );
+        assert_eq!(
+            EditRecipe::decode(&bare.encode()).raw_process,
+            RawProcess::Scene2
+        );
     }
 
     #[test]
@@ -1994,12 +2003,37 @@ mod tests {
             ..EditRecipe::default()
         };
         let display = recipe.display_stage();
-        assert_eq!((display.exposure, display.temperature, display.tint, display.highlights), (0.0, 0.0, 0.0, 0.0));
-        assert_eq!(display.contrast, 0.2, "other sliders keep their display meaning");
-        let brighter = EditRecipe { highlights: 0.5, ..recipe.clone() }.display_stage();
-        assert_eq!(brighter.highlights, 0.5, "positive highlights stay display-referred");
-        let legacy = EditRecipe { raw_process: crate::develop::RawProcess::Legacy1, ..recipe };
-        assert_eq!(legacy.display_stage(), legacy, "Legacy1 applies everything in the display stages");
+        assert_eq!(
+            (
+                display.exposure,
+                display.temperature,
+                display.tint,
+                display.highlights
+            ),
+            (0.0, 0.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            display.contrast, 0.2,
+            "other sliders keep their display meaning"
+        );
+        let brighter = EditRecipe {
+            highlights: 0.5,
+            ..recipe.clone()
+        }
+        .display_stage();
+        assert_eq!(
+            brighter.highlights, 0.5,
+            "positive highlights stay display-referred"
+        );
+        let legacy = EditRecipe {
+            raw_process: crate::develop::RawProcess::Legacy1,
+            ..recipe
+        };
+        assert_eq!(
+            legacy.display_stage(),
+            legacy,
+            "Legacy1 applies everything in the display stages"
+        );
     }
 
     /// 45.5 step d: the button shows only on an edited RAW photo still on
@@ -2013,7 +2047,10 @@ mod tests {
             ..EditRecipe::default()
         };
         assert!(edited.offers_current_raw_processing(true));
-        assert!(!edited.offers_current_raw_processing(false), "never on a JPEG");
+        assert!(
+            !edited.offers_current_raw_processing(false),
+            "never on a JPEG"
+        );
         let unedited = EditRecipe {
             raw_process: RawProcess::Legacy1,
             ..EditRecipe::default()
@@ -2047,7 +2084,10 @@ mod tests {
         assert!(session.undo());
         assert_eq!(session.recipe.encode(), edited.encode());
         assert!(!edited.encode().contains("rawproc"));
-        assert!(session.recipe.offers_current_raw_processing(true), "offered again after Undo");
+        assert!(
+            session.recipe.offers_current_raw_processing(true),
+            "offered again after Undo"
+        );
     }
 
     /// 45.8: a JPEG's recipe takes the process for new edits (Scene2), but
@@ -2096,14 +2136,21 @@ mod tests {
         // A non-RAW photo has no RAW process of its own: it takes the one
         // for new edits, so a neutral paste still clears it.
         let onto_jpeg = EditRecipe::decode(&paste_all("", &scene2, false));
-        assert_eq!(onto_jpeg.raw_process, crate::develop::RawProcess::FOR_NEW_EDITS);
+        assert_eq!(
+            onto_jpeg.raw_process,
+            crate::develop::RawProcess::FOR_NEW_EDITS
+        );
         let neutral = EditRecipe {
             raw_process: crate::develop::RawProcess::Legacy1,
             ..EditRecipe::default()
         }
         .encode();
         assert!(!neutral.is_empty(), "a pinned Legacy1 RAW stays pinned");
-        assert_eq!(paste_all("", &neutral, false), "", "a JPEG pasted neutral is unedited");
+        assert_eq!(
+            paste_all("", &neutral, false),
+            "",
+            "a JPEG pasted neutral is unedited"
+        );
         let layers = EditRecipe::decode(&paste_layers_only(&scene2, legacy));
         assert_eq!(layers.raw_process, crate::develop::RawProcess::Scene2);
     }

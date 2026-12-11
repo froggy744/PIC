@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use adw::prelude::*;
-use gtk4 as gtk;
-use libadwaita as adw;
 use super::activity::{self, ActivityId, FileQuery, OperationKind, ReportFile};
 use super::failure_actions::FailureActions;
 use crate::operation_outcome::FileOutcome;
+use adw::prelude::*;
+use gtk4 as gtk;
+use libadwaita as adw;
 
 const PAGE_SIZE: i64 = 100;
 
@@ -22,7 +22,11 @@ struct ReportSelection {
 
 impl ReportSelection {
     fn query(&self) -> FileQuery {
-        FileQuery { outcome: self.status.clone(), search: self.search.clone(), page: None }
+        FileQuery {
+            outcome: self.status.clone(),
+            search: self.search.clone(),
+            page: None,
+        }
     }
 }
 
@@ -294,7 +298,11 @@ impl View {
                     return Ok(None);
                 };
                 let mut rows = Vec::new();
-                let query = FileQuery { outcome: filter, search, page: Some((PAGE_SIZE + 1, offset)) };
+                let query = FileQuery {
+                    outcome: filter,
+                    search,
+                    page: Some((PAGE_SIZE + 1, offset)),
+                };
                 activity::for_each_file(&db, id, &query, |row| {
                     rows.push(row);
                     Ok(())
@@ -322,7 +330,8 @@ impl View {
                         "{} · {}  |  {}  |  {} completed · {} skipped · {} failed",
                         header.name,
                         report_time(header.started_at),
-                        header.finished_at
+                        header
+                            .finished_at
                             .filter(|end| *end != header.started_at)
                             .map(report_time)
                             .unwrap_or_else(|| "In progress".into()),
@@ -415,7 +424,12 @@ impl View {
         item.set_margin_bottom(5);
         let details = gtk::Box::new(gtk::Orientation::Vertical, 4);
         details.set_hexpand(true);
-        let name = gtk::Label::new(Some(&row.path.file_name().map(|value| value.to_string_lossy()).unwrap_or_default()));
+        let name = gtk::Label::new(Some(
+            &row.path
+                .file_name()
+                .map(|value| value.to_string_lossy())
+                .unwrap_or_default(),
+        ));
         name.set_xalign(0.0);
         details.append(&name);
         super::append_failure_details(&details, &row.path, &row.reason);
@@ -425,7 +439,8 @@ impl View {
         item.append(&status);
         self.append_actions(&item, &row);
         self.list.append(&item);
-        self.list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        self.list
+            .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     }
 
     fn copy_report(self: &Rc<Self>) {
@@ -445,7 +460,12 @@ impl View {
                     header.failed
                 );
                 activity::for_each_file(&db, id, &FileQuery::default(), |row| {
-                    text.push_str(&format!("{}\t{}\t{}\n", row.outcome.key(), row.path.display(), row.reason));
+                    text.push_str(&format!(
+                        "{}\t{}\t{}\n",
+                        row.outcome.key(),
+                        row.path.display(),
+                        row.reason
+                    ));
                     Ok(())
                 })?;
                 Ok(text)
@@ -662,7 +682,12 @@ mod tests {
         anchor.present();
         let activity = super::super::activity::ActivityState::new();
         activity.switch_library(path.clone());
-        let window = present(&anchor, path.clone(), ActivityId(1), FailureActions::new(&activity));
+        let window = present(
+            &anchor,
+            path.clone(),
+            ActivityId(1),
+            FailureActions::new(&activity),
+        );
         let mut widgets = vec![window.clone().upcast::<gtk::Widget>()];
         let mut export_after_copy = false;
         while let Some(widget) = widgets.pop() {

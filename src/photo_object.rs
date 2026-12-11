@@ -416,7 +416,9 @@ mod exposure_metadata_tests {
     #[test]
     fn reused_photo_refreshes_availability_after_drive_reconnects() {
         crate::source::replace_folder_availability(std::collections::HashMap::from([(42, true)]));
-        let object: PhotoObject = glib::Object::builder().property("folder-id", 42_i64).build();
+        let object: PhotoObject = glib::Object::builder()
+            .property("folder-id", 42_i64)
+            .build();
         object.set_original_available(false);
         object.refresh_folder_availability();
         assert!(object.original_available());

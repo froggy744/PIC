@@ -339,11 +339,8 @@ impl SettingsWindow {
             "Menus",
         );
 
-        let (themes_page, refresh_appearance) = themes_page(
-            theme_engine,
-            connection.clone(),
-            corner_pickers,
-        );
+        let (themes_page, refresh_appearance) =
+            themes_page(theme_engine, connection.clone(), corner_pickers);
         self.refresh_appearance
             .borrow_mut()
             .replace(refresh_appearance);
@@ -499,7 +496,12 @@ fn formats_page(
             }
             formats_changed();
         });
-        append_row(list, format.name, Some(&extensions), Some(toggle.upcast_ref()));
+        append_row(
+            list,
+            format.name,
+            Some(&extensions),
+            Some(toggle.upcast_ref()),
+        );
     }
     for (title, list) in [("Standard images", &standard), ("RAW formats", &raw)] {
         let heading = gtk::Label::new(Some(title));
@@ -534,7 +536,8 @@ fn sidebar_page(
     let list = settings_list();
     // Standard, or the compact rail with titles or icons only (the rail's
     // width decides which; dragging it switches between the two too).
-    let style = gtk::DropDown::from_strings(&["Standard", "Compact with titles", "Compact icons only"]);
+    let style =
+        gtk::DropDown::from_strings(&["Standard", "Compact with titles", "Compact icons only"]);
     style.set_valign(gtk::Align::Center);
     sidebar_mode_control.borrow_mut().set(Some(&style));
     style.set_selected(sidebar_style_index(&connection.borrow()));
@@ -1539,12 +1542,18 @@ fn count_library_availability(
     }
     let updated = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
     for (key, value) in [
-        (crate::db::LIBRARY_AVAILABLE_SETTING_KEY, available.to_string()),
+        (
+            crate::db::LIBRARY_AVAILABLE_SETTING_KEY,
+            available.to_string(),
+        ),
         (
             crate::db::LIBRARY_UNAVAILABLE_SETTING_KEY,
             unavailable.to_string(),
         ),
-        (crate::db::LIBRARY_STATS_UPDATED_SETTING_KEY, updated.clone()),
+        (
+            crate::db::LIBRARY_STATS_UPDATED_SETTING_KEY,
+            updated.clone(),
+        ),
     ] {
         if let Err(error) = crate::db::set_setting(&connection, key, &value) {
             eprintln!("Could not save library stat {key}: {error}");
@@ -2161,7 +2170,13 @@ fn theme_swatch(css: &str, dark: bool) -> gtk::DrawingArea {
         cr.new_sub_path();
         cr.arc(w - r, r, r, -std::f64::consts::FRAC_PI_2, 0.0);
         cr.arc(w - r, h - r, r, 0.0, std::f64::consts::FRAC_PI_2);
-        cr.arc(r, h - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+        cr.arc(
+            r,
+            h - r,
+            r,
+            std::f64::consts::FRAC_PI_2,
+            std::f64::consts::PI,
+        );
         cr.arc(r, r, r, std::f64::consts::PI, 1.5 * std::f64::consts::PI);
         cr.close_path();
         cr.clip_preserve();
@@ -2517,15 +2532,11 @@ const PROJECT_URL: &str = "https://github.com/froggy744/PIC";
 
 fn open_link(widget: &impl IsA<gtk::Widget>, url: &str) {
     let parent = widget.root().and_downcast::<gtk::Window>();
-    gtk::UriLauncher::new(url).launch(
-        parent.as_ref(),
-        None::<&gio::Cancellable>,
-        |result| {
-            if let Err(error) = result {
-                eprintln!("Could not open link: {error}");
-            }
-        },
-    );
+    gtk::UriLauncher::new(url).launch(parent.as_ref(), None::<&gio::Cancellable>, |result| {
+        if let Err(error) = result {
+            eprintln!("Could not open link: {error}");
+        }
+    });
 }
 
 fn about_page() -> gtk::ScrolledWindow {
@@ -2561,7 +2572,10 @@ fn about_page() -> gtk::ScrolledWindow {
     let mut logos = Vec::new();
     for (svg, white) in [
         (include_bytes!("../logo/logo-big-SVG.svg").as_slice(), true),
-        (include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(), false),
+        (
+            include_bytes!("../logo/logo-big-PNG-dark.svg").as_slice(),
+            false,
+        ),
     ] {
         let picture = gtk::Picture::new();
         crate::library_home::set_brand_logo(&picture, svg, 144);
@@ -2615,10 +2629,7 @@ fn about_page() -> gtk::ScrolledWindow {
         "PIC — Personal Image Catalogue",
     )]);
     identity.append(&brand);
-    identity.append(&centred(
-        "Rediscover your photography.",
-        &["dim-label"],
-    ));
+    identity.append(&centred("Rediscover your photography.", &["dim-label"]));
     let version = gtk::Label::new(Some(&format!("Version {}", env!("CARGO_PKG_VERSION"))));
     version.set_halign(gtk::Align::Center);
     version.set_margin_top(4);
@@ -2641,7 +2652,12 @@ fn about_page() -> gtk::ScrolledWindow {
     for (icon, label, path, primary) in [
         ("web-browser-symbolic", "GitHub", "", true),
         ("package-x-generic-symbolic", "Releases", "/releases", false),
-        ("dialog-warning-symbolic", "Report issue", "/issues/new", false),
+        (
+            "dialog-warning-symbolic",
+            "Report issue",
+            "/issues/new",
+            false,
+        ),
     ] {
         let button = gtk::Button::new();
         let inner = adw::ButtonContent::new();
@@ -2932,10 +2948,8 @@ mod tests {
 
     #[test]
     fn availability_count_reports_each_page_and_saves_the_totals() {
-        let database = std::env::temp_dir().join(format!(
-            "pic-availability-count-{}.db",
-            std::process::id()
-        ));
+        let database =
+            std::env::temp_dir().join(format!("pic-availability-count-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&database);
         {
             let connection = crate::db::open(&database).unwrap();
@@ -3169,7 +3183,10 @@ mod tests {
         assert!(!appearance.bookshelf_enabled);
         assert!(appearance.covers_enabled);
         assert_eq!(next_bookshelf_background(&connection, &ids).unwrap(), "c");
-        assert_eq!(next_bookshelf_background(&connection, &ids).unwrap(), "darkwood");
+        assert_eq!(
+            next_bookshelf_background(&connection, &ids).unwrap(),
+            "darkwood"
+        );
         assert_eq!(next_bookshelf_background(&connection, &ids).unwrap(), "a");
     }
 
@@ -3202,8 +3219,12 @@ mod tests {
             crate::albums_view::default_bookshelf_cover_index()
         );
         let ids = test_background_ids();
-        crate::db::set_setting(&connection, ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY, "darkwood")
-            .unwrap();
+        crate::db::set_setting(
+            &connection,
+            ALBUM_BOOKSHELF_BACKGROUND_SETTING_KEY,
+            "darkwood",
+        )
+        .unwrap();
         assert_eq!(next_bookshelf_background(&connection, &ids).unwrap(), "a");
     }
 

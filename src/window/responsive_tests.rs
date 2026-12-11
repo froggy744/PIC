@@ -92,7 +92,11 @@ fn check_live_sidebar_drag(layout: &str, destination: &str, compact: bool) {
                 break;
             }
         }
-        assert!(split.is_collapsed(), "window={} never crossed the breakpoint", window.width());
+        assert!(
+            split.is_collapsed(),
+            "window={} never crossed the breakpoint",
+            window.width()
+        );
         split.set_show_sidebar(true);
         settle();
     }
@@ -358,9 +362,12 @@ fn full_window_can_resize_narrow_and_restore_sidebar() {
         if split.is_collapsed() {
             split.set_show_sidebar(true);
             settle();
-            assert!(split.sidebar().unwrap().width() < split.width(),
+            assert!(
+                split.sidebar().unwrap().width() < split.width(),
                 "sidebar covers the entire window: sidebar={} split={}",
-                split.sidebar().unwrap().width(), split.width());
+                split.sidebar().unwrap().width(),
+                split.width()
+            );
             split.set_show_sidebar(false);
             settle();
         }
@@ -521,7 +528,8 @@ fn honeycomb_properties_preserves_visible_photo_through_repeated_toggles() {
         .application_id("io.pic.HoneycombInspectorTest")
         .build();
     app.register(None::<&gio::Cancellable>).unwrap();
-    let directory = std::env::temp_dir().join(format!("pic-inspector-anchor-{}", std::process::id()));
+    let directory =
+        std::env::temp_dir().join(format!("pic-inspector-anchor-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let mut connection = db::open(&directory.join("library.db")).unwrap();
     for (key, value) in [
@@ -533,33 +541,52 @@ fn honeycomb_properties_preserves_visible_photo_through_repeated_toggles() {
     ] {
         db::set_setting(&connection, key, value).unwrap();
     }
-    connection.execute(
-        "INSERT INTO folders(id,path,name) VALUES (1,?1,'Inspector test')",
-        [directory.to_str().unwrap()],
-    ).unwrap();
+    connection
+        .execute(
+            "INSERT INTO folders(id,path,name) VALUES (1,?1,'Inspector test')",
+            [directory.to_str().unwrap()],
+        )
+        .unwrap();
     let real_library = std::env::var_os("PIC_TEST_INSPECTOR_LIBRARY");
     let photos = if let Some(path) = real_library {
-        let source = rusqlite::Connection::open_with_flags(
-            path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        ).unwrap();
-        let mut query = source.prepare("SELECT path,width,height FROM photos WHERE trashed=0").unwrap();
-        let rows = query.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
-        }).unwrap();
-        let photos = rows.filter_map(Result::ok)
+        let source =
+            rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+        let mut query = source
+            .prepare("SELECT path,width,height FROM photos WHERE trashed=0")
+            .unwrap();
+        let rows = query
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })
+            .unwrap();
+        let photos = rows
+            .filter_map(Result::ok)
             .filter(|(path, _, _)| std::path::Path::new(path).is_file())
-            .take(4708).collect::<Vec<_>>();
-        assert_eq!(photos.len(), 4708, "real library needs 4,708 available photos");
+            .take(4708)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            photos.len(),
+            4708,
+            "real library needs 4,708 available photos"
+        );
         photos
     } else {
         let image_path = directory.join("sample.jpg");
         image::RgbImage::from_pixel(32, 24, image::Rgb([80, 140, 210]))
-            .save(&image_path).unwrap();
-        (1..=4708).map(|id| {
-            let photo_path = directory.join(format!("photo-{id}.jpg"));
-            std::fs::hard_link(&image_path, &photo_path).unwrap();
-            (photo_path.to_string_lossy().into_owned(), 32, 24)
-        }).collect()
+            .save(&image_path)
+            .unwrap();
+        (1..=4708)
+            .map(|id| {
+                let photo_path = directory.join(format!("photo-{id}.jpg"));
+                std::fs::hard_link(&image_path, &photo_path).unwrap();
+                (photo_path.to_string_lossy().into_owned(), 32, 24)
+            })
+            .collect()
     };
     {
         let transaction = connection.transaction().unwrap();
@@ -576,54 +603,77 @@ fn honeycomb_properties_preserves_visible_photo_through_repeated_toggles() {
     window.present();
     settle();
     let visible_tiles = || {
-        descendants(window.upcast_ref()).into_iter()
+        descendants(window.upcast_ref())
+            .into_iter()
             .filter_map(|widget| widget.downcast::<grid::SquareTile>().ok())
             .filter(|tile| tile.is_mapped() && tile.photo().is_some())
             .collect::<Vec<_>>()
     };
     let deadline = Instant::now() + Duration::from_secs(10);
-    while visible_tiles().is_empty() && Instant::now() < deadline { settle(); }
-    let tile = visible_tiles().into_iter().next().expect("Honeycomb did not load");
+    while visible_tiles().is_empty() && Instant::now() < deadline {
+        settle();
+    }
+    let tile = visible_tiles()
+        .into_iter()
+        .next()
+        .expect("Honeycomb did not load");
     assert!(tile.has_css_class("honeycomb-tile"));
     let mut ancestor = tile.parent();
     let scroll = loop {
         let widget = ancestor.expect("tile has no scroller");
-        if let Ok(scroll) = widget.clone().downcast::<gtk::ScrolledWindow>() { break scroll; }
+        if let Ok(scroll) = widget.clone().downcast::<gtk::ScrolledWindow>() {
+            break scroll;
+        }
         ancestor = widget.parent();
     };
-    let inspector = descendants(window.upcast_ref()).into_iter()
+    let inspector = descendants(window.upcast_ref())
+        .into_iter()
         .filter_map(|widget| widget.downcast::<adw::OverlaySplitView>().ok())
         .find(|split| split.sidebar_position() == gtk::PackType::End)
         .expect("Properties split missing");
     let capture = |name: &str| {
-        let Some(directory) = std::env::var_os("PIC_TEST_INSPECTOR_CAPTURE_DIR") else { return; };
+        let Some(directory) = std::env::var_os("PIC_TEST_INSPECTOR_CAPTURE_DIR") else {
+            return;
+        };
         let snapshot = gtk::Snapshot::new();
         gtk::WidgetPaintable::new(Some(&window)).snapshot(
-            &snapshot, window.width() as f64, window.height() as f64,
+            &snapshot,
+            window.width() as f64,
+            window.height() as f64,
         );
         let node = snapshot.to_node().expect("window screenshot is empty");
         std::fs::create_dir_all(&directory).unwrap();
-        window.renderer().unwrap().render_texture(&node, None)
-            .save_to_png(std::path::Path::new(&directory).join(format!("{name}.png"))).unwrap();
+        window
+            .renderer()
+            .unwrap()
+            .render_texture(&node, None)
+            .save_to_png(std::path::Path::new(&directory).join(format!("{name}.png")))
+            .unwrap();
     };
     let adjustment = scroll.vadjustment();
     adjustment.set_value((adjustment.upper() - adjustment.page_size()) * 0.5);
     settle();
-    let zoom = descendants(window.upcast_ref()).into_iter()
+    let zoom = descendants(window.upcast_ref())
+        .into_iter()
         .find_map(|widget| {
             if widget.has_css_class("infobar-zoom") {
                 widget.downcast::<gtk::Scale>().ok()
             } else {
                 None
             }
-        }).expect("gallery zoom slider missing");
+        })
+        .expect("gallery zoom slider missing");
     for cycle in 0..10 {
         if cycle == 0 || cycle == 5 {
             let before_width = visible_tiles()[0].width();
             zoom.set_value(if cycle == 0 { 2.0 } else { 5.0 });
             settle();
             settle();
-            assert_ne!(visible_tiles()[0].width(), before_width, "zoom did not change tile size");
+            assert_ne!(
+                visible_tiles()[0].width(),
+                before_width,
+                "zoom did not change tile size"
+            );
         }
         if cycle == 3 || cycle == 7 {
             let before_width = window.width();
@@ -634,24 +684,39 @@ fn honeycomb_properties_preserves_visible_photo_through_repeated_toggles() {
         for open in [true, false] {
             let center = adjustment.page_size() as f32 * 0.5;
             let tiles = visible_tiles();
-            let (_, anchor_y) = tiles.iter().filter_map(|tile| {
-                let bounds = tile.compute_bounds(&scroll)?;
-                (bounds.y() <= center && bounds.y() + bounds.height() > center)
-                    .then_some((tile.photo()?.id(), bounds.y()))
-            }).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+            let (_, anchor_y) = tiles
+                .iter()
+                .filter_map(|tile| {
+                    let bounds = tile.compute_bounds(&scroll)?;
+                    (bounds.y() <= center && bounds.y() + bounds.height() > center)
+                        .then_some((tile.photo()?.id(), bounds.y()))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
             // The geometry anchor is the first photo in the row nearest the center.
-            let (anchor_id, anchor_y, _) = tiles.iter().filter_map(|tile| {
-                let bounds = tile.compute_bounds(&scroll)?;
-                ((bounds.y() - anchor_y).abs() < 1.0)
-                    .then_some((tile.photo()?.id(), bounds.y(), bounds.x()))
-            }).min_by(|left, right| left.2.total_cmp(&right.2)).unwrap();
-            if cycle == 0 && open { capture("before"); }
+            let (anchor_id, anchor_y, _) = tiles
+                .iter()
+                .filter_map(|tile| {
+                    let bounds = tile.compute_bounds(&scroll)?;
+                    ((bounds.y() - anchor_y).abs() < 1.0).then_some((
+                        tile.photo()?.id(),
+                        bounds.y(),
+                        bounds.x(),
+                    ))
+                })
+                .min_by(|left, right| left.2.total_cmp(&right.2))
+                .unwrap();
+            if cycle == 0 && open {
+                capture("before");
+            }
             inspector.set_show_sidebar(open);
             if cycle % 2 == 0 {
                 let context = glib::MainContext::default();
                 let until = Instant::now() + Duration::from_millis(75);
                 while Instant::now() < until {
-                    while context.pending() { context.iteration(false); }
+                    while context.pending() {
+                        context.iteration(false);
+                    }
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 inspector.set_show_sidebar(!open);
@@ -659,17 +724,25 @@ fn honeycomb_properties_preserves_visible_photo_through_repeated_toggles() {
             }
             settle();
             settle();
-            let actual = visible_tiles().into_iter()
+            let actual = visible_tiles()
+                .into_iter()
                 .find(|tile| tile.photo().is_some_and(|photo| photo.id() == anchor_id))
                 .and_then(|tile| tile.compute_bounds(&scroll))
                 .unwrap_or_else(|| panic!("anchor photo {anchor_id} disappeared in cycle {cycle}"));
-            assert!((actual.y() - anchor_y).abs() <= 3.0,
-                "anchor photo {anchor_id} shifted in cycle {cycle}: {} -> {}", anchor_y, actual.y());
-            if cycle == 0 { capture(if open { "open" } else { "closed" }); }
+            assert!(
+                (actual.y() - anchor_y).abs() <= 3.0,
+                "anchor photo {anchor_id} shifted in cycle {cycle}: {} -> {}",
+                anchor_y,
+                actual.y()
+            );
+            if cycle == 0 {
+                capture(if open { "open" } else { "closed" });
+            }
             assert_eq!(scroll.hadjustment().value(), scroll.hadjustment().lower());
             assert_eq!(scroll.hscrollbar_policy(), gtk::PolicyType::Never);
             if cycle == 2 && open {
-                let handle = descendants(inspector.upcast_ref()).into_iter()
+                let handle = descendants(inspector.upcast_ref())
+                    .into_iter()
                     .find(|widget| widget.has_css_class("pic-properties-resize-handle"))
                     .expect("Properties divider missing");
                 let controllers = handle.observe_controllers();
@@ -681,7 +754,11 @@ fn honeycomb_properties_preserves_visible_photo_through_repeated_toggles() {
                 drag.emit_by_name::<()>("drag-update", &[&-60.0_f64, &0.0_f64]);
                 drag.emit_by_name::<()>("drag-end", &[&-60.0_f64, &0.0_f64]);
                 settle();
-                assert_ne!(inspector.sidebar().unwrap().width(), width, "divider did not resize");
+                assert_ne!(
+                    inspector.sidebar().unwrap().width(),
+                    width,
+                    "divider did not resize"
+                );
             }
         }
     }
@@ -875,7 +952,10 @@ fn normal_window_shrinks_like_immersive_by_folding_header_tools() {
             window.width()
         );
     }
-    assert!(tool_count(&tools) < wide_tools, "header tools move into the menu");
+    assert!(
+        tool_count(&tools) < wide_tools,
+        "header tools move into the menu"
+    );
     for attempt in 0..16 {
         window.set_default_size(1400 - attempt % 2, 700);
         settle();
@@ -883,7 +963,11 @@ fn normal_window_shrinks_like_immersive_by_folding_header_tools() {
             break;
         }
     }
-    assert_eq!(tool_count(&tools), wide_tools, "header tools return when there is room");
+    assert_eq!(
+        tool_count(&tools),
+        wide_tools,
+        "header tools return when there is room"
+    );
     window.close();
     let _ = std::fs::remove_file(path);
 }
@@ -898,12 +982,16 @@ fn sidebar_album_counts_ignore_a_rating_saved_by_the_last_session() {
         .application_id("io.pic.SidebarAlbumCountsTest")
         .build();
     app.register(None::<&gio::Cancellable>).unwrap();
-    let path =
-        std::env::temp_dir().join(format!("pic-sidebar-album-counts-{}.db", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "pic-sidebar-album-counts-{}.db",
+        std::process::id()
+    ));
     let _ = std::fs::remove_file(&path);
     let connection = db::open(&path).unwrap();
     connection
-        .execute_batch("INSERT INTO photos (id, path, rating) VALUES (1, '/s/a.jpg', 0), (2, '/s/b.jpg', 3);")
+        .execute_batch(
+            "INSERT INTO photos (id, path, rating) VALUES (1, '/s/a.jpg', 0), (2, '/s/b.jpg', 3);",
+        )
         .unwrap();
     let album = db::create_album(&connection, "Trip").unwrap();
     db::add_photos_to_album(&connection, album.id, &[1, 2]).unwrap();
@@ -923,8 +1011,9 @@ fn sidebar_album_counts_ignore_a_rating_saved_by_the_last_session() {
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::ListBoxRow>().ok())
         .find(|row| {
-            unsafe { row.data::<sidebar::SidebarFilter>("picasa-filter") }
-                .is_some_and(|value| unsafe { *value.as_ref() } == sidebar::SidebarFilter::Album(album.id))
+            unsafe { row.data::<sidebar::SidebarFilter>("picasa-filter") }.is_some_and(
+                |value| unsafe { *value.as_ref() } == sidebar::SidebarFilter::Album(album.id),
+            )
         })
         .expect("album row");
     let count = descendants(row.upcast_ref())
@@ -947,8 +1036,10 @@ fn toolbar_rating_filter_shows_it_is_off_in_ratings() {
         .application_id("io.pic.ToolbarRatingScopeTest")
         .build();
     app.register(None::<&gio::Cancellable>).unwrap();
-    let path =
-        std::env::temp_dir().join(format!("pic-toolbar-rating-scope-{}.db", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "pic-toolbar-rating-scope-{}.db",
+        std::process::id()
+    ));
     let _ = std::fs::remove_file(&path);
     let connection = db::open(&path).unwrap();
     for (key, value) in [
@@ -1000,9 +1091,15 @@ fn toolbar_rating_filter_shows_it_is_off_in_ratings() {
     rating_choice("Unrated").set_active(true);
     settle();
     assert!(rating_button.is_sensitive());
-    assert_eq!(rating_button.tooltip_text().as_deref(), Some("Rating filter: Unrated"));
+    assert_eq!(
+        rating_button.tooltip_text().as_deref(),
+        Some("Rating filter: Unrated")
+    );
 
-    for destination in [sidebar::SidebarFilter::Ratings, sidebar::SidebarFilter::Rating(4)] {
+    for destination in [
+        sidebar::SidebarFilter::Ratings,
+        sidebar::SidebarFilter::Rating(4),
+    ] {
         select_destination(destination);
         assert!(!rating_button.is_sensitive(), "{destination:?}");
         assert_eq!(
@@ -1014,7 +1111,10 @@ fn toolbar_rating_filter_shows_it_is_off_in_ratings() {
 
     select_destination(sidebar::SidebarFilter::All);
     assert!(rating_button.is_sensitive());
-    assert_eq!(rating_button.tooltip_text().as_deref(), Some("Rating filter: Unrated"));
+    assert_eq!(
+        rating_button.tooltip_text().as_deref(),
+        Some("Rating filter: Unrated")
+    );
     window.close();
     settle();
     let _ = std::fs::remove_file(&path);
@@ -1040,7 +1140,8 @@ fn toolbar_actions_share_one_geometry() {
         .application_id("io.pic.ToolbarActionsTest")
         .build();
     app.register(None::<&gio::Cancellable>).unwrap();
-    let directory = std::env::temp_dir().join(format!("pic-toolbar-actions-{}", std::process::id()));
+    let directory =
+        std::env::temp_dir().join(format!("pic-toolbar-actions-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let connection = db::open(&directory.join("library.db")).unwrap();
     connection
@@ -1087,7 +1188,8 @@ fn toolbar_actions_share_one_geometry() {
     let screenshot_dir = std::env::var_os("PIC_TEST_SCREENSHOT");
     let shot = |name: &str, bar: &gtk::Widget| {
         let Some(dir) = &screenshot_dir else { return };
-        let source = bar.ancestor(gtk::Popover::static_type())
+        let source = bar
+            .ancestor(gtk::Popover::static_type())
             .unwrap_or_else(|| window.clone().upcast());
         let scale = source.scale_factor() as f32;
         let capture = || {
@@ -1142,16 +1244,34 @@ fn toolbar_actions_share_one_geometry() {
         let b = bar.compute_bounds(&window).unwrap();
         let actions: Vec<gtk::Widget> = descendants(bar)
             .into_iter()
-            .filter(|widget| widget.has_css_class(crate::toolbar_action::CLASS) && widget.is_mapped())
+            .filter(|widget| {
+                widget.has_css_class(crate::toolbar_action::CLASS) && widget.is_mapped()
+            })
             .collect();
-        assert!(actions.len() >= 6, "{theme}: only {} {name} actions", actions.len());
+        assert!(
+            actions.len() >= 6,
+            "{theme}: only {} {name} actions",
+            actions.len()
+        );
         for action in &actions {
-            let label = action.tooltip_text().map(|text| text.to_string()).unwrap_or_default();
+            let label = action
+                .tooltip_text()
+                .map(|text| text.to_string())
+                .unwrap_or_default();
             let a = action.compute_bounds(&window).unwrap();
             let wide = action.has_css_class("rating-btn");
-            assert_eq!(a.height(), 34.0, "{theme} {name} '{label}': height {}", a.height());
+            assert_eq!(
+                a.height(),
+                34.0,
+                "{theme} {name} '{label}': height {}",
+                a.height()
+            );
             assert!(
-                if wide { a.width() >= 34.0 } else { a.width() == 34.0 },
+                if wide {
+                    a.width() >= 34.0
+                } else {
+                    a.width() == 34.0
+                },
                 "{theme} {name} '{label}': width {}",
                 a.width()
             );
@@ -1164,7 +1284,10 @@ fn toolbar_actions_share_one_geometry() {
                 (middle - first_middle).abs() <= 0.5,
                 "{theme} {name} '{label}': centre {middle} vs {first_middle}"
             );
-            if let Some(image) = descendants(action).into_iter().find(|child| child.is::<gtk::Image>()) {
+            if let Some(image) = descendants(action)
+                .into_iter()
+                .find(|child| child.is::<gtk::Image>())
+            {
                 let size = image.measure(gtk::Orientation::Horizontal, -1).1;
                 assert_eq!(size, 16, "{theme} {name} '{label}': glyph {size}");
                 if let Some(icon) = image.downcast_ref::<gtk::Image>().unwrap().icon_name() {
@@ -1175,13 +1298,18 @@ fn toolbar_actions_share_one_geometry() {
                 .downcast_ref::<gtk::MenuButton>()
                 .and_then(|menu| menu.first_child())
                 .unwrap_or_else(|| action.clone());
-            assert!(focus.is_focusable(), "{theme} {name} '{label}': not focusable");
+            assert!(
+                focus.is_focusable(),
+                "{theme} {name} '{label}': not focusable"
+            );
             // The gap to the next toolbar action in the same row.
             let mut next = action.next_sibling();
             while let Some(widget) = next.as_ref().filter(|widget| !widget.is_mapped()) {
                 next = widget.next_sibling();
             }
-            if let Some(next) = next.filter(|widget| widget.has_css_class(crate::toolbar_action::CLASS)) {
+            if let Some(next) =
+                next.filter(|widget| widget.has_css_class(crate::toolbar_action::CLASS))
+            {
                 let n = next.compute_bounds(&window).unwrap();
                 let gap = n.x() - a.x() - a.width();
                 assert_eq!(
@@ -1204,7 +1332,11 @@ fn toolbar_actions_share_one_geometry() {
     let find = |tooltip: &str| {
         descendants(&header)
             .into_iter()
-            .find(|widget| widget.tooltip_text().is_some_and(|text| text.starts_with(tooltip)))
+            .find(|widget| {
+                widget
+                    .tooltip_text()
+                    .is_some_and(|text| text.starts_with(tooltip))
+            })
             .unwrap_or_else(|| panic!("{theme}: no header action '{tooltip}'"))
     };
     let focus_mode = find("Focus mode").downcast::<gtk::ToggleButton>().unwrap();
@@ -1216,10 +1348,15 @@ fn toolbar_actions_share_one_geometry() {
         "{theme}: focus mode toggle state"
     );
     focus_mode.set_active(!focus_mode.is_active());
-    let rating = find("Filter by rating").downcast::<gtk::MenuButton>().unwrap();
+    let rating = find("Filter by rating")
+        .downcast::<gtk::MenuButton>()
+        .unwrap();
     rating.popup();
     settle();
-    assert!(rating.popover().unwrap().is_visible(), "{theme}: rating filter menu did not open");
+    assert!(
+        rating.popover().unwrap().is_visible(),
+        "{theme}: rating filter menu did not open"
+    );
     rating.popdown();
     settle();
 
@@ -1245,7 +1382,11 @@ fn toolbar_actions_share_one_geometry() {
     let compare_control = |prefix: &str| {
         descendants(&compare_bar)
             .into_iter()
-            .find(|widget| widget.tooltip_text().is_some_and(|text| text.starts_with(prefix)))
+            .find(|widget| {
+                widget
+                    .tooltip_text()
+                    .is_some_and(|text| text.starts_with(prefix))
+            })
             .unwrap()
     };
     let promote = compare_control("Promote the candidate");
@@ -1294,8 +1435,13 @@ fn toolbar_actions_share_one_geometry() {
         assert_eq!(a.y(), b.y(), "{theme}: Compare alignment");
     }
     assert!(!promote.is_sensitive(), "{theme}: Promote starts disabled");
-    compare.downcast::<gtk::ToggleButton>().unwrap().set_active(true);
-    sync.downcast::<gtk::ToggleButton>().unwrap().set_active(true);
+    compare
+        .downcast::<gtk::ToggleButton>()
+        .unwrap()
+        .set_active(true);
+    sync.downcast::<gtk::ToggleButton>()
+        .unwrap()
+        .set_active(true);
     settle();
     assert!(promote.is_sensitive(), "{theme}: pin enables Promote");
     assert!(pin.is_active(), "{theme}: Compare pins the active pane");
@@ -1313,7 +1459,10 @@ fn toolbar_actions_share_one_geometry() {
         .unwrap();
     properties.emit_clicked();
     settle();
-    assert!(properties.has_css_class("properties-active"), "{theme}: Properties opens");
+    assert!(
+        properties.has_css_class("properties-active"),
+        "{theme}: Properties opens"
+    );
 
     let more = descendants(&infobar)
         .into_iter()
@@ -1329,33 +1478,43 @@ fn toolbar_actions_share_one_geometry() {
     } else if menu_layout == "maximised" {
         window.maximize();
         settle();
-        assert!(window.is_maximized(), "{theme}: maximised window allocation");
+        assert!(
+            window.is_maximized(),
+            "{theme}: maximised window allocation"
+        );
     }
     more.popup();
     settle();
     let popover = more.popover().unwrap();
     let menu = popover.child().unwrap();
     assert!(popover.is_mapped(), "{theme}: More opens");
-    assert!(!descendants(&menu).iter().any(|child| child.is::<gtk::CheckButton>()));
+    assert!(!descendants(&menu)
+        .iter()
+        .any(|child| child.is::<gtk::CheckButton>()));
     shot("more-menu-overflow", &menu);
     let quick_toggle = menu.last_child().unwrap();
-    let quick_label = descendants(&quick_toggle).into_iter()
+    let quick_label = descendants(&quick_toggle)
+        .into_iter()
         .find_map(|widget| widget.downcast::<gtk::Label>().ok())
         .unwrap();
     assert_eq!(quick_label.text(), "Hide toolbar");
-    let customise = quick_toggle.prev_sibling().and_downcast::<gtk::Button>().unwrap();
-    assert!(descendants(&customise.clone().upcast()).iter().any(|widget| {
-        widget.downcast_ref::<gtk::Label>()
-            .is_some_and(|label| label.text() == "Customise…")
-    }));
+    let customise = quick_toggle
+        .prev_sibling()
+        .and_downcast::<gtk::Button>()
+        .unwrap();
+    assert!(descendants(&customise.clone().upcast())
+        .iter()
+        .any(|widget| {
+            widget
+                .downcast_ref::<gtk::Label>()
+                .is_some_and(|label| label.text() == "Customise…")
+        }));
     let send_key = |key: &str| {
-        assert!(
-            std::process::Command::new("xdotool")
-                .args(["key", "--clearmodifiers", key])
-                .status()
-                .unwrap()
-                .success()
-        );
+        assert!(std::process::Command::new("xdotool")
+            .args(["key", "--clearmodifiers", key])
+            .status()
+            .unwrap()
+            .success());
         settle();
     };
     if menu_layout == "keyboard" {
@@ -1365,10 +1524,18 @@ fn toolbar_actions_share_one_geometry() {
         customise.emit_clicked();
     }
     settle();
-    assert!(!popover.is_mapped(), "{theme}: More closes before the dialog");
+    assert!(
+        !popover.is_mapped(),
+        "{theme}: More closes before the dialog"
+    );
     let dialog = descendants(window.upcast_ref())
         .into_iter()
-        .find_map(|widget| widget.downcast::<adw::Dialog>().ok().filter(|dialog| dialog.is_mapped()))
+        .find_map(|widget| {
+            widget
+                .downcast::<adw::Dialog>()
+                .ok()
+                .filter(|dialog| dialog.is_mapped())
+        })
         .expect("customisation dialog is mapped");
     let hide_buttons = descendants(dialog.upcast_ref())
         .into_iter()
@@ -1380,9 +1547,11 @@ fn toolbar_actions_share_one_geometry() {
             .into_iter()
             .find(|widget| widget.has_css_class("toolbar-customise-row") && widget.is_mapped())
             .unwrap()
-            .next_sibling().unwrap();
+            .next_sibling()
+            .unwrap();
         let first = row.prev_sibling().unwrap();
-        let check = descendants(&row).into_iter()
+        let check = descendants(&row)
+            .into_iter()
             .find_map(|widget| widget.downcast::<gtk::CheckButton>().ok())
             .unwrap();
         let shown = check.is_active();
@@ -1390,10 +1559,18 @@ fn toolbar_actions_share_one_geometry() {
         send_key("space");
         assert_ne!(check.is_active(), shown, "Space changes action visibility");
         send_key("ctrl+Up");
-        assert_eq!(row.next_sibling().as_ref(), Some(&first), "Ctrl+Up reorders the action");
+        assert_eq!(
+            row.next_sibling().as_ref(),
+            Some(&first),
+            "Ctrl+Up reorders the action"
+        );
         assert!(check.has_focus());
         send_key("ctrl+Down");
-        assert_eq!(row.prev_sibling().as_ref(), Some(&first), "Ctrl+Down restores the order");
+        assert_eq!(
+            row.prev_sibling().as_ref(),
+            Some(&first),
+            "Ctrl+Down restores the order"
+        );
         send_key("space");
         assert_eq!(check.is_active(), shown);
     }
@@ -1409,14 +1586,25 @@ fn toolbar_actions_share_one_geometry() {
         crate::toolbar_action::icons::REFRESH_LIBRARY,
         crate::toolbar_action::icons::LIBRARIES,
     ] {
-        assert!(dialog_icons.iter().any(|name| name == icon), "{theme}: missing toolbar preview for {icon}");
+        assert!(
+            dialog_icons.iter().any(|name| name == icon),
+            "{theme}: missing toolbar preview for {icon}"
+        );
     }
     let dialog_labels: Vec<_> = descendants(dialog.upcast_ref())
         .into_iter()
-        .filter_map(|widget| widget.downcast::<gtk::Label>().ok().map(|label| label.text()))
+        .filter_map(|widget| {
+            widget
+                .downcast::<gtk::Label>()
+                .ok()
+                .map(|label| label.text())
+        })
         .collect();
     for text in ["Show in toolbar", "1:1"] {
-        assert!(dialog_labels.iter().any(|label| label == text), "{theme}: missing {text}");
+        assert!(
+            dialog_labels.iter().any(|label| label == text),
+            "{theme}: missing {text}"
+        );
     }
     shot("customise-toolbar", &dialog.child().unwrap());
     hide_buttons.set_active(true);
@@ -1427,25 +1615,40 @@ fn toolbar_actions_share_one_geometry() {
         .expect("the dialog has a native close button");
     close.emit_clicked();
     settle();
-    assert!(!dialog.is_mapped(), "{theme}: the close button closes customisation");
-    assert!(window.is_mapped(), "{theme}: the close button leaves PIC open");
+    assert!(
+        !dialog.is_mapped(),
+        "{theme}: the close button closes customisation"
+    );
+    assert!(
+        window.is_mapped(),
+        "{theme}: the close button leaves PIC open"
+    );
 
     more.popup();
     settle();
-    assert!(popover.is_mapped(), "{theme}: More reopens with photo actions hidden");
+    assert!(
+        popover.is_mapped(),
+        "{theme}: More reopens with photo actions hidden"
+    );
     assert_eq!(quick_label.text(), "Show toolbar");
     if menu_layout == "resize" {
         window.set_default_size(1200, 650);
         settle();
         assert!(window.width() <= 1202, "{theme}: resized window allocation");
-        assert!(popover.is_mapped(), "{theme}: More stays open while resizing");
+        assert!(
+            popover.is_mapped(),
+            "{theme}: More stays open while resizing"
+        );
     }
     let zoom = descendants(&menu)
         .into_iter()
         .find_map(|widget| widget.downcast::<gtk::Scale>().ok())
         .unwrap();
     zoom.set_tooltip_text(Some("Updated zoom help"));
-    assert!(!zoom.has_tooltip(), "{theme}: updated tooltips must stay out of More");
+    assert!(
+        !zoom.has_tooltip(),
+        "{theme}: updated tooltips must stay out of More"
+    );
     let action_list = descendants(&menu)
         .into_iter()
         .find_map(|widget| widget.downcast::<gtk::ScrolledWindow>().ok())
@@ -1455,10 +1658,18 @@ fn toolbar_actions_share_one_geometry() {
     // is reallocated around a focused row during a window resize.
     horizontal.set_upper(horizontal.page_size() + 32.0);
     horizontal.set_value(24.0);
-    assert_eq!(horizontal.value(), horizontal.lower(), "{theme}: More is vertical-only");
+    assert_eq!(
+        horizontal.value(),
+        horizontal.lower(),
+        "{theme}: More is vertical-only"
+    );
     settle();
     shot("more-menu", &menu);
-    assert!(zoom.width() > 0 && zoom.width() <= 76, "{theme}: More zoom slider width is {}", zoom.width());
+    assert!(
+        zoom.width() > 0 && zoom.width() <= 76,
+        "{theme}: More zoom slider width is {}",
+        zoom.width()
+    );
     let viewport = action_list.child().unwrap();
     let zoom_bounds = zoom.compute_bounds(&viewport).unwrap();
     assert!(
@@ -1466,7 +1677,8 @@ fn toolbar_actions_share_one_geometry() {
         "{theme}: More zoom slider is clipped ({zoom_bounds:?}, viewport width {})",
         viewport.width()
     );
-    let rating_value = descendants(&menu).into_iter()
+    let rating_value = descendants(&menu)
+        .into_iter()
         .find(|widget| widget.has_css_class("rating-value") && widget.is_mapped())
         .unwrap();
     let value_bounds = rating_value.compute_bounds(&viewport).unwrap();
@@ -1483,7 +1695,12 @@ fn toolbar_actions_share_one_geometry() {
     assert!(!popover.is_mapped(), "{theme}: Rate closes More");
     let picker = descendants(&more.clone().upcast())
         .into_iter()
-        .find_map(|widget| widget.downcast::<gtk::Popover>().ok().filter(|picker| picker.is_mapped()))
+        .find_map(|widget| {
+            widget
+                .downcast::<gtk::Popover>()
+                .ok()
+                .filter(|picker| picker.is_mapped())
+        })
         .expect("rating picker opens on the toolbar anchor");
     assert_eq!(picker.parent().as_ref(), Some(more.upcast_ref()));
     picker.popdown();
@@ -1493,14 +1710,21 @@ fn toolbar_actions_share_one_geometry() {
     let album = descendants(&menu)
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::MenuButton>().ok())
-        .find(|button| button.icon_name().as_deref() == Some(crate::toolbar_action::icons::ADD_TO_ALBUM))
+        .find(|button| {
+            button.icon_name().as_deref() == Some(crate::toolbar_action::icons::ADD_TO_ALBUM)
+        })
         .unwrap();
     album.popup();
     settle();
     assert!(!popover.is_mapped(), "{theme}: Add to Album closes More");
     let picker = descendants(&more.clone().upcast())
         .into_iter()
-        .find_map(|widget| widget.downcast::<gtk::Popover>().ok().filter(|picker| picker.is_mapped()))
+        .find_map(|widget| {
+            widget
+                .downcast::<gtk::Popover>()
+                .ok()
+                .filter(|picker| picker.is_mapped())
+        })
         .expect("album picker opens on the toolbar anchor");
     assert_eq!(picker.parent().as_ref(), Some(more.upcast_ref()));
     picker.popdown();
@@ -1513,9 +1737,14 @@ fn toolbar_actions_share_one_geometry() {
         window.set_default_size(1600, 900);
     }
     settle();
-    assert!(zoom.has_tooltip(), "{theme}: the zoom tooltip returns to the toolbar");
+    assert!(
+        zoom.has_tooltip(),
+        "{theme}: the zoom tooltip returns to the toolbar"
+    );
 
-    let layout = find("Switch to Photo Wall").downcast::<gtk::Button>().unwrap();
+    let layout = find("Switch to Photo Wall")
+        .downcast::<gtk::Button>()
+        .unwrap();
     let mut layout_icons = std::collections::HashSet::from([collage.icon_name().unwrap()]);
     for (target, screenshot) in [
         ("Photo Wall", None),

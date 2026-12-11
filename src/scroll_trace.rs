@@ -1,7 +1,7 @@
 //! Opt-in logging for diagnosing scroll-event routing in the GTK UI.
 
-use gtk4 as gtk;
 use gtk::prelude::*;
+use gtk4 as gtk;
 
 pub(crate) fn log_scroll_input(
     source: &str,

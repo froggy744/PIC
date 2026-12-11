@@ -250,13 +250,19 @@ pub(super) fn maintenance_page(
 }
 
 /// Unregister every library except the open one. Database files stay on disk.
-pub(super) fn remove_other_libraries(parent: &adw::Window, status: gtk::Label, refresh: Rc<dyn Fn()>) {
+pub(super) fn remove_other_libraries(
+    parent: &adw::Window,
+    status: gtk::Label,
+    refresh: Rc<dyn Fn()>,
+) {
     let (active, libraries) = match crate::db::active_library()
         .and_then(|active| crate::db::known_libraries().map(|libraries| (active, libraries)))
     {
         Ok(result) => result,
         Err(error) => {
-            status.set_text(&format!("Could not inspect registered libraries: {error:#}"));
+            status.set_text(&format!(
+                "Could not inspect registered libraries: {error:#}"
+            ));
             return;
         }
     };
@@ -276,17 +282,21 @@ pub(super) fn remove_other_libraries(parent: &adw::Window, status: gtk::Label, r
         parent,
         "Remove other libraries?",
         &message,
-        Rc::new(move || match crate::db::remove_old_libraries_from_registry() {
-            Ok(removed) => {
-                status.set_text(&format!(
-                    "Removed {} other librar{} from PIC’s list. Their files remain on disk.",
-                    removed.len(),
-                    if removed.len() == 1 { "y" } else { "ies" }
-                ));
-                refresh();
-            }
-            Err(error) => status.set_text(&format!("Could not remove the libraries: {error:#}")),
-        }),
+        Rc::new(
+            move || match crate::db::remove_old_libraries_from_registry() {
+                Ok(removed) => {
+                    status.set_text(&format!(
+                        "Removed {} other librar{} from PIC’s list. Their files remain on disk.",
+                        removed.len(),
+                        if removed.len() == 1 { "y" } else { "ies" }
+                    ));
+                    refresh();
+                }
+                Err(error) => {
+                    status.set_text(&format!("Could not remove the libraries: {error:#}"))
+                }
+            },
+        ),
     );
 }
 
@@ -398,7 +408,12 @@ pub(super) fn backup_dialog(
     });
 }
 
-pub(super) fn show_library_error(parent: &adw::Window, status: &gtk::Label, heading: &str, message: &str) {
+pub(super) fn show_library_error(
+    parent: &adw::Window,
+    status: &gtk::Label,
+    heading: &str,
+    message: &str,
+) {
     status.set_text(message);
     let dialog = adw::AlertDialog::new(Some(heading), Some(message));
     dialog.add_response("close", "Close");

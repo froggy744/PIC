@@ -186,16 +186,25 @@ fn a_scene2_export_develops_the_raw_settings_once() {
     assert!(!provenance.is_camera_jpeg_fallback());
     let (brighter, _) = export_1600(&path, "v=1|exposure=1.0000|rawproc=2");
     let (legacy, _) = export_1600(&path, "v=1|exposure=1.0000");
-    assert!(brighter.as_raw() != legacy.as_raw(), "Scene2 is another process");
+    assert!(
+        brighter.as_raw() != legacy.as_raw(),
+        "Scene2 is another process"
+    );
     let (base_median, base_warmth) = linear_median_and_warmth(&base);
     let (brighter_median, _) = linear_median_and_warmth(&brighter);
     // +1 EV doubles scene light; the look's shoulder may take a little off.
     // Applied again on encoded values it would be about 4.6×.
     let ratio = brighter_median / base_median;
-    assert!((1.5..=2.6).contains(&ratio), "+1 EV gave {ratio}× the mid-tone light");
+    assert!(
+        (1.5..=2.6).contains(&ratio),
+        "+1 EV gave {ratio}× the mid-tone light"
+    );
     let (warmer, _) = export_1600(&path, "v=1|temp=0.5000|rawproc=2");
     let (_, warmer_warmth) = linear_median_and_warmth(&warmer);
-    assert!(warmer_warmth > base_warmth * 1.05, "{warmer_warmth} vs {base_warmth}");
+    assert!(
+        warmer_warmth > base_warmth * 1.05,
+        "{warmer_warmth} vs {base_warmth}"
+    );
 }
 
 /// 45.5 step b: the editor's base of a Scene2 RAW already carries the RAW
@@ -276,18 +285,26 @@ fn the_viewer_develops_scene2_only_where_the_camera_jpeg_falls_short() {
     // Z 5: a full-size camera JPEG covers a 1920×1080 Fit.
     let nikon = fixture("private/DSC_1255.NEF");
     let started = std::time::Instant::now();
-    assert!(thumbnail::decode_scene2_for_viewer(&nikon, &settings, 1920, 1080, &|| false)
-        .unwrap()
-        .is_none());
+    assert!(
+        thumbnail::decode_scene2_for_viewer(&nikon, &settings, 1920, 1080, &|| false)
+            .unwrap()
+            .is_none()
+    );
     // A3: what deciding "camera JPEG" costs on every Fit of a Scene2 RAW.
-    eprintln!("A3 scene2_fit_check_ms={:.3}", started.elapsed().as_secs_f64() * 1000.0);
+    eprintln!(
+        "A3 scene2_fit_check_ms={:.3}",
+        started.elapsed().as_secs_f64() * 1000.0
+    );
     // Canon 6D: a 160×120 preview does not; the sensor fills the Fit.
     let canon = fixture("Canon_EOS_6D.CR2");
     let fit = thumbnail::decode_scene2_for_viewer(&canon, &settings, 1920, 1080, &|| false)
         .unwrap()
         .expect("Scene2 develops what the preview cannot show");
     let (width, height) = fit.dimensions();
-    assert!(width <= 1920 && height <= 1080 && (width == 1920 || height == 1080), "{width}x{height}");
+    assert!(
+        width <= 1920 && height <= 1080 && (width == 1920 || height == 1080),
+        "{width}x{height}"
+    );
 }
 
 /// 45.7 (owner decision 2026-12-06): an unedited RAW photo, and every new
@@ -314,7 +331,11 @@ fn srgb_to_linear(v: u8) -> f64 {
 }
 
 fn linear_to_srgb(v: f64) -> u8 {
-    let v = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    let v = if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    };
     (v * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
@@ -325,7 +346,13 @@ pub(super) fn delta_e2000([l1, a1, b1]: [f64; 3], [l2, a2, b2]: [f64; 3]) -> f64
     let g = 0.5 * (1.0 - (c_bar.powi(7) / (c_bar.powi(7) + 25f64.powi(7))).sqrt());
     let (a1p, a2p) = ((1.0 + g) * a1, (1.0 + g) * a2);
     let (c1p, c2p) = ((a1p * a1p + b1 * b1).sqrt(), (a2p * a2p + b2 * b2).sqrt());
-    let hue = |b: f64, a: f64| if a == 0.0 && b == 0.0 { 0.0 } else { b.atan2(a).rem_euclid(2.0 * PI) };
+    let hue = |b: f64, a: f64| {
+        if a == 0.0 && b == 0.0 {
+            0.0
+        } else {
+            b.atan2(a).rem_euclid(2.0 * PI)
+        }
+    };
     let (h1p, h2p) = (hue(b1, a1p), hue(b2, a2p));
     let dl = l2 - l1;
     let dc = c2p - c1p;
@@ -333,7 +360,13 @@ pub(super) fn delta_e2000([l1, a1, b1]: [f64; 3], [l2, a2, b2]: [f64; 3]) -> f64
         0.0
     } else {
         let d = h2p - h1p;
-        if d.abs() <= PI { d } else if d > PI { d - 2.0 * PI } else { d + 2.0 * PI }
+        if d.abs() <= PI {
+            d
+        } else if d > PI {
+            d - 2.0 * PI
+        } else {
+            d + 2.0 * PI
+        }
     };
     let dhh = 2.0 * (c1p * c2p).sqrt() * (dh / 2.0).sin();
     let l_bar = (l1 + l2) / 2.0;
@@ -347,7 +380,8 @@ pub(super) fn delta_e2000([l1, a1, b1]: [f64; 3], [l2, a2, b2]: [f64; 3]) -> f64
     } else {
         (h1p + h2p - 2.0 * PI) / 2.0
     };
-    let t = 1.0 - 0.17 * (h_bar - PI / 6.0).cos() + 0.24 * (2.0 * h_bar).cos()
+    let t = 1.0 - 0.17 * (h_bar - PI / 6.0).cos()
+        + 0.24 * (2.0 * h_bar).cos()
         + 0.32 * (3.0 * h_bar + PI / 30.0).cos()
         - 0.20 * (4.0 * h_bar - 63.0 * PI / 180.0).cos();
     let sl = 1.0 + 0.015 * (l_bar - 50.0).powi(2) / (20.0 + (l_bar - 50.0).powi(2)).sqrt();
@@ -356,7 +390,8 @@ pub(super) fn delta_e2000([l1, a1, b1]: [f64; 3], [l2, a2, b2]: [f64; 3]) -> f64
     let d_theta = (30.0 * PI / 180.0) * (-((h_bar * 180.0 / PI - 275.0) / 25.0).powi(2)).exp();
     let rc = 2.0 * (c_bar_p.powi(7) / (c_bar_p.powi(7) + 25f64.powi(7))).sqrt();
     let rt = -rc * (2.0 * d_theta).sin();
-    ((dl / sl).powi(2) + (dc / sc).powi(2) + (dhh / sh).powi(2) + rt * (dc / sc) * (dhh / sh)).sqrt()
+    ((dl / sl).powi(2) + (dc / sc).powi(2) + (dhh / sh).powi(2) + rt * (dc / sc) * (dhh / sh))
+        .sqrt()
 }
 
 #[test]
@@ -382,15 +417,20 @@ fn scene2_validates_on_real_photos() {
     // the camera JPEG with its notice, and the edit renders exactly as it
     // would under Legacy1 (the display stages get the whole recipe).
     let he_star = fixture("private/DSC_0034.NEF");
-    for (scene2, legacy1) in [("", "v=1"), ("v=1|exposure=0.5000|rawproc=2", "v=1|exposure=0.5000")] {
+    for (scene2, legacy1) in [
+        ("", "v=1"),
+        ("v=1|exposure=0.5000|rawproc=2", "v=1|exposure=0.5000"),
+    ] {
         let (image, provenance) = export_1600(&he_star, scene2);
         assert!(provenance.is_camera_jpeg_fallback(), "HE★ {scene2:?}");
         let (expected, _) = export_1600(&he_star, legacy1);
         assert!(image == expected, "HE★ {scene2:?} differs from Legacy1");
     }
-    assert!(thumbnail::decode_scene2_for_viewer(&he_star, &settings, u32::MAX, u32::MAX, &|| false)
-        .unwrap()
-        .is_none());
+    assert!(
+        thumbnail::decode_scene2_for_viewer(&he_star, &settings, u32::MAX, u32::MAX, &|| false)
+            .unwrap()
+            .is_none()
+    );
 
     // DX crop: Scene2 at native keeps the camera's DX frame, as Legacy1 does.
     let dx = fixture("private/Z5_DX_lossless.NEF");
@@ -400,7 +440,10 @@ fn scene2_validates_on_real_photos() {
     assert!(scene2.raw_stage_applied);
     let (s, l) = (scene2.image.dimensions(), legacy1.dimensions());
     eprintln!("DX scene2={}x{} legacy1={}x{}", s.0, s.1, l.0, l.1);
-    assert!(s.0.abs_diff(l.0) <= 16 && s.1.abs_diff(l.1) <= 16, "DX frame {s:?} vs {l:?}");
+    assert!(
+        s.0.abs_diff(l.0) <= 16 && s.1.abs_diff(l.1) <= 16,
+        "DX frame {s:?} vs {l:?}"
+    );
 }
 /// CIE L*a*b* (D65) of an 8-bit sRGB pixel, in f64.
 pub(super) fn lab(p: &image::Rgba<u8>) -> [f64; 3] {
@@ -420,11 +463,16 @@ pub(super) fn lab_encoded(rgb: [f64; 3]) -> [f64; 3] {
     let x = (0.412_456_4 * r + 0.357_576_1 * g + 0.180_437_5 * b) / 0.950_47;
     let y = 0.212_672_9 * r + 0.715_152_2 * g + 0.072_175_0 * b;
     let z = (0.019_333_9 * r + 0.119_192_0 * g + 0.950_304_1 * b) / 1.088_83;
-    let f = |t: f64| if t > 216.0 / 24389.0 { t.cbrt() } else { (24389.0 / 27.0 * t + 16.0) / 116.0 };
+    let f = |t: f64| {
+        if t > 216.0 / 24389.0 {
+            t.cbrt()
+        } else {
+            (24389.0 / 27.0 * t + 16.0) / 116.0
+        }
+    };
     let (fx, fy, fz) = (f(x), f(y), f(z));
     [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
 }
-
 
 /// 45.8, gate A8: a half-size develop is the full-size develop scaled down
 /// (owner decision 2026-12-06: Bayer halves a full demosaic, as X-Trans).
@@ -457,7 +505,11 @@ fn half_size_develop_matches_full_size_a8() {
             let p = |dx, dy| full.get_pixel(2 * x + dx, 2 * y + dy).0;
             let (a, b, c, d) = (p(0, 0), p(1, 0), p(0, 1), p(1, 1));
             image::Rgba(std::array::from_fn(|k| {
-                let linear = (srgb_to_linear(a[k]) + srgb_to_linear(b[k]) + srgb_to_linear(c[k]) + srgb_to_linear(d[k])) / 4.0;
+                let linear = (srgb_to_linear(a[k])
+                    + srgb_to_linear(b[k])
+                    + srgb_to_linear(c[k])
+                    + srgb_to_linear(d[k]))
+                    / 4.0;
                 linear_to_srgb(linear)
             }))
         });
@@ -470,7 +522,11 @@ fn half_size_develop_matches_full_size_a8() {
         differences.sort_unstable_by(f64::total_cmp);
         let mean = differences.iter().sum::<f64>() / differences.len() as f64;
         let p99 = differences[differences.len() * 99 / 100];
-        eprintln!("A8 {name} half={}x{} mean_dE00={mean:.3} p99={p99:.3}", half.width(), half.height());
+        eprintln!(
+            "A8 {name} half={}x{} mean_dE00={mean:.3} p99={p99:.3}",
+            half.width(),
+            half.height()
+        );
         if !(mean < 1.0 && p99 < 3.0) {
             failures.push(format!("{name}: mean {mean:.3}, p99 {p99:.3}"));
         }
@@ -510,7 +566,13 @@ fn the_drag_draft_matches_the_released_frame() {
                     }
                 }
                 let n = f64::from(size * size);
-                out.push(lab(&image::Rgba([0, 1, 2, 3].map(|c| if c == 3 { 255 } else { linear_to_srgb(sum[c] / n) }))));
+                out.push(lab(&image::Rgba([0, 1, 2, 3].map(|c| {
+                    if c == 3 {
+                        255
+                    } else {
+                        linear_to_srgb(sum[c] / n)
+                    }
+                }))));
             }
         }
         out
@@ -518,10 +580,18 @@ fn the_drag_draft_matches_the_released_frame() {
     let stats = |a: &[[f64; 3]], b: &[[f64; 3]]| {
         let mut d: Vec<f64> = a.iter().zip(b).map(|(a, b)| delta_e2000(*a, *b)).collect();
         d.sort_unstable_by(f64::total_cmp);
-        (d.iter().sum::<f64>() / d.len() as f64, d[d.len() * 99 / 100])
+        (
+            d.iter().sum::<f64>() / d.len() as f64,
+            d[d.len() * 99 / 100],
+        )
     };
     let mut failures = Vec::new();
-    for name in ["private/DSC_1284.NEF", "Nikon_D800.NEF", "Sony_ILCE-7M3.ARW", "Fujifilm_X-T3.RAF"] {
+    for name in [
+        "private/DSC_1284.NEF",
+        "Nikon_D800.NEF",
+        "Sony_ILCE-7M3.ARW",
+        "Fujifilm_X-T3.RAF",
+    ] {
         let path = fixture(name);
         let path = std::path::Path::new(&path);
         let full = scene2_rgba8(path, DevelopSize::Full, &settings, &|| false).unwrap();
@@ -590,7 +660,11 @@ fn an_edited_raw_matches_across_gallery_fit_and_editor() {
         errors.sort_unstable_by(f64::total_cmp);
         let mean = errors.iter().sum::<f64>() / errors.len() as f64;
         let p99 = errors[errors.len() * 99 / 100];
-        eprintln!("{what} {}x{}: mean ΔE00 {mean:.3}, p99 {p99:.3}", shown.width(), shown.height());
+        eprintln!(
+            "{what} {}x{}: mean ΔE00 {mean:.3}, p99 {p99:.3}",
+            shown.width(),
+            shown.height()
+        );
         assert!(mean < 1.0 && p99 < 3.0, "{what}: mean {mean}, p99 {p99}");
     };
 
@@ -610,20 +684,32 @@ fn an_edited_raw_matches_across_gallery_fit_and_editor() {
         4016,
         true,
     );
-    assert!(crate::thumbnail::scene2_thumbnail_ready(&path, Some(1), Some(size_bytes), &settings)
-        .is_some_and(|stored| stored.starts_with(&cache)));
-    eprintln!("stored from the editor frame in {} ms", started.elapsed().as_millis());
-    let crate::thumbnail_display::DisplayOutcome::Loaded { width, height, pixels } =
-        crate::thumbnail_display::load_cached_display_thumbnail(&request)
+    assert!(
+        crate::thumbnail::scene2_thumbnail_ready(&path, Some(1), Some(size_bytes), &settings)
+            .is_some_and(|stored| stored.starts_with(&cache))
+    );
+    eprintln!(
+        "stored from the editor frame in {} ms",
+        started.elapsed().as_millis()
+    );
+    let crate::thumbnail_display::DisplayOutcome::Loaded {
+        width,
+        height,
+        pixels,
+    } = crate::thumbnail_display::load_cached_display_thumbnail(&request)
     else {
         panic!("the stored thumbnail is shown");
     };
-    compare("gallery", &image::RgbaImage::from_raw(width as u32, height as u32, pixels).unwrap());
+    compare(
+        "gallery",
+        &image::RgbaImage::from_raw(width as u32, height as u32, pixels).unwrap(),
+    );
 
     // Fit: the develop, not the camera JPEG.
-    let fit = thumbnail::decode_scene2_for_viewer_float(&path, &settings, true, 1920, 1080, &|| false)
-        .unwrap()
-        .expect("an edited RAW develops at Fit");
+    let fit =
+        thumbnail::decode_scene2_for_viewer_float(&path, &settings, true, 1920, 1080, &|| false)
+            .unwrap()
+            .expect("an edited RAW develops at Fit");
     let fit = render::apply_tone_scaled(fit, &recipe.display_stage(), 1.0, || false).unwrap();
     compare("fit", &image::DynamicImage::ImageRgba32F(fit).into_rgba8());
     let _ = std::fs::remove_dir_all(&cache);

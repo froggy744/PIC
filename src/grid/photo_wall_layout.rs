@@ -1389,7 +1389,11 @@ mod masonry_resize_tests {
         }];
         let layout = PhotoWallLayout::calculate_masonry(&ratios, &sections, 1000, 200);
         let columns = column_members(&layout);
-        assert!(columns.len() >= 3, "need several columns, got {}", columns.len());
+        assert!(
+            columns.len() >= 3,
+            "need several columns, got {}",
+            columns.len()
+        );
         let column_of = |photo: usize| columns.iter().position(|c| c.contains(&photo)).unwrap();
         let middle = |photo: usize| {
             let item = layout.item(photo).unwrap();
@@ -1399,7 +1403,8 @@ mod masonry_resize_tests {
         let mut order_differs = false;
         for photo in 0..count {
             let column = column_of(photo);
-            if photo + 1 < count && layout.masonry_horizontal_neighbor(photo, 1) != Some(photo + 1) {
+            if photo + 1 < count && layout.masonry_horizontal_neighbor(photo, 1) != Some(photo + 1)
+            {
                 order_differs = true;
             }
             for direction in [-1, 1] {
@@ -1439,7 +1444,10 @@ mod masonry_resize_tests {
         assert!(order_differs);
         // Right from the top-left tile walks along the top line.
         let first = columns[0][0];
-        assert_eq!(column_of(layout.masonry_horizontal_neighbor(first, 1).unwrap()), 1);
+        assert_eq!(
+            column_of(layout.masonry_horizontal_neighbor(first, 1).unwrap()),
+            1
+        );
     }
 }
 

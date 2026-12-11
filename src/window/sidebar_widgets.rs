@@ -15,12 +15,12 @@ use gtk::glib;
 use gtk4 as gtk;
 use libadwaita as adw;
 
+use super::session_state::SessionState;
 use super::sidebar_presentation::max_sidebar_width;
 use super::sidebar_presentation::{
     SidebarEvent, SidebarMode, SidebarPage, SidebarPlacement, SidebarPresentation, SidebarScene,
     SidebarTimer, SIDEBAR_MODE_SETTING_KEY,
 };
-use super::session_state::SessionState;
 use super::SIDEBAR_MIN_WIDTH;
 use crate::db;
 
@@ -463,9 +463,9 @@ impl SidebarWidgets {
                 // the title; never slide narrower than the page needs, or the
                 // title is painted outside the overlay.
                 let (minimum, _, _, _) = compact_page.measure(gtk::Orientation::Horizontal, -1);
-                self.cells.slide_width.set(
-                    (self.cells.compact_width.get().round() as i32).max(minimum),
-                );
+                self.cells
+                    .slide_width
+                    .set((self.cells.compact_width.get().round() as i32).max(minimum));
             }
         }
         shell.set_width_request(self.cells.slide_width.get());

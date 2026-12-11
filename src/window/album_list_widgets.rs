@@ -17,9 +17,9 @@ use rusqlite::Connection;
 
 use super::album_list::{plan, AlbumChange, AlbumListState, AlbumRefresh, AlbumTicket, Timing};
 use super::albums_home_scope;
+use super::navigation_filter::NavigationFilter;
 use crate::db;
 use crate::sidebar::{self, SidebarFilter};
-use super::navigation_filter::NavigationFilter;
 
 type AlbumSink = Rc<dyn Fn(&[db::Album])>;
 /// What a refresh counted: the sidebar's and the home's lists, when asked.
@@ -38,7 +38,10 @@ pub(super) struct AlbumList {
 
 impl AlbumList {
     /// Surfaces are attached later, once they exist.
-    pub(super) fn new(connection: Rc<RefCell<Connection>>, filter: Rc<NavigationFilter>) -> Rc<Self> {
+    pub(super) fn new(
+        connection: Rc<RefCell<Connection>>,
+        filter: Rc<NavigationFilter>,
+    ) -> Rc<Self> {
         Rc::new(Self {
             connection,
             filter,
@@ -60,11 +63,12 @@ impl AlbumList {
         sidebar: Rc<RefCell<Option<gtk::ScrolledWindow>>>,
         on_delete_album: Rc<dyn Fn(i64)>,
     ) {
-        self.sidebar_rows.replace(Some(Rc::new(move |albums: &[db::Album]| {
-            if let Some(sidebar) = sidebar.borrow().as_ref() {
-                sidebar::refresh_album_rows(sidebar, albums, &on_delete_album);
-            }
-        })));
+        self.sidebar_rows
+            .replace(Some(Rc::new(move |albums: &[db::Album]| {
+                if let Some(sidebar) = sidebar.borrow().as_ref() {
+                    sidebar::refresh_album_rows(sidebar, albums, &on_delete_album);
+                }
+            })));
     }
 
     /// Write the Albums home. Its layout, sort, Type filter, cover size and
@@ -78,7 +82,11 @@ impl AlbumList {
     ) {
         let connection = self.connection.clone();
         self.home.replace(Some(Rc::new(move |albums: &[db::Album]| {
-            let on_album = on_album.borrow().as_ref().cloned().unwrap_or_else(|| Rc::new(|_| {}));
+            let on_album = on_album
+                .borrow()
+                .as_ref()
+                .cloned()
+                .unwrap_or_else(|| Rc::new(|_| {}));
             crate::albums_view::refresh(
                 &albums_home,
                 albums,
@@ -129,7 +137,8 @@ impl AlbumList {
                         return;
                     }
                     // The home may have been opened or left meanwhile.
-                    if let Some(refresh) = plan(AlbumChange::PhotosChanged, list.home_shown(), true) {
+                    if let Some(refresh) = plan(AlbumChange::PhotosChanged, list.home_shown(), true)
+                    {
                         list.refresh_on_worker(refresh);
                     }
                 });
@@ -148,7 +157,8 @@ impl AlbumList {
             (
                 refresh.sidebar.then(|| Self::sidebar_albums(&connection)),
                 refresh.home.then(|| {
-                    db::browse_albums(&connection, &albums_home_scope(&connection)).unwrap_or_default()
+                    db::browse_albums(&connection, &albums_home_scope(&connection))
+                        .unwrap_or_default()
                 }),
             )
         };
@@ -163,7 +173,11 @@ impl AlbumList {
         });
         let home_scope = snapshot.as_ref().map(|snapshot| snapshot.scope.clone());
         let count = move |connection: &Connection| -> anyhow::Result<Counted> {
-            let sidebar = if refresh.sidebar { Some(db::albums(connection)?) } else { None };
+            let sidebar = if refresh.sidebar {
+                Some(db::albums(connection)?)
+            } else {
+                None
+            };
             let home = match &home_scope {
                 Some(scope) => Some(db::browse_albums(connection, scope)?),
                 None => None,
@@ -186,21 +200,29 @@ impl AlbumList {
             let _ = sender.send(counted.ok());
         });
         let list = self.clone();
-        glib::timeout_add_local(Duration::from_millis(25), move || match receiver.try_recv() {
-            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Ok(Some(counted))
-                if db::connection_path(&list.connection.borrow()).ok().as_ref() == Some(&path) =>
-            {
-                list.apply(ticket, counted, snapshot.as_ref());
-                glib::ControlFlow::Break
+        glib::timeout_add_local(Duration::from_millis(25), move || {
+            match receiver.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Ok(Some(counted))
+                    if db::connection_path(&list.connection.borrow()).ok().as_ref()
+                        == Some(&path) =>
+                {
+                    list.apply(ticket, counted, snapshot.as_ref());
+                    glib::ControlFlow::Break
+                }
+                _ => glib::ControlFlow::Break,
             }
-            _ => glib::ControlFlow::Break,
         });
     }
 
     /// Show what is still current. `snapshot`: a worker's home, counted under
     /// that browse scope; it is dropped if the home was left or the scope moved.
-    fn apply(&self, ticket: AlbumTicket, (sidebar, home): Counted, snapshot: Option<&db::BrowseSnapshot>) {
+    fn apply(
+        &self,
+        ticket: AlbumTicket,
+        (sidebar, home): Counted,
+        snapshot: Option<&db::BrowseSnapshot>,
+    ) {
         let (sidebar_current, home_current) = {
             let state = self.state.borrow();
             (state.sidebar_current(ticket), state.home_current(ticket))
@@ -208,7 +230,8 @@ impl AlbumList {
         let home_current = home_current
             && snapshot.map_or(true, |snapshot| {
                 let connection = self.connection.borrow();
-                self.home_shown() && snapshot.is_current(&connection, &albums_home_scope(&connection))
+                self.home_shown()
+                    && snapshot.is_current(&connection, &albums_home_scope(&connection))
             });
         let sidebar_sink = self.sidebar_rows.borrow().clone();
         let home_sink = self.home.borrow().clone();

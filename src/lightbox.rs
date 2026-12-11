@@ -551,15 +551,18 @@ mod foreground_tests {
         // Generations are per pane: the same number in another pane is not it.
         viewer_foreground_set(a, 7);
         viewer_foreground_finish(b, 7);
-        assert!(viewer_foreground_pending(), "pane b finished pane a's decode");
+        assert!(
+            viewer_foreground_pending(),
+            "pane b finished pane a's decode"
+        );
         viewer_foreground_set(a, 0);
         assert!(!viewer_foreground_pending());
     }
 }
 
 #[cfg(test)]
-#[path = "lightbox/offline_tests.rs"]
-mod offline_tests;
-#[cfg(test)]
 #[path = "lightbox/bench_tests.rs"]
 mod bench_tests;
+#[cfg(test)]
+#[path = "lightbox/offline_tests.rs"]
+mod offline_tests;

@@ -3,10 +3,10 @@
 //! existing theme restores the original home without changing preferences.
 use super::{Navigate, OpenPhoto, PhotoCommand, PreviewImage, Snapshot};
 use crate::{db, photo_object::PhotoObject, sidebar::SidebarFilter};
-use std::cell::Cell;
-use std::path::PathBuf;
 use gtk4 as gtk;
 use libadwaita::prelude::*;
+use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -90,8 +90,7 @@ fn photo_texture(image: &Arc<PreviewImage>) -> gtk::gdk::MemoryTexture {
 /// is over an album/photo shelf. Trackpads keep horizontal gestures as-is.
 fn install_horizontal_wheel(scroller: &gtk::ScrolledWindow) {
     let scroll = gtk::EventControllerScroll::new(
-        gtk::EventControllerScrollFlags::BOTH_AXES
-            | gtk::EventControllerScrollFlags::DISCRETE,
+        gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::DISCRETE,
     );
     // Capture before GtkScrolledWindow's own vertical wheel handler so
     // a mouse wheel pans this shelf instead of scrolling the Library page.
@@ -99,10 +98,14 @@ fn install_horizontal_wheel(scroller: &gtk::ScrolledWindow) {
     let adjustment = scroller.hadjustment();
     scroll.connect_scroll(move |_, dx, dy| {
         let delta = if dx.abs() > 0.01 { dx } else { dy };
-        if delta.abs() <= 0.01 { return glib::Propagation::Proceed; }
+        if delta.abs() <= 0.01 {
+            return glib::Propagation::Proceed;
+        }
         let min = adjustment.lower();
         let max = (adjustment.upper() - adjustment.page_size()).max(min);
-        if max <= min { return glib::Propagation::Proceed; }
+        if max <= min {
+            return glib::Propagation::Proceed;
+        }
         let next = (adjustment.value() + delta * 68.0).clamp(min, max);
         if (next - adjustment.value()).abs() > 0.01 {
             adjustment.set_value(next);
@@ -115,9 +118,11 @@ fn install_horizontal_wheel(scroller: &gtk::ScrolledWindow) {
 }
 
 fn set_photo(picture: &gtk::Picture, image: Option<&Arc<PreviewImage>>) {
-    picture.set_paintable(image.map(|img| {
-        photo_texture(img).upcast::<gtk::gdk::Paintable>()
-    }).as_ref());
+    picture.set_paintable(
+        image
+            .map(|img| photo_texture(img).upcast::<gtk::gdk::Paintable>())
+            .as_ref(),
+    );
 }
 
 impl ScrapbookDashboard {
@@ -158,7 +163,10 @@ impl ScrapbookDashboard {
         rays.set_valign(gtk::Align::Start);
         heading_row.append(&rays);
         identity.append(&heading_row);
-        identity.append(&add_sheet("Your creative photo workspace", "scrapbook-masthead-subtitle"));
+        identity.append(&add_sheet(
+            "Your creative photo workspace",
+            "scrapbook-masthead-subtitle",
+        ));
         hero.append(&identity);
 
         let note = gtk::Box::new(gtk::Orientation::Vertical, 3);
@@ -167,7 +175,11 @@ impl ScrapbookDashboard {
         let note_pin = illustration("pin.svg", "scrapbook-checklist-pin", 30, 29);
         note_pin.set_halign(gtk::Align::Center);
         note.append(&note_pin);
-        for text in ["☑  Organise projects", "☑  Tag and annotate", "☐  Curate and share  ♡"] {
+        for text in [
+            "☑  Organise projects",
+            "☑  Tag and annotate",
+            "☐  Curate and share  ♡",
+        ] {
             note.append(&add_sheet(text, "scrapbook-checklist-line"));
         }
         hero.append(&note);
@@ -208,7 +220,11 @@ impl ScrapbookDashboard {
         let title_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         title_row.set_valign(gtk::Align::Center);
         title_row.append(&add_sheet("Albums", "scrapbook-sheet-heading"));
-        title_row.append(&section_button("View all albums", SidebarFilter::Albums, navigate));
+        title_row.append(&section_button(
+            "View all albums",
+            SidebarFilter::Albums,
+            navigate,
+        ));
         canvas.append(&title_row);
 
         // Physical album cards always form one horizontal scrapbook shelf.
@@ -395,11 +411,12 @@ impl ScrapbookDashboard {
                 let db_path = db_path.clone();
                 let generation = generation.clone();
                 glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
-                    if generation.get() != seq || !(180..=420).contains(&current) { return; }
+                    if generation.get() != seq || !(180..=420).contains(&current) {
+                        return;
+                    }
                     if let Ok(connection) = db::open_existing(&db_path) {
-                        let _ = db::set_setting(
-                            &connection, INSPECTOR_WIDTH_KEY, &current.to_string()
-                        );
+                        let _ =
+                            db::set_setting(&connection, INSPECTOR_WIDTH_KEY, &current.to_string());
                     }
                 });
             });
@@ -407,25 +424,42 @@ impl ScrapbookDashboard {
         root.append(&split);
 
         let dashboard = Self {
-            root, albums, photos, title, count, cover, actions,
+            root,
+            albums,
+            photos,
+            title,
+            count,
+            cover,
+            actions,
             active_album: Rc::new(Cell::new(None)),
             album_loading: Rc::new(Cell::new(false)),
             request_album,
-            selected_cover, selected_name, selected_metadata, selected_tags,
-            notes, selected_id: Rc::new(Cell::new(None)), note_status,
-            inspector_actions, database,
-            edit_photo, export_photo,
+            selected_cover,
+            selected_name,
+            selected_metadata,
+            selected_tags,
+            notes,
+            selected_id: Rc::new(Cell::new(None)),
+            note_status,
+            inspector_actions,
+            database,
+            edit_photo,
+            export_photo,
         };
         let dashboard_for_save = dashboard.clone();
         save.connect_clicked(move |_| {
-            let Some(id) = dashboard_for_save.selected_id.get() else { return; };
+            let Some(id) = dashboard_for_save.selected_id.get() else {
+                return;
+            };
             let (start, end) = dashboard_for_save.notes.bounds();
             let value = dashboard_for_save.notes.text(&start, &end, true);
             let result = db::open_existing(&dashboard_for_save.database)
                 .and_then(|connection| db::scrapbook_set_note(&connection, id, value.as_str()));
             match result {
                 Ok(()) => dashboard_for_save.note_status.set_label("Saved ✓"),
-                Err(error) => dashboard_for_save.note_status.set_label(&format!("{error}")),
+                Err(error) => dashboard_for_save
+                    .note_status
+                    .set_label(&format!("{error}")),
             }
         });
         dashboard
@@ -468,7 +502,9 @@ impl ScrapbookDashboard {
             let item = album_tile(
                 &album.name,
                 album.photo_count,
-                photo.as_ref().and_then(|item| snapshot.images.get(&item.id)),
+                photo
+                    .as_ref()
+                    .and_then(|item| snapshot.images.get(&item.id)),
                 index,
             );
             let id = album.id;
@@ -490,7 +526,9 @@ impl ScrapbookDashboard {
                 while let Some(child) = dashboard.photos.first_child() {
                     dashboard.photos.remove(&child);
                 }
-                dashboard.photos.append(&add_sheet("Loading album photos…", "scrapbook-empty"));
+                dashboard
+                    .photos
+                    .append(&add_sheet("Loading album photos…", "scrapbook-empty"));
                 (dashboard.request_album)(id);
             });
             self.albums.append(&item);
@@ -507,9 +545,12 @@ impl ScrapbookDashboard {
         add_album.set_child(Some(&add_body));
         let dashboard = self.clone();
         add_album.connect_clicked(move |button| {
-            let Some(parent) = button.root()
+            let Some(parent) = button
+                .root()
                 .and_then(|root| root.downcast::<gtk::Window>().ok())
-            else { return; };
+            else {
+                return;
+            };
             let dialog = libadwaita::AlertDialog::new(
                 Some("Create Album"),
                 Some("Your new scrapbook album will appear here, ready for photos."),
@@ -544,7 +585,8 @@ impl ScrapbookDashboard {
                     }
                     Err(error) => {
                         let error_dialog = libadwaita::AlertDialog::new(
-                            Some("Could not create album"), Some(&error.to_string())
+                            Some("Could not create album"),
+                            Some(&error.to_string()),
                         );
                         error_dialog.add_response("ok", "OK");
                         error_dialog.present(Some(&parent_for_create));
@@ -556,19 +598,25 @@ impl ScrapbookDashboard {
         self.albums.append(&add_album);
 
         self.title.set_label(&snapshot.data.scrapbook_title);
-        self.count.set_label(&format!("{} photos", snapshot.data.scrapbook_total));
+        self.count
+            .set_label(&format!("{} photos", snapshot.data.scrapbook_total));
         let id = snapshot.data.scrapbook_album_id;
         self.actions.append(&section_button(
             "View photos",
             id.map(SidebarFilter::Album).unwrap_or(SidebarFilter::All),
             navigate,
         ));
-        let featured_smart = snapshot.data.scrapbook_albums.iter()
+        let featured_smart = snapshot
+            .data
+            .scrapbook_albums
+            .iter()
             .any(|(album, _)| Some(album.id) == id && album.is_smart());
         if let Some(album_id) = id.filter(|_| !featured_smart) {
             let add = gtk::Button::with_label("+ Add photos");
             add.add_css_class("scrapbook-section-action");
-            add.set_tooltip_text(Some("Choose more photos from your PIC library for this album"));
+            add.set_tooltip_text(Some(
+                "Choose more photos from your PIC library for this album",
+            ));
             let dashboard = self.clone();
             add.connect_clicked(move |_| {
                 add_photos::open(
@@ -581,14 +629,24 @@ impl ScrapbookDashboard {
             self.actions.append(&add);
         }
 
-        let feature_photo = snapshot.data.scrapbook_albums.iter()
+        let feature_photo = snapshot
+            .data
+            .scrapbook_albums
+            .iter()
             .find(|(album, _)| Some(album.id) == id)
             .and_then(|(_, photo)| photo.as_ref())
             .or_else(|| snapshot.data.scrapbook_photos.first());
-        set_photo(&self.cover, feature_photo.and_then(|item| snapshot.images.get(&item.id)));
+        set_photo(
+            &self.cover,
+            feature_photo.and_then(|item| snapshot.images.get(&item.id)),
+        );
 
-        let objects: Vec<_> = snapshot.data.scrapbook_photos.iter()
-            .map(PhotoObject::from_photo).collect();
+        let objects: Vec<_> = snapshot
+            .data
+            .scrapbook_photos
+            .iter()
+            .map(PhotoObject::from_photo)
+            .collect();
         for (index, photo) in snapshot.data.scrapbook_photos.iter().enumerate() {
             let image = snapshot.images.get(&photo.id);
             let tile = photo_tile(
@@ -634,9 +692,15 @@ impl ScrapbookDashboard {
         }
         if snapshot.data.scrapbook_photos.is_empty() {
             self.clear_selected_photo();
-            self.photos.append(&add_sheet("This album has no photos yet. Use Add photos to begin.", "scrapbook-empty"));
+            self.photos.append(&add_sheet(
+                "This album has no photos yet. Use Add photos to begin.",
+                "scrapbook-empty",
+            ));
         } else {
-            let selected = snapshot.data.scrapbook_photos.iter()
+            let selected = snapshot
+                .data
+                .scrapbook_photos
+                .iter()
                 .find(|photo| Some(photo.id) == self.selected_id.get())
                 .unwrap_or(&snapshot.data.scrapbook_photos[0]);
             self.select_photo(selected, snapshot.images.get(&selected.id));
@@ -645,9 +709,11 @@ impl ScrapbookDashboard {
 
     fn clear_selected_photo(&self) {
         self.selected_id.set(None);
-        self.selected_cover.set_paintable(None::<&gtk::gdk::Paintable>);
+        self.selected_cover
+            .set_paintable(None::<&gtk::gdk::Paintable>);
         self.selected_name.set_text("No photo selected");
-        self.selected_metadata.set_text("Choose a photo from this album");
+        self.selected_metadata
+            .set_text("Choose a photo from this album");
         self.notes.set_text("");
         self.note_status.set_text("");
         while let Some(child) = self.selected_tags.first_child() {
@@ -662,7 +728,9 @@ impl ScrapbookDashboard {
         while let Some(child) = self.selected_tags.first_child() {
             self.selected_tags.remove(&child);
         }
-        let Some(photo_id) = self.selected_id.get() else { return; };
+        let Some(photo_id) = self.selected_id.get() else {
+            return;
+        };
         let details = db::open_existing(&self.database)
             .and_then(|connection| db::scrapbook_details(&connection, photo_id));
         let (tags, _) = details.unwrap_or_default();
@@ -672,12 +740,15 @@ impl ScrapbookDashboard {
             chip.set_tooltip_text(Some("Remove this tag"));
             let dashboard = self.clone();
             chip.connect_clicked(move |_| {
-                let result = db::open_existing(&dashboard.database).and_then(|connection|
-                    db::scrapbook_remove_tag(&connection, photo_id, &tag)
-                );
-                if let Err(error) = result { eprintln!("PIC scrapbook tag: {error:#}"); }
+                let result = db::open_existing(&dashboard.database)
+                    .and_then(|connection| db::scrapbook_remove_tag(&connection, photo_id, &tag));
+                if let Err(error) = result {
+                    eprintln!("PIC scrapbook tag: {error:#}");
+                }
                 dashboard.refresh_tags();
-                let _ = dashboard.root.activate_action(crate::window::REFRESH_SMART_ALBUM_COUNTS_ACTION, None);
+                let _ = dashboard
+                    .root
+                    .activate_action(crate::window::REFRESH_SMART_ALBUM_COUNTS_ACTION, None);
             });
             self.selected_tags.insert(&chip, -1);
         }
@@ -685,7 +756,10 @@ impl ScrapbookDashboard {
         add.add_css_class("scrapbook-tag-add");
         let dashboard = self.clone();
         add.connect_clicked(move |button| {
-            let dialog = libadwaita::AlertDialog::new(Some("New scrapbook tag"), Some("Choose a short label for this photo."));
+            let dialog = libadwaita::AlertDialog::new(
+                Some("New scrapbook tag"),
+                Some("Choose a short label for this photo."),
+            );
             let entry = gtk::Entry::new();
             entry.set_placeholder_text(Some("Tag name"));
             entry.set_max_length(40);
@@ -718,15 +792,23 @@ impl ScrapbookDashboard {
             let dashboard_for_response = dashboard.clone();
             dialog.connect_response(None, move |_, response| {
                 if response == "add" {
-                    let result = db::open_existing(&dashboard_for_response.database).and_then(|connection|
-                        db::scrapbook_add_tag(&connection, photo_id, entry.text().as_str())
+                    let result = db::open_existing(&dashboard_for_response.database).and_then(
+                        |connection| {
+                            db::scrapbook_add_tag(&connection, photo_id, entry.text().as_str())
+                        },
                     );
-                    if let Err(error) = result { eprintln!("PIC scrapbook tag: {error:#}"); }
+                    if let Err(error) = result {
+                        eprintln!("PIC scrapbook tag: {error:#}");
+                    }
                     dashboard_for_response.refresh_tags();
-                    let _ = dashboard_for_response.root.activate_action(crate::window::REFRESH_SMART_ALBUM_COUNTS_ACTION, None);
+                    let _ = dashboard_for_response
+                        .root
+                        .activate_action(crate::window::REFRESH_SMART_ALBUM_COUNTS_ACTION, None);
                 }
             });
-            let parent = button.root().and_then(|root| root.downcast::<gtk::Window>().ok());
+            let parent = button
+                .root()
+                .and_then(|root| root.downcast::<gtk::Window>().ok());
             dialog.present(parent.as_ref());
         });
         self.selected_tags.insert(&add, -1);
@@ -735,17 +817,23 @@ impl ScrapbookDashboard {
     fn select_photo(&self, photo: &db::Photo, image: Option<&Arc<PreviewImage>>) {
         let previous_id = self.selected_id.replace(Some(photo.id));
         set_photo(&self.selected_cover, image);
-        self.selected_name.set_label(&crate::source::filename(&photo.path));
+        self.selected_name
+            .set_label(&crate::source::filename(&photo.path));
         let date = photo.taken_at.as_deref().unwrap_or("Date unknown");
         let dims = match (photo.width, photo.height) {
             (Some(w), Some(h)) if w > 0 && h > 0 => format!("{w} × {h}"),
             _ => "Dimensions unknown".to_string(),
         };
-        let aperture = photo.aperture.map(|value| format!("f/{value:.1}"))
+        let aperture = photo
+            .aperture
+            .map(|value| format!("f/{value:.1}"))
             .unwrap_or_else(|| "—".to_string());
         self.selected_metadata.set_label(&format!(
             "▣  {date}\n▧  {dims}\n◉  {aperture}   •   ISO {}\n⌖  {}",
-            photo.iso.map(|value| value.to_string()).unwrap_or_else(|| "—".to_string()),
+            photo
+                .iso
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "—".to_string()),
             photo.folder_path.as_deref().unwrap_or("Local library")
         ));
         if previous_id != Some(photo.id) {
@@ -785,9 +873,13 @@ impl ScrapbookDashboard {
         let database = self.database.clone();
         let dashboard_for_album = self.clone();
         album.connect_clicked(move |button| {
-            let Ok(connection) = db::open_existing(&database) else { return; };
+            let Ok(connection) = db::open_existing(&database) else {
+                return;
+            };
             // Smart Albums choose their own photos and are never destinations.
-            let Ok(albums) = db::manual_albums(&connection) else { return; };
+            let Ok(albums) = db::manual_albums(&connection) else {
+                return;
+            };
             let dialog = libadwaita::AlertDialog::new(
                 Some("Add Photo to Album"),
                 Some("Choose the album for this photo. The original file is unchanged."),
@@ -809,9 +901,8 @@ impl ScrapbookDashboard {
                     let index = chooser.selected() as usize;
                     if let Some(destination) = albums.get(index) {
                         if let Ok(connection) = db::open_existing(&database_for_action) {
-                            match db::add_photos_to_album(
-                                &connection, destination.id, &[photo_id],
-                            ) {
+                            match db::add_photos_to_album(&connection, destination.id, &[photo_id])
+                            {
                                 Ok(_) => {
                                     // Refresh the independent Library shelf
                                     // rather than navigating to Albums.
@@ -827,7 +918,9 @@ impl ScrapbookDashboard {
                     }
                 });
             }
-            let parent = button.root().and_then(|root| root.downcast::<gtk::Window>().ok());
+            let parent = button
+                .root()
+                .and_then(|root| root.downcast::<gtk::Window>().ok());
             dialog.present(parent.as_ref());
         });
         self.inspector_actions.append(&album);
@@ -890,7 +983,13 @@ fn album_tile(
     button
 }
 
-fn photo_tile(name: &str, image: Option<&Arc<PreviewImage>>, favorite: bool, rating: i32, _tall: bool) -> gtk::Button {
+fn photo_tile(
+    name: &str,
+    image: Option<&Arc<PreviewImage>>,
+    favorite: bool,
+    rating: i32,
+    _tall: bool,
+) -> gtk::Button {
     let button = gtk::Button::new();
     button.add_css_class("scrapbook-photo-tile");
     button.set_halign(gtk::Align::Start);

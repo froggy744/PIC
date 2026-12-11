@@ -16,13 +16,13 @@ use gtk4 as gtk;
 
 use super::activity::{FailureKind, Operation, OperationKind, ReportFile};
 use super::scan_view::{ScanEffect, ScanTrace, ScanView, ScanViewFacts};
-use crate::operation_outcome::FileOutcome;
 use super::{
     browse_scope, photo_changed, refresh_grid, refresh_grid_preserving_folder_viewport,
     refresh_smart_album_counts, restore_section_layout, run_ui_guarded, PhotoActionContext,
     PhotoChange, PhotoScanRequestReason, RefreshPrepareEvent, ScanJobKind, ScanJobState,
     ScanUiEvent,
 };
+use crate::operation_outcome::FileOutcome;
 use crate::{db, grid, sidebar};
 
 /// Drained per tick at most, so input, redraws, scrolling and Stop stay
@@ -228,7 +228,11 @@ impl ScanTimer {
         self.thumbnails_stopped.set(stopping);
         let operation = self.parts.context.operation_progress.activity().begin(
             OperationKind::ThumbnailGeneration,
-            if stopping { "Stopping previews" } else { "Creating previews" },
+            if stopping {
+                "Stopping previews"
+            } else {
+                "Creating previews"
+            },
             None,
         );
         if !stopping {

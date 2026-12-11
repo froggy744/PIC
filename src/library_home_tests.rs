@@ -174,9 +174,18 @@ fn home_page_sections_navigation_and_favorite_refresh() {
     let context = glib::MainContext::default();
     let mut buttons = Vec::<gtk::Button>::new();
     collect(home.root.upcast_ref(), &mut buttons);
-    let browse = buttons.iter().find(|b| b.label().as_deref() == Some("Browse Photos")).unwrap();
-    let resume = buttons.iter().find(|b| b.label().as_deref() == Some("Continue Editing")).unwrap();
-    let cards: Vec<_> = buttons.iter().filter(|b| b.has_css_class("home-cinema-card")).collect();
+    let browse = buttons
+        .iter()
+        .find(|b| b.label().as_deref() == Some("Browse Photos"))
+        .unwrap();
+    let resume = buttons
+        .iter()
+        .find(|b| b.label().as_deref() == Some("Continue Editing"))
+        .unwrap();
+    let cards: Vec<_> = buttons
+        .iter()
+        .filter(|b| b.has_css_class("home-cinema-card"))
+        .collect();
     assert_eq!(cards.len(), 4);
     let wait_for = |ready: &dyn Fn() -> bool| {
         let start = std::time::Instant::now();
@@ -198,10 +207,16 @@ fn home_page_sections_navigation_and_favorite_refresh() {
         card.emit_clicked();
     }
     assert_eq!(*edits.borrow(), vec![1]);
-    assert_eq!(*destinations.borrow(), vec![
-        SidebarFilter::All, SidebarFilter::RecentlyAdded, SidebarFilter::History,
-        SidebarFilter::Favorites, SidebarFilter::Albums,
-    ]);
+    assert_eq!(
+        *destinations.borrow(),
+        vec![
+            SidebarFilter::All,
+            SidebarFilter::RecentlyAdded,
+            SidebarFilter::History,
+            SidebarFilter::Favorites,
+            SidebarFilter::Albums,
+        ]
+    );
     // Hero options reach the window's handler; Shuffle is offered unpinned.
     let commands = Rc::new(std::cell::RefCell::new(Vec::new()));
     {
@@ -215,7 +230,10 @@ fn home_page_sections_navigation_and_favorite_refresh() {
             Ok(())
         }));
     }
-    let hero_menu = buttons.iter().find(|b| b.has_css_class("home-cinema-hero-menu")).unwrap();
+    let hero_menu = buttons
+        .iter()
+        .find(|b| b.has_css_class("home-cinema-hero-menu"))
+        .unwrap();
     hero_menu.emit_clicked();
     for action in ["hero.shuffle", "hero.open-album"] {
         WidgetExt::activate_action(hero_menu, action, None).unwrap();
@@ -229,10 +247,17 @@ fn home_page_sections_navigation_and_favorite_refresh() {
     if let Some(path) = std::env::var_os("PIC_HOME_SCREENSHOT") {
         let snapshot = gtk::Snapshot::new();
         gtk::WidgetPaintable::new(Some(&window)).snapshot(
-            &snapshot, window.width() as f64, window.height() as f64,
+            &snapshot,
+            window.width() as f64,
+            window.height() as f64,
         );
         let node = snapshot.to_node().unwrap();
-        window.renderer().unwrap().render_texture(&node, None).save_to_png(path).unwrap();
+        window
+            .renderer()
+            .unwrap()
+            .render_texture(&node, None)
+            .save_to_png(path)
+            .unwrap();
     }
     window.destroy();
     drop(home);
@@ -250,14 +275,20 @@ fn empty_home_setup_actions_and_transition() {
     let (path, connection) = fixture();
     connection.execute("DELETE FROM photos", []).unwrap();
     let calls = Rc::new(Cell::new(0));
-    let home = LibraryHome::new(path.clone(), Rc::new(|_| {}), Rc::new(|_, _, _| {}),
-        Rc::new(|_| {}), Rc::new(|_| {}), HomeSetupActions {
+    let home = LibraryHome::new(
+        path.clone(),
+        Rc::new(|_| {}),
+        Rc::new(|_, _, _| {}),
+        Rc::new(|_| {}),
+        Rc::new(|_| {}),
+        HomeSetupActions {
             add_folder: {
                 let calls = calls.clone();
                 Rc::new(move || calls.set(calls.get() + 1))
             },
             ..HomeSetupActions::default()
-        });
+        },
+    );
     let window = gtk::Window::new();
     window.set_default_size(1100, 700);
     window.set_child(Some(&home.root));
@@ -274,25 +305,45 @@ fn empty_home_setup_actions_and_transition() {
     let visible_label = |text: &str| {
         let mut labels = Vec::<gtk::Label>::new();
         collect(home.root.upcast_ref(), &mut labels);
-        labels.iter().any(|l| l.is_mapped() && l.text().as_str() == text)
+        labels
+            .iter()
+            .any(|l| l.is_mapped() && l.text().as_str() == text)
     };
     wait(&|| visible_label("Welcome to PIC"));
     home.index_action()();
     assert!(visible_label("Welcome to PIC"));
     let mut buttons = Vec::<gtk::Button>::new();
     collect(home.root.upcast_ref(), &mut buttons);
-    buttons.iter().find(|b| b.tooltip_text().as_deref() == Some("Next introduction")).unwrap().emit_clicked();
+    buttons
+        .iter()
+        .find(|b| b.tooltip_text().as_deref() == Some("Next introduction"))
+        .unwrap()
+        .emit_clicked();
     assert!(visible_label("Bring your photos together"));
-    buttons.iter().find(|b| b.is_mapped() && b.label().as_deref() == Some("Add Folder")).unwrap().emit_clicked();
+    buttons
+        .iter()
+        .find(|b| b.is_mapped() && b.label().as_deref() == Some("Add Folder"))
+        .unwrap()
+        .emit_clicked();
     assert_eq!(calls.get(), 1);
-    connection.execute("INSERT INTO photos(id,path) VALUES (10,'/fixture/photo.jpg')", []).unwrap();
+    connection
+        .execute(
+            "INSERT INTO photos(id,path) VALUES (10,'/fixture/photo.jpg')",
+            [],
+        )
+        .unwrap();
     wait(&|| visible_label("Explore your library"));
     let show_setup = home.setup_action();
     show_setup();
     assert!(visible_label("Welcome to PIC"));
-    let back = buttons.iter().find(|b| b.label().as_deref() == Some("Back to Library")).unwrap();
+    let back = buttons
+        .iter()
+        .find(|b| b.label().as_deref() == Some("Back to Library"))
+        .unwrap();
     assert!(back.is_mapped());
-    connection.execute("UPDATE photos SET favorite=1 WHERE id=10", []).unwrap();
+    connection
+        .execute("UPDATE photos SET favorite=1 WHERE id=10", [])
+        .unwrap();
     // Wait for a real snapshot to update the hidden normal Home without
     // dismissing the manually opened onboarding.
     let count_updated = || {
@@ -328,11 +379,12 @@ fn scrapbook_reference_capture_layout() {
     let display = gtk::gdk::Display::default().expect("display");
     crate::css::install_foundation(&display);
     let css = gtk::CssProvider::new();
-    let theme_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("themes/scrapbook/theme.css");
+    let theme_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("themes/scrapbook/theme.css");
     css.load_from_path(&theme_path);
     gtk::style_context_add_provider_for_display(
-        &display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 7
+        &display,
+        &css,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 7,
     );
     let (path, conn) = fixture();
     for id in 3_i64..=25 {
@@ -371,25 +423,38 @@ fn scrapbook_reference_capture_layout() {
                     (77, 144, 85)
                 };
                 if building && x % 36 < 8 {
-                    red = 61; green = 72; blue = 85;
+                    red = 61;
+                    green = 72;
+                    blue = 85;
                 }
                 if fence {
-                    red = 75; green = 71; blue = 68;
+                    red = 75;
+                    green = 71;
+                    blue = 68;
                 }
                 if y > 134 {
                     red = red.saturating_add(18);
                 }
                 let pixel = ((y * width + x) * 4) as usize;
                 pixels[pixel..pixel + 4].copy_from_slice(&[
-                    red.saturating_add((id % 8) as u8 * 3), green, blue, 255
+                    red.saturating_add((id % 8) as u8 * 3),
+                    green,
+                    blue,
+                    255,
                 ]);
             }
         }
-        Arc::new(PreviewImage { width, height, pixels })
+        Arc::new(PreviewImage {
+            width,
+            height,
+            pixels,
+        })
     };
     let mut images = HashMap::new();
     for (_, cover) in &data.albums {
-        if let Some(photo) = cover { images.insert(photo.id, draw(photo.id)); }
+        if let Some(photo) = cover {
+            images.insert(photo.id, draw(photo.id));
+        }
     }
     for photo in &data.scrapbook_photos {
         images.insert(photo.id, draw(photo.id));
@@ -407,8 +472,11 @@ fn scrapbook_reference_capture_layout() {
         move |id| album_requests.borrow_mut().push(id)
     });
     let dashboard = super::scrapbook::ScrapbookDashboard::new(
-        &navigate, path.clone(), request_album,
-        Rc::new(|_| {}), Rc::new(|_| {}),
+        &navigate,
+        path.clone(),
+        request_album,
+        Rc::new(|_| {}),
+        Rc::new(|_| {}),
     );
     dashboard.root.set_visible(true);
     dashboard.populate(&snapshot, &navigate, &open);
@@ -422,18 +490,35 @@ fn scrapbook_reference_capture_layout() {
     window.present();
     let context = glib::MainContext::default();
     for _ in 0..80 {
-        while context.pending() { context.iteration(false); }
+        while context.pending() {
+            context.iteration(false);
+        }
         std::thread::sleep(Duration::from_millis(12));
     }
-    assert!(dashboard.root.width() > 1000, "scrapbook root needs a wide preview viewport");
+    assert!(
+        dashboard.root.width() > 1000,
+        "scrapbook root needs a wide preview viewport"
+    );
     if let Ok(dir) = std::env::var("PIC_SCRAPBOOK_SCREENSHOT_DIR") {
         std::fs::create_dir_all(&dir).unwrap();
         let window_id = std::process::Command::new("xdotool")
-            .args(["search", "--onlyvisible", "--name", "^PIC Scrapbook Visual Fixture$"])
-            .output().expect("xdotool available");
-        assert!(window_id.status.success(), "GUI window not found by xdotool");
+            .args([
+                "search",
+                "--onlyvisible",
+                "--name",
+                "^PIC Scrapbook Visual Fixture$",
+            ])
+            .output()
+            .expect("xdotool available");
+        assert!(
+            window_id.status.success(),
+            "GUI window not found by xdotool"
+        );
         let id = String::from_utf8_lossy(&window_id.stdout)
-            .lines().last().expect("window id").to_string();
+            .lines()
+            .last()
+            .expect("window id")
+            .to_string();
         for (width, height, name) in [
             (1550, 900, "scrapbook-1550x900.png"),
             (1366, 768, "scrapbook-1366x768.png"),
@@ -443,26 +528,40 @@ fn scrapbook_reference_capture_layout() {
             // X11 test window, not merely its GTK default-size hint, so
             // the two screenshots validate distinct real window sizes.
             let resized = std::process::Command::new("xdotool")
-                .args(["windowsize", "--sync", &id, &width.to_string(), &height.to_string()])
-                .status().expect("resize test window");
+                .args([
+                    "windowsize",
+                    "--sync",
+                    &id,
+                    &width.to_string(),
+                    &height.to_string(),
+                ])
+                .status()
+                .expect("resize test window");
             assert!(resized.success(), "could not resize GTK screenshot window");
             for _ in 0..35 {
-                while context.pending() { context.iteration(false); }
+                while context.pending() {
+                    context.iteration(false);
+                }
                 std::thread::sleep(Duration::from_millis(12));
             }
             let target = Path::new(&dir).join(name);
             let status = std::process::Command::new("import")
                 .args(["-window", &id, target.to_str().unwrap()])
-                .status().expect("ImageMagick available");
+                .status()
+                .expect("ImageMagick available");
             assert!(status.success(), "GTK screenshot capture failed");
             assert!(target.is_file(), "missing screenshot");
             let output = std::process::Command::new("identify")
                 .args(["-format", "%wx%h", target.to_str().unwrap()])
-                .output().expect("ImageMagick identify");
+                .output()
+                .expect("ImageMagick identify");
             assert!(output.status.success());
             let actual = String::from_utf8_lossy(&output.stdout);
-            assert_eq!(actual, format!("{width}x{height}"),
-                "GTK screenshot was cropped by the virtual desktop");
+            assert_eq!(
+                actual,
+                format!("{width}x{height}"),
+                "GTK screenshot was cropped by the virtual desktop"
+            );
         }
     }
     // Clicking an album previews it inside the Library. The Full Albums
@@ -503,24 +602,42 @@ fn scrapbook_reference_capture_layout() {
     assert!(album_scroll.is::<gtk::ScrolledWindow>());
     assert!(photo_scroll.is::<gtk::ScrolledWindow>());
     let photo_track = find_class(root_widget, "scrapbook-photo-grid")
-        .unwrap().downcast::<gtk::Box>().unwrap();
+        .unwrap()
+        .downcast::<gtk::Box>()
+        .unwrap();
     assert_eq!(photo_track.orientation(), gtk::Orientation::Horizontal);
     let album_track = find_class(root_widget, "scrapbook-albums-row")
-        .unwrap().downcast::<gtk::Box>().unwrap();
+        .unwrap()
+        .downcast::<gtk::Box>()
+        .unwrap();
     assert_eq!(album_track.orientation(), gtk::Orientation::Horizontal);
-    let first_card = album_track.first_child().unwrap().downcast::<gtk::Button>().unwrap();
+    let first_card = album_track
+        .first_child()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
     // The album shelf is alphabetically sorted; Concrete Palisade comes first.
     first_card.emit_clicked();
     assert_eq!(album_requests.borrow().as_slice(), &[album_two.id]);
     assert_eq!(dashboard.active_album(), Some(album_two.id));
     assert!(!dashboard.accepts_snapshot(&snapshot));
-    assert!(destinations.borrow().is_empty(), "album preview must not navigate");
+    assert!(
+        destinations.borrow().is_empty(),
+        "album preview must not navigate"
+    );
     let data_two = db::library_home_data_for_album(&conn, Some(album_two.id)).unwrap();
     let mut images_two = HashMap::new();
     for photo in &data_two.scrapbook_photos {
         images_two.insert(photo.id, draw(photo.id));
     }
-    dashboard.populate(&Snapshot { data: data_two, images: images_two }, &navigate, &open);
+    dashboard.populate(
+        &Snapshot {
+            data: data_two,
+            images: images_two,
+        },
+        &navigate,
+        &open,
+    );
     assert_eq!(photo_track.first_child().is_some(), true);
     assert!(!dashboard.album_is_loading());
     find_label(root_widget, "View all albums")

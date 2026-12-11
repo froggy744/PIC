@@ -33,14 +33,9 @@ fn wait_for_restore(predicate: impl Fn() -> bool) -> bool {
 fn honeycomb_geometry_updates_preserve_normal_gsk_paintable() {
     gtk::init().unwrap();
     let pixels = glib::Bytes::from_owned(vec![255_u8; 32 * 32 * 4]);
-    let paintable: gtk::gdk::Paintable = gtk::gdk::MemoryTexture::new(
-        32,
-        32,
-        gtk::gdk::MemoryFormat::R8g8b8a8,
-        &pixels,
-        32 * 4,
-    )
-    .upcast();
+    let paintable: gtk::gdk::Paintable =
+        gtk::gdk::MemoryTexture::new(32, 32, gtk::gdk::MemoryFormat::R8g8b8a8, &pixels, 32 * 4)
+            .upcast();
     let photo = glib::Object::builder::<PhotoObject>()
         .property("id", 90420_i64)
         .property("path", "/virtual/honeycomb-gsk-regression.jpg")
@@ -738,8 +733,11 @@ fn honeycomb_bench_visible_ready(
                 return false;
             }
             let photo = tile.imp().photo.borrow();
-            let Some(photo) = photo.as_ref() else { return false };
-            if photo.corrupt() || !photo.thumbnail_available()
+            let Some(photo) = photo.as_ref() else {
+                return false;
+            };
+            if photo.corrupt()
+                || !photo.thumbnail_available()
                 || tile.imp().applied_visual_key.borrow().as_deref()
                     != photo_presentation_key(photo).as_deref()
                 || tile.transition_paintable().is_none()
@@ -1091,31 +1089,57 @@ fn actual_library_honeycomb_cached_scroll_benchmark() {
     }
     if std::env::var_os("PIC_BENCH_ONE_PHOTO").is_some() {
         let tile = honeycomb_bench_visible_tiles(&gallery, layout, &scroll)
-            .into_iter().find(|tile| tile.is_mapped() && tile.photo().is_some())
+            .into_iter()
+            .find(|tile| tile.is_mapped() && tile.photo().is_some())
             .expect("no mapped photo tile");
         let photo = tile.photo().unwrap();
-        eprintln!("SMOKE photo_id={} thumbnail={:?}", photo.id(), photo.cached_thumbnail_path());
+        eprintln!(
+            "SMOKE photo_id={} thumbnail={:?}",
+            photo.id(),
+            photo.cached_thumbnail_path()
+        );
         tile.refresh_thumbnail();
         let context = glib::MainContext::default();
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline && !tile.imp().honeycomb_mask_cached.get() {
-            while context.pending() { context.iteration(false); }
+            while context.pending() {
+                context.iteration(false);
+            }
             gallery.drain_thumbnail_display_completions();
             std::thread::sleep(Duration::from_millis(2));
         }
         let metrics = honeycomb_raster::metrics_snapshot();
         eprintln!("SMOKE loaded={} available={} cached={} worker_us={} misses={} hits={} cache_bytes={} paintable={}", tile.imp().visual_loaded.get(), photo.thumbnail_available(), tile.imp().honeycomb_mask_cached.get(), metrics.worker_us, metrics.misses, metrics.hits, metrics.cache_bytes, tile.transition_paintable().is_some());
-        assert!(tile.imp().honeycomb_mask_cached.get() && metrics.worker_us > 0, "photo did not reach cached snapshot path");
+        assert!(
+            tile.imp().honeycomb_mask_cached.get() && metrics.worker_us > 0,
+            "photo did not reach cached snapshot path"
+        );
         settle();
         let snapshot = gtk::Snapshot::new();
-        gtk::WidgetPaintable::new(Some(&tile)).snapshot(&snapshot, tile.width() as f64, tile.height() as f64);
-        let node = snapshot.to_node().expect("cached tile produced no snapshot");
+        gtk::WidgetPaintable::new(Some(&tile)).snapshot(
+            &snapshot,
+            tile.width() as f64,
+            tile.height() as f64,
+        );
+        let node = snapshot
+            .to_node()
+            .expect("cached tile produced no snapshot");
         let texture = window.renderer().unwrap().render_texture(&node, None);
         let mut pixels = vec![0; texture.width() as usize * texture.height() as usize * 4];
         texture.download(&mut pixels, texture.width() as usize * 4);
-        let center = ((texture.height() as usize / 2) * texture.width() as usize + texture.width() as usize / 2) * 4;
-        assert!(pixels[center + 3] > 240, "cached tile center is transparent");
-        eprintln!("SMOKE cached_snapshot={}x{} center_alpha={}", texture.width(), texture.height(), pixels[center + 3]);
+        let center = ((texture.height() as usize / 2) * texture.width() as usize
+            + texture.width() as usize / 2)
+            * 4;
+        assert!(
+            pixels[center + 3] > 240,
+            "cached tile center is transparent"
+        );
+        eprintln!(
+            "SMOKE cached_snapshot={}x{} center_alpha={}",
+            texture.width(),
+            texture.height(),
+            pixels[center + 3]
+        );
         window.close();
         return;
     }
@@ -1873,8 +1897,12 @@ fn honeycomb_width_freeze_ignores_intermediate_sidebar_allocations() {
     adjustment.set_value((adjustment.upper() - adjustment.page_size()) * 0.5);
     settle();
     let (anchor_id, anchor_offset) = surface.capture_center_anchor().unwrap();
-    let anchor_index = gallery.current_photos.borrow().iter()
-        .position(|photo| photo.id() == anchor_id).unwrap();
+    let anchor_index = gallery
+        .current_photos
+        .borrow()
+        .iter()
+        .position(|photo| photo.id() == anchor_id)
+        .unwrap();
     gallery.selection.select_item(anchor_index as u32, true);
     let generation = surface.wall_state.borrow().generation;
     gallery.set_photo_wall_width_frozen(true);

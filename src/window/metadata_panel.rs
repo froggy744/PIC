@@ -1,8 +1,8 @@
 //! Native, theme-inheriting metadata controls. All facet queries run off-thread.
+use super::metadata_panel_presentation as presentation;
 use super::*;
 use db::filters::{Facet, Field, Filters};
 use db::{BrowseScope, Destination};
-use super::metadata_panel_presentation as presentation;
 use std::sync::{
     atomic::{AtomicBool, Ordering as AtomicOrdering},
     Arc,
@@ -52,7 +52,11 @@ fn load_visible_filters(connection: &Connection) -> VisibleFilterSelection {
             selection
         })
         .unwrap_or_else(|| VisibleFilterSelection {
-            fields: DEFAULT_VISIBLE_FILTERS.iter().copied().chain([Field::Rating]).collect(),
+            fields: DEFAULT_VISIBLE_FILTERS
+                .iter()
+                .copied()
+                .chain([Field::Rating])
+                .collect(),
             rating: true,
         })
 }
@@ -217,7 +221,9 @@ impl MetadataPanel {
         let title = gtk::Box::new(gtk::Orientation::Horizontal, 3);
         title.set_halign(gtk::Align::Center);
         title.set_valign(gtk::Align::Center);
-        title.append(&gtk::Image::from_icon_name(crate::toolbar_action::icons::FILTERS));
+        title.append(&gtk::Image::from_icon_name(
+            crate::toolbar_action::icons::FILTERS,
+        ));
         let indicator = gtk::Label::new(None);
         indicator.add_css_class("caption");
         indicator.set_visible(false);
@@ -332,8 +338,16 @@ impl MetadataPanel {
         pin_button.add_css_class("metadata-filter-utility");
         pin_button.add_css_class("metadata-filter-pin");
         pin_button.set_tooltip_text(Some("Keep filters open when navigating"));
-        pin_button.update_property(&[gtk::accessible::Property::Label("Keep filters open when navigating")]);
-        pin_button.set_active(db::setting(&connection.borrow(), "metadata_filter_pinned").ok().flatten().as_deref() == Some("1"));
+        pin_button.update_property(&[gtk::accessible::Property::Label(
+            "Keep filters open when navigating",
+        )]);
+        pin_button.set_active(
+            db::setting(&connection.borrow(), "metadata_filter_pinned")
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some("1"),
+        );
         summary.append(&pin_button);
 
         toolbar.append(&summary);
@@ -550,13 +564,18 @@ impl MetadataPanel {
                         option.set_active(active);
                     }
                 }
-                let mut options: Vec<_> = panel.filter_options.borrow().iter()
+                let mut options: Vec<_> = panel
+                    .filter_options
+                    .borrow()
+                    .iter()
                     .map(|(_, option)| option.clone())
                     .collect();
-                options.sort_by_key(|option| (
-                    !option.is_active(),
-                    option.label().unwrap_or_default().to_lowercase(),
-                ));
+                options.sort_by_key(|option| {
+                    (
+                        !option.is_active(),
+                        option.label().unwrap_or_default().to_lowercase(),
+                    )
+                });
                 let mut previous: Option<gtk::CheckButton> = None;
                 for option in options {
                     filters_list_for_sort.reorder_child_after(&option, previous.as_ref());
@@ -602,7 +621,11 @@ impl MetadataPanel {
         let weak = Rc::downgrade(&panel);
         panel.pin_button.connect_toggled(move |button| {
             if let Some(panel) = weak.upgrade() {
-                let _ = db::set_setting(&panel.connection.borrow(), "metadata_filter_pinned", if button.is_active() { "1" } else { "0" });
+                let _ = db::set_setting(
+                    &panel.connection.borrow(),
+                    "metadata_filter_pinned",
+                    if button.is_active() { "1" } else { "0" },
+                );
             }
         });
         let weak = Rc::downgrade(&panel);
@@ -653,7 +676,9 @@ impl MetadataPanel {
                 // The original toolbar's rating control and this panel share state.
                 // Refresh Bookshelf counts as well as the photo grid for either entry point.
                 if scope.destination == Destination::Albums
-                    && previous.as_ref().is_some_and(|previous| previous.rating != scope.rating)
+                    && previous
+                        .as_ref()
+                        .is_some_and(|previous| previous.rating != scope.rating)
                 {
                     (panel.changed)();
                 }
@@ -714,7 +739,9 @@ impl MetadataPanel {
     /// decision is `window::metadata_panel_presentation`.
     fn sync_view(&self) {
         let navigation_view = self.navigation_view.borrow();
-        let page = navigation_view.as_ref().map_or("", |(page, _)| page.as_str());
+        let page = navigation_view
+            .as_ref()
+            .map_or("", |(page, _)| page.as_str());
         self.button.set_visible(presentation::toggle_shown(page));
         let show_panel = presentation::panel_shown(&presentation::PanelInputs {
             page,
@@ -1074,8 +1101,11 @@ impl MetadataPanel {
             } else {
                 state.categories.contains_key(field)
             };
-            if selected { button.add_css_class("quick-filter-active"); }
-            else { button.remove_css_class("quick-filter-active"); }
+            if selected {
+                button.add_css_class("quick-filter-active");
+            } else {
+                button.remove_css_class("quick-filter-active");
+            }
         }
 
         self.indicator.set_text(if active == 0 { "" } else { "●" });
@@ -1138,7 +1168,11 @@ impl MetadataPanel {
             }
         }
         if rating != RatingFilter::All {
-            let category = if rating.files_choice().is_some() { "Files" } else { "Rating" };
+            let category = if rating.files_choice().is_some() {
+                "Files"
+            } else {
+                "Rating"
+            };
             let chip = gtk::Button::with_label(&format!("{category}: {} ×", rating.key()));
             chip.add_css_class("metadata-active-chip");
             let weak = Rc::downgrade(self);
@@ -1171,9 +1205,8 @@ impl MetadataPanel {
         let expected_path = path.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let result = db::open_existing(&path).and_then(|connection| {
-                db::filters::count_matching(&connection, &scope_for_query)
-            });
+            let result = db::open_existing(&path)
+                .and_then(|connection| db::filters::count_matching(&connection, &scope_for_query));
             let _ = sender.send(result);
         });
         let weak = Rc::downgrade(self);
@@ -1377,8 +1410,8 @@ impl MetadataPanel {
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let start = Instant::now();
-            let result = db::open_existing(&path)
-                .and_then(|c| db::filters::facets(&c, &query_scope, field));
+            let result =
+                db::open_existing(&path).and_then(|c| db::filters::facets(&c, &query_scope, field));
             if std::env::var_os("PIC_METADATA_TRACE").is_some() {
                 eprintln!(
                     "PIC_METADATA stage=facets field={field:?} elapsed_ms={}",
@@ -1646,7 +1679,10 @@ impl MetadataPanel {
                 None,
             );
             let stop = cancel.clone();
-            operation.set_stop(None, Some(Rc::new(move || stop.store(true, AtomicOrdering::Relaxed))));
+            operation.set_stop(
+                None,
+                Some(Rc::new(move || stop.store(true, AtomicOrdering::Relaxed))),
+            );
             operation
         });
         self.cancel.replace(Some(cancel));
@@ -1698,7 +1734,14 @@ impl MetadataPanel {
                         let summary = if let Some(error) = &p.error {
                             format!("Metadata indexing failed — {error}")
                         } else {
-                            format!("{} {} / {} · {} indexed · {} unavailable or changed", if p.cancelled { "Stopped" } else { "Finished" }, p.examined, p.total, p.updated, p.skipped)
+                            format!(
+                                "{} {} / {} · {} indexed · {} unavailable or changed",
+                                if p.cancelled { "Stopped" } else { "Finished" },
+                                p.examined,
+                                p.total,
+                                p.updated,
+                                p.skipped
+                            )
                         };
                         operation.finish(&summary);
                     }
@@ -1716,13 +1759,17 @@ impl MetadataPanel {
                     panel.sync();
                     (panel.changed)();
                     // Newly indexed metadata can change Smart Album members.
-                    let _ = panel.root.activate_action(REFRESH_SMART_ALBUM_COUNTS_ACTION, None);
+                    let _ = panel
+                        .root
+                        .activate_action(REFRESH_SMART_ALBUM_COUNTS_ACTION, None);
                     if p.error.is_none() {
                         let status_text = panel.status.text();
                         let weak_panel = Rc::downgrade(&panel);
                         glib::timeout_add_local_once(Duration::from_secs(3), move || {
                             if let Some(panel) = weak_panel.upgrade() {
-                                if panel.cancel.borrow().is_none() && panel.status.text() == status_text {
+                                if panel.cancel.borrow().is_none()
+                                    && panel.status.text() == status_text
+                                {
                                     panel.indexing.set_visible(false);
                                     panel.status.set_visible(false);
                                 }
@@ -1882,7 +1929,10 @@ mod tests {
             Rc::new(|| {}),
             Rc::new(|_| {}),
         );
-        let window = gtk::Window::builder().default_width(1200).default_height(600).build();
+        let window = gtk::Window::builder()
+            .default_width(1200)
+            .default_height(600)
+            .build();
         let activations = Rc::new(Cell::new(0));
         let group = gio::SimpleActionGroup::new();
         let action = gio::SimpleAction::new(
@@ -1898,7 +1948,10 @@ mod tests {
         settle();
         // Nothing to save until a filter is active.
         assert!(!panel.save_smart_album.is_sensitive());
-        panel.state.borrow_mut().toggle(Field::Favorite, "1".into(), true);
+        panel
+            .state
+            .borrow_mut()
+            .toggle(Field::Favorite, "1".into(), true);
         rating.replace("4".into());
         db::set_setting(&c.borrow(), "photo-rating-filter", "4").unwrap();
         panel.apply();
@@ -1914,7 +1967,10 @@ mod tests {
         let album = db::create_smart_album(&c.borrow(), "Loved", &rules).unwrap();
         assert_eq!(album.photo_count, 1);
         // Later browsing changes leave the saved album alone.
-        panel.state.borrow_mut().toggle(Field::Favorite, "1".into(), false);
+        panel
+            .state
+            .borrow_mut()
+            .toggle(Field::Favorite, "1".into(), false);
         panel.apply();
         db::set_setting(&c.borrow(), "photo-rating-filter", "").unwrap();
         assert_eq!(db::album_rules(&c.borrow(), album.id).unwrap(), Some(rules));
@@ -2067,14 +2123,19 @@ mod tests {
                 .filter_map(|w| w.downcast::<gtk::MenuButton>().ok())
                 .filter(|b| b.is_visible())
                 .collect();
-            assert!(buttons.len() >= 9, "expected every filter button, got {}", buttons.len());
+            assert!(
+                buttons.len() >= 9,
+                "expected every filter button, got {}",
+                buttons.len()
+            );
             for button in &buttons {
                 // Bring the button into view as a wheel or swipe would.
                 let inner = button.compute_bounds(&strip.child().unwrap()).unwrap();
                 let wanted = f64::from(inner.x()) + adjustment.value() - 8.0;
-                adjustment.set_value(
-                    wanted.clamp(adjustment.lower(), adjustment.upper() - adjustment.page_size()),
-                );
+                adjustment.set_value(wanted.clamp(
+                    adjustment.lower(),
+                    adjustment.upper() - adjustment.page_size(),
+                ));
                 settle();
                 let bounds = button.compute_bounds(&window).unwrap();
                 let (x, y) = (
@@ -2141,7 +2202,10 @@ mod tests {
                 {
                     settle();
                 }
-                assert!(adjustment.value() > adjustment.lower(), "wheel did not scroll at {width}");
+                assert!(
+                    adjustment.value() > adjustment.lower(),
+                    "wheel did not scroll at {width}"
+                );
             }
         }
         window.close();
@@ -2446,7 +2510,9 @@ mod app_tests {
         popup.popdown();
         let query = db::open_existing(&dir.join("library.db")).unwrap();
         let browsed = |destination| {
-            db::browse_photos(&query, &BrowseScope::load(&query, destination, "")).unwrap().len()
+            db::browse_photos(&query, &BrowseScope::load(&query, destination, ""))
+                .unwrap()
+                .len()
         };
         wait_until(|| browsed(Destination::AllPhotos) == 2);
         filter.set_active(false);

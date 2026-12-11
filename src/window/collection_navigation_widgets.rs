@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::collection_navigation::{self, landing, FolderRows, Land, Target};
+use super::navigation_filter::NavigationFilter;
 use super::{
     apply_gallery_grouping, photo_list, photo_list_has_photos, show_photo_list_now, Front,
     FrontSurface, PhotoList, PhotoListRequest, PhotoSort,
@@ -25,7 +26,6 @@ use crate::db;
 use crate::grid;
 use crate::lightbox::Lightbox;
 use crate::sidebar::SidebarFilter;
-use super::navigation_filter::NavigationFilter;
 
 /// What the adapter reads and drives.
 pub(super) struct CollectionNavigationParts {

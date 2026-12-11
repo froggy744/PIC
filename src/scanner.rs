@@ -1554,19 +1554,41 @@ mod tests {
 
     #[test]
     fn unchanged_photo_emits_skipped_path_on_refresh() {
-        let workspace = std::env::temp_dir().join(format!("pic-scan-report-{}-{}", std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let workspace = std::env::temp_dir().join(format!(
+            "pic-scan-report-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         let root = workspace.join("photos");
         fs::create_dir_all(&root).unwrap();
         let photo = root.join("unchanged.jpg");
-        image::RgbImage::new(16, 12).save_with_format(&photo, image::ImageFormat::Jpeg).unwrap();
+        image::RgbImage::new(16, 12)
+            .save_with_format(&photo, image::ImageFormat::Jpeg)
+            .unwrap();
         let database = workspace.join("catalog.db");
         let connection = Connection::open(&database).unwrap();
         connection.execute_batch(db::SCHEMA).unwrap();
-        scan_with_control(root.to_str().unwrap(), &database, None, &ScanControl::default()).unwrap();
+        scan_with_control(
+            root.to_str().unwrap(),
+            &database,
+            None,
+            &ScanControl::default(),
+        )
+        .unwrap();
         let (sender, receiver) = std::sync::mpsc::channel();
-        scan_with_control(root.to_str().unwrap(), &database, Some(&sender), &ScanControl::default()).unwrap();
-        assert!(receiver.try_iter().any(|event| matches!(event, ScanEvent::FilesSkipped { paths } if paths.contains(&photo))));
+        scan_with_control(
+            root.to_str().unwrap(),
+            &database,
+            Some(&sender),
+            &ScanControl::default(),
+        )
+        .unwrap();
+        assert!(receiver.try_iter().any(
+            |event| matches!(event, ScanEvent::FilesSkipped { paths } if paths.contains(&photo))
+        ));
         drop(connection);
         fs::remove_dir_all(workspace).ok();
     }

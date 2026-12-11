@@ -33,7 +33,9 @@ fn menu_row_visible(menu: &gtk::Box, title: &str) -> Option<bool> {
 }
 
 fn move_toolbar_choice(check: &gtk::CheckButton, key: gtk::gdk::Key) {
-    let controller = check.observe_controllers().iter::<glib::Object>()
+    let controller = check
+        .observe_controllers()
+        .iter::<glib::Object>()
         .filter_map(Result::ok)
         .find_map(|controller| controller.downcast::<gtk::EventControllerKey>().ok())
         .expect("toolbar keyboard reorder controller");
@@ -200,7 +202,10 @@ fn compact_toolbar_keeps_actions_usable_and_restores_wide_layout() {
                         wait_for_mapped(&moved);
                         settle();
                     }
-                    assert!(overflow.popover().unwrap().is_visible(), "menu open before Rotate");
+                    assert!(
+                        overflow.popover().unwrap().is_visible(),
+                        "menu open before Rotate"
+                    );
                     bar.rotate.emit_clicked();
                     settle();
                     assert!(
@@ -266,8 +271,14 @@ fn compact_toolbar_keeps_actions_usable_and_restores_wide_layout() {
     utilities[0].set_visible(false);
     hide_buttons.set_active(true);
     settle();
-    assert_eq!(menu_row_visible(&bar.overflow_actions, "Favourites"), Some(false));
-    assert_eq!(menu_row_visible(&bar.overflow_actions, "Screensaver"), Some(false));
+    assert_eq!(
+        menu_row_visible(&bar.overflow_actions, "Favourites"),
+        Some(false)
+    );
+    assert_eq!(
+        menu_row_visible(&bar.overflow_actions, "Screensaver"),
+        Some(false)
+    );
     hide_buttons.set_active(false);
     settle();
     assert!(!bar.favorite.is_visible());
@@ -285,8 +296,13 @@ fn compact_toolbar_keeps_actions_usable_and_restores_wide_layout() {
 fn customise_toolbar_persists_choices_and_restores_defaults() {
     adw::init().unwrap();
     crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
-    let connection = Rc::new(RefCell::new(rusqlite::Connection::open_in_memory().unwrap()));
-    connection.borrow().execute_batch(crate::db::SCHEMA).unwrap();
+    let connection = Rc::new(RefCell::new(
+        rusqlite::Connection::open_in_memory().unwrap(),
+    ));
+    connection
+        .borrow()
+        .execute_batch(crate::db::SCHEMA)
+        .unwrap();
     let bar = InfoBar::new_with_settings(Some(connection.clone()));
     let help = gtk::Button::from_icon_name(icons::HELP);
     bar.append_menu_action(&help, "Help");
@@ -307,10 +323,22 @@ fn customise_toolbar_persists_choices_and_restores_defaults() {
             .all(|row| !row.get_visible()),
         "the fixture has no overflow actions"
     );
-    let overflow_scroll = bar.overflow_actions.ancestor(gtk::ScrolledWindow::static_type()).unwrap();
-    assert!(!overflow_scroll.is_mapped(), "an empty overflow list takes no space");
-    let quick_toggle = bar.overflow_popover.child().unwrap().last_child().unwrap()
-        .downcast::<gtk::Button>().unwrap();
+    let overflow_scroll = bar
+        .overflow_actions
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .unwrap();
+    assert!(
+        !overflow_scroll.is_mapped(),
+        "an empty overflow list takes no space"
+    );
+    let quick_toggle = bar
+        .overflow_popover
+        .child()
+        .unwrap()
+        .last_child()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
     let customise = quick_toggle
         .prev_sibling()
         .and_downcast::<gtk::Button>()
@@ -321,12 +349,18 @@ fn customise_toolbar_persists_choices_and_restores_defaults() {
     assert!(bar.menu_only_option.is_active());
     assert_ne!(bar.grid_zoom.parent().as_ref(), Some(&toolbar));
     assert!(bar.overflow_popover.is_mapped());
-    assert!(overflow_scroll.is_mapped(), "overflow actions show when moved into More");
+    assert!(
+        overflow_scroll.is_mapped(),
+        "overflow actions show when moved into More"
+    );
     assert!(quick_toggle.activate());
     settle();
     assert!(!bar.menu_only_option.is_active());
     assert_eq!(bar.grid_zoom.parent().as_ref(), Some(&toolbar));
-    assert!(!overflow_scroll.is_mapped(), "the empty list collapses while More is open");
+    assert!(
+        !overflow_scroll.is_mapped(),
+        "the empty list collapses while More is open"
+    );
     assert!(customise.grab_focus());
     assert!(customise.activate());
     settle();
@@ -380,7 +414,9 @@ fn customise_toolbar_persists_choices_and_restores_defaults() {
                     return button.clone();
                 }
             }
-            widgets.extend(std::iter::successors(widget.first_child(), |child| child.next_sibling()));
+            widgets.extend(std::iter::successors(widget.first_child(), |child| {
+                child.next_sibling()
+            }));
         }
         panic!("missing {label} button");
     };
@@ -398,7 +434,6 @@ fn customise_toolbar_persists_choices_and_restores_defaults() {
     assert!(!bar.customise_dialog.is_mapped());
     window.close();
 }
-
 
 #[test]
 #[ignore = "requires a GTK display; run individually"]
@@ -523,7 +558,10 @@ fn adaptive_metadata_fills_space_without_constraining_resize() {
                 assert_eq!(exposure_count, 4);
             }
             if width >= 800 {
-                assert!(bar.preview.is_visible(), "photo preview hidden at {width}px");
+                assert!(
+                    bar.preview.is_visible(),
+                    "photo preview hidden at {width}px"
+                );
             }
             if width == 600 {
                 assert!(exposure_count < 4);
@@ -603,7 +641,10 @@ fn chosen_buttons_move_into_the_menu_from_the_right() {
         bar.more.clone().upcast(),
         bar.print.clone().upcast(),
     ];
-    assert!(in_toolbar(&print) && in_toolbar(&favorite), "chosen buttons start in the toolbar");
+    assert!(
+        in_toolbar(&print) && in_toolbar(&favorite),
+        "chosen buttons start in the toolbar"
+    );
 
     for width in [1200, 900, 700, 520, 420] {
         for attempt in 0..12 {
@@ -626,7 +667,10 @@ fn chosen_buttons_move_into_the_menu_from_the_right() {
             window.width()
         );
         // Buttons leave from the right: what stays is a run from the left.
-        let kept = pinned.iter().take_while(|control| in_toolbar(control)).count();
+        let kept = pinned
+            .iter()
+            .take_while(|control| in_toolbar(control))
+            .count();
         assert!(
             pinned[kept..].iter().all(|control| !in_toolbar(control)),
             "a button left the bar before one to its right at {width}"
@@ -635,7 +679,10 @@ fn chosen_buttons_move_into_the_menu_from_the_right() {
         assert!(in_toolbar(&properties) || !in_toolbar(&print));
         assert!(bar.overflow.is_mapped(), "the menu button stays at {width}");
     }
-    assert!(!in_toolbar(&print), "Print goes into the menu on a narrow window");
+    assert!(
+        !in_toolbar(&print),
+        "Print goes into the menu on a narrow window"
+    );
     assert!(bar.overflow.is_mapped(), "the menu button stays reachable");
 
     bar.overflow.popup();
@@ -643,7 +690,10 @@ fn chosen_buttons_move_into_the_menu_from_the_right() {
     assert!(bar.overflow_popover.is_mapped(), "More opens at 420 px");
     bar.menu_only_option.set_active(true);
     settle();
-    assert!(bar.overflow_popover.is_mapped(), "More stays open when the toolbar is hidden");
+    assert!(
+        bar.overflow_popover.is_mapped(),
+        "More stays open when the toolbar is hidden"
+    );
     let scroll = bar
         .overflow_actions
         .ancestor(gtk::ScrolledWindow::static_type())
@@ -651,17 +701,30 @@ fn chosen_buttons_move_into_the_menu_from_the_right() {
         .downcast::<gtk::ScrolledWindow>()
         .unwrap();
     let adjustment = scroll.vadjustment();
-    assert!(adjustment.upper() > adjustment.page_size(), "the action list scrolls");
+    assert!(
+        adjustment.upper() > adjustment.page_size(),
+        "the action list scrolls"
+    );
     assert!(
         adjustment.page_size() > 0.0
             && adjustment.page_size() <= f64::from(scroll.max_content_height())
     );
-    let customise = bar.overflow_popover.child().unwrap().last_child().unwrap()
-        .prev_sibling().and_downcast::<gtk::Button>().unwrap();
+    let customise = bar
+        .overflow_popover
+        .child()
+        .unwrap()
+        .last_child()
+        .unwrap()
+        .prev_sibling()
+        .and_downcast::<gtk::Button>()
+        .unwrap();
     assert!(customise.grab_focus());
     assert!(customise.activate());
     settle();
-    assert!(bar.customise_dialog.is_mapped(), "customisation opens at 420 px");
+    assert!(
+        bar.customise_dialog.is_mapped(),
+        "customisation opens at 420 px"
+    );
     assert!(!bar.overflow_popover.is_mapped());
     bar.customise_dialog.close();
     bar.menu_only_option.set_active(false);
@@ -674,7 +737,10 @@ fn chosen_buttons_move_into_the_menu_from_the_right() {
             break;
         }
     }
-    assert!(in_toolbar(&print) && in_toolbar(&favorite), "buttons return when there is room");
+    assert!(
+        in_toolbar(&print) && in_toolbar(&favorite),
+        "buttons return when there is room"
+    );
     window.close();
     let _ = std::fs::remove_file(path);
 }
@@ -712,7 +778,11 @@ fn show_in_infobar_moves_a_button_along_the_bar() {
 
     let (check, favourites_row, rate_row) = {
         let rows = bar.toolbar_order.rows.borrow();
-        (rows[1].check.clone(), rows[1].row.clone(), rows[2].row.clone())
+        (
+            rows[1].check.clone(),
+            rows[1].row.clone(),
+            rows[2].row.clone(),
+        )
     };
     move_toolbar_choice(&check, gtk::gdk::Key::Down);
     settle();
@@ -732,14 +802,22 @@ fn show_in_infobar_moves_a_button_along_the_bar() {
     assert!(bar.overflow_popover.is_mapped(), "More opens");
     bar.menu_only_option.set_active(true);
     settle();
-    assert!(bar.overflow_popover.is_mapped(), "hiding buttons keeps More open");
+    assert!(
+        bar.overflow_popover.is_mapped(),
+        "hiding buttons keeps More open"
+    );
     let drawer = favorite.parent().unwrap().parent().unwrap();
-    let rows: Vec<_> = std::iter::successors(drawer.first_child(), |row| row.next_sibling())
-        .collect();
+    let rows: Vec<_> =
+        std::iter::successors(drawer.first_child(), |row| row.next_sibling()).collect();
     let rank = |button: &gtk::Widget| {
-        rows.iter().position(|row| Some(row) == button.parent().as_ref()).unwrap()
+        rows.iter()
+            .position(|row| Some(row) == button.parent().as_ref())
+            .unwrap()
     };
-    assert!(rank(&rating) < rank(&favorite), "More follows the saved action order");
+    assert!(
+        rank(&rating) < rank(&favorite),
+        "More follows the saved action order"
+    );
     assert!(bar.grid_zoom.width() <= 96, "zoom stays compact in More");
     window.close();
 }
@@ -765,9 +843,15 @@ fn bar_actions_start_in_the_bar_and_anchor_their_popovers() {
     settle();
     // A bar action with no saved choice sits in the bar and anchors to itself.
     assert_eq!(libraries.parent().as_ref(), Some(bar.actions.upcast_ref()));
-    assert_eq!(bar.action_anchor(&libraries), libraries.clone().upcast::<gtk::Widget>());
+    assert_eq!(
+        bar.action_anchor(&libraries),
+        libraries.clone().upcast::<gtk::Widget>()
+    );
     // A menu action stays in the drawer and anchors to the drawer button.
     assert_ne!(help.parent().as_ref(), Some(bar.actions.upcast_ref()));
-    assert_eq!(bar.action_anchor(&help), bar.overflow.clone().upcast::<gtk::Widget>());
+    assert_eq!(
+        bar.action_anchor(&help),
+        bar.overflow.clone().upcast::<gtk::Widget>()
+    );
     window.close();
 }

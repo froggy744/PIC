@@ -427,12 +427,17 @@ mod tests {
             (Page::Unknown, true,  Days,     F::None),
             (Page::Unknown, true,  Overview, F::None),
         ];
-        assert_eq!(rows.len(), PAGES.len() * 2 * BROWSER.len(), "table must be complete");
+        assert_eq!(
+            rows.len(),
+            PAGES.len() * 2 * BROWSER.len(),
+            "table must be complete"
+        );
         for page in PAGES {
             for shown in [false, true] {
                 for browser in BROWSER {
                     assert!(
-                        rows.iter().any(|row| row.0 == page && row.1 == shown && row.2 == browser),
+                        rows.iter()
+                            .any(|row| row.0 == page && row.1 == shown && row.2 == browser),
                         "missing row {page:?} {shown} {browser:?}",
                     );
                 }
@@ -483,7 +488,12 @@ mod tests {
     }
 
     fn state(page: Page, lightbox_shown: bool, date_browser: DateBrowser) -> FrontState {
-        FrontState { page, lightbox_shown, compare_shown: false, date_browser }
+        FrontState {
+            page,
+            lightbox_shown,
+            compare_shown: false,
+            date_browser,
+        }
     }
 
     #[test]
@@ -493,13 +503,62 @@ mod tests {
         // (before, after, changed?, viewer, page, date overview)
         let rows = [
             (gallery, gallery, false, false, false, false),
-            (gallery, state(Page::Photos, true, Off), true, true, false, false),
-            (gallery, state(Page::Edit, false, Off), true, false, true, false),
-            (gallery, state(Page::Photos, false, Days), true, false, false, false),
-            (gallery, state(Page::Photos, false, Overview), true, false, false, true),
-            (state(Page::Photos, false, Overview), state(Page::Photos, false, Off), true, false, false, true),
-            (state(Page::Photos, false, Overview), state(Page::Collage, false, Overview), true, false, true, false),
-            (state(Page::Photos, true, Days), state(Page::Library, false, Off), true, true, true, false),
+            (
+                gallery,
+                state(Page::Photos, true, Off),
+                true,
+                true,
+                false,
+                false,
+            ),
+            (
+                gallery,
+                state(Page::Edit, false, Off),
+                true,
+                false,
+                true,
+                false,
+            ),
+            (
+                gallery,
+                state(Page::Photos, false, Days),
+                true,
+                false,
+                false,
+                false,
+            ),
+            (
+                gallery,
+                state(Page::Photos, false, Overview),
+                true,
+                false,
+                false,
+                true,
+            ),
+            (
+                state(Page::Photos, false, Overview),
+                state(Page::Photos, false, Off),
+                true,
+                false,
+                false,
+                true,
+            ),
+            (
+                state(Page::Photos, false, Overview),
+                state(Page::Collage, false, Overview),
+                true,
+                false,
+                true,
+                false,
+            ),
+            (
+                state(Page::Photos, true, Days),
+                state(Page::Library, false, Off),
+                true,
+                true,
+                true,
+                false,
+            ),
         ];
         for (before, after, changed, viewer, page, overview) in rows {
             let result = change(before, after);
@@ -507,7 +566,11 @@ mod tests {
             if let Some(result) = result {
                 assert_eq!(result, FrontChange { before, after });
                 assert_eq!(
-                    (result.photo_view_changed(), result.page_changed(), result.date_overview_changed()),
+                    (
+                        result.photo_view_changed(),
+                        result.page_changed(),
+                        result.date_overview_changed()
+                    ),
                     (viewer, page, overview),
                     "{before:?} -> {after:?}",
                 );
@@ -519,7 +582,10 @@ mod tests {
 
     fn logging(events: &FrontEvents, log: &Log, name: &'static str) {
         let log = log.clone();
-        events.connect(move |change| log.borrow_mut().push((name, change.before.page, change.after.page)));
+        events.connect(move |change| {
+            log.borrow_mut()
+                .push((name, change.before.page, change.after.page))
+        });
     }
 
     #[test]
@@ -550,14 +616,19 @@ mod tests {
     /// Library redirect arrives as a second, separate change.)
     #[test]
     fn a_nested_change_is_delivered_at_once_and_supersedes_the_outer_one() {
-        let events = Rc::new(FrontEvents::new(state(Page::Albums, false, DateBrowser::Off)));
+        let events = Rc::new(FrontEvents::new(state(
+            Page::Albums,
+            false,
+            DateBrowser::Off,
+        )));
         let log: Log = Rc::default();
         logging(&events, &log, "first");
         {
             let weak = Rc::downgrade(&events);
             let log = log.clone();
             events.connect(move |change| {
-                log.borrow_mut().push(("redirect", change.before.page, change.after.page));
+                log.borrow_mut()
+                    .push(("redirect", change.before.page, change.after.page));
                 if change.after.page == Page::Photos {
                     if let Some(events) = weak.upgrade() {
                         events.dispatch(state(Page::Library, false, DateBrowser::Off));
@@ -623,10 +694,13 @@ mod tests {
 
         lightbox.root.set_visible(true);
         lightbox.root.set_visible(false);
-        assert_eq!(take(), vec![
-            ("a", s(Page::Photos, true, DateBrowser::Off)),
-            ("a", s(Page::Photos, false, DateBrowser::Off)),
-        ]);
+        assert_eq!(
+            take(),
+            vec![
+                ("a", s(Page::Photos, true, DateBrowser::Off)),
+                ("a", s(Page::Photos, false, DateBrowser::Off)),
+            ]
+        );
         assert_eq!(front.current(), Front::Gallery);
 
         active.set(true);
@@ -634,11 +708,14 @@ mod tests {
         browser.show_years();
         active.set(false);
         front.date_browser_changed();
-        assert_eq!(take(), vec![
-            ("a", s(Page::Photos, false, DateBrowser::Days)),
-            ("a", s(Page::Photos, false, DateBrowser::Overview)),
-            ("a", s(Page::Photos, false, DateBrowser::Off)),
-        ]);
+        assert_eq!(
+            take(),
+            vec![
+                ("a", s(Page::Photos, false, DateBrowser::Days)),
+                ("a", s(Page::Photos, false, DateBrowser::Overview)),
+                ("a", s(Page::Photos, false, DateBrowser::Off)),
+            ]
+        );
 
         // Leaving for Edit closes the viewer from inside the page change (the
         // close-on-page-change handler). The viewer is another widget, so
@@ -656,11 +733,14 @@ mod tests {
         }
         front.connect_changed(listen("c"));
         stack.set_visible_child_name("edit");
-        assert_eq!(take(), vec![
-            ("a", s(Page::Edit, true, DateBrowser::Off)),
-            ("a", s(Page::Edit, false, DateBrowser::Off)),
-            ("c", s(Page::Edit, false, DateBrowser::Off)),
-        ]);
+        assert_eq!(
+            take(),
+            vec![
+                ("a", s(Page::Edit, true, DateBrowser::Off)),
+                ("a", s(Page::Edit, false, DateBrowser::Off)),
+                ("c", s(Page::Edit, false, DateBrowser::Off)),
+            ]
+        );
         assert_eq!(front.current(), Front::Editor);
 
         // The Library redirect: GTK queues a page change made inside a page
@@ -675,12 +755,15 @@ mod tests {
             });
         }
         stack.set_visible_child_name("photos");
-        assert_eq!(take(), vec![
-            ("a", s(Page::Photos, false, DateBrowser::Off)),
-            ("c", s(Page::Photos, false, DateBrowser::Off)),
-            ("a", s(Page::Library, false, DateBrowser::Off)),
-            ("c", s(Page::Library, false, DateBrowser::Off)),
-        ]);
+        assert_eq!(
+            take(),
+            vec![
+                ("a", s(Page::Photos, false, DateBrowser::Off)),
+                ("c", s(Page::Photos, false, DateBrowser::Off)),
+                ("a", s(Page::Library, false, DateBrowser::Off)),
+                ("c", s(Page::Library, false, DateBrowser::Off)),
+            ]
+        );
         assert_eq!(front.current(), Front::LibraryHome);
     }
 
@@ -701,7 +784,10 @@ mod tests {
                 covered,
                 "lightbox_shown={shown} date_browser={browser:?}",
             );
-            assert!(gallery_covered(shown, true, browser), "Compare covers the gallery");
+            assert!(
+                gallery_covered(shown, true, browser),
+                "Compare covers the gallery"
+            );
         }
     }
 
@@ -721,7 +807,11 @@ mod tests {
             assert_eq!(Page::from_stack_name(name), page, "{name:?}");
         }
         for page in PAGES {
-            assert_eq!(Page::from_stack_name(page.stack_name()), page, "{page:?} round trip");
+            assert_eq!(
+                Page::from_stack_name(page.stack_name()),
+                page,
+                "{page:?} round trip"
+            );
         }
     }
 }

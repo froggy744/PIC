@@ -113,18 +113,29 @@ fn immersive_mode_hides_the_compact_rail_and_restores_it() {
     assert!(dock.is_visible(), "the compact rail must start visible");
     assert!(!split.shows_sidebar());
 
-    let shell = descendants(root).into_iter()
+    let shell = descendants(root)
+        .into_iter()
         .find(|widget| widget.has_css_class("layout-left-column"))
-        .unwrap().parent().unwrap();
+        .unwrap()
+        .parent()
+        .unwrap();
     enter_immersive(&window);
-    assert!(descendants(&shell).iter().any(|widget| widget.has_css_class("compact-sidebar")),
-        "immersive sidebar must use the compact page on entry");
-    let handle = descendants(root).into_iter()
+    assert!(
+        descendants(&shell)
+            .iter()
+            .any(|widget| widget.has_css_class("compact-sidebar")),
+        "immersive sidebar must use the compact page on entry"
+    );
+    let handle = descendants(root)
+        .into_iter()
         .find(|widget| widget.has_css_class("sidebar-resize-handle"))
         .expect("shared resize handle");
     // `is_visible()` also checks the parents, and the shell stays hidden
     // until the overlay is revealed. The divider's own flag is what matters.
-    assert!(handle.get_visible(), "compact immersive sidebar needs its divider");
+    assert!(
+        handle.get_visible(),
+        "compact immersive sidebar needs its divider"
+    );
 
     // Immersive Mode hides every piece of left navigation.
     assert!(!dock.is_visible(), "the compact rail must be hidden");
@@ -144,7 +155,10 @@ fn immersive_mode_hides_the_compact_rail_and_restores_it() {
     // Leaving the session restores the exact previous configuration.
     enter_immersive(&window);
     assert!(dock.is_visible(), "the compact rail must come back");
-    assert!(!handle.get_visible(), "windowed compact rail hides the divider");
+    assert!(
+        !handle.get_visible(),
+        "windowed compact rail hides the divider"
+    );
     assert!(!split.shows_sidebar());
     assert_eq!(saved_sidebar_mode(&database).as_deref(), Some("true"));
 
@@ -163,25 +177,34 @@ fn immersive_compact_switch_reuses_overlay_and_restores_compact_page() {
     let split = main_split(&root).unwrap();
     let dock = compact_dock(&root).unwrap();
     let column = descendants(&root)
-        .into_iter().find(|w| w.has_css_class("layout-left-column")).unwrap();
+        .into_iter()
+        .find(|w| w.has_css_class("layout-left-column"))
+        .unwrap();
     let shell = column.parent().unwrap().downcast::<gtk::Overlay>().unwrap();
 
     enter_immersive(&window);
     let gallery_width = split.content().unwrap().width();
     gio::prelude::ActionGroupExt::activate_action(&window, "immersive-show-sidebar", None);
     settle_over_sidebar(&window);
-    let full_toggle = descendants(&root).into_iter()
+    let full_toggle = descendants(&root)
+        .into_iter()
         .filter_map(|w| w.downcast::<gtk::Button>().ok())
         .find(|b| b.tooltip_text().as_deref() == Some("Toggle compact sidebar"))
         .expect("normal sidebar compact button");
     full_toggle.emit_clicked();
     settle_over_sidebar(&window);
 
-    assert!(!dock.is_visible(), "the separate windowed compact dock stays hidden");
+    assert!(
+        !dock.is_visible(),
+        "the separate windowed compact dock stays hidden"
+    );
     assert!(shell.is_visible(), "the immersive sidebar remains open");
-    assert!(descendants(&shell.clone().upcast::<gtk::Widget>())
-        .iter().any(|w| w.has_css_class("compact-sidebar")),
-        "the original compact page must be inside the immersive overlay");
+    assert!(
+        descendants(&shell.clone().upcast::<gtk::Widget>())
+            .iter()
+            .any(|w| w.has_css_class("compact-sidebar")),
+        "the original compact page must be inside the immersive overlay"
+    );
     assert_eq!(split.content().unwrap().width(), gallery_width);
     assert_eq!(saved_sidebar_mode(&database).as_deref(), Some("true"));
     // The compact header holds the arrow and the title; both stay inside
@@ -189,7 +212,9 @@ fn immersive_compact_switch_reuses_overlay_and_restores_compact_page() {
     let shell_widget = shell.clone().upcast::<gtk::Widget>();
     for widget in descendants(&shell_widget).into_iter().filter(|widget| {
         widget.is_mapped()
-            && (widget.downcast_ref::<gtk::Label>().is_some_and(|label| label.text() == "PIC")
+            && (widget
+                .downcast_ref::<gtk::Label>()
+                .is_some_and(|label| label.text() == "PIC")
                 || widget.downcast_ref::<gtk::Button>().is_some_and(|button| {
                     button.tooltip_text().as_deref() == Some("Switch to normal sidebar")
                 }))
@@ -205,13 +230,15 @@ fn immersive_compact_switch_reuses_overlay_and_restores_compact_page() {
     }
 
     let expand = descendants(&shell.clone().upcast::<gtk::Widget>())
-        .into_iter().filter_map(|w| w.downcast::<gtk::Button>().ok())
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Button>().ok())
         .find(|b| b.tooltip_text().as_deref() == Some("Switch to normal sidebar"))
         .expect("immersive compact expand button");
     expand.emit_clicked();
     settle_over_sidebar(&window);
     assert!(descendants(&shell.clone().upcast::<gtk::Widget>())
-        .iter().any(|w| w.has_css_class("layout-left-column")));
+        .iter()
+        .any(|w| w.has_css_class("layout-left-column")));
     assert!(!dock.is_visible());
     assert_eq!(split.content().unwrap().width(), gallery_width);
     assert_eq!(saved_sidebar_mode(&database).as_deref(), Some("false"));
@@ -219,9 +246,16 @@ fn immersive_compact_switch_reuses_overlay_and_restores_compact_page() {
     full_toggle.emit_clicked();
     settle();
     enter_immersive(&window);
-    assert!(dock.is_visible(), "compact dock returns when immersive exits");
-    assert!(descendants(&dock).iter().any(|w| w.has_css_class("compact-sidebar")),
-        "the same compact page must be restored to its original dock");
+    assert!(
+        dock.is_visible(),
+        "compact dock returns when immersive exits"
+    );
+    assert!(
+        descendants(&dock)
+            .iter()
+            .any(|w| w.has_css_class("compact-sidebar")),
+        "the same compact page must be restored to its original dock"
+    );
     assert_eq!(saved_sidebar_mode(&database).as_deref(), Some("true"));
     window.close();
 }
@@ -548,10 +582,18 @@ fn immersive_search_centers_selected_folder() {
     );
     gio::prelude::ActionGroupExt::activate_action(&window, "immersive-show-sidebar", None);
     settle();
-    let surface = descendants(&root).into_iter().find(|widget| widget.has_css_class("sectioned-folder-view") && widget.is_mapped()).unwrap();
-    let scroll = std::iter::successors(surface.parent(), |widget| widget.parent()).find_map(|widget| widget.downcast::<gtk::ScrolledWindow>().ok()).expect("gallery scroll");
+    let surface = descendants(&root)
+        .into_iter()
+        .find(|widget| widget.has_css_class("sectioned-folder-view") && widget.is_mapped())
+        .unwrap();
+    let scroll = std::iter::successors(surface.parent(), |widget| widget.parent())
+        .find_map(|widget| widget.downcast::<gtk::ScrolledWindow>().ok())
+        .expect("gallery scroll");
     let destination = scroll.vadjustment().value();
-    assert!(destination > 0.0, "the destination must be away from the top");
+    assert!(
+        destination > 0.0,
+        "the destination must be away from the top"
+    );
     scroll.vadjustment().set_value(destination / 2.0);
     settle();
     let baseline = scroll.vadjustment().value();
@@ -563,13 +605,21 @@ fn immersive_search_centers_selected_folder() {
     assert!(compact.grab_focus());
     gio::prelude::ActionGroupExt::activate_action(&window, "immersive-hide-sidebar", None);
     settle();
-    assert_eq!(scroll.vadjustment().value(), baseline, "hiding the sidebar moved the gallery");
+    assert_eq!(
+        scroll.vadjustment().value(),
+        baseline,
+        "hiding the sidebar moved the gallery"
+    );
     gio::prelude::ActionGroupExt::activate_action(&window, "immersive-show-sidebar", None);
     settle();
     assert!(compact.grab_focus());
     compact.emit_clicked();
     settle();
-    assert_eq!(scroll.vadjustment().value(), baseline, "compacting moved the gallery");
+    assert_eq!(
+        scroll.vadjustment().value(),
+        baseline,
+        "compacting moved the gallery"
+    );
     let expand = descendants(&root)
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
@@ -578,7 +628,11 @@ fn immersive_search_centers_selected_folder() {
     assert!(expand.grab_focus());
     expand.emit_clicked();
     settle();
-    assert_eq!(scroll.vadjustment().value(), baseline, "expanding moved the gallery");
+    assert_eq!(
+        scroll.vadjustment().value(),
+        baseline,
+        "expanding moved the gallery"
+    );
     window.close();
 }
 
@@ -635,7 +689,9 @@ fn hover_strip(root: &gtk::Widget) -> gtk::Widget {
         .into_iter()
         .find(|widget| {
             widget.width_request() == 12
-                && widget.parent().is_some_and(|parent| parent.is::<gtk::Overlay>())
+                && widget
+                    .parent()
+                    .is_some_and(|parent| parent.is::<gtk::Overlay>())
                 && motion_controller(widget).is_some()
         })
         .expect("the left-edge hover strip")
@@ -643,8 +699,11 @@ fn hover_strip(root: &gtk::Widget) -> gtk::Widget {
 
 fn motion_controller(widget: &gtk::Widget) -> Option<gtk::EventControllerMotion> {
     let controllers = widget.observe_controllers();
-    (0..controllers.n_items())
-        .find_map(|index| controllers.item(index).and_downcast::<gtk::EventControllerMotion>())
+    (0..controllers.n_items()).find_map(|index| {
+        controllers
+            .item(index)
+            .and_downcast::<gtk::EventControllerMotion>()
+    })
 }
 
 fn button_with_tooltip(root: &gtk::Widget, tooltip: &str) -> gtk::Button {
@@ -682,14 +741,20 @@ fn windowed_sidebar_slides_for_pin_hover_peek_and_breakpoint() {
         .emit_by_name::<()>("enter", &[&4.0_f64, &300.0_f64]);
     let samples = sample_slide(&split, Duration::from_millis(700));
     assert!(split.shows_sidebar(), "hover peeks the unpinned sidebar");
-    assert!(slid(&samples, width), "hover peek must slide in: {samples:?}");
+    assert!(
+        slid(&samples, width),
+        "hover peek must slide in: {samples:?}"
+    );
     let shell = split.sidebar().unwrap();
     motion_controller(&shell)
         .expect("the sidebar's leave controller")
         .emit_by_name::<()>("leave", &[]);
     let samples = sample_slide(&split, Duration::from_millis(900));
     assert!(!split.shows_sidebar(), "leaving hides the peek");
-    assert!(slid(&samples, width), "the peek must slide out: {samples:?}");
+    assert!(
+        slid(&samples, width),
+        "the peek must slide out: {samples:?}"
+    );
 
     // The header arrow pins it open again with a slide.
     button_with_tooltip(&root, "Show sidebar").emit_clicked();
@@ -700,15 +765,24 @@ fn windowed_sidebar_slides_for_pin_hover_peek_and_breakpoint() {
     // Narrowing past the breakpoint turns it into a drawer that slides out.
     window.set_default_size(960, 800);
     let samples = sample_slide(&split, Duration::from_millis(900));
-    assert!(split.is_collapsed() && !split.shows_sidebar(), "narrow hides the drawer");
     assert!(
-        samples.iter().filter_map(|s| s.sidebar_x).any(|x| x < -2 && x > -(split.sidebar().unwrap().width() - 2)),
+        split.is_collapsed() && !split.shows_sidebar(),
+        "narrow hides the drawer"
+    );
+    assert!(
+        samples
+            .iter()
+            .filter_map(|s| s.sidebar_x)
+            .any(|x| x < -2 && x > -(split.sidebar().unwrap().width() - 2)),
         "the drawer must slide out: {samples:?}"
     );
     // Widening expands while hidden, then slides the pinned sidebar back in.
     window.set_default_size(1600, 900);
     let samples = sample_slide(&split, Duration::from_millis(900));
-    assert!(!split.is_collapsed() && split.shows_sidebar(), "wide restores the pinned sidebar");
+    assert!(
+        !split.is_collapsed() && split.shows_sidebar(),
+        "wide restores the pinned sidebar"
+    );
     assert!(slid(&samples, width), "widening must slide in: {samples:?}");
     window.close();
 }
@@ -724,10 +798,13 @@ fn compact_start_keeps_the_pin_when_switching_to_normal() {
     settle();
     assert!(split.shows_sidebar(), "normal mode opens the sidebar");
     assert!(
-        crate::sidebar::is_pinned(&left_column(&root)
-            .and_then(|column| descendants(&column).into_iter()
-                .find_map(|widget| widget.downcast::<gtk::ScrolledWindow>().ok()))
-            .expect("the sidebar scroller")),
+        crate::sidebar::is_pinned(
+            &left_column(&root)
+                .and_then(|column| descendants(&column)
+                    .into_iter()
+                    .find_map(|widget| widget.downcast::<gtk::ScrolledWindow>().ok()))
+                .expect("the sidebar scroller")
+        ),
         "the sidebar must open pinned, not as a hover peek"
     );
     // Leaving the sidebar must not auto-hide a pinned sidebar.
@@ -753,8 +830,8 @@ fn properties_window(photo_count: i64) -> adw::ApplicationWindow {
             .application_id("io.pic.ImmersivePropertiesTest")
             .build();
         app.register(None::<&gio::Cancellable>).unwrap();
-        let directory = std::env::temp_dir()
-            .join(format!("pic-immersive-properties-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("pic-immersive-properties-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("library.db");
         let mut connection = db::open(&path).unwrap();
@@ -874,7 +951,10 @@ fn lightbox_root(root: &gtk::Widget) -> gtk::Widget {
     while let Some(widget) = ancestor {
         let controllers = widget.observe_controllers();
         if (0..controllers.n_items()).any(|index| {
-            controllers.item(index).and_downcast::<gtk::EventControllerKey>().is_some()
+            controllers
+                .item(index)
+                .and_downcast::<gtk::EventControllerKey>()
+                .is_some()
         }) && widget.is::<gtk::Overlay>()
         {
             return widget;
@@ -887,11 +967,19 @@ fn lightbox_root(root: &gtk::Widget) -> gtk::Widget {
 fn close_lightbox(lightbox: &gtk::Widget) {
     let controllers = lightbox.observe_controllers();
     let key = (0..controllers.n_items())
-        .find_map(|index| controllers.item(index).and_downcast::<gtk::EventControllerKey>())
+        .find_map(|index| {
+            controllers
+                .item(index)
+                .and_downcast::<gtk::EventControllerKey>()
+        })
         .unwrap();
     let _: bool = key.emit_by_name(
         "key-pressed",
-        &[&gtk::glib::translate::IntoGlib::into_glib(gtk::gdk::Key::Escape), &0_u32, &gtk::gdk::ModifierType::empty()],
+        &[
+            &gtk::glib::translate::IntoGlib::into_glib(gtk::gdk::Key::Escape),
+            &0_u32,
+            &gtk::gdk::ModifierType::empty(),
+        ],
     );
     settle();
     settle();
@@ -913,27 +1001,44 @@ fn immersive_suspends_properties_without_transient_visibility() {
     {
         let gallery = transitions.clone();
         split.connect_show_sidebar_notify(move |split| {
-            gallery.borrow_mut().push(("gallery", split.shows_sidebar()));
+            gallery
+                .borrow_mut()
+                .push(("gallery", split.shows_sidebar()));
         });
         let transitions = transitions.clone();
         viewer_panel.connect_visible_notify(move |panel| {
-            transitions.borrow_mut().push(("viewer", panel.is_visible()));
+            transitions
+                .borrow_mut()
+                .push(("viewer", panel.is_visible()));
         });
     }
 
     let first = select_grid_photo(&grid, 0);
     button.emit_clicked();
     settle();
-    assert!(split.shows_sidebar(), "the InfoBar button opens the gallery inspector");
+    assert!(
+        split.shows_sidebar(),
+        "the InfoBar button opens the gallery inspector"
+    );
     assert!(button.has_css_class("properties-active"));
     assert!(shows_file_name(&docked, &first));
 
     for session in 0..3 {
         transitions.borrow_mut().clear();
         enter_immersive(&window);
-        assert_eq!(transitions.borrow().as_slice(), &[("gallery", false)], "one hide on entry");
-        assert!(!split.shows_sidebar(), "Immersive Mode hides the gallery inspector");
-        assert!(!button.is_sensitive(), "the InfoBar button is disabled in Immersive Mode");
+        assert_eq!(
+            transitions.borrow().as_slice(),
+            &[("gallery", false)],
+            "one hide on entry"
+        );
+        assert!(
+            !split.shows_sidebar(),
+            "Immersive Mode hides the gallery inspector"
+        );
+        assert!(
+            !button.is_sensitive(),
+            "the InfoBar button is disabled in Immersive Mode"
+        );
         transitions.borrow_mut().clear();
         let mut selected = String::new();
         for position in 1..=3 {
@@ -945,8 +1050,15 @@ fn immersive_suspends_properties_without_transient_visibility() {
             "selection changes in Immersive Mode must not show or hide an inspector (session {session})"
         );
         enter_immersive(&window);
-        assert_eq!(transitions.borrow().as_slice(), &[("gallery", true)], "one show on exit");
-        assert!(split.shows_sidebar(), "leaving Immersive Mode resumes the inspector (session {session})");
+        assert_eq!(
+            transitions.borrow().as_slice(),
+            &[("gallery", true)],
+            "one show on exit"
+        );
+        assert!(
+            split.shows_sidebar(),
+            "leaving Immersive Mode resumes the inspector (session {session})"
+        );
         assert!(button.is_sensitive() && button.has_css_class("properties-active"));
         assert!(
             shows_file_name(&docked, &selected),
@@ -961,40 +1073,69 @@ fn immersive_suspends_properties_without_transient_visibility() {
         settle();
         let lightbox = lightbox_root(&root);
         assert!(lightbox.is_visible(), "the viewer opened (cycle {cycle})");
-        assert!(!viewer_panel.is_visible(), "the viewer inspector starts closed (cycle {cycle})");
-        assert!(!button.has_css_class("properties-active"), "the button follows the viewer inspector");
+        assert!(
+            !viewer_panel.is_visible(),
+            "the viewer inspector starts closed (cycle {cycle})"
+        );
+        assert!(
+            !button.has_css_class("properties-active"),
+            "the button follows the viewer inspector"
+        );
         button.emit_clicked();
         settle();
-        assert!(viewer_panel.is_visible(), "the button opens the viewer inspector (cycle {cycle})");
+        assert!(
+            viewer_panel.is_visible(),
+            "the button opens the viewer inspector (cycle {cycle})"
+        );
         assert!(button.has_css_class("properties-active"));
-        assert!(split.shows_sidebar(), "the gallery inspector keeps its own state");
+        assert!(
+            split.shows_sidebar(),
+            "the gallery inspector keeps its own state"
+        );
 
         enter_immersive(&window);
         assert!(!viewer_panel.is_visible() && !split.shows_sidebar());
         transitions.borrow_mut().clear();
         enter_immersive(&window);
-        assert!(viewer_panel.is_visible(), "leaving Immersive Mode resumes the viewer inspector");
+        assert!(
+            viewer_panel.is_visible(),
+            "leaving Immersive Mode resumes the viewer inspector"
+        );
         assert!(split.shows_sidebar());
 
         close_lightbox(&lightbox);
         assert!(!lightbox.is_visible(), "the viewer closed (cycle {cycle})");
-        assert!(!viewer_panel.is_visible(), "closing the viewer hides its inspector");
-        assert!(split.shows_sidebar(), "closing the viewer keeps the gallery inspector");
-        assert!(button.has_css_class("properties-active"), "the button follows the gallery inspector");
+        assert!(
+            !viewer_panel.is_visible(),
+            "closing the viewer hides its inspector"
+        );
+        assert!(
+            split.shows_sidebar(),
+            "closing the viewer keeps the gallery inspector"
+        );
+        assert!(
+            button.has_css_class("properties-active"),
+            "the button follows the gallery inspector"
+        );
     }
 
     // Leaving the Photos page closes the gallery inspector for good.
     let stack = descendants(&root)
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::Stack>().ok())
-        .find(|stack| stack.child_by_name("photos").is_some() && stack.child_by_name("albums").is_some())
+        .find(|stack| {
+            stack.child_by_name("photos").is_some() && stack.child_by_name("albums").is_some()
+        })
         .expect("main stack missing");
     stack.set_visible_child_name("albums");
     settle();
     assert!(!split.shows_sidebar(), "an index page closes the inspector");
     stack.set_visible_child_name("photos");
     settle();
-    assert!(!split.shows_sidebar(), "returning to Photos keeps the inspector closed");
+    assert!(
+        !split.shows_sidebar(),
+        "returning to Photos keeps the inspector closed"
+    );
     assert!(!button.has_css_class("properties-active"));
     transitions.borrow_mut().clear();
     enter_immersive(&window);
@@ -1004,7 +1145,10 @@ fn immersive_suspends_properties_without_transient_visibility() {
         &[],
         "Immersive Mode never flashes a closed inspector"
     );
-    assert!(!split.shows_sidebar(), "Immersive Mode does not reopen a closed inspector");
+    assert!(
+        !split.shows_sidebar(),
+        "Immersive Mode does not reopen a closed inspector"
+    );
     button.emit_clicked();
     settle();
     assert!(split.shows_sidebar(), "the inspector reopens on request");
@@ -1023,7 +1167,9 @@ fn main_stack(root: &gtk::Widget) -> gtk::Stack {
     descendants(root)
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::Stack>().ok())
-        .find(|stack| stack.child_by_name("photos").is_some() && stack.child_by_name("albums").is_some())
+        .find(|stack| {
+            stack.child_by_name("photos").is_some() && stack.child_by_name("albums").is_some()
+        })
         .expect("main stack missing")
 }
 
@@ -1043,24 +1189,38 @@ fn leaving_immersive_shows_the_metadata_panel_only_when_toggled() {
 
     toggle.set_active(true);
     settle();
-    assert!(panel.is_visible(), "the Filters toggle opens the panel in All Photos");
+    assert!(
+        panel.is_visible(),
+        "the Filters toggle opens the panel in All Photos"
+    );
 
     // Every show/hide of the panel while Immersive Mode is entered and left.
     let transitions: Rc<RefCell<Vec<bool>>> = Rc::default();
     {
         let transitions = transitions.clone();
-        panel.connect_visible_notify(move |panel| transitions.borrow_mut().push(panel.is_visible()));
+        panel
+            .connect_visible_notify(move |panel| transitions.borrow_mut().push(panel.is_visible()));
     }
     enter_immersive(&window);
     assert!(!panel.is_visible(), "Immersive Mode hides the panel");
-    assert_eq!(transitions.borrow().as_slice(), &[false], "one hide on entry, no flash");
+    assert_eq!(
+        transitions.borrow().as_slice(),
+        &[false],
+        "one hide on entry, no flash"
+    );
     enter_immersive(&window);
-    assert!(panel.is_visible() && toggle.is_active(), "leaving resumes an open panel");
+    assert!(
+        panel.is_visible() && toggle.is_active(),
+        "leaving resumes an open panel"
+    );
 
     enter_immersive(&window);
     stack.set_visible_child_name("albums");
     settle();
-    assert!(!toggle.is_active(), "the Albums home closes an unpinned panel");
+    assert!(
+        !toggle.is_active(),
+        "the Albums home closes an unpinned panel"
+    );
     assert!(!panel.is_visible());
     enter_immersive(&window);
     assert_eq!(
@@ -1078,11 +1238,19 @@ fn leaving_immersive_shows_the_metadata_panel_only_when_toggled() {
 
 /// Press `key` as GTK's capture phase would deliver it: the window's key
 /// controllers in order, then the viewer's, until one handles it.
-fn press_key(window: &adw::ApplicationWindow, viewer: &gtk::Widget, key: gtk::gdk::Key, mods: gtk::gdk::ModifierType) {
+fn press_key(
+    window: &adw::ApplicationWindow,
+    viewer: &gtk::Widget,
+    key: gtk::gdk::Key,
+    mods: gtk::gdk::ModifierType,
+) {
     for widget in [window.upcast_ref::<gtk::Widget>(), viewer] {
         let controllers = widget.observe_controllers();
         for index in 0..controllers.n_items() {
-            let Some(controller) = controllers.item(index).and_downcast::<gtk::EventControllerKey>() else {
+            let Some(controller) = controllers
+                .item(index)
+                .and_downcast::<gtk::EventControllerKey>()
+            else {
                 continue;
             };
             if controller.propagation_phase() != gtk::PropagationPhase::Capture {
@@ -1090,7 +1258,11 @@ fn press_key(window: &adw::ApplicationWindow, viewer: &gtk::Widget, key: gtk::gd
             }
             let handled: bool = controller.emit_by_name(
                 "key-pressed",
-                &[&gtk::glib::translate::IntoGlib::into_glib(key), &0_u32, &mods],
+                &[
+                    &gtk::glib::translate::IntoGlib::into_glib(key),
+                    &0_u32,
+                    &mods,
+                ],
             );
             if handled {
                 settle();
@@ -1120,7 +1292,10 @@ fn viewer_arrows_with_a_modifier_keep_the_photo() {
     assert!(viewer.is_visible(), "the viewer opened");
     button.emit_clicked();
     settle();
-    assert!(shows_file_name(&viewer_panel, &shown), "the viewer shows {shown}");
+    assert!(
+        shows_file_name(&viewer_panel, &shown),
+        "the viewer shows {shown}"
+    );
 
     for (key, mods) in [
         (gtk::gdk::Key::Left, gtk::gdk::ModifierType::ALT_MASK),
@@ -1135,9 +1310,17 @@ fn viewer_arrows_with_a_modifier_keep_the_photo() {
             "{mods:?}+{key:?} must not change the photo"
         );
     }
-    press_key(&window, &viewer, gtk::gdk::Key::Right, gtk::gdk::ModifierType::empty());
+    press_key(
+        &window,
+        &viewer,
+        gtk::gdk::Key::Right,
+        gtk::gdk::ModifierType::empty(),
+    );
     settle();
-    assert!(!shows_file_name(&viewer_panel, &shown), "plain Right still changes the photo");
+    assert!(
+        !shows_file_name(&viewer_panel, &shown),
+        "plain Right still changes the photo"
+    );
     window.close();
     settle();
 }
@@ -1163,7 +1346,10 @@ fn closing_the_editor_returns_a_library_photo_to_the_viewer() {
     assert!(viewer.is_visible(), "the viewer opened");
     button.emit_clicked();
     settle();
-    assert!(shows_file_name(&viewer_panel, &shown), "the viewer shows {shown}");
+    assert!(
+        shows_file_name(&viewer_panel, &shown),
+        "the viewer shows {shown}"
+    );
     let edit = || {
         descendants(&root)
             .into_iter()
@@ -1178,7 +1364,11 @@ fn closing_the_editor_returns_a_library_photo_to_the_viewer() {
     edit().emit_clicked();
     settle();
     settle();
-    assert_eq!(stack.visible_child_name().as_deref(), Some("edit"), "the editor opened");
+    assert_eq!(
+        stack.visible_child_name().as_deref(),
+        Some("edit"),
+        "the editor opened"
+    );
     assert!(!viewer.is_visible(), "the viewer handed over to the editor");
     edit().emit_clicked();
     settle();
@@ -1188,7 +1378,10 @@ fn closing_the_editor_returns_a_library_photo_to_the_viewer() {
         "closing the editor must return to the viewer, not the gallery"
     );
     assert_eq!(stack.visible_child_name().as_deref(), Some("photos"));
-    assert!(shows_file_name(&viewer_panel, &shown), "the viewer is back on {shown}");
+    assert!(
+        shows_file_name(&viewer_panel, &shown),
+        "the viewer is back on {shown}"
+    );
     window.close();
     settle();
 }
@@ -1220,6 +1413,10 @@ fn closing_the_viewer_clears_a_half_typed_search() {
     close_lightbox(&lightbox);
     pump_for(Duration::from_millis(600));
     assert!(!lightbox.is_visible(), "the viewer closed");
-    assert_eq!(search.text(), "", "closing the viewer clears the half-typed search");
+    assert_eq!(
+        search.text(),
+        "",
+        "closing the viewer clears the half-typed search"
+    );
     window.close();
 }

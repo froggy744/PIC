@@ -139,8 +139,7 @@ impl FilesChoice {
                 let reachable = crate::source::folder_available(photo.folder_id);
                 let missing = reachable
                     && !photo.path.is_empty()
-                    && batch.check(&photo.path, photo.folder_id.unwrap_or_default())
-                        == Some(false);
+                    && batch.check(&photo.path, photo.folder_id.unwrap_or_default()) == Some(false);
                 Availability::decide(reachable, missing, false) == Availability::Missing
             }
             // The corrupt check opens the file, so a missing or offline
@@ -227,7 +226,8 @@ mod tests {
     fn missing_asks_the_shared_original_probe_and_skips_a_stalled_folder() {
         // A folder id no other test uses; its source counts as reachable.
         let folder = 9_049_001;
-        let gone = std::env::temp_dir().join(format!("pic-missing-probe-{}/gone.jpg", std::process::id()));
+        let gone =
+            std::env::temp_dir().join(format!("pic-missing-probe-{}/gone.jpg", std::process::id()));
         let photo = super::super::Photo {
             path: gone.to_string_lossy().into_owned(),
             folder_id: Some(folder),

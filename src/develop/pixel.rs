@@ -393,9 +393,15 @@ pub(crate) mod tests {
             .render_pixel(grey);
         assert_eq!(render(0.0, 0.0), as_shot, "centre is as shot");
         let warmer = render(0.5, 0.0);
-        assert!(warmer[0] > warmer[2] + 0.01, "+ temperature is warmer: {warmer:?}");
+        assert!(
+            warmer[0] > warmer[2] + 0.01,
+            "+ temperature is warmer: {warmer:?}"
+        );
         let cooler = render(-0.5, 0.0);
-        assert!(cooler[2] > cooler[0] + 0.01, "- temperature is cooler: {cooler:?}");
+        assert!(
+            cooler[2] > cooler[0] + 0.01,
+            "- temperature is cooler: {cooler:?}"
+        );
         let magenta = render(0.0, 0.5);
         assert!(
             magenta[1] + 0.01 < magenta[0] && magenta[1] + 0.01 < magenta[2],
@@ -413,7 +419,11 @@ pub(crate) mod tests {
             .map(|i| {
                 let (x, y) = (i % width / 2, i / width / 2);
                 let level = 0.05 + 0.1 * (x + 3 * y) as f32;
-                [neutral[0] * level * 1.2, neutral[1] * level, neutral[2] * level * 0.8]
+                [
+                    neutral[0] * level * 1.2,
+                    neutral[1] * level,
+                    neutral[2] * level * 0.8,
+                ]
             })
             .collect();
         let photo = CameraImage {

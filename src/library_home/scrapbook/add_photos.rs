@@ -44,7 +44,8 @@ impl Picker {
         let connection = match db::open_existing(&self.database) {
             Ok(connection) => connection,
             Err(error) => {
-                self.page_info.set_label(&format!("Could not load library: {error}"));
+                self.page_info
+                    .set_label(&format!("Could not load library: {error}"));
                 return;
             }
         };
@@ -53,17 +54,24 @@ impl Picker {
             &connection,
             None,
             false,
-            if query.trim().is_empty() { None } else { Some(query.trim()) },
+            if query.trim().is_empty() {
+                None
+            } else {
+                Some(query.trim())
+            },
             -1,
         ) {
             Ok(photos) => photos,
             Err(error) => {
-                self.page_info.set_label(&format!("Could not search photos: {error}"));
+                self.page_info
+                    .set_label(&format!("Could not search photos: {error}"));
                 return;
             }
         };
-        let matches: Vec<_> = all.into_iter()
-            .filter(|photo| !self.in_album.contains(&photo.id)).collect();
+        let matches: Vec<_> = all
+            .into_iter()
+            .filter(|photo| !self.in_album.contains(&photo.id))
+            .collect();
         let page_count = matches.len().div_ceil(PAGE_SIZE).max(1);
         let page = self.page.get().min(page_count - 1);
         self.page.set(page);
@@ -71,7 +79,9 @@ impl Picker {
         self.next.set_sensitive(page + 1 < page_count);
         self.page_info.set_label(&format!(
             "{} available photos  •  Page {} of {}",
-            matches.len(), page + 1, page_count,
+            matches.len(),
+            page + 1,
+            page_count,
         ));
         for photo in matches.iter().skip(page * PAGE_SIZE).take(PAGE_SIZE) {
             let button = gtk::ToggleButton::new();
@@ -85,9 +95,9 @@ impl Picker {
             preview.set_can_shrink(true);
             preview.set_size_request(116, 82);
             preview.add_css_class("scrapbook-picker-thumb");
-            if let Ok(cache_path) = thumbnail::cache_path(
-                &photo.path, photo.mtime, photo.size_bytes,
-            ) {
+            if let Ok(cache_path) =
+                thumbnail::cache_path(&photo.path, photo.mtime, photo.size_bytes)
+            {
                 let request = thumbnail_display::request_for(
                     cache_path.to_string_lossy().into_owned(),
                     photo.path.clone(),
@@ -100,10 +110,14 @@ impl Picker {
                     false,
                 );
                 if let thumbnail_display::DisplayOutcome::Loaded {
-                    width, height, pixels,
-                } = thumbnail_display::load_cached_display_thumbnail(&request) {
+                    width,
+                    height,
+                    pixels,
+                } = thumbnail_display::load_cached_display_thumbnail(&request)
+                {
                     let texture = gtk::gdk::MemoryTexture::new(
-                        width, height,
+                        width,
+                        height,
                         gtk::gdk::MemoryFormat::R8g8b8a8,
                         &glib::Bytes::from_owned(pixels),
                         width as usize * 4,
@@ -147,7 +161,9 @@ pub(super) fn open(
     album_id: i64,
     after_add: Rc<dyn Fn(i64)>,
 ) {
-    let Some(parent) = anchor.root().and_then(|root| root.downcast::<gtk::Window>().ok())
+    let Some(parent) = anchor
+        .root()
+        .and_then(|root| root.downcast::<gtk::Window>().ok())
     else {
         return;
     };
@@ -213,13 +229,18 @@ pub(super) fn open(
     footer.append(&next);
     body.append(&footer);
     let picker = Picker {
-        database: database.clone(), in_album: Rc::new(in_album),
+        database: database.clone(),
+        in_album: Rc::new(in_album),
         selected: Rc::new(RefCell::new(HashSet::new())),
         search: Rc::new(RefCell::new(String::new())),
         page: Rc::new(Cell::new(0)),
         generation: Rc::new(Cell::new(0)),
-        results, count, page_info, previous: previous.clone(),
-        next: next.clone(), dialog: dialog.clone(),
+        results,
+        count,
+        page_info,
+        previous: previous.clone(),
+        next: next.clone(),
+        dialog: dialog.clone(),
     };
     {
         let picker = picker.clone();
@@ -254,7 +275,9 @@ pub(super) fn open(
     dialog.set_extra_child(Some(&body));
     dialog.connect_response(Some("add"), move |_, _| {
         let ids: Vec<i64> = picker.selected.borrow().iter().copied().collect();
-        if ids.is_empty() { return; }
+        if ids.is_empty() {
+            return;
+        }
         match db::open_existing(&database)
             .and_then(|connection| db::add_photos_to_album(&connection, album_id, &ids))
         {

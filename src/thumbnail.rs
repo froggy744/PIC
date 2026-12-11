@@ -636,7 +636,13 @@ mod priority_queue_tests {
         assert!(PRIORITY_GENERATION_STOPPED.load(Ordering::Acquire));
         assert!(queue.0.lock().unwrap().is_empty());
         assert_eq!(priority_pending_count(), 0);
-        request_priority_impl("/tmp/pic-stopped-request.jpg".into(), None, None, true, false);
+        request_priority_impl(
+            "/tmp/pic-stopped-request.jpg".into(),
+            None,
+            None,
+            true,
+            false,
+        );
         assert_eq!(priority_pending_count(), 0);
         resume_priority_generation();
     }
@@ -928,12 +934,14 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
                     let job = loop {
                         let dispatch = PRIORITY_DISPATCHES.load(Ordering::Relaxed);
                         let next = (!PRIORITY_GENERATION_STOPPED.load(Ordering::Acquire))
-                            .then(|| priority_dispatch_index(
-                                &queue,
-                                dispatch,
-                                RAW_ACTIVE.load(Ordering::Relaxed),
-                                NEF_ACTIVE.load(Ordering::Relaxed),
-                            ))
+                            .then(|| {
+                                priority_dispatch_index(
+                                    &queue,
+                                    dispatch,
+                                    RAW_ACTIVE.load(Ordering::Relaxed),
+                                    NEF_ACTIVE.load(Ordering::Relaxed),
+                                )
+                            })
                             .flatten();
                         if let Some(index) = next {
                             PRIORITY_DISPATCHES.fetch_add(1, Ordering::Relaxed);
@@ -1036,7 +1044,9 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
                             .lock()
                         {
                             let kind = priority_failure_kind(
-                                &path, known_decode_failure(&path, &destination));
+                                &path,
+                                known_decode_failure(&path, &destination),
+                            );
                             failures.push((
                                 PathBuf::from(&path),
                                 failure_reason

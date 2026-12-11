@@ -349,21 +349,38 @@ mod tests {
             ".scrapbook-inspector-metadata",
             ".scrapbook-home-inspector-name",
         ] {
-            assert!(skin.css.contains(region), "missing scrapbook typography region: {region}");
+            assert!(
+                skin.css.contains(region),
+                "missing scrapbook typography region: {region}"
+            );
         }
         assert!(skin.css.contains("font-family: \"Caveat\""));
         assert!(skin.css.contains("font-family: \"Patrick Hand\""));
-        assert!(!skin.css.contains("font-family: \"Poppins\""),
-            "scrapbook may not revert to the old font");
+        assert!(
+            !skin.css.contains("font-family: \"Poppins\""),
+            "scrapbook may not revert to the old font"
+        );
         for font in ["Caveat-Variable.ttf", "PatrickHand-Regular.ttf"] {
-            assert!(root.join("scrapbook/fonts").join(font).is_file(),
-                "missing bundled scrapbook font {font}");
+            assert!(
+                root.join("scrapbook/fonts").join(font).is_file(),
+                "missing bundled scrapbook font {font}"
+            );
         }
         for asset in [
-            "paper.svg", "cork.svg", "washi.svg", "leaves.svg",
-            "torn-gold.svg", "torn-lilac.svg", "torn-cream.svg",
-            "washi-pink.svg", "grid-paper.svg", "doodle-rays.svg",
-            "camera-sticker.svg", "leaf-corner.svg", "pin.svg", "tape-strip.svg",
+            "paper.svg",
+            "cork.svg",
+            "washi.svg",
+            "leaves.svg",
+            "torn-gold.svg",
+            "torn-lilac.svg",
+            "torn-cream.svg",
+            "washi-pink.svg",
+            "grid-paper.svg",
+            "doodle-rays.svg",
+            "camera-sticker.svg",
+            "leaf-corner.svg",
+            "pin.svg",
+            "tape-strip.svg",
         ] {
             assert!(
                 root.join("scrapbook/assets").join(asset).is_file(),

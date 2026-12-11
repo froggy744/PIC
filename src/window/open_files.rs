@@ -422,7 +422,10 @@ mod window_tests {
     /// `<directory>/photos/b.jpg` (beside a.jpg and c.jpg) opened in the
     /// viewer, as `connect_open` does on a cold start: the paths arrive
     /// before the window is mapped.
-    fn outside_photo_window(app_id: &str, name: &str) -> (adw::ApplicationWindow, std::path::PathBuf) {
+    fn outside_photo_window(
+        app_id: &str,
+        name: &str,
+    ) -> (adw::ApplicationWindow, std::path::PathBuf) {
         adw::init().unwrap();
         let app = adw::Application::builder().application_id(app_id).build();
         app.register(None::<&gio::Cancellable>).unwrap();

@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use crate::operation_outcome::FileOutcome;
 use anyhow::{Context, Result};
 use image::RgbaImage;
-use crate::operation_outcome::FileOutcome;
 
 use super::model::EditRecipe;
 
@@ -56,7 +56,10 @@ impl ExportFormat {
 }
 
 pub fn recipe_is_edited(recipe: &str, path: &str) -> bool {
-    let is_raw = crate::image_format::uses(std::path::Path::new(path), crate::image_format::DecoderKind::Raw);
+    let is_raw = crate::image_format::uses(
+        std::path::Path::new(path),
+        crate::image_format::DecoderKind::Raw,
+    );
     !EditRecipe::decode_for_photo(recipe, is_raw).is_default()
 }
 
@@ -291,7 +294,11 @@ pub struct BatchExportOutcome {
 
 impl BatchExportOutcome {
     /// Count one exported photo and where its pixels came from.
-    pub fn record_export(&mut self, job: &ExportJob, provenance: &crate::thumbnail::SourceProvenance) {
+    pub fn record_export(
+        &mut self,
+        job: &ExportJob,
+        provenance: &crate::thumbnail::SourceProvenance,
+    ) {
         self.exported += 1;
         if provenance.is_camera_jpeg_fallback() {
             self.camera_jpeg_fallbacks.push(job.source_path.clone());
@@ -708,21 +715,57 @@ where
 {
     if workers <= 1 || jobs.len() <= 1 {
         if !replace_existing {
-            return run_batch_export(jobs, folder, max_edge, quality, format,
-                render, on_progress, cancel);
+            return run_batch_export(
+                jobs,
+                folder,
+                max_edge,
+                quality,
+                format,
+                render,
+                on_progress,
+                cancel,
+            );
         }
-        return run_batch_export_with_overwrite(jobs, folder, max_edge, quality, format,
-            replace_existing, render, on_progress, cancel);
+        return run_batch_export_with_overwrite(
+            jobs,
+            folder,
+            max_edge,
+            quality,
+            format,
+            replace_existing,
+            render,
+            on_progress,
+            cancel,
+        );
     }
-    run_batch_export_with_workers_and_overwrite_reported(jobs, folder, max_edge, quality, format,
-        workers, replace_existing, render, on_progress, |_, _, _| {}, cancel)
+    run_batch_export_with_workers_and_overwrite_reported(
+        jobs,
+        folder,
+        max_edge,
+        quality,
+        format,
+        workers,
+        replace_existing,
+        render,
+        on_progress,
+        |_, _, _| {},
+        cancel,
+    )
 }
 
 /// The same export pipeline with outcomes emitted at the point each job settles.
 pub fn run_batch_export_with_workers_and_overwrite_reported<F, R, P, Q>(
-    jobs: &[ExportJob], folder: &Path, max_edge: u32, quality: u8, format: ExportFormat,
-    workers: usize, replace_existing: bool, render: F, mut on_progress: P,
-    mut on_file: Q, cancel: Option<&AtomicBool>,
+    jobs: &[ExportJob],
+    folder: &Path,
+    max_edge: u32,
+    quality: u8,
+    format: ExportFormat,
+    workers: usize,
+    replace_existing: bool,
+    render: F,
+    mut on_progress: P,
+    mut on_file: Q,
+    cancel: Option<&AtomicBool>,
 ) -> BatchExportOutcome
 where
     F: Fn(&ExportJob) -> Result<R> + Sync,
@@ -794,17 +837,29 @@ where
             match result {
                 Ok(provenance) => {
                     outcome.record_export(&jobs[index], &provenance);
-                    on_file(destinations[index].clone().unwrap_or_default(), FileOutcome::Exported, String::new());
+                    on_file(
+                        destinations[index].clone().unwrap_or_default(),
+                        FileOutcome::Exported,
+                        String::new(),
+                    );
                 }
                 Err(None) => {
-                    on_file(PathBuf::from(&jobs[index].source_path), FileOutcome::Skipped, "Source missing".into());
+                    on_file(
+                        PathBuf::from(&jobs[index].source_path),
+                        FileOutcome::Skipped,
+                        "Source missing".into(),
+                    );
                     outcome.skipped += 1;
                     outcome
                         .errors
                         .push(format!("skipped (missing): {}", jobs[index].source_path));
                 }
                 Err(Some(error)) => {
-                    on_file(PathBuf::from(&jobs[index].source_path), FileOutcome::Failed, error.clone());
+                    on_file(
+                        PathBuf::from(&jobs[index].source_path),
+                        FileOutcome::Failed,
+                        error.clone(),
+                    );
                     outcome.failed += 1;
                     outcome.errors.push(error);
                 }
@@ -889,11 +944,22 @@ mod tests {
             Ok(RenderedExport { image, provenance })
         };
 
-        let outcome =
-            run_batch_export(&jobs, &out, 0, 90, ExportFormat::Jpeg, render, |_, _, _, _| {}, None);
+        let outcome = run_batch_export(
+            &jobs,
+            &out,
+            0,
+            90,
+            ExportFormat::Jpeg,
+            render,
+            |_, _, _, _| {},
+            None,
+        );
 
         assert_eq!((outcome.exported, outcome.failed), (2, 1));
-        assert_eq!(outcome.camera_jpeg_fallbacks, vec![jobs[0].source_path.clone()]);
+        assert_eq!(
+            outcome.camera_jpeg_fallbacks,
+            vec![jobs[0].source_path.clone()]
+        );
         assert_eq!(
             outcome.camera_jpeg_summary().as_deref(),
             Some("1 RAW photo exported from its camera JPEG (RAW sensor data not supported)")
@@ -908,19 +974,49 @@ mod tests {
         let source = folder.join("source.jpg");
         std::fs::write(&source, b"source").unwrap();
         let jobs = [
-            ExportJob::from_record(source.to_string_lossy().into_owned(), 0, String::new(), 2, 2, "good.jpg"),
-            ExportJob::from_record(folder.join("missing.jpg").to_string_lossy().into_owned(), 0, String::new(), 2, 2, "missing.jpg"),
+            ExportJob::from_record(
+                source.to_string_lossy().into_owned(),
+                0,
+                String::new(),
+                2,
+                2,
+                "good.jpg",
+            ),
+            ExportJob::from_record(
+                folder.join("missing.jpg").to_string_lossy().into_owned(),
+                0,
+                String::new(),
+                2,
+                2,
+                "missing.jpg",
+            ),
         ];
         let out = folder.join("out");
         std::fs::create_dir_all(&out).unwrap();
         let mut files = Vec::new();
-        let result = run_batch_export_with_workers_and_overwrite_reported(&jobs, &out, 0, 90,
-            ExportFormat::Jpeg, 2, false,
-            |_| Ok(RgbaImage::from_pixel(2, 2, image::Rgba([1,2,3,255]))),
-            |_,_,_,_| {}, |path,outcome,reason| files.push((path,outcome,reason)), None);
-        assert_eq!((result.exported,result.skipped,result.failed), (1,1,0));
-        assert!(files.iter().any(|(path,status,_)| path == &out.join("good.jpg") && *status == FileOutcome::Exported));
-        assert!(files.iter().any(|(path,status,reason)| path == &folder.join("missing.jpg") && *status == FileOutcome::Skipped && !reason.is_empty()));
+        let result = run_batch_export_with_workers_and_overwrite_reported(
+            &jobs,
+            &out,
+            0,
+            90,
+            ExportFormat::Jpeg,
+            2,
+            false,
+            |_| Ok(RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]))),
+            |_, _, _, _| {},
+            |path, outcome, reason| files.push((path, outcome, reason)),
+            None,
+        );
+        assert_eq!((result.exported, result.skipped, result.failed), (1, 1, 0));
+        assert!(files
+            .iter()
+            .any(|(path, status, _)| path == &out.join("good.jpg")
+                && *status == FileOutcome::Exported));
+        assert!(files
+            .iter()
+            .any(|(path, status, reason)| path == &folder.join("missing.jpg")
+                && *status == FileOutcome::Skipped
+                && !reason.is_empty()));
         std::fs::remove_dir_all(folder).ok();
     }
 
@@ -987,7 +1083,10 @@ mod tests {
     #[test]
     fn recipe_detection_uses_edit_recipe_defaults() {
         assert!(!recipe_is_edited("", "/photos/a.jpg"));
-        assert!(!recipe_is_edited(&EditRecipe::default().encode(), "/photos/a.jpg"));
+        assert!(!recipe_is_edited(
+            &EditRecipe::default().encode(),
+            "/photos/a.jpg"
+        ));
         let mut recipe = EditRecipe::default();
         recipe.exposure = 0.5;
         assert!(recipe_is_edited(&recipe.encode(), "/photos/a.jpg"));
@@ -1894,8 +1993,9 @@ mod tests {
             i64::from(display_height),
             "raw.NEF",
         );
-        let expected =
-            render_job(&job).expect("RAW viewer decode and CPU Edit rendering must succeed").image;
+        let expected = render_job(&job)
+            .expect("RAW viewer decode and CPU Edit rendering must succeed")
+            .image;
         assert!(
             expected.width().min(expected.height()) >= 1500,
             "RAW Export appears to have used a small thumbnail: {}x{}",

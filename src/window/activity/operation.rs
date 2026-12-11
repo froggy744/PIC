@@ -116,7 +116,11 @@ impl ActivityState {
     }
 
     /// Add a saved report or failure of the open library, read at open time.
-    pub(in crate::window) fn restore(&self, reports: Vec<super::ActivityResult>, failures: Vec<super::FailureRecord>) {
+    pub(in crate::window) fn restore(
+        &self,
+        reports: Vec<super::ActivityResult>,
+        failures: Vec<super::FailureRecord>,
+    ) {
         {
             let mut manager = self.manager.borrow_mut();
             for report in reports {
@@ -408,11 +412,14 @@ impl Operation {
     /// One file's outcome. A failed outcome also becomes a failure record,
     /// its kind judged from the reason.
     pub fn file(&self, path: PathBuf, outcome: FileOutcome, reason: String) {
-        let failed = self
-            .state
-            .manager
-            .borrow_mut()
-            .record_file(self.id, ReportFile { path, outcome, reason });
+        let failed = self.state.manager.borrow_mut().record_file(
+            self.id,
+            ReportFile {
+                path,
+                outcome,
+                reason,
+            },
+        );
         self.state.changed(if failed {
             ActivityChange::Structure
         } else {
@@ -485,8 +492,10 @@ impl Drop for Operation {
             .operation(self.id)
             .map(|operation| operation.label.clone())
             .unwrap_or_default();
-        self.state
-            .finish_operation(self.id, &format!("{label} · interrupted before it finished"));
+        self.state.finish_operation(
+            self.id,
+            &format!("{label} · interrupted before it finished"),
+        );
     }
 }
 
@@ -512,13 +521,19 @@ mod tests {
         let stopped_scan = Rc::new(Cell::new(false));
         let scan = state.begin(OperationKind::LibraryRefresh, "Refreshing", None);
         let flag = stopped_scan.clone();
-        scan.set_stop(Some("Stopping refresh…"), Some(Rc::new(move || flag.set(true))));
+        scan.set_stop(
+            Some("Stopping refresh…"),
+            Some(Rc::new(move || flag.set(true))),
+        );
 
         state.stop(first.id());
         let second = state.begin(OperationKind::Export, "Exporting photos", Some(1));
         second.set_stop(None, None);
 
-        assert!(first_token.load(Ordering::SeqCst), "a new operation must not undo Stop");
+        assert!(
+            first_token.load(Ordering::SeqCst),
+            "a new operation must not undo Stop"
+        );
         assert!(!second.cancel_token().load(Ordering::SeqCst));
         assert!(!scan.cancel_token().load(Ordering::SeqCst) && !stopped_scan.get());
         assert_eq!(state.stop_offer(first.id()), Some(false));
@@ -552,8 +567,15 @@ mod tests {
         drop(dropped);
         let manager = state.manager();
         assert!(manager.operation(id).is_none());
-        let result = manager.results(Path::new("")).into_iter().find(|result| result.id == id).unwrap();
-        assert_eq!(result.label, "Importing photos · interrupted before it finished");
+        let result = manager
+            .results(Path::new(""))
+            .into_iter()
+            .find(|result| result.id == id)
+            .unwrap();
+        assert_eq!(
+            result.label,
+            "Importing photos · interrupted before it finished"
+        );
     }
 
     #[test]
@@ -561,7 +583,11 @@ mod tests {
         let state = state("/libraries/one.db");
         let export = state.begin(OperationKind::Export, "Exporting photos", Some(2));
         state.switch_library(PathBuf::from("/libraries/two.db"));
-        export.fail("/photos/a.jpg".into(), "disk full".into(), FailureKind::Processing);
+        export.fail(
+            "/photos/a.jpg".into(),
+            "disk full".into(),
+            FailureKind::Processing,
+        );
         let id = export.id();
         export.finish("Export failed — 1 failed");
 
@@ -581,9 +607,16 @@ mod tests {
         scan.finish("Library refresh complete · 3 photos updated");
         state.set_preparing(true);
         state.set_preparing_status("Refreshing Trips…");
-        assert_eq!(state.preparing().status.as_deref(), Some("Refreshing Trips…"));
+        assert_eq!(
+            state.preparing().status.as_deref(),
+            Some("Refreshing Trips…")
+        );
 
-        state.finish_preparing(OperationKind::LibraryRefresh, "Library refresh", "No library folders to refresh");
+        state.finish_preparing(
+            OperationKind::LibraryRefresh,
+            "Library refresh",
+            "No library folders to refresh",
+        );
 
         let manager = state.manager();
         let results = manager.results(Path::new(""));

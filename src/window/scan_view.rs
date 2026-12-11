@@ -300,9 +300,10 @@ impl ScanView {
                     .and_then(|name| name.to_str())
                     .unwrap_or_else(|| root.to_str().unwrap_or("folder"));
                 let (activity_name, activity_operation) = match job.kind {
-                    Some(ScanJobKind::Import) => {
-                        (format!("Importing {folder_name}"), super::activity::OperationKind::Import)
-                    }
+                    Some(ScanJobKind::Import) => (
+                        format!("Importing {folder_name}"),
+                        super::activity::OperationKind::Import,
+                    ),
                     Some(ScanJobKind::Maintenance) => (
                         "Creating previews".to_owned(),
                         super::activity::OperationKind::ThumbnailGeneration,

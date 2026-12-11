@@ -565,11 +565,9 @@ mod tests {
         window.set_child(Some(&toolbar));
         window.present();
 
-        for (id, expected) in [
-            ("Cyberpunk", "#4a6a80"),
-            ("OLED", "#6b7a88"),
-            ("iDark", "#bec0c5"),
-        ] {
+        // Cyberpunk, OLED, Premium Studio and ww were here until their
+        // folders were removed (October 2026).
+        for (id, expected) in [("iDark", "#bec0c5")] {
             engine.activate(themes.iter().find(|theme| theme.id == id).unwrap());
             settle_glow_preview();
             let expected = gdk::RGBA::parse(expected).unwrap();
@@ -579,12 +577,7 @@ mod tests {
             }
         }
 
-        for (id, expected) in [
-            ("Premium Studio", "#ededf0"),
-            ("grey", "#d8d8d8"),
-            ("lars", "#ff9c00"),
-            ("ww", "#ffd700"),
-        ] {
+        for (id, expected) in [("grey", "#d8d8d8"), ("lars", "#ff9c00")] {
             engine.activate(themes.iter().find(|theme| theme.id == id).unwrap());
             settle_glow_preview();
             let expected = gdk::RGBA::parse(expected).unwrap();

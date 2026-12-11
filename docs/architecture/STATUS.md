@@ -25,9 +25,48 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-11)
 
-Nothing is in progress. Merged on 2026-12-11 (archived in [`STATUS-completed.md`](STATUS-completed.md), "Merged 2026-12-11"): Print at the chosen size, left title buttons (#297), the Terminal theme's green marks, theme colour seams and `cargo fmt`. `main` is the only branch, local and on GitHub. Round nine (Activity and notifications, candidates 55-61) is **closed**: all seven merged on 2026-12-09 as the fast-forward of `feature/background-activity-system` to `155f59d2`; their write-ups are in the archive. Round ten is not started.
+**In progress: round ten, appearance themes (owner asked, 2026-12-11).** Stage 0 and candidate 62 are done on `feature/theme-manifest` and wait for the owner's review; not merged. Candidates 63-66 wait for an explicit request. See "Round ten" below.
+
+Before round ten nothing was in progress. Merged on 2026-12-11 (archived in [`STATUS-completed.md`](STATUS-completed.md), "Merged 2026-12-11"): Print at the chosen size, left title buttons (#297), the Terminal theme's green marks, theme colour seams and `cargo fmt`. `main` is the only branch, local and on GitHub. Round nine (Activity and notifications, candidates 55-61) is **closed**: all seven merged on 2026-12-09 as the fast-forward of `feature/background-activity-system` to `155f59d2`; their write-ups are in the archive. Round ten is not started.
 
 **Current phase (owner, 2026-12-09): release stability.** Real-world testing, memory stability and measurable performance improvements. Investigate confirmed problems only; no speculative abstractions, unnecessary refactoring or UI redesign. Preserve all existing architecture decisions. Every architecture candidate below stays parked until the owner explicitly asks for it by number; do not start a new review round.
+
+## Round ten (2026-12-11): appearance themes
+
+Review: `mattpocock-skills:improve-codebase-architecture` on themes (report in the session, not in the repo). Owner's terms for the work: Stage 0 and candidate 62 only; keep the look of all 30 themes, user-installed themes and saved preferences; no CSS priority redesign; iDark stays the base; 51 and 54 stay closed; no speculative abstractions; feature branch, no merge without approval.
+
+| # | Candidate | Strength | State | Branch | Owning modules |
+|---|---|---|---|---|---|
+| 62 | Theme manifest: theme behaviour from the header, pure activation plan | Strong | done, waiting for owner review | `feature/theme-manifest` | `src/css/theme_discovery.rs`, `src/window/theme.rs`, `src/settings.rs` (picker), `themes/*/theme.css` headers |
+| 63 | One named ladder for every CSS provider priority | Worth exploring | not started (overlaps parked 51) | | `src/css/mod.rs`, `src/window/theme.rs`, `src/library_home.rs`, `src/albums/view.rs` |
+| 64 | Theme families: one shared stylesheet, a palette per theme (Christmas, template clones) | Worth exploring | not started | | `themes/christmas-*`, template-clone themes |
+| 65 | One "theme applied" event for code that bakes theme colours | Worth exploring | not started | | `src/window/theme.rs`, `src/albums/coverflow.rs`, `src/library_home.rs`, `src/edit/draw_ui.rs`, `src/settings.rs` |
+| 66 | A neutral base instead of iDark under every theme | Speculative | not started (owner: iDark stays the base for now) | | `themes/iDark`, `src/window/theme.rs` |
+
+### Stage 0: confirmed small defects
+
+- Ignored test `affected_themes_color_the_edit_toolbar` unwrapped the removed Cyberpunk, OLED, Premium Studio and ww folders and panicked; now checks iDark, grey and lars (passes).
+- `ThemeEngine::active_is_dark` rescanned and re-read every stylesheet on each call (also in the dark-notify handler); it now reads the activated flag. `theme_engine_with_no_themes_stays_inert` checks it survives the folder's removal (red with the old body).
+- snowleopard (`theme-v2.css`) and GbandV2 (`Aqua-GarageBand-theme-v2.css`) loaded only through the single-stylesheet fallback; renamed to `theme.css`, content unchanged; snowleopard's stray `theme.css.bak` (an older copy, in git history) removed.
+- `docs/THEMES.md`: shipped list (7 removed folders listed, 9 real ones missing) and the priority table (+16 and most +5/+8 providers missing) corrected.
+- The dead ids PIC, PIC2, Cyberpunk and OLED in the +3 list: investigated, not removed. PIC/PIC2 were renamed to PIC-Default and Cyberpunk/OLED deleted on 2026-10-16 (`a88e792c`, `bfedc92d`), so users may keep custom folders with those names; they now live in `legacy_defaults` (62). A saved `PIC2` selection already falls back to `standard`; no alias was added.
+- Not a defect: the review said aqua and apperture carry unreachable traffic-light CSS. They only mention it in comments.
+
+### 62 · Theme manifest (done on `feature/theme-manifest`)
+
+- **Manifest.** `ThemeManifest` (`css/theme_discovery.rs`) on every `DiscoveredTheme` (with the stylesheet `path`): dark, colour scheme, base, window controls, corner style, plus the new header keys `layer` (`overlay` +1, `above-editor` +3, `above-library` +7: the old offsets), `features` (`scrapbook`, `own-screensaver-style`) and `picker-group`/`picker-order`. Every shipped header states them.
+- **Legacy compatibility.** A header without those keys gets `legacy_defaults(id)`: exactly the old id lists (scrapbook +7; PIC, PIC2, PIC-Default, PIC-Dark, Terminal, Monochrome-Studio, windows old, Cyberpunk, OLED, iDark +3; Terminal's own screensaver style; Main and Christmas picker sections). Stated keys win; unknown values warn and fall back.
+- **Plan.** `activation_plan(theme, base_id)` (`window/theme.rs`) decides overlay priority (none for the selected base unless its layer is not `overlay`: iDark +3, as before), chrome (dark / light / follow desktop), icon, corner style, window controls and features. `ThemeEngine::activate` carries it out; `active_features()` serves the screensaver.
+- **Callers moved off folder ids:** overlay priority and the iDark copy, Scrapbook decorations (`SCRAPBOOK_ACTIVE`), the Settings > Themes sections and order, the screensaver's Terminal style (`open(.., own_style)`; the saved key stays `screensaver-terminal-style`).
+- **Asset loading.** Every theme loads from its stylesheet path (string fallback if the file is gone), replacing `loads_theme_assets_from_folder`. Behaviour difference: a custom theme with relative `url(...)` now resolves it against its folder.
+- **Left as they are (not activation):** `register_scrapbook_fonts` (`main.rs`, registers the scrapbook fonts at startup for every theme), `draw_ui.rs` reading the `pic_draw_tool_icon` colour (a CSS colour seam, theme-owned), `DEFAULT_THEME_ID` and `standard` sorted first in discovery.
+- **Headless tests:** `every_shipped_theme_activates_as_before_theme_manifests` (all 30 against a frozen copy of the old decision code; fails when Terminal's `features` is changed), `custom_themes_with_missing_or_legacy_metadata_plan_safely` (no header, legacy names, stated overrides, junk values, base themes, a non-`theme.css` stylesheet), `shipped_themes_state_their_manifest` (keys stated, equal to the legacy table, picker sections). 41 headless theme tests pass.
+- **Rendered verification.** New display test `window::theme_baseline_tests::theme_appearance_baseline`, run per theme by `scripts/test-theme-baseline.sh`, compared by `scripts/compare-theme-baseline.py`. It renders Library home, Albums, the grid, the viewer, the editor and Settings and records the activation state (colour scheme, dark, corner class, window-control side and header, Scrapbook decorations) and the picker order, in three configurations per theme: `startup` (light desktop, Balanced, controls right), `dark` (`ADW_DEBUG_COLOR_SCHEME=prefer-dark`, Square, controls left), `switch` (started in `standard`, or PIC-Dark for standard, and switched in Settings > Themes; Rounded). Private HOME/XDG per run; cursor blink, animations, overlay scrollbars and hover are switched off so frames repeat (four themes ×3 configurations twice: pixel-identical).
+  - All 30 themes, old (a worktree at `0796672d`) vs new: 686 of 690 files identical. The four others (aqua dark Home and Albums, nord Home, scrapbook switch state) were reruns' noise: two more runs each of old and new were byte-identical to each other and to the new run (focus/hover timing in the first old run; the follow-desktop `dark` flag read before the switch).
+  - Custom and legacy themes, old vs new: an `OLED` folder (PIC-Dark's stylesheet, no new keys), a header-less theme in `style.css`, and scrapbook, Terminal, PIC-Default, iDark, christmas-frost and standard with the new keys removed (legacy path): 183 of 184 identical; the one other is the same follow-desktop `dark` flag before the switch, this time in the old run.
+  - Intermittent: about one run in 50 exits 1 without a panic or test result (apperture and OLED `switch`, PIC-Default `switch` earlier), on old and new code alike; the script retries once and all passed. Not investigated.
+- **Display tests run:** `affected_themes_color_the_edit_toolbar`, `theme_engine_with_no_themes_stays_inert`, `windows_old_edit_toolbar_uses_readable_beveled_controls` pass. `theme_engine_survives_rapid_switching_rescans_and_deletions` fails on `main` too (same assertion: its first `select` is of the already-active theme, which saves nothing); not investigated.
+- **Not covered:** Wayland, HiDPI, traffic-light window controls (no shipped theme uses them), the real desktop's dark preference (Xvfb uses libadwaita's debug variable), the screensaver dialog itself (its flag is covered by the plan test).
 
 ## Parked candidates
 

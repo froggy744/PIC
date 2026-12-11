@@ -501,14 +501,9 @@ pub fn build(
     }
 
     // The canvas presets share a compact row under orientation and scaling.
-    let aspect = gtk::DropDown::from_strings(&["Square 1:1", "4:3", "3:2", "16:9", "Custom"]);
-    aspect.set_selected(match project.borrow().aspect {
-        AspectRatio::Square => 0,
-        AspectRatio::FourThree => 1,
-        AspectRatio::ThreeTwo => 2,
-        AspectRatio::SixteenNine => 3,
-        AspectRatio::Custom => 4,
-    });
+    let aspect_labels = AspectRatio::CHOICES.map(AspectRatio::label);
+    let aspect = gtk::DropDown::from_strings(&aspect_labels);
+    aspect.set_selected(index_for_aspect(project.borrow().aspect));
     aspect.set_tooltip_text(Some("Canvas aspect ratio"));
     let (background, background_swatches) = colour_swatch_picker(&[
         ("White background", "collage-swatch-white"),
@@ -1142,23 +1137,17 @@ fn labelled_control_row(label_text: &str, control: &impl IsA<gtk::Widget>) -> gt
 }
 
 fn aspect_for_index(index: u32) -> AspectRatio {
-    match index {
-        0 => AspectRatio::Square,
-        1 => AspectRatio::FourThree,
-        2 => AspectRatio::ThreeTwo,
-        3 => AspectRatio::SixteenNine,
-        _ => AspectRatio::Custom,
-    }
+    AspectRatio::CHOICES
+        .get(index as usize)
+        .copied()
+        .unwrap_or(AspectRatio::Custom)
 }
 
 fn index_for_aspect(aspect: AspectRatio) -> u32 {
-    match aspect {
-        AspectRatio::Square => 0,
-        AspectRatio::FourThree => 1,
-        AspectRatio::ThreeTwo => 2,
-        AspectRatio::SixteenNine => 3,
-        AspectRatio::Custom => 4,
-    }
+    AspectRatio::CHOICES
+        .iter()
+        .position(|choice| *choice == aspect)
+        .unwrap_or(AspectRatio::CHOICES.len() - 1) as u32
 }
 
 fn background_for_index(index: usize) -> Background {
@@ -2077,14 +2066,30 @@ fn choose_export_path(
     }
 
     // Long-edge size presets; the render clamps to the collage aspect.
-    let labels = EXPORT_SIZES.map(|(label, _)| label);
+    // A paper canvas is offered at its sheet size, 300 DPI, and starts there.
+    let paper = project.borrow().aspect.print_size();
+    let sizes: Vec<(String, u32)> = paper
+        .map(|(name, edge)| (format!("{name} at 300 DPI ({edge} px)"), edge))
+        .into_iter()
+        .chain(
+            EXPORT_SIZES
+                .iter()
+                .map(|(label, edge)| (label.to_string(), *edge)),
+        )
+        .collect();
+    let labels = sizes
+        .iter()
+        .map(|(label, _)| label.as_str())
+        .collect::<Vec<_>>();
     let size = gtk::DropDown::from_strings(&labels);
-    size.set_selected(
-        EXPORT_SIZES
+    size.set_selected(if paper.is_some() {
+        0
+    } else {
+        sizes
             .iter()
             .position(|(_, edge)| *edge == choice.max_edge)
-            .unwrap_or(1) as u32,
-    );
+            .unwrap_or(1) as u32
+    });
     grid.attach(&grid_label("Size"), 0, 2, 1, 1);
     grid.attach(&size, 1, 2, 1, 1);
 
@@ -2112,7 +2117,7 @@ fn choose_export_path(
             let choice = ExportChoice {
                 png: png_toggle.is_active(),
                 jpeg_quality: quality_scale.value().round().clamp(60.0, 100.0) as u8,
-                max_edge: EXPORT_SIZES
+                max_edge: sizes
                     .get(size.selected() as usize)
                     .map_or(3840, |(_, edge)| *edge),
             };

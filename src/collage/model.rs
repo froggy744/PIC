@@ -129,17 +129,121 @@ pub enum AspectRatio {
     FourThree,
     ThreeTwo,
     SixteenNine,
+    /// ISO paper sizes share the 1:√2 shape; each is its own choice so the
+    /// canvas says which sheet it is printed on.
+    A5,
+    A4,
+    A3,
+    UsLetter,
+    UsLegal,
+    UsTabloid,
     Custom,
 }
 
 impl AspectRatio {
-    pub fn value(self) -> f32 {
+    /// Every choice in the order the Aspect ratio list shows it.
+    pub const CHOICES: [AspectRatio; 11] = [
+        AspectRatio::Square,
+        AspectRatio::FourThree,
+        AspectRatio::ThreeTwo,
+        AspectRatio::SixteenNine,
+        AspectRatio::A5,
+        AspectRatio::A4,
+        AspectRatio::A3,
+        AspectRatio::UsLetter,
+        AspectRatio::UsLegal,
+        AspectRatio::UsTabloid,
+        AspectRatio::Custom,
+    ];
+
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Square => 1.0,
-            Self::FourThree => 4.0 / 3.0,
-            Self::ThreeTwo => 3.0 / 2.0,
-            Self::SixteenNine => 16.0 / 9.0,
-            Self::Custom => 1.0,
+            Self::Square => "Square 1:1",
+            Self::FourThree => "4:3",
+            Self::ThreeTwo => "3:2",
+            Self::SixteenNine => "16:9",
+            Self::A5 => "A5 (148 × 210 mm)",
+            Self::A4 => "A4 (210 × 297 mm)",
+            Self::A3 => "A3 (297 × 420 mm)",
+            Self::UsLetter => "US Letter (8.5 × 11 in)",
+            Self::UsLegal => "US Legal (8.5 × 14 in)",
+            Self::UsTabloid => "US Tabloid (11 × 17 in)",
+            Self::Custom => "Custom",
+        }
+    }
+
+    /// The long side over the short side.
+    pub fn value(self) -> f32 {
+        match self.paper_inches() {
+            Some((long, short)) => long / short,
+            None => match self {
+                Self::FourThree => 4.0 / 3.0,
+                Self::ThreeTwo => 3.0 / 2.0,
+                Self::SixteenNine => 16.0 / 9.0,
+                _ => 1.0,
+            },
+        }
+    }
+
+    /// A paper sheet's long and short side in inches.
+    fn paper_inches(self) -> Option<(f32, f32)> {
+        const MM: f32 = 1.0 / 25.4;
+        match self {
+            Self::A5 => Some((210.0 * MM, 148.0 * MM)),
+            Self::A4 => Some((297.0 * MM, 210.0 * MM)),
+            Self::A3 => Some((420.0 * MM, 297.0 * MM)),
+            Self::UsLetter => Some((11.0, 8.5)),
+            Self::UsLegal => Some((14.0, 8.5)),
+            Self::UsTabloid => Some((17.0, 11.0)),
+            _ => None,
+        }
+    }
+
+    /// For a paper size, its name and long edge in pixels at 300 DPI.
+    pub fn print_size(self) -> Option<(&'static str, u32)> {
+        let (long, _) = self.paper_inches()?;
+        let name = match self {
+            Self::A5 => "A5",
+            Self::A4 => "A4",
+            Self::A3 => "A3",
+            Self::UsLetter => "US Letter",
+            Self::UsLegal => "US Legal",
+            _ => "US Tabloid",
+        };
+        Some((name, (long * 300.0).round() as u32))
+    }
+}
+
+#[cfg(test)]
+mod aspect_tests {
+    use super::AspectRatio;
+
+    #[test]
+    fn paper_sizes_have_their_sheet_shape_and_print_size() {
+        for paper in [AspectRatio::A5, AspectRatio::A4, AspectRatio::A3] {
+            assert!((paper.value() - 2f32.sqrt()).abs() < 0.005, "{paper:?}");
+        }
+        assert!((AspectRatio::UsLetter.value() - 11.0 / 8.5).abs() < 1e-6);
+        assert!((AspectRatio::UsLegal.value() - 14.0 / 8.5).abs() < 1e-6);
+        assert!((AspectRatio::UsTabloid.value() - 17.0 / 11.0).abs() < 1e-6);
+        assert_eq!(AspectRatio::A4.print_size(), Some(("A4", 3508)));
+        assert_eq!(AspectRatio::A3.print_size(), Some(("A3", 4961)));
+        assert_eq!(AspectRatio::A5.print_size(), Some(("A5", 2480)));
+        assert_eq!(
+            AspectRatio::UsLetter.print_size(),
+            Some(("US Letter", 3300))
+        );
+        assert_eq!(
+            AspectRatio::UsTabloid.print_size(),
+            Some(("US Tabloid", 5100))
+        );
+        assert_eq!(AspectRatio::SixteenNine.print_size(), None);
+        // Every choice is listed once.
+        for (index, choice) in AspectRatio::CHOICES.iter().enumerate() {
+            assert_eq!(
+                AspectRatio::CHOICES.iter().position(|c| c == choice),
+                Some(index)
+            );
         }
     }
 }

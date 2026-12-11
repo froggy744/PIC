@@ -6,6 +6,7 @@ use adw::prelude::*;
 use gtk4 as gtk;
 use libadwaita as adw;
 
+use super::commands::{CollageCommand, CollageHistory, Effect};
 use super::model::{
     AspectRatio, Background, CollageOrientation, CollageProject, LayoutKind, PhotoBorder,
 };
@@ -141,6 +142,19 @@ struct PreviewFrame {
 struct TileHooks {
     /// Opens the photo editor for a library photo id.
     open_edit: Rc<dyn Fn(i64)>,
+    /// Where tile gestures send their collage commands.
+    commands: CommandSlot,
+}
+
+/// The editor's one way to change the collage (filled once the controls
+/// exist): run a command, record it for Undo, redraw what it says.
+type CommandSlot = Rc<RefCell<Option<Rc<dyn Fn(CollageCommand)>>>>;
+
+fn send(slot: &CommandSlot, command: CollageCommand) {
+    let run = slot.borrow().clone();
+    if let Some(run) = run {
+        run(command);
+    }
 }
 
 pub struct CollageEditor {
@@ -148,8 +162,12 @@ pub struct CollageEditor {
     project: Rc<RefCell<CollageProject>>,
     canvas: gtk::Fixed,
     frames: Rc<RefCell<Vec<PreviewFrame>>>,
-    status: gtk::Label,
     hooks: TileHooks,
+    history: Rc<RefCell<CollageHistory>>,
+    /// Shows the project in the controls and redraws what an effect says.
+    after_change: Rc<dyn Fn(Effect)>,
+    /// Undo (false) or Redo (true); false when there was nothing to do.
+    step_history: Rc<dyn Fn(bool) -> bool>,
     saved_photo_id: Rc<Cell<Option<i64>>>,
 }
 
@@ -164,10 +182,19 @@ impl CollageEditor {
     }
 
     pub fn set_photos(&self, photos: Vec<crate::photo_object::PhotoObject>) {
+        self.history.borrow_mut().checkpoint(&self.project.borrow());
         self.project.borrow_mut().set_photos(photos);
-        self.status
-            .set_text(&photo_count_text(self.project.borrow().items.len()));
-        refresh_preview(&self.canvas, &self.frames, &self.project, &self.hooks);
+        (self.after_change)(Effect::Tiles);
+    }
+
+    /// Ctrl+Z in the collage. False when there is nothing to undo.
+    pub fn undo(&self) -> bool {
+        (self.step_history)(false)
+    }
+
+    /// Ctrl+Shift+Z or Ctrl+Y in the collage.
+    pub fn redo(&self) -> bool {
+        (self.step_history)(true)
     }
 
     /// Serialized draft snapshot for persistence (see DRAFT_SETTING_KEY).
@@ -181,6 +208,10 @@ impl CollageEditor {
     /// returning from the photo editor) and redraw the preview.
     pub fn refresh_photo_metadata(&self, photos: &[crate::photo_object::PhotoObject]) {
         self.project.borrow_mut().refresh_photo_metadata(photos);
+        // Undo must not bring back a photo's old edits.
+        for snapshot in self.history.borrow_mut().snapshots_mut() {
+            snapshot.refresh_photo_metadata(photos);
+        }
         rebuild_preview(&self.canvas, &self.frames, &self.project, &self.hooks);
     }
 }
@@ -215,8 +246,14 @@ pub fn build(
     let saved_photo_id = Rc::new(Cell::new(
         draft.as_ref().and_then(|draft| draft.saved_photo_id),
     ));
+    let commands: CommandSlot = Rc::new(RefCell::new(None));
+    let history = Rc::new(RefCell::new(CollageHistory::default()));
+    // True while the controls are set from the project: their own signals
+    // must not send commands back.
+    let syncing = Rc::new(Cell::new(false));
     let hooks = TileHooks {
         open_edit: on_edit_photo,
+        commands: commands.clone(),
     };
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -236,6 +273,18 @@ pub fn build(
         "Restore default collage settings",
     );
     reset_defaults.add_css_class("flat");
+    let undo_button = gtk::Button::from_icon_name("edit-undo-symbolic");
+    undo_button.set_tooltip_text(Some("Undo (Ctrl+Z)"));
+    undo_button.add_css_class("flat");
+    undo_button.set_sensitive(false);
+    let redo_button = gtk::Button::from_icon_name("edit-redo-symbolic");
+    redo_button.set_tooltip_text(Some("Redo (Ctrl+Shift+Z)"));
+    redo_button.add_css_class("flat");
+    redo_button.set_sensitive(false);
+    let history_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    history_buttons.add_css_class("linked");
+    history_buttons.append(&undo_button);
+    history_buttons.append(&redo_button);
     let heading = gtk::Label::new(Some("Collage"));
     heading.set_halign(gtk::Align::Start);
     heading.add_css_class("title-2");
@@ -249,6 +298,7 @@ pub fn build(
     let heading_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     heading_row.set_valign(gtk::Align::Start);
     heading_row.append(&heading_column);
+    heading_row.append(&history_buttons);
     heading_row.append(&reset_defaults);
     controls.append(&heading_row);
 
@@ -398,73 +448,35 @@ pub fn build(
     scaling_buttons.append(&fit_toggle);
     scaling_buttons.append(&fill_toggle);
     controls.append(&labelled_control_row("Photo scaling", &scaling_buttons));
-    {
-        let project = project.clone();
-        let refresh = refresh.clone();
-        let fit_toggle = fit_toggle.clone();
-        let fill_toggle = fill_toggle.clone();
-        let apply_layout = Rc::new(move |layout_kind: LayoutKind| {
-            {
-                let mut project_data = project.borrow_mut();
-                if project_data.layout == layout_kind {
-                    return;
-                }
-                project_data.layout = layout_kind;
-                project_data.relayout();
+    // Each control sends one command; the dispatcher below changes the
+    // project, records Undo and redraws (collage/commands.rs).
+    for (button, kind) in [
+        (mosaic_tile.clone(), LayoutKind::Mosaic),
+        (smart_tile.clone(), LayoutKind::SmartMosaic),
+        (grid_tile.clone(), LayoutKind::Grid),
+    ] {
+        let commands = commands.clone();
+        button.connect_toggled(move |tile| {
+            if tile.is_active() {
+                send(&commands, CollageCommand::SetLayout(kind));
             }
-            let scaling_enabled = !matches!(layout_kind, LayoutKind::Grid);
-            fit_toggle.set_sensitive(scaling_enabled);
-            fill_toggle.set_sensitive(scaling_enabled);
-            refresh();
         });
-        for (button, kind) in [
-            (mosaic_tile.clone(), LayoutKind::Mosaic),
-            (smart_tile.clone(), LayoutKind::SmartMosaic),
-            (grid_tile.clone(), LayoutKind::Grid),
-        ] {
-            let apply_layout = apply_layout.clone();
-            button.connect_toggled(move |tile| {
-                if tile.is_active() {
-                    apply_layout(kind);
-                }
-            });
-        }
     }
     {
-        let project = project.clone();
-        let refresh = refresh.clone();
+        let commands = commands.clone();
         fit_toggle.connect_toggled(move |button| {
-            let mut project_data = project.borrow_mut();
-            project_data.keep_photo_aspect = button.is_active();
-            if matches!(
-                project_data.layout,
-                LayoutKind::Mosaic | LayoutKind::SmartMosaic
-            ) {
-                project_data.relayout();
-                drop(project_data);
-                refresh();
-            }
+            send(&commands, CollageCommand::SetFit(button.is_active()));
         });
     }
     for (button, value) in [
         (&portrait_btn, CollageOrientation::Portrait),
         (&landscape_btn, CollageOrientation::Landscape),
     ] {
-        let project = project.clone();
-        let refresh = refresh.clone();
-        let aspect_frame = aspect_frame.clone();
+        let commands = commands.clone();
         button.connect_toggled(move |btn| {
-            if !btn.is_active() {
-                return;
+            if btn.is_active() {
+                send(&commands, CollageCommand::SetOrientation(value));
             }
-            let ratio = {
-                let mut project_data = project.borrow_mut();
-                project_data.orientation = value;
-                project_data.relayout();
-                project_data.effective_aspect_ratio()
-            };
-            aspect_frame.set_ratio(ratio);
-            refresh();
         });
     }
 
@@ -517,70 +529,51 @@ pub fn build(
     custom_ratio.set_visible(project.borrow().aspect == AspectRatio::Custom);
     controls.append(&custom_ratio);
     {
-        let project = project.clone();
-        let refresh = refresh.clone();
-        let aspect_frame = aspect_frame.clone();
-        let custom_ratio = custom_ratio.clone();
+        let commands = commands.clone();
         aspect.connect_selected_notify(move |dropdown| {
-            let value = match dropdown.selected() {
-                0 => AspectRatio::Square,
-                1 => AspectRatio::FourThree,
-                2 => AspectRatio::ThreeTwo,
-                3 => AspectRatio::SixteenNine,
-                _ => AspectRatio::Custom,
-            };
-            let ratio = {
-                let mut project_data = project.borrow_mut();
-                project_data.aspect = value;
-                project_data.relayout();
-                project_data.effective_aspect_ratio()
-            };
-            aspect_frame.set_ratio(ratio);
-            custom_ratio.set_visible(value == AspectRatio::Custom);
-            refresh();
+            send(
+                &commands,
+                CollageCommand::SetAspect(aspect_for_index(dropdown.selected())),
+            );
         });
     }
+    // While a custom ratio is typed or spun the arrangement only resizes;
+    // one full solve follows 400 ms after the last change.
+    let custom_settle: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
     for custom_control in [&custom_width, &custom_height] {
-        let project = project.clone();
-        let refresh = refresh.clone();
-        let aspect_frame = aspect_frame.clone();
+        let commands = commands.clone();
         let custom_width = custom_width.clone();
         let custom_height = custom_height.clone();
+        let custom_settle = custom_settle.clone();
+        let syncing = syncing.clone();
         custom_control.connect_value_changed(move |_| {
-            let ratio = custom_width.value() as f32 / custom_height.value().max(1.0) as f32;
-            let is_custom = {
-                let mut project_data = project.borrow_mut();
-                project_data.custom_aspect = ratio;
-                let is_custom = project_data.aspect == AspectRatio::Custom;
-                if is_custom {
-                    project_data.relayout();
-                }
-                is_custom
-            };
-            if is_custom {
-                aspect_frame.set_ratio(project.borrow().effective_aspect_ratio());
-                refresh();
+            if syncing.get() {
+                return;
             }
+            let ratio = custom_width.value() as f32 / custom_height.value().max(1.0) as f32;
+            send(&commands, CollageCommand::SetCustomAspect(ratio));
+            if let Some(pending) = custom_settle.borrow_mut().take() {
+                pending.remove();
+            }
+            let commands = commands.clone();
+            let settle_slot = custom_settle.clone();
+            let id = glib::timeout_add_local_once(Duration::from_millis(400), move || {
+                settle_slot.borrow_mut().take();
+                send(&commands, CollageCommand::SettleCustomAspect);
+            });
+            custom_settle.borrow_mut().replace(id);
         });
     }
 
     for (index, button) in background_swatches.iter().enumerate() {
-        let project = project.clone();
-        let canvas = canvas.clone();
-        let frames = frames.clone();
+        let commands = commands.clone();
         button.connect_toggled(move |button| {
-            if !button.is_active() {
-                return;
+            if button.is_active() {
+                send(
+                    &commands,
+                    CollageCommand::SetBackground(background_for_index(index)),
+                );
             }
-            let background = match index {
-                1 => Background::Black,
-                2 => Background::LightGray,
-                _ => Background::White,
-            };
-            project.borrow_mut().background = background;
-            // CSS-only change: do not destroy 12 photo widgets, lose textures,
-            // or schedule fresh thumbnail sharpening on a colour selection.
-            update_preview_background(&canvas, &frames, background);
         });
     }
 
@@ -604,20 +597,12 @@ pub fn build(
     corner_radius.set_hexpand(true);
     controls.append(&corner_radius);
     {
-        let project = project.clone();
-        let canvas = canvas.clone();
-        let frames = frames.clone();
+        let commands = commands.clone();
         corner_radius.connect_value_changed(move |scale| {
-            let radius = scale.value() as f32;
-            {
-                let mut project_data = project.borrow_mut();
-                project_data.corner_radius = radius;
-                project_data.round_corners = radius > 0.0;
-            }
-            // Corner radius changes only clipping and geometry. Rebuilding all
-            // photo widgets here causes repeated thumbnail swaps and decode
-            // scheduling for each tiny slider movement.
-            update_geometry(&canvas, &frames, &project.borrow());
+            send(
+                &commands,
+                CollageCommand::SetCornerRadius(scale.value() as f32),
+            );
         });
     }
 
@@ -630,14 +615,9 @@ pub fn build(
     spacing.set_draw_value(false);
     controls.append(&spacing);
     {
-        let project = project.clone();
-        let canvas = canvas.clone();
-        let frames = frames.clone();
+        let commands = commands.clone();
         spacing.connect_value_changed(move |scale| {
-            let mut project = project.borrow_mut();
-            project.spacing = scale.value() as f32;
-            project.relayout_spacing();
-            update_geometry(&canvas, &frames, &project);
+            send(&commands, CollageCommand::SetSpacing(scale.value() as f32));
         });
     }
 
@@ -665,127 +645,169 @@ pub fn build(
     border_thickness.set_tooltip_text(Some("Border thickness relative to each photo's size"));
     border_thickness.set_sensitive(project.borrow().border != PhotoBorder::None);
     controls.append(&labelled_control_row("Thickness", &border_thickness));
-    {
-        let project = project.clone();
-        let canvas = canvas.clone();
-        let frames = frames.clone();
-        let border_thickness = border_thickness.clone();
-        for (index, button) in border_swatches.iter().enumerate() {
-            let project = project.clone();
-            let canvas = canvas.clone();
-            let frames = frames.clone();
-            let border_thickness = border_thickness.clone();
-            button.connect_toggled(move |button| {
-                if !button.is_active() {
-                    return;
-                }
-                let color = match index {
-                    1 => PhotoBorder::White,
-                    2 => PhotoBorder::Black,
-                    3 => PhotoBorder::Grey,
-                    _ => PhotoBorder::None,
-                };
-                project.borrow_mut().border = color;
-                border_thickness.set_sensitive(color != PhotoBorder::None);
-                update_geometry(&canvas, &frames, &project.borrow());
-            });
-        }
+    for (index, button) in border_swatches.iter().enumerate() {
+        let commands = commands.clone();
+        button.connect_toggled(move |button| {
+            if button.is_active() {
+                send(
+                    &commands,
+                    CollageCommand::SetBorder(border_for_index(index)),
+                );
+            }
+        });
     }
     {
-        let project = project.clone();
-        let canvas = canvas.clone();
-        let frames = frames.clone();
+        let commands = commands.clone();
         border_thickness.connect_value_changed(move |scale| {
-            project.borrow_mut().border_width = scale.value() as f32;
-            update_geometry(&canvas, &frames, &project.borrow());
+            send(
+                &commands,
+                CollageCommand::SetBorderWidth(scale.value() as f32),
+            );
         });
     }
 
-    // Reset stays in the header and restores settings and the Smart canvas.
+    // Reset stays in the header and restores settings and the Smart canvas:
+    // one command, one solve, one Undo step.
     {
-        let project = project.clone();
-        let smart_tile = smart_tile.clone();
-        let portrait_btn = portrait_btn.clone();
-        let landscape_btn = landscape_btn.clone();
-        let fit_toggle = fit_toggle.clone();
-        let fill_toggle = fill_toggle.clone();
-        let aspect = aspect.clone();
-        let custom_width = custom_width.clone();
-        let custom_height = custom_height.clone();
-        let background_swatches = background_swatches.clone();
-        let border_swatches = border_swatches.clone();
-        let refresh = refresh.clone();
-        let border_thickness = border_thickness.clone();
-        let corner_radius = corner_radius.clone();
-        let spacing = spacing.clone();
-        let aspect_frame = aspect_frame.clone();
-        let custom_ratio = custom_ratio.clone();
-        reset_defaults.connect_clicked(move |_| {
-            let (aspect_index, orientation, canvas_ratio) = {
-                let mut project_data = project.borrow_mut();
-                project_data.layout = LayoutKind::SmartMosaic;
-                project_data.custom_aspect = 16.0 / 9.0;
-                project_data.background = Background::White;
-                project_data.border = PhotoBorder::None;
-                project_data.border_width = 0.012;
-                project_data.round_corners = false;
-                project_data.corner_radius = 0.0;
-                project_data.spacing = 0.018;
-                project_data.keep_photo_aspect = true;
-                // Reset restores Smart AI itself, including its canvas
-                // recommendation for the current photo selection.
-                project_data.choose_smart_canvas();
-                let aspect_index = match project_data.aspect {
-                    AspectRatio::Square => 0,
-                    AspectRatio::FourThree => 1,
-                    AspectRatio::ThreeTwo => 2,
-                    AspectRatio::SixteenNine => 3,
-                    AspectRatio::Custom => 4,
-                };
-                (
-                    aspect_index,
-                    project_data.orientation,
-                    project_data.effective_aspect_ratio(),
-                )
-            };
-            smart_tile.set_active(true);
-            if orientation == CollageOrientation::Portrait {
-                portrait_btn.set_active(true);
-            } else {
-                landscape_btn.set_active(true);
-            }
-            fit_toggle.set_active(true);
-            // The tile handler skips no-op activations, so re-assert the
-            // fit sensitivity explicitly (it may have been greyed by Grid).
-            fit_toggle.set_sensitive(true);
-            fill_toggle.set_sensitive(true);
-            aspect.set_selected(aspect_index);
-            custom_width.set_value(16.0);
-            custom_height.set_value(9.0);
-            background_swatches[0].set_active(true);
-            border_swatches[0].set_active(true);
-            border_thickness.set_value(0.012);
-            corner_radius.set_value(0.0);
-            spacing.set_value(0.018);
-            custom_ratio.set_visible(false);
-            aspect_frame.set_ratio(canvas_ratio);
-            let mut project_data = project.borrow_mut();
-            project_data.relayout();
-            drop(project_data);
-            // If the previous controls were already on their defaults, none
-            // of their toggled signals would request this final repaint.
-            refresh();
-        });
+        let commands = commands.clone();
+        reset_defaults.connect_clicked(move |_| send(&commands, CollageCommand::Reset));
     }
 
     // Shuffle lives beside Layout, while Add Photos and Exit live in the
     // persistent footer below the scrollable settings.
     {
+        let commands = commands.clone();
+        shuffle.connect_clicked(move |_| send(&commands, CollageCommand::Shuffle));
+    }
+
+    // Every control now exists: show the project in them and redraw what a
+    // command says, once.
+    let after_change: Rc<dyn Fn(Effect)> = {
         let project = project.clone();
+        let history = history.clone();
+        let syncing = syncing.clone();
         let refresh = refresh.clone();
-        shuffle.connect_clicked(move |_| {
-            project.borrow_mut().shuffle();
-            refresh();
+        let canvas = canvas.clone();
+        let frames = frames.clone();
+        let status = status.clone();
+        let aspect_frame = aspect_frame.clone();
+        let undo_button = undo_button.clone();
+        let redo_button = redo_button.clone();
+        let (mosaic_tile, smart_tile, grid_tile) =
+            (mosaic_tile.clone(), smart_tile.clone(), grid_tile.clone());
+        let (fit_toggle, fill_toggle) = (fit_toggle.clone(), fill_toggle.clone());
+        let (portrait_btn, landscape_btn) = (portrait_btn.clone(), landscape_btn.clone());
+        let aspect = aspect.clone();
+        let custom_ratio = custom_ratio.clone();
+        let (custom_width, custom_height) = (custom_width.clone(), custom_height.clone());
+        let background_swatches = background_swatches.clone();
+        let border_swatches = border_swatches.clone();
+        let border_thickness = border_thickness.clone();
+        let corner_radius = corner_radius.clone();
+        let spacing = spacing.clone();
+        Rc::new(move |effect: Effect| {
+            {
+                let data = project.borrow();
+                syncing.set(true);
+                match data.layout {
+                    LayoutKind::Mosaic => mosaic_tile.set_active(true),
+                    LayoutKind::SmartMosaic => smart_tile.set_active(true),
+                    LayoutKind::Grid => grid_tile.set_active(true),
+                }
+                // Grid always crops to fill, so the choice is not editable.
+                let scaling = !matches!(data.layout, LayoutKind::Grid);
+                fit_toggle.set_sensitive(scaling);
+                fill_toggle.set_sensitive(scaling);
+                if data.keep_photo_aspect {
+                    fit_toggle.set_active(true);
+                } else {
+                    fill_toggle.set_active(true);
+                }
+                if data.orientation == CollageOrientation::Portrait {
+                    portrait_btn.set_active(true);
+                } else {
+                    landscape_btn.set_active(true);
+                }
+                aspect.set_selected(index_for_aspect(data.aspect));
+                custom_ratio.set_visible(data.aspect == AspectRatio::Custom);
+                let shown = custom_width.value() as f32 / custom_height.value().max(1.0) as f32;
+                if (shown - data.custom_aspect).abs() > 0.001 {
+                    custom_width.set_value((data.custom_aspect * 9.0).round().max(1.0) as f64);
+                    custom_height.set_value(9.0);
+                }
+                background_swatches[index_for_background(data.background)].set_active(true);
+                border_swatches[index_for_border(data.border)].set_active(true);
+                border_thickness.set_value(data.border_width as f64);
+                border_thickness.set_sensitive(data.border != PhotoBorder::None);
+                corner_radius.set_value(if data.round_corners {
+                    data.corner_radius as f64
+                } else {
+                    0.0
+                });
+                spacing.set_value(data.spacing as f64);
+                syncing.set(false);
+                aspect_frame.set_ratio(data.effective_aspect_ratio());
+                status.set_text(&photo_count_text(data.items.len()));
+                let history = history.borrow();
+                undo_button.set_sensitive(history.can_undo());
+                redo_button.set_sensitive(history.can_redo());
+            }
+            match effect {
+                Effect::None => {}
+                Effect::Background => {
+                    update_preview_background(&canvas, &frames, project.borrow().background)
+                }
+                Effect::Geometry => update_geometry(&canvas, &frames, &project.borrow()),
+                Effect::Tiles => refresh(),
+            }
+        })
+    };
+    {
+        let project = project.clone();
+        let history = history.clone();
+        let syncing = syncing.clone();
+        let after_change = after_change.clone();
+        commands.replace(Some(Rc::new(move |command| {
+            if syncing.get() {
+                return;
+            }
+            let effect = history.borrow_mut().run(
+                &mut project.borrow_mut(),
+                command,
+                std::time::Instant::now(),
+            );
+            if effect != Effect::None {
+                after_change(effect);
+            }
+        })));
+    }
+    let step_history: Rc<dyn Fn(bool) -> bool> = {
+        let project = project.clone();
+        let history = history.clone();
+        let after_change = after_change.clone();
+        Rc::new(move |redo: bool| {
+            let effect = {
+                let mut history = history.borrow_mut();
+                let mut project = project.borrow_mut();
+                if redo {
+                    history.redo(&mut project)
+                } else {
+                    history.undo(&mut project)
+                }
+            };
+            effect.map(|effect| after_change(effect)).is_some()
+        })
+    };
+    {
+        let step_history = step_history.clone();
+        undo_button.connect_clicked(move |_| {
+            step_history(false);
+        });
+    }
+    {
+        let step_history = step_history.clone();
+        redo_button.connect_clicked(move |_| {
+            step_history(true);
         });
     }
 
@@ -860,11 +882,13 @@ pub fn build(
     root.append(&body);
     CollageEditor {
         root,
+        history,
+        after_change,
+        step_history,
         saved_photo_id,
         project,
         canvas,
         frames,
-        status,
         hooks,
     }
 }
@@ -1097,6 +1121,60 @@ fn labelled_control_row(label_text: &str, control: &impl IsA<gtk::Widget>) -> gt
     row
 }
 
+fn aspect_for_index(index: u32) -> AspectRatio {
+    match index {
+        0 => AspectRatio::Square,
+        1 => AspectRatio::FourThree,
+        2 => AspectRatio::ThreeTwo,
+        3 => AspectRatio::SixteenNine,
+        _ => AspectRatio::Custom,
+    }
+}
+
+fn index_for_aspect(aspect: AspectRatio) -> u32 {
+    match aspect {
+        AspectRatio::Square => 0,
+        AspectRatio::FourThree => 1,
+        AspectRatio::ThreeTwo => 2,
+        AspectRatio::SixteenNine => 3,
+        AspectRatio::Custom => 4,
+    }
+}
+
+fn background_for_index(index: usize) -> Background {
+    match index {
+        1 => Background::Black,
+        2 => Background::LightGray,
+        _ => Background::White,
+    }
+}
+
+fn index_for_background(background: Background) -> usize {
+    match background {
+        Background::White => 0,
+        Background::Black => 1,
+        Background::LightGray => 2,
+    }
+}
+
+fn border_for_index(index: usize) -> PhotoBorder {
+    match index {
+        1 => PhotoBorder::White,
+        2 => PhotoBorder::Black,
+        3 => PhotoBorder::Grey,
+        _ => PhotoBorder::None,
+    }
+}
+
+fn index_for_border(border: PhotoBorder) -> usize {
+    match border {
+        PhotoBorder::None => 0,
+        PhotoBorder::White => 1,
+        PhotoBorder::Black => 2,
+        PhotoBorder::Grey => 3,
+    }
+}
+
 fn add_section_label(parent: &gtk::Box, text: &str) {
     // Same section heading construction as the edit mode panels: small,
     // bold, dimmed uppercase text (pass the text already uppercased).
@@ -1320,111 +1398,95 @@ fn rebuild_preview(
         frame.set_cursor_from_name(Some("grab"));
         let drag = gtk::GestureDrag::new();
         let drag_start = Rc::new(Cell::new((0.0, 0.0)));
+        // Where the tile sat when the drag began; it follows the pointer
+        // from there, above the other tiles.
+        let drag_origin = Rc::new(Cell::new((0.0, 0.0)));
         let drop_target = Rc::new(Cell::new(None::<usize>));
-        let frame_for_begin = frame.clone();
-        let drop_target_for_begin = drop_target.clone();
-        let drag_start_for_begin = drag_start.clone();
-        drag.connect_drag_begin(move |_, start_x, start_y| {
-            drag_start_for_begin.set((start_x, start_y));
-            drop_target_for_begin.set(None);
-            frame_for_begin.set_cursor_from_name(Some("grabbing"));
-            frame_for_begin.add_css_class("collage-dragging");
-        });
-        let project_for_update = project.clone();
-        let canvas_for_update = canvas.clone();
-        let frames_for_update = frames.clone();
-        let drop_target_for_update = drop_target.clone();
-        let drag_start_for_update = drag_start.clone();
-        drag.connect_drag_update(move |_, offset_x, offset_y| {
-            let width = canvas_for_update.width().max(1) as f64;
-            let height = canvas_for_update.height().max(1) as f64;
-            let (start_x, start_y) = drag_start_for_update.get();
-            let project = project_for_update.borrow();
-            let Some(source) = project.items.get(index) else {
-                return;
-            };
-            let pointer_x = source.x as f64 * width + start_x + offset_x;
-            let pointer_y = source.y as f64 * height + start_y + offset_y;
-            let normalized_x = pointer_x / width;
-            let normalized_y = pointer_y / height;
-            let target = project
-                .items
-                .iter()
-                .enumerate()
-                .rev()
-                .find(|(candidate, item)| {
-                    *candidate != index
-                        && normalized_x >= item.x as f64
-                        && normalized_x <= (item.x + item.width) as f64
-                        && normalized_y >= item.y as f64
-                        && normalized_y <= (item.y + item.height) as f64
-                })
-                .map(|(candidate, _)| candidate);
-            let previous = drop_target_for_update.replace(target);
-            if previous != target {
-                if let Some(previous) = previous {
-                    if let Some(frame) = frames_for_update.borrow().get(previous) {
+        {
+            let frame = frame.clone();
+            let canvas = canvas.clone();
+            let drop_target = drop_target.clone();
+            let drag_start = drag_start.clone();
+            let drag_origin = drag_origin.clone();
+            drag.connect_drag_begin(move |_, start_x, start_y| {
+                drag_start.set((start_x, start_y));
+                drag_origin.set(canvas.child_position(&frame));
+                drop_target.set(None);
+                frame.insert_before(&canvas, gtk::Widget::NONE);
+                frame.set_cursor_from_name(Some("grabbing"));
+                frame.add_css_class("collage-dragging");
+            });
+        }
+        // The canvas point under the pointer, in canvas fractions.
+        let pointer = {
+            let canvas = canvas.clone();
+            let drag_start = drag_start.clone();
+            let drag_origin = drag_origin.clone();
+            move |offset_x: f64, offset_y: f64| {
+                let width = canvas.width().max(1) as f64;
+                let height = canvas.height().max(1) as f64;
+                let (start_x, start_y) = drag_start.get();
+                let (origin_x, origin_y) = drag_origin.get();
+                (
+                    (origin_x + start_x + offset_x) / width,
+                    (origin_y + start_y + offset_y) / height,
+                )
+            }
+        };
+        {
+            let project = project.clone();
+            let canvas = canvas.clone();
+            let frames = frames.clone();
+            let frame = frame.clone();
+            let drop_target = drop_target.clone();
+            let drag_origin = drag_origin.clone();
+            let pointer = pointer.clone();
+            drag.connect_drag_update(move |_, offset_x, offset_y| {
+                let (origin_x, origin_y) = drag_origin.get();
+                canvas.move_(&frame, origin_x + offset_x, origin_y + offset_y);
+                let (x, y) = pointer(offset_x, offset_y);
+                let target = super::commands::drop_target(&project.borrow(), index, x, y);
+                let previous = drop_target.replace(target);
+                if previous != target {
+                    let frames = frames.borrow();
+                    if let Some(frame) = previous.and_then(|p| frames.get(p)) {
                         frame.outer.remove_css_class("collage-drop-target");
                     }
-                }
-                if let Some(target) = target {
-                    if let Some(frame) = frames_for_update.borrow().get(target) {
+                    if let Some(frame) = target.and_then(|t| frames.get(t)) {
                         frame.outer.add_css_class("collage-drop-target");
                     }
                 }
-            }
-        });
-        let project_for_end = project.clone();
-        let canvas_for_end = canvas.clone();
-        let frames_for_end = frames.clone();
-        let frame_for_end = frame.clone();
-        let drop_target_for_end = drop_target.clone();
-        drag.connect_drag_end(move |_, offset_x, offset_y| {
-            frame_for_end.set_cursor_from_name(Some("grab"));
-            frame_for_end.remove_css_class("collage-dragging");
-            if let Some(target) = drop_target_for_end.take() {
-                if let Some(frame) = frames_for_end.borrow().get(target) {
-                    frame.outer.remove_css_class("collage-drop-target");
+            });
+        }
+        {
+            let project = project.clone();
+            let canvas = canvas.clone();
+            let frames = frames.clone();
+            let frame = frame.clone();
+            let commands = hooks.commands.clone();
+            drag.connect_drag_end(move |_, offset_x, offset_y| {
+                frame.set_cursor_from_name(Some("grab"));
+                frame.remove_css_class("collage-dragging");
+                if let Some(target) = drop_target.take() {
+                    if let Some(frame) = frames.borrow().get(target) {
+                        frame.outer.remove_css_class("collage-drop-target");
+                    }
                 }
-            }
-            let width = canvas_for_end.width().max(1) as f64;
-            let height = canvas_for_end.height().max(1) as f64;
-            let (start_x, start_y) = drag_start.get();
-            let mut project = project_for_end.borrow_mut();
-            let Some(source) = project.items.get(index) else {
-                return;
-            };
-            let pointer_x = source.x as f64 * width + start_x + offset_x;
-            let pointer_y = source.y as f64 * height + start_y + offset_y;
-            let normalized_x = pointer_x / width;
-            let normalized_y = pointer_y / height;
-            let target = project
-                .items
-                .iter()
-                .enumerate()
-                .rev()
-                .find(|(candidate, item)| {
-                    *candidate != index
-                        && normalized_x >= item.x as f64
-                        && normalized_x <= (item.x + item.width) as f64
-                        && normalized_y >= item.y as f64
-                        && normalized_y <= (item.y + item.height) as f64
-                })
-                .map(|(candidate, _)| candidate);
-            if let Some(target) = target {
-                project.swap_item_positions(index, target);
-            }
-            update_geometry(&canvas_for_end, &frames_for_end, &project);
-        });
+                let (x, y) = pointer(offset_x, offset_y);
+                let target = super::commands::drop_target(&project.borrow(), index, x, y);
+                match target {
+                    Some(target) => send(&commands, CollageCommand::Swap(index, target)),
+                    // No photo under the pointer: the tile goes back.
+                    None => update_geometry(&canvas, &frames, &project.borrow()),
+                }
+            });
+        }
         frame.add_controller(drag);
         // Right-click a tile for per-photo actions. The drag gesture above
         // only claims button 1, so the two controllers coexist.
         let menu = gtk::GestureClick::new();
         menu.set_button(3);
         {
-            let project = project.clone();
-            let canvas = canvas.clone();
-            let frames = frames.clone();
             let frame_for_menu = frame.clone();
             let open_edit = hooks.open_edit.clone();
             let hooks = hooks.clone();
@@ -1461,53 +1523,28 @@ fn rebuild_preview(
                     });
                 }
                 {
-                    let project = project.clone();
-                    let canvas = canvas.clone();
-                    let frames = frames.clone();
+                    let commands = hooks.commands.clone();
                     let popover = popover.clone();
                     rotate_cw.connect_clicked(move |_| {
-                        {
-                            let mut project_data = project.borrow_mut();
-                            if let Some(item) = project_data.items.get_mut(index) {
-                                item.rotation = (item.rotation + 90.0) % 360.0;
-                            }
-                        }
-                        update_geometry(&canvas, &frames, &project.borrow());
+                        send(&commands, CollageCommand::Rotate(index, 1));
                         popover.popdown();
                     });
                 }
                 {
-                    let project = project.clone();
-                    let canvas = canvas.clone();
-                    let frames = frames.clone();
+                    let commands = hooks.commands.clone();
                     let popover = popover.clone();
                     rotate_ccw.connect_clicked(move |_| {
-                        {
-                            let mut project_data = project.borrow_mut();
-                            if let Some(item) = project_data.items.get_mut(index) {
-                                item.rotation = (item.rotation + 270.0) % 360.0;
-                            }
-                        }
-                        update_geometry(&canvas, &frames, &project.borrow());
+                        send(&commands, CollageCommand::Rotate(index, -1));
                         popover.popdown();
                     });
                 }
                 {
-                    let project = project.clone();
-                    let canvas = canvas.clone();
-                    let frames = frames.clone();
+                    let commands = hooks.commands.clone();
                     let popover = popover.clone();
-                    let hooks = hooks.clone();
                     remove.connect_clicked(move |_| {
-                        {
-                            let mut project_data = project.borrow_mut();
-                            if index < project_data.items.len() {
-                                project_data.items.remove(index);
-                                project_data.relayout();
-                            }
-                        }
-                        refresh_preview(&canvas, &frames, &project, &hooks);
+                        // Close first: the remove rebuilds this tile.
                         popover.popdown();
+                        send(&commands, CollageCommand::Remove(index));
                     });
                 }
                 popover.popup();

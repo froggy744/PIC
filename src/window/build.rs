@@ -216,6 +216,9 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // Compare Mode's key commands, filled once its adapter exists.
     let compare_keys_slot: Rc<RefCell<Option<Rc<dyn Fn(key_dispatch::KeyCommand) -> bool>>>> =
         Rc::new(RefCell::new(None));
+    // The collage's Undo and Redo, filled once the collage page exists.
+    let collage_keys_slot: Rc<RefCell<Option<Rc<dyn Fn(key_dispatch::KeyCommand) -> bool>>>> =
+        Rc::new(RefCell::new(None));
     // Help's Escape: whether it is open, and how to close it. Filled once the
     // Library home exists.
     #[allow(clippy::type_complexity)]
@@ -3158,6 +3161,17 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     }
     let collage_editor: Rc<RefCell<Option<crate::collage::CollageEditor>>> =
         Rc::new(RefCell::new(None));
+    {
+        let collage_editor = collage_editor.clone();
+        collage_keys_slot.replace(Some(Rc::new(move |command| {
+            let editor = collage_editor.borrow();
+            match (editor.as_ref(), command) {
+                (Some(editor), key_dispatch::KeyCommand::CollageUndo) => editor.undo(),
+                (Some(editor), key_dispatch::KeyCommand::CollageRedo) => editor.redo(),
+                _ => false,
+            }
+        })));
+    }
     let edit_editor: Rc<RefCell<Option<crate::edit::EditEditor>>> = Rc::new(RefCell::new(None));
     // The Collage and photo editor sessions: where the editor returns to and
     // what leaving a page tears down (candidate 21).

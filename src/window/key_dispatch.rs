@@ -78,6 +78,10 @@ pub(super) enum KeyCommand {
     LeaveImmersive,
     /// Close Help, back to the view it was opened from.
     CloseHelp,
+    /// Ctrl+Z over the collage.
+    CollageUndo,
+    /// Ctrl+Shift+Z or Ctrl+Y over the collage.
+    CollageRedo,
     /// Step the date browser back; passes the key on when it cannot.
     DateBrowserBack,
     /// Return the date browser to the level its Back left (mouse Forward);
@@ -173,6 +177,17 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
     };
     if typing_keeps_key {
         return Pass;
+    }
+
+    // The collage's Undo and Redo. A focused text field (a custom ratio)
+    // keeps its own, above.
+    if context.front == Front::Collage && control && !other {
+        match key {
+            Key::z if !shift => return CollageUndo,
+            Key::z | Key::Z => return CollageRedo,
+            Key::y | Key::Y if !shift => return CollageRedo,
+            _ => {}
+        }
     }
 
     let back = key == Key::Escape || (key == Key::BackSpace && plain);
@@ -332,6 +347,34 @@ mod tests {
             focus_in_sidebar: false,
             help_open: false,
         }
+    }
+
+    #[test]
+    fn collage_undo_and_redo_keys() {
+        const CTRL: ModifierType = ModifierType::CONTROL_MASK;
+        const SHIFT: ModifierType = ModifierType::SHIFT_MASK;
+        let collage = on(Front::Collage);
+        assert_eq!(key_command(Key::z, CTRL, &collage), KeyCommand::CollageUndo);
+        assert_eq!(
+            key_command(Key::Z, CTRL | SHIFT, &collage),
+            KeyCommand::CollageRedo
+        );
+        assert_eq!(key_command(Key::y, CTRL, &collage), KeyCommand::CollageRedo);
+        assert_eq!(
+            key_command(Key::z, ModifierType::empty(), &collage),
+            KeyCommand::Pass
+        );
+        // Typing a custom ratio keeps the field's own undo.
+        let typing = KeyContext {
+            typing: Typing::Text,
+            ..collage
+        };
+        assert_eq!(key_command(Key::z, CTRL, &typing), KeyCommand::Pass);
+        // Not the collage's keys anywhere else.
+        assert_ne!(
+            key_command(Key::z, CTRL, &on(Front::Gallery)),
+            KeyCommand::CollageUndo
+        );
     }
 
     #[test]

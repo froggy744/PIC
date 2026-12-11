@@ -105,6 +105,16 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 5,
     );
 
+    // Title buttons and the sidebar toggles beside them share one round
+    // look, above theme-wide header button rules (+1).
+    let header_round_buttons = gtk::CssProvider::new();
+    header_round_buttons.load_from_string(include_str!("components/header_round_buttons.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &header_round_buttons,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 5,
+    );
+
     // The gallery scrollbar's shape (slim pill while scrolling) must win
     // over theme-wide scrollbar rules (+1); its colours stay with the theme.
     let gallery_scrollbar = gtk::CssProvider::new();

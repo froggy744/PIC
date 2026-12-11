@@ -1,0 +1,40 @@
+/* Window headers: the window's title buttons and the sidebar toggles beside
+   them share one round look (issue #297). Libadwaita draws a title button's
+   circle on its icon; theme-wide header button rules (+1) also paint the
+   whole button box on hover, a larger rounded square. This sheet sits above
+   them, so only the icon circle shows, and the toggles draw the same GNOME
+   title-button circle: faint at rest, stronger on hover and press.
+   Colours come from currentColor, so they stay with the theme. */
+.layout-left-header windowcontrols button,
+.layout-left-header windowcontrols button:hover,
+.layout-left-header windowcontrols button:active,
+.layout-right-header windowcontrols button,
+.layout-right-header windowcontrols button:hover,
+.layout-right-header windowcontrols button:active {
+    background: none;
+    box-shadow: none;
+}
+
+.layout-left-header button.header-round-toggle,
+.layout-left-header button.header-round-toggle:hover,
+.layout-left-header button.header-round-toggle:active,
+.layout-right-header button.header-round-toggle,
+.layout-right-header button.header-round-toggle:hover,
+.layout-right-header button.header-round-toggle:active {
+    background: none;
+    box-shadow: none;
+}
+.layout-left-header button.header-round-toggle > image,
+.layout-right-header button.header-round-toggle > image {
+    padding: 4px;
+    border-radius: 9999px;
+    background-color: alpha(currentColor, 0.1);
+}
+.layout-left-header button.header-round-toggle:hover > image,
+.layout-right-header button.header-round-toggle:hover > image {
+    background-color: alpha(currentColor, 0.15);
+}
+.layout-left-header button.header-round-toggle:active > image,
+.layout-right-header button.header-round-toggle:active > image {
+    background-color: alpha(currentColor, 0.3);
+}

@@ -108,10 +108,9 @@ fn collage_css() -> String {
          .collage-white { background: #ffffff; }\
          .collage-black { background: #000000; }\
          .collage-light-gray { background: #eeeeee; }\
-         .collage-photo { border: 0; border-radius: 0; box-shadow: 0 3px 12px alpha(#000000, 0.28); }\
-         .collage-contained-photo { border: none; box-shadow: none; }\
+         .collage-photo, .collage-contained-photo { border: none; border-radius: 0; box-shadow: none; outline: none; background: none; }\
          .collage-dragging { opacity: 0.62; }\
-         .collage-drop-target { border: 3px solid #4d9fdb; box-shadow: 0 0 0 3px alpha(#4d9fdb, 0.45), 0 3px 12px alpha(#000000, 0.35); }\
+         .collage-drop-target { border: 3px solid #4d9fdb; box-shadow: 0 0 0 3px alpha(#4d9fdb, 0.45); }\
          .collage-photo-rounded { }\
          button.collage-layout-tile { min-height: 74px; padding: 5px 3px; border: 1px solid alpha(@theme_fg_color, 0.17); border-radius: 8px; background-color: transparent; color: @theme_fg_color; box-shadow: none; }\
          button.collage-layout-tile:checked { border: 2px solid #3584e4; background-color: alpha(#3584e4, 0.08); color: @theme_fg_color; box-shadow: none; }\
@@ -2493,5 +2492,124 @@ mod command_display_tests {
         assert!(editor.undo());
         assert_eq!(editor.frames.borrow().len(), 7);
         assert_eq!(editor.project.borrow().items[0].photo.id, 0);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn the_preview_draws_no_shadow_or_outline_around_tiles() {
+        adw::init().expect("GTK display required");
+        let window = gtk::Window::new();
+        window.set_default_size(1200, 800);
+        let editor = build(
+            &window,
+            Vec::new(),
+            Rc::new(|| {}),
+            Rc::new(|| {}),
+            None,
+            Rc::new(|_| {}),
+        );
+        window.set_child(Some(&editor.root));
+        window.present();
+        let context = glib::MainContext::default();
+        for _ in 0..200 {
+            while context.iteration(false) {}
+            if editor.canvas.width() > 100 && editor.canvas.height() > 100 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        {
+            let mut project = editor.project.borrow_mut();
+            project.items = (0..5)
+                .map(|i| CollageItem {
+                    photo: CollagePhoto {
+                        id: i,
+                        folder_id: None,
+                        path: String::new(),
+                        filename: String::new(),
+                        thumbnail_path: None,
+                        library_rotation: 0,
+                        edit_recipe: String::new(),
+                        aspect_ratio: if i % 2 == 0 { 1.5 } else { 0.66 },
+                        visual_weight: 0.5,
+                    },
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1.0,
+                    height: 1.0,
+                    rotation: 0.0,
+                    z: i as usize,
+                })
+                .collect();
+            project.background = Background::White;
+            project.border = PhotoBorder::None;
+            project.spacing = 0.04;
+            project.relayout();
+        }
+        refresh_preview(
+            &editor.canvas,
+            &editor.frames,
+            &editor.project,
+            &editor.hooks,
+        );
+        let (w, h) = (editor.canvas.width(), editor.canvas.height());
+        // The paintable shows the canvas's last drawn frame: wait for one.
+        let paintable = gtk::WidgetPaintable::new(Some(&editor.canvas));
+        let mut node = None;
+        for _ in 0..300 {
+            while context.iteration(false) {}
+            let snapshot = gtk::Snapshot::new();
+            paintable.snapshot(&snapshot, w as f64, h as f64);
+            node = snapshot.to_node();
+            if node.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let node = node.expect("the canvas drew a frame");
+        let renderer = gtk::gsk::CairoRenderer::new();
+        renderer.realize(None::<&gtk::gdk::Surface>).unwrap();
+        let texture = renderer.render_texture(&node, None);
+        renderer.unrealize();
+        let (tw, th) = (texture.width() as usize, texture.height() as usize);
+        let mut pixels = vec![0u8; tw * th * 4];
+        texture.download(&mut pixels, tw * 4);
+        let project = editor.project.borrow();
+        let inside = |x: f32, y: f32| {
+            project.items.iter().any(|item| {
+                x >= item.x * w as f32 - 1.0
+                    && x <= (item.x + item.width) * w as f32 + 1.0
+                    && y >= item.y * h as f32 - 1.0
+                    && y <= (item.y + item.height) * h as f32 + 1.0
+            })
+        };
+        // Just outside each tile edge, the canvas must be plain background.
+        let mut checked = 0;
+        for item in &project.items {
+            let (x0, y0) = (item.x * w as f32, item.y * h as f32);
+            let (x1, y1) = (x0 + item.width * w as f32, y0 + item.height * h as f32);
+            let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            for (x, y) in [
+                (cx, y1 + 4.0),
+                (x1 + 4.0, cy),
+                (cx, y0 - 4.0),
+                (x0 - 4.0, cy),
+            ] {
+                // Skip the canvas's own 1 px edge and points inside tiles.
+                if x < 3.0 || y < 3.0 || x > w as f32 - 3.0 || y > h as f32 - 3.0 || inside(x, y) {
+                    continue;
+                }
+                // The canvas CSS border offsets content by 1 px.
+                let (px, py) = (x as usize + 1, y as usize + 1);
+                let i = (py * tw + px) * 4;
+                let rgb = &pixels[i..i + 3];
+                assert!(
+                    rgb.iter().all(|c| *c >= 250),
+                    "pixel at {px},{py} beside a tile is {rgb:?}, not the white background"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 4, "only {checked} gap pixels checked");
     }
 }

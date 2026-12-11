@@ -1,11 +1,11 @@
 // ---------------------------------------------------------------------------
 // Photo printing
 //
-// The bottom bar's print button renders every selected photo (library
-// rotation, crops and filters applied) on a worker thread, shows an Adwaita
-// photo options dialog with a live page preview (exact print size,
-// shrink-to-fit vs crop-to-fill, 1-4 prints per page) and then pops the
-// standard GTK print dialog. Choices persist
+// The bottom bar's print button shows an Adwaita photo options dialog with
+// a live page preview built from the cached gallery thumbnails (paper size,
+// shrink-to-fit vs crop-to-fill, 1-4 prints per page). Print then renders
+// every selected photo from its file (library rotation, crops and filters
+// applied) at the size it prints at, and pops the standard GTK print dialog. Choices persist
 // across sessions via the settings table, together with the GTK
 // printer/paper selections.
 //
@@ -260,8 +260,8 @@ fn find_size_preset(id: &str) -> &'static SizePreset {
         .unwrap_or(&SIZE_PRESETS[0])
 }
 
-/// Effective fixed print box for the chosen size, in points. `(0, 0)` marks
-/// "full page" (fill the cell); the custom size keeps the user's dimensions.
+/// The chosen paper size, in points. `(0, 0)` marks "Printer default" (the
+/// saved page setup's paper); the custom size keeps the user's dimensions.
 fn print_box_size(extras: &PrintExtras) -> (f64, f64) {
     if extras.size_id == "custom" {
         (extras.custom_width_pt, extras.custom_height_pt)
@@ -303,9 +303,7 @@ fn page_placements(page_width: f64, page_height: f64, extras: &PrintExtras) -> V
     } else {
         0.0
     };
-    // Paper size is selected separately from cell layout; each photo fills its cell.
-    let (preset_width, preset_height) = (0.0_f64, 0.0_f64);
-
+    // The paper size is chosen separately; each photo fills its cell.
     let mut placements = Vec::with_capacity((columns * rows) as usize);
     for row in 0..rows {
         for column in 0..columns {
@@ -317,21 +315,11 @@ fn page_placements(page_width: f64, page_height: f64, extras: &PrintExtras) -> V
                 continue;
             }
 
-            // Full page fills the cell; a physical size keeps its exact
-            // aspect ratio, scaled down only when the cell is smaller.
-            let (box_width, box_height) = if preset_width > 0.0 && preset_height > 0.0 {
-                let scale = (cell_width_here / preset_width)
-                    .min(cell_height_here / preset_height)
-                    .min(1.0);
-                (preset_width * scale, preset_height * scale)
-            } else {
-                (cell_width_here, cell_height_here)
-            };
             placements.push(PagePlacement {
-                x: x + (cell_width_here - box_width) / 2.0,
-                y: y + (cell_height_here - box_height) / 2.0,
-                width: box_width,
-                height: box_height,
+                x,
+                y,
+                width: cell_width_here,
+                height: cell_height_here,
             });
         }
     }
@@ -354,8 +342,10 @@ pub(crate) struct PhotoPrintRequest {
     pub job_name: String,
 }
 
-/// Open the options immediately and prepare the selected photos on a worker.
-/// The print action becomes available once every readable photo is ready.
+/// Open the options at once, with each photo's cached gallery thumbnail
+/// standing in on the preview. Nothing renders full size while the user
+/// chooses: Print renders the files themselves at the size they print at
+/// (`render_and_print`), then opens the system print dialog.
 pub(crate) fn print_photos<W: IsA<gtk::Window>>(
     parent: &W,
     connection: &Rc<RefCell<Connection>>,
@@ -368,132 +358,156 @@ pub(crate) fn print_photos<W: IsA<gtk::Window>>(
     weak_parent.set(Some(parent.upcast_ref()));
     let saved_config = db::setting(&connection.borrow(), PRINT_CONFIG_KEY).ok().flatten();
     let saved_extras = db::setting(&connection.borrow(), PRINT_EXTRAS_KEY).ok().flatten();
-    let initial_extras = parse_extras(saved_extras.as_deref());
+    let extras = Rc::new(RefCell::new(parse_extras(saved_extras.as_deref())));
     let count = requests.len();
     let job_name = if count == 1 {
         requests[0].job_name.clone()
     } else {
         format!("{count} photos")
     };
-    let surfaces = Rc::new(RefCell::new(Vec::new()));
+    let preview_requests: Vec<_> = requests.iter().map(print_preview_request).collect();
+    // A grey placeholder holds the place of a photo whose thumbnail is not
+    // cached; the print itself always renders from the file.
+    let surfaces = Rc::new(RefCell::new(vec![print_placeholder_surface(); count]));
     let photo_count = Rc::new(Cell::new(count));
     let (dialog, redraw) = run_print_dialog(
         weak_parent,
-        initial_extras,
+        extras,
         surfaces.clone(),
-        photo_count.clone(),
+        photo_count,
+        std::sync::Arc::new(requests),
         job_name,
         saved_config,
     );
-    let print_button = dialog.default_widget().and_downcast::<gtk::Button>();
     let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let cancel_on_close = cancelled.clone();
     dialog.connect_closed(move |_| {
         cancel_on_close.store(true, std::sync::atomic::Ordering::Relaxed);
     });
-
-    // A RAW's full render takes seconds; its gallery thumbnail stands in on
-    // the preview until then. Only full renders are printed.
-    let (preview_slots, preview_requests): (Vec<usize>, Vec<_>) = requests
-        .iter()
-        .enumerate()
-        .filter(|(_, request)| {
-            crate::image_format::uses(&request.reference, crate::image_format::DecoderKind::Raw)
-        })
-        .map(|(index, request)| (index, print_preview_request(request)))
-        .unzip();
     let previews = spawn_print_renders(
         preview_requests,
         PRINT_PREVIEW_WORKERS,
         cancelled.clone(),
         crate::thumbnail_display::cached_image,
     );
-    let receiver = spawn_print_renders(
-        requests,
-        PRINT_RENDER_WORKERS,
-        cancelled.clone(),
-        |request| render_for_print(request).ok(),
-    );
-    // One slot per photo, so pages keep the selection's order while renders
-    // finish out of order; a grey placeholder holds the place of each photo
-    // that is not ready yet.
-    let placeholder = print_placeholder_surface();
-    let mut slots: Vec<Option<gtk::cairo::ImageSurface>> = vec![None; count];
-    let mut arrived = std::collections::BTreeMap::new();
-    let mut workers_done = false;
-    let processed = Rc::new(Cell::new(0usize));
-    let cancelled_for_ui = cancelled.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(30), move || {
-        if cancelled_for_ui.load(std::sync::atomic::Ordering::Relaxed) || processed.get() == count {
+        if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
             return glib::ControlFlow::Break;
         }
-        let mut previewed = false;
-        while let Ok((preview, image)) = previews.try_recv() {
-            let index = preview_slots[preview];
-            // A full render that already arrived wins.
-            if index >= processed.get() {
-                if let Some(surface) = image.as_ref().and_then(build_page_surface) {
-                    slots[index] = Some(surface);
-                    previewed = true;
+        let mut changed = false;
+        let all_read = loop {
+            match previews.try_recv() {
+                Ok((index, image)) => {
+                    if let Some(surface) = image.as_ref().and_then(build_page_surface) {
+                        surfaces.borrow_mut()[index] = surface;
+                        changed = true;
+                    }
                 }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => break true,
             }
-        }
-        if previewed {
-            *surfaces.borrow_mut() = slots
-                .iter()
-                .map(|slot| slot.clone().unwrap_or_else(|| placeholder.clone()))
-                .collect();
+        };
+        if changed {
             redraw();
         }
-        loop {
-            match receiver.try_recv() {
-                Ok((index, image)) => {
-                    arrived.insert(index, image);
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    workers_done = true;
-                    break;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
-            }
+        if all_read {
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
         }
-        // Convert at most one raster per tick so a large selection cannot
-        // stall the options dialog while the workers keep rendering.
-        match arrived.remove(&processed.get()) {
-            Some(image) => {
-                let index = processed.get();
-                // A photo that cannot be rendered is left out of the print.
-                slots[index] = image.as_ref().and_then(build_page_surface);
-                processed.set(index + 1);
-                if processed.get() == count {
-                    *surfaces.borrow_mut() = slots.iter().flatten().cloned().collect();
-                    photo_count.set(surfaces.borrow().len());
-                } else {
-                    *surfaces.borrow_mut() = slots
-                        .iter()
-                        .map(|slot| slot.clone().unwrap_or_else(|| placeholder.clone()))
-                        .collect();
-                }
-                redraw();
-                if processed.get() == count {
-                    if surfaces.borrow().is_empty() {
-                        eprintln!("Could not prepare the selected photos for printing");
-                        dialog.close();
-                    } else if let Some(button) = &print_button {
-                        button.set_sensitive(true);
-                    }
-                    return glib::ControlFlow::Break;
-                }
-            }
-            // The next photo can no longer arrive (a render thread died).
-            None if workers_done => return glib::ControlFlow::Break,
-            None => {}
-        }
-        glib::ControlFlow::Continue
     });
 }
 
-/// Threads reading RAW stand-ins from the thumbnail cache (milliseconds each).
+/// Render every photo from its file at the size it prints at, with a
+/// progress dialog, then open the system print dialog with the rasters.
+/// A photo that cannot be rendered is left out of the print.
+fn render_and_print(
+    weak_parent: glib::SendWeakRef<gtk::Window>,
+    extras: Rc<RefCell<PrintExtras>>,
+    requests: std::sync::Arc<Vec<PhotoPrintRequest>>,
+    job_name: String,
+    saved_config: Option<String>,
+) {
+    let Some(parent) = weak_parent.upgrade() else {
+        return;
+    };
+    let count = requests.len();
+    let bound = {
+        let extras = extras.borrow();
+        let paper = selected_page_setup(&saved_page_setup(saved_config.as_deref()), &extras)
+            .paper_size();
+        print_pixel_bound(
+            (paper.width(gtk::Unit::Points), paper.height(gtk::Unit::Points)),
+            &extras,
+        )
+    };
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!("[print] render {count} photo(s) at {bound} px");
+    }
+    let progress = gtk::ProgressBar::new();
+    progress.set_show_text(true);
+    progress.set_text(Some(&format!("0 of {count}")));
+    let alert = adw::AlertDialog::new(Some("Preparing Photos"), None);
+    alert.set_extra_child(Some(&progress));
+    alert.add_response("cancel", "_Cancel");
+    alert.set_close_response("cancel");
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let finished = Rc::new(Cell::new(false));
+    {
+        let cancelled = cancelled.clone();
+        let finished = finished.clone();
+        alert.connect_response(None, move |_, _| {
+            if !finished.get() {
+                cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+    }
+    alert.present(Some(&parent));
+    let receiver = spawn_print_renders(
+        (0..count).collect::<Vec<usize>>(),
+        PRINT_RENDER_WORKERS,
+        cancelled.clone(),
+        move |index: &usize| render_for_print(&requests[*index], bound).ok(),
+    );
+    let mut slots: Vec<Option<gtk::cairo::ImageSurface>> = vec![None; count];
+    let mut done = 0usize;
+    glib::timeout_add_local(std::time::Duration::from_millis(30), move || {
+        if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+            persist_print_state(None, &extras.borrow());
+            return glib::ControlFlow::Break;
+        }
+        // One raster per tick keeps the progress dialog responsive.
+        match receiver.try_recv() {
+            Ok((index, image)) => {
+                slots[index] = image.as_ref().and_then(build_page_surface);
+                done += 1;
+                progress.set_fraction(done as f64 / count as f64);
+                progress.set_text(Some(&format!("{done} of {count}")));
+                glib::ControlFlow::Continue
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                finished.set(true);
+                alert.close();
+                let prepared: Vec<_> = slots.drain(..).flatten().collect();
+                if prepared.is_empty() {
+                    eprintln!("Could not prepare the selected photos for printing");
+                } else {
+                    run_print_operation(
+                        &weak_parent,
+                        &extras,
+                        Rc::new(prepared),
+                        &job_name,
+                        saved_config.as_deref(),
+                    );
+                }
+                glib::ControlFlow::Break
+            }
+        }
+    });
+}
+
+/// Threads reading stand-ins from the thumbnail cache (milliseconds each).
 const PRINT_PREVIEW_WORKERS: usize = 2;
 
 /// The gallery's thumbnail request for a photo to print: the same cache
@@ -577,21 +591,43 @@ where
     receiver
 }
 
-/// Bound the page raster so a very large photo cannot exhaust memory while
-/// the print dialog is open. 4000 px keeps a full-bleed A4 page above
-/// 300 DPI print quality.
+/// Upper bound on a page raster, so a very large print cannot exhaust
+/// memory while the print dialog is open. 4000 px keeps a full-bleed A4
+/// page above 300 DPI print quality.
 const PRINT_MAX_DIMENSION: u32 = 4000;
 
-/// The bound goes to the render itself, so a RAW develops at a smaller size
-/// and tone and detail run on the page raster, not on the full photo.
-fn render_for_print(request: &PhotoPrintRequest) -> anyhow::Result<image::RgbaImage> {
+/// Resolution each photo is rendered for on paper.
+const PRINT_DPI: f64 = 300.0;
+/// Long edge, in pixels, that a photo needs to print sharply: the long edge
+/// of one cell (paper with the chosen orientation, split by prints per page)
+/// at `PRINT_DPI`. Margins and gutters only shrink the photo, so the cell is
+/// a safe upper bound. `paper` is in points, as the page setup gives it.
+fn print_pixel_bound(paper: (f64, f64), extras: &PrintExtras) -> u32 {
+    let (width, height) = oriented_paper(paper, extras.orientation);
+    let (columns, rows) = cell_grid(extras.per_page);
+    let long_edge = (width / f64::from(columns)).max(height / f64::from(rows));
+    let pixels = (long_edge / PT_PER_INCH * PRINT_DPI).ceil();
+    if pixels.is_finite() && pixels >= 1.0 {
+        (pixels as u32).min(PRINT_MAX_DIMENSION)
+    } else {
+        PRINT_MAX_DIMENSION
+    }
+}
+
+/// The bound goes to the render itself, so a small print develops a RAW at
+/// half size and tone and detail run on the page raster, not on the full
+/// photo.
+fn render_for_print(
+    request: &PhotoPrintRequest,
+    max_dimension: u32,
+) -> anyhow::Result<image::RgbaImage> {
     crate::edit::render::render_for_export(
         &request.reference,
         request.rotation,
         &request.edit_recipe,
         request.source_width,
         request.source_height,
-        PRINT_MAX_DIMENSION,
+        max_dimension,
     )
 }
 
@@ -606,24 +642,23 @@ fn render_for_print(request: &PhotoPrintRequest) -> anyhow::Result<image::RgbaIm
 
 fn run_print_dialog(
     weak_parent: glib::SendWeakRef<gtk::Window>,
-    initial_extras: PrintExtras,
+    extras: Rc<RefCell<PrintExtras>>,
     surfaces: Rc<RefCell<Vec<gtk::cairo::ImageSurface>>>,
     photo_count: Rc<Cell<usize>>,
+    requests: std::sync::Arc<Vec<PhotoPrintRequest>>,
     job_name: String,
     saved_config: Option<String>,
 ) -> (adw::Dialog, Rc<dyn Fn()>) {
     let parent = weak_parent.upgrade().expect("print parent is open");
-    let extras = Rc::new(RefCell::new(initial_extras));
     let (dialog, redraw) = build_print_dialog(
         &extras,
-        surfaces.clone(),
+        surfaces,
         photo_count,
         &job_name,
         saved_config.as_deref(),
     );
     let print_requested = Rc::new(Cell::new(false));
     if let Some(print_button) = dialog.default_widget().and_downcast::<gtk::Button>() {
-        print_button.set_sensitive(false);
         let dialog_for_print = dialog.clone();
         let requested = print_requested.clone();
         print_button.connect_clicked(move |_| {
@@ -633,13 +668,12 @@ fn run_print_dialog(
     }
     dialog.connect_closed(move |_| {
         if print_requested.get() {
-            let prepared = Rc::new(surfaces.borrow().clone());
-            run_print_operation(
-                &weak_parent,
-                &extras,
-                prepared,
-                &job_name,
-                saved_config.as_deref(),
+            render_and_print(
+                weak_parent.clone(),
+                extras.clone(),
+                requests.clone(),
+                job_name.clone(),
+                saved_config.clone(),
             );
         } else {
             persist_print_state(None, &extras.borrow());
@@ -1711,6 +1745,30 @@ mod print_extras_tests {
     }
 
     #[test]
+    fn print_bound_is_the_cell_long_edge_at_print_resolution() {
+        let a4 = (210.0 * PT_PER_MM, 297.0 * PT_PER_MM);
+        let mut extras = PrintExtras::default();
+        assert_eq!(print_pixel_bound(a4, &extras), 3508, "A4, one per page");
+        extras.per_page = 4;
+        assert_eq!(print_pixel_bound(a4, &extras), 1754, "A4, four per page");
+        extras.per_page = 2;
+        extras.orientation = PageOrientation::Landscape;
+        assert_eq!(print_pixel_bound(a4, &extras), 2481, "A4 landscape, two side by side");
+        let mut small = PrintExtras::default();
+        assert_eq!(
+            print_pixel_bound((4.0 * PT_PER_INCH, 6.0 * PT_PER_INCH), &small),
+            1800,
+            "4 x 6 in paper"
+        );
+        small.per_page = 1;
+        assert_eq!(
+            print_pixel_bound((297.0 * PT_PER_MM, 420.0 * PT_PER_MM), &small),
+            PRINT_MAX_DIMENSION,
+            "A3 is capped"
+        );
+    }
+
+    #[test]
     fn per_page_grids_place_prints_side_by_side() {
         assert_eq!(cell_grid(1), (1, 1));
         assert_eq!(cell_grid(2), (2, 1));
@@ -1826,7 +1884,7 @@ mod print_extras_tests {
             job_name: String::new(),
         };
 
-        let printed = render_for_print(&request).unwrap();
+        let printed = render_for_print(&request, PRINT_MAX_DIMENSION).unwrap();
         let exported = crate::edit::render::render_for_export(
             &request.reference,
             0,

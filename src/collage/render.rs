@@ -21,7 +21,14 @@ pub struct ExportOptions {
     pub jpeg_quality: u8,
 }
 
-pub fn export(project: &CollageProject, destination: &Path, options: &ExportOptions) -> Result<()> {
+/// Render the collage to `destination`. `done` counts finished photos, for
+/// a progress display (the export has `project.items.len()` of them).
+pub fn export(
+    project: &CollageProject,
+    destination: &Path,
+    options: &ExportOptions,
+    done: &std::sync::atomic::AtomicUsize,
+) -> Result<()> {
     let offline = project
         .items
         .iter()
@@ -76,6 +83,7 @@ pub fn export(project: &CollageProject, destination: &Path, options: &ExportOpti
                     break;
                 };
                 let tile = render_tile(project, item, width, height, background);
+                done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let failed = tile.is_err();
                 slots.lock().expect("collage export slots")[index] = Some(tile);
                 if failed {

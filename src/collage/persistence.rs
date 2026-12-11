@@ -12,6 +12,7 @@ pub(super) fn export_project(
     path: &Path,
     options: &ExportOptions,
     confirmed_replace: bool,
+    done: &std::sync::atomic::AtomicUsize,
 ) -> Result<i64> {
     let target_photo_id = validate_destination(connection, photo_id, path, confirmed_replace)?;
     // Stage beside the destination, keeping publication on the same filesystem.
@@ -28,7 +29,7 @@ pub(super) fn export_project(
     let staged = directory.join("rendered");
     let backup = directory.join("previous");
     let result = (|| -> Result<i64> {
-        super::render::export(project, &staged, options)?;
+        super::render::export(project, &staged, options, done)?;
         let file = std::fs::metadata(&staged)?;
         // The staging filename has no extension; inspect its contents.
         let dimensions = image::ImageReader::open(&staged)?
@@ -166,16 +167,43 @@ mod tests {
             format: super::super::render::ExportFormat::Png,
             jpeg_quality: 90,
         };
-        assert!(export_project(&connection, &project, None, &path, &options, false).is_err());
+        assert!(export_project(
+            &connection,
+            &project,
+            None,
+            &path,
+            &options,
+            false,
+            &Default::default()
+        )
+        .is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"precious original");
 
         let output = directory.join("collage.png");
-        let id = export_project(&connection, &project, None, &output, &options, false).unwrap();
+        let id = export_project(
+            &connection,
+            &project,
+            None,
+            &output,
+            &options,
+            false,
+            &Default::default(),
+        )
+        .unwrap();
         let previous = std::fs::read(&output).unwrap();
         let mut modified = project.clone();
         modified.background = super::super::model::Background::Black;
         connection.execute_batch("CREATE TRIGGER fail_save BEFORE UPDATE ON collage_projects BEGIN SELECT RAISE(ABORT,'test failure'); END;").unwrap();
-        assert!(export_project(&connection, &modified, Some(id), &output, &options, true).is_err());
+        assert!(export_project(
+            &connection,
+            &modified,
+            Some(id),
+            &output,
+            &options,
+            true,
+            &Default::default()
+        )
+        .is_err());
         assert_eq!(std::fs::read(&output).unwrap(), previous);
         assert_eq!(crate::db::history_photos(&connection).unwrap().len(), 1);
         std::fs::remove_dir_all(directory).unwrap();
@@ -207,7 +235,16 @@ mod tests {
             jpeg_quality: 90,
         };
 
-        let saved_id = export_project(&connection, &project, None, &path, &options, true).unwrap();
+        let saved_id = export_project(
+            &connection,
+            &project,
+            None,
+            &path,
+            &options,
+            true,
+            &Default::default(),
+        )
+        .unwrap();
 
         assert_eq!(saved_id, existing_id);
         assert_ne!(std::fs::read(&path).unwrap(), b"existing library photo");

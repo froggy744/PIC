@@ -1960,6 +1960,57 @@ mod sizing_tests {
 
 /// Export options dialog (format, quality, size), then the destination
 /// file chooser, then the background render with a completion dialog.
+/// Export sizes offered, long edge in pixels.
+const EXPORT_SIZES: [(&str, u32); 5] = [
+    ("Print (6000 px)", 6000),
+    ("4K (3840 px)", 3840),
+    ("2048 px", 2048),
+    ("Full HD (1920 px)", 1920),
+    ("HD (1280 px)", 1280),
+];
+
+/// The last export's format, quality and size, kept per library.
+const EXPORT_CHOICE_SETTING_KEY: &str = "collage-export-choice";
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct ExportChoice {
+    png: bool,
+    jpeg_quality: u8,
+    max_edge: u32,
+}
+
+impl Default for ExportChoice {
+    fn default() -> Self {
+        Self {
+            png: false,
+            jpeg_quality: 92,
+            max_edge: 3840,
+        }
+    }
+}
+
+fn library_connection() -> Option<rusqlite::Connection> {
+    let database = crate::db::active_database_path().ok()?;
+    crate::db::open_existing(&database).ok()
+}
+
+fn load_export_choice() -> ExportChoice {
+    library_connection()
+        .and_then(|connection| {
+            crate::db::setting(&connection, EXPORT_CHOICE_SETTING_KEY)
+                .ok()
+                .flatten()
+        })
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
+fn save_export_choice(choice: ExportChoice) {
+    if let (Some(connection), Ok(json)) = (library_connection(), serde_json::to_string(&choice)) {
+        let _ = crate::db::set_setting(&connection, EXPORT_CHOICE_SETTING_KEY, &json);
+    }
+}
+
 fn choose_export_path(
     window: &gtk::Window,
     project: Rc<RefCell<CollageProject>>,
@@ -1982,11 +2033,14 @@ fn choose_export_path(
         label
     }
 
+    // The last export's choices come back.
+    let choice = load_export_choice();
     // Format: JPEG (default) or PNG.
     let jpeg_toggle = gtk::ToggleButton::with_label("JPEG");
     jpeg_toggle.set_active(true);
     let png_toggle = gtk::ToggleButton::with_label("PNG");
     png_toggle.set_group(Some(&jpeg_toggle));
+    png_toggle.set_active(choice.png);
     let format_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     format_row.add_css_class("linked");
     format_row.append(&jpeg_toggle);
@@ -1996,11 +2050,12 @@ fn choose_export_path(
 
     // Quality: JPEG only, dimmed for PNG.
     let quality_scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 60.0, 100.0, 1.0);
-    quality_scale.set_value(92.0);
+    quality_scale.set_value(choice.jpeg_quality.clamp(60, 100) as f64);
+    quality_scale.set_sensitive(!choice.png);
     quality_scale.set_digits(0);
     quality_scale.set_draw_value(false);
     quality_scale.set_hexpand(true);
-    let quality_value = gtk::Label::new(Some("92"));
+    let quality_value = gtk::Label::new(Some(&choice.jpeg_quality.clamp(60, 100).to_string()));
     quality_value.set_width_request(30);
     quality_value.add_css_class("dim-label");
     quality_value.add_css_class("edit-adjustment-value");
@@ -2022,13 +2077,14 @@ fn choose_export_path(
     }
 
     // Long-edge size presets; the render clamps to the collage aspect.
-    let size = gtk::DropDown::from_strings(&[
-        "4K (3840 px)",
-        "2048 px",
-        "Full HD (1920 px)",
-        "HD (1280 px)",
-    ]);
-    size.set_selected(0);
+    let labels = EXPORT_SIZES.map(|(label, _)| label);
+    let size = gtk::DropDown::from_strings(&labels);
+    size.set_selected(
+        EXPORT_SIZES
+            .iter()
+            .position(|(_, edge)| *edge == choice.max_edge)
+            .unwrap_or(1) as u32,
+    );
     grid.attach(&grid_label("Size"), 0, 2, 1, 1);
     grid.attach(&size, 1, 2, 1, 1);
 
@@ -2053,19 +2109,22 @@ fn choose_export_path(
         let quality_scale = quality_scale.clone();
         let size = size.clone();
         dialog.connect_response(Some("export"), move |_, _| {
+            let choice = ExportChoice {
+                png: png_toggle.is_active(),
+                jpeg_quality: quality_scale.value().round().clamp(60.0, 100.0) as u8,
+                max_edge: EXPORT_SIZES
+                    .get(size.selected() as usize)
+                    .map_or(3840, |(_, edge)| *edge),
+            };
+            save_export_choice(choice);
             let options = super::render::ExportOptions {
-                max_edge: match size.selected() {
-                    1 => 2048,
-                    2 => 1920,
-                    3 => 1280,
-                    _ => 3840,
-                },
-                format: if png_toggle.is_active() {
+                max_edge: choice.max_edge,
+                format: if choice.png {
                     super::render::ExportFormat::Png
                 } else {
                     super::render::ExportFormat::Jpeg
                 },
-                jpeg_quality: quality_scale.value().round().clamp(60.0, 100.0) as u8,
+                jpeg_quality: choice.jpeg_quality,
             };
             choose_export_destination(&window, project.clone(), options, saved_photo_id.clone());
         });
@@ -2118,14 +2177,21 @@ fn choose_export_destination(
     let on_selected = Rc::new(move |path: std::path::PathBuf, confirmed_replace| {
         let project = project.borrow().clone();
         let photo_id = saved_photo_id.get();
+        let total = project.items.len();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let bar = gtk::ProgressBar::new();
+        bar.set_margin_top(6);
         let progress = adw::AlertDialog::builder()
             .heading("Saving collage…")
-            .body("Rendering the image and saving its editable project.")
+            .body(format!("Rendering photo 1 of {total}…"))
+            .extra_child(&bar)
             .build();
         progress.set_can_close(false);
         progress.present(Some(&selected_window));
         let (sender, receiver) = std::sync::mpsc::channel();
         let database = crate::db::active_database_path();
+        let shown_path = path.clone();
+        let worker_done = done.clone();
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<i64> {
                 let connection = crate::db::open_existing(&database?)?;
@@ -2136,6 +2202,7 @@ fn choose_export_destination(
                     &path,
                     &options,
                     confirmed_replace,
+                    &worker_done,
                 )?;
                 if let Some(photo) = crate::db::photo(&connection, id)? {
                     if let Err(error) =
@@ -2153,6 +2220,13 @@ fn choose_export_destination(
         let retry_project = retry_project.clone();
         let retry_saved_photo_id = retry_saved_photo_id.clone();
         glib::timeout_add_local(Duration::from_millis(50), move || {
+            let finished = done.load(std::sync::atomic::Ordering::Relaxed).min(total);
+            bar.set_fraction(finished as f64 / total.max(1) as f64);
+            progress.set_body(&if finished < total {
+                format!("Rendering photo {} of {total}…", finished + 1)
+            } else {
+                "Saving the image and its editable project…".to_string()
+            });
             match receiver.try_recv() {
                 Ok(Ok(id)) => {
                     saved_photo_id.set(Some(id));
@@ -2161,8 +2235,14 @@ fn choose_export_destination(
                         .heading("Collage exported")
                         .body("The collage and its editable project were saved. Reopen it from History.")
                         .close_response("close")
+                        .default_response("close")
                         .build();
+                    dialog.add_response("show", "Show in Folder");
                     dialog.add_response("close", "Close");
+                    let shown_path = shown_path.clone();
+                    dialog.connect_response(Some("show"), move |_, _| {
+                        crate::platform::reveal_file(&gio::File::for_path(&shown_path));
+                    });
                     dialog.present(Some(&window));
                     glib::ControlFlow::Break
                 }

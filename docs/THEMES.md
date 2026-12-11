@@ -74,22 +74,23 @@ Display providers use the following priorities relative to GTK's
 
 | Offset | Providers |
 | --- | --- |
-| -1 | Quick filter colour defaults (`pic_filter_*` named colours) |
+| -1 | Named-colour defaults: quick filters (`pic_filter_*`), toolbar actions (`pic_toolbar_*`), thumbnail marks (`pic_thumb_*`) |
 | 0 | Embedded base; the discovered base theme, installed afterwards |
 | +1 | Most selected theme overlays |
 | +2 | Metadata layout, edit mode and bookshelf background |
 | +3 | PIC family, Terminal, iDark and selected other overlays; album components |
 | +4 | Legacy square-corner rules |
-| +5 | Photo Wall, sidebar resize and Library dashboard |
+| +5 | Photo Wall, sidebar resize, header round buttons, gallery scrollbar, editor sliders and Library home |
 | +6 | Search status and theme picker |
 | +7 | Scrapbook overlay |
-| +8 | Photo notes |
+| +8 | Photo notes, InfoBar zoom, editor buttons, Compare, Settings, Activity popover and the dark-desktop brand dot |
 | +10 | Platform typography |
 | +11 | Screensaver controls |
 | +12 | Header and InfoBar action controls |
 | +13 | User-selected corner style |
 | +14 | Sidebar actions |
 | +15 | Quick filters (geometry and resets; colours from `pic_filter_*`) |
+| +16 | Thumbnail marks (geometry; colours from `pic_thumb_*`) |
 
 Rules are scoped to their components; a higher-priority provider only affects
 matching properties. At equal priority GTK's selector specificity and provider
@@ -151,10 +152,12 @@ are not toolbar actions and stay theme/native owned. Check a theme with
 ## Shipped themes
 
 Theme folder names are stable saved ids. The current shipped folders are
-`standard`, `iDark` (base), `Picasa-3`, `teal`, `glass`, `tron`, `archive ledger`,
-`retro`, `velvet-dusk`, `GBand`, `GbandV2`, `Bright Studio`, `Premium Studio`,
-`RetroPC`, `aurora`, `frappe`, `grey`, `lars`, `latte`, `macchiato`, `nord`,
-`tokyo night` and `ww`. The picker reads their display names from metadata.
+`standard`, `iDark` (base), `PIC-Default`, `PIC-Dark`, `scrapbook`,
+`christmas-evergreen`, `christmas-cranberry`, `christmas-frost`, `Picasa-3`,
+`apperture`, `aqua`, `archive ledger`, `aurora`, `frappe`, `GbandV2`, `glass`,
+`grey`, `lars`, `latte`, `Monochrome-Studio`, `neomorphism`, `nord`, `purple`,
+`retro`, `snowleopard`, `teal`, `Terminal`, `tron`, `velvet-dusk` and
+`windows old`. The picker reads their display names from metadata.
 
 ### Christmas collection
 

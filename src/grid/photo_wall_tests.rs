@@ -4090,3 +4090,91 @@ fn sectioned_folder_visibility_uses_scroll_viewport_not_content_height() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_wall_first_laid_out_at_a_wider_width_refits_its_columns_once_settled() {
+    // Startup lays the wall out at the full window width, then the sidebar
+    // takes its space. Rescaling kept the wide width's 5 columns at 1241 px,
+    // where a gallery built at 1241 px (a library switch) has 4.
+    gtk::init().unwrap();
+    let gallery = Rc::new(Gallery::new(
+        &[],
+        300,
+        |_| {},
+        |_, _, _| {},
+        |_, _, _, _| {},
+        |_, _| {},
+        |_| {},
+    ));
+    let photos = (0..17)
+        .map(|i| {
+            glib::Object::builder::<PhotoObject>()
+                .property("id", i as i64 + 1)
+                .property("width", 960_i64)
+                .property("height", 640_i64)
+                .build()
+        })
+        .collect::<Vec<_>>();
+    gallery.current_photos.replace(photos.clone());
+    gallery.store.splice(0, 0, &photos);
+    gallery.rebuild_group_ranges();
+    gallery.set_layout(PhotoLayout::Masonry);
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&gallery.folder_sectioned_root)
+        .build();
+    gallery.attach_sectioned_folder_scroll(&scroll);
+    let stack = gtk::Stack::new();
+    stack.add_named(&scroll, Some("photos"));
+    let gallery_for_width = gallery.clone();
+    stack.add_tick_callback(move |stack, _| {
+        gallery_for_width.update_width(stack.width());
+        glib::ControlFlow::Continue
+    });
+    let window = gtk::Window::builder()
+        .default_width(1580)
+        .default_height(600)
+        .child(&stack)
+        .build();
+    window.present();
+    settle();
+    let columns = || {
+        gallery
+            .sectioned_folder
+            .wall_state
+            .borrow()
+            .layout
+            .items
+            .iter()
+            .map(|item| item.x.round() as i64)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    };
+    assert_eq!(columns(), 5, "1580 px at 300 px fits 5 columns");
+    window.set_default_size(1241, 600);
+    settle();
+    assert_eq!(scroll.width(), 1241);
+    assert_eq!(columns(), 5, "a live resize keeps the columns");
+
+    gallery.refit_wall_to_width();
+    // A saved viewport is restored right after the refit, before GTK's next
+    // allocation: the scroll range must already be the refitted height.
+    let adjustment = scroll.vadjustment();
+    assert_eq!(
+        adjustment.upper(),
+        gallery
+            .sectioned_folder
+            .total_height
+            .get()
+            .ceil()
+            .max(adjustment.page_size()),
+        "the refit publishes its height to the scroll range at once"
+    );
+    settle();
+    assert_eq!(
+        columns(),
+        4,
+        "refit at 1241 px gives a fresh build's 4 columns"
+    );
+    window.close();
+}

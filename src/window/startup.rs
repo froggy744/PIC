@@ -93,7 +93,12 @@ fn restore_saved_viewport(
             let upper = (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
             adjustment.set_value(saved.albums_scroll.clamp(adjustment.lower(), upper));
         });
-    } else if !saved
+        return;
+    }
+    // At startup the wall was first laid out before the sidebar took its
+    // width; lay it out for the settled width the viewport was saved at.
+    gallery.refit_wall_to_width();
+    if !saved
         .activated_photo
         .is_some_and(|photo_id| gallery.restore_activated_photo(photo_id))
     {

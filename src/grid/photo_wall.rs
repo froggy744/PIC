@@ -626,6 +626,37 @@ impl Gallery {
         scroll.as_ref().map(|scroll| self.sectioned_folder.viewport_width(scroll))
     }
 
+    /// Lay the wall out afresh for the width it has now. A width-only change
+    /// normally rescales the existing wall (columns and rows kept, so a live
+    /// window resize never reshuffles photos). A gallery that was first laid
+    /// out at a transient width, such as startup before the sidebar takes its
+    /// space, would keep that width's columns; call this once its width has
+    /// settled, before a saved viewport is restored on it.
+    pub fn refit_wall_to_width(&self) {
+        if self.layout() == PhotoLayout::Grid {
+            return;
+        }
+        let surface = &self.sectioned_folder;
+        surface.invalidate_geometry();
+        surface.refresh();
+        // GTK only learns the new content height on the next allocation; a
+        // viewport restored before then would be clamped to the old range.
+        if let Some(scroll) = surface.scroll.borrow().as_ref() {
+            let adjustment = scroll.vadjustment();
+            let page = adjustment.page_size();
+            let lower = adjustment.lower();
+            let upper = surface.total_height.get().ceil().max(page);
+            adjustment.configure(
+                adjustment.value().clamp(lower, (upper - page).max(lower)),
+                lower,
+                upper,
+                adjustment.step_increment(),
+                adjustment.page_increment(),
+                page,
+            );
+        }
+    }
+
     pub fn set_layout(self: &Rc<Self>, layout: PhotoLayout) {
         if self.layout() == layout {
             crate::nav_transition_trace!(

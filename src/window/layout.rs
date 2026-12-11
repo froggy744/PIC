@@ -2289,7 +2289,6 @@
         let brand = brand.clone();
         let end_brand = end_brand.clone();
         let compact_button = compact_button.clone();
-        let compact_button_at_end = Rc::new(Cell::new(false));
         let right_column = right_column.clone();
         let layout_frame = layout_frame.clone();
         let mode = window_controls_mode.clone();
@@ -2324,17 +2323,6 @@
             compact_header.set_visible(!spans);
             brand.set_visible(!start_controls);
             end_brand.set_visible(start_controls);
-            // Keep the window controls alone in the corner: the compact
-            // toggle joins the sidebar toggle at the header's end.
-            if compact_button_at_end.get() != start_controls {
-                left_header.remove(&compact_button);
-                if start_controls {
-                    left_header.pack_end(&compact_button);
-                } else {
-                    left_header.pack_start(&compact_button);
-                }
-                compact_button_at_end.set(start_controls);
-            }
             let header_parent = right_header.parent();
             if spans && header_parent.as_ref() == Some(right_column.upcast_ref()) {
                 right_column.remove(&right_header);
@@ -2362,6 +2350,12 @@
                         window_controls.unparent();
                     }
                     target.pack_start(&window_controls);
+                    if target == left_header {
+                        // Keep the back/compact button just after the custom
+                        // lights, even when they are repacked on a theme change.
+                        left_header.remove(&compact_button);
+                        left_header.pack_start(&compact_button);
+                    }
                     *host = Some(target);
                 }
                 window_controls.set_visible(true);

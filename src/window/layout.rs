@@ -2219,6 +2219,12 @@
     end_brand.set_margin_end(6);
     end_brand.set_visible(false);
     right_header.pack_end(&end_brand);
+    let end_brand_divider = gtk::Separator::new(gtk::Orientation::Vertical);
+    end_brand_divider.add_css_class("infobar-group-separator");
+    end_brand_divider.set_valign(gtk::Align::Center);
+    end_brand_divider.set_height_request(24);
+    end_brand_divider.set_visible(false);
+    right_header.pack_end(&end_brand_divider);
 
     // Compact mode hides the wide left header; keep mode switching available
     // in the main header at any compact width.
@@ -2288,6 +2294,7 @@
         let compact_header = compact_header.clone();
         let brand = brand.clone();
         let end_brand = end_brand.clone();
+        let end_brand_divider = end_brand_divider.clone();
         let compact_button = compact_button.clone();
         let right_column = right_column.clone();
         let layout_frame = layout_frame.clone();
@@ -2323,6 +2330,7 @@
             compact_header.set_visible(!spans);
             brand.set_visible(!start_controls);
             end_brand.set_visible(start_controls);
+            end_brand_divider.set_visible(start_controls);
             let header_parent = right_header.parent();
             if spans && header_parent.as_ref() == Some(right_column.upcast_ref()) {
                 right_column.remove(&right_header);

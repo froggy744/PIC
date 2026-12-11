@@ -160,7 +160,7 @@ fn build_text_panel(
     // Position: anchor grid with its offsets, then the placement shortcuts.
     let position_section = editor_section(&selected_section, "POSITION");
     let (offset_x, offset_y) = editor_offset_row(&position_section);
-    let anchor_buttons = editor_position_buttons(&position_section);
+    let (anchor_buttons, centre_across) = editor_position_buttons(&position_section);
     let fit_width = gtk::Button::with_label("Fit Width");
     fit_width.set_tooltip_text(Some("Scale text to span the photo width"));
     fit_width.add_css_class("crop-reset-button");
@@ -700,6 +700,30 @@ fn build_text_panel(
         });
     }
 
+    // ↔ centres the text left to right at its current height.
+    {
+        let session = session.clone();
+        let selected = selected.clone();
+        let syncing = syncing.clone();
+        let update_history_buttons = update_history_buttons.clone();
+        let sync = sync.clone();
+        centre_across.connect_clicked(move |_| {
+            if syncing.get() {
+                return;
+            }
+            let Some(index) = selected.get() else {
+                return;
+            };
+            session.borrow_mut().mutate(move |recipe| {
+                if let Some(layer) = recipe.text_layers.get_mut(index) {
+                    centre_text_horizontally(layer);
+                }
+            });
+            update_history_buttons();
+            sync();
+        });
+    }
+
     for (spin, horizontal) in [(offset_x.clone(), true), (offset_y.clone(), false)] {
         let session = session.clone();
         let selected = selected.clone();
@@ -828,6 +852,13 @@ fn place_text_grid(
     layer.y = targets[usize::from(row)] + (y_offset / f64::from(dims.1.max(1))) as f32;
 }
 
+/// Centres the text layer left to right and keeps its height on the photo.
+fn centre_text_horizontally(layer: &mut TextLayerSpec) {
+    let (_, row) = layer.anchor.grid_position();
+    layer.anchor = OverlayAnchor::from_grid(1, row);
+    layer.x = 0.5;
+}
+
 #[cfg(test)]
 mod text_position_tests {
     use super::*;
@@ -881,6 +912,18 @@ mod text_position_tests {
                 assert!((rect.top + rect.height * ay - targets[row as usize]).abs() < 1e-5);
             }
         }
+    }
+
+    #[test]
+    fn centring_horizontally_keeps_the_dragged_height() {
+        let dims = (2400, 1600);
+        let mut layer = TextLayerSpec::new_default();
+        place_text_grid(&mut layer, dims, 2, 0, -140.0, 90.0);
+        let before = super::super::text_render::text_rect(&layer, 2400.0, 1600.0).unwrap();
+        centre_text_horizontally(&mut layer);
+        let after = super::super::text_render::text_rect(&layer, 2400.0, 1600.0).unwrap();
+        assert!((after.left + after.width * 0.5 - 0.5).abs() < 1e-5);
+        assert!((after.top - before.top).abs() < 1e-5);
     }
 
     #[test]

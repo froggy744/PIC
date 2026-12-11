@@ -303,15 +303,22 @@ fn overlay_grid_position(
     )
 }
 
-fn reset_overlay_position(overlay: &mut OverlaySpec) {
-    let (width, opacity, rotation, visible) = (
-        overlay.width,
-        overlay.opacity,
-        overlay.rotation,
-        overlay.visible,
-    );
+/// Width a newly imported overlay gets: the default quarter of the photo,
+/// shrunk when needed so the whole image fits.
+fn imported_overlay_width(dims: (i32, i32), aspect: f32) -> f32 {
+    OverlaySpec::DEFAULT_WIDTH.min(OverlaySpec::max_fitting_width(
+        dims.0.max(1) as f32,
+        dims.1.max(1) as f32,
+        aspect,
+    ))
+}
+
+/// Puts the overlay back where and how big it was on import, keeping its
+/// opacity, rotation and visibility.
+fn reset_overlay_position(overlay: &mut OverlaySpec, dims: (i32, i32), aspect: f32) {
+    let (opacity, rotation, visible) = (overlay.opacity, overlay.rotation, overlay.visible);
     overlay.reset_placement();
-    overlay.width = width;
+    overlay.width = imported_overlay_width(dims, aspect);
     overlay.opacity = opacity;
     overlay.rotation = rotation;
     overlay.visible = visible;
@@ -334,6 +341,13 @@ fn place_overlay_grid(
     overlay.anchor = OverlayAnchor::from_grid(col, row);
     overlay.x = targets[usize::from(col)] + (x_offset / photo_w) as f32;
     overlay.y = targets[usize::from(row)] + (y_offset / photo_h) as f32;
+}
+
+/// Centres the overlay left to right and keeps its height on the photo.
+fn centre_overlay_horizontally(overlay: &mut OverlaySpec) {
+    let (_, row) = overlay.anchor.grid_position();
+    overlay.anchor = OverlayAnchor::from_grid(1, row);
+    overlay.x = 0.5;
 }
 
 fn text_norm_rect(
@@ -1121,7 +1135,7 @@ fn build_overlays_panel(
     // Position: anchor grid with its offsets, then the placement shortcuts.
     let position_section = editor_section(&selected_section, "POSITION");
     let (offset_x, offset_y) = editor_offset_row(&position_section);
-    let anchor_buttons = editor_position_buttons(&position_section);
+    let (anchor_buttons, centre_across) = editor_position_buttons(&position_section);
     let fit_width = gtk::Button::with_label("Fit Width");
     fit_width.set_tooltip_text(Some("Stretch this overlay across the full photo width"));
     fit_width.add_css_class("crop-reset-button");
@@ -1131,7 +1145,7 @@ fn build_overlays_panel(
     ));
     fit_screen.add_css_class("crop-reset-button");
     let reset_placement = gtk::Button::with_label("Reset");
-    reset_placement.set_tooltip_text(Some("Centre this overlay and reset its position offsets"));
+    reset_placement.set_tooltip_text(Some("Centre this overlay at the size it was imported"));
     reset_placement.add_css_class("crop-reset-button");
     for button in [&fit_width, &fit_screen, &reset_placement] {
         editor_neutral_button(button);
@@ -1366,6 +1380,30 @@ fn build_overlays_panel(
         });
     }
 
+    // ↔ centres the overlay left to right at its current height.
+    {
+        let session = session.clone();
+        let selected = selected.clone();
+        let syncing = syncing.clone();
+        let update_history_buttons = update_history_buttons.clone();
+        let sync = sync.clone();
+        centre_across.connect_clicked(move |_| {
+            if syncing.get() {
+                return;
+            }
+            let Some(index) = selected.get() else {
+                return;
+            };
+            session.borrow_mut().mutate(move |recipe| {
+                if let Some(overlay) = recipe.overlays.get_mut(index) {
+                    centre_overlay_horizontally(overlay);
+                }
+            });
+            update_history_buttons();
+            sync();
+        });
+    }
+
     for (spin, horizontal) in [(offset_x.clone(), true), (offset_y.clone(), false)] {
         let session = session.clone();
         let selected = selected.clone();
@@ -1415,13 +1453,16 @@ fn build_overlays_panel(
         let selected = selected.clone();
         let update_history_buttons = update_history_buttons.clone();
         let sync = sync.clone();
+        let preview_dimensions = preview_dimensions.clone();
         reset_placement.connect_clicked(move |_| {
             let Some(index) = selected.get() else {
                 return;
             };
+            let dims = preview_dimensions.get();
             session.borrow_mut().mutate(move |recipe| {
                 if let Some(overlay) = recipe.overlays.get_mut(index) {
-                    reset_overlay_position(overlay);
+                    let aspect = asset_aspect(overlay).unwrap_or(1.0);
+                    reset_overlay_position(overlay, dims, aspect);
                 }
             });
             update_history_buttons();
@@ -1562,11 +1603,7 @@ fn build_overlays_panel(
                     session.borrow_mut().mutate(|recipe| {
                         let mut overlay = OverlaySpec::new_centered(prepared.hash.clone());
                         overlay.source = Some(asset_uri);
-                        overlay.width = overlay.width.min(OverlaySpec::max_fitting_width(
-                            photo_w.max(1) as f32,
-                            photo_h.max(1) as f32,
-                            aspect,
-                        ));
+                        overlay.width = imported_overlay_width((photo_w, photo_h), aspect);
                         recipe.overlays.push(overlay);
                         selected.set(Some(recipe.overlays.len() - 1));
                     });
@@ -1683,16 +1720,35 @@ mod overlay_geometry_tests {
     }
 
     #[test]
-    fn resetting_position_preserves_overlay_size_and_opacity() {
+    fn centring_horizontally_keeps_the_dragged_height() {
+        let (w, h, aspect) = (2400.0, 1600.0, 1.5);
         let mut overlay = OverlaySpec::new_centered("overlay.png");
-        overlay.width = 0.42;
-        overlay.opacity = 0.37;
-        overlay.position_at(OverlayAnchor::TopRight);
-        reset_overlay_position(&mut overlay);
-        assert_eq!(overlay.anchor, OverlayAnchor::Center);
-        assert_eq!((overlay.x, overlay.y), (0.5, 0.5));
-        assert_eq!(overlay.width, 0.42);
-        assert_eq!(overlay.opacity, 0.37);
+        place_overlay_grid(&mut overlay, (2400, 1600), aspect, 0, 2, 130.0, -210.0);
+        let before = overlay.rect(w, h, aspect);
+        centre_overlay_horizontally(&mut overlay);
+        let after = overlay.rect(w, h, aspect);
+        assert!((after.left + after.width * 0.5 - 0.5).abs() < 1e-5);
+        assert!((after.top - before.top).abs() < 1e-5);
+        assert_eq!((after.width, after.height), (before.width, before.height));
+    }
+
+    #[test]
+    fn resetting_restores_the_imported_size_and_keeps_opacity() {
+        let dims = (2400, 1600);
+        for aspect in [1.5, 0.2] {
+            let mut overlay = OverlaySpec::new_centered("overlay.png");
+            overlay.width = OverlaySpec::max_fitting_width(2400.0, 1600.0, aspect);
+            overlay.opacity = 0.37;
+            overlay.position_at(OverlayAnchor::TopRight);
+            reset_overlay_position(&mut overlay, dims, aspect);
+            assert_eq!(overlay.anchor, OverlayAnchor::Center);
+            assert_eq!((overlay.x, overlay.y), (0.5, 0.5));
+            assert_eq!(overlay.width, imported_overlay_width(dims, aspect));
+            assert_eq!(overlay.opacity, 0.37);
+        }
+        // A tall logo imports smaller than the default so it fits the photo.
+        assert!(imported_overlay_width(dims, 0.2) < OverlaySpec::DEFAULT_WIDTH);
+        assert_eq!(imported_overlay_width(dims, 1.5), OverlaySpec::DEFAULT_WIDTH);
     }
 
     #[test]

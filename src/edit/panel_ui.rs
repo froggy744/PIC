@@ -229,8 +229,12 @@ fn editor_offset_row(parent: &gtk::Box) -> (gtk::SpinButton, gtk::SpinButton) {
 }
 
 /// Placement buttons ← ↑ • ↓ →, keyed by (column, row) of the 3×3 anchor
-/// model. Corner anchors stay reachable by dragging on the canvas.
-fn editor_position_buttons(parent: &gtk::Box) -> Vec<((u8, u8), gtk::ToggleButton)> {
+/// model, plus a trailing ↔ action button that centres left to right and
+/// keeps the current height. Corner anchors stay reachable by dragging on
+/// the canvas.
+fn editor_position_buttons(
+    parent: &gtk::Box,
+) -> (Vec<((u8, u8), gtk::ToggleButton)>, gtk::Button) {
     let mut buttons: Vec<((u8, u8), gtk::ToggleButton)> = Vec::with_capacity(5);
     for (glyph, tooltip, cell) in [
         ("←", "Centre left", (0, 1)),
@@ -248,13 +252,23 @@ fn editor_position_buttons(parent: &gtk::Box) -> Vec<((u8, u8), gtk::ToggleButto
     if let Some((_, centre)) = buttons.iter().find(|(cell, _)| *cell == (1, 1)) {
         centre.set_active(true);
     }
-    let row = editor_button_group(
-        buttons.len(),
-        &buttons.iter().map(|(_, button)| button).collect::<Vec<_>>(),
-    );
+    let centre_across = gtk::Button::new();
+    centre_across.set_child(Some(&gtk::Label::new(Some("↔"))));
+    centre_across.set_size_request(0, 34);
+    let tooltip = "Centre left to right, keep the height";
+    centre_across.set_tooltip_text(Some(tooltip));
+    centre_across.update_property(&[gtk::accessible::Property::Label(tooltip)]);
+    centre_across.add_css_class("flat");
+    centre_across.add_css_class("editor-tool-button");
+    let mut widgets: Vec<gtk::Widget> = buttons
+        .iter()
+        .map(|(_, button)| button.clone().upcast())
+        .collect();
+    widgets.push(centre_across.clone().upcast());
+    let row = editor_button_group(widgets.len(), &widgets.iter().collect::<Vec<_>>());
     row.add_css_class("editor-format-group");
     parent.append(&row);
-    buttons
+    (buttons, centre_across)
 }
 
 /// Runs `pick` whenever the user picks a placement button, including the one
@@ -276,7 +290,7 @@ mod position_button_tests {
     fn clicking_the_already_active_centre_button_still_picks_it() {
         gtk::init().expect("GTK test display");
         let parent = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let buttons = editor_position_buttons(&parent);
+        let (buttons, _) = editor_position_buttons(&parent);
         let (_, centre) = buttons
             .iter()
             .find(|(cell, _)| *cell == (1, 1))

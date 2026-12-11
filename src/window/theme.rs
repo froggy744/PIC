@@ -47,6 +47,7 @@ pub(crate) const THEMES_DIRECTORY: &str = "themes";
 
 /// Fallback when the saved theme id no longer exists on disk.
 const DEFAULT_THEME_ID: &str = "standard";
+const DARK_BRAND_DOT_CSS: &str = ".brand-dot { background-color: #6465FF; }";
 
 pub(crate) struct ThemeEngine {
     display: gdk::Display,
@@ -59,6 +60,7 @@ pub(crate) struct ThemeEngine {
     base_provider: RefCell<Option<gtk::CssProvider>>,
     base_id: RefCell<Option<String>>,
     overlay_provider: RefCell<Option<gtk::CssProvider>>,
+    dark_brand_dot_provider: RefCell<Option<gtk::CssProvider>>,
     active_id: RefCell<String>,
     active_corner_style: Cell<Option<theme_discovery::ThemeCornerStyle>>,
     appearance_button: RefCell<Option<gtk::Button>>,
@@ -87,6 +89,7 @@ impl ThemeEngine {
             base_provider: RefCell::new(None),
             base_id: RefCell::new(None),
             overlay_provider: RefCell::new(None),
+            dark_brand_dot_provider: RefCell::new(None),
             active_id: RefCell::new(String::new()),
             active_corner_style: Cell::new(None),
             appearance_button: RefCell::new(None),
@@ -99,12 +102,32 @@ impl ThemeEngine {
         {
             let engine = engine.clone();
             style_manager.connect_dark_notify(move |manager| {
+                engine.sync_brand_dot_color(manager.is_dark());
                 if !engine.active_is_dark() {
                     engine.lightbox.use_standard_backdrop(manager.is_dark());
                 }
             });
         }
+        engine.sync_brand_dot_color(style_manager.is_dark());
         engine
+    }
+
+    fn sync_brand_dot_color(&self, dark: bool) {
+        let mut provider = self.dark_brand_dot_provider.borrow_mut();
+        if dark && provider.is_none() {
+            let dark_css = gtk::CssProvider::new();
+            dark_css.load_from_string(DARK_BRAND_DOT_CSS);
+            gtk::style_context_add_provider_for_display(
+                &self.display,
+                &dark_css,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
+            );
+            *provider = Some(dark_css);
+        } else if !dark {
+            if let Some(dark_css) = provider.take() {
+                gtk::style_context_remove_provider_for_display(&self.display, &dark_css);
+            }
+        }
     }
 
     /// Rescan the theme folder. Call whenever the picker is (re)built so

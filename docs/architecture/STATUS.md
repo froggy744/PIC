@@ -23,17 +23,17 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 - **Merged:** set the state to `merged` and give the merge commit (or the commit range if it went straight to `main`), the owning modules, and any follow-up work that is still open.
 - **Owner rule added:** a merged candidate whose adapter must be the only writer of some widgets gets a rule in `scripts/check-presentation-owners.sh` in the same change.
 
-## State (2026-12-11)
+## State (2026-12-12)
 
 Nothing is in progress. `main` is the only branch, local and on GitHub.
 
 - **Round twelve, Collage (owner asked):** candidates 73-77 and the follow-ups merged 2026-12-11 (fast-forward of `refactor/collage-architecture`, branch deleted); write-up in [`STATUS-completed.md`](STATUS-completed.md) ("Round twelve").
-
+- **Fixed 2026-12-12:** Lightroom exports dated by file time (EXIF read strictly; owner-checked live) and the presentation guard at 0 hits; write-up in [`STATUS-completed.md`](STATUS-completed.md) ("Fixed 2026-12-12").
 - **Round eleven (owner asked):** candidate 67 (Library settings) merged and owner-checked live 2026-12-11. Candidate 68 measured and parked 2026-12-11 (clarity adds ~1.1 ms GPU per pan frame at 100%, no dropped frames; see Parked). Candidates 69-72 wait for an explicit request.
 - **Round ten, appearance themes (owner asked):** Stage 0 and candidate 62 merged and owner-checked live (theme switching, picker order, Terminal's screensaver style). Candidates 63-66 wait for an explicit request.
 - **Fixed and owner-checked 2026-12-11:** bug #301 (GPU editor canvas after fast theme switches) and the startup Photo Wall columns (restart came back short of the saved scroll); write-ups in [`STATUS-completed.md`](STATUS-completed.md) ("Fixed 2026-12-11").
 - **Round nine** (Activity and notifications, 55-61): closed, all merged 2026-12-09.
-- Write-ups of everything merged are in [`STATUS-completed.md`](STATUS-completed.md) ("Fixed 2026-12-11", "Round eleven", "Round ten", "Merged 2026-12-11", ...).
+- Write-ups of everything merged are in [`STATUS-completed.md`](STATUS-completed.md) ("Fixed 2026-12-12", "Fixed 2026-12-11", "Round eleven", "Round ten", "Merged 2026-12-11", ...).
 
 **Current phase (owner, 2026-12-09): release stability.** Real-world testing, memory stability and measurable performance improvements. Investigate confirmed problems only; no speculative abstractions, unnecessary refactoring or UI redesign. Preserve all existing architecture decisions. Start a review round or a candidate only when the owner explicitly asks (rounds ten and eleven were asked for); every other candidate stays parked until the owner names it by number.
 

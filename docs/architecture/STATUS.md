@@ -63,6 +63,16 @@ Review: `mattpocock-skills:improve-codebase-architecture` on the files changed m
 
 ## Round thirteen (2026-12-12): recently changed code
 
+**Execution order (owner, 2026-12-12): performance, reliability, RAW compatibility, user experience.**
+
+1. **78:** complete (live smoke test passed); ready to merge, waiting for the owner's instruction. `feature/raw-color-tone-baseline` fast-forwards onto `main` (8 commits, no conflicts). It also carries the RAW colour and tone investigation.
+2. **84:** foreground responsiveness during background work. Active now.
+3. **83:** Nikon High Efficiency★ RAW decoding.
+4. **79:** reproduce scan lifecycle and cancellation failures before any change.
+5. **80:** silent print failures and Activity integration first.
+6. **81:** deferred until there is a practical need.
+7. **82:** parked indefinitely.
+
 Review: `mattpocock-skills:improve-codebase-architecture` on the files changed most since 2026-11-28 (report in the session, not in the repo). Read-only: the owner accepted the round on 2026-12-12 with the decisions below and asked that none be implemented now (RAW Stage 1.6 in progress). Candidate 83 came from Stage 1.6, not from the review.
 
 | # | Candidate | Strength | State | Branch | Owning modules |
@@ -70,9 +80,10 @@ Review: `mattpocock-skills:improve-codebase-architecture` on the files changed m
 | 78 | One RAW pixel request for every surface: size rule, fallback, orientation and cache keeping from the caller's target and intent (batch print/export currently keeps frames whenever a viewer is open and can evict it) | Strong | **complete** (owner, 2026-12-12): cache ownership fix `357e89dd`; the owner's live smoke test (editor slider while Print prepares other RAWs) passed. Write-up in [`STATUS-completed.md`](STATUS-completed.md) under 78. Size, orientation and fallback consolidation stays deferred (see the findings below, with 36); the remaining editor preview latency is parked as 84 | | `src/develop.rs`, `src/develop/cache.rs`, `src/thumbnail/viewer.rs`, `src/edit/render.rs`, `src/window/print.rs` |
 | 79 | Scan job owns its transitions (Stop, maintenance cancel and recovery each reset a different subset of `ScanJobState` by hand) | Strong | accepted (owner, 2026-12-12); reproduce a real scan lifecycle failure before any production change; tests must exercise the same transition methods production calls | | `src/window.rs` (`ScanJobState`), `src/window/build.rs` |
 | 80 | Print, collage export and Settings stats run through Activity's `Operation` (print drops failed renders silently) | Worth exploring | accepted (owner, 2026-12-12); silent print failures first, reuse Activity's `Operation`, incremental; review the overlap with parked 34 | | `src/window/print.rs`, `src/collage/editor.rs`, `src/settings.rs`, `src/window/activity/` |
-| 81 | InfoBar action catalogue with named ids instead of constructor positions | Worth exploring | approved for future scheduling (owner, 2026-12-12): stable action identities, existing toolbar preferences and appearance preserved | | `src/infobar.rs` |
+| 81 | InfoBar action catalogue with named ids instead of constructor positions | Worth exploring | deferred until there is a practical need (owner, 2026-12-12); when scheduled: stable action identities, existing toolbar preferences and appearance preserved | | `src/infobar.rs` |
 | 82 | Album appearance preferences beside `albums/` instead of in Settings | Speculative | parked indefinitely (owner, 2026-12-12): insufficient architectural benefit | | `src/settings.rs`, `src/albums/` |
 | 83 | RAW compatibility: Nikon High Efficiency★ NEF (Z5 II) develops under Scene2 instead of falling back to the camera JPEG | Worth exploring | not started; found by RAW Stage 1.6 (12 owner portraits unusable for validation); outside Stage 1.6 scope | | `third-party/rawler/src/decoders/nef*`, `src/thumbnail/raw_source.rs` |
+| 84 | Foreground responsiveness during background processing: editor drag previews slow down while Print or Export renders RAWs | Worth exploring | **investigated 2026-12-12, proposal awaiting owner approval** (priority 2): bottleneck measured live as CPU oversubscription (main thread waits as long for a core as it runs during an export; GPU idle); proposal: adaptive background compute pool. Print, thumbnails, scan and concurrent loads not yet measured. Write-up in [`STATUS-completed.md`](STATUS-completed.md) under 84 | | `src/window/print.rs`, `src/edit/export_batch.rs`, `src/edit/preview.rs`, `src/develop/` |
 
 ## Parked candidates
 
@@ -92,7 +103,6 @@ Each waits for an explicit request from the owner. Their write-ups are in [`STAT
 | 51 | CSS layers: shared providers above the themes set geometry only; themes own surfaces and colours | Speculative | small version: quick filters 2026-12-08 and thumbnail marks 2026-12-11 (named colours below the themes), owner asked; full 51 parked | | `src/css/mod.rs`, `src/css/components/quick_filters.css`, `src/css/components/thumbnail_status_colours.css`, `themes/*/theme.css`, `docs/THEMES.md` |
 | 54 | Theme bar heights through one bar contract | Speculative | deferred (owner, 2026-12-08) | | `themes/*/theme.css` |
 | 68 | LiveGPU frame plan: which passes run and which results are reused, decided without GL (clarity and effect luminance re-blur on every pan) | Strong | parked by the owner (2026-12-11) after a live benchmark (#302): clarity costs ~1.1 ms GPU per pan frame. Reopen conditions in the write-up; benchmark in [`benchmarks/candidate-68-editor-pan-clarity/`](benchmarks/candidate-68-editor-pan-clarity/README.md) | | `src/edit/live_gpu.rs` (render closure, `GlObjects`, pass helpers) |
-| 84 | Foreground responsiveness during background processing: editor drag previews slow down while Print or Export renders RAWs | Worth exploring | parked (owner, 2026-12-12); found after candidate 78; cause not established (CPU contention on the shared Rayon pool is a hypothesis) | | `src/window/print.rs`, `src/edit/export_batch.rs`, `src/edit/preview.rs`, `src/develop/` |
 
 ## Open follow-ups (not release blockers)
 

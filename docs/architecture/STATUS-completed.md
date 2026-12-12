@@ -1950,3 +1950,40 @@ Regression checks, one process each, `--test-threads=1`, Xvfb, all pass:
 - **Unit modules:** develop, thumbnail, edit::render, lightbox, export_batch, full_resolution.
 
 Not run: `issue_290_dng_develops_without_decoder_panic` and `remote_scene2_thumbnail_develops`, which need a specific DNG and a remote RAW URI.
+
+#### Live investigation (2026-12-12, priority 2; awaiting owner approval of the proposal)
+How it was measured:
+
+- **App and data.** Debug build (`cargo run`) on the owner's desktop: Wayland, Radeon RX 9070 XT, 12 cores. A private library of 11 RAW fixtures plus 50 Z 5 NEFs, driven through AT-SPI ([driver](benchmarks/candidate-84-foreground-responsiveness/README.md)).
+- **Foreground probes.** The editor's Exposure slider on a 24 MP Z 5 Scene2 RAW, 150 steps at 30 Hz, repeated until the load ends. The slider latency is set→paint, timed against the `PIC_EDIT_GPU frame_present_after_paint` line. Plus a GTK main-loop ping every 20 ms.
+- **Background load.** Export of 61 RAWs at original size on 6 workers.
+
+| | Idle | Export | Export, workers at nice 10 (experiment) |
+| --- | --- | --- | --- |
+| Slider set→paint p50 / p95 / p99 / max | 17.6 / 23.2 / 24.0 / 35 ms | 18.3 / 102 / 168 / 235 ms | 16.4 / 89 / 169 / 321 ms |
+| Editor `queue_to_after_paint` p95 / p99 | 22.8 / 23.6 ms | 55.9 / 137 ms | 56.3 / 118 ms |
+| Main-loop ping p95 / p99 / max | 6.2 / 6.9 / 20 ms | 44.6 / 125 / 221 ms | 40.4 / 116 / 299 ms |
+| Main thread run / **run-queue wait** during sweeps | 1,835 / **2 ms** | 5,063 / **5,490 ms** (9,150 involuntary switches) | 6,648 / 3,150 ms |
+| Runnable threads, system (12 cores) | 2.2 | 16.1 | 15.7 |
+| GPU busy mean / max (system) | 16 / 40% | 13 / 31% | 15 / 35% |
+| Editor open (Edit → first display) | 1.1 s | 5.3 s (1.8–4.8 s in other runs) | 4.1 s |
+| Process CPU | 56% | 882% of 1,200% | 861% |
+| Peak / settled RSS | 0.87 / 0.65 GB | 4.8 / 1.1 GB | 4.8 / 1.2 GB |
+| Export throughput, 61 RAWs | – | 45.1 s (43.8 s with nothing open) | 45.7 s |
+
+- **Bottleneck: CPU oversubscription.** About 16 threads want to run on 12 cores: 6 export workers, each fanning out over the shared global Rayon pool. The GTK main thread spends as long waiting for a core as running. GPU load stays low. Mesa's driver thread (`pic-rs:cs`) waits too: 296 ms against 69 ms run. Lowering the worker priority to nice 10, which needs no code change, barely helps: p99 is unchanged and the wait halves. Priority alone is not enough while every core is busy.
+- **Not the CPU drag draft.** A Scene2 slider in the editor uses the GPU path (uniforms only). The headless CPU draft numbers recorded first apply only to the CPU preview path.
+- **Editor open** slows 2–5× under export: its sensor develop shares the saturated global Rayon pool. Even idle, opening blocks the main loop for one 0.4–0.7 s stall.
+- **Viewer navigation** under export: cache hits are unaffected (p95 38 ms). Decodes take 0.65–1.0 s, the same as idle (5 samples). Main-loop p99 is 12.8 ms.
+- **Export alone** (no foreground): main-loop p99 12 ms, max 76 ms. The stalls need a foreground workload competing for cores.
+- **Not measured** (owner token budget): print preparation, thumbnail generation, library scan and import, concurrent background operations. Release-build numbers were not measured either.
+
+**Proposed solution (awaiting approval):** foreground work always keeps cores free, and background work gives way adaptively.
+
+1. **Background compute pool.** Export, print and thumbnail develops get their own Rayon pool, so they no longer fan out over the global pool shared with the editor, viewer and Mesa. Its size adapts:
+   - all cores but one while nothing is in front;
+   - about cores − 3 while a viewer or the editor is open (`full_resolution::active` already says when);
+   - its threads also run at low priority (nice 10, or `SCHED_IDLE`) as a second guard.
+2. **Throughput cost to verify.** Expected at most about 25% slower background work while the editor is open, and none otherwise. To be measured.
+3. **Unchanged:** worker counts per operation, cache budgets, Scene2 pixels and cache ownership.
+4. **Verification:** repeat these runs in debug and release, including print, thumbnails, scan and a concurrent load. Target: slider p99 < 50 ms and main-loop p99 < 30 ms during background work.

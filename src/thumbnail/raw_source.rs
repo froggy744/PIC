@@ -357,6 +357,7 @@ mod tests {
             u32::MAX,
             None,
             None,
+            crate::develop::DevelopIntent::Foreground,
             || true,
         )
         .expect_err("a cancelled decode never falls back");

@@ -19,7 +19,7 @@ use anyhow::{Context, Result};
 
 use super::profile::ProfileId;
 use super::sensor::CameraImage;
-use super::DevelopSize;
+use super::{DevelopIntent, DevelopSize};
 
 /// The cache's byte budget: one full-size 24 MP frame (6048×4032×12 B ≈
 /// 293 MB) and a smaller one. Half size renders from the full frame (45.8),
@@ -152,6 +152,19 @@ impl DevelopCache {
         Some(image)
     }
 
+    /// [`Self::get`] for `intent`: a background request leaves the order of
+    /// the kept frames as the photos on screen made it.
+    fn get_for(&mut self, key: &DevelopKey, intent: DevelopIntent) -> Option<Arc<CameraImage>> {
+        match intent {
+            DevelopIntent::Foreground => self.get(key),
+            DevelopIntent::Background => self
+                .entries
+                .iter()
+                .find(|e| &e.key == key)
+                .map(|e| Arc::clone(&e.image)),
+        }
+    }
+
     /// Take every frame out (the caller drops them).
     fn take_all(&mut self) -> Vec<Arc<CameraImage>> {
         self.entries.drain(..).map(|e| e.image).collect()
@@ -174,14 +187,17 @@ impl DevelopCache {
 static CACHE: Mutex<DevelopCache> = Mutex::new(DevelopCache::new(BUDGET_BYTES));
 
 /// The cached frame for `key`, or develop it with `develop` (outside the
-/// lock, so other photos stay available meanwhile). The new frame is kept
-/// while a viewer pane or the editor is open; a thumbnail or batch export
-/// develops with nothing open and does not keep it.
+/// lock, so other photos stay available meanwhile). A foreground frame is
+/// kept while a viewer pane or the editor is open; a background request
+/// (export, print, thumbnails) shares a kept or in-flight frame but never
+/// keeps its own (candidate 78).
 ///
 /// A request for a frame already being developed waits for it (polling
-/// `cancelled`) instead of developing it a second time.
+/// `cancelled`) instead of developing it a second time; a foreground
+/// request that shared a background develop keeps the frame.
 pub(super) fn get_or_develop(
     key: DevelopKey,
+    intent: DevelopIntent,
     develop: impl FnOnce() -> Result<CameraImage>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Arc<CameraImage>> {
@@ -189,20 +205,10 @@ pub(super) fn get_or_develop(
         &CACHE,
         key,
         develop,
+        intent,
         crate::full_resolution::active,
         cancelled,
     )
-}
-
-/// [`get_or_develop`] for a background job (the Scene2 thumbnail worker):
-/// it shares a cached or in-flight frame but never stores its own, so it
-/// cannot push out the frame of the photo being viewed or edited.
-pub(super) fn get_or_develop_unkept(
-    key: DevelopKey,
-    develop: impl FnOnce() -> Result<CameraImage>,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<Arc<CameraImage>> {
-    get_or_develop_in(&CACHE, key, develop, || false, cancelled)
 }
 
 /// Take every frame out of the cache (the last viewer or editor closed).
@@ -210,6 +216,13 @@ pub(super) fn release_all() -> crate::full_resolution::Released {
     let frames = CACHE.lock().unwrap_or_else(|e| e.into_inner()).take_all();
     let bytes = frames.iter().map(|f| f.bytes()).sum();
     crate::full_resolution::Released::new(frames, bytes)
+}
+
+/// Files whose frames the cache keeps, oldest first (tests).
+#[cfg(test)]
+pub(super) fn kept_paths() -> Vec<PathBuf> {
+    let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.entries.iter().map(|e| e.key.path.clone()).collect()
 }
 
 /// The cached frame for `key`, never developing one.
@@ -248,16 +261,20 @@ impl Drop for Leader<'_> {
     }
 }
 
+/// [`get_or_develop`] on `cache`; `active` says whether a viewer pane or
+/// the editor is open.
 fn get_or_develop_in(
     cache: &Mutex<DevelopCache>,
     key: DevelopKey,
     develop: impl FnOnce() -> Result<CameraImage>,
-    keep: impl Fn() -> bool,
+    intent: DevelopIntent,
+    active: impl Fn() -> bool,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Arc<CameraImage>> {
+    let keep = || intent == DevelopIntent::Foreground && active();
     let flight = loop {
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(image) = guard.get(&key) {
+        if let Some(image) = guard.get_for(&key, intent) {
             if trace() {
                 eprintln!(
                     "PIC_DECODE stage=develop_cache_hit size={:?} bytes={}",
@@ -353,6 +370,38 @@ mod tests {
         }
     }
 
+    /// A request for the photo on screen while a viewer or the editor is open.
+    fn viewing(
+        cache: &Mutex<DevelopCache>,
+        key: DevelopKey,
+        develop: impl FnOnce() -> Result<CameraImage>,
+    ) -> Result<Arc<CameraImage>> {
+        get_or_develop_in(
+            cache,
+            key,
+            develop,
+            DevelopIntent::Foreground,
+            || true,
+            &|| false,
+        )
+    }
+
+    /// A foreground request with nothing open.
+    fn nothing_open(
+        cache: &Mutex<DevelopCache>,
+        key: DevelopKey,
+        develop: impl FnOnce() -> Result<CameraImage>,
+    ) -> Result<Arc<CameraImage>> {
+        get_or_develop_in(
+            cache,
+            key,
+            develop,
+            DevelopIntent::Foreground,
+            || false,
+            &|| false,
+        )
+    }
+
     fn key(name: &str) -> DevelopKey {
         DevelopKey {
             path: PathBuf::from(name),
@@ -375,27 +424,26 @@ mod tests {
             Ok(frame(10))
         };
         for name in ["a", "b", "c"] {
-            get_or_develop_in(&cache, key(name), develop, || true, &|| false).unwrap();
+            viewing(&cache, key(name), develop).unwrap();
         }
-        get_or_develop_in(&cache, key("a"), develop, || true, &|| false).unwrap(); // a is now newest
-        get_or_develop_in(&cache, key("d"), develop, || true, &|| false).unwrap(); // evicts b
+        viewing(&cache, key("a"), develop).unwrap(); // a is now newest
+        viewing(&cache, key("d"), develop).unwrap(); // evicts b
         assert_eq!(develops.get(), 4);
         assert!(cache.lock().unwrap().bytes() <= 400);
-        get_or_develop_in(&cache, key("a"), develop, || true, &|| false).unwrap();
-        get_or_develop_in(&cache, key("c"), develop, || true, &|| false).unwrap();
+        viewing(&cache, key("a"), develop).unwrap();
+        viewing(&cache, key("c"), develop).unwrap();
         assert_eq!(develops.get(), 4, "a and c stayed");
-        get_or_develop_in(&cache, key("b"), develop, || true, &|| false).unwrap();
+        viewing(&cache, key("b"), develop).unwrap();
         assert_eq!(develops.get(), 5, "b was evicted");
         // Larger than the whole budget (a 36–45 MP frame, 45.8): it is the
         // photo being viewed or edited, so it is kept alone, never
         // developed again while it stays the most recent.
-        let big =
-            get_or_develop_in(&cache, key("big"), || Ok(frame(40)), || true, &|| false).unwrap();
+        let big = viewing(&cache, key("big"), || Ok(frame(40))).unwrap();
         assert_eq!(big.pixels.len(), 40);
         assert_eq!(cache.lock().unwrap().entries.len(), 1);
-        get_or_develop_in(&cache, key("big"), || panic!("kept"), || true, &|| false).unwrap();
+        viewing(&cache, key("big"), || panic!("kept")).unwrap();
         // The next photo replaces it: one oversized frame at most.
-        get_or_develop_in(&cache, key("a"), develop, || true, &|| false).unwrap();
+        viewing(&cache, key("a"), develop).unwrap();
         assert!(cache.lock().unwrap().bytes() <= 400);
     }
 
@@ -434,10 +482,10 @@ mod tests {
             ..base.clone()
         });
         for variant in &variants {
-            get_or_develop_in(&cache, variant.clone(), develop, || true, &|| false).unwrap();
+            viewing(&cache, variant.clone(), develop).unwrap();
         }
         assert_eq!(develops.get(), variants.len(), "every change is a miss");
-        get_or_develop_in(&cache, base, develop, || true, &|| false).unwrap();
+        viewing(&cache, base, develop).unwrap();
         assert_eq!(develops.get(), variants.len(), "the same key hits");
     }
 
@@ -448,6 +496,7 @@ mod tests {
             &cache,
             key("x"),
             || anyhow::bail!("cancelled at develop_demosaic"),
+            DevelopIntent::Foreground,
             || true,
             &|| false,
         )
@@ -466,6 +515,7 @@ mod tests {
                 developed.set(true);
                 Ok(frame(1))
             },
+            DevelopIntent::Foreground,
             || true,
             &|| false,
         )
@@ -478,6 +528,7 @@ mod tests {
     fn hold_develop(
         cache: &'static Mutex<DevelopCache>,
         name: &'static str,
+        intent: DevelopIntent,
         outcome: Result<usize, &'static str>,
         develops: &'static std::sync::atomic::AtomicUsize,
     ) -> (
@@ -494,7 +545,8 @@ mod tests {
                     wait.recv().unwrap();
                     outcome.map(frame).map_err(|e| anyhow::anyhow!(e))
                 },
-                || false,
+                intent,
+                || true,
                 &|| false,
             )
         });
@@ -521,7 +573,13 @@ mod tests {
         static DEVELOPS: AtomicUsize = AtomicUsize::new(0);
         // Nothing open (keep = false), so the shared frame cannot come from
         // the cache: only from the develop in flight.
-        let (go, leader) = hold_develop(&CACHE, "edited.nef", Ok(10), &DEVELOPS);
+        let (go, leader) = hold_develop(
+            &CACHE,
+            "edited.nef",
+            DevelopIntent::Background,
+            Ok(10),
+            &DEVELOPS,
+        );
         let running = flight(&CACHE);
         let second = std::thread::spawn(|| {
             get_or_develop_in(
@@ -531,6 +589,7 @@ mod tests {
                     DEVELOPS.fetch_add(1, Ordering::SeqCst);
                     Ok(frame(10))
                 },
+                DevelopIntent::Foreground,
                 || false,
                 &|| false,
             )
@@ -549,15 +608,22 @@ mod tests {
         use std::sync::atomic::AtomicUsize;
         static CACHE: Mutex<DevelopCache> = Mutex::new(DevelopCache::new(10_000));
         static DEVELOPS: AtomicUsize = AtomicUsize::new(0);
-        // The background develop (keep = false) is in flight; the viewer
-        // (keep = true) waits for it and stores the shared frame.
-        let (go, leader) = hold_develop(&CACHE, "shared.nef", Ok(4), &DEVELOPS);
+        // A background develop (export, print) is in flight; the viewer
+        // waits for it and keeps the shared frame.
+        let (go, leader) = hold_develop(
+            &CACHE,
+            "shared.nef",
+            DevelopIntent::Background,
+            Ok(4),
+            &DEVELOPS,
+        );
         let running = flight(&CACHE);
         let viewer = std::thread::spawn(|| {
             get_or_develop_in(
                 &CACHE,
                 key("shared.nef"),
                 || panic!("the viewer shares the develop"),
+                DevelopIntent::Foreground,
                 || true,
                 &|| false,
             )
@@ -568,6 +634,82 @@ mod tests {
         let shared = viewer.join().unwrap().unwrap();
         let kept = CACHE.lock().unwrap().get(&key("shared.nef")).unwrap();
         assert!(Arc::ptr_eq(&shared, &kept));
+        assert_eq!(DEVELOPS.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_background_request_shares_the_viewers_develop_in_flight() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CACHE: Mutex<DevelopCache> = Mutex::new(DevelopCache::new(10_000));
+        static DEVELOPS: AtomicUsize = AtomicUsize::new(0);
+        // The viewer's develop is in flight; a print of the same photo waits
+        // for it, and the viewer's frame is kept.
+        let (go, viewer) = hold_develop(
+            &CACHE,
+            "viewed.nef",
+            DevelopIntent::Foreground,
+            Ok(4),
+            &DEVELOPS,
+        );
+        let running = flight(&CACHE);
+        let print = std::thread::spawn(|| {
+            get_or_develop_in(
+                &CACHE,
+                key("viewed.nef"),
+                || panic!("the print shares the develop"),
+                DevelopIntent::Background,
+                || true,
+                &|| false,
+            )
+        });
+        wait_for_waiter(&running);
+        go.send(()).unwrap();
+        let viewed = viewer.join().unwrap().unwrap();
+        let printed = print.join().unwrap().unwrap();
+        assert!(Arc::ptr_eq(&viewed, &printed), "one shared frame");
+        assert_eq!(DEVELOPS.load(Ordering::SeqCst), 1);
+        let kept = CACHE.lock().unwrap().get(&key("viewed.nef")).unwrap();
+        assert!(Arc::ptr_eq(&viewed, &kept));
+    }
+
+    #[test]
+    fn a_background_request_neither_keeps_its_frame_nor_reorders_the_kept_ones() {
+        // Frames of 120 bytes; room for two.
+        let cache = Mutex::new(DevelopCache::new(250));
+        let develops = std::cell::Cell::new(0);
+        let develop = || {
+            develops.set(develops.get() + 1);
+            Ok(frame(10))
+        };
+        let background = |name: &str| {
+            get_or_develop_in(
+                &cache,
+                key(name),
+                develop,
+                DevelopIntent::Background,
+                || true,
+                &|| false,
+            )
+            .unwrap()
+        };
+        let kept = || -> Vec<PathBuf> {
+            let cache = cache.lock().unwrap();
+            cache.entries.iter().map(|e| e.key.path.clone()).collect()
+        };
+        viewing(&cache, key("a"), develop).unwrap();
+        viewing(&cache, key("b"), develop).unwrap();
+        // A print of another photo while the viewer is open: developed,
+        // not kept, nothing evicted.
+        background("c");
+        assert_eq!(develops.get(), 3);
+        assert_eq!(kept(), [PathBuf::from("a"), PathBuf::from("b")]);
+        // A print of a kept photo shares its frame and leaves the order.
+        background("a");
+        assert_eq!(develops.get(), 3);
+        assert_eq!(kept(), [PathBuf::from("a"), PathBuf::from("b")]);
+        // So the viewer's next photo still pushes out the oldest it viewed.
+        viewing(&cache, key("d"), develop).unwrap();
+        assert_eq!(kept(), [PathBuf::from("b"), PathBuf::from("d")]);
     }
 
     #[test]
@@ -578,6 +720,7 @@ mod tests {
         let (go, leader) = hold_develop(
             &CACHE,
             "x.nef",
+            DevelopIntent::Background,
             Err("cancelled at develop_demosaic"),
             &DEVELOPS,
         );
@@ -590,6 +733,7 @@ mod tests {
                     DEVELOPS.fetch_add(1, Ordering::SeqCst);
                     Ok(frame(3))
                 },
+                DevelopIntent::Foreground,
                 || false,
                 &|| false,
             )
@@ -606,11 +750,13 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static CACHE: Mutex<DevelopCache> = Mutex::new(DevelopCache::new(10_000));
         static DEVELOPS: AtomicUsize = AtomicUsize::new(0);
-        let (go, leader) = hold_develop(&CACHE, "y.nef", Ok(1), &DEVELOPS);
+        let (go, leader) =
+            hold_develop(&CACHE, "y.nef", DevelopIntent::Background, Ok(1), &DEVELOPS);
         let error = get_or_develop_in(
             &CACHE,
             key("y.nef"),
             || panic!("a waiter never develops"),
+            DevelopIntent::Foreground,
             || false,
             &|| true,
         )
@@ -633,21 +779,21 @@ mod tests {
             develops.set(develops.get() + 1);
             Ok(frame(10))
         };
-        // Nothing open (a thumbnail or batch export): not kept.
-        get_or_develop_in(&cache, key("a"), develop, || false, &|| false).unwrap();
-        get_or_develop_in(&cache, key("a"), develop, || false, &|| false).unwrap();
+        // Nothing open: not kept.
+        nothing_open(&cache, key("a"), develop).unwrap();
+        nothing_open(&cache, key("a"), develop).unwrap();
         assert_eq!(develops.get(), 2);
         assert_eq!(cache.lock().unwrap().bytes(), 0);
         // A viewer or the editor is open: kept and reused.
-        get_or_develop_in(&cache, key("a"), develop, || true, &|| false).unwrap();
-        get_or_develop_in(&cache, key("b"), develop, || true, &|| false).unwrap();
-        get_or_develop_in(&cache, key("a"), develop, || true, &|| false).unwrap();
+        viewing(&cache, key("a"), develop).unwrap();
+        viewing(&cache, key("b"), develop).unwrap();
+        viewing(&cache, key("a"), develop).unwrap();
         assert_eq!(develops.get(), 4);
         // The last one closed: everything goes, and the next open develops.
         let released = cache.lock().unwrap().take_all();
         assert_eq!(released.iter().map(|f| f.bytes()).sum::<usize>(), 240);
         assert_eq!(cache.lock().unwrap().bytes(), 0);
-        get_or_develop_in(&cache, key("a"), develop, || true, &|| false).unwrap();
+        viewing(&cache, key("a"), develop).unwrap();
         assert_eq!(develops.get(), 5);
     }
 }

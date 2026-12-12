@@ -7,9 +7,10 @@
 //! one ends, the buffers are released after [`IDLE_GRACE`], unless a new use
 //! starts first (the editor handing back to the viewer, a Compare pane
 //! reopening), so leaving and returning at once never develops again.
-//! While nothing is open, frames developed for thumbnails or batch exports
-//! are not kept (see [`active`]). Lightweight preview caches (thumbnails,
-//! viewport-sized display textures) are not managed here.
+//! While nothing is open, no frame is kept (see [`active`]); frames
+//! developed for thumbnails, export or print are never kept
+//! (`develop::DevelopIntent::Background`, candidate 78). Lightweight preview
+//! caches (thumbnails, viewport-sized display textures) are not managed here.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;

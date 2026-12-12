@@ -366,9 +366,13 @@ pub fn decode_edit_base_raw(
         } else {
             crate::develop::DevelopSize::Full
         };
-        if let Some(image) =
-            crate::thumbnail::decode_scene2_float(reference, &settings, size, &|| false)?
-        {
+        if let Some(image) = crate::thumbnail::decode_scene2_float(
+            reference,
+            &settings,
+            size,
+            crate::develop::DevelopIntent::Foreground,
+            &|| false,
+        )? {
             let image = if image.width() > width || image.height() > height {
                 image::DynamicImage::ImageRgba32F(image)
                     .resize(width, height, image::imageops::FilterType::Lanczos3)
@@ -495,7 +499,15 @@ pub fn render_for_export_sourced(
                 Some(settings) => {
                     let size =
                         crate::thumbnail::scene2_export_size(reference, max_edge, output_fraction);
-                    crate::thumbnail::decode_scene2_float(reference, &settings, size, &|| false)?
+                    // Export, print and quick save keep no frame: it would
+                    // push out the photo on screen (candidate 78).
+                    crate::thumbnail::decode_scene2_float(
+                        reference,
+                        &settings,
+                        size,
+                        crate::develop::DevelopIntent::Background,
+                        &|| false,
+                    )?
                 }
                 None => None,
             };

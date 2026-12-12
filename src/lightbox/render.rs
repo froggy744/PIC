@@ -1044,6 +1044,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                     worker_key.target_height,
                     Some(&read_context),
                     Some(&retention),
+                    crate::develop::DevelopIntent::Foreground,
                     &cancelled,
                 ).map(|(image, provenance)| (crate::edit::render::RenderFrame::Bytes(image), provenance)),
             }

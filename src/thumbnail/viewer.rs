@@ -457,11 +457,14 @@ mod nef_high_precision_cache_tests {
     }
 }
 
+/// A kept frame for a native request; only a foreground hit makes it the
+/// newest (candidate 78).
 fn viewer_nef_source_cache_lookup(
     path: &Path,
     orientation: u16,
     viewport_width: u32,
     viewport_height: u32,
+    intent: crate::develop::DevelopIntent,
 ) -> Option<(Arc<DynamicImage>, u32, u32, Option<raw_source::RawFailure>)> {
     let (modified_ns, file_size) = viewer_nef_source_fingerprint(path)?;
     let cache = VIEWER_NEF_SOURCE_CACHE.get_or_init(|| Mutex::new(VecDeque::new()));
@@ -472,6 +475,10 @@ fn viewer_nef_source_cache_lookup(
             && entry.file_size == file_size
     })?;
     let entry = cache.remove(position)?;
+    let put_back = |cache: &mut VecDeque<ViewerNefSourceCacheEntry>, entry| match intent {
+        crate::develop::DevelopIntent::Foreground => cache.push_front(entry),
+        crate::develop::DevelopIntent::Background => cache.insert(position, entry),
+    };
     // A cached full-resolution sensor frame must never replace Nikon's
     // embedded camera JPEG during Fit/bounded browsing. Cache only serves
     // native-resolution requests; the preview path remains instant.
@@ -482,7 +489,7 @@ fn viewer_nef_source_cache_lookup(
         viewport_width,
         viewport_height,
     ) {
-        cache.push_front(entry);
+        put_back(&mut cache, entry);
         return None;
     }
     let (target_width, target_height) = viewer_target_dimensions(
@@ -493,13 +500,25 @@ fn viewer_nef_source_cache_lookup(
         viewport_height,
     );
     if entry.image.width() < target_width || entry.image.height() < target_height {
-        cache.push_front(entry);
+        put_back(&mut cache, entry);
         return None;
     }
     let image = entry.image.clone();
     let raw_fallback = entry.raw_fallback.clone();
-    cache.push_front(entry);
+    put_back(&mut cache, entry);
     Some((image, target_width, target_height, raw_fallback))
+}
+
+/// Files whose Legacy1 NEF frames the source cache keeps (tests).
+#[cfg(test)]
+pub(crate) fn viewer_nef_source_paths() -> Vec<PathBuf> {
+    VIEWER_NEF_SOURCE_CACHE
+        .get()
+        .map(|cache| {
+            let cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+            cache.iter().map(|entry| entry.path.clone()).collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Take every frame out of the Legacy1 NEF source cache (the last viewer
@@ -783,7 +802,17 @@ pub fn decode_raw_source_for_export_sized(
         }
     }
     anyhow::ensure!(is_raw(reference), "not a supported RAW source: {reference}");
-    decode_for_viewer_sourced(reference, u32::MAX, u32::MAX)
+    // An export keeps no NEF frame: it would push out the viewer's
+    // (candidate 78).
+    decode_for_viewer_with_provenance(
+        reference,
+        u32::MAX,
+        u32::MAX,
+        None,
+        None,
+        crate::develop::DevelopIntent::Background,
+        || false,
+    )
 }
 
 /// A Scene2 develop of a RAW, local or remote (candidate 45): the recipe's
@@ -791,19 +820,26 @@ pub fn decode_raw_source_for_export_sized(
 /// decode. `Ok(None)` means "show it the way Legacy1 does": not a RAW, a
 /// sensor layout Scene2 cannot develop, or unsupported sensor data that
 /// falls back to the camera JPEG (candidate 44). Malformed files and
-/// cancellation are errors and never fall back.
+/// cancellation are errors and never fall back. `intent` decides only what
+/// the develop cache keeps (candidate 78).
 pub fn decode_scene2_float(
     reference: &str,
     settings: &crate::develop::Scene2Settings,
     size: crate::develop::DevelopSize,
+    intent: crate::develop::DevelopIntent,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<Option<image::Rgba32FImage>> {
     if !is_raw(reference) {
         return Ok(None);
     }
     let started = std::time::Instant::now();
-    let image = match crate::develop::scene2_float(Path::new(reference), size, settings, cancelled)
-    {
+    let image = match crate::develop::scene2_float(
+        Path::new(reference),
+        size,
+        settings,
+        intent,
+        cancelled,
+    ) {
         Ok(image) => image,
         Err(error) if error.downcast_ref::<crate::develop::UnsupportedLayout>().is_some() => {
             return Ok(None)
@@ -1107,7 +1143,14 @@ fn develop_scene2_for_viewer_float(
     } else {
         crate::develop::DevelopSize::Full
     };
-    let Some(image) = decode_scene2_float(reference, settings, size, cancelled)? else {
+    let Some(image) = decode_scene2_float(
+        reference,
+        settings,
+        size,
+        crate::develop::DevelopIntent::Foreground,
+        cancelled,
+    )?
+    else {
         return Ok(None);
     };
     Ok(Some(if image.width() > width || image.height() > height {
@@ -1213,6 +1256,7 @@ fn decode_local_raw_for_viewer<F>(
     orientation: u16,
     viewport_width: u32,
     viewport_height: u32,
+    intent: crate::develop::DevelopIntent,
     cancelled: &F,
     raw_fallback: &mut Option<raw_source::RawFailure>,
 ) -> Result<(Arc<DynamicImage>, u32, u32)>
@@ -1236,6 +1280,7 @@ where
                 orientation,
                 viewport_width,
                 viewport_height,
+                intent,
             )
         })
         .flatten();
@@ -1302,13 +1347,15 @@ where
             viewport_height,
         );
         let image = Arc::new(image);
-        viewer_nef_source_cache_insert(
-            &local_path,
-            source_width,
-            source_height,
-            image.clone(),
-            fallback.clone(),
-        );
+        if intent == crate::develop::DevelopIntent::Foreground {
+            viewer_nef_source_cache_insert(
+                &local_path,
+                source_width,
+                source_height,
+                image.clone(),
+                fallback.clone(),
+            );
+        }
         *raw_fallback = fallback;
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!(
@@ -1344,13 +1391,15 @@ where
             );
         }
         let image = Arc::new(image);
-        viewer_nef_source_cache_insert(
-            &local_path,
-            source_width,
-            source_height,
-            image.clone(),
-            None,
-        );
+        if intent == crate::develop::DevelopIntent::Foreground {
+            viewer_nef_source_cache_insert(
+                &local_path,
+                source_width,
+                source_height,
+                image.clone(),
+                None,
+            );
+        }
         return Ok((image, target_width, target_height));
     }
 
@@ -1576,6 +1625,7 @@ where
         viewport_height,
         read_context,
         retention,
+        crate::develop::DevelopIntent::Foreground,
         cancelled,
     )
     .map(|(image, _)| image)
@@ -1587,20 +1637,30 @@ pub fn decode_for_viewer_sourced(
     viewport_width: u32,
     viewport_height: u32,
 ) -> Result<(image::RgbaImage, SourceProvenance)> {
-    decode_for_viewer_with_provenance(reference, viewport_width, viewport_height, None, None, || {
-        false
-    })
+    decode_for_viewer_with_provenance(
+        reference,
+        viewport_width,
+        viewport_height,
+        None,
+        None,
+        crate::develop::DevelopIntent::Foreground,
+        || false,
+    )
 }
 
 /// [`decode_for_viewer_retaining`] plus where the pixels came from: a RAW
 /// whose sensor data is unsupported is shown from its camera JPEG and says
-/// so (candidate 44, issue #282).
+/// so (candidate 44, issue #282). A [`Background`] request keeps no Legacy1
+/// NEF frame (candidate 78).
+///
+/// [`Background`]: crate::develop::DevelopIntent::Background
 pub fn decode_for_viewer_with_provenance<F>(
     reference: &str,
     viewport_width: u32,
     viewport_height: u32,
     read_context: Option<&crate::source::ViewerReadContext>,
     retention: Option<&ViewerRetention<'_>>,
+    intent: crate::develop::DevelopIntent,
     cancelled: F,
 ) -> Result<(image::RgbaImage, SourceProvenance)>
 where
@@ -1748,6 +1808,7 @@ where
                 orientation,
                 viewport_width,
                 viewport_height,
+                intent,
                 &cancelled,
                 &mut raw_fallback,
             )?
@@ -1758,6 +1819,7 @@ where
             orientation,
             viewport_width,
             viewport_height,
+            intent,
             &cancelled,
             &mut raw_fallback,
         )?
@@ -2961,6 +3023,7 @@ mod embedded_nef_color_profile_tests {
             orientation,
             128,
             96,
+            crate::develop::DevelopIntent::Foreground,
             &|| false,
             &mut None,
         )
@@ -2974,6 +3037,7 @@ mod embedded_nef_color_profile_tests {
             orientation,
             u32::MAX,
             u32::MAX,
+            crate::develop::DevelopIntent::Foreground,
             &|| false,
             &mut None,
         )

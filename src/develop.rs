@@ -106,31 +106,39 @@ impl Scene2Settings {
     }
 }
 
-/// The developed sensor frame of a RAW file (Scene2 sensor stages), from
-/// the cache when the file, decoder, stages and size are unchanged. Slider
-/// changes reuse it: they never demosaic again.
+/// Who a RAW develop is for (candidate 78). It decides only what the
+/// full-resolution caches keep, never the pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DevelopIntent {
+    /// The photo on screen (a viewer pane or the editor): its frame is
+    /// kept by the bounded cache while one is open (`crate::full_resolution`).
+    Foreground,
+    /// Export, print, quick save and thumbnails: shares a kept or in-flight
+    /// frame but never keeps its own, nor reorders the kept ones, so it
+    /// cannot push out the photo on screen.
+    Background,
+}
+
+/// The developed sensor frame of a RAW file (Scene2 sensor stages) for the
+/// photo on screen, from the cache when the file, decoder, stages and size
+/// are unchanged. Slider changes reuse it: they never demosaic again.
 pub(crate) fn camera_image(
     path: &std::path::Path,
     cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<std::sync::Arc<sensor::CameraImage>> {
-    camera_frame(path, cancelled, true)
+    camera_frame(path, DevelopIntent::Foreground, cancelled)
 }
 
-/// [`camera_image`]; `keep: false` for background work, which never stores
-/// its frame in the cache (it would push out the viewer's or editor's).
+/// [`camera_image`] for `intent`.
 fn camera_frame(
     path: &std::path::Path,
+    intent: DevelopIntent,
     cancelled: &dyn Fn() -> bool,
-    keep: bool,
 ) -> anyhow::Result<std::sync::Arc<sensor::CameraImage>> {
     let key = cache::DevelopKey::for_file(path, DevelopSize::Full, None)?;
-    let get_or_develop = if keep {
-        cache::get_or_develop
-    } else {
-        cache::get_or_develop_unkept
-    };
-    get_or_develop(
+    cache::get_or_develop(
         key,
+        intent,
         || {
             let source = raw_source(path)?;
             let raw =
@@ -171,6 +179,12 @@ impl CameraImage {
         let params = pixel::PixelParams::new(self, &settings.raw_params())?;
         Ok((params.matrix, params.look.recovery))
     }
+}
+
+/// Files whose developed frames the cache keeps, oldest first (tests).
+#[cfg(test)]
+pub(crate) fn kept_develop_paths() -> Vec<std::path::PathBuf> {
+    cache::kept_paths()
 }
 
 /// Take every developed frame out of the cache (the last viewer pane or
@@ -215,11 +229,12 @@ pub fn scene2_float(
     path: &std::path::Path,
     size: DevelopSize,
     settings: &Scene2Settings,
+    intent: DevelopIntent,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> anyhow::Result<image::Rgba32FImage> {
     // Half renders from the full-size frame (gate A8), which the editor
     // and 1:1 viewer share through the develop cache.
-    let camera = camera_image(path, cancelled)?;
+    let camera = camera_frame(path, intent, cancelled)?;
     let pixel_params = pixel::PixelParams::new(&camera, &settings.raw_params())?;
     match size {
         DevelopSize::Full => pixel::render_float(&camera, &pixel_params, cancelled),
@@ -288,7 +303,7 @@ pub fn scene2_thumbnail_float(
         }
     } else {
         // The background thumbnail worker: never keeps its frame.
-        camera_frame(path, cancelled, false)?
+        camera_frame(path, DevelopIntent::Background, cancelled)?
     };
     let step = (camera.width.max(camera.height) / (8 * long_edge.max(1))).max(1);
     let pixel_params = pixel::PixelParams::new(&camera, &settings.raw_params())?;
@@ -303,7 +318,7 @@ pub(crate) fn scene2_rgba8(
     settings: &Scene2Settings,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> anyhow::Result<image::RgbaImage> {
-    let image = scene2_float(path, size, settings, cancelled)?;
+    let image = scene2_float(path, size, settings, DevelopIntent::Foreground, cancelled)?;
     Ok(image::DynamicImage::ImageRgba32F(image).into_rgba8())
 }
 
@@ -359,6 +374,7 @@ mod tests {
             &path,
             DevelopSize::Half,
             &Scene2Settings::default(),
+            DevelopIntent::Foreground,
             &|| false,
         )
         .unwrap();
@@ -387,7 +403,14 @@ mod tests {
         assert!(scene2_draft_float(&path, &settings, 4, &|| false)
             .unwrap()
             .is_none());
-        let full = scene2_float(&path, DevelopSize::Full, &settings, &|| false).unwrap();
+        let full = scene2_float(
+            &path,
+            DevelopSize::Full,
+            &settings,
+            DevelopIntent::Foreground,
+            &|| false,
+        )
+        .unwrap();
         let draft = scene2_draft_float(&path, &settings, 4, &|| false)
             .unwrap()
             .unwrap();

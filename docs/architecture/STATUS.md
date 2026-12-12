@@ -67,12 +67,78 @@ Review: `mattpocock-skills:improve-codebase-architecture` on the files changed m
 
 | # | Candidate | Strength | State | Branch | Owning modules |
 |---|---|---|---|---|---|
-| 78 | One RAW pixel request for every surface: size rule, fallback, orientation and cache keeping from the caller's target and intent (batch print/export currently keeps frames whenever a viewer is open and can evict it) | Strong | accepted (owner, 2026-12-12); deferred until the RAW quality investigation is complete. Before implementing: reproduce the foreground cache eviction and review the overlap with parked 30/36 | | `src/develop.rs`, `src/develop/cache.rs`, `src/thumbnail/viewer.rs`, `src/edit/render.rs`, `src/window/print.rs` |
+| 78 | One RAW pixel request for every surface: size rule, fallback, orientation and cache keeping from the caller's target and intent (batch print/export currently keeps frames whenever a viewer is open and can evict it) | Strong | narrow cache ownership fix implemented 2026-12-12 on `feature/raw-color-tone-baseline` (owner approval: typed Foreground/Background develop intents only; no size-rule consolidation, worker limits or cache redesign); awaiting owner review | | `src/develop.rs`, `src/develop/cache.rs`, `src/thumbnail/viewer.rs`, `src/edit/render.rs`, `src/window/print.rs` |
 | 79 | Scan job owns its transitions (Stop, maintenance cancel and recovery each reset a different subset of `ScanJobState` by hand) | Strong | accepted (owner, 2026-12-12); reproduce a real scan lifecycle failure before any production change; tests must exercise the same transition methods production calls | | `src/window.rs` (`ScanJobState`), `src/window/build.rs` |
 | 80 | Print, collage export and Settings stats run through Activity's `Operation` (print drops failed renders silently) | Worth exploring | accepted (owner, 2026-12-12); silent print failures first, reuse Activity's `Operation`, incremental; review the overlap with parked 34 | | `src/window/print.rs`, `src/collage/editor.rs`, `src/settings.rs`, `src/window/activity/` |
 | 81 | InfoBar action catalogue with named ids instead of constructor positions | Worth exploring | approved for future scheduling (owner, 2026-12-12): stable action identities, existing toolbar preferences and appearance preserved | | `src/infobar.rs` |
 | 82 | Album appearance preferences beside `albums/` instead of in Settings | Speculative | parked indefinitely (owner, 2026-12-12): insufficient architectural benefit | | `src/settings.rs`, `src/albums/` |
 | 83 | RAW compatibility: Nikon High Efficiency★ NEF (Z5 II) develops under Scene2 instead of falling back to the camera JPEG | Worth exploring | not started; found by RAW Stage 1.6 (12 owner portraits unusable for validation); outside Stage 1.6 scope | | `third-party/rawler/src/decoders/nef*`, `src/thumbnail/raw_source.rs` |
+
+### Candidate 78 findings (investigation only, 2026-12-12)
+
+Measured with temporary ignored tests that call the production functions (`render_for_export`, `develop::camera_image`, `FullResolutionUse`). The tests ran in a debug test binary and were removed afterwards. The RAW files were the 24 MP Z 5 NEF `DSC_1255` (viewed) and DSC_1284, the α7 III and the D850 (printed). The print bound was 1,754 px, on three workers like Print.
+
+**Demonstrated problems**
+
+1. **Foreground eviction, reproduced.** With a viewer or editor open, Print or Export of other RAWs keeps every frame it develops: `get_or_develop` keeps whenever `full_resolution::active()`. The 384 MiB budget holds one 24 MP frame (290 MB), so the viewed photo's frame is pushed out.
+
+   | | Viewer open | Viewer closed (control) |
+   | --- | --- | --- |
+   | Viewed frame again before print | 0.0 ms (cache hit) | 607 ms (not kept) |
+   | Viewed frame again after print | **609 ms** (develops again) | 622 ms |
+   | RSS after print | **783 MB** (the D850 frame, 523 MB, kept past the budget as "newest") | 249 MB |
+
+   In the viewer, Print sends the whole selection with the shown photo as anchor, so it reaches this path directly. So does a batch export started from the grid while a photo is then opened. From the code, not measured live: after eviction the editor's next GPU preview develops again (`preview.rs` calls `camera_image`). Drag drafts get no frame (`scene2_draft_float` returns `None`) and fall back to a full develop.
+2. **Legacy1 export keeps a frame with nothing open.** A full-size Legacy1 NEF export inserts its sensor frame into `VIEWER_NEF_SOURCE_CACHE` without checking `active()`. On the D800 that is 145 MB, kept until a viewer next opens and closes. The second export hit it (165 ms against 1,318 ms).
+3. **Memory, observation only.** Peak RSS was 2.69 GB for three print workers and 4.76 GB for a six-worker Scene2 export at 2,048 px (D850, D800, 6D, RP, α7 III, Z 5). Half size still develops and holds the full frame (gate A8): the size rule changes only the pixel-stage cost. Not a reported problem; no change proposed.
+
+**Duplicated decisions** (none caused a demonstrated bug)
+
+- **Size.** Three Scene2 copies of the Half or Full rule, each re-reading the RAW headers: `decode_edit_base_raw` and `develop_scene2_for_viewer_float` (identical: half covers the target), and `scene2_export_size` (1.5× margin, the Legacy1 `develop_nef_half_for_export` rule).
+- **Fallback.** `decode_scene2_float` returns `None`, and each caller falls back its own way: editor and viewer to the Legacy1 viewer decode, export to `decode_raw_source_for_export_sized`.
+- **Orientation.** Applied in `decode_scene2_float`, `decode_scene2_draft_float` and the editor's GPU path. All three read `exif_orientation`, so they are consistent.
+- **Retention.** Four rules: the develop cache (global `active()`), the thumbnail worker (`get_or_develop_unkept`), `Scene2ViewerFrames` (`active()`) and the Legacy1 NEF cache (always). The caller's intent is never asked.
+
+**Overlap with 30 and 36.** Both concern which decode the Legacy1 lightbox uses at zoom levels, plus 36's decode plan for the viewer. Candidate 46 already made edited Scene2 photos develop at Fit, which removes 30's problem 2 for Scene2. 30's problem 1, the look jumping between zoom and 1:1 on unedited NEFs, is a product decision that 78 does not need. 36's decode plan is the viewer-only half of 78's size and fallback rule. Neither is needed to fix problems 1 and 2.
+
+**Proposed smallest change** (approved by the owner 2026-12-12 and implemented, see the result below):
+
+- **Retention as a request intent.** Give `decode_scene2_float` (and the Legacy1 native NEF decode) the caller's retention: foreground (viewer, editor) or background (export, print, quick save, thumbnails).
+- **Background keeps nothing.** A background request still shares a cached or in-flight frame, so printing the viewed photo stays a hit. It never inserts a frame. That is the existing `get_or_develop_unkept` path, already unit-tested.
+- **Scope.** About five call sites, no change to pixels, sizes or quality policies.
+- **Tests.** A red/green test on `get_or_develop_in`: a background develop with a foreground use open leaves the foreground frame in place. Then one ignored real-photo test repeating the measurement above.
+- **Later, optional.** Consolidate size and fallback into one `RawPixelRequest` together with 36, only if a later change needs it.
+
+**Result (2026-12-12).** `develop::DevelopIntent { Foreground, Background }` goes with every RAW develop:
+
+- **Scene2 develop cache.** `get_or_develop` keeps a frame only for a foreground request while a viewer or the editor is open. A background request shares a kept or in-flight frame without reordering the kept frames. A foreground request that joins a background develop keeps the frame.
+- **Legacy1 NEF source cache.** A background request reuses a kept frame without promoting it and never inserts one.
+- **Who passes what.** `render_for_export_sourced` passes Background, so export, print, quick save and copy all do; so does the thumbnail worker, as before. The viewer, the editor, Compare and collage pass Foreground.
+- **Unchanged.** Pixels, sizes, orientation, fallbacks, the budget and release on close.
+
+Tests:
+
+- **Real-photo tests** (ignored, one per process), each red on the old code: `printing_other_raws_keeps_the_viewed_frame`, `a_grid_export_running_when_a_viewer_opens_keeps_only_the_viewed_frame` and `a_legacy1_export_keeps_no_nef_frame`.
+- **Unit tests:** `a_background_request_neither_keeps_its_frame_nor_reorders_the_kept_ones`, plus both arrival orders on one in-flight develop: `a_viewer_keeps_the_frame_it_shared_from_a_background_develop` (now also asserts one develop) and `a_background_request_shares_the_viewers_develop_in_flight`.
+
+| Measured (debug test binary) | Before | After |
+| --- | --- | --- |
+| Viewed Z 5 frame after printing three other RAWs | developed again, 608–639 ms | cache hit, 0.0 ms |
+| RSS after that print | 764–783 MB (D850 frame kept) | 518 MB (no printed frame kept; the rest is allocator retention) |
+| Kept after a grid export while a viewer opened | the last exported frame (X-T3) | the viewed frame only |
+| Legacy1 D800 full-size export, nothing open | 145 MB frame kept, RSS 408 MB | nothing kept, RSS 255 MB |
+| Editor frame lookup during a 3-worker print (per slider tick) | worst 1.93–2.04 s (the evicted frame develops again) | worst 0.1 ms |
+| Editor CPU drag draft during that print | p50 31–33 ms, worst 137–140 ms (while the 2 s develop blocked the editor) | p50 48–50 ms, worst 0.59–0.90 s |
+
+The draft worst case after the fix is CPU contention with the print workers on the shared Rayon pool. That contention was there before, hidden behind the 2 s stall. Worker limits are unchanged, as the owner asked. The editor ticks were measured headless, in a temporary test that called the editor's own per-tick functions. The fix was not checked in the running app: driving Export's folder chooser or Print's system dialog on the owner's desktop was not practical.
+
+Regression checks, one process each, `--test-threads=1`, Xvfb, all pass:
+
+- **Gates:** the Legacy1 golden gate, `scene2_validates_on_real_photos`, and the other 11 `raw_golden_tests`.
+- **Develop:** the 6 `develop` real-photo tests, the Legacy1 owned-crop test and both `raw_source` fallback tests (the Z5 II HE★ camera-JPEG fallback included).
+- **Unit modules:** develop, thumbnail, edit::render, lightbox, export_batch, full_resolution.
+
+Not run: `issue_290_dng_develops_without_decoder_panic` and `remote_scene2_thumbnail_develops`, which need a specific DNG and a remote RAW URI.
 
 ## Parked candidates
 

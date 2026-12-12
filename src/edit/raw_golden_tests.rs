@@ -714,3 +714,147 @@ fn an_edited_raw_matches_across_gallery_fit_and_editor() {
     compare("fit", &image::DynamicImage::ImageRgba32F(fit).into_rgba8());
     let _ = std::fs::remove_dir_all(&cache);
 }
+
+/// Candidate 78: RAW files for the cache ownership tests, and the process's
+/// resident memory, recorded beside each result.
+fn c78_fixture(name: &str) -> String {
+    let fixtures = std::path::PathBuf::from(std::env::var("PIC_RAW_FIXTURES").unwrap());
+    fixtures.join(name).to_string_lossy().into_owned()
+}
+
+fn c78_rss_mb() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let kb: u64 = status
+        .lines()
+        .find(|l| l.starts_with("VmRSS"))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    kb / 1024
+}
+
+/// Print and export render on `workers` threads, each taking the next
+/// file, like the app (Print: three).
+fn c78_render_in_background(
+    files: &[&str],
+    max_edge: u32,
+    workers: usize,
+) -> std::thread::JoinHandle<()> {
+    let files: std::sync::Arc<Vec<String>> =
+        std::sync::Arc::new(files.iter().map(|name| c78_fixture(name)).collect());
+    let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    std::thread::spawn(move || {
+        let workers: Vec<_> = (0..workers)
+            .map(|_| {
+                let (files, next) = (files.clone(), next.clone());
+                std::thread::spawn(move || loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let Some(path) = files.get(index) else {
+                        return;
+                    };
+                    render::render_for_export(path, 0, "v=1|rawproc=2", 0, 0, max_edge).unwrap();
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+    })
+}
+
+/// Candidate 78: printing other RAWs while a photo is on screen keeps
+/// that photo's developed frame, and keeps none of the printed ones.
+#[test]
+#[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
+fn printing_other_raws_keeps_the_viewed_frame() {
+    let viewed = c78_fixture("private/DSC_1255.NEF");
+    let _viewer = crate::full_resolution::FullResolutionUse::acquire();
+    crate::develop::camera_image(std::path::Path::new(&viewed), &|| false).unwrap();
+    let before = c78_rss_mb();
+    let started = std::time::Instant::now();
+    c78_render_in_background(
+        &[
+            "private/DSC_1284.NEF",
+            "Sony_ILCE-7M3.ARW",
+            "Nikon_D850.NEF",
+        ],
+        1754,
+        3,
+    )
+    .join()
+    .unwrap();
+    let print_ms = started.elapsed().as_secs_f64() * 1e3;
+    let after = c78_rss_mb();
+    let kept = crate::develop::kept_develop_paths();
+    let started = std::time::Instant::now();
+    crate::develop::camera_image(std::path::Path::new(&viewed), &|| false).unwrap();
+    eprintln!(
+        "C78 print_ms={print_ms:.0} viewed_again_ms={:.1} rss_before_mb={before} rss_after_mb={after}",
+        started.elapsed().as_secs_f64() * 1e3
+    );
+    assert_eq!(
+        kept,
+        vec![std::path::PathBuf::from(&viewed)],
+        "only the viewed photo's frame is kept"
+    );
+}
+
+/// Candidate 78: a grid export that is running when a viewer opens keeps
+/// none of its frames, and the viewer's frame stays.
+#[test]
+#[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
+fn a_grid_export_running_when_a_viewer_opens_keeps_only_the_viewed_frame() {
+    let viewed = c78_fixture("private/DSC_1255.NEF");
+    // Two workers over six files: the export goes on developing after the
+    // viewer has its frame.
+    let export = c78_render_in_background(
+        &[
+            "private/DSC_1284.NEF",
+            "Sony_ILCE-7M3.ARW",
+            "Nikon_D850.NEF",
+            "Nikon_D800.NEF",
+            "Canon_EOS_RP.CR3",
+            "Fujifilm_X-T3.RAF",
+        ],
+        2048,
+        2,
+    );
+    // The export's develops are under way when the viewer opens.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let _viewer = crate::full_resolution::FullResolutionUse::acquire();
+    crate::develop::camera_image(std::path::Path::new(&viewed), &|| false).unwrap();
+    export.join().unwrap();
+    let kept = crate::develop::kept_develop_paths();
+    let started = std::time::Instant::now();
+    crate::develop::camera_image(std::path::Path::new(&viewed), &|| false).unwrap();
+    eprintln!(
+        "C78 viewed_after_export_ms={:.1} rss_mb={}",
+        started.elapsed().as_secs_f64() * 1e3,
+        c78_rss_mb()
+    );
+    assert_eq!(kept, vec![std::path::PathBuf::from(&viewed)]);
+}
+
+/// Candidate 78: a Legacy1 export with nothing open keeps no NEF frame; the
+/// viewer's own native decode of the same file still does.
+#[test]
+#[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
+fn a_legacy1_export_keeps_no_nef_frame() {
+    let path = c78_fixture("Nikon_D800.NEF");
+    let before = c78_rss_mb();
+    render::render_for_export(&path, 0, "v=1|exposure=0.3000", 0, 0, 0).unwrap();
+    eprintln!(
+        "C78 legacy1 rss_before_mb={before} rss_after_mb={}",
+        c78_rss_mb()
+    );
+    assert!(
+        thumbnail::viewer_nef_source_paths().is_empty(),
+        "the export keeps no NEF frame"
+    );
+    thumbnail::decode_for_viewer_sourced(&path, u32::MAX, u32::MAX).unwrap();
+    assert_eq!(
+        thumbnail::viewer_nef_source_paths(),
+        vec![std::path::PathBuf::from(&path)],
+        "the viewer's native decode still keeps it"
+    );
+}

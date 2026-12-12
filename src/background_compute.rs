@@ -10,7 +10,10 @@
 //! pane or the editor is open (`crate::full_resolution`), parker jobs occupy
 //! part of it, so running and new background work alike share the smaller
 //! interactive budget; a busy thread takes a parker as soon as it finishes
-//! its current piece of work. Closing the last view releases the parkers.
+//! its current piece of work. A parker holds its thread for one short slice
+//! and then hands over to a fresh parker, so a thread that took one while
+//! waiting inside a join is never held for long. Closing the last view
+//! releases the parkers.
 //! Pool threads run at a lower priority as a second guard, and work already
 //! on the pool never enters it again, so nested parallelism stays inside the
 //! budget.
@@ -101,13 +104,30 @@ pub fn foreground_changed(active: bool) {
         return;
     };
     for _ in 0..pool.parked {
-        pool.pool.spawn(move || {
-            let mut state = FOREGROUND.lock().unwrap_or_else(|e| e.into_inner());
-            while state.active && state.generation == generation {
-                state = CHANGED.wait(state).unwrap_or_else(|e| e.into_inner());
-            }
-        });
+        park(&pool.pool, generation);
     }
+}
+
+/// How long a parker holds its thread before handing over to a fresh one.
+/// A thread waiting inside a parallel join may take a parker as its next
+/// job; the slice bounds how long that join, and its cancellation, waits.
+const PARK_SLICE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Queue a parker for `generation`: it holds a pool thread for one slice,
+/// then queues its successor while that generation is still open.
+fn park(pool: &'static rayon::ThreadPool, generation: u64) {
+    pool.spawn(move || {
+        let state = FOREGROUND.lock().unwrap_or_else(|e| e.into_inner());
+        let (state, _) = CHANGED
+            .wait_timeout_while(state, PARK_SLICE, |state| {
+                state.active && state.generation == generation
+            })
+            .unwrap_or_else(|e| e.into_inner());
+        if state.active && state.generation == generation {
+            drop(state);
+            park(pool, generation);
+        }
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -159,6 +179,32 @@ mod tests {
         });
         assert!(!inside(), "the caller is not a pool thread");
         assert_eq!(outer, inner, "nested work runs in place");
+    }
+
+    #[test]
+    fn nested_work_finishes_while_a_view_is_open() {
+        use rayon::prelude::*;
+        foreground_changed(true);
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let total: u64 = run(|| {
+                (0..64u64)
+                    .into_par_iter()
+                    .map(|i| {
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                        run(|| (0..64u64).into_par_iter().map(|j| i * j).sum::<u64>())
+                    })
+                    .sum()
+            });
+            let _ = done.send(total);
+        });
+        let result = finished.recv_timeout(std::time::Duration::from_secs(10));
+        foreground_changed(false);
+        assert_eq!(
+            result.ok(),
+            Some((0..64u64).map(|i| i * 2016).sum()),
+            "parkers never hold nested work"
+        );
     }
 
     #[test]

@@ -303,11 +303,14 @@ pub fn scene2_thumbnail_float(
         }
     } else {
         // The background thumbnail worker: never keeps its frame.
-        camera_frame(path, DevelopIntent::Background, cancelled)?
+        crate::background_compute::run(|| camera_frame(path, DevelopIntent::Background, cancelled))?
     };
     let step = (camera.width.max(camera.height) / (8 * long_edge.max(1))).max(1);
     let pixel_params = pixel::PixelParams::new(&camera, &settings.raw_params())?;
-    pixel::render_float_draft(&camera, &pixel_params, step, cancelled).map(Some)
+    crate::background_compute::run(|| {
+        pixel::render_float_draft(&camera, &pixel_params, step, cancelled)
+    })
+    .map(Some)
 }
 
 // Existing fixture gates compare the final 8-bit display output.

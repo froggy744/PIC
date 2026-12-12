@@ -1987,3 +1987,30 @@ How it was measured:
 2. **Throughput cost to verify.** Expected at most about 25% slower background work while the editor is open, and none otherwise. To be measured.
 3. **Unchanged:** worker counts per operation, cache budgets, Scene2 pixels and cache ownership.
 4. **Verification:** repeat these runs in debug and release, including print, thumbnails, scan and a concurrent load. Target: slider p99 < 50 ms and main-loop p99 < 30 ms during background work.
+
+#### Implementation, first pass (2026-12-12, branch `feature/candidate-84-foreground-responsiveness`, not merged)
+- **What changed.** `src/background_compute.rs` adds two Rayon pools, built once and kept:
+  - wide = logical threads − 1;
+  - narrow = half the logical threads, used while `full_resolution::active()`.
+  - Their threads run at nice 10.
+  - Nested calls run in place.
+  - The benchmark override is `PIC_BACKGROUND_THREADS=wide,narrow`.
+- **Where it applies.** Inside `render_for_export_sourced` (export, print, quick save, copy) and the thumbnail worker's Scene2 develop and draft.
+- **Unchanged.** Worker counts, caches, cache ownership and pixels.
+- **Live results.** Debug build, export of 61 RAWs while sweeping the editor's slider. Each figure is a single run; throughput is relative to export alone (43.8–45.1 s).
+
+| Narrow budget (12 threads) | Slider p50 / p95 / p99 / max | Main-loop p99 / max | Main thread run-queue wait | Editor open | Export 61 RAWs |
+| --- | --- | --- | --- | --- | --- |
+| None (before) | 18.3 / 102 / 168 / 235 ms | 125 / 221 ms | 5,490 ms | 5.3 s | 45.1 s |
+| 9 | 13.1 / 49 / 116 / 205 ms | 70 / 146 ms | 2,294 ms | 2.7 s | 53.0 s |
+| **6 (chosen)** | 11.3 / 34 / 83 / 175 ms | 43 / 156 ms | 665 ms | 1.6 s | 58.5 s (−23% throughput) |
+| 3 | 10.1 / 22 / 49 / 234 ms | 23 / 229 ms | 451 ms | 2.8 s | 83.8 s (−46%) |
+
+- **Nothing open.** Export took 48.4 s (43.8 s before). Main-loop p99 was 6.3 ms.
+- **Peak RSS** was 5.2–5.5 GB against 4.2–4.9 GB before. Settled RSS was also higher. This is a possible memory regression, not yet explained; per-thread malloc arenas of the new pool threads are one suspect.
+- **Targets.**
+  - With budget 6, the slider p99 of 83 ms misses the 50 ms target and the main-loop p99 of 43 ms misses the 30 ms target.
+  - Budget 3 meets both but costs 46% throughput.
+  - At every budget, about 150–230 ms worst cases remain while the main thread barely waits for a core. That remaining bottleneck is not CPU contention and is not yet identified.
+- **Foreground joining a background develop.** The foreground waiter waits on a nice-10 leader. Unprivileged processes cannot raise a thread's priority back (RLIMIT_NICE 0), and no foreground thread is busy while it waits. So the leader only shares cores with other background work, as it did before.
+- **Not yet done:** release-build runs; print preparation, thumbnail, scan and import, and concurrent loads; the memory check.

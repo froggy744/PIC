@@ -450,6 +450,28 @@ pub fn render_for_export_sourced(
     source_height: i64,
     max_edge: u32,
 ) -> Result<(RgbaImage, crate::thumbnail::SourceProvenance)> {
+    // Background CPU budget (candidate 84): the decode, develop and render
+    // fan out over the background pool, not the viewer's and editor's.
+    crate::background_compute::run(|| {
+        render_for_export_sourced_in_budget(
+            reference,
+            rotation,
+            edit_recipe,
+            source_width,
+            source_height,
+            max_edge,
+        )
+    })
+}
+
+fn render_for_export_sourced_in_budget(
+    reference: &str,
+    rotation: i32,
+    edit_recipe: &str,
+    source_width: i64,
+    source_height: i64,
+    max_edge: u32,
+) -> Result<(RgbaImage, crate::thumbnail::SourceProvenance)> {
     let trace = std::env::var_os("PICASA_TRACE").is_some();
     let render_started = std::time::Instant::now();
     // Never use a portrait-only viewport for a landscape source or vice

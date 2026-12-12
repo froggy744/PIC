@@ -72,8 +72,8 @@ class Run:
     def start(self, timeout=240):
         cargo = f"{REAL_HOME}/.cargo/bin/cargo"
         self.proc = subprocess.Popen(
-            [cargo, "run", "--locked", "-q"],
-            cwd=REPO,
+            [os.environ["PIC_C84_BIN"]] if os.environ.get("PIC_C84_BIN") else [cargo, "run", "--locked", "-q"],
+            cwd=os.environ.get("PIC_C84_CWD", REPO),
             env=self.env(),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -94,6 +94,9 @@ class Run:
             raise RuntimeError("PIC window did not appear: " + self.tail(30))
         threading.Thread(target=self._sample, daemon=True).start()
         threading.Thread(target=self._ping, daemon=True).start()
+        self.syscalls = []
+        if os.environ.get("C84_SYSCALL"):
+            threading.Thread(target=self._syscall, daemon=True).start()
         self.mark("started")
 
     def _find_pid(self):
@@ -176,12 +179,17 @@ class Run:
                         vol = int(re.search(r"voluntary_ctxt_switches:\s+(\d+)", st).group(1))
                         nonvol = int(re.search(r"nonvoluntary_ctxt_switches:\s+(\d+)", st).group(1))
                         threads[task.name] = (comm, (int(fields[11]) + int(fields[12])) / tick, fields[0],
-                                              int(run_ns), int(wait_ns), vol, nonvol)
+                                              int(run_ns), int(wait_ns), vol, nonvol, int(fields[7]))
                     except (OSError, ValueError):
                         pass
                 status = Path(f"/proc/{self.pid}/status").read_text()
                 rss = int(re.search(r"VmRSS:\s+(\d+)", status).group(1)) // 1024
                 hwm = int(re.search(r"VmHWM:\s+(\d+)", status).group(1)) // 1024
+                self._n = getattr(self, "_n", 0) + 1
+                if self._n % 10 == 0:
+                    roll = Path(f"/proc/{self.pid}/smaps_rollup").read_text()
+                    self.pss = int(re.search(r"^Pss:\s+(\d+)", roll, re.M).group(1)) // 1024
+                    self.pss_anon = int(re.search(r"^Pss_Anon:\s+(\d+)", roll, re.M).group(1)) // 1024
                 gfx = 0
                 vram = 0
                 seen = set()
@@ -203,7 +211,7 @@ class Run:
                 break
             loadavg = Path("/proc/loadavg").read_text().split()
             self.samples.append(
-                {"t": t, "running": int(loadavg[3].split("/")[0]), "threads": threads, "rss": rss, "hwm": hwm, "gfx_ns": gfx, "vram_kib": vram, "gpu_busy": busy}
+                {"t": t, "running": int(loadavg[3].split("/")[0]), "threads": threads, "rss": rss, "hwm": hwm, "pss": getattr(self, "pss", 0), "pss_anon": getattr(self, "pss_anon", 0), "gfx_ns": gfx, "vram_kib": vram, "gpu_busy": busy}
             )
             time.sleep(0.1)
 
@@ -255,12 +263,22 @@ class Run:
                 continue
         return None
 
+    def _syscall(self):
+        path = Path(f"/proc/{self.pid}/task/{self.pid}/syscall")
+        while not self.stop.is_set():
+            try:
+                self.syscalls.append((self.now(), path.read_text().split()[0]))
+            except (OSError, IndexError):
+                pass
+            time.sleep(0.005)
+
     def save(self):
         with self.lock:
             (self.dir / "log.txt").write_text("\n".join(f"{t:.4f}\t{l}" for t, l in self.lines))
         (self.dir / "marks.json").write_text(json.dumps(self.marks))
         (self.dir / "pings.json").write_text(json.dumps(self.pings))
         (self.dir / "samples.json").write_text(json.dumps(self.samples))
+        (self.dir / "syscalls.json").write_text(json.dumps(getattr(self, "syscalls", [])))
 
 
 def walk(node, depth=0, out=None, limit=4000):

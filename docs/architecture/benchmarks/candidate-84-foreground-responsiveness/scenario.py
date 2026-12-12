@@ -281,6 +281,8 @@ def run2(name, load, probe, settle=10, autonav="700"):
             out["sweep"] = {"sets": editor_probe(r)}
         elif probe == "viewer":
             viewer_probe(r)
+        elif callable(probe):
+            out["probe"] = probe(r)
         else:
             while not r.load_done():
                 time.sleep(0.5)

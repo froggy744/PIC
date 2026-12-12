@@ -2014,3 +2014,58 @@ How it was measured:
   - At every budget, about 150–230 ms worst cases remain while the main thread barely waits for a core. That remaining bottleneck is not CPU contention and is not yet identified.
 - **Foreground joining a background develop.** The foreground waiter waits on a nice-10 leader. Unprivileged processes cannot raise a thread's priority back (RLIMIT_NICE 0), and no foreground thread is busy while it waits. So the leader only shares cores with other background work, as it did before.
 - **Not yet done:** release-build runs; print preparation, thumbnail, scan and import, and concurrent loads; the memory check.
+
+#### Verification round (2026-12-12, release builds of main `d00df17d` and `b51d4067`; drivers `batch1-3.py` beside the README)
+Release builds, private library (61 RAWs), the export-chooser hook re-applied in both builds and removed afterwards. Export rows: 3 runs each; other rows: 1 run.
+
+| Load (editor open, Exposure sweeps) | Slider p99 main / 84 | Main-loop p99 main / 84 | Editor open main / 84 | Background time main / 84 |
+| --- | --- | --- | --- | --- |
+| Idle | 24 / 24 ms | 7 / 7 ms | 1.05 / 1.07–1.10 s | – |
+| Export 61 RAWs | 217–261 / 91–97 ms | 179–190 / 62–67 ms | 2.8–3.8 / 1.4–2.2 s | 40.5 / 53 s (−24%) |
+| Export, nothing open | – | 13 / 7–8 ms | – | 38.2–38.8 / 42.8–44.5 s (**−12%**) |
+| Print preparation | 184 / 98 ms | 175 / 63 ms | 2.5 / 1.6 s | – |
+| Thumbnail generation | 24 / 24 ms | 7 / 7 ms | 1.0 / 1.0 s | – |
+| Scan and import of about 1,230 NEFs | 22 / 22 ms | 7 / 7 ms | 1.1 / 1.1 s | 178 / 173 s (nothing open) |
+| Export and scan together | 69 / 55 ms | 19 / 21 ms | 3.3 / 2.9 s | – |
+
+- **The budget does not adapt during a running job.** Each export job stays on the pool it started on. After the editor opened, the wide pool kept a mean of 8 running threads (max 11) next to the narrow pool's 2–6, and about 16 threads were runnable on 12 cores. After the editor closed, narrow-pool jobs kept running there.
+- **The adapting unit is the job,** not the moment.
+- **Joining an in-flight develop is not slowed.** Opening the viewer on a RAW the export was developing took 0.71 s on 84 and 1.58 s on main; idle it takes 0.44 s.
+- **Cause of the remaining pauses: memory-map lock contention, not CPU.**
+  - In stalls ≥ 80 ms during sweeps (26 stalls, 84 build), a 5 ms sampler of the main thread's system call found:
+
+    | Main thread was in | Samples |
+    | --- | --- |
+    | `munmap` | 408 |
+    | `mmap` | 112 |
+    | Running | 36 |
+    | `futex` | 2 |
+    | GPU `ioctl` | 1 |
+
+  - The main thread frees or maps large blocks, and it waits on the process-wide memory-map lock while the background threads fault in and free their own large image buffers.
+  - Thread priority cannot help with this.
+  - On main the same stalls are longer and also CPU-bound (run-queue wait about 16%).
+- **Cause of the memory regression and the creep: glibc retaining freed memory.**
+
+  | Settled RSS after each of 3 exports | After export 1 | After export 2 | After export 3 | Peak |
+  | --- | --- | --- | --- | --- |
+  | main | 740 MB | 840 MB | 888 MB | 4.73 GB |
+  | 84 | 867 MB | 981 MB | 1,052 MB | 5.10 GB |
+  | 84 with `MALLOC_MMAP_THRESHOLD_=4194304` (export time unchanged) | 280 MB | 298 MB | 293 MB | 4.74 GB |
+
+  - With `MALLOC_ARENA_MAX=2`: 391 MB settled, 4.27 GB peak.
+  - The extra pool threads add arenas. The dynamic mmap threshold lets large image buffers stay in those arenas after they are freed.
+- **RAW gates pass on `b51d4067`:**
+  - `raw_renders_match_the_recorded_baseline`
+  - `scene2_validates_on_real_photos`
+  - `every_camera_develops_at_native_size_through_scene2`
+  - `an_edited_raw_matches_across_gallery_fit_and_editor`
+  - `a_scene2_export_develops_the_raw_settings_once`
+- **Not measured:**
+  - a wide budget of 12 threads, for the 12% loss with nothing open;
+  - the fixed mmap threshold's effect on slider latency.
+- **Proposed next steps (awaiting review):**
+  1. A fixed malloc mmap threshold, set once at startup (`mallopt`). Measure memory and latency.
+  2. Find and stop the main thread's large `mmap`/`munmap` per slider frame (reuse the buffer). Measure the pauses again.
+  3. Make running jobs follow the budget by splitting their parallel stages into budget-checked chunks, instead of a second pool. Or use a single pool whose surplus threads park while a foreground view is open.
+  4. Test a wide budget of all logical threads for the no-foreground loss.

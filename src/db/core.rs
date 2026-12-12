@@ -129,6 +129,29 @@ fn migrate_photo_schema(connection: &Connection) -> Result<()> {
         )?;
         transaction.commit()?;
     }
+    // The scanner used to drop EXIF it could only partly parse (Lightroom
+    // exports with a stray next-IFD pointer) and date those photos by file
+    // time, stored as RFC 3339 with a 'T'. Re-read such rows once.
+    let partial_exif_backfilled: Option<i64> = connection
+        .query_row(
+            "SELECT 1 FROM settings WHERE key = 'partial-exif-v1'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if partial_exif_backfilled.is_none() {
+        let transaction = connection.unchecked_transaction()?;
+        transaction.execute(
+            "UPDATE photos SET iso = NULL WHERE iso = 0 AND camera IS NULL
+             AND taken_at LIKE '____-__-__T%'",
+            [],
+        )?;
+        transaction.execute(
+            "INSERT INTO settings(key, value) VALUES ('partial-exif-v1', 'complete')",
+            [],
+        )?;
+        transaction.commit()?;
+    }
     // Existing records have no import timestamp. Their stable row IDs retain
     // the database's historical insertion order until they are refreshed.
     connection.execute("UPDATE photos SET added_at = id WHERE added_at = 0", [])?;

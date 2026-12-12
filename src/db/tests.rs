@@ -96,6 +96,32 @@ mod tests {
     }
 
     #[test]
+    fn file_time_dated_photos_are_reread_once() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute(
+            "INSERT INTO photos(path, taken_at, camera, iso) VALUES
+             ('/a.jpg', '2026-12-12T12:58:29+02:00', NULL, 0),
+             ('/b.jpg', '2026-12-12 06-24-17', NULL, 0),
+             ('/c.jpg', '2026-12-12T12:58:29+02:00', 'NIKON Z 5', 0)",
+            [],
+        )
+        .unwrap();
+        migrate_photo_schema(&c).unwrap();
+        let iso_for = |path: &str| -> Option<i64> {
+            c.query_row("SELECT iso FROM photos WHERE path = ?1", [path], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(iso_for("/a.jpg"), None);
+        assert_eq!(iso_for("/b.jpg"), Some(0));
+        assert_eq!(iso_for("/c.jpg"), Some(0));
+        c.execute("UPDATE photos SET iso = 0 WHERE path = '/a.jpg'", [])
+            .unwrap();
+        migrate_photo_schema(&c).unwrap();
+        assert_eq!(iso_for("/a.jpg"), Some(0));
+    }
+
+    #[test]
     fn rating_round_trips_and_rejects_out_of_range_values() {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(SCHEMA).unwrap();

@@ -175,17 +175,13 @@ fn build(metadata: Option<&exif::Exif>, width: u32, height: u32) -> Vec<u8> {
 pub fn for_export(reference: &str, width: u32, height: u32) -> Vec<u8> {
     let source = crate::source::file(reference);
     let metadata = if let Some(path) = source.path() {
-        std::fs::File::open(path).ok().and_then(|file| {
-            exif::Reader::new()
-                .read_from_container(&mut std::io::BufReader::new(file))
-                .ok()
-        })
+        std::fs::File::open(path)
+            .ok()
+            .and_then(|file| crate::scanner::read_exif(&mut std::io::BufReader::new(file)))
     } else {
-        crate::source::read(reference).ok().and_then(|bytes| {
-            exif::Reader::new()
-                .read_from_container(&mut std::io::Cursor::new(bytes))
-                .ok()
-        })
+        crate::source::read(reference)
+            .ok()
+            .and_then(|bytes| crate::scanner::read_exif(&mut std::io::Cursor::new(bytes)))
     };
     build(metadata.as_ref(), width, height)
 }
@@ -221,6 +217,25 @@ mod tests {
         );
         assert!(exif.get_field(Tag::GPSLatitude, In::PRIMARY).is_none());
         assert!(exif.get_field(Tag::GPSLongitude, In::PRIMARY).is_none());
+    }
+
+    #[test]
+    fn export_keeps_the_date_of_partly_readable_source_exif() {
+        let dir = std::env::temp_dir().join(format!("pic-partial-exif-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("lightroom.jpg");
+        std::fs::write(&source, crate::scanner::stray_next_ifd_jpeg()).unwrap();
+
+        let exported = exif::Reader::new()
+            .read_raw(for_export(source.to_str().unwrap(), 800, 600))
+            .unwrap();
+        let date = exported.get_field(Tag::DateTimeOriginal, In::PRIMARY);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            date.map(|field| field.display_value().to_string())
+                .as_deref(),
+            Some("2026-12-12 06:24:17")
+        );
     }
 
     #[test]

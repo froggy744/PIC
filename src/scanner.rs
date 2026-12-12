@@ -1093,11 +1093,9 @@ pub(crate) fn read_metadata(path: &str, attributes: &gio::FileInfo) -> Result<Ph
         // metadata-only image geometry. PixelX/YDimension are missing from
         // many DNG and NEF containers.
         let local = crate::source::materialize(path)?;
-        let exif = fs::File::open(local).ok().and_then(|file| {
-            ExifReader::new()
-                .read_from_container(&mut BufReader::new(file))
-                .ok()
-        });
+        let exif = fs::File::open(local)
+            .ok()
+            .and_then(|file| read_exif(&mut BufReader::new(file)));
         let exif_width = exif
             .as_ref()
             .and_then(|data| exif_u32(data, Tag::PixelXDimension));
@@ -1306,9 +1304,44 @@ fn jpeg_sof_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn exif_from_bytes(bytes: &[u8]) -> Option<exif::Exif> {
-    ExifReader::new()
-        .read_from_container(&mut Cursor::new(bytes))
-        .ok()
+    read_exif(&mut Cursor::new(bytes))
+}
+
+/// Keep every field the reader could parse. Lightroom Classic exports, for
+/// one, carry a stray next-IFD pointer that the strict reader rejects
+/// together with the date, camera and orientation.
+pub(crate) fn read_exif<R: std::io::BufRead + std::io::Seek>(reader: &mut R) -> Option<exif::Exif> {
+    match ExifReader::new()
+        .continue_on_error(true)
+        .read_from_container(reader)
+    {
+        Ok(exif) => Some(exif),
+        Err(exif::Error::PartialResult(partial)) => Some(partial.into_inner().0),
+        Err(_) => None,
+    }
+}
+
+/// A JPEG whose Exif IFD carries a stray next-IFD pointer, as Lightroom
+/// Classic exports can; the strict EXIF reader drops every field of it.
+#[cfg(test)]
+pub(crate) fn stray_next_ifd_jpeg() -> Vec<u8> {
+    let mut tiff = vec![
+        b'I', b'I', 0x2a, 0, 8, 0, 0, 0, // little-endian TIFF header
+        1, 0, // IFD0: one entry
+        0x69, 0x87, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, // Exif IFD at 26
+        0, 0, 0, 0, // no next IFD
+        1, 0, // Exif IFD: one entry
+        0x03, 0x90, 2, 0, 20, 0, 0, 0, 44, 0, 0, 0, // DateTimeOriginal at 44
+        8, 0, 0, 0, // stray next IFD pointer
+    ];
+    tiff.extend_from_slice(b"2026:12:12 06:24:17\0");
+    let mut payload = b"Exif\0\0".to_vec();
+    payload.extend_from_slice(&tiff);
+    let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
+    jpeg.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+    jpeg.extend_from_slice(&payload);
+    jpeg.extend_from_slice(&[0xff, 0xd9]);
+    jpeg
 }
 
 fn exif_aperture(exif: &exif::Exif) -> Option<f64> {
@@ -2015,6 +2048,13 @@ mod tests {
 
         let parsed = exif_from_bytes(&jpeg).expect("EXIF should be readable without image pixels");
         assert_eq!(exif_text(&parsed, Tag::Make).as_deref(), Some("Canon"));
+    }
+
+    #[test]
+    fn exif_date_survives_a_stray_next_ifd_pointer() {
+        let jpeg = stray_next_ifd_jpeg();
+        let parsed = exif_from_bytes(&jpeg).expect("partial EXIF should still be read");
+        assert_eq!(exif_date(&parsed).as_deref(), Some("2026-12-12 06-24-17"));
     }
 
     #[test]

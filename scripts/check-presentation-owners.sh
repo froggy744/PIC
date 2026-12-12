@@ -114,7 +114,7 @@ TRASH_OWNER='src/window/photo_actions.rs src/window/availability.rs src/db/setti
 CAPABILITIES_OWNER='src/photo_capabilities.rs src/photo_object.rs src/window/open_files.rs'
 # Widgets with their own key maps (not window shortcuts).
 WIDGET_KEY_MAPS='src/window/search.rs src/albums/coverflow.rs src/edit/draw_ui.rs src/edit/editor.rs src/grid/sectioned_folder.rs src/grid/selection.rs src/lightbox/impl.rs src/screensaver.rs src/settings.rs src/sidebar.rs src/sidebar/keyboard.rs'
-SESSION_FIXTURES='src/window/immersive_tests.rs src/window/responsive_tests.rs'
+SESSION_FIXTURES='src/window/immersive_tests.rs src/window/responsive_tests.rs src/window/theme_baseline_tests.rs'
 ID='[[:alnum:]_]'
 
 # id ~ owner files (space separated) ~ extended regex ~ what it guards
@@ -176,6 +176,17 @@ ALLOW=(
   "src/window/photo_mark_commands.rs|info.photo_updated(&anchor);|test fixture (the shown photo)"
   "src/window/layout.rs|let search_keyboard = gtk::EventControllerKey::new();|Ctrl+F focuses search (its own key map)"
   "src/window/layout.rs|let search_navigation = gtk::EventControllerKey::new();|arrows leave the search field for the grid (its own key map)"
+  "src/infobar.rs|let key = gtk::EventControllerKey::new();|Ctrl+Up/Down reorders the InfoBar button list (a focused check button's own key map)"
+  "src/window/operation_report.rs|self.export.set_sensitive(false);|the report window's own Export CSV button, not the InfoBar's"
+  "src/window/operation_report.rs|view.export.set_sensitive(true);|the report window's own Export CSV button, not the InfoBar's"
+  "src/window/build.rs|&& lightbox.root.is_visible()|editor return: the viewer must also show the edited photo (read only)"
+  "src/window/open_files.rs|LAST_VIEW_SETTING_KEY, WINDOW_HEIGHT_SETTING_KEY, WINDOW_WIDTH_SETTING_KEY,|test fixture (open files window tests)"
+  "src/window/open_files.rs|(LAST_VIEW_SETTING_KEY, \"all\"),|test fixture (open files window tests, first)"
+  "src/window/open_files.rs|(WINDOW_WIDTH_SETTING_KEY, \"1400\"),|test fixture (open files window tests, first)"
+  "src/window/open_files.rs|(WINDOW_HEIGHT_SETTING_KEY, \"900\"),|test fixture (open files window tests, first)"
+  "src/window/open_files.rs|(LAST_VIEW_SETTING_KEY, \"all\"),|test fixture (open files window tests, second)"
+  "src/window/open_files.rs|(WINDOW_WIDTH_SETTING_KEY, \"1400\"),|test fixture (open files window tests, second)"
+  "src/window/open_files.rs|(WINDOW_HEIGHT_SETTING_KEY, \"900\"),|test fixture (open files window tests, second)"
   "src/edit/editor.rs|let outside_library = photo.is_outside_library();|behaviour: an outside photo's editor saves a copy (Done = Save Copy)"
   "src/edit/editor.rs|let unsaved = photo.is_outside_library()|behaviour: unsaved-copy warning on close"
   "src/window/build.rs|if !photo.is_outside_library() {|behaviour: only library photos are looked up again"
@@ -314,6 +325,7 @@ RS
                 && stack.visible_child_name().as_deref() == Some("photos")
             panel_for_close.set_lightbox_open(false);
         if !photo.is_outside_library() {
+                && lightbox.root.is_visible()
 RS
   cat >"$root/src/window/scan_view_widgets.rs" <<'RS'
             sidebar::update_library_counts(&parts.sidebar, counts);
@@ -357,7 +369,9 @@ RS
     [[ "$apath" == src/window/layout.rs || "$apath" == src/window/library.rs \
       || "$apath" == src/window.rs || "$apath" == src/window/metadata_panel.rs \
       || "$apath" == src/albums_view.rs || "$apath" == src/window/photo_actions.rs \
-      || "$apath" == "$MARKS_OWNER" || "$apath" == src/edit/editor.rs ]] \
+      || "$apath" == "$MARKS_OWNER" || "$apath" == src/edit/editor.rs \
+      || "$apath" == src/infobar.rs || "$apath" == src/window/operation_report.rs \
+      || "$apath" == src/window/open_files.rs ]] \
       && mkdir -p "$(dirname "$root/$apath")" \
       && printf '    %s\n' "$atext" >>"$root/$apath"
   done

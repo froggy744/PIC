@@ -61,6 +61,19 @@ Review: `mattpocock-skills:improve-codebase-architecture` on the files changed m
 | 71 | Library Home page state: Home, Setup, Help from one reducer | Worth exploring | not started | | `src/library_home.rs` |
 | 72 | Sidebar section open state in one value (Shared joins `SectionsOpen`) | Speculative | not started | | `src/sidebar.rs`, `src/window/layout.rs` |
 
+## Round thirteen (2026-12-12): recently changed code
+
+Review: `mattpocock-skills:improve-codebase-architecture` on the files changed most since 2026-11-28 (report in the session, not in the repo). Read-only: the owner accepted the round on 2026-12-12 with the decisions below and asked that none be implemented now (RAW Stage 1.6 in progress). Candidate 83 came from Stage 1.6, not from the review.
+
+| # | Candidate | Strength | State | Branch | Owning modules |
+|---|---|---|---|---|---|
+| 78 | One RAW pixel request for every surface: size rule, fallback, orientation and cache keeping from the caller's target and intent (batch print/export currently keeps frames whenever a viewer is open and can evict it) | Strong | accepted (owner, 2026-12-12); deferred until the RAW quality investigation is complete. Before implementing: reproduce the foreground cache eviction and review the overlap with parked 30/36 | | `src/develop.rs`, `src/develop/cache.rs`, `src/thumbnail/viewer.rs`, `src/edit/render.rs`, `src/window/print.rs` |
+| 79 | Scan job owns its transitions (Stop, maintenance cancel and recovery each reset a different subset of `ScanJobState` by hand) | Strong | accepted (owner, 2026-12-12); reproduce a real scan lifecycle failure before any production change; tests must exercise the same transition methods production calls | | `src/window.rs` (`ScanJobState`), `src/window/build.rs` |
+| 80 | Print, collage export and Settings stats run through Activity's `Operation` (print drops failed renders silently) | Worth exploring | accepted (owner, 2026-12-12); silent print failures first, reuse Activity's `Operation`, incremental; review the overlap with parked 34 | | `src/window/print.rs`, `src/collage/editor.rs`, `src/settings.rs`, `src/window/activity/` |
+| 81 | InfoBar action catalogue with named ids instead of constructor positions | Worth exploring | approved for future scheduling (owner, 2026-12-12): stable action identities, existing toolbar preferences and appearance preserved | | `src/infobar.rs` |
+| 82 | Album appearance preferences beside `albums/` instead of in Settings | Speculative | parked indefinitely (owner, 2026-12-12): insufficient architectural benefit | | `src/settings.rs`, `src/albums/` |
+| 83 | RAW compatibility: Nikon High Efficiency★ NEF (Z5 II) develops under Scene2 instead of falling back to the camera JPEG | Worth exploring | not started; found by RAW Stage 1.6 (12 owner portraits unusable for validation); outside Stage 1.6 scope | | `third-party/rawler/src/decoders/nef*`, `src/thumbnail/raw_source.rs` |
+
 ## Parked candidates
 
 Each waits for an explicit request from the owner. Their write-ups are in [`STATUS-completed.md`](STATUS-completed.md) under the same number.
@@ -90,7 +103,11 @@ Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-c
   - *Editor memory:* ~740 MiB RSS while open, up to ~1.1 GiB during slider drags, returned on close. Unexplained 4.5-9 MiB kept per editor session (possibly a GL context per filter tile).
   - *1:1 rotation of an edited RAW:* ~1.3-1.6 s per click; left as is (owner).
   - Deferred: 47 step 3, trait consolidation.
-  - Color and Tone Candidate 01. [Stage 1.1 baseline](raw-color-tone-stage11.md) approved and pushed on `feature/raw-color-tone-baseline`. [Stage 1.2 gamut investigation](raw-gamut-stage12.md) approved without adopting a prototype. [Stage 1.3 exposure investigation](raw-exposure-stage13.md) approved without changing the anchor. [Stage 1.4 base tone and highlight roll-off](raw-tone-stage14.md) approved without changing the renderer. [Stage 1.5 camera profiles and highlight trace](raw-profile-stage15.md) complete and awaiting review. The Nikon probes expose residual color from clipped sensor channels that the stock white blend conceals. Production rendering is unchanged. Work stops at Stage 1.5.
+  - Color and Tone Candidate 01: **closed 2026-12-12 (owner)**. Stages 1.1–1.6 complete; Stage 1.7 not required, Stage 1.8 not justified. Scene2 stays the production RAW process; no Scene3 candidate is approved. Write-ups: [1.1 baseline](raw-color-tone-stage11.md), [1.2 gamut](raw-gamut-stage12.md), [1.3 exposure](raw-exposure-stage13.md), [1.4 base tone](raw-tone-stage14.md), [1.5 camera profiles and highlight trace](raw-profile-stage15.md), [1.6 combined experiments](raw-combined-stage16.md). Reproduction scripts, fixture provenance and the test-only captures stay in `scripts/raw-fixtures/` and `src/develop/quality_*.rs`. No more tone-curve experiments for now.
+  - *Parked photographic investigations* (owner, 2026-12-12; start only on request):
+    - **Automatic exposure placement:** the 2.70× anchor cap (hit by 12 of 13 Stage 1.6 validation files), the p50/p85 luminance targets and composition sensitivity. Scene2's midtone error against camera JPEGs changes sign by scene, so a global tone change cannot fix it.
+    - **Highlight treatment:** natural whites, colour and highlight separation without revealing sensor-clipping artifacts (the Nikon clipped-blue residual that Scene2's white blend hides; Stage 1.5/1.6).
+    - Related open question, not tone: the Canon EOS 6D fixture's frame-wide magenta comes from its as-shot WB levels (Stage 1.6).
 - **Settings 2.0 (48):** Settings reopen memory is flat. Undecided: whether Library Manager and Settings window preferences should be app-wide instead of per library.
 - **Activity (55-61):** library switching during a running scan has no automated test of the scan timer (checked by hand by the owner 2026-12-09); SMB/NFS/offline folder actions are unit-tested only. The scan view still emits `ShowProgress`, `StatusVisible` and `HideProgressAfter`, which the Activity button ignores.
 

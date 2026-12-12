@@ -279,3 +279,51 @@ fn raw_exposure_stage13_input() {
         rss_kib()
     );
 }
+
+/// Stage 1.6: write one native-resolution crop of unexposed linear sRGB, the
+/// same pixels as `raw_exposure_stage13_input` before its 1,800-pixel sampling.
+/// `PIC_RAW_NATIVE_CROP` holds x0,y0,x1,y1 as fractions of the upright frame.
+#[test]
+#[ignore = "requires PIC_RAW_BASELINE_INPUT, PIC_RAW_BASELINE_OUTPUT and PIC_RAW_NATIVE_CROP"]
+fn raw_combined_stage16_native_crop() {
+    use std::io::{BufWriter, Write};
+
+    let input = std::env::var("PIC_RAW_BASELINE_INPUT").unwrap();
+    let output = std::env::var("PIC_RAW_BASELINE_OUTPUT").unwrap();
+    let crop: Vec<f64> = std::env::var("PIC_RAW_NATIVE_CROP")
+        .unwrap()
+        .split(',')
+        .map(|v| v.trim().parse().unwrap())
+        .collect();
+    assert_eq!(crop.len(), 4);
+    let path = Path::new(&input);
+    let name = path.file_stem().unwrap().to_string_lossy();
+    let camera = camera_image(path, &|| false).unwrap();
+    let neutral = camera.as_shot_neutral;
+    let matrix = camera
+        .profile
+        .scene2_camera_to_linear_srgb(neutral)
+        .unwrap();
+    let matrix = matrix.map(|row| std::array::from_fn(|c| row[c] / neutral[c]));
+    let image = ImageBuffer::from_fn(camera.width, camera.height, |x, y| {
+        let [r, g, b] = apply(matrix, camera.pixels[(y * camera.width + x) as usize]);
+        image::Rgba([r, g, b, 1.0])
+    });
+    let orientation = crate::thumbnail::exif_orientation(&input);
+    let image = crate::thumbnail::apply_orientation(DynamicImage::ImageRgba32F(image), orientation);
+    let (w, h) = (image.width() as f64, image.height() as f64);
+    let (x0, y0) = ((crop[0] * w) as u32, (crop[1] * h) as u32);
+    let (x1, y1) = ((crop[2] * w) as u32, (crop[3] * h) as u32);
+    let image = image.crop_imm(x0, y0, x1 - x0, y1 - y0).into_rgba32f();
+    let target = Path::new(&output).join(format!("{name}-native.rgbf32"));
+    let mut file = BufWriter::new(std::fs::File::create(target).unwrap());
+    file.write_all(&image.width().to_le_bytes()).unwrap();
+    file.write_all(&image.height().to_le_bytes()).unwrap();
+    for pixel in image.as_raw().chunks_exact(4) {
+        for channel in &pixel[..3] {
+            file.write_all(&channel.to_le_bytes()).unwrap();
+        }
+    }
+    file.flush().unwrap();
+    println!("NATIVE {name} frame={w}x{h} crop={x0},{y0},{x1},{y1}");
+}

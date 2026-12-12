@@ -1864,3 +1864,20 @@ Not started (10 has since merged, 12 has started; see their sections). The probl
 - 10: `selected_photo` is written in 9 places (`build.rs:248, :632, :2671, :2777, :4074, :7189`; `photo_actions.rs:272, :1369, :1453`) with no precedence rule. None of the 6 `lightbox.root.connect_visible_notify` handlers writes it, so it may go stale when the lightbox closes; needs checking. This is the candidate 4 follow-up (decision 2) and pairs with 9.
 - 11: defaults differ: with no saved last view, startup lands on Recently Added (`window.rs:368`) but a library switch lands on Library (`build.rs:7130`). The sidebar default `0.22` is copied at `layout.rs:1255` and `sidebar_widgets.rs:400`, and only `layout.rs` clamps it. Scroll and anchor are saved only on close, not before a library switch.
 - 12: "which surface is in front" is re-derived at about 35 sites (28 `lightbox.root.is_visible()` and 7 `visible_child_name() == Some("edit")` in `build.rs`, plus `layout.rs` and `photo_actions.rs`). One owner would serve 6, 9, 10 and the InfoBar's cover rule.
+
+### 84 · Foreground responsiveness during background processing (parked, 2026-12-12)
+Owner: record as a separate parked candidate after candidate 78; do not change worker limits, thread priorities, scheduling or cache budgets as part of 78. Nothing changed in code.
+
+- **Observation:** with candidate 78 in place, the editor no longer develops its evicted frame again during Print. The frame lookup per slider tick fell from a worst 1.93–2.04 s to 0.1 ms. But the editor's CPU drag draft (`scene2_draft_float`, step 4, 24 MP Z 5 `DSC_1255`) slows down while Print renders three other RAWs (DSC_1284, α7 III, D850; Scene2, half size) on its three workers.
+
+  | Draft per tick | Median | Worst |
+  | --- | ---: | ---: |
+  | Idle | 19.9–21.2 ms | – |
+  | During the print | 48–50 ms | 0.59–0.90 s |
+  | During the print, before 78 (for comparison) | 31–33 ms | 137–140 ms |
+
+  Before 78, the 2 s redevelop blocked the editor, so fewer ticks landed in the busy phase. These numbers are not a regression of 78.
+- **Hypothesis, not established:** the draft and the print's sensor develops and pixel stages share the global Rayon pool and the CPU, so draft work queues behind print work. Not tested: per-pool timing, thread priority or GPU-path (`gpu_raw`) preview timing.
+- **Peak memory**, debug test binary, VmHWM: 2.69 GB for Print's three workers at 1,754 px. 4.76 GB for a six-worker Scene2 export at 2,048 px (D850, D800, 6D, RP, α7 III, Z 5). Half size still develops and holds the full frame (gate A8).
+- **Measured headless:** a temporary test calling the editor's per-tick functions; not the running app.
+- **Before starting:** reproduce in the live app with `PICASA_TRACE` (editor drag while Print or Export runs). Separate CPU contention from memory pressure. Decide with the owner whether responsiveness or throughput wins.

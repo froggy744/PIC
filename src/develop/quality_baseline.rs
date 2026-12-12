@@ -1,0 +1,191 @@
+//! Opt-in, test-only measurements. No alternate look is reachable by the app.
+
+use std::{path::Path, time::Instant};
+
+use image::{DynamicImage, ImageBuffer, Rgb as ImageRgb};
+use rawler::imgop::xyz::Illuminant;
+use rayon::prelude::*;
+
+use super::super::{camera_image, pixel, profile, scene2_draft_float, Scene2Settings};
+use super::*;
+
+type Matrix = [[f32; 3]; 3];
+
+fn apply(matrix: Matrix, pixel: Rgb) -> Rgb {
+    matrix.map(|m| m[0] * pixel[0] + m[1] * pixel[1] + m[2] * pixel[2])
+}
+
+/// Keep the Scene2 look stages in their current order and replace one stage.
+/// The stock image calls the production look directly.
+fn isolate(scene: Rgb, common_compression: bool, linear_base_tone: bool) -> Rgb {
+    let y = luminance(scene);
+    let vivid = scene.map(|c| y + CHROMA_GAIN * (c - y));
+    let peak = vivid.into_iter().fold(f32::NEG_INFINITY, f32::max);
+    if !peak.is_finite() || peak <= 0.0 {
+        return [0.0; 3];
+    }
+    let inside = if common_compression {
+        let d = (peak - vivid.into_iter().fold(f32::INFINITY, f32::min)) / peak;
+        let scale = if d > 0.0 {
+            compress_distance(d) / d
+        } else {
+            1.0
+        };
+        vivid.map(|c| (peak - (peak - c) * scale).max(0.0))
+    } else {
+        vivid.map(|c| compress_channel(c, peak).max(0.0))
+    };
+    let y = luminance(inside);
+    if y <= 0.0 || !y.is_finite() {
+        return [0.0; 3];
+    }
+    let toned = if linear_base_tone {
+        y.min(1.0)
+    } else {
+        tone(y, KNEE)
+    };
+    let t = ((toned - WHITE_ROLL_START) / (1.0 - WHITE_ROLL_START)).clamp(0.0, 1.0);
+    let roll = t * t * (3.0 - 2.0 * t);
+    let rolled = inside.map(|c| {
+        let c = c * (toned / y);
+        c + roll * (toned - c)
+    });
+    let fit = rolled.into_iter().fold(1.0f32, f32::max);
+    rolled.map(|c| encode_srgb(c / fit))
+}
+
+fn rss_kib() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[test]
+#[ignore = "requires PIC_RAW_BASELINE_INPUT and PIC_RAW_BASELINE_OUTPUT"]
+fn raw_color_tone_stage11() {
+    let input = std::env::var("PIC_RAW_BASELINE_INPUT").unwrap();
+    let output = std::env::var("PIC_RAW_BASELINE_OUTPUT").unwrap();
+    let path = Path::new(&input);
+    let file_name = path.file_stem().unwrap().to_string_lossy();
+    let _viewer_use = crate::full_resolution::FullResolutionUse::acquire();
+    let base_rss = rss_kib();
+    let start = Instant::now();
+    let camera = camera_image(path, &|| false).unwrap();
+    let sensor_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let params = pixel::PixelParams::new(&camera, &Scene2Settings::default().raw_params()).unwrap();
+    let float = pixel::render_float(&camera, &params, &|| false).unwrap();
+    let developed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let native_rss = rss_kib();
+
+    let orientation = crate::thumbnail::exif_orientation(&input);
+    let bytes = std::fs::read(path).unwrap();
+    let (w, h) = crate::thumbnail::dimensions(&input, &bytes).unwrap();
+    drop(bytes);
+    drop(float);
+    let (stock, provenance) = crate::edit::render::render_for_export_sourced(
+        &input,
+        0,
+        "v=1|rawproc=2",
+        i64::from(w),
+        i64::from(h),
+        2400,
+    )
+    .unwrap();
+    assert!(!provenance.is_camera_jpeg_fallback());
+    stock
+        .save(Path::new(&output).join(format!("{file_name}-pic.png")))
+        .unwrap();
+
+    let mut drafts_ms = Vec::new();
+    let mut native_ms = Vec::new();
+    for ev in [0.15, 0.45, 0.9, -0.15, -0.45, -0.9, 0.0] {
+        let settings = Scene2Settings {
+            exposure: ev,
+            ..Scene2Settings::default()
+        };
+        let start = Instant::now();
+        let draft = scene2_draft_float(path, &settings, 4, &|| false)
+            .unwrap()
+            .unwrap();
+        drafts_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+        drop(draft);
+        let start = Instant::now();
+        let changed = pixel::PixelParams::new(&camera, &settings.raw_params()).unwrap();
+        let frame = pixel::render_float(&camera, &changed, &|| false).unwrap();
+        native_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+        drop(frame);
+    }
+
+    let neutral = camera.as_shot_neutral;
+    let matrix = camera
+        .profile
+        .scene2_camera_to_linear_srgb(neutral)
+        .unwrap();
+    let matrix = matrix.map(|row| std::array::from_fn(|c| row[c] / neutral[c]));
+    let anchor = luminance(apply(params.matrix, neutral)) / luminance(apply(matrix, neutral));
+    let daylight = camera.profile.neutral_for_white([0.3127, 0.3290]).unwrap();
+    let fixed_wb = params
+        .matrix
+        .map(|row| std::array::from_fn(|c| row[c] * neutral[c] / daylight[c]));
+    let raw = rawler::decode_file(path).unwrap();
+    let d65_only = raw.color_matrix.get(&Illuminant::D65).and_then(|d65| {
+        let xyz_to_camera = std::array::from_fn(|r| std::array::from_fn(|c| d65[r * 3 + c]));
+        let profile = profile::CameraProfile::new(vec![profile::Calibration {
+            illuminant: Illuminant::D65,
+            xyz_to_camera: Some(xyz_to_camera),
+            forward: None,
+        }]);
+        let alternate = profile.scene2_camera_to_linear_srgb(neutral).ok()?;
+        Some(alternate.map(|row| std::array::from_fn(|c| row[c] * anchor / neutral[c])))
+    });
+    drop(raw);
+
+    let width = camera.width * 1800 / camera.width.max(camera.height);
+    let height = camera.height * 1800 / camera.width.max(camera.height);
+    for name in [
+        "sampled-stock",
+        "fixed-d65-profile",
+        "fixed-daylight-wb",
+        "unit-exposure",
+        "common-gamut",
+        "linear-base-tone",
+    ] {
+        if name == "fixed-d65-profile" && d65_only.is_none() {
+            continue;
+        }
+        let mut out = vec![0u8; (width * height * 3) as usize];
+        out.par_chunks_exact_mut((width * 3) as usize)
+            .enumerate()
+            .for_each(|(y, row)| {
+                let cy = (2 * y as u32 + 1) * camera.height / (2 * height);
+                for (x, rgb) in row.chunks_exact_mut(3).enumerate() {
+                    let cx = (2 * x as u32 + 1) * camera.width / (2 * width);
+                    let raw = camera.pixels[(cy * camera.width + cx) as usize];
+                    let current = || apply(params.matrix, raw);
+                    let result = match name {
+                        "fixed-d65-profile" => render(apply(d65_only.unwrap(), raw), &params.look),
+                        "fixed-daylight-wb" => render(apply(fixed_wb, raw), &params.look),
+                        "unit-exposure" => render(apply(matrix, raw), &params.look),
+                        "common-gamut" => isolate(current(), true, false),
+                        "linear-base-tone" => isolate(current(), false, true),
+                        _ => params.render_pixel(raw),
+                    };
+                    for (o, c) in rgb.iter_mut().zip(result) {
+                        *o = (c * 255.0).round() as u8;
+                    }
+                }
+            });
+        let image = ImageBuffer::<ImageRgb<u8>, _>::from_raw(width, height, out).unwrap();
+        crate::thumbnail::apply_orientation(DynamicImage::ImageRgb8(image), orientation)
+            .save(Path::new(&output).join(format!("{file_name}-{name}.png")))
+            .unwrap();
+    }
+    println!("BASELINE {file_name} {}x{} sensor_ms={sensor_ms:.2} native_develop_ms={developed_ms:.2} rss_start_kib={base_rss} rss_native_kib={native_rss} anchor={anchor:.4} native_ms={native_ms:?} draft_ms={drafts_ms:?}", camera.width, camera.height);
+}

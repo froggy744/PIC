@@ -361,3 +361,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "quality_baseline.rs"]
+mod quality_baseline;

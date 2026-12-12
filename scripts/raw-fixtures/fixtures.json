@@ -79,6 +79,16 @@
    "url": "https://raw.pixls.us/getfile.php/1840/nice/Nikon - D850 - 14bit 14bit compressed (Lossless) (3:2).NEF",
    "licence": "CC0-1.0",
    "source": "raw.pixls.us"
+  },
+  {
+   "file": "Sony_A7II_Chart.ARW",
+   "camera": "Sony ILCE-7M2",
+   "mode": "14bit 14bit compressed (3:2)",
+   "role": "ColorChecker Passport 24-patch daylight reference for RAW Stage 1.1",
+   "sha256": "891b098c6cad16f01af4cbbe229d89652008b0108ad343079a4fc688b320fa14",
+   "url": "https://raw.pixls.us/getfile.php/967/nice/Sony - ILCE-7M2 - 14bit 14bit compressed (3:2).arw",
+   "licence": "CC0-1.0",
+   "source": "raw.pixls.us"
   }
  ],
  "private": [

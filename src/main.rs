@@ -113,7 +113,29 @@ fn register_scrapbook_fonts() {
     }
 }
 
+/// Make glibc hand freed image buffers back to the system (candidate 84).
+///
+/// glibc normally raises its mmap threshold each time a large mmapped block is
+/// freed, so later multi-megabyte image buffers come from the per-thread
+/// arenas, and those keep the memory after the buffers are freed. With the
+/// background pool's extra threads, settled memory grew by about 100 MB with
+/// each export. Setting the threshold explicitly fixes it at 4 MiB and turns
+/// off that adjustment, so every buffer above 4 MiB is mmapped and is unmapped
+/// when it is freed. This is the same as `MALLOC_MMAP_THRESHOLD_=4194304`.
+/// Measured on 61 RAW exports: settled RSS 1,052 → 293 MB after three exports,
+/// peak back to main's, export time unchanged. Other C libraries (musl) are
+/// left alone.
+fn return_large_buffers_on_free() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: called first in main, before any other thread starts; mallopt
+    // only changes allocator tuning.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 4 << 20);
+    }
+}
+
 fn main() {
+    return_large_buffers_on_free();
     startup_trace::start();
     #[cfg(target_os = "linux")]
     register_scrapbook_fonts();

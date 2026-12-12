@@ -365,3 +365,7 @@ mod tests {
 #[cfg(test)]
 #[path = "quality_baseline.rs"]
 mod quality_baseline;
+
+#[cfg(test)]
+#[path = "quality_profile.rs"]
+mod quality_profile;

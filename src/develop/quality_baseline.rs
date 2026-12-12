@@ -189,3 +189,93 @@ fn raw_color_tone_stage11() {
     }
     println!("BASELINE {file_name} {}x{} sensor_ms={sensor_ms:.2} native_develop_ms={developed_ms:.2} rss_start_kib={base_rss} rss_native_kib={native_rss} anchor={anchor:.4} native_ms={native_ms:?} draft_ms={drafts_ms:?}", camera.width, camera.height);
 }
+
+/// Save pre-look, exposed linear sRGB on the Stage 1.1 sampling grid.
+#[test]
+#[ignore = "requires PIC_RAW_BASELINE_INPUT and PIC_RAW_BASELINE_OUTPUT"]
+fn raw_gamut_stage12_input() {
+    let input = std::env::var("PIC_RAW_BASELINE_INPUT").unwrap();
+    let output = std::env::var("PIC_RAW_BASELINE_OUTPUT").unwrap();
+    let path = Path::new(&input);
+    let camera = camera_image(path, &|| false).unwrap();
+    let params = pixel::PixelParams::new(&camera, &Scene2Settings::default().raw_params()).unwrap();
+    dump_exposure_grid(&input, Path::new(&output), &camera, params.matrix);
+}
+
+fn dump_exposure_grid(
+    input: &str,
+    output: &Path,
+    camera: &super::super::CameraImage,
+    matrix: Matrix,
+) {
+    use std::io::{BufWriter, Write};
+
+    let name = Path::new(input).file_stem().unwrap().to_string_lossy();
+    let width = camera.width * 1800 / camera.width.max(camera.height);
+    let height = camera.height * 1800 / camera.width.max(camera.height);
+    let image = ImageBuffer::from_fn(width, height, |x, y| {
+        let cx = (2 * x + 1) * camera.width / (2 * width);
+        let cy = (2 * y + 1) * camera.height / (2 * height);
+        let source = camera.pixels[(cy * camera.width + cx) as usize];
+        let [r, g, b] = apply(matrix, source);
+        image::Rgba([r, g, b, 1.0])
+    });
+    let orientation = crate::thumbnail::exif_orientation(input);
+    let image = crate::thumbnail::apply_orientation(DynamicImage::ImageRgba32F(image), orientation)
+        .into_rgba32f();
+    let target = output.join(format!("{name}.rgbf32"));
+    let mut file = BufWriter::new(std::fs::File::create(target).unwrap());
+    file.write_all(&image.width().to_le_bytes()).unwrap();
+    file.write_all(&image.height().to_le_bytes()).unwrap();
+    for pixel in image.as_raw().chunks_exact(4) {
+        for channel in &pixel[..3] {
+            file.write_all(&channel.to_le_bytes()).unwrap();
+        }
+    }
+    file.flush().unwrap();
+}
+
+/// Capture the unexposed summary and sampled pixels without changing the renderer.
+#[test]
+#[ignore = "requires PIC_RAW_BASELINE_INPUT and PIC_RAW_BASELINE_OUTPUT"]
+fn raw_exposure_stage13_input() {
+    use std::io::{BufWriter, Write};
+
+    let input = std::env::var("PIC_RAW_BASELINE_INPUT").unwrap();
+    let output = std::env::var("PIC_RAW_BASELINE_OUTPUT").unwrap();
+    let root = Path::new(&output);
+    let path = Path::new(&input);
+    let name = path.file_stem().unwrap().to_string_lossy();
+    let start = Instant::now();
+    let camera = camera_image(path, &|| false).unwrap();
+    let sensor_ms = start.elapsed().as_secs_f64() * 1_000.0;
+    let settings = Scene2Settings::default().raw_params();
+    let params = pixel::PixelParams::new(&camera, &settings).unwrap();
+    let neutral = camera.as_shot_neutral;
+    let matrix = camera
+        .profile
+        .scene2_camera_to_linear_srgb(neutral)
+        .unwrap();
+    let matrix = matrix.map(|row| std::array::from_fn(|c| row[c] / neutral[c]));
+    let gain = luminance(apply(params.matrix, neutral)) / luminance(apply(matrix, neutral));
+
+    let destination = root.join(format!("{name}.summary.csv"));
+    let mut summary = BufWriter::new(std::fs::File::create(destination).unwrap());
+    for cell in &camera.summary {
+        let [r, g, b] = apply(matrix, *cell);
+        writeln!(summary, "{r},{g},{b}").unwrap();
+    }
+    summary.flush().unwrap();
+
+    let start = Instant::now();
+    for _ in 0..31 {
+        std::hint::black_box(pixel::PixelParams::new(&camera, &settings).unwrap());
+    }
+    let prepare_us = start.elapsed().as_secs_f64() * 1e6 / 31.0;
+    dump_exposure_grid(&input, root, &camera, matrix);
+    println!(
+        "EXPOSURE {name} gain={gain:.8} neutral={neutral:?} sensor_ms={sensor_ms:.3}          prepare_us={prepare_us:.3} rebuilt={} rss_kib={}",
+        camera.reconstructed,
+        rss_kib()
+    );
+}

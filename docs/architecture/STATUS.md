@@ -90,7 +90,7 @@ Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-c
   - *Editor memory:* ~740 MiB RSS while open, up to ~1.1 GiB during slider drags, returned on close. Unexplained 4.5-9 MiB kept per editor session (possibly a GL context per filter tile).
   - *1:1 rotation of an edited RAW:* ~1.3-1.6 s per click; left as is (owner).
   - Deferred: 47 step 3, trait consolidation.
-  - Color and Tone Candidate 01, Stage 1.1 measured on `feature/raw-color-tone-baseline` and awaiting review. Production rendering is unchanged. [Baseline and findings](raw-color-tone-stage11.md).
+  - Color and Tone Candidate 01. [Stage 1.1 baseline](raw-color-tone-stage11.md) approved and pushed on `feature/raw-color-tone-baseline`. [Stage 1.2 gamut investigation](raw-gamut-stage12.md) approved without adopting a prototype. [Stage 1.3 exposure results](raw-exposure-stage13.md) await review. Production rendering is unchanged.
 - **Settings 2.0 (48):** Settings reopen memory is flat. Undecided: whether Library Manager and Settings window preferences should be app-wide instead of per library.
 - **Activity (55-61):** library switching during a running scan has no automated test of the scan timer (checked by hand by the owner 2026-12-09); SMB/NFS/offline folder actions are unit-tested only. The scan view still emits `ShowProgress`, `StatusVisible` and `HideProgressAfter`, which the Activity button ignores.
 

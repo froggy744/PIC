@@ -89,6 +89,16 @@
    "url": "https://raw.pixls.us/getfile.php/967/nice/Sony - ILCE-7M2 - 14bit 14bit compressed (3:2).arw",
    "licence": "CC0-1.0",
    "source": "raw.pixls.us"
+  },
+  {
+   "file": "Sony_A7II_Chart_StdA.ARW",
+   "camera": "Sony ILCE-7M2",
+   "mode": "12bit 12bit compressed (3:2)",
+   "role": "ColorChecker Passport under illuminant A, bright surround, RAW Stage 1.3",
+   "sha256": "c9a827adf0cd6fd14e47b1d6400c87ecc3e558642831e1ba34e310426ce01fd8",
+   "url": "https://raw.pixls.us/getfile.php/968/nice/Sony - ILCE-7M2 - 12bit 12bit compressed (3:2).arw",
+   "licence": "CC0-1.0",
+   "source": "raw.pixls.us"
   }
  ],
  "private": [

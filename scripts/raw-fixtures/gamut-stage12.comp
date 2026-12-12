@@ -1,0 +1,112 @@
+#version 430
+// Standalone diagnostic, never used by the PIC renderer.
+layout(local_size_x = 128) in;
+layout(std430, binding = 0) readonly buffer Input { vec4 scene[]; };
+layout(std430, binding = 1) writeonly buffer Output { vec4 mapped[]; };
+uniform uint count;
+uniform int mode;
+const vec3 weights = vec3(.2126, .7152, .0722);
+
+float largest(vec3 v) { return max(v.x,max(v.y,v.z)); }
+float smallest(vec3 v) { return min(v.x,min(v.y,v.z)); }
+
+float compress_distance(float d) {
+    const float t = .8;
+    const float span = .8;
+    const float power = 1.2;
+    if (d < t) return d;
+    float s = span / pow(pow((1.0-t)/span,-power)-1.0,1.0/power);
+    float x = (d-t)/s;
+    return t+s*x/pow(1.0+pow(x,power),1.0/power);
+}
+
+vec3 peak_compress(vec3 rgb, bool common_scale) {
+    float peak = largest(rgb);
+    if (peak <= 0.0) return vec3(0.0);
+    vec3 d = (peak-rgb)/peak;
+    if (common_scale) {
+        float farthest = largest(d);
+        if (farthest > 0.0) d *= compress_distance(farthest)/farthest;
+    } else {
+        d = vec3(compress_distance(d.x),compress_distance(d.y),compress_distance(d.z));
+    }
+    return max(peak*(1.0-d),0.0);
+}
+
+vec3 tone(vec3 rgb) {
+    float y = dot(rgb,weights);
+    if (y <= 0.0) return vec3(0.0);
+    float shoulder = y <= .62 ? y : .62+.38*(1.0-exp(-(y-.62)/.38));
+    float y2 = shoulder+.38*shoulder*(1.0-shoulder)*(2.0*shoulder-1.0);
+    float t = clamp((y2-.82)/.18,0.0,1.0);
+    vec3 scaled = rgb*(y2/y);
+    return scaled+t*t*(3.0-2.0*t)*(y2-scaled);
+}
+
+vec3 luma_ray(vec3 rgb, bool soft) {
+    const float t = .92;
+    float y = clamp(dot(rgb,weights),0.0,1.0);
+    vec3 delta = rgb-y;
+    vec3 room = mix(vec3(y),vec3(1.0-y),greaterThanEqual(delta,vec3(0.0)));
+    float d = largest(abs(delta)/max(room,1e-12));
+    if (soft) {
+        if (d <= t) return rgb;
+        float u = (d-t)/(1.0-t);
+        float mapped_distance = t+(1.0-t)*u/(1.0+u);
+        return y+delta*(mapped_distance/d);
+    }
+    return y+delta/max(d,1.0);
+}
+
+vec3 oklab(vec3 rgb) {
+    vec3 lms = vec3(dot(rgb,vec3(.4122214708,.5363325363,.0514459929)),
+                    dot(rgb,vec3(.2119034982,.6806995451,.1073969566)),
+                    dot(rgb,vec3(.0883024619,.2817188376,.6299787005)));
+    vec3 v = sign(lms)*pow(abs(lms),vec3(1.0/3.0));
+    return vec3(dot(v,vec3(.2104542553,.7936177850,-.0040720468)),
+                dot(v,vec3(1.9779984951,-2.4285922050,.4505937099)),
+                dot(v,vec3(.0259040371,.7827717662,-.8086757660)));
+}
+
+vec3 linear_rgb(vec3 lab) {
+    vec3 v = vec3(dot(lab,vec3(1,.3963377774,.2158037573)),
+                  dot(lab,vec3(1,-.1055613458,-.0638541728)),
+                  dot(lab,vec3(1,-.0894841775,-1.2914855480)));
+    v = v*v*v;
+    return vec3(dot(v,vec3(4.0767416621,-3.3077115913,.2309699292)),
+                dot(v,vec3(-1.2684380046,2.6097574011,-.3413193965)),
+                dot(v,vec3(-.0041960863,-.7034186147,1.7076147010)));
+}
+
+bool fits(vec3 rgb) { return smallest(rgb) >= 0.0 && largest(rgb) <= 1.0; }
+
+vec3 perceptual_clip(vec3 rgb) {
+    if (fits(rgb)) return rgb;
+    vec3 lab = oklab(rgb);
+    if (lab.x <= 0.0 || lab.x >= 1.0) return luma_ray(rgb,false);
+    float lo = 0.0, hi = 1.0;
+    for (int i = 0; i < 14; ++i) {
+        float mid = .5*(lo+hi);
+        if (fits(linear_rgb(vec3(lab.x,lab.yz*mid)))) lo = mid;
+        else hi = mid;
+    }
+    return linear_rgb(vec3(lab.x,lab.yz*lo));
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= count) return;
+    vec3 rgb = scene[i].xyz;
+    float y = dot(rgb,weights);
+    vec3 color = y+1.12*(rgb-y);
+    vec3 result;
+    if (mode < 2) {
+        vec3 r = tone(peak_compress(color,mode==1));
+        result = r/max(1.0,largest(r));
+    } else {
+        vec3 r = tone(color);
+        if (mode == 4) result = perceptual_clip(r);
+        else result = luma_ray(r,mode==3);
+    }
+    mapped[i] = vec4(result,1.0);
+}

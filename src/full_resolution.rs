@@ -83,6 +83,7 @@ impl FullResolutionUse {
         let mut uses = USES.lock().unwrap_or_else(|e| e.into_inner());
         uses.acquire();
         ACTIVE.store(uses.count, Ordering::Relaxed);
+        crate::background_compute::foreground_changed(true);
         Self(())
     }
 }
@@ -95,6 +96,9 @@ impl Drop for FullResolutionUse {
             ACTIVE.store(uses.count, Ordering::Relaxed);
             idle
         };
+        if ACTIVE.load(Ordering::Relaxed) == 0 {
+            crate::background_compute::foreground_changed(false);
+        }
         if let Some(generation) = idle {
             // The thread-safe variant: it runs on the GTK main loop and needs
             // no ownership of the main context by the dropping thread.

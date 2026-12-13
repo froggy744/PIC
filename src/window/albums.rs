@@ -333,10 +333,26 @@ fn show_new_smart_album_rules(
             name: ask_name.then(|| name.clone()),
             accept_label: if ask_name { "Save" } else { "Create" },
             notice,
+            time_blocks: true,
         },
         rules,
-        Rc::new(move |entered, rules| {
+        Rc::new(move |entered, rules, names| {
             let name = if ask_name { entered } else { name.as_str() };
+            // A Time blocks condition makes one Smart Album per chosen block.
+            if rules
+                .categories
+                .contains_key(&db::filters::Field::TimeBlocks)
+            {
+                let connection = context.connection.borrow();
+                let albums = db::plan_time_block_albums(&connection, name, rules, names)?;
+                anyhow::ensure!(
+                    db::create_time_block_albums(&connection, &albums)? > 0,
+                    "These time albums already exist"
+                );
+                drop(connection);
+                albums_edited(&context);
+                return Ok(());
+            }
             db::create_smart_album(&context.connection.borrow(), name, rules)?;
             albums_edited(&context);
             Ok(())
@@ -411,21 +427,40 @@ fn show_delete_album_confirmation(parent: gtk::Widget, album_id: i64, context: P
             );
             return;
         }
-        if context.filter.get() == sidebar::SidebarFilter::Album(album_id) {
-            context.filter.set(sidebar::SidebarFilter::All);
-            if let Some(gallery) = context.gallery.borrow().upgrade() {
-                restore_section_layout(
-                    &context.connection.borrow(),
-                    &gallery,
-                    &context.info,
-                    sidebar::SidebarFilter::All,
-                );
-            }
-            refresh_photo_actions_grid(&context);
-        }
-        albums_edited(&context);
+        albums_deleted(&context, &[album_id]);
     });
     dialog.present(Some(&parent));
+}
+
+/// Delete Albums… from the Albums view header: several albums at once.
+fn show_delete_albums(parent: &gtk::Widget, context: PhotoActionContext) {
+    let connection = context.connection.clone();
+    crate::albums_view::present_delete_albums(
+        parent,
+        connection,
+        Rc::new(move |album_ids| albums_deleted(&context, album_ids)),
+    );
+}
+
+/// After albums were deleted: leave an open one for All Photos, then
+/// refresh the album lists.
+fn albums_deleted(context: &PhotoActionContext, album_ids: &[i64]) {
+    if album_ids
+        .iter()
+        .any(|id| context.filter.get() == sidebar::SidebarFilter::Album(*id))
+    {
+        context.filter.set(sidebar::SidebarFilter::All);
+        if let Some(gallery) = context.gallery.borrow().upgrade() {
+            restore_section_layout(
+                &context.connection.borrow(),
+                &gallery,
+                &context.info,
+                sidebar::SidebarFilter::All,
+            );
+        }
+        refresh_photo_actions_grid(context);
+    }
+    albums_edited(context);
 }
 
 fn show_remove_folder_confirmation(

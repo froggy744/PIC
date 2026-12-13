@@ -23,6 +23,9 @@ pub enum RuleOp {
     Between,
     AtLeast,
     AtMost,
+    /// Time blocks: which block length the values list.
+    EveryHalfHour,
+    EveryHour,
 }
 
 impl RuleOp {
@@ -38,10 +41,20 @@ impl RuleOp {
             Self::AtMost if field == Field::CaptureDate => "on or before",
             Self::AtMost if field == Field::CaptureTime => "at or before",
             Self::AtMost => "at most",
+            Self::EveryHalfHour => "every 30 minutes",
+            Self::EveryHour => "every hour",
         }
     }
     fn ranged(self) -> bool {
-        self != Self::AnyOf
+        matches!(self, Self::Between | Self::AtLeast | Self::AtMost)
+    }
+    /// The block length of a Time blocks comparison.
+    pub fn block_minutes(self) -> Option<u32> {
+        match self {
+            Self::EveryHalfHour => Some(30),
+            Self::EveryHour => Some(60),
+            _ => None,
+        }
     }
 }
 
@@ -53,16 +66,20 @@ fn is_flag(field: Field) -> bool {
 }
 
 /// Fields a Smart Album can use: every metadata filter field except Files
-/// (online, offline and corrupt are not stored metadata).
-pub fn rule_fields() -> Vec<Field> {
+/// (online, offline and corrupt are not stored metadata), and Time blocks
+/// when the dialog makes new albums (`time_blocks`).
+pub fn rule_fields(time_blocks: bool) -> Vec<Field> {
     Field::ALL
         .into_iter()
         .filter(|field| *field != Field::Files)
+        .chain(time_blocks.then_some(Field::TimeBlocks))
         .collect()
 }
 
 pub fn operators(field: Field) -> &'static [RuleOp] {
-    if field.ranged() {
+    if field == Field::TimeBlocks {
+        &[RuleOp::EveryHour, RuleOp::EveryHalfHour]
+    } else if field.ranged() {
         &[
             RuleOp::AnyOf,
             RuleOp::Between,
@@ -87,7 +104,7 @@ impl Condition {
     pub fn new(field: Field) -> Self {
         Self {
             field,
-            op: RuleOp::AnyOf,
+            op: operators(field)[0],
             values: Vec::new(),
             min: String::new(),
             max: String::new(),
@@ -100,7 +117,7 @@ impl Condition {
             return;
         }
         self.op = op;
-        if op.ranged() {
+        if op.ranged() || op.block_minutes().is_some() {
             self.values.clear();
         } else {
             self.min.clear();
@@ -116,7 +133,7 @@ impl Condition {
         let label = self.field.label();
         let (min, max) = (self.min.trim(), self.max.trim());
         match self.op {
-            RuleOp::AnyOf => {
+            RuleOp::AnyOf | RuleOp::EveryHalfHour | RuleOp::EveryHour => {
                 anyhow::ensure!(!self.values.is_empty(), "Choose at least one {label} value")
             }
             RuleOp::Between => anyhow::ensure!(
@@ -135,6 +152,15 @@ impl Condition {
         selection.values = self.values.clone();
         Ok(selection)
     }
+}
+
+/// Minutes from "HH:MM" `start` to inclusive `end`.
+fn block_length(start: &str, end: &str) -> u32 {
+    let minutes = |time: &str| {
+        let (h, m) = time.split_once(':').unwrap_or(("0", "0"));
+        h.parse::<u32>().unwrap_or(0) * 60 + m.parse::<u32>().unwrap_or(0)
+    };
+    minutes(end).saturating_sub(minutes(start)) + 1
 }
 
 fn rating_values(rating: &str) -> Option<Vec<String>> {
@@ -163,6 +189,15 @@ pub fn conditions_from_rules(rules: &AlbumRules) -> Vec<Condition> {
             (true, true, false) => RuleOp::AtLeast,
             (true, false, true) => RuleOp::AtMost,
             (true, false, false) => RuleOp::AnyOf,
+        };
+        // Time blocks: the length of the first saved block.
+        let op = match selection.values.first() {
+            Some(value) if *field == Field::TimeBlocks => match filters::parse_time_block(value) {
+                Ok((start, end)) if block_length(&start, &end) == 30 => RuleOp::EveryHalfHour,
+                _ => RuleOp::EveryHour,
+            },
+            None if *field == Field::TimeBlocks => RuleOp::EveryHour,
+            _ => op,
         };
         let mut condition = Condition {
             field: *field,
@@ -215,9 +250,14 @@ pub struct RulesDialogSpec {
     pub accept_label: &'static str,
     /// A banner above the conditions, e.g. filters that could not be saved.
     pub notice: Option<String>,
+    /// Offer the Time blocks condition, which makes one Smart Album per
+    /// chosen block (new Smart Albums only).
+    pub time_blocks: bool,
 }
 
-type Accept = Rc<dyn Fn(&str, &AlbumRules) -> Result<()>>;
+/// Gets the album name, the validated rules and how a Time blocks
+/// condition's albums are named.
+type Accept = Rc<dyn Fn(&str, &AlbumRules, db::TimeBlockNames) -> Result<()>>;
 
 struct Editor {
     connection: Rc<RefCell<Connection>>,
@@ -227,6 +267,12 @@ struct Editor {
     error: gtk::Label,
     accept: gtk::Button,
     name: Option<adw::EntryRow>,
+    time_blocks: bool,
+    /// The name chosen before this dialog (New Smart Album), for previews.
+    given_name: String,
+    /// Album names of a Time blocks condition; shown only with one.
+    names_group: adw::PreferencesGroup,
+    names: adw::ComboRow,
     pending_count: RefCell<Option<glib::SourceId>>,
 }
 
@@ -300,6 +346,23 @@ pub fn present_rules_dialog(
     group.add(&list);
     page.add(&group);
 
+    let names_group = adw::PreferencesGroup::builder()
+        .title("Album Names")
+        .description("Each chosen time block becomes its own Smart Album.")
+        .build();
+    let name_labels: Vec<&str> = db::TimeBlockNames::ALL
+        .iter()
+        .map(|names| names.label())
+        .collect();
+    let names = adw::ComboRow::builder()
+        .title("Name albums by")
+        .model(&gtk::StringList::new(&name_labels))
+        .build();
+    names.add_css_class("smart-album-time-block-names");
+    names_group.add(&names);
+    names_group.set_visible(false);
+    page.add(&names_group);
+
     let footer = adw::PreferencesGroup::new();
     let status = gtk::Label::new(None);
     status.set_xalign(0.0);
@@ -327,6 +390,14 @@ pub fn present_rules_dialog(
         error,
         accept: accept.clone(),
         name: name.clone(),
+        time_blocks: spec.time_blocks,
+        given_name: if spec.name.is_none() {
+            spec.subtitle.clone().unwrap_or_default()
+        } else {
+            String::new()
+        },
+        names_group,
+        names: names.clone(),
         pending_count: RefCell::new(None),
     });
     if editor.conditions.borrow().is_empty() {
@@ -356,6 +427,14 @@ pub fn present_rules_dialog(
             }
         });
     }
+    {
+        let weak = Rc::downgrade(&editor);
+        names.connect_selected_notify(move |_| {
+            if let Some(editor) = weak.upgrade() {
+                editor.refresh_status_now();
+            }
+        });
+    }
     let dialog_for_cancel = dialog.downgrade();
     cancel.connect_clicked(move |_| {
         if let Some(dialog) = dialog_for_cancel.upgrade() {
@@ -371,7 +450,7 @@ pub fn present_rules_dialog(
             .map(|row| row.text().to_string())
             .unwrap_or_default();
         let result = rules_from_conditions(&accept_editor.conditions.borrow())
-            .and_then(|rules| on_accept(name.trim(), &rules));
+            .and_then(|rules| on_accept(name.trim(), &rules, accept_editor.time_block_names()));
         match result {
             Ok(()) => {
                 if let Some(dialog) = dialog_for_accept.upgrade() {
@@ -394,7 +473,7 @@ pub fn present_rules_dialog(
 impl Editor {
     fn unused_fields(&self, keep: Option<Field>) -> Vec<Field> {
         let conditions = self.conditions.borrow();
-        rule_fields()
+        rule_fields(self.time_blocks)
             .into_iter()
             .filter(|field| Some(*field) == keep || !conditions.iter().any(|c| c.field == *field))
             .collect()
@@ -567,11 +646,15 @@ impl Editor {
         button: &gtk::MenuButton,
     ) -> gtk::Popover {
         const SHOWN: usize = 300;
-        let mut choices = filters::facets(
-            &self.connection.borrow(),
-            &db::BrowseScope::default(),
-            field,
-        )
+        let block = self.conditions.borrow()[index].op.block_minutes();
+        let mut choices = match block {
+            Some(minutes) => filters::time_block_facets(&self.connection.borrow(), minutes),
+            None => filters::facets(
+                &self.connection.borrow(),
+                &db::BrowseScope::default(),
+                field,
+            ),
+        }
         .unwrap_or_default()
         .into_iter()
         .map(|facet| (facet.value, Some(facet.count)))
@@ -665,6 +748,47 @@ impl Editor {
             })
         };
         populate("");
+        if block.is_some() {
+            // All times: every block photos were taken in, one album each.
+            let all = gtk::CheckButton::with_label("All times");
+            all.add_css_class("smart-album-all-values");
+            let every: Vec<String> = choices
+                .iter()
+                .filter(|(_, count)| count.is_some())
+                .map(|(value, _)| value.clone())
+                .collect();
+            all.set_active(
+                !every.is_empty()
+                    && every
+                        .iter()
+                        .all(|value| self.conditions.borrow()[index].values.contains(value)),
+            );
+            let editor = Rc::downgrade(self);
+            let button = button.downgrade();
+            let query = search.clone();
+            let populate = populate.clone();
+            all.connect_toggled(move |all| {
+                let Some(editor) = editor.upgrade() else {
+                    return;
+                };
+                let summary = {
+                    let mut conditions = editor.conditions.borrow_mut();
+                    let condition = &mut conditions[index];
+                    condition.values = if all.is_active() {
+                        every.clone()
+                    } else {
+                        Vec::new()
+                    };
+                    values_summary(condition)
+                };
+                if let Some(button) = button.upgrade() {
+                    button.set_label(&summary);
+                }
+                populate(&query.text());
+                editor.schedule_status();
+            });
+            content.insert_child_after(&all, Some(&search));
+        }
         search.connect_search_changed(move |search| populate(&search.text()));
         popover
     }
@@ -684,8 +808,23 @@ impl Editor {
     }
 
     /// Validate the conditions and show how many photos they match.
+    fn time_block_names(&self) -> db::TimeBlockNames {
+        db::TimeBlockNames::ALL
+            .get(self.names.selected() as usize)
+            .copied()
+            .unwrap_or(db::TimeBlockNames::Time)
+    }
+
     fn refresh_status_now(&self) {
         self.error.set_visible(false);
+        self.names_group.set_visible(
+            self.time_blocks
+                && self
+                    .conditions
+                    .borrow()
+                    .iter()
+                    .any(|condition| condition.field == Field::TimeBlocks),
+        );
         let named = self
             .name
             .as_ref()
@@ -693,12 +832,54 @@ impl Editor {
         match rules_from_conditions(&self.conditions.borrow()) {
             Ok(rules) => {
                 let count = filters::count_matching(&self.connection.borrow(), &rules.to_scope());
-                self.status.set_text(&match count {
+                let photos = match count {
                     Ok(1) => "1 matching photo".to_string(),
                     Ok(count) => format!("{count} matching photos"),
                     Err(_) => String::new(),
-                });
-                self.accept.set_sensitive(named);
+                };
+                if !rules.categories.contains_key(&Field::TimeBlocks) {
+                    self.status.set_text(&photos);
+                    self.accept.set_sensitive(named);
+                    return;
+                }
+                let name = self
+                    .name
+                    .as_ref()
+                    .map(|row| row.text().to_string())
+                    .unwrap_or_else(|| self.given_name.clone());
+                let names = self.time_block_names();
+                match db::plan_time_block_albums(&self.connection.borrow(), &name, &rules, names) {
+                    Ok(albums) if albums.is_empty() => {
+                        self.status
+                            .set_text(&format!("{photos}, none with a capture time"));
+                        self.accept.set_sensitive(false);
+                    }
+                    Ok(albums) => {
+                        let new: Vec<_> = albums.iter().filter(|album| !album.exists).collect();
+                        let existing = albums.len() - new.len();
+                        let mut text = match new.as_slice() {
+                            [] => "These albums already exist.".to_string(),
+                            [only] => format!("{photos} in 1 time album: “{}”", only.name),
+                            [first, ..] => format!(
+                                "{photos} in {} time albums, such as “{}”",
+                                new.len(),
+                                first.name
+                            ),
+                        };
+                        if existing > 0 && !new.is_empty() {
+                            text.push_str(&format!(
+                                ". {existing} already exist{} and will be left alone.",
+                                if existing == 1 { "s" } else { "" }
+                            ));
+                        }
+                        self.status.set_text(&text);
+                        self.accept.set_sensitive(named && !new.is_empty());
+                    }
+                    Err(error) => {
+                        self.status.set_text(&error.to_string());
+                        self.accept.set_sensitive(false);
+                    }
+                }
             }
             Err(error) => {
                 self.status.set_text(&error.to_string());
@@ -742,9 +923,10 @@ pub fn present_edit_rules(
             name: None,
             accept_label: "Save",
             notice,
+            time_blocks: false,
         },
         rules.as_ref(),
-        Rc::new(move |_, rules| {
+        Rc::new(move |_, rules, _| {
             db::set_album_rules(&save_connection.borrow(), album_id, rules)?;
             on_changed();
             Ok(())
@@ -771,7 +953,23 @@ mod tests {
         assert_eq!(operators(Field::CaptureDate).len(), 4);
         assert_eq!(RuleOp::AnyOf.label(Field::Favorite), "is");
         assert_eq!(RuleOp::AtLeast.label(Field::CaptureDate), "on or after");
-        assert!(!rule_fields().contains(&Field::Files));
+        assert!(!rule_fields(true).contains(&Field::Files));
+        // Time blocks only where new albums are made; hour blocks first.
+        assert!(!rule_fields(false).contains(&Field::TimeBlocks));
+        assert!(rule_fields(true).contains(&Field::TimeBlocks));
+        assert_eq!(
+            Condition::new(Field::TimeBlocks).op.block_minutes(),
+            Some(60)
+        );
+        let mut half = Condition::new(Field::TimeBlocks);
+        half.set_op(RuleOp::EveryHalfHour);
+        half.values = vec!["09:30-09:59".into()];
+        let rules = rules_from_conditions(&[half.clone()]);
+        // Rules round trip keeps the 30 minute length; switching clears.
+        let back = conditions_from_rules(&rules.unwrap());
+        assert_eq!(back[0].op, RuleOp::EveryHalfHour);
+        half.set_op(RuleOp::EveryHour);
+        assert!(half.values.is_empty());
     }
 
     #[test]
@@ -908,12 +1106,13 @@ mod tests {
                 name: Some("Rated".into()),
                 accept_label: "Save",
                 notice: Some("Online, offline and corrupt photo filters cannot be saved.".into()),
+                time_blocks: false,
             },
             Some(&AlbumRules {
                 rating: "stars".into(),
                 ..Default::default()
             }),
-            Rc::new(move |name, rules| {
+            Rc::new(move |name, rules, _| {
                 saved_in.replace(Some((name.to_string(), rules.clone())));
                 Ok(())
             }),
@@ -960,7 +1159,7 @@ mod tests {
             .iter()
             .find(|drop| drop.tooltip_text().as_deref() == Some("Metadata field"))
             .unwrap();
-        let rating = rule_fields()
+        let rating = rule_fields(false)
             .iter()
             .position(|f| *f == Field::Rating)
             .unwrap();
@@ -993,6 +1192,120 @@ mod tests {
         assert_eq!(
             rules.categories[&Field::Rating].values,
             vec!["5".to_string()]
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn rules_dialog_time_blocks_choose_all_times() {
+        adw::init().unwrap();
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(db::SCHEMA).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO photos(id,path,rating) VALUES (1,'/a.jpg',5),(2,'/b.jpg',5),(3,'/c.jpg',5);
+                 INSERT INTO photo_metadata(photo_id,captured_at) VALUES
+                    (1,'2026-12-13 09-05-00'),(2,'2026-12-13 09-40-00'),(3,'2026-12-13 10-10-00');",
+            )
+            .unwrap();
+        let connection = Rc::new(RefCell::new(connection));
+        let window = adw::ApplicationWindow::builder()
+            .default_width(900)
+            .default_height(700)
+            .build();
+        window.present();
+        let saved: Rc<RefCell<Option<(AlbumRules, db::TimeBlockNames)>>> = Rc::default();
+        let saved_in = saved.clone();
+        let mut start = AlbumRules::default();
+        start
+            .categories
+            .insert(Field::TimeBlocks, Selection::default());
+        let dialog = present_rules_dialog(
+            window.upcast_ref(),
+            connection,
+            RulesDialogSpec {
+                title: "New Smart Album".into(),
+                subtitle: Some("Race".into()),
+                name: None,
+                accept_label: "Create",
+                notice: None,
+                time_blocks: true,
+            },
+            Some(&start),
+            Rc::new(move |_, rules, names| {
+                saved_in.replace(Some((rules.clone(), names)));
+                Ok(())
+            }),
+        );
+        settle();
+        let root: gtk::Widget = dialog.clone().upcast();
+        let mut labels = Vec::<gtk::Label>::new();
+        descendants(&root, &mut labels);
+        let status = labels
+            .iter()
+            .find(|label| label.has_css_class("smart-album-match-count"))
+            .unwrap()
+            .clone();
+        assert_eq!(status.text(), "Choose at least one Time blocks value");
+
+        // Every hour: All times picks both hours photos were taken in.
+        let mut menus = Vec::<gtk::MenuButton>::new();
+        descendants(&root, &mut menus);
+        let choose = menus
+            .iter()
+            .find(|menu| menu.has_css_class("smart-album-values"))
+            .unwrap()
+            .clone();
+        choose.popup();
+        settle();
+        let popover: gtk::Widget = choose.popover().unwrap().upcast();
+        let mut checks = Vec::<gtk::CheckButton>::new();
+        descendants(&popover, &mut checks);
+        let names: Vec<_> = checks
+            .iter()
+            .filter_map(|c| c.label())
+            .map(|l| l.to_string())
+            .collect();
+        assert_eq!(
+            names,
+            ["All times", "09:00 – 09:59 (2)", "10:00 – 10:59 (1)"]
+        );
+        checks[0].set_active(true);
+        settle();
+        assert_eq!(
+            status.text(),
+            "3 matching photos in 2 time albums, such as “09:00–10:00”"
+        );
+        choose.popdown();
+
+        // Album names: ddmmyy and time.
+        let mut rows = Vec::<adw::ComboRow>::new();
+        descendants(&root, &mut rows);
+        let names = rows
+            .iter()
+            .find(|row| row.has_css_class("smart-album-time-block-names"))
+            .unwrap();
+        assert!(names.is_visible());
+        names.set_selected(1);
+        settle();
+        assert_eq!(
+            status.text(),
+            "3 matching photos in 2 time albums, such as “131226 - 09:00–10:00”"
+        );
+
+        let mut buttons = Vec::<gtk::Button>::new();
+        descendants(&root, &mut buttons);
+        buttons
+            .iter()
+            .find(|button| button.label().as_deref() == Some("Create"))
+            .unwrap()
+            .emit_clicked();
+        settle();
+        let (rules, names) = saved.borrow().clone().unwrap();
+        assert_eq!(names, db::TimeBlockNames::DateTime);
+        assert_eq!(
+            rules.categories[&Field::TimeBlocks].values,
+            ["09:00-09:59", "10:00-10:59"]
         );
     }
 }

@@ -485,6 +485,69 @@ fn show_photo_context_menu(
         );
     });
 
+    // The Album section: every album item together. Inside an album, its
+    // cover and (manual albums) Remove from Album follow Add to Album.
+    if let (true, sidebar::SidebarFilter::Album(album_id)) =
+        (can.albums, context.filter.get())
+    {
+        // The cover only makes sense inside an album, and always applies to
+        // the album being viewed: no album list, no cross-album choices.
+        let viewed_album = db::albums(&context.connection.borrow())
+            .unwrap_or_default()
+            .into_iter()
+            .find(|album| album.id == album_id);
+        let already_cover =
+            viewed_album.as_ref().and_then(|album| album.cover_photo_id) == Some(photo.id());
+        // A Smart Album's rules decide its photos, so none can be removed by hand.
+        let manual = viewed_album.as_ref().is_some_and(|album| !album.is_smart());
+        let set_cover = add_action("Set as Album Cover");
+        set_cover.set_sensitive(!already_cover);
+        let set_cover_context = context.clone();
+        let set_cover_photo_id = photo.id();
+        let dismiss_menu_for_cover = dismiss_menu.clone();
+        set_cover.connect_clicked(move |button| {
+            dismiss_menu_for_cover();
+            if let Err(error) = db::set_album_cover_photo(
+                &set_cover_context.connection.borrow(),
+                album_id,
+                set_cover_photo_id,
+            ) {
+                show_error(
+                    button.upcast_ref(),
+                    "Could not set album cover",
+                    &error.to_string(),
+                );
+                return;
+            }
+            albums_edited(&set_cover_context);
+        });
+
+        let remove = manual.then(|| add_action("Remove from Album"));
+        let remove_context = context.clone();
+        let remove_selection = selection_provider.clone();
+        let dismiss_menu_for_remove = dismiss_menu.clone();
+        if let Some(remove) = remove { remove.connect_clicked(move |button| {
+            dismiss_menu_for_remove();
+            let ids = remove_selection();
+            if let Err(error) =
+                db::remove_photos_from_album(&remove_context.connection.borrow(), album_id, &ids)
+            {
+                show_error(
+                    button.upcast_ref(),
+                    "Could not remove from album",
+                    &error.to_string(),
+                );
+                return;
+            }
+            if let Some(lightbox) = remove_context.lightbox.upgrade() {
+                lightbox.close();
+            }
+            if let Some(gallery) = remove_context.gallery.borrow().upgrade() {
+                gallery.remove_photos(&ids);
+            }
+            albums_edited(&remove_context);
+        }); }
+    }
     // The albums and Smart Albums this photo is in, each opening as its
     // sidebar row does.
     if can.albums {
@@ -529,6 +592,11 @@ fn show_photo_context_menu(
         }
     }
 
+    {
+        let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        separator.add_css_class("photo-context-separator");
+        menu.append(&separator);
+    }
     let collage_ids = selection_ids.clone();
     let collage = add_action("Create Collage…");
     collage.set_sensitive(collage_ids.len() >= 2);
@@ -640,67 +708,6 @@ fn show_photo_context_menu(
         photo_mark_commands::run(&favorite_context, MarkIntent::ToggleFavorite, &favorite_photo);
     });
 
-    if let (true, sidebar::SidebarFilter::Album(album_id)) =
-        (can.albums, context.filter.get())
-    {
-        // The cover only makes sense inside an album, and always applies to
-        // the album being viewed: no album list, no cross-album choices.
-        let viewed_album = db::albums(&context.connection.borrow())
-            .unwrap_or_default()
-            .into_iter()
-            .find(|album| album.id == album_id);
-        let already_cover =
-            viewed_album.as_ref().and_then(|album| album.cover_photo_id) == Some(photo.id());
-        // A Smart Album's rules decide its photos, so none can be removed by hand.
-        let manual = viewed_album.as_ref().is_some_and(|album| !album.is_smart());
-        let set_cover = add_action("Set as Album Cover");
-        set_cover.set_sensitive(!already_cover);
-        let set_cover_context = context.clone();
-        let set_cover_photo_id = photo.id();
-        let dismiss_menu_for_cover = dismiss_menu.clone();
-        set_cover.connect_clicked(move |button| {
-            dismiss_menu_for_cover();
-            if let Err(error) = db::set_album_cover_photo(
-                &set_cover_context.connection.borrow(),
-                album_id,
-                set_cover_photo_id,
-            ) {
-                show_error(
-                    button.upcast_ref(),
-                    "Could not set album cover",
-                    &error.to_string(),
-                );
-                return;
-            }
-            albums_edited(&set_cover_context);
-        });
-
-        let remove = manual.then(|| add_action("Remove from Album"));
-        let remove_context = context.clone();
-        let remove_selection = selection_provider.clone();
-        let dismiss_menu_for_remove = dismiss_menu.clone();
-        if let Some(remove) = remove { remove.connect_clicked(move |button| {
-            dismiss_menu_for_remove();
-            let ids = remove_selection();
-            if let Err(error) =
-                db::remove_photos_from_album(&remove_context.connection.borrow(), album_id, &ids)
-            {
-                show_error(
-                    button.upcast_ref(),
-                    "Could not remove from album",
-                    &error.to_string(),
-                );
-                return;
-            }
-            if let Some(lightbox) = remove_context.lightbox.upgrade() {
-                lightbox.close();
-            }
-            if let Some(gallery) = remove_context.gallery.borrow().upgrade() {
-                gallery.remove_photos(&ids);
-            }
-            albums_edited(&remove_context);
-        }); }
-    }
     {
         let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
         separator.add_css_class("photo-context-separator");
@@ -3269,6 +3276,49 @@ mod photo_actions_tests {
         None
     }
 
+    /// The menu's items in order, split at its separators.
+    fn menu_sections(root: &gtk::Widget) -> Vec<Vec<String>> {
+        fn item_box(root: &gtk::Widget) -> Option<gtk::Widget> {
+            let mut child = root.first_child();
+            while let Some(widget) = child {
+                if widget.has_css_class("photo-context-separator") {
+                    return Some(root.clone());
+                }
+                if let Some(found) = item_box(&widget) {
+                    return Some(found);
+                }
+                child = widget.next_sibling();
+            }
+            None
+        }
+        let items = item_box(root).expect("menu items");
+        let mut sections = vec![Vec::new()];
+        let mut child = items.first_child();
+        while let Some(widget) = child {
+            if widget.is::<gtk::Separator>() {
+                sections.push(Vec::new());
+            } else if let Ok(label) = widget.clone().downcast::<gtk::Label>() {
+                sections.last_mut().unwrap().push(label.text().to_string());
+            } else if widget.is::<gtk::Button>() {
+                let text = [
+                    "Add to Album",
+                    "Set as Album Cover",
+                    "Remove from Album",
+                    "Create Collage…",
+                    "Holiday",
+                    "Open",
+                    "Add to Favourites",
+                ]
+                .into_iter()
+                .find(|text| find_action(&widget, text).is_some())
+                .unwrap_or("·");
+                sections.last_mut().unwrap().push(text.to_string());
+            }
+            child = widget.next_sibling();
+        }
+        sections
+    }
+
     fn menu() -> gtk::Widget {
         ACTIVE_PHOTO_MENU
             .with(|active| active.borrow().clone())
@@ -3486,6 +3536,21 @@ mod photo_actions_tests {
         assert!(
             find_action(&open_menu, "Holiday").is_some(),
             "current album appears in In Albums"
+        );
+        // Every album item is in one Album section.
+        let album_section = menu_sections(&open_menu)
+            .into_iter()
+            .find(|section| section.iter().any(|item| item == "Add to Album"))
+            .unwrap();
+        assert_eq!(
+            album_section,
+            [
+                "Add to Album",
+                "Set as Album Cover",
+                "Remove from Album",
+                "In Albums",
+                "Holiday"
+            ]
         );
 
         find_action(&open_menu, "Set as Album Cover")

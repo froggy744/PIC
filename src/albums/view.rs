@@ -132,6 +132,10 @@ fn build_inner(
     controls.append(&size);
     header.append(&controls);
 
+    let delete_several = gtk::Button::with_label("Delete Albums…");
+    delete_several.add_css_class("albums-delete-several");
+    delete_several.set_tooltip_text(Some("Choose several albums to delete together"));
+    header.append(&delete_several);
     let create = gtk::Button::with_label("New Album");
     create.add_css_class("suggested-action");
     create.add_css_class("albums-create");
@@ -301,6 +305,20 @@ pub fn connect_create_album(scrolled: &gtk::ScrolledWindow, create_album: Rc<dyn
         .and_then(|widget| widget.downcast::<gtk::Button>().ok())
     {
         button.connect_clicked(move |_| create_album());
+    }
+}
+
+/// Delete Albums… in the header: `delete_albums` gets the button as the
+/// dialog's parent.
+pub fn connect_delete_albums(
+    scrolled: &gtk::ScrolledWindow,
+    delete_albums: Rc<dyn Fn(&gtk::Widget)>,
+) {
+    if let Some(button) =
+        find_descendant_with_css_class(scrolled.upcast_ref(), "albums-delete-several")
+            .and_then(|widget| widget.downcast::<gtk::Button>().ok())
+    {
+        button.connect_clicked(move |button| delete_albums(button.upcast_ref()));
     }
 }
 

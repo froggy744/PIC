@@ -181,6 +181,15 @@ pub(super) fn append_album_filter(list: &gtk::ListBox, album: &Album, on_delete:
             edit.connect_clicked(move |_| popover_for_edit.popdown());
             menu.append(&edit);
         }
+        let export = gtk::Button::with_label("Export Album…");
+        export.add_css_class("flat");
+        export.add_css_class("export-album-action");
+        let popover_for_export = popover.clone();
+        export.connect_clicked(move |button| {
+            let _ = button.activate_action(EXPORT_ALBUM_ACTION, Some(&album_id.to_variant()));
+            popover_for_export.popdown();
+        });
+        menu.append(&export);
         menu.append(&delete);
         popover.set_child(Some(&menu));
         popover.popup();

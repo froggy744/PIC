@@ -194,6 +194,159 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn album_card_menu_edit_rules_and_export_reach_their_actions() {
+        adw::init().unwrap();
+        let connection = Rc::new(RefCell::new(Connection::open_in_memory().unwrap()));
+        connection.borrow().execute_batch(db::SCHEMA).unwrap();
+        let window = adw::ApplicationWindow::builder()
+            .default_width(600)
+            .default_height(400)
+            .build();
+        let opened = Rc::new(Cell::new(None));
+        let action = gtk::gio::SimpleAction::new(
+            crate::sidebar::EDIT_ALBUM_RULES_ACTION.trim_start_matches("win."),
+            Some(gtk::glib::VariantTy::INT64),
+        );
+        let opened_in = opened.clone();
+        action.connect_activate(move |_, target| {
+            opened_in.set(target.and_then(|value| value.get::<i64>()));
+        });
+        window.add_action(&action);
+        let exported = Rc::new(Cell::new(None));
+        let export = gtk::gio::SimpleAction::new(
+            crate::sidebar::EXPORT_ALBUM_ACTION.trim_start_matches("win."),
+            Some(gtk::glib::VariantTy::INT64),
+        );
+        let exported_in = exported.clone();
+        export.connect_activate(move |_, target| {
+            exported_in.set(target.and_then(|value| value.get::<i64>()));
+        });
+        window.add_action(&export);
+        let card = gtk::Button::with_label("Race 09:00–09:30");
+        window.set_content(Some(&card));
+        window.present();
+        settle_gtk_layout();
+        let album = Album {
+            id: 9,
+            name: "Race 09:00–09:30".into(),
+            created_at: 0,
+            photo_count: 7,
+            cover_frame: None,
+            cover_photo_id: None,
+            rules: Some(r#"{"categories":{"CaptureTime":{"values":["09"]}},"rating":""}"#.into()),
+            system: None,
+        };
+        show_album_context_menu(
+            &card,
+            12.0,
+            12.0,
+            connection.clone(),
+            album.clone(),
+            Rc::new(|| {}),
+            true,
+        );
+        settle_gtk_layout();
+        let edit = find_descendant_with_css_class(card.upcast_ref(), "edit-album-rules-action")
+            .and_downcast::<gtk::Button>()
+            .unwrap();
+        edit.emit_clicked();
+        settle_gtk_layout();
+        assert_eq!(
+            opened.get(),
+            Some(9),
+            "Edit Rules… must open the rules dialog"
+        );
+        show_album_context_menu(&card, 12.0, 12.0, connection, album, Rc::new(|| {}), true);
+        settle_gtk_layout();
+        find_descendant_with_css_class(card.upcast_ref(), "export-album-action")
+            .and_downcast::<gtk::Button>()
+            .unwrap()
+            .emit_clicked();
+        settle_gtk_layout();
+        assert_eq!(
+            exported.get(),
+            Some(9),
+            "Export Album… must start the album export"
+        );
+        window.close();
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn delete_albums_dialog_deletes_the_searched_albums_together() {
+        adw::init().unwrap();
+        let connection = Rc::new(RefCell::new(Connection::open_in_memory().unwrap()));
+        connection.borrow().execute_batch(db::SCHEMA).unwrap();
+        for name in ["121226 - 09:00–09:30", "121226 - 09:30–10:00", "Holiday"] {
+            db::create_album(&connection.borrow(), name).unwrap();
+        }
+        let window = adw::ApplicationWindow::builder()
+            .default_width(900)
+            .default_height(700)
+            .build();
+        window.present();
+        let deleted: Rc<RefCell<Vec<i64>>> = Rc::default();
+        let deleted_in = deleted.clone();
+        let dialog = present_delete_albums(
+            window.upcast_ref(),
+            connection.clone(),
+            Rc::new(move |ids: &[i64]| {
+                deleted_in.replace(ids.to_vec());
+            }),
+        );
+        settle_gtk_layout();
+        let root: gtk::Widget = dialog.clone().upcast();
+        let search = find_descendant_of::<gtk::SearchEntry>(&root).unwrap();
+        search.set_text("121226");
+        settle_gtk_layout();
+        settle_gtk_layout();
+        find_descendant_with_css_class(&root, "delete-albums-select-shown")
+            .and_downcast::<gtk::Button>()
+            .unwrap()
+            .emit_clicked();
+        let delete = find_descendant_with_css_class(&root, "delete-albums-confirm")
+            .and_downcast::<gtk::Button>()
+            .unwrap();
+        assert_eq!(delete.label().as_deref(), Some("Delete 2 Albums"));
+        delete.emit_clicked();
+        settle_gtk_layout();
+        let confirm = window
+            .visible_dialog()
+            .and_downcast::<adw::AlertDialog>()
+            .expect("one confirmation for all of them");
+        assert_eq!(confirm.heading().as_deref(), Some("Delete 2 albums?"));
+        confirm.emit_by_name_with_details::<()>(
+            "response",
+            gtk::glib::Quark::from_str("delete"),
+            &[&"delete"],
+        );
+        settle_gtk_layout();
+        let left: Vec<_> = db::albums(&connection.borrow())
+            .unwrap()
+            .into_iter()
+            .map(|album| album.name)
+            .collect();
+        assert_eq!(left, ["Holiday"]);
+        assert_eq!(deleted.borrow().len(), 2);
+        window.close();
+    }
+
+    fn find_descendant_of<T: IsA<gtk::Widget>>(root: &gtk::Widget) -> Option<T> {
+        let mut child = root.first_child();
+        while let Some(widget) = child {
+            if let Ok(found) = widget.clone().downcast::<T>() {
+                return Some(found);
+            }
+            if let Some(found) = find_descendant_of::<T>(&widget) {
+                return Some(found);
+            }
+            child = widget.next_sibling();
+        }
+        None
+    }
+
     fn settle_gtk_layout() {
         let main_loop = gtk::glib::MainLoop::new(None, false);
         let loop_to_quit = main_loop.clone();

@@ -2319,6 +2319,13 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // easing as the photo views. Ctrl+wheel must not zoom the hidden gallery.
     install_smooth_gallery_scroll(&albums_home, gallery.clone(), false);
     albums_view::connect_create_album(&albums_home, create_album.clone());
+    {
+        let context = action_context.clone();
+        albums_view::connect_delete_albums(
+            &albums_home,
+            Rc::new(move |parent| show_delete_albums(parent, context.clone())),
+        );
+    }
     // Hidden pages must not impose a width on the active gallery. In
     // particular, the Albums landing page has a wider introductory toolbar.
     main_stack.set_hhomogeneous(false);
@@ -4789,6 +4796,46 @@ fn start_photo_export_single(
         }
     });
     export_slot.replace(Some(export_anchored));
+    // Export Album… (sidebar and album card menus): the whole album through
+    // the same Export dialog.
+    {
+        let connection = connection.clone();
+        let parent = window.clone().upcast::<gtk::Window>();
+        let progress = operation_progress.clone();
+        let export_album = gio::SimpleAction::new(
+            sidebar::EXPORT_ALBUM_ACTION.trim_start_matches("win."),
+            Some(glib::VariantTy::INT64),
+        );
+        export_album.connect_activate(move |_, target| {
+            let Some(album_id) = target.and_then(|value| value.get::<i64>()) else {
+                return;
+            };
+            let jobs: Vec<_> = photo_list::album_export_photos(&connection.borrow(), album_id)
+                .iter()
+                .map(|record| {
+                    let object = crate::photo_object::PhotoObject::from_photo(record);
+                    crate::edit::export_batch::ExportJob::from_record(
+                        object.path(),
+                        object.rotation(),
+                        object.edit_recipe(),
+                        object.width(),
+                        object.height(),
+                        &object.filename(),
+                    )
+                })
+                .collect();
+            if jobs.is_empty() {
+                show_error(
+                    parent.upcast_ref(),
+                    "Nothing to export",
+                    "This album has no photos.",
+                );
+                return;
+            }
+            show_photo_export_dialog(&parent, jobs, progress.clone());
+        });
+        window.add_action(&export_album);
+    }
     // The Scrapbook Library selection is independent of the photo grid;
     // export the exact clicked photo through PIC's normal export dialog.
     scrapbook_export_slot.replace(Some(Rc::new({

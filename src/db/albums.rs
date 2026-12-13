@@ -214,6 +214,10 @@ pub fn create_smart_album(
     rules: &filters::AlbumRules,
 ) -> Result<Album> {
     rules.validate()?;
+    anyhow::ensure!(
+        !rules.categories.contains_key(&filters::Field::TimeBlocks),
+        "Time blocks make one album per block"
+    );
     let mut album = insert_album(connection, name, Some(rules.to_json()?))?;
     fill_smart_album_counts(
         connection,
@@ -221,6 +225,199 @@ pub fn create_smart_album(
         None,
     )?;
     Ok(album)
+}
+
+/// Most albums one Time blocks condition may make, so conditions that are
+/// too broad (every block over years) are refused instead of flooding the
+/// sidebar.
+pub const MAX_TIME_BLOCK_ALBUMS: usize = 200;
+
+/// One album of a Time blocks condition: the other rules plus that block's
+/// date and inclusive "HH:MM" capture time range.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimeBlockAlbum {
+    pub name: String,
+    pub rules: filters::AlbumRules,
+    pub photos: i64,
+    /// An album with this name exists (an earlier run); it is left alone.
+    pub exists: bool,
+}
+
+/// How the albums of a Time blocks condition are named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeBlockNames {
+    /// `09:00–09:30`
+    Time,
+    /// `131226 - 09:00–09:30`
+    DateTime,
+    /// `Race 09:00–09:30`
+    NameTime,
+    /// `Race 2026-12-13 09:00–09:30`
+    NameDateTime,
+}
+
+impl TimeBlockNames {
+    /// In the order the dialog offers them; the first is the default.
+    pub const ALL: [Self; 4] = [
+        Self::Time,
+        Self::DateTime,
+        Self::NameTime,
+        Self::NameDateTime,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Time => "Time (09:00–09:30)",
+            Self::DateTime => "Date and time (131226 - 09:00–09:30)",
+            Self::NameTime => "Name and time (Name 09:00–09:30)",
+            Self::NameDateTime => "Name, date and time (Name 2026-12-13 09:00–09:30)",
+        }
+    }
+
+    /// `day` is "YYYY-MM-DD"; `time` is "09:00–09:30".
+    fn name(self, name: &str, day: &str, time: &str) -> String {
+        let ddmmyy = match (day.get(8..10), day.get(5..7), day.get(2..4)) {
+            (Some(dd), Some(mm), Some(yy)) => format!("{dd}{mm}{yy}"),
+            _ => day.to_string(),
+        };
+        let named = |rest: String| {
+            if name.is_empty() {
+                rest
+            } else {
+                format!("{name} {rest}")
+            }
+        };
+        match self {
+            Self::Time => time.to_string(),
+            Self::DateTime => format!("{ddmmyy} - {time}"),
+            Self::NameTime => named(time.to_string()),
+            Self::NameDateTime => named(format!("{day} {time}")),
+        }
+    }
+}
+
+/// The albums a Time blocks condition makes: one per chosen block and day
+/// that has photos matching all of `rules`, in time order. Photos without a
+/// capture time are in no block. Each album is an ordinary Smart Album
+/// (Capture date = that day, Capture time = that block), so photos imported
+/// later join the block they were taken in.
+pub fn plan_time_block_albums(
+    connection: &Connection,
+    name: &str,
+    rules: &filters::AlbumRules,
+    names: TimeBlockNames,
+) -> Result<Vec<TimeBlockAlbum>> {
+    use filters::{Field, Selection};
+    let chosen = rules
+        .categories
+        .get(&Field::TimeBlocks)
+        .ok_or_else(|| anyhow::anyhow!("Add a Time blocks condition"))?;
+    anyhow::ensure!(
+        !rules.categories.contains_key(&Field::CaptureTime),
+        "Use Time blocks or Capture time, not both"
+    );
+    let mut blocks = Vec::new();
+    for value in &chosen.values {
+        blocks.push(filters::parse_time_block(value)?);
+    }
+    anyhow::ensure!(!blocks.is_empty(), "Choose at least one time block");
+    let (membership, params) = rules.predicate(1);
+    let time = "replace(substr(m.captured_at,12,5),'-',':')";
+    let mut statement = connection.prepare(&format!(
+        "SELECT substr(m.captured_at,1,10), {time}, COUNT(*)
+         FROM photos p JOIN photo_metadata m ON m.photo_id=p.id
+         WHERE p.trashed=0 AND ({membership})
+           AND m.captured_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]?[0-2][0-9][-:][0-5][0-9]*'
+         GROUP BY 1,2"
+    ))?;
+    let rows = statement.query_map(rusqlite::params_from_iter(params), |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?,
+        ))
+    })?;
+    let mut found = std::collections::BTreeMap::<(String, String, String), i64>::new();
+    for row in rows {
+        let (day, minute, count) = row?;
+        if let Some((start, end)) = blocks
+            .iter()
+            .find(|(start, end)| *start <= minute && minute <= *end)
+        {
+            *found.entry((day, start.clone(), end.clone())).or_default() += count;
+        }
+    }
+    anyhow::ensure!(
+        found.len() <= MAX_TIME_BLOCK_ALBUMS,
+        "That would make {} albums. Narrow the conditions, for example with a Capture date, to at most {MAX_TIME_BLOCK_ALBUMS}.",
+        found.len()
+    );
+    let mut base = rules.clone();
+    base.categories.remove(&Field::TimeBlocks);
+    let name = name.trim();
+    let albums: Vec<TimeBlockAlbum> = found
+        .into_iter()
+        .map(|((day, start, end), photos)| {
+            // The block's end shown as the next block's start (09:00–09:30).
+            let shown_end = chrono::NaiveTime::parse_from_str(&end, "%H:%M")
+                .map(|time| {
+                    (time + chrono::Duration::minutes(1))
+                        .format("%H:%M")
+                        .to_string()
+                })
+                .unwrap_or_else(|_| end.clone());
+            let album_name = names.name(name, &day, &format!("{start}–{shown_end}"));
+            let mut rules = base.clone();
+            rules.categories.insert(
+                Field::CaptureDate,
+                Selection {
+                    values: vec![day],
+                    ..Default::default()
+                },
+            );
+            rules.categories.insert(
+                Field::CaptureTime,
+                Selection {
+                    min: Some(start),
+                    max: Some(end),
+                    ..Default::default()
+                },
+            );
+            TimeBlockAlbum {
+                exists: check_new_album_name(connection, &album_name).is_err(),
+                name: album_name,
+                rules,
+                photos,
+            }
+        })
+        .collect();
+    // Album names are unique: blocks on several days need the date.
+    let mut seen = std::collections::HashSet::new();
+    anyhow::ensure!(
+        albums.iter().all(|album| seen.insert(album.name.to_lowercase())),
+        "These photos were taken on more than one day. Choose album names with the date, or add a Capture date condition."
+    );
+    Ok(albums)
+}
+
+/// Create the albums of a Time blocks condition in one transaction. A block
+/// whose name is already taken (an earlier run) is left alone, so running
+/// the same condition again adds only new blocks. Returns how many were made.
+pub fn create_time_block_albums(
+    connection: &Connection,
+    albums: &[TimeBlockAlbum],
+) -> Result<usize> {
+    let transaction = connection.unchecked_transaction()?;
+    let mut created = 0;
+    for album in albums {
+        if check_new_album_name(&transaction, &album.name).is_err() {
+            continue;
+        }
+        create_smart_album(&transaction, &album.name, &album.rules)?;
+        created += 1;
+    }
+    transaction.commit()?;
+    Ok(created)
 }
 
 /// The checks a new album name must pass, so a two-step creation can report
@@ -420,6 +617,19 @@ pub fn delete_album(connection: &Connection, album_id: i64) -> Result<()> {
     ensure_user_album(connection, album_id)?;
     connection.execute("DELETE FROM albums WHERE id = ?1", [album_id])?;
     Ok(())
+}
+
+/// Delete several albums in one transaction: all or none. PIC's own albums
+/// refuse, as with [`delete_album`]. Photos are never touched.
+pub fn delete_albums(connection: &Connection, album_ids: &[i64]) -> Result<usize> {
+    let transaction = connection.unchecked_transaction()?;
+    let mut deleted = 0;
+    for album_id in album_ids {
+        ensure_user_album(&transaction, *album_id)?;
+        deleted += transaction.execute("DELETE FROM albums WHERE id = ?1", [album_id])?;
+    }
+    transaction.commit()?;
+    Ok(deleted)
 }
 
 pub fn add_photos_to_album(

@@ -115,6 +115,28 @@ pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) ->
     })
 }
 
+/// The photos Export Album writes: the whole album under the library's
+/// format and RAW+JPEG pairing settings, like opening it, but without the
+/// session's browsing filters (toolbar rating, metadata filters, search).
+/// Sorted by name.
+pub(super) fn album_export_photos(connection: &Connection, album_id: i64) -> Vec<db::Photo> {
+    let request = PhotoListRequest {
+        filter: SidebarFilter::Album(album_id),
+        scope: db::BrowseScope {
+            destination: db::Destination::Album(album_id),
+            ..db::BrowseScope::default()
+        },
+        sort: PhotoSort {
+            field: SortField::Name,
+            direction: SortDirection::Ascending,
+        },
+        favorites_only: false,
+    };
+    photo_list(connection, &request)
+        .map(|list| list.photos)
+        .unwrap_or_default()
+}
+
 /// Whether `request` shows any photo: the same membership as [`photo_list`]
 /// without ordering it (collection navigation's search for the next
 /// non-empty page).
@@ -293,6 +315,25 @@ mod tests {
         // Ratings ignores the toolbar rating (round-three bug 1).
         db::set_setting(&c, RATING_FILTER_SETTING_KEY, "unrated").unwrap();
         assert_eq!(ids(&c, &view(&c, SidebarFilter::Ratings)), [2, 4]);
+    }
+
+    #[test]
+    fn album_export_takes_the_whole_album_paired_but_not_browsing_filters() {
+        let c = library();
+        db::set_setting(&c, RATING_FILTER_SETTING_KEY, "unrated").unwrap();
+        crate::image_format::set_raw_jpeg_pair_mode(&c, RawJpegPairMode::Both).unwrap();
+        let ids = |c: &Connection| -> Vec<i64> {
+            album_export_photos(c, 7)
+                .iter()
+                .map(|photo| photo.id)
+                .collect()
+        };
+        // The toolbar rating would hide the album's 5-star photos; export
+        // keeps them. Both halves of the pair while both are shown.
+        assert_eq!(ids(&c), [2, 1]);
+        crate::image_format::set_raw_jpeg_pair_mode(&c, RawJpegPairMode::PreferJpeg).unwrap();
+        assert_eq!(ids(&c), [2]);
+        assert!(album_export_photos(&c, 99).is_empty());
     }
 
     #[test]

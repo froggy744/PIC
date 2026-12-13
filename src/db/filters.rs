@@ -37,6 +37,11 @@ pub enum Field {
     SourceFolder,
     /// User-authored tags are stored in scrapbook_details for every photo.
     Tags,
+    /// Clock blocks of the time of day ("09:00-09:29"), any date. Only a
+    /// new Smart Album's condition, never a filter panel category: each
+    /// chosen block becomes its own album (`db::plan_time_block_albums`),
+    /// saved as Capture date and Capture time rules. Not in [`Field::ALL`].
+    TimeBlocks,
 }
 impl Field {
     pub const ALL: [Self; 25] = [
@@ -93,6 +98,7 @@ impl Field {
             Self::Metadata => "EXIF metadata",
             Self::SourceFolder => "Source folder",
             Self::Tags => "Tags",
+            Self::TimeBlocks => "Time blocks",
         }
     }
     pub fn numeric(self) -> bool {
@@ -139,6 +145,7 @@ impl Field {
             // Tags are a set, so clauses()/facets() must handle them using
             // json_each rather than treating the whole array as one value.
             Self::Tags => "NULL",
+            Self::TimeBlocks => Self::CaptureTime.range_expression(),
         }
     }
     /// Whether the field takes min/max bounds.
@@ -171,6 +178,12 @@ impl Field {
                 "4" => "4 stars".into(),
                 "5" => "5 stars".into(),
                 _ => value.into(),
+            };
+        }
+        if self == Self::TimeBlocks {
+            return match parse_time_block(value) {
+                Ok((start, end)) => format!("{start} – {end}"),
+                Err(_) => value.into(),
             };
         }
         if self == Self::CaptureTime {
@@ -218,6 +231,40 @@ fn parse_time_of_day(input: &str) -> Result<String> {
     let (hour, minute) =
         parsed.ok_or_else(|| anyhow::anyhow!("Enter a time as HH:MM, e.g. 06:30"))?;
     Ok(format!("{hour:02}:{minute:02}"))
+}
+
+/// A Time blocks value: inclusive "HH:MM-HH:MM" start and end.
+pub fn parse_time_block(value: &str) -> Result<(String, String)> {
+    let (start, end) = value
+        .split_once('-')
+        .ok_or_else(|| anyhow::anyhow!("A time block is HH:MM-HH:MM"))?;
+    let (start, end) = (parse_time_of_day(start)?, parse_time_of_day(end)?);
+    anyhow::ensure!(start <= end, "A time block cannot pass midnight");
+    Ok((start, end))
+}
+
+/// The clock blocks of `minutes` (30 or 60) that photos in the library were
+/// taken in, any date, in time order, as Time blocks values with counts.
+pub fn time_block_facets(c: &Connection, minutes: u32) -> Result<Vec<Facet>> {
+    anyhow::ensure!(minutes > 0 && 1440 % minutes == 0, "Unsupported time block");
+    let time = Field::CaptureTime.range_expression();
+    let start = format!(
+        "(CAST(substr({time},1,2) AS INTEGER)*60+CAST(substr({time},4,2) AS INTEGER))/{minutes}*{minutes}"
+    );
+    let mut stmt = c.prepare(&format!(
+        "SELECT {start}, COUNT(*) FROM photos mp JOIN photo_metadata m ON m.photo_id=mp.id
+         WHERE mp.trashed=0 AND {time} IS NOT NULL AND substr({time},1,2) < '24'
+         GROUP BY 1 ORDER BY 1"
+    ))?;
+    let clock = |m: u32| format!("{:02}:{:02}", m / 60, m % 60);
+    let rows = stmt.query_map([], |r| {
+        let start = r.get::<_, u32>(0)?;
+        Ok(Facet {
+            value: format!("{}-{}", clock(start), clock(start + minutes - 1)),
+            count: r.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -319,6 +366,12 @@ impl Filters {
                             WHERE sd.photo_id=mp.id AND jt.value=?{n})"
                         ));
                     }
+                } else if *field == Field::TimeBlocks {
+                    let (start, end) = parse_time_block(value).unwrap_or_default();
+                    let n = first + args.len();
+                    args.push(Value::Text(start));
+                    args.push(Value::Text(end));
+                    or.push(format!("{expr} BETWEEN ?{n} AND ?{}", n + 1));
                 } else if value == MISSING {
                     or.push(format!("{expr} IS NULL"));
                 } else if *field == Field::SourceFolder {
@@ -452,6 +505,15 @@ impl AlbumRules {
                 "The {} rule has an empty value",
                 field.label()
             );
+            if *field == Field::TimeBlocks {
+                anyhow::ensure!(
+                    selection.min.is_none() && selection.max.is_none(),
+                    "Time blocks have no range"
+                );
+                for value in &selection.values {
+                    parse_time_block(value)?;
+                }
+            }
             if selection.min.is_some() || selection.max.is_some() {
                 let mut check = Filters::default();
                 check.range(

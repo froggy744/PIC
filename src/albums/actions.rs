@@ -172,12 +172,34 @@ fn show_album_context_menu(
         edit_rules.set_halign(gtk::Align::Fill);
         edit_rules.add_css_class("flat");
         edit_rules.add_css_class("edit-album-rules-action");
-        edit_rules.set_action_name(Some(crate::sidebar::EDIT_ALBUM_RULES_ACTION));
-        edit_rules.set_action_target_value(Some(&album.id.to_variant()));
+        // Activate before closing: closing unparents the menu, and a button
+        // outside the window cannot reach `win.` actions any more.
         let popover_for_rules = popover.clone();
-        edit_rules.connect_clicked(move |_| popover_for_rules.popdown());
+        let album_id = album.id;
+        edit_rules.connect_clicked(move |button| {
+            let _ = button.activate_action(
+                crate::sidebar::EDIT_ALBUM_RULES_ACTION,
+                Some(&album_id.to_variant()),
+            );
+            popover_for_rules.popdown();
+        });
         menu.append(&edit_rules);
     }
+    let export = gtk::Button::with_label("Export Album…");
+    export.set_halign(gtk::Align::Fill);
+    export.add_css_class("flat");
+    export.add_css_class("export-album-action");
+    let popover_for_export = popover.clone();
+    let export_album_id = album.id;
+    export.connect_clicked(move |button| {
+        // Activate before closing: closing unparents the menu.
+        let _ = button.activate_action(
+            crate::sidebar::EXPORT_ALBUM_ACTION,
+            Some(&export_album_id.to_variant()),
+        );
+        popover_for_export.popdown();
+    });
+    menu.append(&export);
     menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
     if allow_custom_cover {
@@ -418,4 +440,197 @@ fn show_context_menu(
     popover.set_parent(anchor);
     popover.connect_closed(|popover| popover.unparent());
     popover.popup();
+}
+
+/// Delete Albums… from the Albums view header: tick several albums (search
+/// narrows the list, e.g. one event's time albums), confirm once, and they
+/// are deleted together. Photos are never touched; PIC's own albums are not
+/// listed. `on_deleted` gets the deleted ids after the delete.
+pub fn present_delete_albums(
+    parent: &gtk::Widget,
+    connection: Rc<RefCell<Connection>>,
+    on_deleted: Rc<dyn Fn(&[i64])>,
+) -> adw::Dialog {
+    let albums: Vec<Album> = db::albums(&connection.borrow())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|album| !album.is_system())
+        .collect();
+    let dialog = adw::Dialog::builder()
+        .title("Delete Albums")
+        .content_width(460)
+        .content_height(560)
+        .build();
+    dialog.add_css_class("delete-albums-dialog");
+    let header = adw::HeaderBar::new();
+    header.set_show_start_title_buttons(false);
+    header.set_show_end_title_buttons(false);
+    let cancel = gtk::Button::with_label("Cancel");
+    header.pack_start(&cancel);
+    let delete = gtk::Button::with_label("Delete");
+    delete.add_css_class("destructive-action");
+    delete.add_css_class("delete-albums-confirm");
+    delete.set_sensitive(false);
+    header.pack_end(&delete);
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    content.set_margin_top(12);
+    content.set_margin_bottom(12);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+    let search = gtk::SearchEntry::new();
+    search.set_placeholder_text(Some("Search album names"));
+    content.append(&search);
+    let bulk = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let select_shown = gtk::Button::with_label("Select All Shown");
+    select_shown.add_css_class("flat");
+    select_shown.add_css_class("delete-albums-select-shown");
+    let select_none = gtk::Button::with_label("Select None");
+    select_none.add_css_class("flat");
+    bulk.append(&select_shown);
+    bulk.append(&select_none);
+    content.append(&bulk);
+    let list = gtk::ListBox::new();
+    list.set_selection_mode(gtk::SelectionMode::None);
+    list.add_css_class("boxed-list");
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_vexpand(true);
+    scroll.set_child(Some(&list));
+    content.append(&scroll);
+    let error = gtk::Label::new(None);
+    error.add_css_class("error");
+    error.set_wrap(true);
+    error.set_xalign(0.0);
+    error.set_visible(false);
+    content.append(&error);
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&content));
+    dialog.set_child(Some(&toolbar));
+
+    let chosen: Rc<RefCell<Vec<i64>>> = Rc::default();
+    let update_delete = {
+        let chosen = chosen.clone();
+        let delete = delete.clone();
+        Rc::new(move || {
+            let count = chosen.borrow().len();
+            delete.set_sensitive(count > 0);
+            delete.set_label(&match count {
+                0 => "Delete".to_string(),
+                1 => "Delete 1 Album".to_string(),
+                count => format!("Delete {count} Albums"),
+            });
+        })
+    };
+    let mut rows = Vec::new();
+    for album in &albums {
+        let photos = match album.photo_count {
+            1 => "1 photo".to_string(),
+            count => format!("{count} photos"),
+        };
+        let kind = if album.is_smart() {
+            "Smart Album · "
+        } else {
+            ""
+        };
+        let check = gtk::CheckButton::with_label(&format!("{}  ({kind}{photos})", album.name));
+        check.add_css_class("delete-albums-choice");
+        check.set_margin_top(6);
+        check.set_margin_bottom(6);
+        check.set_margin_start(6);
+        let album_id = album.id;
+        let chosen = chosen.clone();
+        let update_delete = update_delete.clone();
+        check.connect_toggled(move |check| {
+            chosen.borrow_mut().retain(|id| *id != album_id);
+            if check.is_active() {
+                chosen.borrow_mut().push(album_id);
+            }
+            update_delete();
+        });
+        let row = gtk::ListBoxRow::new();
+        row.set_activatable(false);
+        row.set_child(Some(&check));
+        list.append(&row);
+        rows.push((album.name.to_lowercase(), row, check));
+    }
+    let rows = Rc::new(rows);
+    {
+        let rows = rows.clone();
+        search.connect_search_changed(move |search| {
+            let query = search.text().trim().to_lowercase();
+            for (name, row, _) in rows.iter() {
+                row.set_visible(query.is_empty() || name.contains(&query));
+            }
+        });
+    }
+    {
+        // The typed text, not row visibility: the search filters after a
+        // short typing delay.
+        let rows = rows.clone();
+        let search = search.clone();
+        select_shown.connect_clicked(move |_| {
+            let query = search.text().trim().to_lowercase();
+            for (name, _, check) in rows.iter() {
+                if query.is_empty() || name.contains(&query) {
+                    check.set_active(true);
+                }
+            }
+        });
+    }
+    {
+        let rows = rows.clone();
+        select_none.connect_clicked(move |_| {
+            for (_, _, check) in rows.iter() {
+                check.set_active(false);
+            }
+        });
+    }
+    let weak_dialog = dialog.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(dialog) = weak_dialog.upgrade() {
+            dialog.close();
+        }
+    });
+    let weak_dialog = dialog.downgrade();
+    delete.connect_clicked(move |delete| {
+        let ids = chosen.borrow().clone();
+        let count = ids.len();
+        let confirm = adw::AlertDialog::builder()
+            .heading(if count == 1 {
+                "Delete 1 album?".to_string()
+            } else {
+                format!("Delete {count} albums?")
+            })
+            .body("Photos will remain in their original folders.")
+            .close_response("cancel")
+            .build();
+        confirm.add_css_class("delete-albums-confirmation");
+        confirm.add_response("cancel", "Cancel");
+        confirm.add_response("delete", "Delete");
+        confirm.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        let connection = connection.clone();
+        let on_deleted = on_deleted.clone();
+        let error = error.clone();
+        let weak_dialog = weak_dialog.clone();
+        confirm.connect_response(Some("delete"), move |_, _| {
+            match db::delete_albums(&connection.borrow(), &ids) {
+                Ok(_) => {
+                    if let Some(dialog) = weak_dialog.upgrade() {
+                        dialog.close();
+                    }
+                    on_deleted(&ids);
+                }
+                Err(failure) => {
+                    error.set_text(&format!("Could not delete albums: {failure}"));
+                    error.set_visible(true);
+                }
+            }
+        });
+        confirm.present(Some(delete));
+    });
+    dialog.present(Some(parent));
+    search.grab_focus();
+    dialog
 }

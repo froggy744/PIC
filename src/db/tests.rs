@@ -1687,6 +1687,183 @@ mod tests {
     }
 
     #[test]
+    fn time_blocks_make_one_album_per_chosen_block_and_day() {
+        let connection = smart_album_catalog();
+        connection
+            .execute_batch(
+                "INSERT INTO photos(id,path,folder_id,rating) VALUES
+                    (4,'/a/four.jpg',1,0),(5,'/b/five.jpg',2,0),(6,'/a/six.jpg',1,0);
+                 INSERT INTO photo_metadata(photo_id,captured_at) VALUES
+                    (1,'2026-12-13 09-05-00'),(2,'2026-12-13 09:29:59'),
+                    (3,'2026-12-13 09-30-00'),(4,'2026-12-13 11-45-10'),
+                    (5,'2026-12-14 09-10-00');",
+            )
+            .unwrap();
+        let blocks = |values: &[&str]| {
+            let mut rules = filters::AlbumRules::default();
+            rules.categories.insert(
+                filters::Field::TimeBlocks,
+                filters::Selection {
+                    values: values.iter().map(|v| v.to_string()).collect(),
+                    ..Default::default()
+                },
+            );
+            rules
+        };
+
+        // The chooser lists the blocks photos were taken in, any date;
+        // photo 6 has no capture time.
+        let listed = |minutes| -> Vec<(String, i64)> {
+            filters::time_block_facets(&connection, minutes)
+                .unwrap()
+                .into_iter()
+                .map(|f| (f.value, f.count))
+                .collect()
+        };
+        assert_eq!(
+            listed(30),
+            [
+                ("09:00-09:29".into(), 3),
+                ("09:30-09:59".into(), 1),
+                ("11:30-11:59".into(), 1)
+            ]
+        );
+        assert_eq!(
+            listed(60),
+            [("09:00-09:59".into(), 4), ("11:00-11:59".into(), 1)]
+        );
+        assert_eq!(
+            filters::Field::TimeBlocks.display("09:00-09:29"),
+            "09:00 – 09:29"
+        );
+
+        // One album per chosen block and day; unchosen blocks get none.
+        let chosen = blocks(&["09:00-09:29", "09:30-09:59"]);
+        let plan =
+            plan_time_block_albums(&connection, "Race", &chosen, TimeBlockNames::NameDateTime)
+                .unwrap();
+        let names: Vec<_> = plan
+            .iter()
+            .map(|album| (album.name.as_str(), album.photos))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Race 2026-12-13 09:00–09:30", 2),
+                ("Race 2026-12-13 09:30–10:00", 1),
+                ("Race 2026-12-14 09:00–09:30", 1),
+            ]
+        );
+        // Other conditions narrow it, here to one day.
+        let mut day = blocks(&["09:00-09:59", "11:00-11:59"]);
+        day.categories.insert(
+            filters::Field::CaptureDate,
+            filters::Selection {
+                values: vec!["2026-12-13".into()],
+                ..Default::default()
+            },
+        );
+        let hours =
+            plan_time_block_albums(&connection, "", &day, TimeBlockNames::NameDateTime).unwrap();
+        let names: Vec<_> = hours.iter().map(|album| album.name.as_str()).collect();
+        assert_eq!(names, ["2026-12-13 09:00–10:00", "2026-12-13 11:00–12:00"]);
+
+        // Each album is an ordinary Smart Album: a photo indexed later in
+        // that time joins it.
+        assert_eq!(create_time_block_albums(&connection, &plan).unwrap(), 3);
+        let first = albums(&connection)
+            .unwrap()
+            .into_iter()
+            .find(|a| a.name == plan[0].name)
+            .unwrap();
+        assert!(first.is_smart());
+        assert_eq!(album_ids(&connection, first.id), vec![1, 2]);
+        connection
+            .execute(
+                "INSERT INTO photo_metadata(photo_id,captured_at) VALUES (6,'2026-12-13 09-15-00')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(album_ids(&connection, first.id), vec![1, 2, 6]);
+        // Running it again adds only blocks that are new.
+        let again =
+            plan_time_block_albums(&connection, "Race", &chosen, TimeBlockNames::NameDateTime)
+                .unwrap();
+        assert!(again.iter().all(|album| album.exists));
+        assert_eq!(create_time_block_albums(&connection, &again).unwrap(), 0);
+
+        // Names: time only, or ddmmyy and time. Time-only names would repeat
+        // across days, so they need one day.
+        assert!(
+            plan_time_block_albums(&connection, "Race", &chosen, TimeBlockNames::Time).is_err()
+        );
+        let mut one_day = chosen.clone();
+        one_day.categories.insert(
+            filters::Field::CaptureDate,
+            filters::Selection {
+                values: vec!["2026-12-14".into()],
+                ..Default::default()
+            },
+        );
+        let named = |names| -> Vec<String> {
+            plan_time_block_albums(&connection, "Race", &one_day, names)
+                .unwrap()
+                .into_iter()
+                .map(|album| album.name)
+                .collect()
+        };
+        assert_eq!(named(TimeBlockNames::Time), ["09:00–09:30"]);
+        assert_eq!(named(TimeBlockNames::DateTime), ["141226 - 09:00–09:30"]);
+        assert_eq!(named(TimeBlockNames::NameTime), ["Race 09:00–09:30"]);
+
+        // Never saved as one album, and not combined with Capture time.
+        assert!(create_smart_album(&connection, "One", &chosen).is_err());
+        let mut timed = chosen.clone();
+        timed.categories.insert(
+            filters::Field::CaptureTime,
+            filters::Selection {
+                values: vec!["09".into()],
+                ..Default::default()
+            },
+        );
+        assert!(plan_time_block_albums(&connection, "Race", &timed, TimeBlockNames::Time).is_err());
+    }
+
+    #[test]
+    fn delete_albums_removes_several_but_never_photos_or_pic_albums() {
+        let connection = smart_album_catalog();
+        let manual = create_album(&connection, "Kept photos").unwrap();
+        add_photos_to_album(&connection, manual.id, &[1, 2]).unwrap();
+        let smart = create_smart_album(&connection, "Five stars", &rated("5")).unwrap();
+        let other = create_album(&connection, "Other").unwrap();
+        connection
+            .execute(
+                "UPDATE albums SET system='library-hero' WHERE id=?1",
+                [other.id],
+            )
+            .unwrap();
+
+        // PIC's own album refuses, and nothing is deleted.
+        assert!(delete_albums(&connection, &[manual.id, other.id]).is_err());
+        assert_eq!(albums(&connection).unwrap().len(), 3);
+
+        assert_eq!(
+            delete_albums(&connection, &[manual.id, smart.id]).unwrap(),
+            2
+        );
+        let left: Vec<_> = albums(&connection)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+        assert_eq!(left, vec![other.id]);
+        let photos: i64 = connection
+            .query_row("SELECT COUNT(*) FROM photos", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(photos, 3);
+    }
+
+    #[test]
     fn smart_albums_allow_zero_matches_but_need_a_valid_rule() {
         let connection = smart_album_catalog();
         let empty = create_smart_album(&connection, "Four stars", &rated("4")).unwrap();

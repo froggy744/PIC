@@ -1906,5 +1906,9 @@ pub(crate) fn smart_album_icon_name() -> &'static str {
 /// Window action that opens a Smart Album's rules (target: the album id).
 pub(crate) const EDIT_ALBUM_RULES_ACTION: &str = "win.edit-album-rules";
 
+/// Window action that exports an album's photos through the normal Export
+/// dialog (target: the album id).
+pub(crate) const EXPORT_ALBUM_ACTION: &str = "win.export-album";
+
 #[cfg(test)]
 mod tests;

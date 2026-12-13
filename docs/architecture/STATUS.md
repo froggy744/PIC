@@ -25,9 +25,9 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-13)
 
-87 (Folder watch) is in progress on `candidate/87-folder-watch`.
+Nothing is in progress.
 
-- **Round fourteen (2026-12-13):** 85 (Album list as the only writer of album rows, with housekeeping) and 86 (Viewer return) merged into `main`. 87-91 wait for an explicit request; see the table below.
+- **Round fourteen (2026-12-13):** 85 (Album list as the only writer of album rows, with housekeeping), 86 (Viewer return) and 87 (Folder watch) merged into `main`. 88-91 wait for an explicit request; see the table below.
 - **Round thirteen closed 2026-12-13:** 78 and 84 merged; everything else from rounds ten to thirteen is parked.
 - **Freeze (owner, 2026-12-13):** RAW engine and performance development is frozen except for confirmed bugs, image-quality defects and significant user-facing regressions.
 - Write-ups of everything merged (rounds nine to fourteen, owner requests and fixes) are in [`STATUS-completed.md`](STATUS-completed.md), newest first.
@@ -76,11 +76,10 @@ Review: `mattpocock-skills:improve-codebase-architecture` on the files changed m
 
 ## Round fourteen (2026-12-13): recently changed code
 
-Review: `mattpocock-skills:improve-codebase-architecture` (report in the session, not in the repo). 85 and 86 merged; the rest wait for an explicit request.
+Review: `mattpocock-skills:improve-codebase-architecture` (report in the session, not in the repo). 85, 86 and 87 merged; the rest wait for an explicit request.
 
 | # | Candidate | Strength | State | Branch | Owning modules |
 |---|---|---|---|---|---|
-| 87 | Folder watch reconciliation in its own module: pure `reconcile(current, targets)` and debounce `due()`, gio monitor behind an adapter | Strong | **in progress** (2026-12-13): `window::folder_watch` (pure, 10 table tests) and `window::folder_watch_gio` (adapter); ~140 lines left `build()`. Decisions (mine, auto mode): move only, same `PIC_WATCH` lines; the six callers keep `rebuild_folder_watches`; `due` now takes the longest-quiet root first (was HashMap order). Live check on Xvfb: startup catch-up imported the watched folder, a copied JPEG gave event → dispatch → imported. Awaiting owner acceptance | `candidate/87-folder-watch` | `src/window/build.rs` (`FolderWatchState`, `rebuild_folder_watches`, poll and debounce), `src/window.rs` (`watch_targets`) |
 | 88 | Album edits go through one command (each call site repeats DB, viewer close, gallery remove, albums edited) | Worth exploring | not started | | `src/window/photo_actions.rs`, `src/window/albums.rs`, `src/library_home/scrapbook*` |
 | 89 | Photo capabilities learn the read-only network original (a third photo kind; the menu checks only the clicked photo, so Delete on a mixed local/network selection is unverified) | Worth exploring | not started; first check Delete on a mixed selection; keep it to the capability table (overlaps parked 81) | | `src/window/photo_capabilities.rs`, `src/window/photo_actions.rs` (`show_photo_context_menu`) |
 | 90 | Zoom slider input through `zoom_slider`: one pure request function and reset-click rule instead of two copies of the front-surface dispatch in `build()` | Worth exploring | not started | | `src/window/zoom_slider.rs`, `src/window/zoom_slider_widgets.rs`, `src/window/build.rs` (value-changed, centre-click reset) |

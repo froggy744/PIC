@@ -992,14 +992,23 @@ fn collect_files_filtered(
             }
             ancestors.push(resolved);
         }
+        let enumerator = match directory.enumerate_children(
+            "standard::name,standard::type,time::modified,standard::size",
+            gio::FileQueryInfoFlags::NONE,
+            gio::Cancellable::NONE,
+        ) {
+            Ok(enumerator) => enumerator,
+            // One unreadable subfolder (e.g. a root-owned build sandbox)
+            // must not abort the whole import; only the root is fatal.
+            Err(error) if parent_path.is_some() => {
+                eprintln!("WARNING: skipping unreadable folder {folder_path}: {error}");
+                continue;
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("could not list {}", directory.uri()))
+            }
+        };
         folders.push((folder_path.clone(), parent_path));
-        let enumerator = directory
-            .enumerate_children(
-                "standard::name,standard::type,time::modified,standard::size",
-                gio::FileQueryInfoFlags::NONE,
-                gio::Cancellable::NONE,
-            )
-            .with_context(|| format!("could not list {}", directory.uri()))?;
         while let Some(info) = enumerator.next_file(gio::Cancellable::NONE)? {
             if control.is_cancelled() {
                 break;
@@ -1344,7 +1353,13 @@ pub(crate) fn read_exif<R: std::io::BufRead + std::io::Seek>(reader: &mut R) -> 
         .read_from_container(reader)
     {
         Ok(exif) => Some(exif),
-        Err(exif::Error::PartialResult(partial)) => Some(partial.into_inner().0),
+        // A partial result with no fields (e.g. a root IFD beyond a bounded
+        // network header) is no EXIF at all.
+        Err(exif::Error::PartialResult(partial)) => {
+            let exif = partial.into_inner().0;
+            let has_fields = exif.fields().len() > 0;
+            has_fields.then_some(exif)
+        }
         Err(_) => None,
     }
 }
@@ -2161,6 +2176,31 @@ mod tests {
             .any(|(folder, _)| folder.ends_with("FB-Marianne")));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unreadable_subfolder_is_skipped_without_aborting_the_import() {
+        use std::os::unix::fs::PermissionsExt;
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "pic-rs-scanner-unreadable-{}-{unique}",
+            std::process::id()
+        ));
+        let locked = root.join("locked");
+        fs::create_dir_all(&locked).unwrap();
+        fs::write(root.join("photo.jpg"), []).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o311)).unwrap();
+
+        let result = collect_files(&gio::File::for_path(&root), None, &ScanControl::default());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = fs::remove_dir_all(&root);
+
+        let (files, folders) = result.unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(!folders.iter().any(|(path, _)| path.ends_with("locked")));
     }
 
     #[test]

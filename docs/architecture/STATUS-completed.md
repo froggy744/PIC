@@ -1865,7 +1865,7 @@ Not started (10 has since merged, 12 has started; see their sections). The probl
 - 11: defaults differ: with no saved last view, startup lands on Recently Added (`window.rs:368`) but a library switch lands on Library (`build.rs:7130`). The sidebar default `0.22` is copied at `layout.rs:1255` and `sidebar_widgets.rs:400`, and only `layout.rs` clamps it. Scroll and anchor are saved only on close, not before a library switch.
 - 12: "which surface is in front" is re-derived at about 35 sites (28 `lightbox.root.is_visible()` and 7 `visible_child_name() == Some("edit")` in `build.rs`, plus `layout.rs` and `photo_actions.rs`). One owner would serve 6, 9, 10 and the InfoBar's cover rule.
 
-### 84 · Foreground responsiveness during background processing (investigation closed 2026-12-13, branch `feature/candidate-84-foreground-responsiveness`, awaiting merge approval)
+### 84 · Foreground responsiveness during background processing (complete, merged 2026-12-13)
 Owner: record as a separate parked candidate after candidate 78; do not change worker limits, thread priorities, scheduling or cache budgets as part of 78. Nothing changed in code.
 
 - **Observation:** with candidate 78 in place, the editor no longer develops its evicted frame again during Print. The frame lookup per slider tick fell from a worst 1.93–2.04 s to 0.1 ms. But the editor's CPU drag draft (`scene2_draft_float`, step 4, 24 MP Z 5 `DSC_1255`) slows down while Print renders three other RAWs (DSC_1284, α7 III, D850; Scene2, half size) on its three workers.
@@ -2003,8 +2003,8 @@ How it was measured:
 | --- | --- | --- | --- | --- | --- |
 | None (before) | 18.3 / 102 / 168 / 235 ms | 125 / 221 ms | 5,490 ms | 5.3 s | 45.1 s |
 | 9 | 13.1 / 49 / 116 / 205 ms | 70 / 146 ms | 2,294 ms | 2.7 s | 53.0 s |
-| **6 (chosen)** | 11.3 / 34 / 83 / 175 ms | 43 / 156 ms | 665 ms | 1.6 s | 58.5 s (−23% throughput) |
-| 3 | 10.1 / 22 / 49 / 234 ms | 23 / 229 ms | 451 ms | 2.8 s | 83.8 s (−46%) |
+| **6 (chosen)** | 11.3 / 34 / 83 / 175 ms | 43 / 156 ms | 665 ms | 1.6 s | 58.5 s (−23% throughput, +30% elapsed time) |
+| 3 | 10.1 / 22 / 49 / 234 ms | 23 / 229 ms | 451 ms | 2.8 s | 83.8 s (−46% throughput, +86% elapsed time) |
 
 - **Nothing open.** Export took 48.4 s (43.8 s before). Main-loop p99 was 6.3 ms.
 - **Peak RSS** was 5.2–5.5 GB against 4.2–4.9 GB before. Settled RSS was also higher. This is a possible memory regression, not yet explained; per-thread malloc arenas of the new pool threads are one suspect.
@@ -2021,8 +2021,8 @@ Release builds, private library (61 RAWs), the export-chooser hook re-applied in
 | Load (editor open, Exposure sweeps) | Slider p99 main / 84 | Main-loop p99 main / 84 | Editor open main / 84 | Background time main / 84 |
 | --- | --- | --- | --- | --- |
 | Idle | 24 / 24 ms | 7 / 7 ms | 1.05 / 1.07–1.10 s | – |
-| Export 61 RAWs | 217–261 / 91–97 ms | 179–190 / 62–67 ms | 2.8–3.8 / 1.4–2.2 s | 40.5 / 53 s (−24%) |
-| Export, nothing open | – | 13 / 7–8 ms | – | 38.2–38.8 / 42.8–44.5 s (**−12%**) |
+| Export 61 RAWs | 217–261 / 91–97 ms | 179–190 / 62–67 ms | 2.8–3.8 / 1.4–2.2 s | 40.5 / 53 s (−24% throughput, +31% elapsed time) |
+| Export, nothing open | – | 13 / 7–8 ms | – | 38.2–38.8 / 42.8–44.5 s (**−12% throughput**, +13% elapsed time) |
 | Print preparation | 184 / 98 ms | 175 / 63 ms | 2.5 / 1.6 s | – |
 | Thumbnail generation | 24 / 24 ms | 7 / 7 ms | 1.0 / 1.0 s | – |
 | Scan and import of about 1,230 NEFs | 22 / 22 ms | 7 / 7 ms | 1.1 / 1.1 s | 178 / 173 s (nothing open) |
@@ -2062,7 +2062,7 @@ Release builds, private library (61 RAWs), the export-chooser hook re-applied in
   - `an_edited_raw_matches_across_gallery_fit_and_editor`
   - `a_scene2_export_develops_the_raw_settings_once`
 - **Not measured:**
-  - a wide budget of 12 threads, for the 12% loss with nothing open;
+  - a wide budget of 12 threads, for the 12% throughput loss with nothing open;
   - the fixed mmap threshold's effect on slider latency.
 - **Proposed next steps (awaiting review):**
   1. A fixed malloc mmap threshold, set once at startup (`mallopt`). Measure memory and latency.
@@ -2086,8 +2086,8 @@ Release builds, private library (61 RAWs), the export-chooser hook re-applied in
 | Slider p99 during export (editor open) | 189–206 ms | 82–123 ms | < 50 ms: missed (GTK, below) |
 | Main-loop p99 during export sweeps | 141–162 ms | 54–69 ms | < 30 ms: missed |
 | Editor open during export | 3.7–4.7 s (idle 1.05 s) | 1.1–1.5 s | close to idle: met |
-| Export, nothing open | 36.1–36.3 s | 40.3–41.5 s (−11% throughput) | within 5%: missed |
-| Export while editing | 37.8–38.7 s | 48.1–50.8 s (−23% against main while editing) | ≤ 25% reduction: met |
+| Export, nothing open | 36.1–36.3 s | 40.3–41.5 s: −11% throughput (runs −10 to −13%), +13% elapsed time (runs +11 to +15%) | within 5%: **missed** |
+| Export while editing | 37.8–38.7 s | 48.1–50.8 s: −23% throughput (runs −20 to −26%), +30% elapsed time (runs +24 to +34%), against main while editing; −27% throughput (+37% elapsed) against main with nothing open | ≤ 25% reduction: met on the mean against main while editing, missed by the slowest run and against main with nothing open |
 | Print preparation: slider / main-loop p99 | 169 / 171 ms | 64 / 46 ms | – |
 | Peak RSS, export with editor | 4.5–5.0 GB | 4.4–4.8 GB (pool without threshold: 4.9–5.4 GB) | no regression: met |
 | Settled RSS, 3 exports in a row | 726 → 896 → 936 MB | 286 → 293 → 288 MB | stable: met |
@@ -2101,11 +2101,18 @@ Release builds, private library (61 RAWs), the export-chooser hook re-applied in
   - the old two-pool build kept about 16 threads runnable on 12 cores.
 - **Remaining pauses are GTK's.** A malloc/mmap tracer (`shim/shim.c`) showed the main thread's `mmap`/`munmap` in slider stalls come from GTK's Vulkan renderer. It maps and unmaps about 2 MB buffers per frame (about 950 each in one sweep) and waits on the process-wide memory-map lock while export threads map their image buffers. PIC does not own those buffers, so they are left alone.
 - **GL renderer, for comparison only.** One run with `GSK_RENDERER=gl`: slider p99 84 ms, main-loop p99 41 ms, export 47.9 s. That is slightly better than Vulkan's 82–123 / 54–69 ms. The default renderer is unchanged.
-- **Not explained: the 11% loss with nothing open.** The pool has every logical thread then, so it is not the budget. The investigation stops here by decision; it is the main open cost.
+- **Throughput and elapsed time.** Throughput reduction = 1 − main time / 84 time; elapsed-time increase = 84 time / main time − 1. Means of the 3 runs: nothing open 36.23 → 40.87 s (−11.4% throughput, +12.8% elapsed); while editing 38.20 → 49.70 s (−23.1% throughput, +30.1% elapsed).
+- **Suspected cause of the 11% throughput loss with nothing open** (from the code, not measured). `background_compute::run` wraps the whole of `render_for_export_sourced`, so each job's serial file read and RAW decode also occupy one of the 12 pool threads while the 6 export threads wait. On main those serial parts ran on the export threads next to the 12 global-pool threads (up to about 18 threads with work), so a thread blocked on disk or a serial decode left another to fill its core. The pool averaged 9.7 runnable threads of 12 before the editor first opened. Nice 10 is not the cause: nothing competes with it when nothing is open. A later fix would budget only the parallel stages; not done, by decision.
+- **Missed targets, accepted by the owner at merge (2026-12-13):**
+  - slider p99 during export under 50 ms (82–123 ms) and main-loop p99 under 30 ms (54–69 ms): GTK's renderer pauses, below;
+  - export throughput with nothing open within 5% (−11%): suspected cause above;
+  - throughput while editing at most 25% lower: met on the mean (−23%) only against main while editing; the slowest run was −26%.
+- **Peak memory with nothing open** was 4.02–4.34 GB against main's 3.85–4.30 GB (+3% on the mean, within run-to-run noise).
 - **Verified:**
   - export, print, transitions and in-flight RAW sharing in the release runs;
   - RAW gates on `0fbf08c8`: `raw_renders_match_the_recorded_baseline`, `scene2_validates_on_real_photos`, `every_camera_develops_at_native_size_through_scene2`, `an_edited_raw_matches_across_gallery_fit_and_editor`, `a_scene2_export_develops_the_raw_settings_once`, `printing_other_raws_keeps_the_viewed_frame`, `a_grid_export_running_when_a_viewer_opens_keeps_only_the_viewed_frame`, `a_legacy1_export_keeps_no_nef_frame`. The threshold commit touches only `main()`, which tests do not run;
   - the earlier round's thumbnail, scan and export-plus-scan results;
   - `background_compute` unit tests, 4/4.
 - **Retained:** `b51d4067` (wiring), `08143fe7` (single pool), `0fbf08c8` (bounded parking), `6d83ca20` (memory threshold). Nothing else to remove; the temporary export-chooser hook was never committed.
-- **Recommendation:** ready to merge on the owner's approval. It accepts the 11% throughput loss with nothing open, in exchange for halving slider and main-loop p99 and opening the editor about 3× faster during export and print, with lower memory than main.
+- **Outcome: complete, merged into `main` on 2026-12-13** with all four commits, on the owner's decision after a final code review. It accepts the 11% throughput loss with nothing open, in exchange for halving slider p99 (−47%) and main-loop p99 (−60%), opening the editor 3.1× faster during export and print, and settling at about a third of main's memory. The `mallopt` commit (`6d83ca20`) is independent of the pool and could be reverted alone.
+- **Freeze (owner, 2026-12-13):** RAW engine and performance development is frozen except for confirmed bugs, image-quality defects and significant user-facing regressions. No further performance investigations, benchmarks or optimisation experiments.

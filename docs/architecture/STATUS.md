@@ -23,9 +23,12 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 - **Merged:** set the state to `merged` and give the merge commit (or the commit range if it went straight to `main`), the owning modules, and any follow-up work that is still open.
 - **Owner rule added:** a merged candidate whose adapter must be the only writer of some widgets gets a rule in `scripts/check-presentation-owners.sh` in the same change.
 
-## State (2026-12-12)
+## State (2026-12-13)
 
-Nothing is in progress. `main` is the only branch, local and on GitHub.
+Nothing is in progress.
+
+- **Round thirteen closed 2026-12-13:** 78 (RAW cache ownership) and 84 (foreground responsiveness) complete and merged into `main`, with the RAW colour and tone investigation (Scene2 kept). Every other open candidate (63-66, 69-72, 79-83) is parked until the owner asks for it. Write-ups in [`STATUS-completed.md`](STATUS-completed.md) under 78 and 84.
+- **Freeze (owner, 2026-12-13):** RAW engine and performance development is frozen except for confirmed bugs, image-quality defects and significant user-facing regressions.
 
 - **Round twelve, Collage (owner asked):** candidates 73-77 and the follow-ups merged 2026-12-11 (fast-forward of `refactor/collage-architecture`, branch deleted); write-up in [`STATUS-completed.md`](STATUS-completed.md) ("Round twelve").
 - **Fixed 2026-12-12:** Lightroom exports dated by file time (EXIF read strictly; owner-checked live) and the presentation guard at 0 hits; write-up in [`STATUS-completed.md`](STATUS-completed.md) ("Fixed 2026-12-12").
@@ -44,10 +47,10 @@ Review: `mattpocock-skills:improve-codebase-architecture` on themes (report in t
 | # | Candidate | Strength | State | Branch | Owning modules |
 |---|---|---|---|---|---|
 | 62 | Theme manifest: theme behaviour from the header, pure activation plan | Strong | merged 2026-12-11 (fast-forward of `feature/theme-manifest`) | | `src/css/theme_discovery.rs`, `src/window/theme.rs`, `src/settings.rs` (picker), `themes/*/theme.css` headers |
-| 63 | One named ladder for every CSS provider priority | Worth exploring | not started (overlaps parked 51) | | `src/css/mod.rs`, `src/window/theme.rs`, `src/library_home.rs`, `src/albums/view.rs` |
-| 64 | Theme families: one shared stylesheet, a palette per theme (Christmas, template clones) | Worth exploring | not started | | `themes/christmas-*`, template-clone themes |
-| 65 | One "theme applied" event for code that bakes theme colours | Worth exploring | not started | | `src/window/theme.rs`, `src/albums/coverflow.rs`, `src/library_home.rs`, `src/edit/draw_ui.rs`, `src/settings.rs` |
-| 66 | A neutral base instead of iDark under every theme | Speculative | not started (owner: iDark stays the base for now) | | `themes/iDark`, `src/window/theme.rs` |
+| 63 | One named ladder for every CSS provider priority | Worth exploring | **parked** (owner, 2026-12-13), not started (overlaps parked 51) | | `src/css/mod.rs`, `src/window/theme.rs`, `src/library_home.rs`, `src/albums/view.rs` |
+| 64 | Theme families: one shared stylesheet, a palette per theme (Christmas, template clones) | Worth exploring | **parked** (owner, 2026-12-13), not started | | `themes/christmas-*`, template-clone themes |
+| 65 | One "theme applied" event for code that bakes theme colours | Worth exploring | **parked** (owner, 2026-12-13), not started | | `src/window/theme.rs`, `src/albums/coverflow.rs`, `src/library_home.rs`, `src/edit/draw_ui.rs`, `src/settings.rs` |
+| 66 | A neutral base instead of iDark under every theme | Speculative | **parked** (owner, 2026-12-13), not started (owner: iDark stays the base for now) | | `themes/iDark`, `src/window/theme.rs` |
 
 ## Round eleven (2026-12-11): recently changed code
 
@@ -56,34 +59,30 @@ Review: `mattpocock-skills:improve-codebase-architecture` on the files changed m
 | # | Candidate | Strength | State | Branch | Owning modules |
 |---|---|---|---|---|---|
 | 67 | Library settings: apply a library's saved settings once, at startup and on a switch | Strong | merged 2026-12-11 (fast-forward of `refactor/library-settings` to `d480c058`, branch deleted) | | `src/window/library_settings.rs`, `src/window/build.rs` (startup, switch), `src/grid/virtualization.rs` (`adopt_default_zoom`) |
-| 69 | The LiveGPU canvas takes one "show this" request: setup order, renderer choice and fallback reason inside the canvas (reopens 7) | Strong | not started | | `src/edit/live_gpu.rs`, `src/edit/editor.rs`, `src/edit/overlays_ui.rs` |
-| 70 | Header homes: where each header and its title buttons live per mode (#297) | Strong | not started | | `src/window/layout.rs` (`place_window_controls`), `src/window/immersive.rs`, `src/window/sidebar_presentation.rs` |
-| 71 | Library Home page state: Home, Setup, Help from one reducer | Worth exploring | not started | | `src/library_home.rs` |
-| 72 | Sidebar section open state in one value (Shared joins `SectionsOpen`) | Speculative | not started | | `src/sidebar.rs`, `src/window/layout.rs` |
+| 69 | The LiveGPU canvas takes one "show this" request: setup order, renderer choice and fallback reason inside the canvas (reopens 7) | Strong | **parked** (owner, 2026-12-13), not started | | `src/edit/live_gpu.rs`, `src/edit/editor.rs`, `src/edit/overlays_ui.rs` |
+| 70 | Header homes: where each header and its title buttons live per mode (#297) | Strong | **parked** (owner, 2026-12-13), not started | | `src/window/layout.rs` (`place_window_controls`), `src/window/immersive.rs`, `src/window/sidebar_presentation.rs` |
+| 71 | Library Home page state: Home, Setup, Help from one reducer | Worth exploring | **parked** (owner, 2026-12-13), not started | | `src/library_home.rs` |
+| 72 | Sidebar section open state in one value (Shared joins `SectionsOpen`) | Speculative | **parked** (owner, 2026-12-13), not started | | `src/sidebar.rs`, `src/window/layout.rs` |
 
 ## Round thirteen (2026-12-12): recently changed code
 
-**Execution order (owner, 2026-12-12): performance, reliability, RAW compatibility, user experience.**
+**Execution order (owner, 2026-12-12; round closed 2026-12-13): performance, reliability, RAW compatibility, user experience.**
 
-1. **78:** complete (live smoke test passed); ready to merge, waiting for the owner's instruction. `feature/raw-color-tone-baseline` fast-forwards onto `main` (8 commits, no conflicts). It also carries the RAW colour and tone investigation.
-2. **84:** foreground responsiveness during background work. Investigation closed 2026-12-13; awaiting merge approval.
-3. **83:** Nikon High Efficiency★ RAW decoding.
-4. **79:** reproduce scan lifecycle and cancellation failures before any change.
-5. **80:** silent print failures and Activity integration first.
-6. **81:** deferred until there is a practical need.
-7. **82:** parked indefinitely.
+**Round closed (owner, 2026-12-13).** 78 and 84 are complete and merged into `main`. Everything still open is parked until the owner asks for it: 83, 79, 80, 81 and 82 here, and 69 to 72 above. Development returns to core PIC.
+
+**Freeze (owner, 2026-12-13):** RAW engine and performance development is frozen except for confirmed bugs, image-quality defects and significant user-facing regressions. No further performance investigations, benchmarks, architectural changes or optimisation experiments.
 
 Review: `mattpocock-skills:improve-codebase-architecture` on the files changed most since 2026-11-28 (report in the session, not in the repo). Read-only: the owner accepted the round on 2026-12-12 with the decisions below and asked that none be implemented now (RAW Stage 1.6 in progress). Candidate 83 came from Stage 1.6, not from the review.
 
 | # | Candidate | Strength | State | Branch | Owning modules |
 |---|---|---|---|---|---|
-| 78 | One RAW pixel request for every surface: size rule, fallback, orientation and cache keeping from the caller's target and intent (batch print/export currently keeps frames whenever a viewer is open and can evict it) | Strong | **complete** (owner, 2026-12-12): cache ownership fix `357e89dd`; the owner's live smoke test (editor slider while Print prepares other RAWs) passed. Write-up in [`STATUS-completed.md`](STATUS-completed.md) under 78. Size, orientation and fallback consolidation stays deferred (see the findings below, with 36); the remaining editor preview latency is parked as 84 | | `src/develop.rs`, `src/develop/cache.rs`, `src/thumbnail/viewer.rs`, `src/edit/render.rs`, `src/window/print.rs` |
-| 79 | Scan job owns its transitions (Stop, maintenance cancel and recovery each reset a different subset of `ScanJobState` by hand) | Strong | accepted (owner, 2026-12-12); reproduce a real scan lifecycle failure before any production change; tests must exercise the same transition methods production calls | | `src/window.rs` (`ScanJobState`), `src/window/build.rs` |
-| 80 | Print, collage export and Settings stats run through Activity's `Operation` (print drops failed renders silently) | Worth exploring | accepted (owner, 2026-12-12); silent print failures first, reuse Activity's `Operation`, incremental; review the overlap with parked 34 | | `src/window/print.rs`, `src/collage/editor.rs`, `src/settings.rs`, `src/window/activity/` |
-| 81 | InfoBar action catalogue with named ids instead of constructor positions | Worth exploring | deferred until there is a practical need (owner, 2026-12-12); when scheduled: stable action identities, existing toolbar preferences and appearance preserved | | `src/infobar.rs` |
+| 78 | One RAW pixel request for every surface: size rule, fallback, orientation and cache keeping from the caller's target and intent (batch print/export currently keeps frames whenever a viewer is open and can evict it) | Strong | **complete, merged** (owner, 2026-12-12): cache ownership fix `357e89dd`; the owner's live smoke test (editor slider while Print prepares other RAWs) passed. Write-up in [`STATUS-completed.md`](STATUS-completed.md) under 78. Size, orientation and fallback consolidation stays deferred (see the findings below, with 36); the remaining editor preview latency is parked as 84 | | `src/develop.rs`, `src/develop/cache.rs`, `src/thumbnail/viewer.rs`, `src/edit/render.rs`, `src/window/print.rs` |
+| 79 | Scan job owns its transitions (Stop, maintenance cancel and recovery each reset a different subset of `ScanJobState` by hand) | Strong | **parked** (owner, 2026-12-13); accepted (owner, 2026-12-12); reproduce a real scan lifecycle failure before any production change; tests must exercise the same transition methods production calls | | `src/window.rs` (`ScanJobState`), `src/window/build.rs` |
+| 80 | Print, collage export and Settings stats run through Activity's `Operation` (print drops failed renders silently) | Worth exploring | **parked** (owner, 2026-12-13); accepted (owner, 2026-12-12); silent print failures first, reuse Activity's `Operation`, incremental; review the overlap with parked 34 | | `src/window/print.rs`, `src/collage/editor.rs`, `src/settings.rs`, `src/window/activity/` |
+| 81 | InfoBar action catalogue with named ids instead of constructor positions | Worth exploring | **parked** (owner, 2026-12-13); deferred until there is a practical need (owner, 2026-12-12); when scheduled: stable action identities, existing toolbar preferences and appearance preserved | | `src/infobar.rs` |
 | 82 | Album appearance preferences beside `albums/` instead of in Settings | Speculative | parked indefinitely (owner, 2026-12-12): insufficient architectural benefit | | `src/settings.rs`, `src/albums/` |
-| 83 | RAW compatibility: Nikon High Efficiency★ NEF (Z5 II) develops under Scene2 instead of falling back to the camera JPEG | Worth exploring | not started; found by RAW Stage 1.6 (12 owner portraits unusable for validation); outside Stage 1.6 scope | | `third-party/rawler/src/decoders/nef*`, `src/thumbnail/raw_source.rs` |
-| 84 | Foreground responsiveness during background processing: editor drag previews slow down while Print or Export renders RAWs | Worth exploring | **closed 2026-12-13, ready to merge on approval** (branch `feature/candidate-84-foreground-responsiveness`, not merged): one low-priority background pool that parks half its threads while a full-resolution view is open (bounded 50 ms parking) plus a fixed glibc mmap threshold. Release, 61 RAW export with editor: slider p99 189-206 -> 82-123 ms, main-loop p99 141-162 -> 54-69 ms, editor open 3.7-4.7 -> 1.1-1.5 s; print slider p99 169 -> 64 ms; settled RSS after 3 exports 936 -> 288 MB, peak no regression; export -23% throughput while editing, -11% with nothing open (unexplained; for the owner to accept); remaining pauses are GTK's Vulkan renderer mapping per-frame buffers (not PIC's to change); RAW gates 8/8. Write-up in [`STATUS-completed.md`](STATUS-completed.md) under 84 | | `src/window/print.rs`, `src/edit/export_batch.rs`, `src/edit/preview.rs`, `src/develop/` |
+| 83 | RAW compatibility: Nikon High Efficiency★ NEF (Z5 II) develops under Scene2 instead of falling back to the camera JPEG | Worth exploring | **parked** (owner, 2026-12-13); not started; found by RAW Stage 1.6 (12 owner portraits unusable for validation); outside Stage 1.6 scope | | `third-party/rawler/src/decoders/nef*`, `src/thumbnail/raw_source.rs` |
+| 84 | Foreground responsiveness during background processing: editor drag previews slow down while Print or Export renders RAWs | Worth exploring | **complete, merged 2026-12-13**: one low-priority background pool that parks half its threads while a full-resolution view is open, plus a fixed glibc mmap threshold. Release, 61 RAWs: slider p99 during export 189–206 → 82–123 ms, main-loop p99 141–162 → 54–69 ms, editor open 3.7–4.7 → 1.1–1.5 s, settled RSS after 3 exports 936 → 288 MB. Missed targets, accepted: slider < 50 ms and main-loop < 30 ms (GTK renderer pauses); export with nothing open −11% throughput (+13% elapsed time; suspected: serial decode now holds pool threads). While editing −23% throughput (+30% elapsed). Write-up in [`STATUS-completed.md`](STATUS-completed.md) under 84 | | `src/window/print.rs`, `src/edit/export_batch.rs`, `src/edit/preview.rs`, `src/develop/` |
 
 ## Parked candidates
 

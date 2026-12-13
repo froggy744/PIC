@@ -46,7 +46,7 @@ Assign **1–5 stars** with the star control or the number keys; **0** clears a 
 
 Use **+** beside Albums to create a collection. Select photos and choose **Add to album** from the context menu. A photo can belong to several albums without duplication. Removing a photo from an album does not delete its original.
 
-Album context actions include renaming and cover customisation. An album is a virtual collection; it does not create a matching folder on your disk.
+Album context actions include renaming, cover customisation and **Export Album…**, which opens the Export dialog with every photo in the album. **Delete Albums…** on the Albums page deletes several albums at once: search, tick or **Select All Shown**, and confirm once; photos stay in their folders. An album is a virtual collection; it does not create a matching folder on your disk.
 
 ![PIC V1 — albums index](../../screenshots/screenshots-V1/albums%20index.jpg)
 
@@ -63,10 +63,17 @@ A **Smart Album** chooses its photos by rules instead of by hand. Use **+** besi
 - Smart Albums stay up to date as photos are rated, tagged, edited, imported or deleted. They are read-only: photos cannot be added to or removed from them by hand.
 - The Albums page's **Type** control shows all albums, only manual albums or only Smart Albums.
 
+### Time blocks (v1.0.7)
+
+![PIC v1.0.7 — Time blocks in a new Smart Album](../../screenshots/v1.07/smart-album-time-blocks.jpg)
+
+For an event with thousands of photos, add a **Time blocks** condition to a new Smart Album. Choose **every hour** or **every 30 minutes**, then pick blocks from **Choose…** (the times your photos were taken, with counts) or tick **All times**. PIC makes one Smart Album per chosen block and day. **Album Names** sets the names: the time (`09:00–09:30`), date and time (`131226 - 09:00–09:30`), name and time, or name, date and time. Add a Capture date or Source folder condition to keep to one event. Photos imported later join the block they were taken in.
+
 ## A photo's albums and tags (v1.0.5)
 
 ![PIC v1.0.5 — In Albums in the photo menu](../../screenshots/v1.05/context-menu-in-albums.jpg)
 
+- The photo menu keeps its album items together: **Add to Album**, **Set as Album Cover** and **Remove from Album** (inside an album), and **In Albums**.
 - **In Albums** in the photo menu lists the albums and Smart Albums the photo is in; choose one to open it.
 - **Add to Album** is the same list everywhere (InfoBar, photo menu, Properties) and offers manual albums only. **New Album…** at its end creates one with the photo in it.
 - In **Properties → Tags & albums**, the photo's tags and albums are listed under each other. Click an album to open it. The small × removes a tag, or takes the photo out of a manual album. **Add tag** and **Add to album** sit below.

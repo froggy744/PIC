@@ -27,6 +27,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 Nothing is in progress.
 
+- **Owner request 2026-12-13:** Time blocks Smart Albums, Delete Albums…, Export Album…, the photo menu's Album section and the album card Edit Rules fix, merged into `main` as `91dba839`; write-up in [`STATUS-completed.md`](STATUS-completed.md) ("Owner request 2026-12-13"). Other branches deleted, local and remote.
 - **Round thirteen closed 2026-12-13:** 78 (RAW cache ownership) and 84 (foreground responsiveness) complete and merged into `main`, with the RAW colour and tone investigation (Scene2 kept). Every other open candidate (63-66, 69-72, 79-83) is parked until the owner asks for it. Write-ups in [`STATUS-completed.md`](STATUS-completed.md) under 78 and 84.
 - **Freeze (owner, 2026-12-13):** RAW engine and performance development is frozen except for confirmed bugs, image-quality defects and significant user-facing regressions.
 
@@ -120,6 +121,8 @@ Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-c
     - Related open question, not tone: the Canon EOS 6D fixture's frame-wide magenta comes from its as-shot WB levels (Stage 1.6).
 - **Settings 2.0 (48):** Settings reopen memory is flat. Undecided: whether Library Manager and Settings window preferences should be app-wide instead of per library.
 - **Activity (55-61):** library switching during a running scan has no automated test of the scan timer (checked by hand by the owner 2026-12-09); SMB/NFS/offline folder actions are unit-tested only. The scan view still emits `ShowProgress`, `StatusVisible` and `HideProgressAfter`, which the Activity button ignores.
+
+- **Albums (2026-12-13):** the album card menu has no Delete Album (Delete Albums… in the header covers it; the sidebar row menu has one). The Album Names dropdown cuts off its longer choices ("Date and time (131226 -…") in its popup. Unit test `network_raw_targeted_root_orientation_is_applied_once` failed in the 2026-12-13 full run ("root EXIF is outside the initial header"); scanner code was not changed, not yet run on an older `main`.
 
 ## Known check failures (pre-existing, do not chase)
 

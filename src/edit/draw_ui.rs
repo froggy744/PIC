@@ -8,6 +8,8 @@ enum DrawTool {
     Arrow,
     Rectangle,
     Ellipse,
+    Triangle,
+    Hexagon,
     Highlighter,
     Eraser,
 }
@@ -134,21 +136,35 @@ fn build_draw_panel(
     let arrow = draw_tool_button("draw-arrow-symbolic", "Arrow");
     let rect = draw_tool_button("draw-rectangle-symbolic", "Rectangle");
     let ellipse = draw_tool_button("draw-ellipse-symbolic", "Ellipse");
+    let triangle = draw_tool_button("draw-triangle-symbolic", "Triangle");
+    let hexagon = draw_tool_button("draw-hexagon-symbolic", "Hexagon");
     let highlighter = draw_tool_button("draw-highlighter-symbolic", "Highlighter");
     let eraser = draw_tool_button("draw-eraser-symbolic", "Eraser");
-    for button in [&pen, &line, &arrow, &rect, &ellipse, &highlighter, &eraser] {
+    for button in [
+        &pen,
+        &line,
+        &arrow,
+        &rect,
+        &ellipse,
+        &triangle,
+        &hexagon,
+        &highlighter,
+        &eraser,
+    ] {
         button.set_group(Some(&select));
     }
     let tool_grid = editor_button_group(
-        4,
+        5,
         &[
             &select,
             &pen,
             &line,
             &arrow,
+            &highlighter,
             &rect,
             &ellipse,
-            &highlighter,
+            &triangle,
+            &hexagon,
             &eraser,
         ],
     );
@@ -165,6 +181,18 @@ fn build_draw_panel(
     arrow_row.set_visible(false);
     parent.append(&arrow_row);
     let arrowheads = Rc::new(Cell::new((false, true)));
+    // Outline | Filled for closed shapes (rectangle, ellipse, triangle, hexagon).
+    let outline_style = editor_tool_button(&gtk::Label::new(Some("Outline")), "Outline shapes");
+    let filled_style = editor_tool_button(
+        &gtk::Label::new(Some("Filled")),
+        "Fill shapes with the colour",
+    );
+    filled_style.set_group(Some(&outline_style));
+    outline_style.set_active(true);
+    let fill_row = editor_button_group(2, &[&outline_style, &filled_style]);
+    fill_row.set_visible(false);
+    parent.append(&fill_row);
+    let fill = Rc::new(Cell::new(false));
     {
         let heads = arrowheads.clone();
         arrow_start.connect_toggled(move |b| {
@@ -196,6 +224,9 @@ fn build_draw_panel(
 
     editor_section_divider(parent);
     let adjustment_columns = editor_control_columns(parent);
+    // Equal fixed columns: a value label growing from "0%" to "50%" must not
+    // shift the sliders.
+    adjustment_columns.set_homogeneous(true);
     let (width, _width_value) = editor_slider_column(
         &adjustment_columns,
         "Thickness",
@@ -206,6 +237,18 @@ fn build_draw_panel(
     {
         let layer = layer.clone();
         width.connect_value_changed(move |_| layer.queue_draw());
+    }
+    let (corners, _corners_value) =
+        editor_slider_column(&adjustment_columns, "Corners", (0.0, 50.0, 1.0), 0.0, |n| {
+            format!("{n:.0}%")
+        });
+    corners.set_tooltip_text(Some(
+        "Round the corners of rectangles, triangles and hexagons",
+    ));
+    corners.set_sensitive(false);
+    {
+        let layer = layer.clone();
+        corners.connect_value_changed(move |_| layer.queue_draw());
     }
     let (opacity, _opacity_value) = editor_slider_column(
         &adjustment_columns,
@@ -228,6 +271,7 @@ fn build_draw_panel(
     drawing_list.set_placeholder(Some(&empty));
     drawings_section.append(&drawing_list);
 
+    let style_sync = Rc::new(Cell::new(false));
     for (b, tool) in [
         (&select, DrawTool::Select),
         (&pen, DrawTool::Pen),
@@ -235,23 +279,39 @@ fn build_draw_panel(
         (&arrow, DrawTool::Arrow),
         (&rect, DrawTool::Rectangle),
         (&ellipse, DrawTool::Ellipse),
+        (&triangle, DrawTool::Triangle),
+        (&hexagon, DrawTool::Hexagon),
         (&highlighter, DrawTool::Highlighter),
         (&eraser, DrawTool::Eraser),
     ] {
         let tools = tools.clone();
         let layer = layer.clone();
         let arrow_row = arrow_row.clone();
+        let fill_row = fill_row.clone();
+        let fill = fill.clone();
+        let width = width.clone();
+        let corners = corners.clone();
+        let opacity = opacity.clone();
+        let style_sync = style_sync.clone();
         b.connect_toggled(move |button| {
             if button.is_active() {
                 tools.set(tool);
+                // A new tool starts at full opacity; the guard keeps this
+                // from changing a selected drawing.
+                style_sync.set(true);
+                opacity.set_value(100.0);
+                style_sync.set(false);
                 arrow_row.set_visible(tool == DrawTool::Arrow);
+                let shape = tool_kind(tool).is_closed_shape();
+                fill_row.set_visible(tool == DrawTool::Select || (is_drawing_tool(tool) && shape));
+                width.set_sensitive(!(fill.get() && is_drawing_tool(tool) && shape));
+                corners.set_sensitive(tool == DrawTool::Select || tool_kind(tool).has_corners());
                 layer.set_cursor_from_name(Some(cursor_for_tool(tool)));
                 layer.queue_draw();
             }
         });
     }
     let color = Rc::new(Cell::new(0xf21f1fffu32));
-    let style_sync = Rc::new(Cell::new(false));
     let apply_selected_color = Rc::new({
         let session = session.clone();
         let selected = selected.clone();
@@ -375,6 +435,50 @@ fn build_draw_panel(
         let session = session.clone();
         let selected = selected.clone();
         let selected_many = selected_many.clone();
+        let style_sync = style_sync.clone();
+        let update = update_history_buttons.clone();
+        let layer = layer.clone();
+        let has_target: Rc<dyn Fn() -> bool> = {
+            let selected = selected.clone();
+            let selected_many = selected_many.clone();
+            Rc::new(move || !selected_many.borrow().is_empty() || selected.get().is_some())
+        };
+        let changed: Rc<dyn Fn()> = Rc::new(move || {
+            update();
+            layer.queue_draw();
+        });
+        // A drag is one undo step, like every other editor slider.
+        super::continuous_edit::bind_scale(
+            &corners,
+            session,
+            super::continuous_edit::ScaleHooks {
+                syncing: style_sync,
+                enabled: has_target,
+                snap: None,
+                changed: changed.clone(),
+                settled: changed,
+                trace: false,
+            },
+            move |r, value| {
+                let value = (value / 100.) as f32;
+                let mut indices = selected_many.borrow().clone();
+                if indices.is_empty() {
+                    indices.extend(selected.get());
+                }
+                for i in &indices {
+                    if let Some(item) = r.drawings.get_mut(*i) {
+                        if item.kind.has_corners() {
+                            item.corner = value;
+                        }
+                    }
+                }
+            },
+        );
+    }
+    {
+        let session = session.clone();
+        let selected = selected.clone();
+        let selected_many = selected_many.clone();
         let opacity = opacity.clone();
         let style_sync = style_sync.clone();
         let update = update_history_buttons.clone();
@@ -415,6 +519,55 @@ fn build_draw_panel(
                 }
             },
         );
+    }
+
+    {
+        let fill = fill.clone();
+        let tools = tools.clone();
+        let width = width.clone();
+        let session = session.clone();
+        let selected = selected.clone();
+        let selected_many = selected_many.clone();
+        let style_sync = style_sync.clone();
+        let update = update_history_buttons.clone();
+        let layer = layer.clone();
+        filled_style.connect_toggled(move |button| {
+            let filled = button.is_active();
+            fill.set(filled);
+            let tool = tools.get();
+            width.set_sensitive(
+                !(filled && is_drawing_tool(tool) && tool_kind(tool).is_closed_shape()),
+            );
+            if style_sync.get() {
+                return;
+            }
+            let mut indices = selected_many.borrow().clone();
+            if indices.is_empty() {
+                indices.extend(selected.get());
+            }
+            let changes =
+                {
+                    let recipe = session.borrow();
+                    indices.iter().any(|i| {
+                        recipe.recipe.drawings.get(*i).is_some_and(|item| {
+                            item.kind.is_closed_shape() && item.filled != filled
+                        })
+                    })
+                };
+            if changes {
+                session.borrow_mut().mutate(|r| {
+                    for i in &indices {
+                        if let Some(item) = r.drawings.get_mut(*i) {
+                            if item.kind.is_closed_shape() {
+                                item.filled = filled;
+                            }
+                        }
+                    }
+                });
+                update();
+                layer.queue_draw();
+            }
+        });
     }
 
     let display = {
@@ -470,8 +623,10 @@ fn build_draw_panel(
         let layer = layer.clone();
         let selected_many = selected_many.clone();
         let arrowheads = arrowheads.clone();
+        let fill = fill.clone();
         let display = display.clone();
         let pen_cursor_position = pen_cursor_position.clone();
+        let corners = corners.clone();
         layer.set_draw_func(move |widget, cr, w, h| {
             let d = display(w as f64, h as f64);
             let (pw, ph) = preview_dimensions.get();
@@ -510,6 +665,12 @@ fn build_draw_panel(
                     },
                     arrow_start: start_head,
                     arrow_end: end_head,
+                    filled: fill.get() && tool_kind(tools.get()).is_closed_shape(),
+                    corner: if tool_kind(tools.get()).has_corners() {
+                        (corners.value() / 100.) as f32
+                    } else {
+                        0.0
+                    },
                 };
                 draw_annotation_on_canvas(cr, &preview, d, pw, ph);
             }
@@ -518,8 +679,7 @@ fn build_draw_panel(
                     let (dx, dy, dw, dh) = d;
                     if cx >= dx && cx <= dx + dw && cy >= dy && cy <= dy + dh {
                         let pen_width = (width.value() as f64 / 1000.).clamp(0.001, 0.04);
-                        let diameter = pen_width * pw.min(ph).max(1) as f64 * dw
-                            / pw.max(1) as f64;
+                        let diameter = pen_width * pw.min(ph).max(1) as f64 * dw / pw.max(1) as f64;
                         draw_pen_cursor(cr, cx, cy, diameter);
                     }
                 }
@@ -678,6 +838,7 @@ fn build_draw_panel(
         let color = color.clone();
         let selected_many = selected_many.clone();
         let select_other_layer = select_other_layer.clone();
+        let corners = corners.clone();
         drag.connect_drag_begin(move |g, x, y| {
             let d = display(layer.width() as f64, layer.height() as f64);
             let (pw, ph) = preview_dimensions.get();
@@ -745,6 +906,16 @@ fn build_draw_panel(
                             width.set_value((item.width * 1000.).clamp(1., 36.) as f64);
                             opacity.set_value((item.opacity * 100.).clamp(5., 100.) as f64);
                             color.set(item.color);
+                            if item.kind.has_corners() {
+                                corners.set_value((item.corner * 100.).clamp(0., 50.) as f64);
+                            }
+                            if item.kind.is_closed_shape() {
+                                if item.filled {
+                                    filled_style.set_active(true);
+                                } else {
+                                    outline_style.set_active(true);
+                                }
+                            }
                             style_sync.set(false);
                             let (mx, my) = item
                                 .points
@@ -916,6 +1087,7 @@ fn build_draw_panel(
         let opacity = opacity.clone();
         let color = color.clone();
         let arrowheads = arrowheads.clone();
+        let fill = fill.clone();
         drag.connect_drag_end(move |_, _, _| {
             if gesture.borrow().handed_off {
                 gesture.replace(DrawGesture::default());
@@ -947,6 +1119,12 @@ fn build_draw_panel(
                         },
                         arrow_start: tool == DrawTool::Arrow && arrow_start,
                         arrow_end: tool == DrawTool::Arrow && arrow_end,
+                        filled: fill.get() && tool_kind(tool).is_closed_shape(),
+                        corner: if tool_kind(tool).has_corners() {
+                            (corners.value() / 100.) as f32
+                        } else {
+                            0.0
+                        },
                     };
                     session.borrow_mut().mutate(|r| r.drawings.push(item));
                     selected.set(Some(session.borrow().recipe.drawings.len() - 1));
@@ -1097,6 +1275,8 @@ fn draw_kind_label(kind: super::model::DrawKind) -> &'static str {
         DrawKind::Rectangle => "Rectangle",
         DrawKind::Ellipse => "Ellipse",
         DrawKind::Highlighter => "Highlighter",
+        DrawKind::Triangle => "Triangle",
+        DrawKind::Hexagon => "Hexagon",
     }
 }
 
@@ -1108,6 +1288,8 @@ fn tool_kind(tool: DrawTool) -> super::model::DrawKind {
         DrawTool::Arrow => Arrow,
         DrawTool::Rectangle => Rectangle,
         DrawTool::Ellipse => Ellipse,
+        DrawTool::Triangle => Triangle,
+        DrawTool::Hexagon => Hexagon,
         DrawTool::Highlighter => Highlighter,
         _ => Pen,
     }
@@ -1129,6 +1311,8 @@ fn is_drawing_tool(tool: DrawTool) -> bool {
             | DrawTool::Arrow
             | DrawTool::Rectangle
             | DrawTool::Ellipse
+            | DrawTool::Triangle
+            | DrawTool::Hexagon
             | DrawTool::Highlighter
     )
 }
@@ -1362,6 +1546,8 @@ mod draw_ui_tests {
             opacity: 1.0,
             arrow_start: false,
             arrow_end: false,
+            filled: false,
+            corner: 0.0,
         };
         let parent = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let session = Rc::new(RefCell::new(EditSession::new(EditRecipe::default())));
@@ -1398,13 +1584,17 @@ mod draw_ui_tests {
         };
         // Draw a stroke, select it, then Undo it (the editor's Undo, Redo and
         // Reset all end in `sync_controls`, which forgets the selection).
-        session.borrow_mut().mutate(|r| r.drawings.push(stroke(0x111111ff)));
+        session
+            .borrow_mut()
+            .mutate(|r| r.drawings.push(stroke(0x111111ff)));
         select_drawing(0);
         assert!(session.borrow_mut().undo());
         forget_selection();
         // A new stroke at the same index was never selected: a colour click
         // sets the pen colour and leaves the stroke alone.
-        session.borrow_mut().mutate(|r| r.drawings.push(stroke(0x222222ff)));
+        session
+            .borrow_mut()
+            .mutate(|r| r.drawings.push(stroke(0x222222ff)));
         swatch.emit_clicked();
         assert_eq!(session.borrow().recipe.drawings[0].color, 0x222222ff);
         delete_selected();
@@ -1439,6 +1629,8 @@ mod draw_ui_tests {
             opacity: 1.0,
             arrow_start: false,
             arrow_end: false,
+            filled: false,
+            corner: 0.0,
         };
         assert!(annotation_intersects_rect(
             &annotation,
@@ -1516,9 +1708,9 @@ fn draw_annotation_on_canvas(
                 }
             }
         }
-        DrawKind::Rectangle => {
-            cr.rectangle(ax, ay, bx - ax, by - ay);
-            let _ = cr.stroke();
+        DrawKind::Rectangle | DrawKind::Triangle | DrawKind::Hexagon => {
+            super::overlays::shape_path(cr, item, (ax, ay), (bx, by));
+            super::overlays::finish_shape(cr, item.filled);
         }
         DrawKind::Ellipse => {
             cr.save().ok();
@@ -1526,7 +1718,7 @@ fn draw_annotation_on_canvas(
             cr.scale((bx - ax).abs().max(0.1) / 2., (by - ay).abs().max(0.1) / 2.);
             cr.arc(0., 0., 1., 0., std::f64::consts::TAU);
             cr.restore().ok();
-            let _ = cr.stroke();
+            super::overlays::finish_shape(cr, item.filled);
         }
     }
     cr.restore().ok();

@@ -425,6 +425,59 @@ where
     image
 }
 
+/// Trace a straight-sided shape spanned by the drag corners `a` and `b`,
+/// rounding each corner by `item.corner` of the shape's shorter side (each
+/// corner at most half its adjacent edge, so curves never overlap).
+pub(crate) fn shape_path(
+    cr: &gtk4::cairo::Context,
+    item: &super::model::DrawAnnotation,
+    a: (f64, f64),
+    b: (f64, f64),
+) {
+    let vertices = item.kind.polygon(a, b).unwrap_or_default();
+    let count = vertices.len();
+    if count < 3 {
+        return;
+    }
+    let radius = item.corner.clamp(0.0, 0.5) as f64 * (b.0 - a.0).abs().min((b.1 - a.1).abs());
+    let toward = |from: (f64, f64), to: (f64, f64)| {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let length = dx.hypot(dy);
+        if length <= f64::EPSILON {
+            return from;
+        }
+        let step = radius.min(length / 2.) / length;
+        (from.0 + dx * step, from.1 + dy * step)
+    };
+    // Quadratic corner with the vertex as control point, written as a cubic.
+    let third = 2. / 3.;
+    for i in 0..count {
+        let vertex = vertices[i];
+        let before = toward(vertex, vertices[(i + count - 1) % count]);
+        let after = toward(vertex, vertices[(i + 1) % count]);
+        if i == 0 {
+            cr.move_to(before.0, before.1);
+        } else {
+            cr.line_to(before.0, before.1);
+        }
+        cr.curve_to(
+            before.0 + (vertex.0 - before.0) * third,
+            before.1 + (vertex.1 - before.1) * third,
+            after.0 + (vertex.0 - after.0) * third,
+            after.1 + (vertex.1 - after.1) * third,
+            after.0,
+            after.1,
+        );
+    }
+    cr.close_path();
+}
+
+/// Fill or outline the current closed path. Shared by the renderer and the
+/// editor's live Draw layer so both paint a shape the same way.
+pub(crate) fn finish_shape(cr: &gtk4::cairo::Context, filled: bool) {
+    let _ = if filled { cr.fill() } else { cr.stroke() };
+}
+
 /// Rasterize vector annotations with Cairo's antialiased paths at the final
 /// output resolution, then source-over blend them into the rendered photo.
 fn composite_drawings<T: RenderChannel>(
@@ -494,14 +547,12 @@ fn composite_drawings<T: RenderChannel>(
                     let _ = cr.stroke();
                 }
             }
-            DrawKind::Rectangle => {
-                cr.rectangle(
-                    x0.min(x1) as f64 * width as f64,
-                    y0.min(y1) as f64 * height as f64,
-                    (x1 - x0).abs() as f64 * width as f64,
-                    (y1 - y0).abs() as f64 * height as f64,
-                );
-                let _ = cr.stroke();
+            DrawKind::Rectangle | DrawKind::Triangle | DrawKind::Hexagon => {
+                let (w, h) = (width as f64, height as f64);
+                let a = (x0 as f64 * w, y0 as f64 * h);
+                let b = (x1 as f64 * w, y1 as f64 * h);
+                shape_path(&cr, item, a, b);
+                finish_shape(&cr, item.filled);
             }
             DrawKind::Ellipse => {
                 let ax = x0 as f64 * width as f64;
@@ -513,7 +564,7 @@ fn composite_drawings<T: RenderChannel>(
                 cr.scale((bx - ax).abs().max(1.) / 2., (by - ay).abs().max(1.) / 2.);
                 cr.arc(0., 0., 1., 0., std::f64::consts::TAU);
                 cr.restore().ok();
-                let _ = cr.stroke();
+                finish_shape(&cr, item.filled);
             }
         }
     }

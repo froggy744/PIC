@@ -19,6 +19,12 @@
     <file alias="icons/scalable/actions/draw-ellipse-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-ellipse-symbolic.svg</file>
     <file alias="icons/draw-ellipse-dark.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-ellipse-dark.svg</file>
     <file alias="icons/draw-ellipse-light.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-ellipse-light.svg</file>
+    <file alias="icons/scalable/actions/draw-triangle-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-triangle-symbolic.svg</file>
+    <file alias="icons/draw-triangle-dark.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-triangle-dark.svg</file>
+    <file alias="icons/draw-triangle-light.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-triangle-light.svg</file>
+    <file alias="icons/scalable/actions/draw-hexagon-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-hexagon-symbolic.svg</file>
+    <file alias="icons/draw-hexagon-dark.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-hexagon-dark.svg</file>
+    <file alias="icons/draw-hexagon-light.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-hexagon-light.svg</file>
     <file alias="icons/scalable/actions/draw-eraser-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-eraser-symbolic.svg</file>
     <file alias="icons/draw-eraser-dark.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-eraser-dark.svg</file>
     <file alias="icons/draw-eraser-light.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/draw-eraser-light.svg</file>

@@ -99,6 +99,8 @@ mod tests {
                 opacity: 1.0,
                 arrow_start: false,
                 arrow_end: false,
+                filled: false,
+                corner: 0.0,
             }],
             ..EditRecipe::default()
         }

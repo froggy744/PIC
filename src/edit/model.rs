@@ -494,6 +494,12 @@ pub struct DrawAnnotation {
     pub opacity: f32,
     pub arrow_start: bool,
     pub arrow_end: bool,
+    /// Closed shapes (rectangle, ellipse, triangle, hexagon) are filled with
+    /// the colour instead of outlined. Ignored by open strokes.
+    pub filled: bool,
+    /// Corner rounding for straight-sided shapes, as a fraction of the
+    /// shape's shorter side (0 = sharp, 0.5 = fully rounded).
+    pub corner: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -504,6 +510,54 @@ pub enum DrawKind {
     Rectangle,
     Ellipse,
     Highlighter,
+    Triangle,
+    Hexagon,
+}
+
+impl DrawKind {
+    /// Straight-sided shapes can have rounded corners.
+    pub fn has_corners(self) -> bool {
+        matches!(
+            self,
+            DrawKind::Rectangle | DrawKind::Triangle | DrawKind::Hexagon
+        )
+    }
+
+    /// Closed shapes can be drawn filled.
+    pub fn is_closed_shape(self) -> bool {
+        matches!(
+            self,
+            DrawKind::Rectangle | DrawKind::Ellipse | DrawKind::Triangle | DrawKind::Hexagon
+        )
+    }
+
+    /// Vertices of a straight-sided shape inscribed in the box spanned by two
+    /// drag corners. Upright regardless of the drag direction. `None` for
+    /// kinds that are not polygons.
+    pub fn polygon(self, a: (f64, f64), b: (f64, f64)) -> Option<Vec<(f64, f64)>> {
+        let (left, right) = (a.0.min(b.0), a.0.max(b.0));
+        let (top, bottom) = (a.1.min(b.1), a.1.max(b.1));
+        let cx = (left + right) / 2.;
+        let quarter = (bottom - top) / 4.;
+        match self {
+            DrawKind::Rectangle => Some(vec![
+                (left, top),
+                (right, top),
+                (right, bottom),
+                (left, bottom),
+            ]),
+            DrawKind::Triangle => Some(vec![(cx, top), (right, bottom), (left, bottom)]),
+            DrawKind::Hexagon => Some(vec![
+                (cx, top),
+                (right, top + quarter),
+                (right, bottom - quarter),
+                (cx, bottom),
+                (left, bottom - quarter),
+                (left, top + quarter),
+            ]),
+            _ => None,
+        }
+    }
 }
 
 /// Move annotations into the cropped image's normalized coordinate space.
@@ -575,6 +629,14 @@ struct DrawWire {
     a: bool,
     #[serde(default)]
     e: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    f: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    r: f32,
+}
+
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
 }
 
 fn decode_draw(value: &str) -> Vec<DrawAnnotation> {
@@ -589,6 +651,8 @@ fn decode_draw(value: &str) -> Vec<DrawAnnotation> {
                 "rect" => DrawKind::Rectangle,
                 "ellipse" => DrawKind::Ellipse,
                 "highlight" => DrawKind::Highlighter,
+                "triangle" => DrawKind::Triangle,
+                "hexagon" => DrawKind::Hexagon,
                 _ => return None,
             };
             if wire.p.len() < 2
@@ -619,6 +683,12 @@ fn decode_draw(value: &str) -> Vec<DrawAnnotation> {
                 },
                 arrow_start: wire.a,
                 arrow_end: wire.e,
+                filled: wire.f,
+                corner: if wire.r.is_finite() {
+                    wire.r.clamp(0.0, 0.5)
+                } else {
+                    0.0
+                },
             })
         })
         .collect()
@@ -635,6 +705,8 @@ fn encode_draw(items: &[DrawAnnotation]) -> String {
                 DrawKind::Rectangle => "rect",
                 DrawKind::Ellipse => "ellipse",
                 DrawKind::Highlighter => "highlight",
+                DrawKind::Triangle => "triangle",
+                DrawKind::Hexagon => "hexagon",
             }
             .into(),
             p: item.points.iter().map(|(x, y)| [*x, *y]).collect(),
@@ -643,6 +715,8 @@ fn encode_draw(items: &[DrawAnnotation]) -> String {
             o: item.opacity,
             a: item.arrow_start,
             e: item.arrow_end,
+            f: item.filled,
+            r: item.corner,
         })
         .collect::<Vec<_>>();
     serde_json::to_string(&wires).unwrap_or_else(|_| "[]".into())
@@ -2397,6 +2471,57 @@ mod tests {
     }
 
     #[test]
+    fn new_shapes_and_fill_round_trip_and_old_drawings_stay_outlined() {
+        let mut recipe = EditRecipe::default();
+        for (kind, filled) in [
+            (DrawKind::Triangle, true),
+            (DrawKind::Hexagon, false),
+            (DrawKind::Rectangle, true),
+        ] {
+            recipe.drawings.push(DrawAnnotation {
+                kind,
+                points: vec![(0.1, 0.1), (0.4, 0.5)],
+                color: 0xff0000ff,
+                width: 0.005,
+                opacity: 1.0,
+                arrow_start: false,
+                arrow_end: false,
+                filled,
+                corner: if filled { 0.25 } else { 0.0 },
+            });
+        }
+        assert_eq!(
+            EditRecipe::decode(&recipe.encode()).drawings,
+            recipe.drawings
+        );
+        let old =
+            decode_draw(r#"[{"k":"rect","p":[[0.1,0.1],[0.4,0.5]],"c":255,"w":0.005,"o":1.0}]"#);
+        assert!(
+            !old[0].filled,
+            "drawings saved before fill existed stay outlined"
+        );
+    }
+
+    #[test]
+    fn shape_polygons_are_upright_in_their_drag_box_whatever_the_drag_direction() {
+        let up = DrawKind::Triangle.polygon((10., 40.), (0., 0.)).unwrap();
+        assert_eq!(up, vec![(5., 0.), (10., 40.), (0., 40.)]);
+        let hex = DrawKind::Hexagon.polygon((0., 0.), (10., 40.)).unwrap();
+        assert_eq!(
+            hex,
+            vec![
+                (5., 0.),
+                (10., 10.),
+                (10., 30.),
+                (5., 40.),
+                (0., 30.),
+                (0., 10.)
+            ]
+        );
+        assert!(DrawKind::Ellipse.polygon((0., 0.), (1., 1.)).is_none());
+    }
+
+    #[test]
     fn reset_all_edits_removes_text_layers() {
         let mut session = EditSession::new(EditRecipe::default());
         session.mutate(|recipe| recipe.text_layers.push(TextLayerSpec::new_default()));
@@ -2444,6 +2569,8 @@ mod tests {
             opacity: 0.63,
             arrow_start: true,
             arrow_end: false,
+            filled: false,
+            corner: 0.0,
         });
         recipe.drawings.push(DrawAnnotation {
             kind: DrawKind::Highlighter,
@@ -2453,6 +2580,8 @@ mod tests {
             opacity: 0.24,
             arrow_start: false,
             arrow_end: false,
+            filled: false,
+            corner: 0.0,
         });
         let encoded = recipe.encode();
         assert!(encoded.contains("|dr="));
@@ -2469,6 +2598,8 @@ mod tests {
             opacity: 1.0,
             arrow_start: false,
             arrow_end: false,
+            filled: false,
+            corner: 0.0,
         }];
         let crop = CropRect {
             left: 0.25,
@@ -2496,6 +2627,8 @@ mod tests {
                 opacity: 1.0,
                 arrow_start: false,
                 arrow_end: false,
+                filled: false,
+                corner: 0.0,
             })
         });
         assert_eq!(session.recipe.drawings.len(), 1);
@@ -2515,6 +2648,8 @@ mod tests {
             opacity: 1.0,
             arrow_start: false,
             arrow_end: false,
+            filled: false,
+            corner: 0.0,
         }];
         remap_drawings_for_rotation(&mut drawings, 90);
         for (actual, expected) in drawings[0].points.iter().zip([(0.7, 0.2), (0.4, 0.8)]) {

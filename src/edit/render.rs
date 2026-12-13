@@ -1985,6 +1985,8 @@ mod tests {
             opacity: 1.0,
             arrow_start: false,
             arrow_end: false,
+            filled: false,
+            corner: 0.0,
         }];
         let original = drawings.clone();
         remap_drawings_for_straighten(&mut drawings, (1200, 800), CropRect::default(), 0.0, 4.0);
@@ -2153,6 +2155,8 @@ mod tests {
             opacity: 1.0,
             arrow_start: false,
             arrow_end: true,
+            filled: false,
+            corner: 0.0,
         });
         let output =
             render_for_export(path.to_str().unwrap(), 0, &recipe.encode(), 160, 100, 0).unwrap();
@@ -2167,6 +2171,108 @@ mod tests {
             image::open(&path).unwrap().to_rgba8(),
             source,
             "export leaves the original image unchanged"
+        );
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn filled_shapes_paint_their_inside_and_outlines_do_not() {
+        let path = std::env::temp_dir().join(format!(
+            "pic-export-filled-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        DynamicImage::ImageRgba8(RgbaImage::from_pixel(160, 100, Rgba([20, 30, 40, 255])))
+            .save(&path)
+            .unwrap();
+        let centre_after = |filled: bool| {
+            let mut recipe = EditRecipe::default();
+            for (kind, points) in [
+                (
+                    super::super::model::DrawKind::Triangle,
+                    vec![(0.05, 0.1), (0.45, 0.9)],
+                ),
+                (
+                    super::super::model::DrawKind::Hexagon,
+                    vec![(0.55, 0.1), (0.95, 0.9)],
+                ),
+            ] {
+                recipe.drawings.push(super::super::model::DrawAnnotation {
+                    kind,
+                    points,
+                    color: 0xff0000ff,
+                    width: 0.01,
+                    opacity: 1.0,
+                    arrow_start: false,
+                    arrow_end: false,
+                    filled,
+                    corner: 0.0,
+                });
+            }
+            let output =
+                render_for_export(path.to_str().unwrap(), 0, &recipe.encode(), 160, 100, 0)
+                    .unwrap();
+            // Triangle centroid sits two thirds down; hexagon centre is mid-box.
+            [output.get_pixel(40, 63).0, output.get_pixel(120, 50).0]
+        };
+        for pixel in centre_after(true) {
+            assert!(
+                pixel[0] > 220 && pixel[1] < 60,
+                "filled shape covers its centre: {pixel:?}"
+            );
+        }
+        for pixel in centre_after(false) {
+            assert!(
+                pixel[0] < 60,
+                "an outline leaves the centre untouched: {pixel:?}"
+            );
+        }
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn rounded_corners_cut_the_shape_corner_but_keep_its_inside() {
+        let path = std::env::temp_dir().join(format!(
+            "pic-export-corner-{}-{}.png",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        DynamicImage::ImageRgba8(RgbaImage::from_pixel(160, 100, Rgba([20, 30, 40, 255])))
+            .save(&path)
+            .unwrap();
+        let render = |corner: f32| {
+            let mut recipe = EditRecipe::default();
+            recipe.drawings.push(super::super::model::DrawAnnotation {
+                kind: super::super::model::DrawKind::Rectangle,
+                points: vec![(0.1, 0.1), (0.9, 0.9)],
+                color: 0xff0000ff,
+                width: 0.01,
+                opacity: 1.0,
+                arrow_start: false,
+                arrow_end: false,
+                filled: true,
+                corner,
+            });
+            render_for_export(path.to_str().unwrap(), 0, &recipe.encode(), 160, 100, 0).unwrap()
+        };
+        let (sharp, rounded) = (render(0.0), render(0.5));
+        assert!(
+            sharp.get_pixel(18, 12).0[0] > 220,
+            "a sharp corner is painted"
+        );
+        assert!(
+            rounded.get_pixel(18, 12).0[0] < 60,
+            "a rounded corner is cut away"
+        );
+        assert!(
+            rounded.get_pixel(80, 50).0[0] > 220,
+            "the inside stays filled"
         );
         std::fs::remove_file(path).ok();
     }

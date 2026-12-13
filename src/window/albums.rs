@@ -23,23 +23,13 @@ fn albums_edited(context: &PhotoActionContext) {
     context.albums.changed(AlbumChange::Edited);
 }
 
-/// A folder was removed: the whole sidebar (folders, counts, whole albums),
-/// then the album surfaces.
+/// A folder was removed: the sidebar's folders and counts, then the album
+/// surfaces (album photos may have gone with it).
 fn refresh_sidebar_after_folder_change(context: &PhotoActionContext) {
     let folders = db::folders(&context.connection.borrow()).unwrap_or_default();
-    let albums = AlbumList::sidebar_albums(&context.connection.borrow());
     let counts = db::sidebar_counts(&context.connection.borrow()).unwrap_or_default();
     if let Some(sidebar) = context.sidebar.borrow().as_ref() {
-        sidebar::refresh(
-            sidebar,
-            &folders,
-            &albums,
-            counts,
-            context.create_album.clone(),
-            context.import_folder.clone(),
-            context.delete_album.clone(),
-            context.on_unavailable.clone(),
-        );
+        sidebar::refresh(sidebar, &folders, counts, context.on_unavailable.clone());
     }
     albums_edited(context);
 }

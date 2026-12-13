@@ -165,21 +165,6 @@ impl OverlayAnchor {
             _ => None,
         }
     }
-
-    #[allow(dead_code)]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::TopLeft => "Top Left",
-            Self::TopCenter => "Top Centre",
-            Self::TopRight => "Top Right",
-            Self::CenterLeft => "Centre Left",
-            Self::Center => "Centre",
-            Self::CenterRight => "Centre Right",
-            Self::BottomLeft => "Bottom Left",
-            Self::BottomCenter => "Bottom Centre",
-            Self::BottomRight => "Bottom Right",
-        }
-    }
 }
 
 /// Horizontal alignment of the lines inside a text layer's bounding box.

@@ -490,9 +490,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let gallery = gallery_for_actions.clone();
         let sidebar = sidebar_for_unavailable.clone();
         let slot = availability_refresh_slot.clone();
-        let create_album = create_album.clone();
-        let import_folder = import_folder.clone();
-        let delete_album = delete_album.clone();
         let filter = filter.clone();
         let search = search_text.clone();
         let sort = sort.clone();
@@ -524,9 +521,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 &gallery,
                 &sidebar,
                 &slot,
-                create_album.clone(),
-                import_folder.clone(),
-                delete_album.clone(),
                 refresh_filtered_gallery,
             );
         })
@@ -597,9 +591,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         compare: Rc::downgrade(&compare),
         front: Rc::downgrade(&front),
         sidebar: sidebar_for_unavailable.clone(),
-        create_album: create_album.clone(),
-        import_folder: import_folder.clone(),
-        delete_album: delete_album.clone(),
         on_unavailable: availability_refresh.clone(),
         navigate_to_folder: navigate_to_folder.clone(),
         open_collage: open_collage.clone(),
@@ -1396,7 +1387,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             } else if !crate::grid::sectioned_folder_view_enabled() {
                 folder_scroll_for_layout.set_child(Some(&gallery_for_folder_view.folder_root));
             }
-            let folder_grid_experiment = crate::grid::folder_gridview_experiment_enabled()
+            let folder_grid_experiment = crate::grid::sectioned_folder_view_enabled()
                 && folder_mode
                 && !folder_sectioned;
             gallery_scroll_stack.set_visible_child_name(
@@ -1960,7 +1951,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     // Publish the current columns during divider dragging too,
                     // so Photos Grid keeps fitting its newly allocated width.
                     gallery_for_resize.update_width(width);
-                } else if crate::grid::folder_gridview_experiment_enabled() {
+                } else if crate::grid::sectioned_folder_view_enabled() {
                     // Gallery v2 has no column-sized Folder row model to
                     // rebuild, so react immediately when the window crosses a
                     // column boundary. Delaying until the width settles leaves
@@ -5843,9 +5834,6 @@ fn start_photo_export_single(
         let folder_cache = folder_cache.clone();
         let gallery = gallery.clone();
         let sidebar_slot = sidebar_for_unavailable.clone();
-        let create_album = create_album.clone();
-        let import_folder = import_folder.clone();
-        let delete_album = delete_album.clone();
         let on_unavailable = availability_refresh.clone();
         let album_list = album_list.clone();
         let filter = filter.clone();
@@ -5905,9 +5893,6 @@ fn start_photo_export_single(
             // Clears the session-only filters (rating, metadata) as startup does.
             let new_settings = library_settings::LibrarySettings::open(&new_connection)?;
             let folders = db::folders(&new_connection).map_err(|error| error.to_string())?;
-            // The sidebar's whole albums; the home is counted after the
-            // rating reset (AlbumChange::LibraryOpened below).
-            let albums = db::albums(&new_connection).map_err(|error| error.to_string())?;
             let counts = db::sidebar_counts(&new_connection).unwrap_or_default();
             let new_session = SessionState::load(&new_connection);
             let new_filter = if counts.photos == 0 {
@@ -5987,16 +5972,8 @@ fn start_photo_export_single(
             apply_gallery_grouping(&gallery, new_filter, new_sort, new_group, true);
             show_photo_list_now(&gallery, switch_list);
             if let Some(sidebar) = sidebar_slot.borrow().as_ref() {
-                sidebar::refresh(
-                    sidebar,
-                    &folders,
-                    &albums,
-                    counts,
-                    create_album.clone(),
-                    import_folder.clone(),
-                    delete_album.clone(),
-                    on_unavailable.clone(),
-                );
+                sidebar::refresh(sidebar, &folders, counts, on_unavailable.clone());
+                sidebar::set_library_name(sidebar, Some(&library.name));
                 sidebar::set_active_filter(sidebar, new_filter);
                 sidebar::apply_visibility(
                     sidebar,
@@ -6006,7 +5983,8 @@ fn start_photo_export_single(
                 sidebar::set_sections_open(sidebar, new_session.sections_open);
             }
             // After the connection swap and the rating reset: nothing counted
-            // for the old library lands, and the home counts the new one.
+            // for the old library lands; the sidebar's album rows and the
+            // home are counted for the new one.
             album_list.changed(AlbumChange::LibraryOpened);
             library_home.reload(library.path.clone());
             main_stack.set_visible_child_name(if new_filter == sidebar::SidebarFilter::Library {

@@ -31,9 +31,9 @@
 | `scripts/` | GUI test harness (`test-gui.sh`, `test-gui-native.sh`, `test-gui-wayland.sh`), packaging (`PIC-build-linux-one-script.sh`; `build-native-packages.sh` repackages an AppImage as deb/rpm/Arch, `test-native-packages.sh` tests them in containers, see `docs/build/linux.md`), native/share/theme tests. |
 | `tests/compact_sidebar_x11_drag.py` | Standalone X11 XTest smoke test for the sidebar divider (small GTK repro, not the app). |
 | `.github/workflows/` | 9 path-scoped workflows (see Section 7). |
-| `docs/` | Feature docs (`THEMES.md`, `GALLERY_V2.md`, `metadata-filters.md`, `experimental-live-gpu.md`, `livegpu-recovery-handoff.md`, `guides/`, `development/`, ...). |
+| `docs/` | Feature docs (`THEMES.md`, `GALLERY_V2.md`, `metadata-filters.md`, `experimental-live-gpu.md`, `guides/`, `development/`, ...). |
 | `errors/`, `examples/`, `screenshots/`, `logo/`, `icon/`, `reports/` | Artifacts/samples, not code. |
-| `audit-themes.md` | Separate theme-specific audit document. |
+| `.deleteme/` | Archived maintainer notes, plans and finished investigations (excluded from packages). |
 
 ## 2. Startup flow
 

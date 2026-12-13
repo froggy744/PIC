@@ -1051,28 +1051,19 @@ pub fn build(
     outer
 }
 
+/// Rebuild the library and folder rows (and Network Shares) from fresh data.
+/// Headings and buttons were wired once in `build`. Album rows are not
+/// touched: the window's Album list is their only writer.
 pub fn refresh(
     scrolled: &gtk::ScrolledWindow,
     folders: &[Folder],
-    albums: &[Album],
     counts: SidebarCounts,
-    on_create_album: Rc<dyn Fn()>,
-    on_import_folder: Rc<dyn Fn()>,
-    on_delete_album: Rc<dyn Fn(i64)>,
     on_unavailable: Rc<dyn Fn()>,
 ) {
-    // The callback parameters stay in the signature for full compatibility
-    // with the existing window submodules. Heading + buttons were wired once
-    // in build(), so refresh only replaces dynamic rows.
-    let _ = (&on_create_album, &on_import_folder);
-
     let Some(state) = sidebar_state(scrolled) else {
         return;
     };
     let Some(library_list) = stored_widget::<gtk::ListBox>(scrolled, LIBRARY_LIST_KEY) else {
-        return;
-    };
-    let Some(album_list) = stored_widget::<gtk::ListBox>(scrolled, ALBUM_LIST_KEY) else {
         return;
     };
     let Some(folder_list) = stored_widget::<gtk::ListBox>(scrolled, FOLDER_LIST_KEY) else {
@@ -1088,9 +1079,6 @@ pub fn refresh(
         &stored_history_clear_callback(scrolled),
         scrolled,
     );
-
-    clear_list(&album_list);
-    populate_albums(&album_list, albums, &on_delete_album);
 
     clear_list(&folder_list);
     populate_folders(&folder_list, folders, &state, &on_unavailable);
@@ -1230,6 +1218,31 @@ pub fn library_count_for_test(scrolled: &gtk::ScrolledWindow, filter: SidebarFil
 
 /// Refresh only album names after an album edit. Avoid rebuilding the folder
 /// tree, which may be receiving progressive scan updates at the same time.
+/// The Library section's heading for the open library: its name in the
+/// headings' capitals, or "LIBRARY" when the name is unknown or blank.
+pub(crate) fn library_heading_text(name: Option<&str>) -> String {
+    match name.map(str::trim) {
+        Some(name) if !name.is_empty() => name.to_uppercase(),
+        _ => "LIBRARY".to_string(),
+    }
+}
+
+/// Show the open library's name as the Library section's heading (at
+/// startup and after a library switch); the full name is its tooltip.
+pub fn set_library_name(scrolled: &gtk::ScrolledWindow, name: Option<&str>) {
+    let Some(heading) = stored_widget::<gtk::Box>(scrolled, LIBRARY_HEADING_KEY) else {
+        return;
+    };
+    let Some(title) = heading
+        .first_child()
+        .and_then(|child| child.downcast::<gtk::Label>().ok())
+    else {
+        return;
+    };
+    title.set_text(&library_heading_text(name));
+    title.set_tooltip_text(name.map(str::trim).filter(|name| !name.is_empty()));
+}
+
 pub fn refresh_album_rows(
     scrolled: &gtk::ScrolledWindow,
     albums: &[Album],

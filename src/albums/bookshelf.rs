@@ -94,6 +94,9 @@ struct BookshelfRuntime {
     selected_theme: Rc<RefCell<Option<BookshelfTheme>>>,
     standard_width: Rc<Cell<i32>>,
     last_standard_width: Rc<Cell<i32>>,
+    /// The albums the home was last given by the Album list, before its
+    /// Type filter and sort: its own controls redraw from these.
+    shown_albums: Rc<RefCell<Vec<Album>>>,
 }
 
 #[derive(Clone)]

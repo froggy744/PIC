@@ -239,12 +239,8 @@ fn refresh_availability_ui(
     gallery: &Rc<RefCell<Weak<grid::Gallery>>>,
     sidebar: &Rc<RefCell<Option<gtk::ScrolledWindow>>>,
     availability_refresh_slot: &Rc<RefCell<Option<Rc<dyn Fn()>>>>,
-    create_album: Rc<dyn Fn()>,
-    import_folder: Rc<dyn Fn()>,
-    delete_album: Rc<dyn Fn(i64)>,
     refresh_filtered_gallery: Rc<dyn Fn()>,
 ) {
-    let _ = connection;
     let generation = AVAILABILITY_GENERATION.fetch_add(1, AtomicOrdering::Relaxed) + 1;
     let gallery_for_result = gallery.borrow().upgrade();
     let previous_folder_availability = folder_cache
@@ -271,8 +267,7 @@ fn refresh_availability_ui(
                 );
                 let order = folder_stream_order(&folders, display_mode);
                 Ok::<_, anyhow::Error>((
-                    updates, order, folders, db::albums(&connection)?,
-                    db::sidebar_counts(&connection)?,
+                    updates, order, folders, db::sidebar_counts(&connection)?,
                 ))
             };
             let initial = collect(&previous_folder_availability)?;
@@ -304,7 +299,7 @@ fn refresh_availability_ui(
         Ok((result_generation, sidebar_data, done)) => {
             if result_generation == AVAILABILITY_GENERATION.load(AtomicOrdering::Relaxed) {
                 match sidebar_data {
-                    Ok((gallery_updates, folder_order, folders, albums, counts)) => {
+                    Ok((gallery_updates, folder_order, folders, counts)) => {
                         if std::env::var_os("PICASA_TRACE").is_some() {
                             eprintln!(
                                 "PICASA_TRACE availability_refresh generation={result_generation} network_done={done} changed_vs_sidebar={} offline_folders={}",
@@ -337,16 +332,7 @@ fn refresh_availability_ui(
                             if let Some(on_unavailable) =
                                 availability_refresh_slot.borrow().as_ref().cloned()
                             {
-                                sidebar::refresh(
-                                    sidebar,
-                                    &folders,
-                                    &albums,
-                                    counts,
-                                    create_album.clone(),
-                                    import_folder.clone(),
-                                    delete_album.clone(),
-                                    on_unavailable,
-                                );
+                                sidebar::refresh(sidebar, &folders, counts, on_unavailable);
                             }
                         }
                     }

@@ -51,7 +51,7 @@ impl Gallery {
                 self.group_title.set_text("");
                 self.group_count.set_text("");
                 self.sectioned_folder.refresh_model();
-            } else if crate::grid::folder_gridview_experiment_enabled() {
+            } else if crate::grid::sectioned_folder_view_enabled() {
                 self.update_group_header_for_scroll(self.last_scroll_y.get());
             } else {
                 self.group_header.set_visible(false);
@@ -87,7 +87,7 @@ impl Gallery {
             self.sectioned_folder.refresh_model();
         }
         if mode == GroupMode::Folder
-            && crate::grid::folder_gridview_experiment_enabled()
+            && crate::grid::sectioned_folder_view_enabled()
             && !crate::grid::sectioned_folder_view_enabled()
         {
             self.update_group_header_for_scroll(self.last_scroll_y.get());
@@ -116,7 +116,7 @@ impl Gallery {
         let mode = self.group_mode.get();
         if mode == GroupMode::Folder
             && (crate::grid::sectioned_folder_view_enabled()
-                || !crate::grid::folder_gridview_experiment_enabled())
+                || !crate::grid::sectioned_folder_view_enabled())
         {
             return;
         }
@@ -135,7 +135,7 @@ impl Gallery {
             return self.sectioned_folder.photo_for_scroll_position(scroll_y);
         }
         if self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::folder_gridview_experiment_enabled()
+            && !crate::grid::sectioned_folder_view_enabled()
         {
             return self.photo_for_visible_folder_row();
         }
@@ -211,14 +211,14 @@ impl Gallery {
         if mode == GroupMode::Folder {
             if crate::grid::sectioned_folder_view_enabled() {
                 self.sectioned_folder.refresh_model();
-            } else if crate::grid::folder_gridview_experiment_enabled() {
+            } else if crate::grid::sectioned_folder_view_enabled() {
                 self.update_group_header_for_scroll(self.last_scroll_y.get());
             }
         }
     }
 
     fn rebuild_folder_rows(&self) {
-        if crate::grid::folder_gridview_experiment_enabled() {
+        if crate::grid::sectioned_folder_view_enabled() {
             // Flat-model Folder renderers (the sectioned surface and the old
             // GridView experiment) never rebuild row membership on zoom.
             if crate::grid::sectioned_folder_view_enabled() {
@@ -270,7 +270,7 @@ impl Gallery {
             return false;
         };
         if cache.columns != self.current_columns.get()
-            && !crate::grid::folder_gridview_experiment_enabled()
+            && !crate::grid::sectioned_folder_view_enabled()
         {
             if std::env::var_os("PICASA_TRACE").is_some() { eprintln!("PIC_NAV folder_cache_restore result=reject reason=current_columns_mismatch cached={} current={}", cache.columns, self.current_columns.get()); }
             return false;
@@ -288,7 +288,7 @@ impl Gallery {
             return false;
         };
         if (cache.columns != self.current_columns.get()
-            && !crate::grid::folder_gridview_experiment_enabled())
+            && !crate::grid::sectioned_folder_view_enabled())
             || cache.order != *self.folder_order.borrow()
         {
             return false;

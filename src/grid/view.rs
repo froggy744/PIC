@@ -1399,7 +1399,7 @@ impl Gallery {
         let sectioned_folder_mode =
             folder_mode && crate::grid::sectioned_folder_view_enabled();
         let folder_list_mode =
-            folder_mode && !sectioned_folder_mode && !crate::grid::folder_gridview_experiment_enabled();
+            folder_mode && !sectioned_folder_mode && !crate::grid::sectioned_folder_view_enabled();
         let sectioned_resize_anchor = if sectioned_folder_mode && !tile_size_changed {
             self.sectioned_folder.capture_center_anchor()
         } else {

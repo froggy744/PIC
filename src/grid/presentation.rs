@@ -104,7 +104,7 @@ impl Gallery {
             GalleryScroller::Photos => {
                 let folder_surface_active = folder_mode
                     && (crate::grid::sectioned_folder_view_enabled()
-                        || !crate::grid::folder_gridview_experiment_enabled());
+                        || !crate::grid::sectioned_folder_view_enabled());
                 (!folder_surface_active && self.root.height() > 0)
                     .then(|| self.root.clone().upcast())
             }

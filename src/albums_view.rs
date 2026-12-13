@@ -785,6 +785,62 @@ mod tests {
         assert_eq!(names(&reopened), ["Trips"]);
     }
 
+    /// The Albums home's own controls (Type, Layout, Sort, Size) only change
+    /// how it shows the list the Album list last gave it: counts narrowed by
+    /// the browse scope stay narrowed, and nothing is reread from the library.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn home_controls_redraw_the_list_they_were_given() {
+        gtk::init().unwrap();
+        crate::register_bundled_icons();
+        let directory = std::env::temp_dir().join(format!(
+            "pic-home-controls-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let connection = Rc::new(RefCell::new(
+            db::open(&directory.join("library.db")).unwrap(),
+        ));
+        let trips = db::create_album(&connection.borrow(), "Trips").unwrap();
+        db::create_album(&connection.borrow(), "Not in scope").unwrap();
+        // As counted under a browse scope: one album, one matching photo.
+        let mut scoped = trips;
+        scoped.photo_count = 1;
+        let view = build(
+            &[scoped],
+            connection.clone(),
+            100,
+            Rc::new(|_| {}),
+            Rc::new(|| {}),
+            Rc::new(|| {}),
+        );
+        let shown = |view: &gtk::ScrolledWindow| {
+            let texts = |class| {
+                let mut found = Vec::new();
+                widgets_with_class(view.upcast_ref(), class, &mut found);
+                found
+                    .into_iter()
+                    .map(|w| w.downcast::<gtk::Label>().unwrap().text().to_string())
+                    .collect::<Vec<_>>()
+            };
+            (texts("album-name"), texts("album-photo-count"))
+        };
+        let given = (vec!["Trips".to_string()], vec!["1 photo".to_string()]);
+        assert_eq!(shown(&view), given);
+        for class in ["albums-sort", "albums-type", "albums-layout"] {
+            let control = find_descendant_with_css_class(view.upcast_ref(), class)
+                .unwrap()
+                .downcast::<gtk::DropDown>()
+                .unwrap();
+            control.set_selected(if control.selected() == 0 { 1 } else { 0 });
+            control.set_selected(0);
+            assert_eq!(shown(&view), given, "after changing {class}");
+        }
+    }
+
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
     fn standard_index_controls_preserve_size_and_sort_after_refresh() {

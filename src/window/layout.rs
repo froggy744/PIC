@@ -735,6 +735,10 @@
     sidebar_for_unavailable.replace(Some(sidebar.clone()));
     sidebar_selection_slot.replace(Some(sidebar.clone()));
     sidebar::set_active_filter(&sidebar, filter.get());
+    sidebar::set_library_name(
+        &sidebar,
+        db::active_library().ok().map(|library| library.name).as_deref(),
+    );
 
     // Sidebar folder tracking is intentionally click-driven. Passive gallery
     // scrolling must never move the sidebar or probe the visible folder. A

@@ -115,10 +115,6 @@ pub(crate) fn sectioned_folder_view_enabled() -> bool {
     !std::env::var("PICASA_LEGACY_FOLDER_LIST").is_ok_and(|value| value == "1")
 }
 
-pub(crate) fn folder_gridview_experiment_enabled() -> bool {
-    !std::env::var("PICASA_LEGACY_FOLDER_LIST").is_ok_and(|value| value == "1")
-}
-
 pub(crate) fn nearest_zoom_level(width: i32) -> i32 {
     let mut best = ZOOM_LEVELS[0];
     for level in ZOOM_LEVELS {

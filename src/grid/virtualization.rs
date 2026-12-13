@@ -370,7 +370,7 @@ impl Gallery {
         let folder_mode = self.group_mode.get() == GroupMode::Folder;
         if self.using_virtual_photo_surface() {
             self.folder_sectioned_root.clone().upcast()
-        } else if folder_mode && !crate::grid::folder_gridview_experiment_enabled() {
+        } else if folder_mode && !crate::grid::sectioned_folder_view_enabled() {
             self.folder_root.clone().upcast()
         } else {
             self.root.clone().upcast()
@@ -387,7 +387,7 @@ impl Gallery {
         let folder_mode = self.group_mode.get() == GroupMode::Folder;
         if folder_mode
             && !crate::grid::sectioned_folder_view_enabled()
-            && !crate::grid::folder_gridview_experiment_enabled()
+            && !crate::grid::sectioned_folder_view_enabled()
         {
             // The legacy Folder ListView keeps its existing exact-row reframe
             // path. Do not mix the new GridView/SectionedFolder anchor into it.
@@ -481,7 +481,7 @@ impl Gallery {
                     kind: ZoomAnchorKind::ViewportCenter,
                 });
         }
-        if folder_mode && !crate::grid::folder_gridview_experiment_enabled() {
+        if folder_mode && !crate::grid::sectioned_folder_view_enabled() {
             return None;
         }
 
@@ -571,7 +571,7 @@ impl Gallery {
         let folder_mode = self.group_mode.get() == GroupMode::Folder;
         if folder_mode
             && (crate::grid::sectioned_folder_view_enabled()
-                || !crate::grid::folder_gridview_experiment_enabled())
+                || !crate::grid::sectioned_folder_view_enabled())
         {
             return;
         }
@@ -772,7 +772,7 @@ impl Gallery {
         let folder_sectioned_mode = self.using_virtual_photo_surface();
         let folder_list_mode = self.group_mode.get() == GroupMode::Folder
             && !folder_sectioned_mode
-            && !crate::grid::folder_gridview_experiment_enabled();
+            && !crate::grid::sectioned_folder_view_enabled();
         if folder_sectioned_mode {
             self.folder_sectioned_root.width()
         } else if folder_list_mode {
@@ -1105,7 +1105,7 @@ impl Gallery {
         // The legacy Folder ListView still has model rows whose membership is
         // tied to the column count. Keep that fallback on its existing exact
         // row-reframe path.
-        if folder_mode && !crate::grid::folder_gridview_experiment_enabled() {
+        if folder_mode && !crate::grid::sectioned_folder_view_enabled() {
             self.apply_tile_size(target_width, true);
             return;
         }
@@ -1211,7 +1211,7 @@ impl Gallery {
         let sectioned_folder_mode = folder_mode && crate::grid::sectioned_folder_view_enabled();
         let folder_list_mode = folder_mode
             && !sectioned_folder_mode
-            && !crate::grid::folder_gridview_experiment_enabled();
+            && !crate::grid::sectioned_folder_view_enabled();
         let sectioned_anchor = if sectioned_folder_mode {
             self.stable_zoom_anchor
                 .get()
@@ -1313,7 +1313,7 @@ impl Gallery {
             return self.wall_apply_cached();
         }
         if self.group_mode.get() != GroupMode::Folder
-            || crate::grid::folder_gridview_experiment_enabled()
+            || crate::grid::sectioned_folder_view_enabled()
             || self.folder_root.height() <= 0
         {
             return 0;
@@ -1368,7 +1368,7 @@ impl Gallery {
         if budget == 0
             || (self.group_mode.get() == GroupMode::Folder
                 && (crate::grid::sectioned_folder_view_enabled()
-                    || !crate::grid::folder_gridview_experiment_enabled()))
+                    || !crate::grid::sectioned_folder_view_enabled()))
         {
             return 0;
         }
@@ -1476,7 +1476,7 @@ impl Gallery {
         }
         if (self.group_mode.get() == GroupMode::Folder
             && (crate::grid::sectioned_folder_view_enabled()
-                || !crate::grid::folder_gridview_experiment_enabled()))
+                || !crate::grid::sectioned_folder_view_enabled()))
             || self.root.height() <= 0
         {
             return 0;
@@ -2337,7 +2337,7 @@ impl Gallery {
                             &group_date,
                             &group_ranges,
                         );
-                        if !crate::grid::folder_gridview_experiment_enabled() {
+                        if !crate::grid::sectioned_folder_view_enabled() {
                             rebuild_folder_rows_for(
                                 &current_photos,
                                 &group_ranges,
@@ -2431,7 +2431,7 @@ impl Gallery {
 
             if end >= photos.len() {
                 if group_mode.get() == GroupMode::Folder {
-                    if !crate::grid::folder_gridview_experiment_enabled() {
+                    if !crate::grid::sectioned_folder_view_enabled() {
                         rebuild_folder_rows_for(
                             &current_photos,
                             &group_ranges,
@@ -2456,7 +2456,7 @@ impl Gallery {
                         group_title.set_text("");
                         group_count.set_text("");
                         sectioned_folder.refresh_model();
-                    } else if crate::grid::folder_gridview_experiment_enabled() {
+                    } else if crate::grid::sectioned_folder_view_enabled() {
                         update_group_header_for_index_for(
                             &group_mode,
                             &group_ranges,

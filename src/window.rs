@@ -563,9 +563,6 @@ struct PhotoActionContext {
     /// Which surface is in front (`FrontSurface::current`).
     front: Weak<FrontSurface>,
     sidebar: Rc<RefCell<Option<gtk::ScrolledWindow>>>,
-    create_album: Rc<dyn Fn()>,
-    import_folder: Rc<dyn Fn()>,
-    delete_album: Rc<dyn Fn(i64)>,
     on_unavailable: Rc<dyn Fn()>,
     /// The one owner of the album surfaces (sidebar rows, Albums home).
     albums: Rc<AlbumList>,
@@ -606,9 +603,6 @@ impl PhotoActionContext {
             compare: Weak::new(),
             front: Weak::new(),
             sidebar: Rc::new(RefCell::new(None)),
-            create_album: Rc::new(|| {}),
-            import_folder: Rc::new(|| {}),
-            delete_album: Rc::new(|_| {}),
             on_unavailable: Rc::new(|| {}),
             albums: AlbumList::new(
                 connection.clone(),

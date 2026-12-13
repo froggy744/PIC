@@ -287,7 +287,7 @@ impl Gallery {
             return self.sectioned_folder.scroll_position();
         }
         let folder_list_mode = self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::folder_gridview_experiment_enabled();
+            && !crate::grid::sectioned_folder_view_enabled();
         let adjustment = if folder_list_mode {
             self.folder_root.vadjustment()
         } else {
@@ -307,7 +307,7 @@ impl Gallery {
             return self.sectioned_folder.viewport_center_photo();
         }
         let folder_list_mode = self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::folder_gridview_experiment_enabled();
+            && !crate::grid::sectioned_folder_view_enabled();
         let root: gtk::Widget = if folder_list_mode {
             self.folder_root.clone().upcast()
         } else {
@@ -881,7 +881,7 @@ impl Gallery {
             return true;
         }
         let folder_list_mode = self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::folder_gridview_experiment_enabled();
+            && !crate::grid::sectioned_folder_view_enabled();
         let folder_row = folder_list_mode
             .then(|| self.folder_row_index_for_photo(photo_id))
             .flatten();
@@ -1063,7 +1063,7 @@ impl Gallery {
             return;
         }
         let folder_list_mode = self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::folder_gridview_experiment_enabled();
+            && !crate::grid::sectioned_folder_view_enabled();
         let folder_row = folder_list_mode
             .then(|| self.folder_row_index_for_photo(photo_id))
             .flatten();
@@ -1116,7 +1116,7 @@ impl Gallery {
             return;
         }
         let folder_list_mode = self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::folder_gridview_experiment_enabled();
+            && !crate::grid::sectioned_folder_view_enabled();
         let folder_row = folder_list_mode
             .then(|| self.folder_row_index_for_photo(photo_id))
             .flatten();
@@ -1450,7 +1450,7 @@ impl Gallery {
         if self.using_virtual_photo_surface() {
             self.folder_sectioned_root.grab_focus();
         } else if self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::folder_gridview_experiment_enabled()
+            && !crate::grid::sectioned_folder_view_enabled()
         {
             self.folder_root.grab_focus();
         } else {
@@ -1465,7 +1465,7 @@ impl Gallery {
         if self.using_virtual_photo_surface() {
             self.folder_sectioned_root.clone().upcast()
         } else if self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::folder_gridview_experiment_enabled()
+            && !crate::grid::sectioned_folder_view_enabled()
         {
             self.folder_root.clone().upcast()
         } else {
@@ -1592,7 +1592,7 @@ impl Gallery {
                 return revealed;
             }
             if self.group_mode.get() == GroupMode::Folder
-                && !crate::grid::folder_gridview_experiment_enabled()
+                && !crate::grid::sectioned_folder_view_enabled()
             {
                 // The backing store is filled progressively, but the Folder
                 // ListView rows are only built once the whole stream is ready.
@@ -1723,7 +1723,7 @@ impl Gallery {
                 .scroll_to_index_smooth(photo_position as u32, true);
         }
         if self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::folder_gridview_experiment_enabled()
+            && !crate::grid::sectioned_folder_view_enabled()
         {
             let Some(row) = self.folder_header_row_for_target(folder_id) else {
                 return false;

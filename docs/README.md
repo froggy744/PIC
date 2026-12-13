@@ -22,7 +22,7 @@ Welcome to the PIC user guides. Start with **[Getting started](guides/getting-st
 
 ## V1 documentation notes
 
-- [V1 screenshot gallery and videos](../screenshots/README.md) · [Documentation checklist](v1-documentation-checklist.md).
+- [V1 screenshot gallery and videos](../screenshots/README.md).
 - Older captures are archived in `screenshots/rc` for release history.
 - Names and placement of controls can vary by theme and context.
 - Edit recipes, ratings, albums and other catalogue metadata are stored in PIC; originals remain in their existing locations for normal library operations.

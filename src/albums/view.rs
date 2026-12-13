@@ -194,6 +194,7 @@ fn build_inner(
         selected_theme: Rc::new(RefCell::new(None)),
         standard_width: Rc::new(Cell::new(0)),
         last_standard_width: Rc::new(Cell::new(0)),
+        shown_albums: Rc::new(RefCell::new(Vec::new())),
     };
     unsafe {
         scrolled.set_data(BOOKSHELF_RUNTIME_KEY, bookshelf_runtime.clone());
@@ -208,6 +209,7 @@ fn build_inner(
         let connection = connection.clone();
         let on_album = on_album.clone();
         let changed = on_appearance_changed.clone();
+        let shown = bookshelf_runtime.shown_albums.clone();
         layout.connect_selected_notify(move |choice| {
             let chosen = settings::AlbumLayout::from_index(choice.selected());
             if settings::album_layout(&connection.borrow()) != chosen {
@@ -217,7 +219,7 @@ fn build_inner(
                 }
             }
             if let Some(view) = weak_view.upgrade() {
-                let albums = db::albums(&connection.borrow()).unwrap_or_default();
+                let albums = shown.borrow().clone();
                 refresh(&view, &albums, connection.clone(), thumbnail_width,
                     on_album.clone(), changed.clone());
             }
@@ -228,6 +230,7 @@ fn build_inner(
         let connection = connection.clone();
         let on_album = on_album.clone();
         let changed = on_appearance_changed.clone();
+        let shown = bookshelf_runtime.shown_albums.clone();
         control.connect_selected_notify(move |control| {
             if let Err(error) =
                 db::set_setting(&connection.borrow(), key, &control.selected().to_string())
@@ -236,7 +239,7 @@ fn build_inner(
                 return;
             }
             if let Some(view) = weak_view.upgrade() {
-                let albums = db::albums(&connection.borrow()).unwrap_or_default();
+                let albums = shown.borrow().clone();
                 refresh(
                     &view,
                     &albums,
@@ -557,6 +560,7 @@ fn populate(
     }
     clear_bookshelf_layout(bookshelf_runtime);
     bookshelf_runtime.selected_theme.replace(None);
+    bookshelf_runtime.shown_albums.replace(albums.to_vec());
 
     let any_albums = !albums.is_empty();
     let kind = index_setting(&connection.borrow(), ALBUM_TYPE_KEY, 0, 2);

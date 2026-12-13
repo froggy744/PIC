@@ -3,6 +3,14 @@ use super::section_layout::divider_gestures;
 use super::*;
 
 #[test]
+fn library_heading_names_the_open_library() {
+    assert_eq!(library_heading_text(Some("Walk")), "WALK");
+    assert_eq!(library_heading_text(Some("  Spar Ladies ")), "SPAR LADIES");
+    assert_eq!(library_heading_text(Some("   ")), "LIBRARY");
+    assert_eq!(library_heading_text(None), "LIBRARY");
+}
+
+#[test]
 #[ignore = "requires a GTK display; run under xvfb-run"]
 fn bundled_album_icon_is_available_as_symbolic() {
     gtk::init().unwrap();

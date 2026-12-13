@@ -1002,6 +1002,13 @@ fn collect_files_filtered(
             // must not abort the whole import; only the root is fatal.
             Err(error) if parent_path.is_some() => {
                 eprintln!("WARNING: skipping unreadable folder {folder_path}: {error}");
+                send(
+                    events,
+                    ScanEvent::Failed {
+                        path: PathBuf::from(&folder_path),
+                        error: format!("Folder could not be read and was skipped: {error}"),
+                    },
+                );
                 continue;
             }
             Err(error) => {
@@ -2194,13 +2201,24 @@ mod tests {
         fs::write(root.join("photo.jpg"), []).unwrap();
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o311)).unwrap();
 
-        let result = collect_files(&gio::File::for_path(&root), None, &ScanControl::default());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let result = collect_files(
+            &gio::File::for_path(&root),
+            Some(&sender),
+            &ScanControl::default(),
+        );
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
         let _ = fs::remove_dir_all(&root);
+        drop(sender);
 
         let (files, folders) = result.unwrap();
         assert_eq!(files.len(), 1);
         assert!(!folders.iter().any(|(path, _)| path.ends_with("locked")));
+        // The skipped folder appears in the import log.
+        assert!(receiver.into_iter().any(|event| matches!(
+            event,
+            ScanEvent::Failed { path, error } if path == locked && error.contains("skipped")
+        )));
     }
 
     #[test]

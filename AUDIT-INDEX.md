@@ -126,6 +126,7 @@
 | `print.rs` | 1308 | Print dialog + page layout (size presets, extras, oriented paper). | `edit::render` |
 | `navigation.rs` | 972 | Navigation helpers: wheel glide, sidebar crossfade, destination planning, search focus. | `sidebar`, `grid` |
 | `immersive.rs` | 816 | Immersive (chrome-hidden) mode; **`include!`d inside `build.rs`** after the live widgets exist. Presentation-only: chrome edges are `gtk::Revealer` overlays over the gallery, so revealing never reflows Honeycomb/Photo Wall cells. State cells (`immersive_active`, `immersive_sidebar_shown`, toggle/reveal slots) live in `build.rs`. | `window/build.rs` |
+| `screenshot.rs` | 221 | Linux InfoBar screenshot action, timer, PNG publication and opening the capture in Draw. `screenshot/portal.rs` handles the interactive desktop request. `screenshot/tests.rs` covers watcher rescans and the GTK workflow with a private portal. | `scanner::index_saved_photo`, `edit::export_batch::publish_export`, `window/build.rs`, `scripts/README-gui-tests.md` |
 | `local_import.rs` | 44 | Explicit local folder import: registers the root and authorizes one scan (`queue_local_import`). | `db`, `window/build.rs` |
 | `operation_progress.rs` | 501 | `OperationProgressUi` - status row (scan/export/import progress). | `window/build.rs` |
 | `availability.rs` | 331 | Folder availability probes, unmount dialogs, thumbnail recovery triggers. | `source.rs`, `thumbnail`, `db` |

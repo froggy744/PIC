@@ -3149,12 +3149,31 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     }
 
     let smart_edit_context = action_context.clone();
+    let show_draw = {
+        let editor = edit_editor.clone();
+        Rc::new(move || {
+            if let Ok(editor) = editor.try_borrow() {
+                if let Some(editor) = editor.as_ref() {
+                    editor.show_draw();
+                }
+            }
+        })
+    };
+    let open_draw: Rc<dyn Fn(i64)> = {
+        let open_edit = open_edit.clone();
+        let show_draw = show_draw.clone();
+        Rc::new(move |id| {
+            open_edit(id);
+            show_draw();
+        })
+    };
     // InfoBar Draw: open the editor straight on its Draw tab. In the editor
     // it switches to Draw, or closes like Edit when Draw is already showing.
     {
         let edit_editor = edit_editor.clone();
         let front = front.clone();
-        let open_edit = open_edit.clone();
+        let open_draw = open_draw.clone();
+        let show_draw = show_draw.clone();
         let info_weak = Rc::downgrade(&info);
         info.draw.connect_clicked(move |_| {
             // Collage photos use the collage editor's own Edit Photo action.
@@ -3162,13 +3181,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 return;
             }
             let Some(info) = info_weak.upgrade() else { return };
-            let show_draw = || {
-                if let Ok(editor) = edit_editor.try_borrow() {
-                    if let Some(editor) = editor.as_ref() {
-                        editor.show_draw();
-                    }
-                }
-            };
             if front.current() == Front::Editor {
                 let draw_showing = edit_editor
                     .try_borrow()
@@ -3186,8 +3198,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             // synchronously and may trigger InfoBar events.
             let photo_id = info.shown_photo().map(|photo| photo.id());
             if let Some(id) = photo_id {
-                open_edit(id);
-                show_draw();
+                open_draw(id);
             }
         });
     }
@@ -4818,6 +4829,8 @@ fn start_photo_export_single(
         });
     }
     let (refresh, metadata_panel) = include!("toolbar.rs");
+    #[cfg(target_os = "linux")]
+    screenshot::install(action_context.clone(), rebuild_folder_watches.clone(), open_draw);
     metadata_panel.set_operation_progress(operation_progress.clone());
     // Suppress the metadata bar while viewing a photo and restore its prior
     // mode (individual filters or ALL columns) when returning to the grid.

@@ -821,6 +821,34 @@ fn root_is_available(root: &str) -> bool {
     }
 }
 
+/// Index one newly saved image without scanning its siblings. Share the scan
+/// lock so a scan with an older directory listing cannot prune the new row.
+#[cfg(target_os = "linux")]
+pub(crate) fn index_saved_photo(database: &Path, path: &Path) -> Result<i64> {
+    let folder = path
+        .parent()
+        .and_then(Path::to_str)
+        .context("Invalid folder")?;
+    let name = path.to_str().context("Invalid photo path")?;
+    let info = crate::source::file(name).query_info(
+        "time::modified,standard::size",
+        gio::FileQueryInfoFlags::NONE,
+        gio::Cancellable::NONE,
+    )?;
+    let metadata = read_metadata(name, &info)?;
+    let _guard = acquire_scan_lock(SCAN_LOCK.get_or_init(|| Mutex::new(())));
+    let mut connection = db::open_existing(database)?;
+    let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    anyhow::ensure!(
+        !db::path_is_excluded(name, &db::excluded_folders(&tx)?),
+        "The destination is excluded from this library"
+    );
+    let folder_id = db::insert_folder(&tx, folder)?;
+    let id = db::upsert_photo(&tx, path, Some(folder_id), &metadata)?;
+    tx.commit()?;
+    Ok(id)
+}
+
 pub fn spawn_scan_mode(
     root: String,
     database: PathBuf,

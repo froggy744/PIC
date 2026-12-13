@@ -30,6 +30,8 @@ use workspace_session_widgets::{Workspace, WorkspaceParts};
 mod date_browser;
 mod local_import;
 mod photo_layout;
+#[cfg(target_os = "linux")]
+mod screenshot;
 use photo_layout::{clear_saved_layouts, restore_section_layout, save_section_layout};
 
 mod layout_settle;

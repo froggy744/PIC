@@ -80,3 +80,25 @@ xvfb-run -a -s "-screen 0 1920x1080x24" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 G
 - Keep `-u WAYLAND_DISPLAY GDK_BACKEND=x11`: on a Wayland session GTK otherwise ignores Xvfb and opens the test windows on the real desktop.
 - Real-photo tests need `PIC_TEST_EDIT_REFERENCE=/path/to/original`.
 - `tests/compact_sidebar_x11_drag.py` is a standalone Python X11 drag repro; run it under Xvfb only.
+
+### Interactive screenshot
+
+The screenshot test starts a private D-Bus session and simulates a portal
+that replies before the method returns. Give it fresh directories for the
+library, Pictures and GTK settings. Run it alone from the repository root.
+
+```sh
+shot_dir=$(mktemp -d) || exit 1
+env PIC_SCREENSHOT_TEST_DIR="$shot_dir" XDG_CONFIG_HOME="$shot_dir/config" \
+    XDG_DATA_HOME="$shot_dir/data" XDG_CACHE_HOME="$shot_dir/cache" \
+    xvfb-run -a -s "-screen 0 1920x1080x24" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 GSK_RENDERER=cairo cargo test --locked interactive_screenshot_window -- --ignored --test-threads=1
+```
+
+For a real Fedora GNOME Wayland check, use a test library and open
+**More photo actions > Take Screenshot...**. Try Now and the 3, 5 and 10 second
+timers. Confirm PIC disappears before the desktop picker opens. Try screen,
+window and area selection, then Escape. Check that cancellation restores PIC
+silently and that success opens the captured PNG with Draw active. Check the
+dimensions on a scaled display, then close the editor and verify one library
+entry after a watched-folder refresh. Repeat with the AppImage and check the
+camera icon and the pinned action under **Customise toolbar**.

@@ -374,7 +374,11 @@ fn staging_export_path(destination: &Path) -> Result<PathBuf> {
 /// Publish a fully encoded sibling temporary file without ever replacing an
 /// existing destination. Linux's renameat2(NOREPLACE) makes the operation
 /// atomic even if another PIC process races us to the same filename.
-fn publish_export(staging: &Path, destination: &Path, replace_existing: bool) -> Result<()> {
+pub(crate) fn publish_export(
+    staging: &Path,
+    destination: &Path,
+    replace_existing: bool,
+) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
         use std::ffi::CString;

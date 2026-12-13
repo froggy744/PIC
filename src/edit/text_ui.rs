@@ -1,6 +1,105 @@
 // Editor fragment included by editor.rs. Provides the Text panel tab for
 // creating and editing text layers.
 
+// Shared by the list, canvas and formatting controls. Keep the last
+// selected layer as the reference for the sliders.
+#[derive(Default)]
+struct TextSelection {
+    indices: RefCell<Vec<usize>>,
+    order: RefCell<Vec<String>>,
+}
+
+impl TextSelection {
+    fn get(&self) -> Option<usize> {
+        self.indices.borrow().last().copied()
+    }
+
+    fn set(&self, index: Option<usize>) {
+        self.indices.replace(index.into_iter().collect());
+    }
+
+    // A deletion or history jump can put a different layer at the same index.
+    fn reconcile(&self, layers: &[TextLayerSpec]) {
+        let mut order = self.order.borrow_mut();
+        if order.iter().eq(layers.iter().map(|layer| &layer.id)) {
+            return;
+        }
+        let mut indices = self.indices.borrow_mut();
+        let added = indices.len() == 1 && indices[0] >= order.len() && indices[0] < layers.len();
+        if !added {
+            *indices = indices.iter().filter_map(|&index| {
+                let id = order.get(index)?;
+                layers.iter().position(|layer| &layer.id == id)
+            }).collect();
+        }
+        if indices.is_empty() && !layers.is_empty() {
+            indices.push(0);
+        }
+        *order = layers.iter().map(|layer| layer.id.clone()).collect();
+    }
+
+    fn multiple(&self) -> bool {
+        self.indices.borrow().len() > 1
+    }
+
+    fn pick(&self, index: usize, additive: bool) {
+        let mut indices = self.indices.borrow_mut();
+        if !additive && !indices.contains(&index) {
+            indices.clear();
+        }
+        indices.retain(|i| *i != index);
+        indices.push(index);
+    }
+
+    fn select_box(
+        &self,
+        layers: &[TextLayerSpec],
+        dims: (i32, i32),
+        start: (f32, f32),
+        end: (f32, f32),
+        additive: bool,
+    ) {
+        if !additive {
+            self.set(None);
+        }
+        for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| layer.visible) {
+            let Some(rect) = text_norm_rect(layer, dims.0 as f32, dims.1 as f32) else {
+                continue;
+            };
+            if rect.left <= start.0.max(end.0) && rect.left + rect.width >= start.0.min(end.0)
+                && rect.top <= start.1.max(end.1) && rect.top + rect.height >= start.1.min(end.1)
+            {
+                self.pick(index, true);
+            }
+        }
+    }
+
+    fn delete_selected(&self, session: &mut EditSession) -> bool {
+        let mut indices = self.indices.take();
+        if indices.is_empty() {
+            return false;
+        }
+        indices.sort_unstable();
+        session.mutate(|recipe| {
+            for index in indices.into_iter().rev() {
+                recipe.text_layers.remove(index);
+            }
+        });
+        self.reconcile(&session.recipe.text_layers);
+        // Key repeat must never delete an unselected neighbour.
+        self.set(None);
+        true
+    }
+
+    fn apply(&self, recipe: &mut EditRecipe, mut edit: impl FnMut(&mut TextLayerSpec)) {
+        for &index in self.indices.borrow().iter() {
+            if let Some(layer) = recipe.text_layers.get_mut(index) {
+                edit(layer);
+            }
+        }
+    }
+}
+
 fn font_family_display_name(name: &str) -> String {
     let mut chars = name.chars();
     let display = chars.by_ref().take(18).collect::<String>();
@@ -17,7 +116,7 @@ fn build_text_panel(
     connection: Rc<RefCell<Connection>>,
     photo: crate::photo_object::PhotoObject,
     session: Rc<RefCell<EditSession>>,
-    selected: Rc<Cell<Option<usize>>>,
+    selected: Rc<TextSelection>,
     syncing: Rc<Cell<bool>>,
     update_history_buttons: Rc<dyn Fn()>,
     redraw_canvas: Rc<dyn Fn()>,
@@ -185,13 +284,19 @@ fn build_text_panel(
 
     // Layers: choose which text layer the controls above edit.
     editor_section_divider(parent);
-    let layers_section = editor_section(parent, "TEXT LAYERS");
+    let select_all = gtk::Button::with_label("Select all");
+    editor_heading_with_actions(parent, "TEXT LAYERS", &[select_all.upcast_ref()]);
     let list = gtk::ListBox::new();
     list.set_hexpand(true);
     list.set_halign(gtk::Align::Fill);
-    list.set_selection_mode(gtk::SelectionMode::Single);
+    list.set_selection_mode(gtk::SelectionMode::Multiple);
+    list.set_tooltip_text(Some("Ctrl-click to select individual layers, Shift-click for a range"));
     list.add_css_class("overlay-list");
-    layers_section.append(&list);
+    parent.append(&list);
+    {
+        let list = list.clone();
+        select_all.connect_clicked(move |_| list.select_all());
+    }
 
     // Each layer row carries its own trash button. Deleting keeps the
     // selection on the same layer (or lets sync pick the first one).
@@ -207,11 +312,7 @@ fn build_text_panel(
                     recipe.text_layers.remove(index);
                 }
             });
-            selected.set(match selected.get() {
-                Some(current) if current == index => None,
-                Some(current) if current > index => Some(current - 1),
-                other => other,
-            });
+            selected.reconcile(&session.borrow().recipe.text_layers);
             update_history_buttons();
             // Rebuild the rows after this click handler returns, since the
             // clicked button belongs to a row that sync removes.
@@ -229,6 +330,8 @@ fn build_text_panel(
         let selected = selected.clone();
         let syncing = syncing.clone();
         let list = list.clone();
+        let metadata = metadata.clone();
+        let row_labels = RefCell::new(Vec::<gtk::Label>::new());
         let selected_section = selected_section.clone();
         let text_view = text_view.clone();
         let font_combo = font_combo.clone();
@@ -250,28 +353,46 @@ fn build_text_panel(
         Rc::new(move || {
             syncing.set(true);
             let layers = session.borrow().recipe.text_layers.clone();
-            if selected.get().is_some_and(|index| index >= layers.len()) {
-                selected.set(if layers.is_empty() { None } else { Some(0) });
-            }
-            if selected.get().is_none() && !layers.is_empty() {
-                selected.set(Some(0));
-            }
+            selected.reconcile(&layers);
             let active = selected.get();
-            selected_section.set_visible(true);
+            let multiple = selected.multiple();
             selected_section.set_sensitive(active.is_some());
-            list.set_visible(true);
+            text_view.set_sensitive(!multiple);
+            metadata.set_sensitive(!multiple);
+            position_section.set_sensitive(!multiple);
+            select_all.set_sensitive(layers.len() > 1);
 
-            while let Some(child) = list.first_child() {
-                list.remove(&child);
+            // Keep GTK's range anchor and keyboard focus across style changes.
+            let mut labels = row_labels.borrow_mut();
+            while labels.len() > layers.len() {
+                labels.pop();
+                list.remove(&list.last_child().unwrap());
             }
             for (index, layer) in layers.iter().enumerate() {
-                let row = gtk::ListBoxRow::new();
-                let label = gtk::Label::new(None);
-                label.set_xalign(0.0);
-                label.set_hexpand(true);
-                label.set_single_line_mode(true);
-                label.set_max_width_chars(24);
-                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                if index == labels.len() {
+                    let row = gtk::ListBoxRow::new();
+                    let label = gtk::Label::new(None);
+                    label.set_xalign(0.0);
+                    label.set_hexpand(true);
+                    label.set_single_line_mode(true);
+                    label.set_max_width_chars(24);
+                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    let row_content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                    row_content.append(&label);
+                    let trash = gtk::Button::from_icon_name("user-trash-symbolic");
+                    trash.add_css_class("flat");
+                    trash.add_css_class("editor-row-delete");
+                    trash.set_valign(gtk::Align::Center);
+                    trash.set_tooltip_text(Some("Delete this text layer from the photo"));
+                    {
+                        let delete_layer = delete_layer.clone();
+                        trash.connect_clicked(move |_| delete_layer(index));
+                    }
+                    row_content.append(&trash);
+                    row.set_child(Some(&row_content));
+                    list.append(&row);
+                    labels.push(label);
+                }
                 let first_line = layer.text.lines().next().unwrap_or("");
                 let mut preview = first_line.chars().take(40).collect::<String>();
                 if first_line.chars().count() > 40 {
@@ -283,23 +404,15 @@ fn build_text_panel(
                     format!("Text: {preview}")
                 };
                 let visibility = if layer.visible { "" } else { " · hidden" };
-                label.set_text(&format!("{name}{visibility}"));
-                let row_content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-                row_content.append(&label);
-                let trash = gtk::Button::from_icon_name("user-trash-symbolic");
-                trash.add_css_class("flat");
-                trash.add_css_class("editor-row-delete");
-                trash.set_valign(gtk::Align::Center);
-                trash.set_tooltip_text(Some("Delete this text layer from the photo"));
-                {
-                    let delete_layer = delete_layer.clone();
-                    trash.connect_clicked(move |_| delete_layer(index));
-                }
-                row_content.append(&trash);
-                row.set_child(Some(&row_content));
-                list.append(&row);
-                if Some(index) == active {
-                    list.select_row(Some(&row));
+                labels[index].set_text(&format!("{name}{visibility}"));
+                let row = list.row_at_index(index as i32).unwrap();
+                let wanted = selected.indices.borrow().contains(&index);
+                if wanted != row.is_selected() {
+                    if wanted {
+                        list.select_row(Some(&row));
+                    } else {
+                        list.unselect_row(&row);
+                    }
                 }
             }
 
@@ -308,15 +421,29 @@ fn build_text_panel(
                 let start = buffer.start_iter();
                 let end = buffer.end_iter();
                 let current = buffer.text(&start, &end, false);
-                let source = layer.template.as_ref().unwrap_or(&layer.text);
+                let summary;
+                let source = if multiple {
+                    summary = format!("{} layers selected", selected.indices.borrow().len());
+                    &summary
+                } else {
+                    layer.template.as_ref().unwrap_or(&layer.text)
+                };
                 if current.as_str() != source {
                     buffer.set_text(source);
                 }
                 size_slider.set_value(f64::from(layer.size) * 100.0);
-                bold_button.set_active(layer.bold);
-                italic_button.set_active(layer.italic);
+                let indices = selected.indices.borrow();
+                let mut group = indices.iter().map(|&i| &layers[i]);
+                bold_button.set_active(group.clone().all(|item| item.bold));
+                italic_button.set_active(group.clone().all(|item| item.italic));
                 for (align, button) in &align_buttons {
-                    button.set_active(*align == layer.align);
+                    button.set_active(group.clone().all(|item| item.align == *align));
+                }
+                // GtkDropDown always selects an item. Only keep the mixed
+                // entry while the selected layers actually disagree.
+                let count = font_names.borrow().len() as u32;
+                if font_model.n_items() > count {
+                    font_model.remove(count);
                 }
                 let existing_font = font_names
                     .borrow()
@@ -328,9 +455,19 @@ fn build_text_panel(
                     names.push(layer.font_family.clone());
                     names.len() - 1
                 });
-                font_combo.set_selected(font_index as u32);
+                font_combo.set_selected(if group.all(|item| item.font_family == layer.font_family) {
+                    font_index as u32
+                } else {
+                    font_model.append("Mixed fonts");
+                    font_names.borrow().len() as u32
+                });
                 let (red, green, blue, alpha) = layer.color_rgba();
-                colour_button.set_rgba(&gtk::gdk::RGBA::new(red, green, blue, alpha));
+                let rgba = if indices.iter().all(|&i| layers[i].color == layer.color) {
+                    gtk::gdk::RGBA::new(red, green, blue, alpha)
+                } else {
+                    gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0)
+                };
+                colour_button.set_rgba(&rgba);
                 opacity_row.set_value(f64::from(layer.opacity));
                 for (anchor, button) in &anchor_buttons {
                     let (width, height) = photo_dimensions.get();
@@ -340,6 +477,7 @@ fn build_text_panel(
                     offset_y.set_value(y_offset);
                 }
             } else {
+                text_view.buffer().set_text("");
                 colour_button.set_rgba(&gtk::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0));
                 opacity_row.set_value(1.0);
                 for ((col, row), button) in &anchor_buttons {
@@ -358,27 +496,12 @@ fn build_text_panel(
         let selected = selected.clone();
         let syncing = syncing.clone();
         let sync = sync.clone();
-        list.connect_row_selected(move |_, row| {
+        list.connect_selected_rows_changed(move |list| {
             if syncing.get() {
                 return;
             }
-            // Rebuilding list rows during sync can emit a delayed `None`
-            // notification. A single-selection list cannot be user-cleared,
-            // so only a real row should update the active text layer.
-            let Some(row) = row else {
-                if std::env::var_os("PICASA_TRACE").is_some() {
-                    eprintln!(
-                        "PIC_TEXT list_selection_cleared_preserved selected={:?}",
-                        selected.get()
-                    );
-                }
-                return;
-            };
-            let index = Some(row.index() as usize);
-            if selected.get() == index {
-                return;
-            }
-            selected.set(index);
+            let indices = list.selected_rows().iter().map(|row| row.index() as usize).collect();
+            selected.indices.replace(indices);
             sync();
         });
     }
@@ -443,6 +566,9 @@ fn build_text_panel(
             let Some(index) = selected.get() else {
                 return;
             };
+            if selected.multiple() {
+                return;
+            }
             let text = {
                 let start = buffer.start_iter();
                 let end = buffer.end_iter();
@@ -488,16 +614,17 @@ fn build_text_panel(
             if syncing.get() {
                 return;
             }
-            let Some(index) = selected.get() else {
-                return;
-            };
             let Some(family) = font_names.borrow().get(combo.selected() as usize).cloned() else {
                 return;
             };
-            session.borrow_mut().mutate(move |recipe| {
-                if let Some(layer) = recipe.text_layers.get_mut(index) {
+            let count = font_names.borrow().len() as u32;
+            if font_model.n_items() > count {
+                font_model.remove(count);
+            }
+            session.borrow_mut().mutate(|recipe| {
+                selected.apply(recipe, |layer| {
                     layer.font_family = family.clone();
-                }
+                });
             });
             update_history_buttons();
             redraw_canvas();
@@ -535,10 +662,9 @@ fn build_text_panel(
                 trace: false,
             },
             move |recipe, value| {
-                let Some(index) = selected.get() else { return };
-                if let Some(layer) = recipe.text_layers.get_mut(index) {
+                selected.apply(recipe, |layer| {
                     layer.size = ((value / 100.0) as f32).clamp(TextLayerSpec::MIN_SIZE, TextLayerSpec::MAX_SIZE);
-                }
+                });
             },
         );
     }
@@ -553,15 +679,12 @@ fn build_text_panel(
             if syncing.get() {
                 return;
             }
-            let Some(index) = selected.get() else {
-                return;
-            };
             let rgba = button.rgba();
             let (red, green, blue, alpha) = (rgba.red(), rgba.green(), rgba.blue(), rgba.alpha());
-            session.borrow_mut().mutate(move |recipe| {
-                if let Some(layer) = recipe.text_layers.get_mut(index) {
+            session.borrow_mut().mutate(|recipe| {
+                selected.apply(recipe, |layer| {
                     layer.set_color_rgba(red, green, blue, alpha);
-                }
+                });
             });
             update_history_buttons();
             redraw_canvas();
@@ -622,19 +745,15 @@ fn build_text_panel(
             if syncing.get() {
                 return;
             }
-            let Some(index) = selected.get() else {
-                return;
-            };
             let active = button.is_active();
-            session.borrow_mut().mutate(move |recipe| {
-                let Some(layer) = recipe.text_layers.get_mut(index) else {
-                    return;
-                };
-                if apply {
-                    layer.bold = active;
-                } else {
-                    layer.italic = active;
-                }
+            session.borrow_mut().mutate(|recipe| {
+                selected.apply(recipe, |layer| {
+                    if apply {
+                        layer.bold = active;
+                    } else {
+                        layer.italic = active;
+                    }
+                });
             });
             update_history_buttons();
             redraw_canvas();
@@ -652,13 +771,10 @@ fn build_text_panel(
             if syncing.get() || !button.is_active() {
                 return;
             }
-            let Some(index) = selected.get() else {
-                return;
-            };
-            session.borrow_mut().mutate(move |recipe| {
-                if let Some(layer) = recipe.text_layers.get_mut(index) {
+            session.borrow_mut().mutate(|recipe| {
+                selected.apply(recipe, |layer| {
                     layer.align = align;
-                }
+                });
             });
             update_history_buttons();
             redraw_canvas();
@@ -695,10 +811,9 @@ fn build_text_panel(
                 trace: false,
             },
             move |recipe, value| {
-                let Some(index) = selected.get() else { return };
-                if let Some(layer) = recipe.text_layers.get_mut(index) {
+                selected.apply(recipe, |layer| {
                     layer.opacity = (value as f32).clamp(0.0, 1.0);
-                }
+                });
             },
         );
     }

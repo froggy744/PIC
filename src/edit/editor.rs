@@ -184,6 +184,45 @@ include!("overlays_ui.rs");
 include!("draw_ui.rs");
 include!("text_ui.rs");
 
+// Delete belongs to the active panel even when a list or style control
+// has focus. Leave editing keys to caption, numeric and popup widgets.
+fn selection_delete_keys(
+    text: gtk::ToggleButton,
+    draw: gtk::ToggleButton,
+    delete_text: impl Fn() + 'static,
+    delete_draw: Rc<dyn Fn()>,
+) -> gtk::EventControllerKey {
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(move |controller, key, _, modifiers| {
+        if !matches!(key, gtk::gdk::Key::Delete | gtk::gdk::Key::KP_Delete)
+            || modifiers.intersects(gtk::accelerator_get_default_mod_mask())
+        {
+            return glib::Propagation::Proceed;
+        }
+        let focus = controller
+            .widget()
+            .and_then(|widget| widget.root())
+            .and_then(|root| gtk::prelude::RootExt::focus(&root));
+        if std::iter::successors(focus, |widget| widget.parent()).any(|widget| {
+            widget.is::<gtk::Editable>()
+                || widget.is::<gtk::TextView>()
+                || widget.is::<gtk::Popover>()
+        }) {
+            return glib::Propagation::Proceed;
+        }
+        if text.is_active() {
+            delete_text();
+        } else if draw.is_active() {
+            delete_draw();
+        } else {
+            return glib::Propagation::Proceed;
+        }
+        glib::Propagation::Stop
+    });
+    keys
+}
+
 fn pan_drag_should_claim(can_scroll: bool, canvas_tool_active: bool) -> bool {
     can_scroll && !canvas_tool_active
 }
@@ -716,10 +755,7 @@ pub fn build(
     // Index into recipe.overlays of the overlay selected for canvas/panel
     // editing; None when nothing is selected.
     let selected_overlay: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
-    // Index into recipe.text_layers of the text layer selected while the Text
-    // tab owns the canvas; per-tab selection so switching tabs restores each
-    // tab's own selected layer.
-    let selected_text: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
+    let selected_text = Rc::new(TextSelection::default());
     // Filled once the Overlays panel is built so sync_controls (undo/redo,
     // reset, crop commits) can refresh the list without a dependency cycle.
     let sync_overlays_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
@@ -3430,20 +3466,39 @@ pub fn build(
         })
     };
 
-    let (update_draw_canvas, select_drawing, forget_drawing_selection) = build_draw_panel(
-        &draw_box,
-        &draw_layer,
-        session.clone(),
-        preview_dimensions.clone(),
-        canvas_zoom.clone(),
-        native_one_to_one.clone(),
-        picture_scroll.clone(),
-        draw_toggle.clone(),
-        update_history_buttons.clone(),
-        queue_preview.clone(),
-        select_other_layer,
-    );
+    let (update_draw_canvas, select_drawing, forget_drawing_selection, delete_draw) =
+        build_draw_panel(
+            &draw_box,
+            &draw_layer,
+            session.clone(),
+            preview_dimensions.clone(),
+            canvas_zoom.clone(),
+            native_one_to_one.clone(),
+            picture_scroll.clone(),
+            draw_toggle.clone(),
+            update_history_buttons.clone(),
+            queue_preview.clone(),
+            select_other_layer,
+        );
     forget_drawing_selection_slot.replace(Some(forget_drawing_selection));
+    {
+        let session = session.clone();
+        let selected = selected_text.clone();
+        let sync = sync_text_panel.clone();
+        let update_history = update_history_buttons.clone();
+        root.add_controller(selection_delete_keys(
+            text_toggle.clone(),
+            draw_toggle.clone(),
+            move || {
+                let removed = selected.delete_selected(&mut session.borrow_mut());
+                if removed {
+                    update_history();
+                    sync();
+                }
+            },
+            delete_draw,
+        ));
+    }
     {
         let update_draw_canvas = update_draw_canvas.clone();
         let update_canvas_input = update_canvas_input.clone();
@@ -3752,7 +3807,7 @@ mod panel_tests {
             Rc::new(RefCell::new(db)),
             photo,
             session.clone(),
-            Rc::new(Cell::new(None)),
+            Rc::new(TextSelection::default()),
             Rc::new(Cell::new(false)),
             Rc::new(|| {}),
             Rc::new(|| {}),
@@ -3801,6 +3856,189 @@ mod panel_tests {
             session.borrow().recipe.text_layers[1].text,
             "At 06:24:17 today"
         );
+        window.close();
+    }
+
+    #[test]
+    #[ignore = "requires a display"]
+    fn text_multiselect_formats_only_selected_layers_in_one_undo_step() {
+        adw::init().unwrap();
+        let panel = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let mut recipe = EditRecipe::default();
+        for (i, font) in ["Serif", "Sans", "Monospace"].iter().enumerate() {
+            recipe.text_layers.push(TextLayerSpec {
+                text: format!("caption {i}"),
+                font_family: font.to_string(),
+                x: 0.2 + i as f32 * 0.3,
+                ..TextLayerSpec::new_default()
+            });
+        }
+        let session = Rc::new(RefCell::new(EditSession::new(recipe.clone())));
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::db::SCHEMA).unwrap();
+        let selected = Rc::new(TextSelection::default());
+        let sync = build_text_panel(
+            &panel,
+            Rc::new(RefCell::new(db)),
+            crate::photo_object::PhotoObject::from_photo(&crate::db::Photo::default()),
+            session.clone(),
+            selected.clone(),
+            Rc::new(Cell::new(false)),
+            Rc::new(|| {}),
+            Rc::new(|| {}),
+            Rc::new(|| {}),
+            gtk::ToggleButton::new(),
+            Rc::new(Cell::new((800, 600))),
+        );
+        let widgets = descendants(&panel);
+        let list = widgets
+            .iter()
+            .find(|w| w.has_css_class("overlay-list"))
+            .unwrap()
+            .downcast_ref::<gtk::ListBox>()
+            .unwrap();
+        let font = widgets
+            .iter()
+            .find(|w| w.has_css_class("text-font-picker"))
+            .unwrap()
+            .downcast_ref::<gtk::DropDown>()
+            .unwrap();
+        let bold = widgets
+            .iter()
+            .find(|w| w.tooltip_text().as_deref() == Some("Bold"))
+            .unwrap()
+            .downcast_ref::<gtk::ToggleButton>()
+            .unwrap();
+        list.select_row(list.row_at_index(2).as_ref());
+        assert_eq!(list.selected_rows().len(), 2);
+        assert_eq!(*selected.indices.borrow(), [0, 2]);
+        assert_eq!(
+            font.selected_item()
+                .unwrap()
+                .downcast::<gtk::StringObject>()
+                .unwrap()
+                .string(),
+            "Mixed fonts"
+        );
+        font.set_selected(0);
+        {
+            let session = session.borrow();
+            let layers = &session.recipe.text_layers;
+            assert_eq!(layers[0].font_family, layers[2].font_family);
+            assert_eq!(layers[1], recipe.text_layers[1]);
+            assert_eq!(layers[0].text, "caption 0");
+            assert_eq!(layers[2].text, "caption 2");
+        }
+        assert!(session.borrow_mut().undo());
+        assert_eq!(session.borrow().recipe, recipe);
+        sync();
+        assert_eq!(list.selected_rows().len(), 2);
+        bold.set_active(true);
+        assert_eq!(
+            session
+                .borrow()
+                .recipe
+                .text_layers
+                .iter()
+                .map(|t| t.bold)
+                .collect::<Vec<_>>(),
+            [true, false, true]
+        );
+        selected.select_box(
+            &recipe.text_layers,
+            (800, 600),
+            (0.6, 0.6),
+            (0.1, 0.4),
+            false,
+        );
+        sync();
+        assert_eq!(*selected.indices.borrow(), [0, 1]);
+        selected.pick(2, true);
+        sync();
+        assert_eq!(list.selected_rows().len(), 3);
+        list.unselect_row(&list.row_at_index(0).unwrap());
+        assert_eq!(*selected.indices.borrow(), [1, 2]);
+        let size = widgets
+            .iter()
+            .find(|w| w.tooltip_text().is_some_and(|t| t.starts_with("Font size")))
+            .unwrap()
+            .downcast_ref::<gtk::Scale>()
+            .unwrap();
+        size.set_value(10.0);
+        let session = session.borrow();
+        assert_eq!(
+            session.recipe.text_layers[0].size,
+            recipe.text_layers[0].size
+        );
+        assert_eq!(session.recipe.text_layers[1].size, 0.1);
+        assert_eq!(session.recipe.text_layers[2].size, 0.1);
+    }
+
+    #[test]
+    #[ignore = "requires a display"]
+    fn delete_targets_active_panel_and_preserves_editable_focus() {
+        gtk::init().unwrap();
+        let window = gtk::Window::new();
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let text = gtk::ToggleButton::new();
+        let draw = gtk::ToggleButton::new();
+        let caption = gtk::TextView::new();
+        let spin = gtk::SpinButton::with_range(0., 10., 1.);
+        root.append(&text);
+        root.append(&draw);
+        root.append(&caption);
+        root.append(&spin);
+        window.set_child(Some(&root));
+        let mut recipe = EditRecipe::default();
+        recipe.text_layers = (0..3).map(|_| TextLayerSpec::new_default()).collect();
+        let session = Rc::new(RefCell::new(EditSession::new(recipe.clone())));
+        let selected = TextSelection::default();
+        selected.reconcile(&recipe.text_layers);
+        selected.pick(2, true);
+        let draws = Rc::new(Cell::new(0));
+        let keys = selection_delete_keys(
+            text.clone(),
+            draw.clone(),
+            {
+                let session = session.clone();
+                move || {
+                    selected.delete_selected(&mut session.borrow_mut());
+                }
+            },
+            {
+                let draws = draws.clone();
+                Rc::new(move || draws.set(draws.get() + 1))
+            },
+        );
+        root.add_controller(keys.clone());
+        window.present();
+        settle_gtk();
+        let press = |key: gtk::gdk::Key| {
+            keys.emit_by_name::<bool>(
+                "key-pressed",
+                &[&key, &0u32, &gtk::gdk::ModifierType::empty()],
+            )
+        };
+        text.set_active(true);
+        assert!(caption.grab_focus());
+        assert!(!press(gtk::gdk::Key::Delete));
+        assert!(spin.grab_focus());
+        assert!(!press(gtk::gdk::Key::Delete));
+        assert_eq!(session.borrow().recipe, recipe);
+        assert!(text.grab_focus());
+        assert!(press(gtk::gdk::Key::Delete));
+        assert!(press(gtk::gdk::Key::Delete));
+        assert_eq!(
+            session.borrow().recipe.text_layers,
+            recipe.text_layers[1..2]
+        );
+        assert!(session.borrow_mut().undo());
+        assert_eq!(session.borrow().recipe, recipe);
+        text.set_active(false);
+        assert!(!press(gtk::gdk::Key::Delete));
+        draw.set_active(true);
+        assert!(press(gtk::gdk::Key::KP_Delete));
+        assert_eq!(draws.get(), 1);
         window.close();
     }
 

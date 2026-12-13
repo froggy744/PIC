@@ -10,6 +10,7 @@ enum OverlayDragMode {
     Move,
     Resize,
     Pan,
+    SelectText,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,6 +380,7 @@ fn draw_selection_chrome(
     display: (f64, f64, f64, f64),
     rect: super::model::NormRect,
     anchor: OverlayAnchor,
+    show_handle: bool,
 ) {
     let (dx, dy, dw, dh) = display;
     let x = dx + rect.left as f64 * dw;
@@ -392,6 +394,10 @@ fn draw_selection_chrome(
     let _ = context.set_line_width(2.0);
     let _ = context.rectangle(x, y, w, h);
     let _ = context.stroke();
+    if !show_handle {
+        let _ = context.restore();
+        return;
+    }
     let handle = OVERLAY_HANDLE_RADIUS;
     let (handle_norm_x, handle_norm_y) = resize_handle_point(rect, anchor);
     let handle_x = dx + handle_norm_x as f64 * dw - handle;
@@ -416,7 +422,7 @@ fn configure_overlay_canvas(
     gpu_canvas: Option<LiveGpuCanvas>,
     session: Rc<RefCell<EditSession>>,
     selected: Rc<Cell<Option<usize>>>,
-    selected_text: Rc<Cell<Option<usize>>>,
+    selected_text: Rc<TextSelection>,
     preview_dimensions: Rc<Cell<(i32, i32)>>,
     canvas_zoom: Rc<Cell<f64>>,
     native_one_to_one: Rc<Cell<bool>>,
@@ -472,6 +478,11 @@ fn configure_overlay_canvas(
         }
     };
 
+    let marquee = Rc::new(Cell::new(None::<((f32, f32), (f32, f32))>));
+    let additive = |state: gtk::gdk::ModifierType| {
+        state.intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::SHIFT_MASK)
+    };
+
     // A click may select text without crossing GestureDrag's movement
     // threshold. Handle selection on press so the Text tab and full controls
     // appear immediately, while GestureDrag continues to own movement.
@@ -487,7 +498,7 @@ fn configure_overlay_canvas(
         let display_rect_from_params = display_rect_from_params.clone();
         let click = gtk::GestureClick::new();
         click.set_button(1);
-        click.connect_pressed(move |_, _, x, y| {
+        click.connect_pressed(move |gesture, _, x, y| {
             let _ = layer_for_click.grab_focus();
             let widget_width = layer_for_click.width().max(1) as f64;
             let widget_height = layer_for_click.height().max(1) as f64;
@@ -518,7 +529,7 @@ fn configure_overlay_canvas(
                     });
             drop(recipe);
             if let Some(index) = text_hit {
-                selected_text.set(Some(index));
+                selected_text.pick(index, additive(gesture.current_event_state()));
                 text_toggle.set_active(true);
                 sync_text_panel();
                 update_canvas_input();
@@ -537,6 +548,7 @@ fn configure_overlay_canvas(
         let text_toggle = text_toggle.clone();
         let picture_scroll = picture_scroll.clone();
         let gpu_canvas = gpu_canvas.clone();
+        let marquee = marquee.clone();
         let display_rect_from_params = display_rect_from_params.clone();
         layer.set_draw_func(move |_, context, width, height| {
             let hadj = picture_scroll.hadjustment().value();
@@ -615,20 +627,21 @@ fn configure_overlay_canvas(
                 else {
                     return;
                 };
-                draw_selection_chrome(context, display, rect.0, rect.1);
+                draw_selection_chrome(context, display, rect.0, rect.1, true);
             } else if text_toggle.is_active() {
                 let recipe = session.borrow();
-                let Some(rect) = selected_text
-                    .get()
-                    .and_then(|index| recipe.recipe.text_layers.get(index))
-                    .filter(|layer| layer.visible)
-                    .and_then(|layer| {
-                        text_norm_rect(layer, photo_w, photo_h).map(|rect| (rect, layer.anchor))
-                    })
-                else {
-                    return;
-                };
-                draw_selection_chrome(context, display, rect.0, rect.1);
+                let indices = selected_text.indices.borrow();
+                for &index in indices.iter() {
+                    let Some(text) = recipe.recipe.text_layers.get(index).filter(|t| t.visible) else {
+                        continue;
+                    };
+                    if let Some(rect) = text_norm_rect(text, photo_w, photo_h) {
+                        draw_selection_chrome(context, display, rect, text.anchor, indices.len() == 1);
+                    }
+                }
+                if let Some((start, end)) = marquee.get() {
+                    draw_marquee(context, display, start, end);
+                }
             }
         });
     }
@@ -674,7 +687,9 @@ fn configure_overlay_canvas(
         let overlays_toggle = overlays_toggle.clone();
         let text_toggle = text_toggle.clone();
         let layer = layer.clone();
-        drag.connect_drag_begin(move |_, start_x, start_y| {
+        let marquee = marquee.clone();
+        drag.connect_drag_begin(move |gesture, start_x, start_y| {
+            let extend = additive(gesture.current_event_state());
             let widget_width = layer.width().max(1) as f64;
             let widget_height = layer.height().max(1) as f64;
             let hadj = picture_scroll.hadjustment().value();
@@ -692,7 +707,7 @@ fn configure_overlay_canvas(
 
             // Prefer the resize handle of the selected text layer while the
             // Text tab owns the canvas.
-            if text_toggle.is_active() {
+            if text_toggle.is_active() && !selected_text.multiple() && !extend {
                 if let Some(index) = selected_text_index {
                     if let Some(text) = texts.get(index).filter(|text| text.visible) {
                         if let Some(rect) = text_norm_rect(text, photo_w, photo_h) {
@@ -791,7 +806,7 @@ fn configure_overlay_canvas(
 
             match text_hit {
                 Some(index) => {
-                    selected_text.set(Some(index));
+                    selected_text.pick(index, extend);
                     text_toggle.set_active(true);
                     let (start_rect, anchor, start_size) = {
                         let recipe = session.borrow();
@@ -885,6 +900,17 @@ fn configure_overlay_canvas(
                         select_drawing(index);
                         return;
                     }
+                    // Preserve plain-drag panning while zoomed in.
+                    let fits = dw <= widget_width + 1.0 && dh <= widget_height + 1.0;
+                    if text_toggle.is_active() && inside_photo && (fits || extend) {
+                        marquee.set(Some((point, point)));
+                        drag_state.replace(OverlayDragState {
+                            mode: OverlayDragMode::SelectText,
+                            start_norm,
+                            ..Default::default()
+                        });
+                        return;
+                    }
                     drag_state.replace(OverlayDragState {
                         mode: OverlayDragMode::Pan,
                         start_norm: (0.0, 0.0),
@@ -913,6 +939,8 @@ fn configure_overlay_canvas(
         let display_rect_from_params = display_rect_from_params.clone();
         let layer = layer.clone();
         let layer_for_update = layer.clone();
+        let marquee = marquee.clone();
+        let selected_text = selected_text.clone();
         drag.connect_drag_update(move |_, dx, dy| {
             let state = *drag_state.borrow();
             match state.mode {
@@ -925,7 +953,7 @@ fn configure_overlay_canvas(
                     hadj.set_value((state.pan_origin_h - dx).clamp(hadj.lower(), max_h));
                     vadj.set_value((state.pan_origin_v - dy).clamp(vadj.lower(), max_v));
                 }
-                OverlayDragMode::Move | OverlayDragMode::Resize => {
+                OverlayDragMode::Move | OverlayDragMode::Resize | OverlayDragMode::SelectText => {
                     let widget_width = layer_for_update.width().max(1) as f64;
                     let widget_height = layer_for_update.height().max(1) as f64;
                     let hadj = picture_scroll.hadjustment().value();
@@ -939,6 +967,14 @@ fn configure_overlay_canvas(
                     );
                     let pointer_norm =
                         screen_to_normalized(display, pointer_screen.0, pointer_screen.1);
+                    if state.mode == OverlayDragMode::SelectText {
+                        marquee.set(Some((
+                            (state.start_norm.0 as f32, state.start_norm.1 as f32),
+                            (pointer_norm.0 as f32, pointer_norm.1 as f32),
+                        )));
+                        layer.queue_draw();
+                        return;
+                    }
                     let (photo_w_f, photo_h_f) = preview_dimensions.get();
                     let (photo_w, photo_h) = (photo_w_f.max(1) as f32, photo_h_f.max(1) as f32);
                     let mut session = session.borrow_mut();
@@ -1003,7 +1039,17 @@ fn configure_overlay_canvas(
                                 } else {
                                     let moved =
                                         move_rect(state.start_rect, state.start_norm, pointer_norm);
+                                    let (x, y) = (text.x, text.y);
                                     text.set_position_from_rect(moved);
+                                    let delta = (text.x - x, text.y - y);
+                                    for &other in selected_text.indices.borrow().iter() {
+                                        if other != index {
+                                            if let Some(layer) = recipe.text_layers.get_mut(other) {
+                                                layer.x += delta.0;
+                                                layer.y += delta.1;
+                                            }
+                                        }
+                                    }
                                 }
                             });
                         }
@@ -1022,8 +1068,21 @@ fn configure_overlay_canvas(
         let sync_overlays_panel = sync_overlays_panel.clone();
         let sync_text_panel = sync_text_panel.clone();
         let layer = layer.clone();
-        drag.connect_drag_end(move |_, _, _| {
+        let selected_text = selected_text.clone();
+        let preview_dimensions = preview_dimensions.clone();
+        drag.connect_drag_end(move |gesture, _, _| {
             let state = *drag_state.borrow();
+            if let Some((start, end)) = marquee.take() {
+                let (pw, ph) = preview_dimensions.get();
+                let recipe = session.borrow();
+                selected_text.select_box(
+                    &recipe.recipe.text_layers, (pw, ph), start, end,
+                    additive(gesture.current_event_state()),
+                );
+                drop(recipe);
+                sync_text_panel();
+                layer.queue_draw();
+            }
             if matches!(state.mode, OverlayDragMode::Move | OverlayDragMode::Resize) {
                 session.borrow_mut().end_action();
                 update_history_buttons();

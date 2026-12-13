@@ -119,7 +119,7 @@ fn build_draw_panel(
     update_history_buttons: Rc<dyn Fn()>,
     queue_preview: Rc<dyn Fn()>,
     select_other_layer: Rc<dyn Fn((f32, f32)) -> bool>,
-) -> (Rc<dyn Fn()>, Rc<dyn Fn(usize)>, Rc<dyn Fn()>) {
+) -> (Rc<dyn Fn()>, Rc<dyn Fn(usize)>, Rc<dyn Fn()>, Rc<dyn Fn()>) {
     use super::model::DrawAnnotation;
     let tools = Rc::new(Cell::new(DrawTool::Pen));
     let selected = Rc::new(Cell::new(None::<usize>));
@@ -1010,11 +1010,8 @@ fn build_draw_panel(
         let draw_toggle_for_key = draw_toggle.clone();
         let delete_selected = delete_selected.clone();
         key.connect_key_pressed(move |_, key, _, _| {
-            if (key == gtk::gdk::Key::Delete || key == gtk::gdk::Key::BackSpace)
-                && draw_toggle_for_key.is_active()
-            {
+            if key == gtk::gdk::Key::BackSpace && draw_toggle_for_key.is_active() {
                 delete_selected();
-                layer_for_key.queue_draw();
                 glib::Propagation::Stop
             } else if key == gtk::gdk::Key::Escape {
                 if session.borrow().action_active() {
@@ -1088,7 +1085,7 @@ fn build_draw_panel(
         }
         layer_for_update.queue_draw();
     });
-    (update, select_drawing, forget_selection)
+    (update, select_drawing, forget_selection, delete_selected)
 }
 
 fn draw_kind_label(kind: super::model::DrawKind) -> &'static str {
@@ -1368,7 +1365,7 @@ mod draw_ui_tests {
         };
         let parent = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let session = Rc::new(RefCell::new(EditSession::new(EditRecipe::default())));
-        let (_, select_drawing, forget_selection) = build_draw_panel(
+        let (_, select_drawing, forget_selection, delete_selected) = build_draw_panel(
             &parent,
             &gtk::DrawingArea::new(),
             session.clone(),
@@ -1410,6 +1407,13 @@ mod draw_ui_tests {
         session.borrow_mut().mutate(|r| r.drawings.push(stroke(0x222222ff)));
         swatch.emit_clicked();
         assert_eq!(session.borrow().recipe.drawings[0].color, 0x222222ff);
+        delete_selected();
+        assert_eq!(session.borrow().recipe.drawings.len(), 1);
+        select_drawing(0);
+        delete_selected();
+        assert!(session.borrow().recipe.drawings.is_empty());
+        assert!(session.borrow_mut().undo());
+        assert_eq!(session.borrow().recipe.drawings.len(), 1);
     }
 
     #[test]

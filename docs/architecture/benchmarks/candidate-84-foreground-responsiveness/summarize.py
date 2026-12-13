@@ -42,6 +42,8 @@ def group(comm, tid, main):
         return "wide"
     if comm.startswith("pic-bg-narrow"):
         return "narrow"
+    if comm.startswith("pic-bg-"):
+        return "bg"
     return "other"
 
 
@@ -93,7 +95,7 @@ def transition(name):
         running = defaultdict(list)
         for s in win:
             c = Counter(group(v[0], tid, main) for tid, v in s["threads"].items() if v[2] == "R")
-            for g in ("wide", "narrow", "other", "MAIN"):
+            for g in ("wide", "narrow", "bg", "other", "MAIN"):
                 running[g].append(c[g])
         a, b = win[0], win[-1]
         cpu = Counter()

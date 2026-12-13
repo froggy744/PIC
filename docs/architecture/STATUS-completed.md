@@ -1865,7 +1865,7 @@ Not started (10 has since merged, 12 has started; see their sections). The probl
 - 11: defaults differ: with no saved last view, startup lands on Recently Added (`window.rs:368`) but a library switch lands on Library (`build.rs:7130`). The sidebar default `0.22` is copied at `layout.rs:1255` and `sidebar_widgets.rs:400`, and only `layout.rs` clamps it. Scroll and anchor are saved only on close, not before a library switch.
 - 12: "which surface is in front" is re-derived at about 35 sites (28 `lightbox.root.is_visible()` and 7 `visible_child_name() == Some("edit")` in `build.rs`, plus `layout.rs` and `photo_actions.rs`). One owner would serve 6, 9, 10 and the InfoBar's cover rule.
 
-### 84 · Foreground responsiveness during background processing (parked, 2026-12-12)
+### 84 · Foreground responsiveness during background processing (investigation closed 2026-12-13, branch `feature/candidate-84-foreground-responsiveness`, awaiting merge approval)
 Owner: record as a separate parked candidate after candidate 78; do not change worker limits, thread priorities, scheduling or cache budgets as part of 78. Nothing changed in code.
 
 - **Observation:** with candidate 78 in place, the editor no longer develops its evicted frame again during Print. The frame lookup per slider tick fell from a worst 1.93–2.04 s to 0.1 ms. But the editor's CPU drag draft (`scene2_draft_float`, step 4, 24 MP Z 5 `DSC_1255`) slows down while Print renders three other RAWs (DSC_1284, α7 III, D850; Scene2, half size) on its three workers.
@@ -2069,3 +2069,43 @@ Release builds, private library (61 RAWs), the export-chooser hook re-applied in
   2. Find and stop the main thread's large `mmap`/`munmap` per slider frame (reuse the buffer). Measure the pauses again.
   3. Make running jobs follow the budget by splitting their parallel stages into budget-checked chunks, instead of a second pool. Or use a single pool whose surplus threads park while a foreground view is open.
   4. Test a wide budget of all logical threads for the no-foreground loss.
+
+#### Final verification and closure (2026-12-13; release builds of main `d00df17d` and 84 at `0fbf08c8` and `6d83ca20`; driver `final.py`)
+- **Design retained: one adaptive pool.** `08143fe7` replaced the two pools with a single Rayon pool:
+  - one thread per logical CPU, at nice 10;
+  - while a full-resolution view is open, `background_compute::foreground_changed` parks half of the threads;
+  - closing the view frees them.
+- **Parking cannot block nested work** (`0fbf08c8`). A parked thread waits at most 50 ms, then re-queues itself while the same view stays open. So a pool thread that picks up a parker while it waits inside a `join` gets back to its own job within one slice, and cancellation is not held up. Test: `nested_work_finishes_while_a_view_is_open`.
+- **Memory** (`6d83ca20`): `mallopt(M_MMAP_THRESHOLD, 4 MiB)` at startup, glibc only, the same as `MALLOC_MMAP_THRESHOLD_=4194304`.
+  - The fixed threshold also turns off glibc's dynamic threshold, so image buffers above 4 MiB are always mmapped and are returned when freed.
+  - It is a no-op elsewhere (musl). The AppImage and Flatpak runtimes use glibc.
+- **Measurements:** private library, 61 RAWs. Export rows are 3 runs each; other rows are 1 run.
+
+| Metric | main | 84 (pool + threshold) | Target |
+| --- | --- | --- | --- |
+| Slider p99 during export (editor open) | 189–206 ms | 82–123 ms | < 50 ms: missed (GTK, below) |
+| Main-loop p99 during export sweeps | 141–162 ms | 54–69 ms | < 30 ms: missed |
+| Editor open during export | 3.7–4.7 s (idle 1.05 s) | 1.1–1.5 s | close to idle: met |
+| Export, nothing open | 36.1–36.3 s | 40.3–41.5 s (−11% throughput) | within 5%: missed |
+| Export while editing | 37.8–38.7 s | 48.1–50.8 s (−23% against main while editing) | ≤ 25% reduction: met |
+| Print preparation: slider / main-loop p99 | 169 / 171 ms | 64 / 46 ms | – |
+| Peak RSS, export with editor | 4.5–5.0 GB | 4.4–4.8 GB (pool without threshold: 4.9–5.4 GB) | no regression: met |
+| Settled RSS, 3 exports in a row | 726 → 896 → 936 MB | 286 → 293 → 288 MB | stable: met |
+| Settled RSS after one export (nothing open / editor) | 737–759 MB / 1.12–1.17 GB | 272–292 MB / 0.62–0.66 GB | – |
+| Opening a viewer on a RAW the export is developing | 1.58 s (earlier round) | 0.74 s | – |
+| RAW golden and compatibility gates | – | 8/8 pass | pass: met |
+
+- **Pool without the threshold.** Latency is the same within noise (slider p99 93–111 ms; export 40.0–41.1 s and 46.9–49.8 s). So the threshold changes memory, not speed.
+- **The budget adapts during a running job.** Over four editor open/close cycles during one export:
+  - background CPU was 6.6–7.3 cores while the editor was open and 8.1–9.0 cores while it was closed;
+  - the old two-pool build kept about 16 threads runnable on 12 cores.
+- **Remaining pauses are GTK's.** A malloc/mmap tracer (`shim/shim.c`) showed the main thread's `mmap`/`munmap` in slider stalls come from GTK's Vulkan renderer. It maps and unmaps about 2 MB buffers per frame (about 950 each in one sweep) and waits on the process-wide memory-map lock while export threads map their image buffers. PIC does not own those buffers, so they are left alone.
+- **GL renderer, for comparison only.** One run with `GSK_RENDERER=gl`: slider p99 84 ms, main-loop p99 41 ms, export 47.9 s. That is slightly better than Vulkan's 82–123 / 54–69 ms. The default renderer is unchanged.
+- **Not explained: the 11% loss with nothing open.** The pool has every logical thread then, so it is not the budget. The investigation stops here by decision; it is the main open cost.
+- **Verified:**
+  - export, print, transitions and in-flight RAW sharing in the release runs;
+  - RAW gates on `0fbf08c8`: `raw_renders_match_the_recorded_baseline`, `scene2_validates_on_real_photos`, `every_camera_develops_at_native_size_through_scene2`, `an_edited_raw_matches_across_gallery_fit_and_editor`, `a_scene2_export_develops_the_raw_settings_once`, `printing_other_raws_keeps_the_viewed_frame`, `a_grid_export_running_when_a_viewer_opens_keeps_only_the_viewed_frame`, `a_legacy1_export_keeps_no_nef_frame`. The threshold commit touches only `main()`, which tests do not run;
+  - the earlier round's thumbnail, scan and export-plus-scan results;
+  - `background_compute` unit tests, 4/4.
+- **Retained:** `b51d4067` (wiring), `08143fe7` (single pool), `0fbf08c8` (bounded parking), `6d83ca20` (memory threshold). Nothing else to remove; the temporary export-chooser hook was never committed.
+- **Recommendation:** ready to merge on the owner's approval. It accepts the 11% throughput loss with nothing open, in exchange for halving slider and main-loop p99 and opening the editor about 3× faster during export and print, with lower memory than main.

@@ -143,7 +143,8 @@ fn lower_priority() {
 fn lower_priority() {}
 
 /// True on a background pool thread.
-pub fn inside() -> bool {
+#[cfg(test)]
+fn inside() -> bool {
     pool().is_some_and(|p| p.pool.current_thread_index().is_some())
 }
 

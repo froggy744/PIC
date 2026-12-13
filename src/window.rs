@@ -60,6 +60,8 @@ use album_list::AlbumChange;
 use album_list_widgets::AlbumList;
 use photo_change_widgets::{photo_changed, PhotoChange};
 use photo_list::{photo_list, photo_list_has_photos, PhotoList, PhotoListRequest};
+mod folder_watch;
+mod folder_watch_gio;
 mod front_mirrors;
 mod front_surface;
 mod library_settings;
@@ -321,80 +323,6 @@ impl PhotoScanRequestReason {
     }
 }
 
-/// Resolve a watched library folder to the imported root that owns its scan.
-/// A discovered subfolder can be watched independently, but scanning still
-/// uses the existing imported-root boundary so folder ownership cannot be
-/// rewritten by an automatic refresh.
-fn watch_scan_root(folders: &[db::Folder], watched_id: i64) -> Option<String> {
-    let by_id = folders
-        .iter()
-        .map(|folder| (folder.id, folder))
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut current = by_id.get(&watched_id).copied();
-    let mut seen = std::collections::HashSet::new();
-    while let Some(folder) = current {
-        if !seen.insert(folder.id) {
-            return None;
-        }
-        if folder.imported_root {
-            return Some(folder.path.clone());
-        }
-        current = folder.parent_id.and_then(|id| by_id.get(&id).copied());
-    }
-    None
-}
-
-/// What folder watching must observe for the current library.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct WatchTargets {
-    /// Every directory that needs its own monitor, mapped to the imported
-    /// root its changes refresh. GIO directory monitors are not recursive, so
-    /// a watched folder contributes itself and all its catalogued subfolders.
-    monitored: std::collections::HashMap<String, String>,
-    /// The folders the user marked as watched that are being observed, mapped
-    /// to their imported root. A folder that newly appears here has had no
-    /// monitor until now, so it needs one catch-up refresh for changes made
-    /// while it was not observed (app closed, drive unmounted, watch off).
-    watched: std::collections::HashMap<String, String>,
-}
-
-fn watch_targets(folders: &[db::Folder], observable: impl Fn(&db::Folder) -> bool) -> WatchTargets {
-    let mut children: std::collections::HashMap<i64, Vec<&db::Folder>> =
-        std::collections::HashMap::new();
-    for folder in folders {
-        if let Some(parent) = folder.parent_id {
-            children.entry(parent).or_default().push(folder);
-        }
-    }
-    let mut targets = WatchTargets::default();
-    for folder in folders
-        .iter()
-        .filter(|folder| folder.watched && observable(folder))
-    {
-        let Some(scan_root) = watch_scan_root(folders, folder.id) else {
-            continue;
-        };
-        targets
-            .watched
-            .insert(folder.path.clone(), scan_root.clone());
-        let mut stack = vec![folder];
-        let mut seen = std::collections::HashSet::new();
-        while let Some(current) = stack.pop() {
-            if !seen.insert(current.id) || !observable(current) {
-                continue;
-            }
-            targets
-                .monitored
-                .entry(current.path.clone())
-                .or_insert_with(|| scan_root.clone());
-            if let Some(kids) = children.get(&current.id) {
-                stack.extend(kids.iter().copied());
-            }
-        }
-    }
-    targets
-}
-
 #[derive(Debug)]
 struct ScanUiEvent {
     generation: u64,
@@ -631,10 +559,7 @@ include!("window/startup.rs");
 
 #[cfg(test)]
 mod photo_scan_authorization_tests {
-    use super::{
-        watch_scan_root, watch_targets, PhotoScanRequestReason, ScanJobKind, ScanJobState,
-    };
-    use crate::db;
+    use super::{PhotoScanRequestReason, ScanJobKind, ScanJobState};
 
     fn authorized_kind(reason: PhotoScanRequestReason) -> Option<ScanJobKind> {
         let mut job = ScanJobState::default();
@@ -669,101 +594,6 @@ mod photo_scan_authorization_tests {
     #[test]
     fn filesystem_notifications_cannot_authorize_a_refresh() {
         assert_denied_without_job_mutation(PhotoScanRequestReason::FilesystemNotification);
-    }
-
-    #[test]
-    fn watched_subfolder_scans_through_its_imported_root() {
-        let folders = vec![
-            db::Folder {
-                id: 1,
-                path: "/photos".to_string(),
-                name: "photos".to_string(),
-                parent_id: None,
-                imported_root: true,
-                watched: false,
-                photo_count: 0,
-                subfolder_count: 1,
-                available: true,
-            },
-            db::Folder {
-                id: 2,
-                path: "/photos/screenshots".to_string(),
-                name: "screenshots".to_string(),
-                parent_id: Some(1),
-                imported_root: false,
-                watched: true,
-                photo_count: 0,
-                subfolder_count: 0,
-                available: true,
-            },
-        ];
-
-        assert_eq!(watch_scan_root(&folders, 2).as_deref(), Some("/photos"));
-    }
-
-    fn folder(
-        id: i64,
-        path: &str,
-        parent_id: Option<i64>,
-        root: bool,
-        watched: bool,
-    ) -> db::Folder {
-        db::Folder {
-            id,
-            path: path.to_string(),
-            name: path.rsplit('/').next().unwrap_or(path).to_string(),
-            parent_id,
-            imported_root: root,
-            watched,
-            photo_count: 0,
-            subfolder_count: 0,
-            available: true,
-        }
-    }
-
-    #[test]
-    fn watched_folder_monitors_its_whole_catalogued_subtree() {
-        let folders = vec![
-            folder(1, "/media", None, false, false),
-            folder(2, "/media/work", Some(1), true, true),
-            folder(3, "/media/work/jobs", Some(2), false, false),
-            folder(4, "/media/work/jobs/june", Some(3), false, false),
-            folder(5, "/media/other", Some(1), true, false),
-        ];
-
-        let targets = watch_targets(&folders, |_| true);
-
-        let mut monitored = targets.monitored.keys().cloned().collect::<Vec<_>>();
-        monitored.sort();
-        assert_eq!(
-            monitored,
-            ["/media/work", "/media/work/jobs", "/media/work/jobs/june"]
-        );
-        assert!(targets.monitored.values().all(|root| root == "/media/work"));
-        assert_eq!(targets.watched.len(), 1);
-        assert_eq!(
-            targets.watched.get("/media/work").map(String::as_str),
-            Some("/media/work")
-        );
-    }
-
-    #[test]
-    fn unobservable_watched_folders_get_no_monitor_or_catch_up() {
-        let folders = vec![
-            folder(1, "/media/work", None, true, true),
-            folder(2, "/media/work/offline", Some(1), false, false),
-            folder(3, "/media/work/offline/deep", Some(2), false, false),
-            folder(4, "/unplugged", None, true, true),
-        ];
-
-        let targets = watch_targets(&folders, |folder| {
-            !folder.path.starts_with("/media/work/offline") && folder.path != "/unplugged"
-        });
-
-        assert_eq!(targets.monitored.len(), 1);
-        assert!(targets.monitored.contains_key("/media/work"));
-        assert_eq!(targets.watched.len(), 1);
-        assert!(!targets.watched.contains_key("/unplugged"));
     }
 
     #[test]

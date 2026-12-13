@@ -308,153 +308,15 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     > =
         Rc::new(RefCell::new(None));
 
-    // Keep filesystem monitors alive for exactly the folders the user marked
-    // for watching and their catalogued subfolders (GIO directory monitors
-    // are not recursive). Raw monitor callbacks only mark the owning imported
-    // root dirty; they never start a scan directly. Rebuilding is
-    // incremental: monitors that are still wanted keep running, so it is safe
+    // Folder watching (candidate 87): `FolderWatcher` keeps the monitors in
+    // line with the watched folders; rebuilding is incremental, so it is safe
     // to call after every scan, mount change or watch toggle.
-    struct FolderWatchState {
-        database: Option<std::path::PathBuf>,
-        monitors: std::collections::HashMap<String, gio::FileMonitor>,
-        watched: std::collections::HashSet<String>,
-    }
     let watch_trace = std::env::var_os("PIC_WATCH_TRACE").is_some();
-    let folder_watch_state = Rc::new(RefCell::new(FolderWatchState {
-        database: None,
-        monitors: std::collections::HashMap::new(),
-        watched: std::collections::HashSet::new(),
-    }));
-    let pending_watch_refreshes: Rc<
-        RefCell<std::collections::HashMap<String, Instant>>,
-    > = Rc::new(RefCell::new(std::collections::HashMap::new()));
+    let folder_watcher = folder_watch_gio::FolderWatcher::new();
     let rebuild_folder_watches: Rc<dyn Fn()> = {
         let connection = connection.clone();
-        let state = folder_watch_state.clone();
-        let pending = pending_watch_refreshes.clone();
-        Rc::new(move || {
-            let database = db::active_database_path().ok();
-            let enabled = db::folder_watching_enabled(&connection.borrow());
-            let targets = if enabled {
-                match db::folders(&connection.borrow()) {
-                    Ok(folders) => watch_targets(&folders, |folder| {
-                        #[cfg(target_os = "linux")]
-                        if crate::network_shares::private(&folder.path) {
-                            // GIO directory monitors may mount a share in the
-                            // desktop. Direct network sources use explicit
-                            // refresh, never GVfs.
-                            return false;
-                        }
-                        // The cached availability can lag a mount that just
-                        // appeared, and local directories are cheap to probe.
-                        if folder.path.contains("://") {
-                            folder.available
-                        } else {
-                            std::path::Path::new(&folder.path).is_dir()
-                        }
-                    }),
-                    Err(error) => {
-                        eprintln!("WATCH ERROR could not read folders: {error}");
-                        return;
-                    }
-                }
-            } else {
-                WatchTargets::default()
-            };
-
-            let mut state = state.borrow_mut();
-            if state.database != database {
-                // Another library: nothing it watches has been observed yet.
-                for (_, monitor) in state.monitors.drain() {
-                    monitor.cancel();
-                }
-                state.watched.clear();
-                state.database = database;
-                pending.borrow_mut().clear();
-            }
-            let stale = state
-                .monitors
-                .keys()
-                .filter(|path| !targets.monitored.contains_key(*path))
-                .cloned()
-                .collect::<Vec<_>>();
-            for path in &stale {
-                if let Some(monitor) = state.monitors.remove(path) {
-                    monitor.cancel();
-                }
-            }
-            let mut added = 0usize;
-            for (watched_path, scan_root) in &targets.monitored {
-                if state.monitors.contains_key(watched_path) {
-                    continue;
-                }
-                let file = crate::source::file(watched_path);
-                let monitor = match file.monitor_directory(
-                    gio::FileMonitorFlags::NONE,
-                    gio::Cancellable::NONE,
-                ) {
-                    Ok(monitor) => monitor,
-                    Err(error) => {
-                        eprintln!(
-                            "WATCH ERROR monitor path={} error={}",
-                            watched_path, error
-                        );
-                        continue;
-                    }
-                };
-                let pending_for_event = pending.clone();
-                let scan_root_for_event = scan_root.clone();
-                monitor.connect_changed(move |_, file, _, event| {
-                    // Ignore metadata-only monitor noise. Content changes are
-                    // coalesced below before they can authorize any scan.
-                    if matches!(
-                        event,
-                        gio::FileMonitorEvent::AttributeChanged
-                            | gio::FileMonitorEvent::PreUnmount
-                            | gio::FileMonitorEvent::Unmounted
-                    ) {
-                        return;
-                    }
-                    if watch_trace {
-                        eprintln!(
-                            "PIC_WATCH event={event:?} file={} root={}",
-                            crate::source::reference(file),
-                            scan_root_for_event
-                        );
-                    }
-                    pending_for_event
-                        .borrow_mut()
-                        .insert(scan_root_for_event.clone(), Instant::now());
-                });
-                state.monitors.insert(watched_path.clone(), monitor);
-                added += 1;
-            }
-
-            // Changes made while a watched folder was not observed produce no
-            // monitor event, so every newly observed watched folder gets one
-            // catch-up refresh through the same debounced queue.
-            let mut catch_up = Vec::new();
-            {
-                let mut pending = pending.borrow_mut();
-                pending.retain(|root, _| targets.watched.values().any(|wanted| wanted == root));
-                for (path, scan_root) in &targets.watched {
-                    if !state.watched.contains(path) && !catch_up.contains(scan_root) {
-                        pending.entry(scan_root.clone()).or_insert_with(Instant::now);
-                        catch_up.push(scan_root.clone());
-                    }
-                }
-            }
-            state.watched = targets.watched.keys().cloned().collect();
-            if watch_trace {
-                eprintln!(
-                    "PIC_WATCH rebuild enabled={enabled} watched={} monitors={} added={added} removed={} catch_up={:?}",
-                    state.watched.len(),
-                    state.monitors.len(),
-                    stale.len(),
-                    catch_up
-                );
-            }
-        })
+        let folder_watcher = folder_watcher.clone();
+        Rc::new(move || folder_watcher.rebuild(&connection))
     };
     let import_folder: Rc<dyn Fn()> = {
         let slot = import_folder_slot.clone();
@@ -5096,7 +4958,7 @@ fn start_photo_export_single(
     let scan_job = Rc::new(RefCell::new(ScanJobState::default()));
     maintenance_cancel_scans.replace(Some({
         let scan_job = scan_job.clone();
-        let pending_watch_refreshes = pending_watch_refreshes.clone();
+        let folder_watcher = folder_watcher.clone();
         Rc::new(move || {
             let traced = std::env::var_os("PIC_LIBRARY_MAINTENANCE_TRACE").is_some();
             let mut job = scan_job.borrow_mut();
@@ -5109,7 +4971,7 @@ fn start_photo_export_single(
             job.pending.clear();
             job.resume_roots.clear();
             job.stop_requested = true;
-            pending_watch_refreshes.borrow_mut().clear();
+            folder_watcher.clear_pending();
             if traced {
                 eprintln!("PIC_LIBRARY_MAINTENANCE action=cancel_scans phase=complete");
             }
@@ -5215,26 +5077,12 @@ fn start_photo_export_single(
     // One busy scan cannot be interrupted by a watch event; the dirty root
     // remains pending and is submitted after the current job becomes idle.
     {
-        let pending = pending_watch_refreshes.clone();
+        let folder_watcher = folder_watcher.clone();
         let scan_job = scan_job.clone();
         let refresh_folder_slot = refresh_folder_slot.clone();
         glib::timeout_add_local(Duration::from_millis(250), move || {
-            if scan_job.borrow().kind.is_some() {
-                return glib::ControlFlow::Continue;
-            }
-            let now = Instant::now();
-            let ready = pending
-                .borrow()
-                .iter()
-                .find_map(|(path, changed_at)| {
-                    (now.duration_since(*changed_at) >= Duration::from_millis(750))
-                        .then(|| path.clone())
-                });
-            if let Some(path) = ready {
-                pending.borrow_mut().remove(&path);
-                if watch_trace {
-                    eprintln!("PIC_WATCH dispatch root={path}");
-                }
+            let busy = scan_job.borrow().kind.is_some();
+            if let Some(path) = folder_watcher.take_due(busy) {
                 if let Some(callback) = refresh_folder_slot.borrow().as_ref() {
                     callback(PhotoScanRequestReason::DebouncedWatchRefresh, path);
                 }

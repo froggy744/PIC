@@ -1815,6 +1815,22 @@ mod tests {
         assert_eq!(named(TimeBlockNames::Time), ["09:00–09:30"]);
         assert_eq!(named(TimeBlockNames::DateTime), ["141226 - 09:00–09:30"]);
         assert_eq!(named(TimeBlockNames::NameTime), ["Race 09:00–09:30"]);
+        // The dialog's choices are example names, with the album's name
+        // when known.
+        let examples: Vec<_> = TimeBlockNames::ALL
+            .iter()
+            .map(|names| names.example("Run"))
+            .collect();
+        assert_eq!(
+            examples,
+            [
+                "09:00–09:30",
+                "131226 - 09:00–09:30",
+                "Run 09:00–09:30",
+                "Run 2026-12-13 09:00–09:30"
+            ]
+        );
+        assert_eq!(TimeBlockNames::NameTime.example(""), "Name 09:00–09:30");
 
         // Never saved as one album, and not combined with Capture time.
         assert!(create_smart_album(&connection, "One", &chosen).is_err());

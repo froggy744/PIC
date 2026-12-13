@@ -265,13 +265,15 @@ impl TimeBlockNames {
         Self::NameDateTime,
     ];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Time => "Time (09:00–09:30)",
-            Self::DateTime => "Date and time (131226 - 09:00–09:30)",
-            Self::NameTime => "Name and time (Name 09:00–09:30)",
-            Self::NameDateTime => "Name, date and time (Name 2026-12-13 09:00–09:30)",
-        }
+    /// The choice as the dialog lists it: an example album name, with
+    /// `name` (the album's name, "Name" when not known yet).
+    pub fn example(self, name: &str) -> String {
+        let name = if name.trim().is_empty() {
+            "Name"
+        } else {
+            name.trim()
+        };
+        self.name(name, "2026-12-13", "09:00–09:30")
     }
 
     /// `day` is "YYYY-MM-DD"; `time` is "09:00–09:30".

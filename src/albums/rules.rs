@@ -350,15 +350,23 @@ pub fn present_rules_dialog(
         .title("Album Names")
         .description("Each chosen time block becomes its own Smart Album.")
         .build();
-    let name_labels: Vec<&str> = db::TimeBlockNames::ALL
+    // Each choice is an example name, with the album's name when it was
+    // chosen before this dialog (New Smart Album).
+    let example_name = match &spec.name {
+        None => spec.subtitle.clone().unwrap_or_default(),
+        Some(_) => String::new(),
+    };
+    let name_labels: Vec<String> = db::TimeBlockNames::ALL
         .iter()
-        .map(|names| names.label())
+        .map(|names| names.example(&example_name))
         .collect();
+    let name_labels: Vec<&str> = name_labels.iter().map(String::as_str).collect();
     let names = adw::ComboRow::builder()
-        .title("Name albums by")
+        .title("Name albums")
         .model(&gtk::StringList::new(&name_labels))
         .build();
     names.add_css_class("smart-album-time-block-names");
+    names.set_list_factory(Some(&untruncated_choices(&names)));
     names_group.add(&names);
     names_group.set_visible(false);
     page.add(&names_group);
@@ -887,6 +895,60 @@ impl Editor {
             }
         }
     }
+}
+
+/// A combo row's popup list that shows each choice in full (the default
+/// one cuts long choices off), with a check on the current one.
+fn untruncated_choices(row: &adw::ComboRow) -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    let checks: Rc<RefCell<Vec<(u32, gtk::Image)>>> = Rc::default();
+    factory.connect_setup(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let label = gtk::Label::new(None);
+        label.set_xalign(0.0);
+        label.set_hexpand(true);
+        content.append(&label);
+        content.append(&gtk::Image::from_icon_name("object-select-symbolic"));
+        item.set_child(Some(&content));
+    });
+    {
+        let row = row.downgrade();
+        let checks = checks.clone();
+        factory.connect_bind(move |_, item| {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
+            let Some(content) = item.child() else { return };
+            let (Some(label), Some(check)) = (
+                content.first_child().and_downcast::<gtk::Label>(),
+                content.last_child().and_downcast::<gtk::Image>(),
+            ) else {
+                return;
+            };
+            if let Some(text) = item.item().and_downcast::<gtk::StringObject>() {
+                label.set_text(&text.string());
+            }
+            let position = item.position();
+            let selected = row.upgrade().map(|row| row.selected());
+            check.set_opacity(if selected == Some(position) { 1.0 } else { 0.0 });
+            let mut checks = checks.borrow_mut();
+            checks.retain(|(_, image)| image != &check);
+            checks.push((position, check));
+        });
+    }
+    row.connect_selected_notify(move |row| {
+        for (position, check) in checks.borrow().iter() {
+            check.set_opacity(if *position == row.selected() {
+                1.0
+            } else {
+                0.0
+            });
+        }
+    });
+    factory
 }
 
 fn values_summary(condition: &Condition) -> String {

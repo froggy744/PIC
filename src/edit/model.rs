@@ -463,6 +463,8 @@ pub struct TextLayerSpec {
     pub id: String,
     /// Multiline content; `\n` separates lines.
     pub text: String,
+    /// Editable source when text contains per-photo metadata fields.
+    pub template: Option<String>,
     pub font_family: String,
     /// Font height as a fraction of the photo height, so text stays sharp at
     /// any export resolution.
@@ -659,6 +661,7 @@ impl TextLayerSpec {
         Self {
             id: next_text_layer_id(),
             text: "Your text".to_string(),
+            template: None,
             font_family: "Sans".to_string(),
             size: Self::DEFAULT_SIZE,
             bold: false,
@@ -799,8 +802,10 @@ fn encode_overlays(overlays: &[OverlaySpec]) -> String {
 struct TextLayerWire {
     /// layer identifier
     i: String,
-    /// text content
+    /// Resolved text remains readable by older versions.
     t: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    template: Option<String>,
     /// font family
     f: String,
     /// size as fraction of photo height
@@ -836,6 +841,7 @@ fn decode_text_layers(value: &str) -> Vec<TextLayerSpec> {
                     wire.i
                 },
                 text: wire.t,
+                template: wire.template,
                 font_family: if wire.f.trim().is_empty() {
                     "Sans".to_string()
                 } else {
@@ -864,6 +870,7 @@ fn encode_text_layers(layers: &[TextLayerSpec]) -> String {
         .map(|layer| TextLayerWire {
             i: layer.id.clone(),
             t: layer.text.clone(),
+            template: layer.template.clone(),
             f: layer.font_family.clone(),
             s: layer.size,
             b: layer.bold,

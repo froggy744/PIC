@@ -3353,6 +3353,8 @@ pub fn build(
 
     let sync_text_panel = build_text_panel(
         &text_box,
+        connection.clone(),
+        photo.clone(),
         session.clone(),
         selected_text.clone(),
         syncing.clone(),
@@ -3728,6 +3730,78 @@ mod panel_tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    #[ignore = "requires a display"]
+    fn text_metadata_picker_creates_and_inserts_into_editable_layers() {
+        adw::init().unwrap();
+        let window = gtk::Window::new();
+        let panel = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        window.set_child(Some(&panel));
+        let session = Rc::new(RefCell::new(EditSession::new(EditRecipe::default())));
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::db::SCHEMA).unwrap();
+        let photo = crate::photo_object::PhotoObject::from_photo(&crate::db::Photo {
+            path: "a.jpg".into(),
+            taken_at: Some("2026-12-12 06-24-17".into()),
+            ..Default::default()
+        });
+        let _sync = build_text_panel(
+            &panel,
+            Rc::new(RefCell::new(db)),
+            photo,
+            session.clone(),
+            Rc::new(Cell::new(None)),
+            Rc::new(Cell::new(false)),
+            Rc::new(|| {}),
+            Rc::new(|| {}),
+            Rc::new(|| {}),
+            gtk::ToggleButton::new(),
+            Rc::new(Cell::new((800, 600))),
+        );
+        window.present();
+        settle_gtk();
+        let menu = descendants(&panel)
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::MenuButton>().ok())
+            .find(|button| button.label().as_deref() == Some("Metadata"))
+            .unwrap();
+        let add = menu
+            .next_sibling()
+            .unwrap()
+            .downcast::<gtk::Button>()
+            .unwrap();
+        assert_eq!(add.label().as_deref(), Some("+ Add text"));
+        let pick = |value: &str| {
+            menu.popup();
+            settle_gtk();
+            let row = descendants(&menu.popover().unwrap())
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+                .find(|button| button.tooltip_text().as_deref() == Some(value))
+                .unwrap();
+            row.emit_clicked();
+            settle_gtk();
+        };
+        pick("06:24:17");
+        assert_eq!(session.borrow().recipe.text_layers[0].text, "06:24:17");
+        add.emit_clicked();
+        pick("12 Dec 2026");
+        assert_eq!(session.borrow().recipe.text_layers[1].text, "12 Dec 2026");
+        let buffer = descendants(&panel)
+            .into_iter()
+            .find_map(|widget| widget.downcast::<gtk::TextView>().ok())
+            .unwrap()
+            .buffer();
+        buffer.set_text("At  today");
+        buffer.place_cursor(&buffer.iter_at_offset(3));
+        pick("06:24:17");
+        assert_eq!(
+            session.borrow().recipe.text_layers[1].text,
+            "At 06:24:17 today"
+        );
+        window.close();
     }
 
     fn first_row_count(flow: &gtk::FlowBox) -> usize {

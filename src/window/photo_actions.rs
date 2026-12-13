@@ -231,6 +231,11 @@ fn run_bulk_recipe_chunk(work: &mut BulkRecipeState) {
                         } else {
                             crate::edit::model::paste_layers_only(&item.edit_recipe, clipboard)
                         };
+                        let recipe = crate::edit::text_metadata::resolve_paste(
+                            &work.context.connection.borrow(),
+                            &item,
+                            recipe,
+                        );
                         updates.push((*id, recipe));
                     }
                     Ok(None) => work.failed += 1,
@@ -2154,7 +2159,7 @@ fn properties_marks(rating: i32, favorite: bool) -> gtk::Box {
 /// Display name for a stored camera string. Older imports keep EXIF Make
 /// and Model together ("NIKON CORPORATION NIKON Z 5"); show the brand once,
 /// in its usual spelling ("Nikon Z 5"). The stored value is unchanged.
-fn properties_camera_name(raw: &str) -> String {
+pub(crate) fn properties_camera_name(raw: &str) -> String {
     const BRANDS: &[(&str, &str)] = &[
         ("nikon corporation", "Nikon"),
         ("nikon", "Nikon"),
@@ -2856,7 +2861,7 @@ fn add_inspector_row(group: &gtk::Box, name: &str, value: &str) {
     group.append(&line);
 }
 
-fn format_aperture(value: f64) -> Option<String> {
+pub(crate) fn format_aperture(value: f64) -> Option<String> {
     (value.is_finite() && value > 0.0).then(|| {
         format!("f/{value:.1}")
             .trim_end_matches('0')
@@ -2887,7 +2892,7 @@ pub(crate) fn format_focal_length(value: f64) -> Option<String> {
     (value.is_finite() && value > 0.0).then(|| format!("{} mm", format_decimal(value)))
 }
 
-fn format_exposure_bias(value: f64) -> Option<String> {
+pub(crate) fn format_exposure_bias(value: f64) -> Option<String> {
     value.is_finite().then(|| format!("{value:+.1} EV"))
 }
 

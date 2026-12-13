@@ -14,6 +14,8 @@ fn font_family_display_name(name: &str) -> String {
 #[allow(clippy::too_many_arguments)]
 fn build_text_panel(
     parent: &gtk::Box,
+    connection: Rc<RefCell<Connection>>,
+    photo: crate::photo_object::PhotoObject,
     session: Rc<RefCell<EditSession>>,
     selected: Rc<Cell<Option<usize>>>,
     syncing: Rc<Cell<bool>>,
@@ -24,12 +26,16 @@ fn build_text_panel(
     photo_dimensions: Rc<Cell<(i32, i32)>>,
 ) -> Rc<dyn Fn()> {
     use gtk::pango::prelude::*;
-    // TEXT heading with "+ Add text" on its right. It sits outside the
-    // selected-layer section so it stays usable when there are no layers.
+    // Both actions can create the first layer.
+    let metadata = gtk::MenuButton::new();
+    metadata.set_label("Metadata");
+    metadata.set_always_show_arrow(false);
+    metadata.set_tooltip_text(Some("Insert a field that updates when pasted onto another photo"));
     let add_text = gtk::Button::with_label("+ Add text");
     add_text.set_tooltip_text(Some("Add a text layer on top of this photo"));
-    editor_heading_with_action(parent, "TEXT", &add_text);
+    editor_heading_with_actions(parent, "TEXT", &[metadata.upcast_ref(), add_text.upcast_ref()]);
 
+    let fields = Rc::new(super::text_metadata::editor_fields(&connection.borrow(), &photo));
     let selected_section = gtk::Box::new(gtk::Orientation::Vertical, 10);
     selected_section.set_hexpand(true);
     selected_section.set_halign(gtk::Align::Fill);
@@ -302,8 +308,9 @@ fn build_text_panel(
                 let start = buffer.start_iter();
                 let end = buffer.end_iter();
                 let current = buffer.text(&start, &end, false);
-                if current.as_str() != layer.text {
-                    buffer.set_text(&layer.text);
+                let source = layer.template.as_ref().unwrap_or(&layer.text);
+                if current.as_str() != source {
+                    buffer.set_text(source);
                 }
                 size_slider.set_value(f64::from(layer.size) * 100.0);
                 bold_button.set_active(layer.bold);
@@ -382,15 +389,38 @@ fn build_text_panel(
         let update_history_buttons = update_history_buttons.clone();
         let sync = sync.clone();
         let text_toggle = text_toggle.clone();
-        add_text.connect_clicked(move |_| {
+        let active = selected.clone();
+        let add_layer = move |layer: TextLayerSpec| {
             session.borrow_mut().mutate(|recipe| {
-                recipe.text_layers.push(TextLayerSpec::new_default());
+                recipe.text_layers.push(layer);
             });
             let index = session.borrow().recipe.text_layers.len().saturating_sub(1);
             selected.set(Some(index));
             text_toggle.set_active(true);
             update_history_buttons();
             sync();
+        };
+        let view = text_view.clone();
+        let add_default = add_layer.clone();
+        add_text.connect_clicked(move |_| {
+            add_default(TextLayerSpec::new_default());
+            let buffer = view.buffer();
+            buffer.select_range(&buffer.end_iter(), &buffer.start_iter());
+            view.grab_focus();
+        });
+        let view = text_view.clone();
+        let values = fields.clone();
+        super::text_metadata::attach(&metadata, fields.clone(), move |value| {
+            if active.get().is_some() {
+                let buffer = view.buffer();
+                buffer.delete_selection(true, true);
+                buffer.insert_at_cursor(value);
+            } else {
+                let mut layer = TextLayerSpec::new_default();
+                super::text_metadata::set_text(&mut layer, value, &values);
+                add_layer(layer);
+            }
+            view.grab_focus();
         });
     }
 
@@ -420,9 +450,9 @@ fn build_text_panel(
             };
             typing
                 .borrow_mut()
-                .type_change(&mut session.borrow_mut(), move |recipe| {
+                .type_change(&mut session.borrow_mut(), |recipe| {
                     if let Some(layer) = recipe.text_layers.get_mut(index) {
-                        layer.text = text.clone();
+                        super::text_metadata::set_text(layer, &text, &fields);
                     }
                 });
             redraw_canvas();

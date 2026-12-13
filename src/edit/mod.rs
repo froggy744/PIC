@@ -15,6 +15,7 @@ pub mod quick_save;
 mod raw_golden_tests;
 pub mod render;
 pub mod rotation;
+pub(crate) mod text_metadata;
 pub mod text_render;
 pub mod tone;
 

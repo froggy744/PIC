@@ -153,3 +153,25 @@ pub fn seed_existing(connection: &Connection) -> Result<()> {
     tx.commit()?;
     Ok(())
 }
+
+/// Additional fields not carried by the gallery's PhotoObject.
+pub(crate) fn shooting_details(connection: &Connection, id: i64) -> Result<PhotoMetadata> {
+    Ok(connection.query_row(
+        "SELECT p.lens, p.exposure_bias, m.captured_at, m.flash, m.white_balance
+         FROM photos p LEFT JOIN photo_metadata m ON m.photo_id = p.id WHERE p.id = ?1",
+        [id],
+        |row| {
+            Ok(PhotoMetadata {
+                lens: row.get(0)?,
+                exposure_bias: row.get(1)?,
+                searchable: SearchMetadata {
+                    captured_at: row.get(2)?,
+                    flash: row.get(3)?,
+                    white_balance: row.get(4)?,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        },
+    )?)
+}

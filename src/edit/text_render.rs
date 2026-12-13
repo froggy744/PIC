@@ -22,6 +22,15 @@ fn font_px(layer: &TextLayerSpec, photo_height: f64) -> f64 {
     size * photo_height * f64::from(pango::SCALE)
 }
 
+fn text_context(surface: &ImageSurface) -> Option<Context> {
+    let cr = Context::new(surface).ok()?;
+    // Photo text needs coverage alpha independent of desktop font settings.
+    let mut options = cr.font_options().ok()?;
+    options.set_antialias(gtk4::cairo::Antialias::Gray);
+    cr.set_font_options(&options);
+    Some(cr)
+}
+
 fn configure_layout(layout: &pango::Layout, layer: &TextLayerSpec, size: f64) {
     layout.set_text(&layer.text);
     let mut description = pango::FontDescription::new();
@@ -50,7 +59,7 @@ pub fn measure_text_px(layer: &TextLayerSpec, photo_height: f64) -> Option<TextM
         return None;
     }
     let surface = ImageSurface::create(Format::ARgb32, 1, 1).ok()?;
-    let cr = Context::new(&surface).ok()?;
+    let cr = text_context(&surface)?;
     let layout = create_layout(&cr);
     configure_layout(&layout, layer, size);
     let (ink, logical) = layout.pixel_extents();
@@ -96,7 +105,7 @@ pub fn render_text_rgba(
     let metrics = measure_text_px(layer, photo_height)?;
     let mut surface = ImageSurface::create(Format::ARgb32, metrics.width, metrics.height).ok()?;
     {
-        let cr = Context::new(&surface).ok()?;
+        let cr = text_context(&surface)?;
         let (red, green, blue, alpha) = layer.color_rgba();
         cr.set_source_rgba(
             f64::from(red),
@@ -114,6 +123,9 @@ pub fn render_text_rgba(
     let height = metrics.height as usize;
     let stride = surface.stride() as usize;
     let mut rgba = vec![0u8; width * height * 4];
+    // Both previews filter straight RGBA before blending. Keep ink colour
+    // beyond the glyph edge so filtering only fades coverage.
+    let [r, g, b, _] = layer.color.to_be_bytes();
     {
         let data = surface.data().ok()?;
         for y in 0..height {
@@ -127,7 +139,7 @@ pub fn render_text_rgba(
                 let pixel = u32::from_ne_bytes([source[0], source[1], source[2], source[3]]);
                 let source_alpha = (pixel >> 24) & 0xFF;
                 if source_alpha == 0 {
-                    out.fill(0);
+                    out.copy_from_slice(&[r, g, b, 0]);
                 } else {
                     for (channel, shift) in [(0usize, 16u32), (1, 8), (2, 0)] {
                         let premultiplied = (pixel >> shift) & 0xFF;
@@ -193,6 +205,27 @@ mod tests {
             inked < (raster.width() * raster.height()) as usize,
             "not every pixel is ink"
         );
+    }
+
+    #[test]
+    fn timestamp_edges_keep_partial_coverage_and_white_ink_when_reduced() {
+        let mut layer = layer_with("16:34:10");
+        layer.set_color_rgba(1.0, 1.0, 1.0, 1.0);
+        let raster = render_text_rgba(&layer, 4000.0, 3000.0).unwrap();
+        let reduced = image::imageops::resize(
+            &raster,
+            raster.width() / 4,
+            raster.height() / 4,
+            image::imageops::FilterType::Triangle,
+        );
+        for image in [&raster, &reduced] {
+            let mut edges = 0;
+            for pixel in image.pixels().filter(|p| (1..255).contains(&p[3])) {
+                assert_eq!(&pixel.0[..3], &[255; 3]);
+                edges += 1;
+            }
+            assert!(edges > 100, "only {edges} partially covered pixels");
+        }
     }
 
     #[test]

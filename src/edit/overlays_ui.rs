@@ -1112,7 +1112,7 @@ fn build_overlays_panel(
     import.set_tooltip_text(Some(
         "Add a PNG or JPG from its current location. Keep the file there to keep the overlay available.",
     ));
-    editor_heading_with_action(parent, "OVERLAYS", &import);
+    editor_heading_with_actions(parent, "OVERLAYS", &[import.upcast_ref()]);
     let list = gtk::ListBox::new();
     list.set_selection_mode(gtk::SelectionMode::Single);
     list.add_css_class("overlay-list");

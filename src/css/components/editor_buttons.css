@@ -20,6 +20,7 @@
 .pic-editor-panel button.text-swatch-blue   { background-color: #266bff; }
 .pic-editor-panel button.text-swatch-purple { background-color: #ad4de0; }
 
+.pic-editor-panel menubutton.editor-neutral-button > button,
 .pic-editor-panel button.editor-neutral-button {
   min-height: 32px;
   color: @theme_fg_color;
@@ -32,14 +33,17 @@
   -gtk-icon-shadow: none;
 }
 
+.pic-editor-panel menubutton.editor-neutral-button > button label,
 .pic-editor-panel button.editor-neutral-button label {
   font-weight: 500;
 }
 
+.pic-editor-panel menubutton.editor-neutral-button > button:hover,
 .pic-editor-panel button.editor-neutral-button:hover {
   background-color: alpha(@theme_fg_color, 0.10);
 }
 
+.pic-editor-panel menubutton.editor-neutral-button > button:active,
 .pic-editor-panel button.editor-neutral-button:active {
   background-color: alpha(@theme_fg_color, 0.14);
 }
@@ -61,6 +65,7 @@
   opacity: 0.45;
 }
 
+.pic-editor-panel menubutton.editor-neutral-button > button:focus-visible,
 .pic-editor-panel button.editor-neutral-button:focus-visible {
   outline: 2px solid @accent_bg_color;
   outline-offset: -2px;
@@ -78,6 +83,7 @@
 
 /* Small action beside a section heading ("+ Add overlay", "+ Add text"):
  * one rule, so both are identical. */
+.pic-editor-panel menubutton.editor-neutral-button.editor-heading-action > button,
 .pic-editor-panel button.editor-neutral-button.editor-heading-action {
   min-height: 28px;
   padding: 0 10px;

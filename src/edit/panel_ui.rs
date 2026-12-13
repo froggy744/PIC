@@ -166,8 +166,8 @@ fn editor_neutral_button(button: &impl IsA<gtk::Widget>) {
     button.add_css_class("editor-neutral-button");
 }
 
-/// Section heading with a small action button on its right.
-fn editor_heading_with_action(parent: &gtk::Box, text: &str, action: &gtk::Button) {
+/// Section heading with small actions on its right.
+fn editor_heading_with_actions(parent: &gtk::Box, text: &str, actions: &[&gtk::Widget]) {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     row.set_hexpand(true);
     let heading = gtk::Label::new(Some(text));
@@ -175,10 +175,12 @@ fn editor_heading_with_action(parent: &gtk::Box, text: &str, action: &gtk::Butto
     heading.set_hexpand(true);
     heading.add_css_class("editor-section-heading");
     row.append(&heading);
-    action.set_valign(gtk::Align::Center);
-    editor_neutral_button(action);
-    action.add_css_class("editor-heading-action");
-    row.append(action);
+    for &action in actions {
+        action.set_valign(gtk::Align::Center);
+        editor_neutral_button(action);
+        action.add_css_class("editor-heading-action");
+        row.append(action);
+    }
     parent.append(&row);
 }
 

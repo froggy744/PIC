@@ -578,6 +578,7 @@ fn gpu_minification_lod(physical_scale: f64) -> f32 {
 /// The source photo and all layer blending remain on the GPU.
 #[derive(Clone)]
 struct GpuOverlayLayer {
+    mipmapped: bool,
     id: String,
     rect: super::model::NormRect,
     opacity: f32,
@@ -1537,6 +1538,7 @@ impl LiveGpuCanvas {
             layers.push(GpuOverlayLayer {
                 id,
                 rect,
+                mipmapped: false,
                 opacity: overlay.opacity,
                 width: asset.width() as i32,
                 height: asset.height() as i32,
@@ -1571,6 +1573,7 @@ impl LiveGpuCanvas {
             layers.push(GpuOverlayLayer {
                 id,
                 rect,
+                mipmapped: true,
                 opacity: text_layer.opacity,
                 width: raster_width,
                 height: raster_height,
@@ -2927,7 +2930,13 @@ unsafe fn render_gpu_overlays(
             let mut texture = 0;
             gl::GenTextures(1, &mut texture);
             gl::BindTexture(gl::TEXTURE_2D, texture);
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR as i32);
+            // At fit zoom a screen pixel spans many full-resolution glyph pixels.
+            let min_filter = if overlay.mipmapped {
+                gl::LINEAR_MIPMAP_LINEAR
+            } else {
+                gl::LINEAR
+            };
+            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, min_filter as i32);
             gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::LINEAR as i32);
             gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE as i32);
             gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE as i32);
@@ -2943,6 +2952,9 @@ unsafe fn render_gpu_overlays(
                 gl::UNSIGNED_BYTE,
                 overlay.rgba.as_ref().as_ptr().cast(),
             );
+            if overlay.mipmapped {
+                gl::GenerateMipmap(gl::TEXTURE_2D);
+            }
             if std::env::var_os("PICASA_TRACE").is_some() {
                 eprintln!(
                     "PIC_EDIT_GPU layer_upload id={} dimensions={}x{}",
@@ -4730,6 +4742,7 @@ mod tests {
             let mut state = canvas.state.borrow_mut();
             state.overlays = vec![
                 GpuOverlayLayer {
+                    mipmapped: false,
                     id: "image".to_owned(),
                     rect: super::super::model::NormRect {
                         left: 6.0 / W as f32,
@@ -4743,6 +4756,7 @@ mod tests {
                     rgba: glib::Bytes::from_owned(rgba_image.into_raw()),
                 },
                 GpuOverlayLayer {
+                    mipmapped: true,
                     id: "text".to_owned(),
                     rect: super::super::model::NormRect {
                         left: 7.0 / W as f32,
@@ -4754,6 +4768,26 @@ mod tests {
                     width: 2,
                     height: 2,
                     rgba: glib::Bytes::from_owned(rgba_text.into_raw()),
+                },
+                // One column every four misses bilinear sample centres at 1:4.
+                GpuOverlayLayer {
+                    mipmapped: true,
+                    id: "thin strokes".to_owned(),
+                    rect: super::super::model::NormRect {
+                        left: 16.0 / W as f32,
+                        top: 8.0 / H as f32,
+                        width: 8.0 / W as f32,
+                        height: 8.0 / H as f32,
+                    },
+                    opacity: 1.0,
+                    width: 32,
+                    height: 32,
+                    rgba: glib::Bytes::from_owned(
+                        image::RgbaImage::from_fn(32, 32, |x, _| {
+                            image::Rgba([255, 255, 255, if x % 4 == 0 { 255 } else { 0 }])
+                        })
+                        .into_raw(),
+                    ),
                 },
             ];
             state.overlay_revision = state.overlay_revision.wrapping_add(1);
@@ -4814,6 +4848,13 @@ mod tests {
         close(pixel(7, 5), combined_top, "text top row above image");
         close(pixel(7, 6), combined_bottom, "text bottom row above image");
         close(pixel(10, 4), base, "outside rectangle");
+        if scale == 1 {
+            close(
+                pixel(20, 12),
+                mix(base, [255; 4], 0.25),
+                "downscaled text coverage",
+            );
+        }
         let rev = canvas.uploaded_revision();
         canvas.set_recipe(&recipe);
         canvas.widget().queue_render();

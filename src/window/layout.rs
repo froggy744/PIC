@@ -85,9 +85,7 @@
         let browser_resume = date_browser_resume.clone();
         let main_stack = main_stack.clone();
         let open_in_folder_exact_target = open_in_folder_exact_target.clone();
-        let search_result_folder_on_close = search_result_folder_on_close.clone();
-        let search_close_waiting = search_close_waiting.clone();
-        let preserve_viewer = preserve_lightbox_during_search_return.clone();
+        let viewer_return = viewer_return.clone();
         let nav_request_sequence = nav_request_sequence.clone();
         let nav_fade_begin = nav_fade_begin.clone();
         let nav_fade_cancel = nav_fade_cancel.clone();
@@ -105,7 +103,7 @@
                 "stage=navigation_request id={nav_request} destination={new_filter:?} exact_photo={exact_photo_target} center_folder={center_folder_target} previous={:?} search_active={} preserve_lightbox={}",
                 filter.get(),
                 !search_text.borrow().is_empty(),
-                preserve_viewer.get(),
+                viewer_return.borrow().navigating_for_close(),
             );
             // Cancel stale async refresh/folder-scroll work before this new
             // destination is established. This also covers Folder-to-Folder
@@ -170,9 +168,8 @@
             suppressed.set(false);
             search_text.replace(String::new());
             gallery.set_search_result_activation(false);
-            search_result_folder_on_close.set(false);
-            if !preserve_viewer.get() {
-                search_close_waiting.set(false);
+            let close_viewer = viewer_return.borrow_mut().navigation_started();
+            if close_viewer {
                 lightbox.close();
             }
             let cleared_query_for_timeout = cleared_query.clone();
@@ -338,7 +335,7 @@
         let gallery = gallery.clone();
         let exact_target = open_in_folder_exact_target.clone();
         let revealed_for_navigation = open_in_folder_revealed.clone();
-        let search_close_waiting = search_close_waiting.clone();
+        let viewer_return = viewer_return.clone();
         Rc::new(move |folder_id, photo_id| {
             // Reset before starting a new destination fade, never after.
             revealed_for_navigation.set(false);
@@ -349,7 +346,7 @@
             let gallery = gallery.clone();
             let exact_target_for_timer = exact_target.clone();
             let reveal_for_timer = revealed_for_navigation.clone();
-            let close_waiting = search_close_waiting.clone();
+            let viewer_return = viewer_return.clone();
             let started = std::time::Instant::now();
             let attempts = Rc::new(Cell::new(0u32));
             let attempts_for_timer = attempts.clone();
@@ -357,7 +354,7 @@
                 let attempt = attempts_for_timer.get() + 1;
                 attempts_for_timer.set(attempt);
                 if exact_target_for_timer.get() != Some(photo_id) {
-                    close_waiting.set(false);
+                    viewer_return.borrow_mut().folder_reveal_finished();
                     gallery.clear_pending_open_in_folder_photo(photo_id);
                     return glib::ControlFlow::Break;
                 }
@@ -388,7 +385,7 @@
                         );
                     }
                     gallery.clear_pending_open_in_folder_photo(photo_id);
-                    if close_waiting.get() && std::env::var_os("PICASA_TRACE").is_some() {
+                    if viewer_return.borrow().close_waiting() && std::env::var_os("PICASA_TRACE").is_some() {
                         eprintln!(
                             "PIC_NAV search_close_ready folder={} photo={} revealed={} elapsed_ms={}",
                             folder_id,
@@ -397,7 +394,7 @@
                             started.elapsed().as_millis()
                         );
                     }
-                    close_waiting.set(false);
+                    viewer_return.borrow_mut().folder_reveal_finished();
                     // Keep the exact target around long enough for the sidebar's
                     // own Tree-mode/ancestor expansion callbacks to settle.
                     // Those callbacks may reorder Folder rows, but will reassert

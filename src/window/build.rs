@@ -237,9 +237,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let search_suppressed = Rc::new(Cell::new(false));
     let cleared_search_query = Rc::new(RefCell::new(None::<String>));
     let search_debounce: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
-    let search_result_folder_on_close = Rc::new(Cell::new(false));
-    let search_close_waiting = Rc::new(Cell::new(false));
-    let preserve_lightbox_during_search_return = Rc::new(Cell::new(false));
+    // Where the gallery lands when the viewer closes (candidate 86).
+    let viewer_return = Rc::new(RefCell::new(ViewerReturn::new()));
     let gallery_for_actions: Rc<RefCell<Weak<grid::Gallery>>> = Rc::new(RefCell::new(Weak::new()));
     let sidebar_for_unavailable: Rc<RefCell<Option<gtk::ScrolledWindow>>> =
         Rc::new(RefCell::new(None));
@@ -621,7 +620,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let suppressed = search_suppressed.clone();
         let debounce = search_debounce.clone();
         let gallery = gallery_for_actions.clone();
-        let folder_on_close = search_result_folder_on_close.clone();
+        let viewer_return = viewer_return.clone();
         let cleared_query = cleared_search_query.clone();
         let hide_search = immersive_hide_search_slot.clone();
         Rc::new(move || {
@@ -636,7 +635,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     if let Some(hide) = hide_search.borrow().as_ref() {
                         hide();
                     }
-                    folder_on_close.set(true);
+                    viewer_return.borrow_mut().search_cleared_for_viewer();
                     cleared_query.replace(None);
                     suppressed.set(true);
                     entry.set_text("");
@@ -3738,151 +3737,20 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         }
     });
 
-    // Prepare the correct grid selection behind an animated close. This lets
-    // GTK allocate and paint the destination while the lightbox still covers it.
-    // Programmatic closes and pending search refreshes keep the old safe path.
-    let lightbox_close_prepared = Rc::new(Cell::new(false));
-    {
-        let gallery = gallery.clone();
-        let lightbox_for_prepare = Rc::downgrade(&lightbox);
-        let prepared = lightbox_close_prepared.clone();
-        let folder_on_close = search_result_folder_on_close.clone();
-        let close_waiting = search_close_waiting.clone();
-        let preserve_viewer = preserve_lightbox_during_search_return.clone();
-        let navigate_to_folder = navigate_to_folder.clone();
-        let inspector_for_prepare = properties_panel.clone();
-        let gallery_for_prepare = gallery_overlay.clone();
-        let clear_search_on_close = clear_search_after_result.clone();
-        lightbox.set_close_prepare_handler(move || {
-            prepared.set(false);
-            // A search typed over the viewer and left half way must not
-            // survive the return to the grid (issue #268). Clear it as picking
-            // a suggested photo does; that also returns to the viewed photo's
-            // folder below instead of showing the partial results.
-            clear_search_on_close();
-            if let Some(photo) = lightbox_for_prepare
-                .upgrade()
-                .and_then(|lightbox| lightbox.current_photo())
-            {
-                if std::env::var_os("PICASA_TRACE").is_some() {
-                    eprintln!(
-                        "PIC_LIGHTBOX_LAYOUT stage=prepare photo={} gallery_width={} inspector_width={} inspector_visible={} scroll_y={:.1}",
-                        photo.id(),
-                        gallery_for_prepare.width(),
-                        inspector_for_prepare.width(),
-                        inspector_for_prepare.is_visible(),
-                        gallery.scroll_position()
-                    );
-                }
-                if folder_on_close.replace(false) && photo.folder_id() > 0 {
-                    if std::env::var_os("PICASA_TRACE").is_some() {
-                        eprintln!(
-                            "PIC_NAV search_close_prepare folder={} photo={}",
-                            photo.folder_id(),
-                            photo.id()
-                        );
-                    }
-                    close_waiting.set(true);
-                    preserve_viewer.set(true);
-                    navigate_to_folder(photo.folder_id(), photo.id());
-                    preserve_viewer.set(false);
-                    prepared.set(true);
-                    return;
-                }
-                let restored = gallery.restore_activated_photo(photo.id());
-                if std::env::var_os("PICASA_TRACE").is_some() {
-                    eprintln!(
-                        "PIC_LIGHTBOX_LAYOUT stage=restore_requested photo={} found={} scroll_y={:.1}",
-                        photo.id(),
-                        restored,
-                        gallery.scroll_position()
-                    );
-                }
-                prepared.set(restored);
-            }
-        });
-    }
-    {
-        let close_waiting = search_close_waiting.clone();
-        lightbox.set_close_ready_handler(move || !close_waiting.get());
-    }
-
-    // Search results return to the current photo's folder on close. Other
-    // viewer closes restore the shared gallery selection and viewport.
-    let one_to_one_for_visibility = info.one_to_one.clone();
-    let gallery_for_lightbox_close = gallery.clone();
-    let lightbox_for_lightbox_close = lightbox.clone();
-    let properties_for_lightbox_close = properties.clone();
-    let search_entry_for_lightbox_close = search_entry_slot.clone();
-    let search_close_waiting_for_lightbox_close = search_close_waiting.clone();
-    let filter_for_lightbox_close = filter.clone();
-    let search_text_for_lightbox_close = search_text.clone();
-    let lightbox_return_generation = Rc::new(Cell::new(0_u64));
-    lightbox.root.connect_visible_notify(move |root| {
-        let return_generation = lightbox_return_generation.get().wrapping_add(1);
-        lightbox_return_generation.set(return_generation);
-        if root.is_visible() {
-            lightbox_close_prepared.set(false);
-            search_close_waiting_for_lightbox_close.set(false);
-            // A previous Lightbox return may still be easing the Folder view.
-            // Once the viewer opens, freeze the hidden gallery exactly where it
-            // is so no stale scroll callback can keep moving it underneath us.
-            gallery_for_lightbox_close.cancel_sectioned_folder_scroll_animation();
-            return;
-        }
-
-        one_to_one_for_visibility.set_active(false);
-        // Selection may have been restored while the lightbox still covered
-        // the grid. Keep an already-open gallery inspector on the returned
-        // photo rather than leaving the metadata from the pre-view selection.
-        if let Some(photo) = lightbox_for_lightbox_close.current_photo() {
-            properties_for_lightbox_close.show_photo(PropertiesSurface::Gallery, Some(&photo));
-        }
-        if lightbox_close_prepared.replace(false) {
-            // Selection, viewport and tile focus were already staged during
-            // the fade; repeating the restore would create a second movement.
-            return;
-        }
-
-        let gallery = gallery_for_lightbox_close.clone();
-        let selected_photo = lightbox_for_lightbox_close.current_photo();
-        let search_entry = search_entry_for_lightbox_close.clone();
-        let filter = filter_for_lightbox_close.clone();
-        let filter_at_close = filter.get();
-        let search_text = search_text_for_lightbox_close.clone();
-        let query_at_close = search_text.borrow().clone();
-        let return_generation_cell = lightbox_return_generation.clone();
-        let root = root.downgrade();
-        glib::timeout_add_local(Duration::from_millis(25), move || {
-            if return_generation_cell.get() != return_generation
-                || root.upgrade().is_none_or(|root| root.is_visible())
-                || filter.get() != filter_at_close
-                || *search_text.borrow() != query_at_close
-            {
-                return glib::ControlFlow::Break;
-            }
-            // Keep focus in the entry if the viewer was closed while searching.
-            if search_entry
-                .borrow()
-                .as_ref()
-                .is_some_and(|entry| entry.has_focus())
-            {
-                return glib::ControlFlow::Break;
-            }
-            let restoration_scheduled = selected_photo
-                .as_ref()
-                .is_some_and(|photo| gallery.restore_activated_photo(photo.id()));
-            // The virtual gallery's restore callback focuses the selected
-            // tile after its destination layout is allocated. Focusing the
-            // gallery container here makes GTK choose its first tile and
-            // scroll toward it, which can race and overwrite the return.
-            if !restoration_scheduled || !gallery.using_virtual_photo_surface() {
-                gallery.grab_focus();
-            }
-            glib::ControlFlow::Break
-        });
+    viewer_return_widgets::install(ViewerReturnParts {
+        state: viewer_return.clone(),
+        lightbox: lightbox.clone(),
+        gallery: gallery.clone(),
+        properties: properties.clone(),
+        one_to_one: info.one_to_one.clone(),
+        search_entry: search_entry_slot.clone(),
+        search_text: search_text.clone(),
+        filter: filter.clone(),
+        navigate_to_folder: navigate_to_folder.clone(),
+        clear_search_for_viewer: clear_search_after_result.clone(),
+        gallery_overlay: gallery_overlay.clone(),
+        properties_panel: properties_panel.clone(),
     });
-
 
     let gallery_for_zoom_slider = gallery.clone();
     let date_browser_for_zoom_slider = date_browser_slot.clone();

@@ -454,15 +454,22 @@ pub fn commands(row: Option<&LibraryRow>) -> RowCommands {
     }
 }
 
-/// The libraries the toolbar's quick switcher lists: favourites first, then
-/// the rest in registry order; archived libraries are left out unless open.
+/// The libraries the InfoBar's quick switcher lists: the open library first,
+/// then favourites, then the rest, each group by name A to Z (case ignored);
+/// archived libraries are left out unless open.
 pub fn switcher_entries(libraries: Vec<LibraryEntry>, open_id: Option<&str>) -> Vec<LibraryEntry> {
-    let (mut favourites, others): (Vec<_>, Vec<_>) = libraries
+    let mut listed: Vec<LibraryEntry> = libraries
         .into_iter()
         .filter(|library| !library.archived || open_id == Some(library.id.as_str()))
-        .partition(|library| library.favorite);
-    favourites.extend(others);
-    favourites
+        .collect();
+    listed.sort_by_cached_key(|library| {
+        (
+            open_id != Some(library.id.as_str()),
+            !library.favorite,
+            library.name.to_lowercase(),
+        )
+    });
+    listed
 }
 
 #[cfg(test)]
@@ -735,6 +742,27 @@ mod tests {
             Some("now"),
         );
         let names: Vec<&str> = listed.iter().map(|library| library.name.as_str()).collect();
-        assert_eq!(names, ["Fav", "Plain", "Now"]);
+        assert_eq!(names, ["Now", "Fav", "Plain"]);
+    }
+
+    #[test]
+    fn the_switcher_lists_the_open_library_first_then_names_a_to_z() {
+        let mut star_b = entry("beta", "");
+        star_b.favorite = true;
+        let mut star_a = entry("Alpha", "");
+        star_a.favorite = true;
+        let listed = switcher_entries(
+            vec![
+                entry("Zulu", ""),
+                star_b,
+                entry("mike", ""),
+                entry("Open", ""),
+                star_a,
+                entry("Charlie", ""),
+            ],
+            Some("open"),
+        );
+        let names: Vec<&str> = listed.iter().map(|library| library.name.as_str()).collect();
+        assert_eq!(names, ["Open", "Alpha", "beta", "Charlie", "mike", "Zulu"]);
     }
 }

@@ -466,6 +466,10 @@ pub fn build(
     scaling_buttons.set_homogeneous(true);
     scaling_buttons.append(&fit_toggle);
     scaling_buttons.append(&fill_toggle);
+    // Fit/Fill takes the Orientation pill's width so both pills line up.
+    let canvas_pills = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+    canvas_pills.add_widget(&orientation_buttons);
+    canvas_pills.add_widget(&scaling_buttons);
     controls.append(&labelled_control_row("Photo scaling", &scaling_buttons));
     // Each control sends one command; the dispatcher below changes the
     // project, records Undo and redraws (collage/commands.rs).

@@ -1002,18 +1002,11 @@ EOF_LAUNCHER
 
 copy_runtime_resources() {
     local resource_root="$1"
-    local folder
-    mkdir -p "$resource_root"
-    for folder in images themes resources; do
-        [[ -d "$SOURCE_DIR/$folder" ]] || die "Required runtime resource folder missing: $SOURCE_DIR/$folder"
-        [[ -n "$(find "$SOURCE_DIR/$folder" -type f -print -quit)" ]] || die \
-            "Required runtime resource folder is empty: $SOURCE_DIR/$folder"
-        rm -rf "$resource_root/$folder"
-        cp -a "$SOURCE_DIR/$folder" "$resource_root/$folder"
-        ok "Bundled runtime resources: $resource_root/$folder"
-    done
-    mkdir -p "$resource_root/screenshots"
-    cp -a "$SOURCE_DIR"/images/onboarding/wiz-*.jpg "$resource_root/screenshots/"
+    # Runtime file selection shared with the Flatpak build commands. Icons are
+    # embedded in the binary, so resources/ is not installed.
+    bash "$SOURCE_DIR/scripts/install-runtime-files.sh" "$SOURCE_DIR" "$resource_root" || \
+        die "Could not install PIC's runtime files into $resource_root"
+    ok "Bundled runtime files: $resource_root (images, themes, screenshots)"
 }
 
 validate_packaging_resources() {
@@ -1582,12 +1575,7 @@ EOF_TEST_INSTALLER
         "cargo build --release --locked --offline",
         "install -Dm755 /run/pic-cargo-target/release/$BIN_NAME /app/libexec/$BIN_NAME",
         "install -Dm755 $launcher_rel /app/bin/$BIN_NAME",
-        "install -d /app/share/$BIN_NAME",
-        "cp -a images /app/share/$BIN_NAME/",
-        "cp -a themes /app/share/$BIN_NAME/",
-        "cp -a resources /app/share/$BIN_NAME/",
-        "mkdir -p /app/share/$BIN_NAME/screenshots",
-        "cp -a images/onboarding/wiz-*.jpg /app/share/$BIN_NAME/screenshots/",
+        "bash scripts/install-runtime-files.sh . /app/share/$BIN_NAME",
         "install -Dm644 $desktop_rel /app/share/applications/$APP_ID.desktop",
         "install -Dm644 $metainfo_rel /app/share/metainfo/$APP_ID.metainfo.xml",
         "install -Dm644 $icon_rel $FLATPAK_ICON_DEST"

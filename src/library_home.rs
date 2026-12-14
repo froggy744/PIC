@@ -833,7 +833,7 @@ impl CinematicHome {
             (
                 "Favourites",
                 SidebarFilter::Favorites,
-                "emblem-favorite-symbolic",
+                "emote-love-symbolic",
             ),
             ("Albums", SidebarFilter::Albums, "folder-symbolic"),
         ] {

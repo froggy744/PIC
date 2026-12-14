@@ -16,6 +16,48 @@ use rusqlite::types::Value;
 /// library switch). [`BrowseScope::load`] is its only reader.
 pub const RATING_SETTING: &str = "photo-rating-filter";
 
+/// The session setting History's All | Collages | Photos switch writes
+/// (cleared on library open). [`BrowseScope::load`] is its only reader.
+pub const HISTORY_KIND_SETTING: &str = "history-kind-filter";
+
+/// Which History items to show: everything, only collages, or only photos.
+/// It narrows only the History destination.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HistoryKind {
+    #[default]
+    All,
+    Collages,
+    Photos,
+}
+
+impl HistoryKind {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Collages => "collages",
+            Self::Photos => "photos",
+        }
+    }
+
+    /// Anything unknown, including "", is All.
+    pub fn from_key(key: &str) -> Self {
+        match key.trim() {
+            "collages" => Self::Collages,
+            "photos" => Self::Photos,
+            _ => Self::All,
+        }
+    }
+
+    /// The kind rule in terms of `p`.
+    fn sql(self) -> &'static str {
+        match self {
+            Self::All => "1",
+            Self::Collages => "p.id IN (SELECT photo_id FROM collage_projects)",
+            Self::Photos => "p.id NOT IN (SELECT photo_id FROM collage_projects)",
+        }
+    }
+}
+
 /// The toolbar rating choice: a star rating, or a [`FilesChoice`]. The Files
 /// choices share the control (one radio group, one setting) but are not
 /// stored ratings: SQL cannot express them, so they are checked on the loaded
@@ -153,6 +195,8 @@ pub struct BrowseScope {
     pub rating: RatingFilter,
     /// The saved metadata filters.
     pub filters: filters::Filters,
+    /// History's All | Collages | Photos switch; other destinations ignore it.
+    pub history_kind: HistoryKind,
 }
 
 impl BrowseScope {
@@ -170,6 +214,12 @@ impl BrowseScope {
                     .unwrap_or_default(),
             ),
             filters: filters::Filters::load(connection),
+            history_kind: HistoryKind::from_key(
+                &setting(connection, HISTORY_KIND_SETTING)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default(),
+            ),
         }
     }
 
@@ -266,7 +316,10 @@ impl BrowseScope {
                 params.append(&mut args);
                 sql
             }
-            Destination::History => "p.id IN (SELECT photo_id FROM recently_edited)".to_owned(),
+            Destination::History => format!(
+                "p.id IN (SELECT photo_id FROM recently_edited) AND {}",
+                self.history_kind.sql()
+            ),
         };
         let search = if self.search.is_empty() {
             "1".to_owned()
@@ -509,6 +562,7 @@ mod tests {
             search: "o".into(),
             rating: RatingFilter::All,
             filters: filters.clone(),
+            history_kind: Default::default(),
         };
         // Album 1 holds photos 1 and 2, neither in /c.
         assert!(members(&c, &scope).is_empty());
@@ -517,6 +571,7 @@ mod tests {
             search: "f".into(),
             rating: RatingFilter::Three,
             filters,
+            history_kind: Default::default(),
         };
         assert_eq!(members(&c, &scope), vec![4]);
     }

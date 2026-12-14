@@ -2097,6 +2097,30 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let photo_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     photo_page.set_hexpand(true);
     photo_page.set_vexpand(true);
+    {
+        let connection = connection.clone();
+        let filter = filter.clone();
+        let search_text = search_text.clone();
+        let sort = sort.clone();
+        let gallery = gallery.clone();
+        photo_page.append(&history_switch::build(Rc::new(move |kind: db::HistoryKind| {
+            if let Err(error) = db::set_setting(
+                &connection.borrow(),
+                db::browse_scope::HISTORY_KIND_SETTING,
+                kind.key(),
+            ) {
+                eprintln!("Could not save the History kind filter: {error}");
+                return;
+            }
+            refresh_grid(
+                &connection,
+                filter.get(),
+                &search_text.borrow(),
+                sort.get(),
+                &gallery,
+            );
+        })));
+    }
     photo_page.append(&grid_overlay);
 
     let album_theme_changed: Rc<dyn Fn()> = {

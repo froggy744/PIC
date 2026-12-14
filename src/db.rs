@@ -261,6 +261,15 @@ pub struct Photo {
     pub edited_at: i64,
 }
 
+impl Photo {
+    /// Whether the History query marked this row as a collage.
+    pub fn is_history_collage(&self) -> bool {
+        self.history_caption
+            .as_deref()
+            .is_some_and(|caption| caption.starts_with("Collage"))
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct PhotoMetadata {
     pub searchable: metadata::SearchMetadata,
@@ -380,7 +389,7 @@ include!("db/path_migration.rs");
 include!("db/network_import.rs");
 
 pub mod browse_scope;
-pub use browse_scope::{BrowseScope, BrowseSnapshot, Destination, RatingFilter};
+pub use browse_scope::{BrowseScope, BrowseSnapshot, Destination, HistoryKind, RatingFilter};
 pub mod files_choice;
 pub use files_choice::FilesChoice;
 pub mod filters;

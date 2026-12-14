@@ -193,6 +193,11 @@ fn refresh_grid_inner(
             gallery.can_restore_folder_cache()
         );
     }
+    // Leaving History (or searching) hides its switch at once; History's
+    // own result shows it again with fresh counts.
+    if filter != sidebar::SidebarFilter::History || !search.is_empty() {
+        history_switch::show(None);
+    }
     if filter == sidebar::SidebarFilter::Albums
         || (filter == sidebar::SidebarFilter::Library && search.is_empty())
     {
@@ -587,6 +592,7 @@ fn albums_home_scope(connection: &Connection) -> db::BrowseScope {
 fn apply_photo_list_pairing(gallery: &grid::Gallery, list: PhotoList) -> Vec<db::Photo> {
     gallery.set_raw_jpeg_mode(list.pair_mode);
     gallery.set_raw_jpeg_pair_folders(list.pair_folders);
+    history_switch::show(list.history);
     list.photos
 }
 
@@ -1609,6 +1615,7 @@ mod photo_action_tests {
                 search: String::new(),
                 rating: RatingFilter::Two,
                 filters,
+                history_kind: db::HistoryKind::All,
             }
         );
     }

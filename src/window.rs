@@ -45,6 +45,7 @@ use collection_navigation_widgets::{CollectionNavigation, CollectionNavigationPa
 mod activity;
 pub(crate) use activity::OperationKind;
 mod failure_actions;
+mod history_switch;
 mod operation_report;
 mod photo_change;
 mod photo_change_widgets;

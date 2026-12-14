@@ -59,6 +59,10 @@ impl LibrarySettings {
         ) {
             eprintln!("Could not clear the photo rating filter of the opened library: {error}");
         }
+        // History's All | Collages | Photos switch is session-only too.
+        if let Err(error) = db::delete_setting(connection, db::browse_scope::HISTORY_KIND_SETTING) {
+            eprintln!("Could not clear the History kind filter of the opened library: {error}");
+        }
         cleared.map(|()| Self::read(connection))
     }
 

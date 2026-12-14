@@ -72,6 +72,18 @@ pub(super) struct PhotoList {
     pub(super) pair_mode: RawJpegPairMode,
     /// Folders whose headers offer the RAW+JPEG toggle (Folder stream only).
     pub(super) pair_folders: HashSet<i64>,
+    /// History's All | Collages | Photos switch, without a search only.
+    pub(super) history: Option<HistorySwitchState>,
+}
+
+/// What History's switch shows: the chosen kind and each kind's count, taken
+/// from the same pipeline as the grid so they always agree with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct HistorySwitchState {
+    pub(super) kind: db::HistoryKind,
+    pub(super) all: usize,
+    pub(super) collages: usize,
+    pub(super) photos: usize,
 }
 
 impl Default for PhotoList {
@@ -80,6 +92,7 @@ impl Default for PhotoList {
             photos: Vec::new(),
             pair_mode: RawJpegPairMode::Both,
             pair_folders: HashSet::new(),
+            history: None,
         }
     }
 }
@@ -89,7 +102,33 @@ impl Default for PhotoList {
 /// RAW+JPEG pairing, Recently Added limit (no search), Files check, order
 /// (Folder stream, History's own order without a search, otherwise `sort`).
 pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) -> Option<PhotoList> {
-    let (mut photos, pair_mode) = members(connection, request)?;
+    let history_switch = request.filter == SidebarFilter::History && request.search_is_empty();
+    let (mut photos, pair_mode, history) = if history_switch {
+        // Every kind, counted, then the chosen kind kept.
+        let kind = request.scope.history_kind;
+        let mut every_kind = request.clone();
+        every_kind.scope.history_kind = db::HistoryKind::All;
+        let (mut photos, pair_mode) = members(connection, &every_kind)?;
+        let collages = photos
+            .iter()
+            .filter(|photo| photo.is_history_collage())
+            .count();
+        let state = HistorySwitchState {
+            kind,
+            all: photos.len(),
+            collages,
+            photos: photos.len() - collages,
+        };
+        match kind {
+            db::HistoryKind::All => {}
+            db::HistoryKind::Collages => photos.retain(db::Photo::is_history_collage),
+            db::HistoryKind::Photos => photos.retain(|photo| !photo.is_history_collage()),
+        }
+        (photos, pair_mode, Some(state))
+    } else {
+        let (photos, pair_mode) = members(connection, request)?;
+        (photos, pair_mode, None)
+    };
     let stream = request.folder_stream();
     if stream {
         let folders = db::folders(connection).unwrap_or_default();
@@ -112,6 +151,7 @@ pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) ->
         photos,
         pair_mode,
         pair_folders,
+        history,
     })
 }
 
@@ -444,5 +484,47 @@ mod tests {
         db::set_setting(&c, RATING_FILTER_SETTING_KEY, "corrupt").unwrap();
         assert_eq!(ids(&c, &view(&c, SidebarFilter::All)), [2]);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn history_switch_keeps_the_chosen_kind_and_counts_every_kind() {
+        let c = library();
+        // Photo 3 is a collage; photo 4 an edited photo. Newest edit first.
+        c.execute(
+            "INSERT INTO collage_projects(photo_id,draft) VALUES (3,'{}')",
+            [],
+        )
+        .unwrap();
+        let counts = |kind: db::HistoryKind| {
+            db::set_setting(&c, db::browse_scope::HISTORY_KIND_SETTING, kind.key()).unwrap();
+            let list = photo_list(&c, &view(&c, SidebarFilter::History)).unwrap();
+            let ids: Vec<i64> = list.photos.iter().map(|photo| photo.id).collect();
+            (ids, list.history.unwrap())
+        };
+        let state = |kind| HistorySwitchState {
+            kind,
+            all: 2,
+            collages: 1,
+            photos: 1,
+        };
+        assert_eq!(
+            counts(db::HistoryKind::All),
+            (vec![3, 4], state(db::HistoryKind::All))
+        );
+        assert_eq!(
+            counts(db::HistoryKind::Collages),
+            (vec![3], state(db::HistoryKind::Collages))
+        );
+        assert_eq!(
+            counts(db::HistoryKind::Photos),
+            (vec![4], state(db::HistoryKind::Photos))
+        );
+        // A search, or another destination, has no switch.
+        let search = PhotoListRequest::for_view(&c, SidebarFilter::History, "c", BY_NAME);
+        assert!(photo_list(&c, &search).unwrap().history.is_none());
+        assert!(photo_list(&c, &view(&c, SidebarFilter::All))
+            .unwrap()
+            .history
+            .is_none());
     }
 }

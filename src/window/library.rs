@@ -692,42 +692,6 @@ fn rating_filter_tooltip(collection: sidebar::SidebarFilter, value: RatingFilter
     }
 }
 
-fn sort_photos(photos: &mut [db::Photo], sort: PhotoSort) {
-    photos.sort_by(|left, right| photo_ordering(left, right, sort));
-}
-
-fn photo_ordering(left: &db::Photo, right: &db::Photo, sort: PhotoSort) -> Ordering {
-    let ordering = match sort.field {
-        SortField::DateEdited => directed_ordering(left.edited_at.cmp(&right.edited_at), sort.direction),
-        SortField::DateTaken => compare_optional(
-            left.taken_at.as_deref(),
-            right.taken_at.as_deref(),
-            sort.direction,
-        ),
-        SortField::Name => directed_ordering(
-            crate::source::filename(&left.path)
-                .to_lowercase()
-                .cmp(&crate::source::filename(&right.path).to_lowercase()),
-            sort.direction,
-        ),
-        SortField::FileSize => compare_optional(left.size_bytes, right.size_bytes, sort.direction),
-        SortField::Dimensions => compare_optional(
-            pixel_count(left.width, left.height),
-            pixel_count(right.width, right.height),
-            sort.direction,
-        ),
-        SortField::DateAdded => directed_ordering(
-            left.added_at
-                .cmp(&right.added_at)
-                .then(left.id.cmp(&right.id)),
-            sort.direction,
-        ),
-        SortField::Rating => directed_ordering(left.rating.cmp(&right.rating), sort.direction),
-    };
-
-    ordering.then_with(|| left.path.to_lowercase().cmp(&right.path.to_lowercase()))
-}
-
 /// Order the Folder view as one stream of direct-folder sections. Photos are
 /// sorted normally inside each section, while folder sections follow the same
 /// hierarchy users see in the sidebar. Imported-only mode keeps imported roots
@@ -744,18 +708,10 @@ fn sort_folder_stream(
         .enumerate()
         .map(|(index, folder_id)| (*folder_id, index))
         .collect::<std::collections::HashMap<_, _>>();
-    photos.sort_by(|left, right| {
-        let left_rank = rank
-            .get(&left.folder_id.unwrap_or_default())
+    sort_photos_within(photos, sort, |photo| {
+        rank.get(&photo.folder_id.unwrap_or_default())
             .copied()
-            .unwrap_or(usize::MAX);
-        let right_rank = rank
-            .get(&right.folder_id.unwrap_or_default())
-            .copied()
-            .unwrap_or(usize::MAX);
-        left_rank
-            .cmp(&right_rank)
-            .then_with(|| photo_ordering(left, right, sort))
+            .unwrap_or(usize::MAX)
     });
 }
 
@@ -826,35 +782,6 @@ fn folder_tree_order(folders: &[db::Folder]) -> Vec<i64> {
         visit(folder.id, &children, &mut seen, &mut order);
     }
     order
-}
-
-fn compare_optional<T: Ord>(
-    left: Option<T>,
-    right: Option<T>,
-    direction: SortDirection,
-) -> Ordering {
-    match (left, right) {
-        (Some(left), Some(right)) => directed_ordering(left.cmp(&right), direction),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
-    }
-}
-
-fn directed_ordering(ordering: Ordering, direction: SortDirection) -> Ordering {
-    match direction {
-        SortDirection::Ascending => ordering,
-        SortDirection::Descending => ordering.reverse(),
-    }
-}
-
-fn pixel_count(width: Option<i64>, height: Option<i64>) -> Option<i128> {
-    match (width, height) {
-        (Some(width), Some(height)) if width > 0 && height > 0 => {
-            Some(i128::from(width) * i128::from(height))
-        }
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -1513,7 +1440,8 @@ mod photo_action_tests {
             .collect::<Vec<_>>();
         assert_eq!(history, [3, 1]);
 
-        let by_name = PhotoSort { field: SortField::Name, direction: SortDirection::Ascending };
+        // History's own saved sort, by default Date edited, newest first.
+        let by_edit = crate::window::saved_sort(&connection, sidebar::SidebarFilter::History);
         // What startup lists (build.rs): the grid refresh's pipeline.
         let restored = crate::window::photo_list(
             &connection,
@@ -1521,7 +1449,7 @@ mod photo_action_tests {
                 &connection,
                 sidebar::SidebarFilter::History,
                 "",
-                by_name,
+                by_edit,
             ),
         )
         .unwrap();

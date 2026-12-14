@@ -14,8 +14,8 @@ use std::rc::Rc;
 use rusqlite::Connection;
 
 use super::{
-    grid, grid_thumbnail_size_from_setting, group_date_for_sort, group_mode_from_key,
-    saved_view_sort, RatingFilter, GROUP_MODE_SETTING_KEY, RATING_FILTER_SETTING_KEY,
+    grid, grid_thumbnail_size_from_setting, group_date_for_sort, group_mode_from_key, saved_sort,
+    RatingFilter, GROUP_MODE_SETTING_KEY, RATING_FILTER_SETTING_KEY,
 };
 use crate::db;
 
@@ -73,7 +73,7 @@ impl LibrarySettings {
                 .unwrap_or_default()
         };
         // The Library sort; History's own sort does not decide its grouping.
-        let sort = saved_view_sort(connection, crate::sidebar::SidebarFilter::All);
+        let sort = saved_sort(connection, crate::sidebar::SidebarFilter::All);
         let group_mode = if group_date_for_sort(sort).is_some() {
             group_mode_from_key(&text(GROUP_MODE_SETTING_KEY))
         } else {
@@ -134,7 +134,7 @@ mod tests {
     fn a_library_with_no_saved_values_opens_with_the_startup_defaults() {
         let connection = library(&[]);
         let settings = LibrarySettings::open(&connection).unwrap();
-        let sort = saved_view_sort(&connection, crate::sidebar::SidebarFilter::All);
+        let sort = saved_sort(&connection, crate::sidebar::SidebarFilter::All);
         assert_eq!(sort.field, SortField::DateTaken);
         assert_eq!(sort.direction, SortDirection::Descending);
         assert_eq!(settings.group_mode, grid::GroupMode::None);
@@ -152,31 +152,6 @@ mod tests {
     }
 
     #[test]
-    fn history_keeps_its_own_sort_and_defaults_to_date_edited() {
-        use crate::sidebar::SidebarFilter::{All, History};
-        let connection = library(&[(SORT_FIELD_SETTING_KEY, "name")]);
-        assert_eq!(
-            saved_view_sort(&connection, History).field,
-            SortField::DateEdited
-        );
-        assert_eq!(
-            saved_view_sort(&connection, History).direction,
-            SortDirection::Descending
-        );
-        db::set_setting(
-            &connection,
-            super::super::HISTORY_SORT_FIELD_SETTING_KEY,
-            "rating",
-        )
-        .unwrap();
-        assert_eq!(
-            saved_view_sort(&connection, History).field,
-            SortField::Rating
-        );
-        assert_eq!(saved_view_sort(&connection, All).field, SortField::Name);
-    }
-
-    #[test]
     fn a_library_keeps_every_saved_preference() {
         let connection = library(&[
             (SORT_FIELD_SETTING_KEY, "date-added"),
@@ -190,7 +165,7 @@ mod tests {
             (super::super::GRID_THUMBNAIL_SIZE_SETTING_KEY, "256"),
         ]);
         let settings = LibrarySettings::read(&connection);
-        let sort = saved_view_sort(&connection, crate::sidebar::SidebarFilter::All);
+        let sort = saved_sort(&connection, crate::sidebar::SidebarFilter::All);
         assert_eq!(sort.field, SortField::DateAdded);
         assert_eq!(sort.direction, SortDirection::Ascending);
         assert_eq!(settings.group_mode, grid::GroupMode::Year);

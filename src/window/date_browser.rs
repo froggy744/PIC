@@ -161,41 +161,16 @@ impl DateBrowser {
             .get(&bucket)
             .cloned()
             .unwrap_or_default();
-        let photos = self.0.photos.borrow();
-        let field = self.0.sort_field.get();
-        indices.sort_by(|&left, &right| {
-            let a = &photos[left];
-            let b = &photos[right];
-            let order = match field {
-                super::SortField::DateTaken => {
-                    let a = a
-                        .taken_at()
-                        .and_then(|date| crate::grid::parse_photo_date(&date))
-                        .map(|date| date.timestamp_millis());
-                    let b = b
-                        .taken_at()
-                        .and_then(|date| crate::grid::parse_photo_date(&date))
-                        .map(|date| date.timestamp_millis());
-                    a.cmp(&b)
-                }
-                super::SortField::DateEdited => a.edited_at().cmp(&b.edited_at()),
-                super::SortField::DateAdded => a.mtime().cmp(&b.mtime()),
-                super::SortField::Rating => a.rating().cmp(&b.rating()),
-                super::SortField::Name => std::path::Path::new(&a.path())
-                    .file_name()
-                    .cmp(&std::path::Path::new(&b.path()).file_name()),
-                super::SortField::FileSize => a.size_bytes().cmp(&b.size_bytes()),
-                super::SortField::Dimensions => {
-                    (a.width() * a.height()).cmp(&(b.width() * b.height()))
-                }
-            };
-            let order = if self.0.descending.get() {
-                order.reverse()
-            } else {
-                order
-            };
-            order.then_with(|| a.path().to_lowercase().cmp(&b.path().to_lowercase()))
-        });
+        let direction = if self.0.descending.get() {
+            super::SortDirection::Descending
+        } else {
+            super::SortDirection::Ascending
+        };
+        let sort = super::PhotoSort {
+            field: self.0.sort_field.get(),
+            direction,
+        };
+        super::photo_sort::sort_object_indices(&mut indices, &self.0.photos.borrow(), sort);
         indices
     }
 

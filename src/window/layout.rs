@@ -31,7 +31,7 @@
         let browser_active = date_browser_active.clone();
         let browser_resume = date_browser_resume.clone();
         let date_browser_button = date_browser_button.clone();
-        let rating_filter_scope = rating_filter_scope_slot.clone();
+        let toolbar_destination = toolbar_destination_slot.clone();
         let sidebar_selection = sidebar_selection_slot.clone();
         Rc::new(move |new_filter| {
             if filter.get() == sidebar::SidebarFilter::All
@@ -52,7 +52,7 @@
             filter.set(new_filter);
             date_browser_button.set_visible(new_filter == sidebar::SidebarFilter::All);
             date_browser_button.set_sensitive(true);
-            if let Some(sync) = rating_filter_scope.borrow().as_ref() {
+            if let Some(sync) = toolbar_destination.borrow().as_ref() {
                 sync();
             }
             restore_section_layout(&connection.borrow(), &gallery, &info, new_filter);

@@ -99,7 +99,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let saved_albums_scroll = session.albums_scroll;
     crate::startup_trace::mark("startup_catalog_metadata", Some(startup_catalog_started));
     // History keeps its own sort; every other view shares the Library one.
-    let sort = Rc::new(Cell::new(saved_view_sort(&connection.borrow(), initial_filter)));
+    let sort = Rc::new(Cell::new(saved_sort(&connection.borrow(), initial_filter)));
     // Rating filtering is session-only (LibrarySettings::open cleared the
     // saved one). Starting PIC with a stale saved star filter is surprising
     // and can make rating shortcuts appear to throw the gallery around or
@@ -396,9 +396,9 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         Rc::new(RefCell::new(None));
     let library_navigation_slot: Rc<RefCell<Option<Rc<dyn Fn(sidebar::SidebarFilter)>>>> =
         Rc::new(RefCell::new(None));
-    // Set by the toolbar: shows whether its rating filter applies to the
-    // current destination. Called wherever the destination changes.
-    let rating_filter_scope_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> =
+    // Set by the toolbar: shows the current destination's rating filter
+    // scope and saved sort. Called wherever the destination changes.
+    let toolbar_destination_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> =
         Rc::new(RefCell::new(None));
     let folder_navigation_slot: Rc<RefCell<Option<Rc<dyn Fn(i64, i64)>>>> =
         Rc::new(RefCell::new(None));
@@ -1151,13 +1151,9 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let sort = sort.clone();
         let label = scrub_date_label.clone();
         move |scroll_y: f64| {
-            let date = match sort.get().field {
-                SortField::DateTaken => grid::GroupDate::Taken,
-                SortField::DateAdded => grid::GroupDate::Added,
-                _ => {
-                    label.set_visible(false);
-                    return;
-                }
+            let Some(date) = group_date_for_sort(sort.get()) else {
+                label.set_visible(false);
+                return;
             };
             // All Photos in Grid layout only (not the walls).
             if filter.get() != sidebar::SidebarFilter::All
@@ -5590,7 +5586,7 @@ fn start_photo_export_single(
         let leave_snapshot = leave_snapshot.clone();
         let exit_date_browser = discard_date_browser.clone();
         let date_browser_button = date_browser_button.clone();
-        let rating_filter_scope_for_switch = rating_filter_scope_slot.clone();
+        let toolbar_destination_for_switch = toolbar_destination_slot.clone();
         let nav_fade_cancel = nav_fade_cancel.clone();
         let connection = connection.clone();
         let scan_job = scan_job.clone();
@@ -5666,7 +5662,7 @@ fn start_photo_export_single(
             } else {
                 new_session.view(SessionEntry::LibrarySwitch, &folders, &albums)
             };
-            let new_sort = saved_view_sort(&new_connection, new_filter);
+            let new_sort = saved_sort(&new_connection, new_filter);
             let new_group = new_settings.group_mode;
             let switch_photos_started = Instant::now();
             // The new library opens unfiltered by rating (opening reset the
@@ -5711,7 +5707,7 @@ fn start_photo_export_single(
             if let Some(panel) = metadata_panel_for_switch.upgrade() {
                 panel.clear_rating_filter();
             }
-            if let Some(sync) = rating_filter_scope_for_switch.borrow().as_ref() {
+            if let Some(sync) = toolbar_destination_for_switch.borrow().as_ref() {
                 sync();
             }
             let display_mode = sidebar::FolderDisplayMode::from_setting(

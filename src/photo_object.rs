@@ -45,6 +45,8 @@ mod imp {
         #[property(get, set)]
         pub mtime: Cell<i64>,
         #[property(get, set)]
+        pub added_at: Cell<i64>,
+        #[property(get, set)]
         pub rotation: Cell<i32>,
         #[property(get, set)]
         pub edit_recipe: RefCell<String>,
@@ -179,6 +181,7 @@ impl PhotoObject {
             && imp.width.get() == photo.width.unwrap_or_default()
             && imp.height.get() == photo.height.unwrap_or_default()
             && imp.mtime.get() == photo.mtime.unwrap_or_default()
+            && imp.added_at.get() == photo.added_at
             && imp.size_bytes.get() == photo.size_bytes.unwrap_or_default()
             && imp.rotation.get() == photo.rotation
             && *imp.edit_recipe.borrow() == photo.edit_recipe
@@ -302,6 +305,7 @@ impl PhotoObject {
         imp.height.set(photo.height.unwrap_or_default());
         imp.size_bytes.set(photo.size_bytes.unwrap_or_default());
         imp.mtime.set(photo.mtime.unwrap_or_default());
+        imp.added_at.set(photo.added_at);
         imp.rotation.set(photo.rotation);
         *imp.edit_recipe.borrow_mut() = photo.edit_recipe.clone();
         imp.favorite.set(photo.favorite);

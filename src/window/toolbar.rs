@@ -115,7 +115,7 @@
     // Grouping belongs to the Library section, not to a particular sort field.
     // Date grouping will use Date Taken (or Date Added when that sort is active).
     // Albums and Folders keep the controls disabled.
-    let group_available = sort_groups_apply(filter.get());
+    let group_available = group_by_applies(filter.get());
     group_none.set_sensitive(group_available);
     group_day.set_sensitive(group_available);
     group_month.set_sensitive(group_available);
@@ -148,27 +148,15 @@
                 if let Some(browser) = browser.borrow().as_ref().filter(|browser| browser.is_photo_view()) {
                     let value = PhotoSort { field, ..sort_direction.get() };
                     sort_direction.set(value);
-                    if let Err(error) = db::set_setting(&connection.borrow(), SORT_FIELD_SETTING_KEY, field.key()) {
-                        eprintln!("Could not save photo sort field: {error}");
-                    }
+                    photo_sort::save_sort(&connection.borrow(), filter.get(), value);
                     browser.set_photo_sort(field, value.direction == SortDirection::Descending);
                 }
                 return;
             }
             exit_browser();
-            let value = PhotoSort {
-                field,
-                ..sort.get()
-            };
+            let (value, group) = photo_sort::choose_field(sort.get(), group_mode.get(), field);
             sort.set(value);
-            // Name/size/dimensions sorting cannot form a coherent chronological
-            // group sequence. Keep Group by available in Library, but selecting a
-            // non-date sort while grouped returns the grouping mode to None.
-            // Date edited (History) has its own sections and keeps Group by.
-            if field != SortField::DateEdited
-                && group_date_for_sort(value).is_none()
-                && group_mode.get() != grid::GroupMode::None
-            {
+            if group != group_mode.get() {
                 group_none.set_active(true);
             }
             apply_gallery_grouping(
@@ -178,11 +166,7 @@
                 group_mode.get(),
                 search.borrow().is_empty(),
             );
-            if let Err(error) =
-                db::set_setting(&connection.borrow(), sort_setting_keys(filter.get()).0, field.key())
-            {
-                eprintln!("Could not save photo sort field: {error}");
-            }
+            photo_sort::save_sort(&connection.borrow(), filter.get(), value);
             refresh_grid(&connection, filter.get(), &search.borrow(), value, &gallery);
         });
     };
@@ -218,13 +202,7 @@
                 SortDirection::Ascending => Some(icons::SORT_ASCENDING),
                 SortDirection::Descending => Some(icons::SORT_DESCENDING),
             });
-            if let Err(error) = db::set_setting(
-                &connection.borrow(),
-                sort_setting_keys(filter.get()).1,
-                direction.key(),
-            ) {
-                eprintln!("Could not save photo sort direction: {error}");
-            }
+            photo_sort::save_sort(&connection.borrow(), filter.get(), value);
             let level = front.date_browser();
             if level != DateBrowserLevel::Off && filter.get() == sidebar::SidebarFilter::All {
                 if let Some(browser) = browser.borrow().as_ref() {
@@ -257,13 +235,12 @@
                 return;
             }
             exit_browser();
-            if !sort_groups_apply(filter.get()) {
+            if !group_by_applies(filter.get()) {
                 return;
             }
-            // Day/Month are chronological groups. If the user was sorting by
-            // Name, Size or Dimensions, switch to Date Taken automatically
-            // instead of greying out Group by.
-            if mode != grid::GroupMode::None && group_date_for_sort(sort.get()).is_none() {
+            // A chronological group under a non-date sort switches the sort
+            // to Date taken instead of greying out Group by.
+            if photo_sort::choose_group(sort.get(), mode).0 != sort.get() {
                 date_taken_sort.set_active(true);
             }
             group_mode.set(mode);
@@ -312,7 +289,7 @@
         if !popover.is_visible() {
             return;
         }
-        let available = sort_groups_apply(filter_for_group_controls.get());
+        let available = group_by_applies(filter_for_group_controls.get());
         group_none_for_visibility.set_sensitive(available);
         group_day_for_visibility.set_sensitive(available);
         group_month_for_visibility.set_sensitive(available);
@@ -334,7 +311,7 @@
         group_month_for_visibility.set_visible(!browsing);
         group_year_for_visibility.set_visible(!browsing);
         date_edited_for_visibility.set_visible(
-            !overview && filter_for_group_controls.get() == sidebar::SidebarFilter::History,
+            !overview && photo_sort::offers(filter_for_group_controls.get(), SortField::DateEdited),
         );
     });
 
@@ -368,6 +345,16 @@
         let button = rating_filter_button.clone();
         let filter = filter.clone();
         let rating_filter = rating_filter.clone();
+        Rc::new(move || {
+            let collection = filter.get();
+            button.set_sensitive(toolbar_rating_applies(collection));
+            button.set_tooltip_text(Some(rating_filter_tooltip(collection, rating_filter.get())));
+        })
+    };
+    // The Sort menu shows the destination's saved sort (History keeps its
+    // own); the radios follow without counting as the user's choice.
+    let sync_view_sort: Rc<dyn Fn()> = {
+        let filter = filter.clone();
         let connection = connection.clone();
         let sort = sort.clone();
         let sort_field_buttons = sort_field_buttons.clone();
@@ -376,33 +363,33 @@
         let sort_icon = sort_icon.clone();
         let syncing = syncing_sort.clone();
         Rc::new(move || {
-            let collection = filter.get();
-            button.set_sensitive(toolbar_rating_applies(collection));
-            button.set_tooltip_text(Some(rating_filter_tooltip(collection, rating_filter.get())));
-            // History keeps its own sort: show the destination's saved one.
-            let saved = saved_view_sort(&connection.borrow(), collection);
-            if saved != sort.get() {
-                sort.set(saved);
-                syncing.set(true);
-                for (field, radio) in sort_field_buttons.iter() {
-                    if *field == saved.field {
-                        radio.set_active(true);
-                    }
-                }
-                match saved.direction {
-                    SortDirection::Ascending => ascending.set_active(true),
-                    SortDirection::Descending => descending.set_active(true),
-                }
-                syncing.set(false);
-                sort_icon.set_icon_name(Some(match saved.direction {
-                    SortDirection::Ascending => icons::SORT_ASCENDING,
-                    SortDirection::Descending => icons::SORT_DESCENDING,
-                }));
+            let saved = saved_sort(&connection.borrow(), filter.get());
+            if saved == sort.get() {
+                return;
             }
+            sort.set(saved);
+            syncing.set(true);
+            for (field, radio) in sort_field_buttons.iter() {
+                if *field == saved.field {
+                    radio.set_active(true);
+                }
+            }
+            match saved.direction {
+                SortDirection::Ascending => ascending.set_active(true),
+                SortDirection::Descending => descending.set_active(true),
+            }
+            syncing.set(false);
+            sort_icon.set_icon_name(Some(match saved.direction {
+                SortDirection::Ascending => icons::SORT_ASCENDING,
+                SortDirection::Descending => icons::SORT_DESCENDING,
+            }));
         })
     };
     sync_rating_filter_scope();
-    rating_filter_scope_slot.replace(Some(sync_rating_filter_scope.clone()));
+    toolbar_destination_slot.replace(Some(Rc::new(move || {
+        sync_rating_filter_scope();
+        sync_view_sort();
+    })));
 
     let rating_filter_popover = gtk::Popover::new();
     let rating_filter_box = gtk::Box::new(gtk::Orientation::Vertical, 4);

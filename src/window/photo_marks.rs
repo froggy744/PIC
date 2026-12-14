@@ -9,6 +9,7 @@
 //! refreshes the widgets. Marks are never cached here: the adapter reads them
 //! from the photo objects for every request.
 
+use super::photo_sort::{self, Reorder};
 use super::{RatingFilter, SortField};
 use crate::db::filters::{AlbumRules, Field, Filters};
 use crate::sidebar::SidebarFilter;
@@ -148,7 +149,7 @@ fn membership(change: MarkChange, view: &MarkView) -> Membership {
                     view.sidebar,
                     SidebarFilter::Ratings | SidebarFilter::Rating(_)
                 )
-                || view.sort == SortField::Rating
+                || photo_sort::reorders(view.sort, Reorder::Rated)
                 || metadata_on(Field::Rating)
                 || album_rating_rule =>
         {

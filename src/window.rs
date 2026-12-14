@@ -1,5 +1,4 @@
 use std::cell::{Cell, RefCell};
-use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
@@ -50,6 +49,10 @@ mod operation_report;
 mod photo_change;
 mod photo_change_widgets;
 mod photo_list;
+mod photo_sort;
+use photo_sort::{
+    group_by_applies, group_date_for_sort, saved_sort, sort_photos, sort_photos_within,
+};
 mod photo_mark_commands;
 mod photo_marks;
 pub(crate) fn shutdown_activity_persistence() {
@@ -220,61 +223,7 @@ fn group_mode_from_key(key: &str) -> grid::GroupMode {
     }
 }
 
-/// History keeps its own sort (default: Date edited, newest first); every
-/// other view shares the Library sort. These are the settings `filter`'s
-/// sort is saved under.
-fn sort_setting_keys(filter: sidebar::SidebarFilter) -> (&'static str, &'static str) {
-    if filter == sidebar::SidebarFilter::History {
-        (
-            HISTORY_SORT_FIELD_SETTING_KEY,
-            HISTORY_SORT_DIRECTION_SETTING_KEY,
-        )
-    } else {
-        (SORT_FIELD_SETTING_KEY, SORT_DIRECTION_SETTING_KEY)
-    }
-}
-
-/// The saved sort `filter` shows: History's own, or the Library's.
-fn saved_view_sort(connection: &Connection, filter: sidebar::SidebarFilter) -> PhotoSort {
-    let (field_key, direction_key) = sort_setting_keys(filter);
-    let text = |key| db::setting(connection, key).ok().flatten();
-    let field = match text(field_key) {
-        Some(field) => SortField::from_key(&field),
-        None if filter == sidebar::SidebarFilter::History => SortField::DateEdited,
-        None => SortField::DateTaken,
-    };
-    PhotoSort {
-        field,
-        direction: SortDirection::from_key(&text(direction_key).unwrap_or_default()),
-    }
-}
-
-fn group_date_for_sort(sort: PhotoSort) -> Option<grid::GroupDate> {
-    match sort.field {
-        SortField::DateTaken => Some(grid::GroupDate::Taken),
-        SortField::DateAdded => Some(grid::GroupDate::Added),
-        _ => None,
-    }
-}
-
-/// Whether the toolbar's Group by applies to `filter`: the Library views,
-/// and History (unless it is sorted by Date edited, which has its own
-/// sections).
-fn sort_groups_apply(filter: sidebar::SidebarFilter) -> bool {
-    is_library_filter(filter) || filter == sidebar::SidebarFilter::History
-}
-
-fn is_library_filter(filter: sidebar::SidebarFilter) -> bool {
-    matches!(
-        filter,
-        sidebar::SidebarFilter::All
-            | sidebar::SidebarFilter::Favorites
-            | sidebar::SidebarFilter::Ratings
-            | sidebar::SidebarFilter::Rating(_)
-            | sidebar::SidebarFilter::RecentlyAdded
-    )
-}
-
+/// Shows `filter`'s grouping (see `photo_sort::grouping`) on the gallery.
 fn apply_gallery_grouping(
     gallery: &grid::Gallery,
     filter: sidebar::SidebarFilter,
@@ -282,34 +231,11 @@ fn apply_gallery_grouping(
     mode: grid::GroupMode,
     search_is_empty: bool,
 ) {
-    if !search_is_empty {
-        gallery.set_favorite_indicators_visible(true);
-        gallery.set_grouping(grid::GroupMode::None, grid::GroupDate::Taken);
-        return;
-    }
-    gallery.set_favorite_indicators_visible(filter != sidebar::SidebarFilter::Favorites);
-
-    // Folder browsing is one continuous photo stream. Folder headers are real
-    // rows inside that stream, so they scroll away naturally with the photos.
-    if matches!(filter, sidebar::SidebarFilter::Folder(_)) {
-        gallery.set_grouping(grid::GroupMode::Folder, grid::GroupDate::Taken);
-        return;
-    }
-
-    // History sorted by Date edited shows its edit-date sections (Today,
-    // Yesterday, ...); sorted otherwise it groups like the Library.
-    if filter == sidebar::SidebarFilter::History && sort.field == SortField::DateEdited {
-        gallery.set_grouping(grid::GroupMode::History, grid::GroupDate::Taken);
-        return;
-    }
-
-    // User-selectable date grouping: the Library and History.
-    if sort_groups_apply(filter) && mode != grid::GroupMode::None {
-        let date = group_date_for_sort(sort).unwrap_or(grid::GroupDate::Taken);
-        gallery.set_grouping(mode, date);
-        return;
-    }
-    gallery.set_grouping(grid::GroupMode::None, grid::GroupDate::Taken);
+    gallery.set_favorite_indicators_visible(
+        !search_is_empty || filter != sidebar::SidebarFilter::Favorites,
+    );
+    let (mode, date) = photo_sort::grouping(filter, sort, mode, search_is_empty);
+    gallery.set_grouping(mode, date);
 }
 
 fn grid_thumbnail_size_from_setting(connection: &Connection) -> Option<i32> {

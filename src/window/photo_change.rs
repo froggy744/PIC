@@ -11,6 +11,7 @@
 //! counts are recounted, and whether the photos being browsed change.
 
 use super::photo_marks::Membership;
+use super::photo_sort::{self, Reorder};
 use super::{PropertiesSurface, SortField};
 use crate::db::filters::{AlbumRules, Field, Filters};
 use crate::sidebar::SidebarFilter;
@@ -100,8 +101,12 @@ fn narrowed(kind: ChangeKind, view: &ChangeView) -> bool {
                 .is_some_and(|rules| rules.categories.contains_key(field))
     });
     filtered
-        || (matches!(kind, ChangeKind::Recipes { .. }) && view.sidebar == SidebarFilter::History)
-        || (kind == ChangeKind::Renamed && (view.search_active || view.sort == SortField::Name))
+        // History's membership follows edits, whatever its sort.
+        || (matches!(kind, ChangeKind::Recipes { .. })
+            && (view.sidebar == SidebarFilter::History
+                || photo_sort::reorders(view.sort, Reorder::Edited)))
+        || (kind == ChangeKind::Renamed
+            && (view.search_active || photo_sort::reorders(view.sort, Reorder::Renamed)))
 }
 
 pub(super) fn plan(kind: ChangeKind, view: &ChangeView) -> FanOut {

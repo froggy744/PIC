@@ -2099,11 +2099,20 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     photo_page.set_vexpand(true);
     {
         let connection = connection.clone();
-        let filter = filter.clone();
-        let search_text = search_text.clone();
         let sort = sort.clone();
         let gallery = gallery.clone();
+        // Each kind keeps its own scroll position for the session.
+        let scrolled = Rc::new(RefCell::new(std::collections::HashMap::<db::HistoryKind, f64>::new()));
         photo_page.append(&history_switch::build(Rc::new(move |kind: db::HistoryKind| {
+            let previous = db::HistoryKind::from_key(
+                &db::setting(&connection.borrow(), db::browse_scope::HISTORY_KIND_SETTING)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default(),
+            );
+            scrolled
+                .borrow_mut()
+                .insert(previous, gallery.scroll_position());
             if let Err(error) = db::set_setting(
                 &connection.borrow(),
                 db::browse_scope::HISTORY_KIND_SETTING,
@@ -2112,13 +2121,9 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 eprintln!("Could not save the History kind filter: {error}");
                 return;
             }
-            refresh_grid(
-                &connection,
-                filter.get(),
-                &search_text.borrow(),
-                sort.get(),
-                &gallery,
-            );
+            // The switch is shown only in History without a search.
+            let scroll_y = scrolled.borrow().get(&kind).copied().unwrap_or(0.0);
+            refresh_history_kind(&connection, sort.get(), &gallery, scroll_y);
         })));
     }
     photo_page.append(&grid_overlay);

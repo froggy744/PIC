@@ -1396,8 +1396,8 @@ impl Gallery {
         }
         self.last_layout_width.set(width);
         let folder_mode = self.group_mode.get() == GroupMode::Folder;
-        let sectioned_folder_mode =
-            folder_mode && crate::grid::sectioned_folder_view_enabled();
+        // Folder or History sections on the sectioned surface.
+        let sectioned_folder_mode = self.sectioned_grid();
         let folder_list_mode =
             folder_mode && !sectioned_folder_mode && !crate::grid::sectioned_folder_view_enabled();
         let sectioned_resize_anchor = if sectioned_folder_mode && !tile_size_changed {

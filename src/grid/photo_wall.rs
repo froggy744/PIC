@@ -66,10 +66,7 @@ impl SectionedFolderView {
             .iter()
             .map(PhotoObject::photo_wall_aspect_ratio)
             .collect::<Vec<_>>();
-        let sections = if self.group_mode.get() == GroupMode::Folder
-            || (self.layout_mode.get() == PhotoLayout::Honeycomb
-                && self.group_mode.get() != GroupMode::None)
-        {
+        let sections = if self.group_mode.get().wall_sections(self.layout_mode.get()) {
             self.group_ranges
                 .borrow()
                 .iter()
@@ -434,8 +431,7 @@ impl Gallery {
         self.sectioned_folder.layout_mode.get()
     }
     pub fn using_virtual_photo_surface(&self) -> bool {
-        self.layout() != PhotoLayout::Grid
-            || (self.group_mode.get() == GroupMode::Folder && sectioned_folder_view_enabled())
+        self.layout() != PhotoLayout::Grid || self.sectioned_grid()
     }
 
     /// Freeze Photo Wall and Honeycomb geometry during sidebar transitions.
@@ -721,9 +717,8 @@ impl Gallery {
         self.sectioned_folder.cancel_scroll_animation();
         self.sectioned_folder.layout_mode.set(layout);
         self.group_header.set_visible(
-            layout != PhotoLayout::Honeycomb
-                && self.group_mode.get() != GroupMode::None
-                && self.group_mode.get() != GroupMode::Folder
+            self.group_mode.get() != GroupMode::None
+                && !self.section_headings_in_flow()
                 && !self.group_ranges.borrow().is_empty(),
         );
         self.sectioned_folder.refresh_model();
@@ -742,7 +737,7 @@ impl Gallery {
             );
         }
         if let Some(changed) = self.folder_view_changed.borrow().as_ref() {
-            changed(self.group_mode.get() == GroupMode::Folder, true);
+            changed(self.sectioned_groups(), true);
         }
         // Publish readiness only AFTER a destination renderer has completed
         // its deferred scroll/anchor restoration, not just after set_layout()

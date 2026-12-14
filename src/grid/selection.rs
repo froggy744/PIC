@@ -180,9 +180,8 @@ impl Gallery {
         direction: i32,
         ranges: &[GroupRange],
     ) -> Option<usize> {
-        if sectioned_folder_view_enabled()
-            && (self.group_mode.get() == GroupMode::Folder
-                || self.layout() != PhotoLayout::Grid)
+        if self.sectioned_grid()
+            || (sectioned_folder_view_enabled() && self.layout() != PhotoLayout::Grid)
         {
             return self
                 .sectioned_folder
@@ -241,8 +240,7 @@ impl Gallery {
     /// absolute Y coordinate, so the scrollbar alone cannot preserve focus.
     pub(crate) fn capture_inspector_grid_anchor(&self) -> Option<(i64, f64)> {
         if self.layout() != PhotoLayout::Grid
-            || self.group_mode.get() != GroupMode::Folder
-            || !sectioned_folder_view_enabled()
+            || !self.sectioned_grid()
         {
             return None;
         }
@@ -257,8 +255,7 @@ impl Gallery {
         anchor: (i64, f64),
     ) -> bool {
         if self.layout() != PhotoLayout::Grid
-            || self.group_mode.get() != GroupMode::Folder
-            || !sectioned_folder_view_enabled()
+            || !self.sectioned_grid()
         {
             return false;
         }
@@ -270,8 +267,7 @@ impl Gallery {
     /// the absolute scroll offset may change by thousands of pixels.
     pub(crate) fn inspector_grid_anchor_error(&self, anchor: (i64, f64)) -> Option<f64> {
         if self.layout() != PhotoLayout::Grid
-            || self.group_mode.get() != GroupMode::Folder
-            || !sectioned_folder_view_enabled()
+            || !self.sectioned_grid()
         {
             return None;
         }
@@ -377,10 +373,7 @@ impl Gallery {
                 let height = if surface.is_wall() {
                     surface.wall_state.borrow().layout.item(position)?.height
                 } else {
-                    f64::from(folder_line_height(
-                        surface.tile_height.get(),
-                        surface.show_file_names.get(),
-                    ))
+                    f64::from(surface.line_height())
                 };
                 (adjustment.page_size() > 0.0 && y < bottom && y + height > top).then_some(y - top)
             });

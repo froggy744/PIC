@@ -1366,9 +1366,7 @@ impl Gallery {
             return 0;
         }
         if budget == 0
-            || (self.group_mode.get() == GroupMode::Folder
-                && (crate::grid::sectioned_folder_view_enabled()
-                    || !crate::grid::sectioned_folder_view_enabled()))
+            || self.sectioned_groups()
         {
             return 0;
         }
@@ -1474,10 +1472,7 @@ impl Gallery {
         if self.layout() != PhotoLayout::Grid {
             return 0;
         }
-        if (self.group_mode.get() == GroupMode::Folder
-            && (crate::grid::sectioned_folder_view_enabled()
-                || !crate::grid::sectioned_folder_view_enabled()))
-            || self.root.height() <= 0
+        if self.sectioned_groups() || self.root.height() <= 0
         {
             return 0;
         }
@@ -1530,7 +1525,7 @@ impl Gallery {
         if self.layout() != PhotoLayout::Grid {
             return self.wall_target_requests(scroll_y, viewport_height, budget);
         }
-        if budget == 0 || self.group_mode.get() != GroupMode::Folder {
+        if budget == 0 || !self.sectioned_groups() {
             return 0;
         }
 
@@ -1548,11 +1543,11 @@ impl Gallery {
             tile_height,
             filename_visible,
         ));
-        let photo_row_height = f64::from(folder_model_row_height(
-            FolderRowKind::Photos,
-            tile_height,
-            filename_visible,
-        ));
+        // History rows also carry the edit caption.
+        let photo_row_height = f64::from(
+            folder_model_row_height(FolderRowKind::Photos, tile_height, filename_visible)
+                + history_caption_height(self.group_mode.get() == GroupMode::History),
+        );
         let smallest_row_height = header_height.min(photo_row_height).max(1.0);
         let view_start = scroll_y.max(0.0);
         let view_end = view_start + viewport_height.max(smallest_row_height);
@@ -1766,11 +1761,7 @@ impl Gallery {
 
         if self.group_mode.get() != GroupMode::None {
             self.rebuild_group_ranges();
-            if self.group_mode.get() == GroupMode::Folder {
-                self.rebuild_folder_rows();
-            } else {
-                self.update_group_header_for_scroll(scroll_y);
-            }
+            self.present_group_ranges(scroll_y);
         }
 
         // Invalidate any pending progressive replacement before restoring the
@@ -2097,11 +2088,7 @@ impl Gallery {
             }
             if self.group_mode.get() != GroupMode::None {
                 self.rebuild_group_ranges();
-                if self.group_mode.get() == GroupMode::Folder {
-                    self.rebuild_folder_rows();
-                } else {
-                    self.update_group_header_for_scroll(self.last_scroll_y.get());
-                }
+                self.present_group_ranges(self.last_scroll_y.get());
             }
 
             self.stream_building.set(false);
@@ -2137,11 +2124,7 @@ impl Gallery {
         }
         if self.group_mode.get() != GroupMode::None {
             self.rebuild_group_ranges();
-            if self.group_mode.get() == GroupMode::Folder {
-                self.rebuild_folder_rows();
-            } else {
-                self.update_group_header_for_scroll(self.last_scroll_y.get());
-            }
+            self.present_group_ranges(self.last_scroll_y.get());
         }
 
         self.stream_building.set(false);
@@ -2480,6 +2463,12 @@ impl Gallery {
                         group_title.set_text("");
                         group_count.set_text("");
                     }
+                } else if sectioned_grid_for(group_mode.get()) {
+                    // History's date sections live on the sectioned surface.
+                    group_header.set_visible(false);
+                    group_title.set_text("");
+                    group_count.set_text("");
+                    sectioned_folder.refresh_model();
                 } else {
                     update_group_header_for_index_for(
                         &group_mode,
@@ -2568,11 +2557,7 @@ impl Gallery {
         self.store.splice(self.store.n_items(), 0, &objects);
         if self.group_mode.get() != GroupMode::None {
             self.rebuild_group_ranges();
-            if self.group_mode.get() == GroupMode::Folder {
-                self.rebuild_folder_rows();
-            } else {
-                self.update_group_header_for_scroll(self.last_scroll_y.get());
-            }
+            self.present_group_ranges(self.last_scroll_y.get());
         }
     }
 

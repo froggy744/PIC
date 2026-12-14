@@ -22,7 +22,7 @@ pub const HISTORY_KIND_SETTING: &str = "history-kind-filter";
 
 /// Which History items to show: everything, only collages, or only photos.
 /// It narrows only the History destination.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum HistoryKind {
     #[default]
     All,

@@ -8,10 +8,32 @@ pub enum GroupMode {
     /// Library grouping preference; it divides the continuous Picasa-style
     /// Folder stream into real, non-sticky scrolling sections.
     Folder,
-    /// Internal sticky-date grouping for the History stream. Buckets are
+    /// Internal date grouping for the History stream. Buckets are
     /// Today / Yesterday / Earlier This Week / Earlier This Month / month-year
     /// from `edited_at`, not EXIF or import dates. Not a user preference.
+    /// Drawn as in-flow sections, like Folder (see [`Self::in_flow_sections`]).
     History,
+}
+
+impl GroupMode {
+    /// Whether this grouping is drawn as in-flow sections: every group has
+    /// its own heading and starts a new row, so a photo can never sit under
+    /// another group's heading. Folder and History. The Library's date
+    /// groupings keep one sticky heading over a flat grid.
+    pub(crate) fn in_flow_sections(self) -> bool {
+        matches!(self, Self::Folder | Self::History)
+    }
+
+    /// Whether a wall layout (Photo Wall, Masonry, Honeycomb) draws these
+    /// groups as headed sections. Honeycomb heads every grouping.
+    fn wall_sections(self, layout: PhotoLayout) -> bool {
+        self.in_flow_sections() || (layout == PhotoLayout::Honeycomb && self != Self::None)
+    }
+}
+
+/// Whether Grid layout shows `mode`'s photos on the sectioned surface.
+fn sectioned_grid_for(mode: GroupMode) -> bool {
+    mode.in_flow_sections() && crate::grid::sectioned_folder_view_enabled()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,8 +93,17 @@ impl Gallery {
                     self.sectioned_folder.refresh_model();
                 }
             }
+        } else if self.sectioned_grid() {
+            // History's date sections: in-flow headings on the sectioned
+            // surface, like Folder's, without Folder's stream cache.
+            self.group_header.set_visible(false);
+            self.group_title.set_text("");
+            self.group_count.set_text("");
+            self.sectioned_folder.refresh_model();
         } else {
-            let visible = mode != GroupMode::None && !self.group_ranges.borrow().is_empty();
+            let visible = mode != GroupMode::None
+                && !self.section_headings_in_flow()
+                && !self.group_ranges.borrow().is_empty();
             self.group_header.set_visible(visible);
             if visible {
                 self.update_group_header_for_scroll(self.last_scroll_y.get());
@@ -97,14 +128,50 @@ impl Gallery {
             self.sectioned_folder.refresh_model();
         }
         if let Some(handler) = self.folder_view_changed.borrow().as_ref() {
-            handler(mode == GroupMode::Folder, false);
+            handler(self.sectioned_groups(), false);
         }
     }
 
     pub fn set_folder_view_changed_handler(&self, handler: impl Fn(bool, bool) + 'static) {
         let handler: Rc<dyn Fn(bool, bool)> = Rc::new(handler);
-        handler(self.group_mode.get() == GroupMode::Folder, false);
+        handler(self.sectioned_groups(), false);
         self.folder_view_changed.replace(Some(handler));
+    }
+
+    /// Whether the groups are in-flow sections in this session: always for
+    /// Folder (the sectioned surface, or the old folder list), and for
+    /// History while the sectioned surface is enabled. The folder-view
+    /// handler receives this, so the window shows the sectioned scroller.
+    pub(crate) fn sectioned_groups(&self) -> bool {
+        let mode = self.group_mode.get();
+        mode == GroupMode::Folder || sectioned_grid_for(mode)
+    }
+
+    /// Whether Grid layout shows its photos on the sectioned surface
+    /// (`SectionedFolderView`) instead of the flat `GtkGridView`.
+    pub(crate) fn sectioned_grid(&self) -> bool {
+        sectioned_grid_for(self.group_mode.get())
+    }
+
+    /// Whether the current layout draws the groups as in-flow headings, so
+    /// the sticky group heading stays hidden.
+    fn section_headings_in_flow(&self) -> bool {
+        match self.layout() {
+            PhotoLayout::Grid => self.sectioned_groups(),
+            layout => self.group_mode.get().wall_sections(layout),
+        }
+    }
+
+    /// Present freshly rebuilt group ranges: Folder rows, the sectioned
+    /// surface's sections, or the sticky heading at `scroll_y`.
+    fn present_group_ranges(&self, scroll_y: f64) {
+        if self.group_mode.get() == GroupMode::Folder {
+            self.rebuild_folder_rows();
+        } else if self.sectioned_grid() {
+            self.sectioned_folder.refresh_model();
+        } else {
+            self.update_group_header_for_scroll(scroll_y);
+        }
     }
 
     pub fn update_group_header_for_scroll(&self, scroll_y: f64) {
@@ -114,10 +181,7 @@ impl Gallery {
         }
         self.last_scroll_y.set(scroll_y.max(0.0));
         let mode = self.group_mode.get();
-        if mode == GroupMode::Folder
-            && (crate::grid::sectioned_folder_view_enabled()
-                || !crate::grid::sectioned_folder_view_enabled())
-        {
+        if self.section_headings_in_flow() {
             return;
         }
         if mode == GroupMode::None {

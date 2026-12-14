@@ -146,6 +146,47 @@ fn history_photos_expose_edited_at_for_grouping() {
     assert_eq!(ordinary.edited_at, 0);
 }
 
+/// A History row edited `days_before` days ago at noon, with its caption.
+fn history_photo(id: i64, days_before: i64) -> crate::db::Photo {
+    let today = Local::now().date_naive();
+    let date = today
+        .checked_sub_days(chrono::Days::new(days_before as u64))
+        .unwrap_or(today);
+    let millis = Local
+        .from_local_datetime(&date.and_hms_opt(12, 0, 0).unwrap())
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    let mut photo = crate::db::Photo {
+        id,
+        path: format!("/edit-{id}.jpg"),
+        folder_id: None,
+        folder_path: None,
+        taken_at: None,
+        camera: None,
+        aperture: None,
+        lens: None,
+        shutter_speed: None,
+        iso: None,
+        focal_length: None,
+        exposure_bias: None,
+        width: None,
+        height: None,
+        size_bytes: None,
+        mtime: None,
+        added_at: 0,
+        rotation: 0,
+        edit_recipe: "edited".into(),
+        favorite: false,
+        rating: 0,
+        trashed: false,
+        history_caption: None,
+        edited_at: millis,
+    };
+    photo.history_caption = Some(format!("Photo · {millis}"));
+    photo
+}
+
 #[test]
 #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
 fn history_group_ranges_merge_contiguous_edit_buckets() {
@@ -159,51 +200,12 @@ fn history_group_ranges_merge_contiguous_edit_buckets() {
         |_, _| {},
         |_| {},
     );
-    let today = Local::now().date_naive();
-    let photo_with_edit = |id: i64, days_before: i64| {
-        let date = today
-            .checked_sub_days(chrono::Days::new(days_before as u64))
-            .unwrap_or(today);
-        let millis = Local
-            .from_local_datetime(&date.and_hms_opt(12, 0, 0).unwrap())
-            .single()
-            .unwrap()
-            .timestamp_millis();
-        let mut photo = crate::db::Photo {
-            id,
-            path: format!("/edit-{id}.jpg"),
-            folder_id: None,
-            folder_path: None,
-            taken_at: None,
-            camera: None,
-            aperture: None,
-            lens: None,
-            shutter_speed: None,
-            iso: None,
-            focal_length: None,
-            exposure_bias: None,
-            width: None,
-            height: None,
-            size_bytes: None,
-            mtime: None,
-            added_at: 0,
-            rotation: 0,
-            edit_recipe: "edited".into(),
-            favorite: false,
-            rating: 0,
-            trashed: false,
-            history_caption: None,
-            edited_at: millis,
-        };
-        photo.history_caption = Some(format!("Photo · {millis}"));
-        photo
-    };
     let photos = vec![
-        photo_with_edit(1, 0),
-        photo_with_edit(2, 0),
-        photo_with_edit(3, 1),
-        photo_with_edit(4, 3),
-        photo_with_edit(5, 40),
+        history_photo(1, 0),
+        history_photo(2, 0),
+        history_photo(3, 1),
+        history_photo(4, 3),
+        history_photo(5, 40),
     ];
     gallery.replace(&photos);
     gallery.set_grouping(GroupMode::History, GroupDate::Taken);
@@ -223,6 +225,76 @@ fn history_group_ranges_merge_contiguous_edit_buckets() {
     assert_eq!((ranges[2].start, ranges[2].end), (3, 4));
     assert_eq!((ranges[3].start, ranges[3].end), (4, 5));
     gallery.set_grouping(GroupMode::None, GroupDate::Taken);
+}
+
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn history_grid_gives_every_edit_bucket_its_own_heading_and_rows() {
+    gtk::init().unwrap();
+    let gallery = Rc::new(Gallery::new(
+        &[],
+        120,
+        |_| {},
+        |_, _, _| {},
+        |_, _, _, _| {},
+        |_, _| {},
+        |_| {},
+    ));
+    // Two buckets each smaller than a row: a flat grid would share a row.
+    let photos = [(1, 0), (2, 0), (3, 1), (4, 40), (5, 40), (6, 40)]
+        .map(|(id, days)| history_photo(id, days));
+    gallery.replace(&photos);
+    gallery.set_grouping(GroupMode::History, GroupDate::Taken);
+    assert!(gallery.using_virtual_photo_surface());
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&gallery.folder_sectioned_root)
+        .build();
+    gallery.attach_sectioned_folder_scroll(&scroll);
+    let window = gtk::Window::builder()
+        .default_width(1200)
+        .default_height(700)
+        .child(&scroll)
+        .build();
+    window.present();
+    let context = glib::MainContext::default();
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    while std::time::Instant::now() < until {
+        while context.pending() {
+            context.iteration(false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    gallery.sectioned_folder.refresh_model();
+
+    let view = &gallery.sectioned_folder;
+    assert!(
+        gallery.current_columns.get() > 3,
+        "every bucket fits one row"
+    );
+    let ranges = view.group_ranges.borrow().clone();
+    let geometry = view.geometry.borrow().clone();
+    assert_eq!(ranges.len(), 3);
+    assert_eq!(geometry.len(), 3);
+    // Rows carry the edit caption under the filename.
+    let row = f64::from(view.line_height());
+    assert!(
+        view.line_height()
+            > folder_line_height(gallery.tile_height.get(), gallery.show_file_names.get())
+    );
+    for (range, section) in ranges.iter().zip(&geometry) {
+        // Each bucket's first photo starts its own row under its heading,
+        // and its last photo ends before the next heading.
+        assert_eq!(
+            view.y_for_index(range.start as u32),
+            Some(section.first_photo_y)
+        );
+        let last = view.y_for_index(range.end as u32 - 1).unwrap();
+        assert!(last + row <= section.end_y + 0.5);
+    }
+    for pair in geometry.windows(2) {
+        assert!(pair[1].header_y >= pair[0].end_y);
+    }
+    window.close();
 }
 
 #[test]

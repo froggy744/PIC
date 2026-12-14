@@ -687,9 +687,8 @@ impl SectionedFolderView {
             return;
         }
         let columns = self.current_columns.get().max(1);
-        let tile_height = self.tile_height.get();
         let range_count = self.group_ranges.borrow().len();
-        let row_height_px = folder_line_height(tile_height, self.show_file_names.get());
+        let row_height_px = self.line_height();
 
         // Width by itself does not affect section Y positions. Only the number
         // of columns, the photo-row height (tile size plus the filename caption
@@ -960,10 +959,7 @@ impl SectionedFolderView {
         let top = (adjustment.value() - SECTIONED_OVERSCAN_PX).max(0.0);
         let bottom = adjustment.value() + adjustment.page_size() + SECTIONED_OVERSCAN_PX;
         let columns = self.current_columns.get().max(1);
-        let row_height = f64::from(folder_line_height(
-            self.tile_height.get(),
-            self.show_file_names.get(),
-        ));
+        let row_height = f64::from(self.line_height());
         let ranges = self.group_ranges.borrow();
         let geometry = self.geometry.borrow();
 
@@ -976,10 +972,7 @@ impl SectionedFolderView {
                     wanted_tiles.push((item.photo_index as u32, item.section, row as u32, 0));
                 }
             }
-            if self.group_mode.get() == GroupMode::Folder
-                || (self.layout_mode.get() == PhotoLayout::Honeycomb
-                    && self.group_mode.get() != GroupMode::None)
-            {
+            if self.group_mode.get().wall_sections(self.layout_mode.get()) {
                 wanted_headers.extend(visible_section_span(&geometry, top, bottom));
             }
         }
@@ -1373,6 +1366,14 @@ impl SectionedFolderView {
         for (index, tile) in self.live_tiles.borrow().iter() {
             tile.tile.set_manual_selected(self.selection.is_selected(*index));
         }
+    }
+
+    /// One Grid row's pitch on this surface: the tile with its filename
+    /// caption and, in History, its edit caption, plus the row spacing. Every
+    /// row position on the surface uses it, so rows and tiles never overlap.
+    pub(super) fn line_height(&self) -> i32 {
+        folder_line_height(self.tile_height.get(), self.show_file_names.get())
+            + history_caption_height(self.group_mode.get() == GroupMode::History)
     }
 
     fn refresh_model(self: &Rc<Self>) {
@@ -1828,7 +1829,7 @@ impl SectionedFolderView {
         let adjustment = scrolled.vadjustment();
         let scroll_y = adjustment.value();
         let lower = adjustment.lower();
-        let row_height = f64::from(folder_line_height(self.tile_height.get(), self.show_file_names.get()));
+        let row_height = f64::from(self.line_height());
         if let Some((photo_index, offset)) = upper_edge_anchor(
             &self.group_ranges.borrow(),
             &self.geometry.borrow(),
@@ -1876,10 +1877,7 @@ impl SectionedFolderView {
         let adjustment = scrolled.vadjustment();
         let scroll_y = adjustment.value();
         let viewport_bottom = scroll_y + adjustment.page_size();
-        let row_height = f64::from(folder_line_height(
-            self.tile_height.get(),
-            self.show_file_names.get(),
-        ));
+        let row_height = f64::from(self.line_height());
         let mut anchors = self
             .live_tiles
             .borrow()
@@ -2005,7 +2003,7 @@ impl SectionedFolderView {
                 .map(|item| item.y);
         }
         let columns = self.current_columns.get().max(1);
-        let row_height = f64::from(folder_line_height(self.tile_height.get(), self.show_file_names.get()));
+        let row_height = f64::from(self.line_height());
         let section_index = self.section_index_for_photo(index)?;
         let ranges = self.group_ranges.borrow();
         let geometry = self.geometry.borrow();
@@ -2068,10 +2066,7 @@ impl SectionedFolderView {
         };
         let adjustment = scrolled.vadjustment();
         let page = adjustment.page_size().max(1.0);
-        let row_height = f64::from(folder_line_height(
-            self.tile_height.get(),
-            self.show_file_names.get(),
-        ));
+        let row_height = f64::from(self.line_height());
         let row_center = row_top + row_height * 0.5;
         let current_top = adjustment.value();
         let comfort_top = current_top + page * 0.35;
@@ -2191,7 +2186,7 @@ impl SectionedFolderView {
                 let local = index as usize - range.start;
                 let row = local as u32 / self.current_columns.get().max(1);
                 geom.first_photo_y
-                    + f64::from(row) * f64::from(folder_line_height(self.tile_height.get(), self.show_file_names.get()))
+                    + f64::from(row) * f64::from(self.line_height())
             })
         });
         drop(geometry);
@@ -2225,10 +2220,7 @@ impl SectionedFolderView {
         let row_height = if header {
             SECTIONED_HEADER_HEIGHT
         } else {
-            f64::from(folder_line_height(
-                self.tile_height.get(),
-                self.show_file_names.get(),
-            ))
+            f64::from(self.line_height())
         };
         if !viewport_intersects_row(target, row_height, adjustment.value(), page) {
             return false;
@@ -2280,10 +2272,7 @@ impl SectionedFolderView {
             return false;
         }
 
-        let row_height = f64::from(folder_line_height(
-            self.tile_height.get(),
-            self.show_file_names.get(),
-        ));
+        let row_height = f64::from(self.line_height());
         let row_center = row_top + row_height * 0.5;
         let lower = adjustment.lower();
         let upper = (adjustment.upper() - page).max(lower);
@@ -2325,7 +2314,7 @@ impl SectionedFolderView {
             return self.wall_photo_for_y(scroll_y);
         }
         let columns = self.current_columns.get().max(1);
-        let row_height = f64::from(folder_line_height(self.tile_height.get(), self.show_file_names.get()));
+        let row_height = f64::from(self.line_height());
         let ranges = self.group_ranges.borrow();
         let geometry = self.geometry.borrow();
         for (range, geom) in ranges.iter().zip(geometry.iter()) {
@@ -2464,10 +2453,7 @@ impl SectionedFolderView {
                 .map(|item| f64::from(item.height))
                 .unwrap_or(0.0)
         } else {
-            f64::from(folder_line_height(
-                self.tile_height.get(),
-                self.show_file_names.get(),
-            ))
+            f64::from(self.line_height())
         };
         viewport_intersects_row(
             row_top,
@@ -2945,10 +2931,7 @@ mod section_lookup_tests {
         let range = gallery.sectioned_folder.group_ranges.borrow()[section].clone();
         let geom = gallery.sectioned_folder.geometry.borrow()[section].clone();
         let row_index = (3_500 - range.start) as u32 / gallery.current_columns.get().max(1);
-        let row_height = f64::from(folder_line_height(
-            gallery.tile_height.get(),
-            gallery.show_file_names.get(),
-        ));
+        let row_height = f64::from(gallery.sectioned_folder.line_height());
         let row_top = geom.first_photo_y + f64::from(row_index) * row_height;
         let adjustment = scroll.vadjustment();
         assert!(viewport_intersects_row(

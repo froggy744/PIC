@@ -99,13 +99,11 @@ impl Gallery {
         if self.layout() != PhotoLayout::Grid {
             return None;
         }
-        let folder_mode = self.group_mode.get() == GroupMode::Folder;
+        // Folder and History sections own the Folder scroller.
+        let folder_mode = self.sectioned_groups();
         match scroller {
             GalleryScroller::Photos => {
-                let folder_surface_active = folder_mode
-                    && (crate::grid::sectioned_folder_view_enabled()
-                        || !crate::grid::sectioned_folder_view_enabled());
-                (!folder_surface_active && self.root.height() > 0)
+                (!folder_mode && self.root.height() > 0)
                     .then(|| self.root.clone().upcast())
             }
             GalleryScroller::Folder => folder_mode.then(|| {

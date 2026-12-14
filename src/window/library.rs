@@ -99,6 +99,31 @@ fn refresh_grid(
     refresh_grid_inner(connection, filter, search, sort, gallery, folder_target, None, false);
 }
 
+/// Show History again after its switch chose another kind, scrolled to
+/// `scroll_y` (where that kind was last left; 0 on its first visit).
+fn refresh_history_kind(
+    connection: &Rc<RefCell<Connection>>,
+    sort: PhotoSort,
+    gallery: &Rc<grid::Gallery>,
+    scroll_y: f64,
+) {
+    let anchor = FolderViewportAnchor {
+        header: None,
+        photos: Vec::new(),
+        scroll_y,
+    };
+    refresh_grid_inner(
+        connection,
+        sidebar::SidebarFilter::History,
+        "",
+        sort,
+        gallery,
+        None,
+        Some(anchor),
+        false,
+    );
+}
+
 /// Navigating between already indexed views is not a data mutation. Keep the
 /// last full Folder stream cached so "Open in Folder" can return to its exact
 /// photo without rebuilding every PhotoObject. Data/scan/filter refreshes still

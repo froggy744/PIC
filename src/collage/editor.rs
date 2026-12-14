@@ -146,6 +146,8 @@ struct PreviewFrame {
     photo_id: i64,
     outer: gtk::Widget,
     inner: gtk::Fixed,
+    /// Stops the photo where the export's photo stops, inside the outline.
+    clip: super::photo_clip::PhotoClip,
     photo: gtk::Frame,
     picture: gtk::Picture,
     outer_radius: Cell<i32>,
@@ -986,6 +988,7 @@ fn draw_collage_border(
     radius: f32,
     opacity: f32,
     under: Option<Background>,
+    fitted: bool,
 ) {
     let Some(rgb) = color.rgb() else {
         return;
@@ -1002,15 +1005,24 @@ fn draw_collage_border(
     let h = height as f64;
     let inset = band.inset as f64;
     context.new_path();
-    rounded_rect_path(
-        context,
-        0.0,
-        0.0,
-        w,
-        h,
-        band.outer_rx as f64,
-        band.outer_ry as f64,
-    );
+    if fitted {
+        // A fitted photo is smaller than its tile: the outline's outer edge
+        // is the photo's own rounded edge, smoothed here once.
+        rounded_rect_path(
+            context,
+            0.0,
+            0.0,
+            w,
+            h,
+            band.outer_rx as f64,
+            band.outer_ry as f64,
+        );
+    } else {
+        // The tile's rounded clip is already this edge: run the outline past
+        // it so only the clip smooths the edge, as the export's single mask.
+        // Smoothing it twice lets the photo show through the rim.
+        context.rectangle(-1.0, -1.0, w + 2.0, h + 2.0);
+    }
     rounded_rect_path(
         context,
         inset,
@@ -1035,59 +1047,40 @@ fn draw_collage_border(
     let _ = context.fill();
 }
 
-/// The gap between outline and photo. The export makes it transparent over
-/// the opaque canvas; the preview's overlay cannot cut through the photo
-/// below it, so it paints the canvas colour that shows there instead.
-fn draw_collage_gap(
-    context: &gtk::cairo::Context,
-    width: i32,
-    height: i32,
-    stroke: i32,
-    gap: i32,
+/// Where the preview's photo stops inside its rectangle `(x, y, w, h)`: at
+/// the gap's inner edge, where the export's photo stops, so the canvas shows
+/// in the gap; without a gap, halfway under an opaque outline, so the tile's
+/// rounded edge never cuts the photo. A see-through outline without a gap
+/// shows the photo to the edge, as the export does. None without an outline.
+fn photo_clip_shape(
+    (x, y, w, h): (u32, u32, u32, u32),
     radius: f32,
-    background: Background,
-) {
-    if width < 2 || height < 2 || stroke <= 0 || gap <= 0 {
-        return;
-    }
-    let Some(band) = super::tile_plan::gap_band(
-        width as u32,
-        height as u32,
-        radius,
-        stroke as u32,
-        gap as u32,
-    ) else {
-        return;
+    stroke: u32,
+    gap: u32,
+    opacity: f32,
+) -> Option<super::photo_clip::ClipShape> {
+    let (inset, rx, ry) = if gap > 0 {
+        let band = super::tile_plan::gap_band(w, h, radius, stroke, gap)?;
+        (band.inner_inset, band.inner_rx, band.inner_ry)
+    } else if opacity >= 1.0 {
+        let band = super::tile_plan::border_band(w, h, radius, stroke)?;
+        let inset = band.inset / 2.0;
+        (
+            inset,
+            (band.outer_rx - inset).max(0.0),
+            (band.outer_ry - inset).max(0.0),
+        )
+    } else {
+        return None;
     };
-    let (w, h) = (width as f64, height as f64);
-    let (outer, inner) = (band.outer_inset as f64, band.inner_inset as f64);
-    context.new_path();
-    rounded_rect_path(
-        context,
-        outer,
-        outer,
-        w - 2.0 * outer,
-        h - 2.0 * outer,
-        band.outer_rx as f64,
-        band.outer_ry as f64,
-    );
-    rounded_rect_path(
-        context,
-        inner,
-        inner,
-        w - 2.0 * inner,
-        h - 2.0 * inner,
-        band.inner_rx as f64,
-        band.inner_ry as f64,
-    );
-    context.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
-    let rgb = background.rgb();
-    context.set_source_rgb(
-        rgb[0] as f64 / 255.0,
-        rgb[1] as f64 / 255.0,
-        rgb[2] as f64 / 255.0,
-    );
-    let _ = context.fill();
+    Some(super::photo_clip::ClipShape {
+        x: x as f32 + inset,
+        y: y as f32 + inset,
+        w: w as f32 - 2.0 * inset,
+        h: h as f32 - 2.0 * inset,
+        rx,
+        ry,
+    })
 }
 
 /// A rectangle with elliptical corners, as one closed sub-path.
@@ -1450,7 +1443,8 @@ fn rebuild_preview(
         let inner = gtk::Fixed::new();
         inner.set_hexpand(true);
         inner.set_vexpand(true);
-        tile.set_child(Some(&inner));
+        let clip = super::photo_clip::PhotoClip::new(&inner);
+        tile.set_child(Some(&clip));
         // The overlay never contributes to layout and cannot consume pointer
         // events; mouse drag and context actions continue to reach the frame.
         let border = gtk::DrawingArea::new();
@@ -1471,23 +1465,13 @@ fn rebuild_preview(
             let radius = super::tile_plan::radius(&data);
             // Frame the photo itself: in Fit it is smaller than the tile.
             let (x, y, w, h) = border_rect.get();
+            let fitted = w > 0 && h > 0 && (x, y, w, h) != (0, 0, width, height);
             let (width, height) = if w > 0 && h > 0 {
                 cr.translate(x as f64, y as f64);
                 (w, h)
             } else {
                 (width, height)
             };
-            if data.border.rgb().is_some() {
-                draw_collage_gap(
-                    cr,
-                    width,
-                    height,
-                    border_stroke.get(),
-                    border_gap.get(),
-                    radius,
-                    data.background,
-                );
-            }
             draw_collage_border(
                 cr,
                 width,
@@ -1497,6 +1481,7 @@ fn rebuild_preview(
                 radius,
                 data.border_opacity,
                 (border_gap.get() > 0).then_some(data.background),
+                fitted,
             );
         });
         tile.add_overlay(&border);
@@ -1723,6 +1708,7 @@ fn rebuild_preview(
             photo_id: item.photo.id,
             outer: frame.upcast(),
             inner,
+            clip,
             photo: photo_frame,
             picture,
             outer_radius: Cell::new(0),
@@ -1842,6 +1828,13 @@ fn update_geometry(
         preview
             .photo_rect
             .set((cx as i32, cy as i32, cw as i32, ch as i32));
+        preview.clip.set_shape(photo_clip_shape(
+            (cx, cy, cw, ch),
+            plan.radius,
+            plan.stroke,
+            plan.gap,
+            project.border_opacity,
+        ));
         preview.border.queue_draw();
         preview.photo.set_size_request(pw as i32, ph as i32);
         preview.picture.set_content_fit(if plan.contain {
@@ -2409,11 +2402,32 @@ fn choose_export_destination(
                         .default_response("close")
                         .build();
                     dialog.add_response("show", "Show in Folder");
+                    dialog.add_response("open-with", "Open With…");
+                    dialog.add_response("open", "Open");
                     dialog.add_response("close", "Close");
-                    let shown_path = shown_path.clone();
-                    dialog.connect_response(Some("show"), move |_, _| {
-                        crate::platform::reveal_file(&gio::File::for_path(&shown_path));
-                    });
+                    dialog.set_response_appearance("open", adw::ResponseAppearance::Suggested);
+                    {
+                        let shown_path = shown_path.clone();
+                        dialog.connect_response(Some("show"), move |_, _| {
+                            crate::platform::reveal_file(&gio::File::for_path(&shown_path));
+                        });
+                    }
+                    // Open the exported file itself, so the user sees the real
+                    // collage: in the default viewer, or one they pick.
+                    for (response, always_ask) in [("open", false), ("open-with", true)] {
+                        let shown_path = shown_path.clone();
+                        let window = window.clone();
+                        dialog.connect_response(Some(response), move |_, _| {
+                            let launcher =
+                                gtk::FileLauncher::new(Some(&gio::File::for_path(&shown_path)));
+                            launcher.set_always_ask(always_ask);
+                            launcher.launch(Some(&window), None::<&gio::Cancellable>, |result| {
+                                if let Err(error) = result {
+                                    eprintln!("Could not open the exported collage: {error}");
+                                }
+                            });
+                        });
+                    }
                     dialog.present(Some(&window));
                     glib::ControlFlow::Break
                 }
@@ -2502,7 +2516,17 @@ mod border_parity_tests {
             cr.clip();
             cr.set_source_rgb(1.0, 0.0, 0.0);
             cr.paint().unwrap();
-            draw_collage_border(&cr, w, h, PhotoBorder::Black, stroke, fraction, 1.0, None);
+            draw_collage_border(
+                &cr,
+                w,
+                h,
+                PhotoBorder::Black,
+                stroke,
+                fraction,
+                1.0,
+                None,
+                false,
+            );
         }
         let stride = surface.stride() as usize;
         let data = surface.data().unwrap();
@@ -2548,69 +2572,133 @@ mod border_parity_tests {
             );
         }
     }
-    /// How much of each pixel the preview paints as gap (white over a red
-    /// photo).
-    fn preview_gap(w: i32, h: i32, fraction: f32, stroke: i32, gap: i32) -> Vec<f32> {
-        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
+    /// The preview of one framed red photo on a white canvas, as RGB. A
+    /// filled photo sits under the tile's rounded clip; a fitted photo has
+    /// its own clip and the outline is drawn unclipped around it. The photo
+    /// clip stops the photo inside the outline, as `PhotoClip` does.
+    fn preview_frame(
+        w: i32,
+        h: i32,
+        fraction: f32,
+        stroke: i32,
+        gap: i32,
+        fitted: bool,
+    ) -> Vec<f32> {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::Rgb24, w, h).unwrap();
         {
             let cr = cairo::Context::new(&surface).unwrap();
+            cr.set_source_rgb(1.0, 1.0, 1.0);
+            cr.paint().unwrap();
             rounded_rect(&cr, w as f64, h as f64, fraction as f64);
+            cr.clip();
+            cr.save().unwrap();
+            let shape = photo_clip_shape(
+                (0, 0, w as u32, h as u32),
+                fraction,
+                stroke as u32,
+                gap as u32,
+                1.0,
+            )
+            .unwrap();
+            cr.new_path();
+            rounded_rect_path(
+                &cr,
+                shape.x as f64,
+                shape.y as f64,
+                shape.w as f64,
+                shape.h as f64,
+                shape.rx as f64,
+                shape.ry as f64,
+            );
             cr.clip();
             cr.set_source_rgb(1.0, 0.0, 0.0);
             cr.paint().unwrap();
-            // The outline is left out: Cairo would paint its soft inner edge
-            // over the gap's soft outer edge and count that pixel twice.
-            draw_collage_gap(&cr, w, h, stroke, gap, fraction, Background::White);
+            cr.restore().unwrap();
+            if fitted {
+                cr.reset_clip();
+            }
+            let under = (gap > 0).then_some(Background::White);
+            draw_collage_border(
+                &cr,
+                w,
+                h,
+                PhotoBorder::Black,
+                stroke,
+                fraction,
+                1.0,
+                under,
+                fitted,
+            );
         }
         let stride = surface.stride() as usize;
         let data = surface.data().unwrap();
         (0..h as usize)
             .flat_map(|y| (0..w as usize).map(move |x| (x, y)))
-            .map(|(x, y)| data[y * stride + x * 4 + 1] as f32 / 255.0)
+            .flat_map(|(x, y)| {
+                let p = &data[y * stride + x * 4..y * stride + x * 4 + 3];
+                [p[2], p[1], p[0]].map(|v| v as f32 / 255.0)
+            })
             .collect()
     }
 
-    /// How much of each pixel the export makes transparent as gap.
-    fn export_gap(w: u32, h: u32, fraction: f32, stroke: u32, gap: u32) -> Vec<f32> {
+    /// The export of the same framed photo, composited on the white canvas.
+    fn export_frame(w: u32, h: u32, fraction: f32, stroke: u32, gap: u32) -> Vec<f32> {
         let mut tile = image::RgbaImage::from_pixel(w, h, image::Rgba([255, 0, 0, 255]));
         super::super::render::round_corners(&mut tile, fraction);
-        let rounded = tile.clone();
         super::super::render::clear_photo_gap(&mut tile, fraction, stroke, gap);
-        rounded
-            .pixels()
-            .zip(tile.pixels())
-            .map(|(before, after)| (before.0[3] as f32 - after.0[3] as f32) / 255.0)
+        let under = (gap > 0).then_some([255, 255, 255]);
+        super::super::render::draw_photo_border(&mut tile, fraction, [0, 0, 0], stroke, 1.0, under);
+        tile.pixels()
+            .flat_map(|p| {
+                let a = p.0[3] as f32 / 255.0;
+                [0, 1, 2].map(|c| p.0[c] as f32 / 255.0 * a + (1.0 - a))
+            })
             .collect()
     }
 
+    /// The preview's rounded edges are smoothed once, as in the export: no
+    /// photo colour shows through the outline's rim or the gap's edges.
     #[test]
-    fn the_preview_gap_is_the_exported_gap() {
-        for (w, h, fraction, stroke, gap) in [
-            (120, 80, 0.0, 4, 5),
-            (120, 80, 0.2, 3, 6),
-            (90, 90, 0.5, 5, 4),
-            (200, 70, 0.1, 2, 8),
-        ] {
-            let preview = preview_gap(w, h, fraction, stroke, gap);
-            let export = export_gap(w as u32, h as u32, fraction, stroke as u32, gap as u32);
-            let cleared = export.iter().sum::<f32>();
-            assert!(cleared > 0.0);
-            let differ = preview
-                .iter()
-                .zip(&export)
-                .map(|(a, b)| (a - b).abs())
-                .sum::<f32>();
-            // Same shape: the totals agree. Per pixel, the export's 2x2 samples
-            // differ from Cairo's smoothing along the ring's two curved edges.
-            let painted = preview.iter().sum::<f32>();
-            assert!(
-                (painted - cleared).abs() <= cleared * 0.01,
-                "{w}x{h} radius={fraction}: preview gap {painted:.1}, export gap {cleared:.1}"
-            );
-            assert!(
-                differ <= cleared * 0.06,
-                "{w}x{h} radius={fraction} stroke={stroke} gap={gap}: {differ:.1} of {cleared:.1} gap pixels differ"
-            );
+    fn the_preview_frame_is_the_exported_frame() {
+        for fitted in [false, true] {
+            for (w, h, fraction, stroke, gap) in [
+                (120, 80, 0.0, 4, 5),
+                (120, 80, 0.2, 3, 6),
+                (90, 90, 0.5, 5, 4),
+                (200, 70, 0.1, 2, 8),
+                (90, 90, 0.5, 5, 0),
+                (120, 80, 0.2, 3, 0),
+            ] {
+                let preview = preview_frame(w, h, fraction, stroke, gap, fitted);
+                let export = export_frame(w as u32, h as u32, fraction, stroke as u32, gap as u32);
+                // Red minus green is how much photo a pixel shows. Where the
+                // export shows none (the outline, the gap, the canvas), the
+                // preview must show none either: a doubly smoothed edge leaks
+                // the photo into the outline's rim.
+                // Pixels next to the photo's own edge are left out: the
+                // export samples that edge 2x2, Cairo more finely.
+                let photo = |rgb: &[f32], x: i32, y: i32| {
+                    let i = (y * w + x) as usize * 3;
+                    rgb[i] - rgb[i + 1]
+                };
+                let clear = |x: i32, y: i32| {
+                    (-1..=1).all(|dy| {
+                        (-1..=1).all(|dx| {
+                            let (nx, ny) = (x + dx, y + dy);
+                            nx < 0 || ny < 0 || nx >= w || ny >= h || photo(&export, nx, ny) <= 0.0
+                        })
+                    })
+                };
+                let leak = (0..h)
+                    .flat_map(|y| (0..w).map(move |x| (x, y)))
+                    .filter(|&(x, y)| clear(x, y))
+                    .map(|(x, y)| photo(&preview, x, y))
+                    .fold(0.0f32, f32::max);
+                assert!(
+                    leak <= 0.05,
+                    "{w}x{h} radius={fraction} stroke={stroke} gap={gap} fitted={fitted}: the photo shows {leak:.2} where the export shows none"
+                );
+            }
         }
     }
 }

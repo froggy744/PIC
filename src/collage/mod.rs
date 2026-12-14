@@ -4,6 +4,7 @@ mod editor;
 mod layout;
 mod model;
 mod persistence;
+mod photo_clip;
 mod render;
 mod smart_mosaic;
 mod tile_plan;

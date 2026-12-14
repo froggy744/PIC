@@ -239,6 +239,27 @@ fn render_tile(
                 target_width, target_height, contain, item.photo.library_rotation
             );
     }
+    // The outline is drawn inside the photo's clipped edge, so it never
+    // spills into the neighbouring collage photo or changes tile placement.
+    // Fit frames the fitted photo itself, not the letterboxed tile around it.
+    let frame_photo = |image: &mut RgbaImage| {
+        if let Some(color) = project.border.rgb() {
+            // The gap is cut out of the photo first: it is transparent, so the
+            // collage background shows between the outline and the photo.
+            clear_photo_gap(image, fraction, plan.stroke, plan.gap);
+            // A see-through outline shows the canvas when a gap detaches it
+            // from the photo, else the photo's own edge.
+            let under = (plan.gap > 0).then_some(project.background.rgb());
+            draw_photo_border(
+                image,
+                fraction,
+                color,
+                plan.stroke,
+                project.border_opacity,
+                under,
+            );
+        }
+    };
     // Contain builds a complete background-backed tile before rounding.
     // The alpha mask therefore affects the letterbox as well as the photo.
     let mut image = if contain {
@@ -250,6 +271,7 @@ fn render_tile(
             rect,
             background,
             project.round_corners.then_some(fraction),
+            frame_photo,
         )
     } else {
         cover(source, geometry.w, geometry.h)
@@ -257,23 +279,8 @@ fn render_tile(
     if project.round_corners {
         round_corners(&mut image, fraction);
     }
-    // The outline is drawn inside the clipped edge so it never spills
-    // into the neighbouring collage photo or changes tile placement.
-    if let Some(color) = project.border.rgb() {
-        // The gap is cut out of the photo first: it is transparent, so the
-        // collage background shows between the outline and the photo.
-        clear_photo_gap(&mut image, fraction, plan.stroke, plan.gap);
-        // A see-through outline shows the canvas when a gap detaches it from
-        // the photo, else the photo's own edge.
-        let under = (plan.gap > 0).then_some(project.background.rgb());
-        draw_photo_border(
-            &mut image,
-            fraction,
-            color,
-            plan.stroke,
-            project.border_opacity,
-            under,
-        );
+    if !contain {
+        frame_photo(&mut image);
     }
     let (x, y) = (geometry.x, geometry.y);
     if collage_trace_enabled() {
@@ -471,6 +478,7 @@ fn fit_inside_tile(
     (x, y, fitted_width, fitted_height): (u32, u32, u32, u32),
     background: image::Rgba<u8>,
     photo_corner_radius: Option<f32>,
+    frame_photo: impl FnOnce(&mut RgbaImage),
 ) -> RgbaImage {
     let width = width.max(1);
     let height = height.max(1);
@@ -485,6 +493,7 @@ fn fit_inside_tile(
     if let Some(corner_radius) = photo_corner_radius {
         round_corners(&mut image, corner_radius);
     }
+    frame_photo(&mut image);
     let mut output = RgbaImage::from_pixel(width, height, background);
     image::imageops::overlay(&mut output, &image, x as i64, y as i64);
     output
@@ -586,7 +595,7 @@ mod tests {
         ));
         let background = image::Rgba([30, 40, 50, 255]);
         let rect = super::super::model::fit_content_rect(80, 20, 40, 40);
-        let mut tile = fit_inside_tile(source, 40, 40, rect, background, Some(0.2));
+        let mut tile = fit_inside_tile(source, 40, 40, rect, background, Some(0.2), |_| {});
 
         // Before masking, the letterbox is part of the opaque tile.
         assert_eq!(*tile.get_pixel(20, 0), background);
@@ -599,6 +608,28 @@ mod tests {
     }
 
     #[test]
+    fn fit_frames_the_fitted_photo_not_the_letterboxed_tile() {
+        let source = DynamicImage::ImageRgba8(RgbaImage::from_pixel(
+            80,
+            20,
+            image::Rgba([220, 20, 20, 255]),
+        ));
+        let background = image::Rgba([30, 40, 50, 255]);
+        let rect = super::super::model::fit_content_rect(80, 20, 40, 40);
+        let tile = fit_inside_tile(source, 40, 40, rect, background, None, |photo| {
+            draw_photo_border(photo, 0.0, [255, 255, 255], 2, 1.0, None)
+        });
+        // The 40x10 photo sits at y=15..25: the outline runs along its edge,
+        // while the letterbox above and below stays plain background.
+        assert_eq!(*tile.get_pixel(20, 0), background);
+        assert_eq!(*tile.get_pixel(20, 14), background);
+        assert_eq!(tile.get_pixel(20, 15).0, [255, 255, 255, 255]);
+        assert_eq!(tile.get_pixel(20, 24).0, [255, 255, 255, 255]);
+        assert_eq!(tile.get_pixel(20, 20).0, [220, 20, 20, 255]);
+        assert_eq!(*tile.get_pixel(20, 39), background);
+    }
+
+    #[test]
     fn contain_rounds_the_fitted_photo_independently() {
         let source = DynamicImage::ImageRgba8(RgbaImage::from_pixel(
             80,
@@ -607,7 +638,7 @@ mod tests {
         ));
         let background = image::Rgba([30, 40, 50, 255]);
         let rect = super::super::model::fit_content_rect(80, 20, 40, 40);
-        let tile = fit_inside_tile(source, 40, 40, rect, background, Some(0.4));
+        let tile = fit_inside_tile(source, 40, 40, rect, background, Some(0.4), |_| {});
 
         // The fitted 40x10 photo starts at y=15. Its own corner is masked,
         // while the adjacent letterbox remains opaque tile background.

@@ -155,6 +155,9 @@ struct PreviewFrame {
     border_px: Rc<Cell<i32>>,
     /// The plan's gap width, read by the same draw func.
     gap_px: Rc<Cell<i32>>,
+    /// Where the photo sits in the tile (x, y, w, h): the whole tile when
+    /// filling, the fitted photo in Fit, which the outline and gap frame.
+    photo_rect: Rc<Cell<(i32, i32, i32, i32)>>,
 }
 
 /// Host-application hooks for tile interactions (threaded into
@@ -1461,9 +1464,19 @@ fn rebuild_preview(
         let border_stroke = border_px.clone();
         let gap_px = Rc::new(Cell::new(0));
         let border_gap = gap_px.clone();
+        let photo_rect = Rc::new(Cell::new((0, 0, 0, 0)));
+        let border_rect = photo_rect.clone();
         border.set_draw_func(move |_, cr, width, height| {
             let data = border_project.borrow();
             let radius = super::tile_plan::radius(&data);
+            // Frame the photo itself: in Fit it is smaller than the tile.
+            let (x, y, w, h) = border_rect.get();
+            let (width, height) = if w > 0 && h > 0 {
+                cr.translate(x as f64, y as f64);
+                (w, h)
+            } else {
+                (width, height)
+            };
             if data.border.rgb().is_some() {
                 draw_collage_gap(
                     cr,
@@ -1717,6 +1730,7 @@ fn rebuild_preview(
             border,
             border_px,
             gap_px,
+            photo_rect,
         });
     }
 
@@ -1825,6 +1839,10 @@ fn update_geometry(
                 item.photo.id, plan.contain, cx, cy, cw, ch,
             );
         }
+        preview
+            .photo_rect
+            .set((cx as i32, cy as i32, cw as i32, ch as i32));
+        preview.border.queue_draw();
         preview.photo.set_size_request(pw as i32, ph as i32);
         preview.picture.set_content_fit(if plan.contain {
             gtk::ContentFit::Fill

@@ -6,8 +6,8 @@
 use std::sync::OnceLock;
 
 use super::model::{
-    border_pixels, fit_content_rect, tile_geometry, CollageItem, CollageProject, LayoutKind,
-    TileGeometry,
+    border_pixels, fit_content_rect, gap_pixels, tile_geometry, CollageItem, CollageProject,
+    LayoutKind, TileGeometry,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,6 +21,9 @@ pub(super) struct TilePlan {
     pub radius: f32,
     /// Outline width in pixels; 0 when there is no outline.
     pub stroke: u32,
+    /// Clear space in pixels between the outline and the photo; 0 without
+    /// an outline.
+    pub gap: u32,
     /// Quarter turns clockwise, 0..=3: the photo turns inside its own tile.
     pub quarter_turns: u8,
 }
@@ -48,6 +51,15 @@ pub(super) fn stroke(project: &CollageProject, canvas_w: u32, canvas_h: u32) -> 
     }
 }
 
+/// One gap width for every tile, on the same scale as the outline.
+pub(super) fn gap(project: &CollageProject, canvas_w: u32, canvas_h: u32) -> u32 {
+    if project.border.rgb().is_none() {
+        0
+    } else {
+        gap_pixels(canvas_w.min(canvas_h), project.border_gap)
+    }
+}
+
 pub(super) fn quarter_turns(rotation: f32) -> u8 {
     ((rotation / 90.0).round() as i64).rem_euclid(4) as u8
 }
@@ -65,6 +77,7 @@ impl TilePlan {
             contain: contains(project),
             radius,
             stroke: stroke(project, canvas_w, canvas_h),
+            gap: gap(project, canvas_w, canvas_h),
             quarter_turns: quarter_turns(item.rotation),
         }
     }
@@ -119,6 +132,39 @@ pub(super) fn border_band(w: u32, h: u32, radius: f32, stroke: u32) -> Option<Bo
         outer_ry: h as f32 * fraction,
         inner_rx: (w as f32 * fraction - inset).max(0.0),
         inner_ry: (h as f32 * fraction - inset).max(0.0),
+    })
+}
+
+/// The clear ring between the outline and the photo: from the outline's
+/// inner edge (`outer_*`, inset by the stroke) to the photo's edge (`inner_*`,
+/// inset by stroke + gap). Its corners follow the tile's own rounding, so a
+/// circle stays a circle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct GapBand {
+    pub outer_inset: f32,
+    pub outer_rx: f32,
+    pub outer_ry: f32,
+    pub inner_inset: f32,
+    pub inner_rx: f32,
+    pub inner_ry: f32,
+}
+
+pub(super) fn gap_band(w: u32, h: u32, radius: f32, stroke: u32, gap: u32) -> Option<GapBand> {
+    let border = border_band(w, h, radius, stroke)?;
+    if gap == 0 {
+        return None;
+    }
+    let inner_inset = (stroke.max(1) + gap).min(w.min(h) / 2) as f32;
+    if inner_inset <= border.inset {
+        return None;
+    }
+    Some(GapBand {
+        outer_inset: border.inset,
+        outer_rx: border.inner_rx,
+        outer_ry: border.inner_ry,
+        inner_inset,
+        inner_rx: (border.outer_rx - inner_inset).max(0.0),
+        inner_ry: (border.outer_ry - inner_inset).max(0.0),
     })
 }
 
@@ -208,5 +254,20 @@ mod tests {
         assert_eq!((band.outer_rx, band.outer_ry), (20.0, 10.0));
         assert_eq!((band.inner_rx, band.inner_ry), (16.0, 6.0));
         assert_eq!(border_band(100, 50, 0.2, 0), None);
+    }
+
+    #[test]
+    fn the_gap_sits_between_the_outline_and_the_photo_only_with_an_outline() {
+        let mut project = project(LayoutKind::SmartMosaic, true);
+        project.border_gap = 0.02;
+        assert_eq!(gap(&project, 1000, 500), 0);
+        project.border = PhotoBorder::Black;
+        assert_eq!(gap(&project, 1000, 500), 10);
+        let band = gap_band(100, 50, 0.2, 4, 3).unwrap();
+        assert_eq!((band.outer_inset, band.inner_inset), (4.0, 7.0));
+        assert_eq!((band.outer_rx, band.outer_ry), (16.0, 6.0));
+        assert_eq!((band.inner_rx, band.inner_ry), (13.0, 3.0));
+        assert_eq!(gap_band(100, 50, 0.2, 4, 0), None);
+        assert_eq!(gap_band(100, 50, 0.2, 0, 3), None);
     }
 }

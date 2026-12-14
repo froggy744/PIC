@@ -1,5 +1,5 @@
-use super::model::{Background, CollageProject};
-use super::tile_plan::{border_band, trace_enabled as collage_trace_enabled, TilePlan};
+use super::model::CollageProject;
+use super::tile_plan::{border_band, gap_band, trace_enabled as collage_trace_enabled, TilePlan};
 use anyhow::{Context, Result};
 use image::{DynamicImage, ImageEncoder, RgbaImage};
 use std::fs::File;
@@ -62,11 +62,8 @@ pub fn export(
     };
     let width = width.max(1);
     let height = height.max(1);
-    let background = match project.background {
-        Background::White => image::Rgba([255, 255, 255, 255]),
-        Background::Black => image::Rgba([0, 0, 0, 255]),
-        Background::LightGray => image::Rgba([238, 238, 238, 255]),
-    };
+    let [red, green, blue] = project.background.rgb();
+    let background = image::Rgba([red, green, blue, 255]);
     let mut canvas = RgbaImage::from_pixel(width, height, background);
     let mut items = project.items.iter().collect::<Vec<_>>();
     items.sort_by_key(|item| item.z);
@@ -263,6 +260,9 @@ fn render_tile(
     // The outline is drawn inside the clipped edge so it never spills
     // into the neighbouring collage photo or changes tile placement.
     if let Some(color) = project.border.rgb() {
+        // The gap is cut out of the photo first: it is transparent, so the
+        // collage background shows between the outline and the photo.
+        clear_photo_gap(&mut image, fraction, plan.stroke, plan.gap);
         draw_photo_border(&mut image, fraction, color, plan.stroke);
     }
     let (x, y) = (geometry.x, geometry.y);
@@ -389,6 +389,47 @@ pub(super) fn draw_photo_border(
     }
 }
 
+/// Make the gap ring (between the outline's inner edge and the photo)
+/// transparent, with the same 2x2 sampling as the outline.
+pub(super) fn clear_photo_gap(image: &mut RgbaImage, radius_ratio: f32, stroke: u32, gap: u32) {
+    let (width, height) = (image.width(), image.height());
+    let Some(band) = gap_band(width, height, radius_ratio, stroke, gap) else {
+        return;
+    };
+    let (w, h) = (width as f32, height as f32);
+    let inside = |px: f32, py: f32, inset: f32, rx: f32, ry: f32| {
+        let (left, top, right, bottom) = (inset, inset, w - inset, h - inset);
+        if px < left || px > right || py < top || py > bottom {
+            return false;
+        }
+        if rx <= 0.0 || ry <= 0.0 {
+            return true;
+        }
+        let dx = (px - px.clamp(left + rx, right - rx)) / rx;
+        let dy = (py - py.clamp(top + ry, bottom - ry)) / ry;
+        dx * dx + dy * dy <= 1.0
+    };
+    for y in 0..height {
+        for x in 0..width {
+            let mut gap_samples = 0u16;
+            for offset_y in [0.25f32, 0.75] {
+                for offset_x in [0.25f32, 0.75] {
+                    let (px, py) = (x as f32 + offset_x, y as f32 + offset_y);
+                    if inside(px, py, band.outer_inset, band.outer_rx, band.outer_ry)
+                        && !inside(px, py, band.inner_inset, band.inner_rx, band.inner_ry)
+                    {
+                        gap_samples += 1;
+                    }
+                }
+            }
+            if gap_samples > 0 {
+                let pixel = image.get_pixel_mut(x, y);
+                pixel.0[3] = ((pixel.0[3] as u16 * (4 - gap_samples) + 2) / 4) as u8;
+            }
+        }
+    }
+}
+
 fn cover(source: DynamicImage, width: u32, height: u32) -> RgbaImage {
     let width = width.max(1);
     let height = height.max(1);
@@ -447,6 +488,22 @@ mod tests {
         assert_eq!(bordered.get_pixel(40, 30).0, [10, 20, 30, 255]);
         assert_eq!(bordered.get_pixel(40, 1).0, [255, 255, 255, 255]);
         assert_eq!(original.get_pixel(0, 25).0, [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn the_gap_between_outline_and_photo_is_transparent() {
+        let mut tile = RgbaImage::from_pixel(80, 60, image::Rgba([10, 20, 30, 255]));
+        clear_photo_gap(&mut tile, 0.0, 3, 4);
+        draw_photo_border(&mut tile, 0.0, [255, 255, 255], 3);
+        // Outline, then the clear gap, then the untouched photo.
+        assert_eq!(tile.get_pixel(40, 1).0, [255, 255, 255, 255]);
+        assert_eq!(tile.get_pixel(40, 4).0[3], 0);
+        assert_eq!(tile.get_pixel(5, 30).0[3], 0);
+        assert_eq!(tile.get_pixel(40, 8).0, [10, 20, 30, 255]);
+        // No gap leaves the photo as it was.
+        let mut plain = RgbaImage::from_pixel(80, 60, image::Rgba([10, 20, 30, 255]));
+        clear_photo_gap(&mut plain, 0.0, 3, 0);
+        assert!(plain.pixels().all(|p| p.0[3] == 255));
     }
 
     #[test]

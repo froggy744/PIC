@@ -210,6 +210,7 @@ mod tests {
             background: crate::collage::model::Background::White,
             border: crate::collage::model::PhotoBorder::None,
             border_width: 0.012,
+            border_gap: 0.0,
             round_corners: false,
             corner_radius: 0.06,
             layout,
@@ -796,6 +797,7 @@ mod tests {
         draft.corner_radius = -1.0;
         draft.custom_aspect = 0.0;
         draft.border_width = 9.0;
+        draft.border_gap = 5.0;
         let photos = saved
             .items
             .iter()
@@ -808,6 +810,7 @@ mod tests {
         assert!(!restored.round_corners);
         assert!(restored.custom_aspect >= 0.01);
         assert_eq!(restored.border_width, 0.04);
+        assert_eq!(restored.border_gap, crate::collage::model::MAX_BORDER_GAP);
     }
 
     #[test]

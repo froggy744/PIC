@@ -261,6 +261,17 @@ pub enum Background {
     LightGray,
 }
 
+impl Background {
+    /// The canvas colour; the preview's CSS uses the same values.
+    pub fn rgb(self) -> [u8; 3] {
+        match self {
+            Self::White => [255, 255, 255],
+            Self::Black => [0, 0, 0],
+            Self::LightGray => [238, 238, 238],
+        }
+    }
+}
+
 /// Optional photo outline separate from the canvas background.
 /// None is the default for backwards-compatible projects.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -293,6 +304,16 @@ impl PhotoBorder {
 /// The factor keeps the existing 0.005..0.04 slider range visually subtle.
 pub(super) fn border_pixels(canvas_short_side: u32, fraction: f32) -> u32 {
     ((canvas_short_side.max(1) as f32 * fraction.clamp(0.005, 0.04) * 0.4).round() as u32).max(1)
+}
+
+/// The Gap slider's top: 3% of the canvas short side, about twice the
+/// thickest outline.
+pub const MAX_BORDER_GAP: f32 = 0.03;
+
+/// The clear space between outline and photo, in pixels, for the same
+/// canvas short side the outline uses.
+pub(super) fn gap_pixels(canvas_short_side: u32, fraction: f32) -> u32 {
+    (canvas_short_side.max(1) as f32 * fraction.clamp(0.0, MAX_BORDER_GAP)).round() as u32
 }
 
 #[cfg(test)]
@@ -563,6 +584,9 @@ pub struct CollageProject {
     pub background: Background,
     pub border: PhotoBorder,
     pub border_width: f32,
+    /// Clear space between the outline and the photo, as a fraction of the
+    /// canvas short side (0 = the outline touches the photo).
+    pub border_gap: f32,
     pub round_corners: bool,
     pub corner_radius: f32,
     pub layout: LayoutKind,
@@ -614,6 +638,7 @@ impl CollageProject {
             background: Background::White,
             border: PhotoBorder::None,
             border_width: default_border_width(),
+            border_gap: 0.0,
             round_corners: false,
             corner_radius: 0.06,
             layout: LayoutKind::SmartMosaic,
@@ -792,6 +817,7 @@ impl CollageProject {
             background: self.background,
             border: self.border,
             border_width: self.border_width,
+            border_gap: self.border_gap,
             round_corners: self.round_corners,
             corner_radius: self.corner_radius,
             spacing: self.spacing,
@@ -842,6 +868,7 @@ impl CollageProject {
         self.background = draft.background;
         self.border = draft.border;
         self.border_width = draft.border_width.clamp(0.005, 0.04);
+        self.border_gap = draft.border_gap.clamp(0.0, MAX_BORDER_GAP);
         self.corner_radius = draft.corner_radius.clamp(0.0, 0.5);
         self.round_corners = draft.round_corners && self.corner_radius > 0.0;
         self.spacing = draft.spacing.clamp(0.0, 0.08);
@@ -923,6 +950,8 @@ pub struct CollageDraft {
     pub border: PhotoBorder,
     #[serde(default = "default_border_width")]
     pub border_width: f32,
+    #[serde(default)]
+    pub border_gap: f32,
     pub round_corners: bool,
     pub corner_radius: f32,
     pub spacing: f32,
@@ -975,6 +1004,7 @@ mod draft_tests {
             background: Background::Black,
             border: PhotoBorder::Grey,
             border_width: 0.025,
+            border_gap: 0.02,
             round_corners: true,
             corner_radius: 0.15,
             layout: LayoutKind::Grid,
@@ -1012,6 +1042,7 @@ mod draft_tests {
         assert_eq!(draft.background, Background::Black);
         assert_eq!(draft.border, PhotoBorder::Grey);
         assert!((draft.border_width - 0.025).abs() < 1e-6);
+        assert!((draft.border_gap - 0.02).abs() < 1e-6);
         assert_eq!(draft.aspect, AspectRatio::Square);
         assert!((draft.custom_aspect - 1.5).abs() < 1e-6);
         assert!(draft.round_corners);
@@ -1055,6 +1086,7 @@ mod draft_tests {
             background: Background::White,
             border: PhotoBorder::None,
             border_width: default_border_width(),
+            border_gap: 0.0,
             round_corners: false,
             corner_radius: 0.0,
             layout: LayoutKind::Mosaic,

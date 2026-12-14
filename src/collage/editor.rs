@@ -153,6 +153,8 @@ struct PreviewFrame {
     border: gtk::DrawingArea,
     /// The plan's outline width, read by the border's draw func.
     border_px: Rc<Cell<i32>>,
+    /// The plan's gap width, read by the same draw func.
+    gap_px: Rc<Cell<i32>>,
 }
 
 /// Host-application hooks for tile interactions (threaded into
@@ -663,6 +665,20 @@ pub fn build(
     border_thickness.set_tooltip_text(Some("Border thickness relative to each photo's size"));
     border_thickness.set_sensitive(project.borrow().border != PhotoBorder::None);
     controls.append(&labelled_control_row("Thickness", &border_thickness));
+    let border_gap = gtk::Scale::with_range(
+        gtk::Orientation::Horizontal,
+        0.0,
+        super::model::MAX_BORDER_GAP as f64,
+        0.001,
+    );
+    border_gap.set_value(project.borrow().border_gap as f64);
+    border_gap.set_draw_value(false);
+    border_gap.set_hexpand(true);
+    border_gap.set_tooltip_text(Some(
+        "Clear space between the border and the photo; the background shows through",
+    ));
+    border_gap.set_sensitive(project.borrow().border != PhotoBorder::None);
+    controls.append(&labelled_control_row("Gap", &border_gap));
     for (index, button) in border_swatches.iter().enumerate() {
         let commands = commands.clone();
         button.connect_toggled(move |button| {
@@ -680,6 +696,15 @@ pub fn build(
             send(
                 &commands,
                 CollageCommand::SetBorderWidth(scale.value() as f32),
+            );
+        });
+    }
+    {
+        let commands = commands.clone();
+        border_gap.connect_value_changed(move |scale| {
+            send(
+                &commands,
+                CollageCommand::SetBorderGap(scale.value() as f32),
             );
         });
     }
@@ -721,6 +746,7 @@ pub fn build(
         let background_swatches = background_swatches.clone();
         let border_swatches = border_swatches.clone();
         let border_thickness = border_thickness.clone();
+        let border_gap = border_gap.clone();
         let corner_radius = corner_radius.clone();
         let spacing = spacing.clone();
         Rc::new(move |effect: Effect| {
@@ -757,6 +783,8 @@ pub fn build(
                 border_swatches[index_for_border(data.border)].set_active(true);
                 border_thickness.set_value(data.border_width as f64);
                 border_thickness.set_sensitive(data.border != PhotoBorder::None);
+                border_gap.set_value(data.border_gap as f64);
+                border_gap.set_sensitive(data.border != PhotoBorder::None);
                 corner_radius.set_value(if data.round_corners {
                     data.corner_radius as f64
                 } else {
@@ -957,6 +985,61 @@ fn draw_collage_border(
         band.inner_ry as f64,
     );
     context.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
+    context.set_source_rgb(
+        rgb[0] as f64 / 255.0,
+        rgb[1] as f64 / 255.0,
+        rgb[2] as f64 / 255.0,
+    );
+    let _ = context.fill();
+}
+
+/// The gap between outline and photo. The export makes it transparent over
+/// the opaque canvas; the preview's overlay cannot cut through the photo
+/// below it, so it paints the canvas colour that shows there instead.
+fn draw_collage_gap(
+    context: &gtk::cairo::Context,
+    width: i32,
+    height: i32,
+    stroke: i32,
+    gap: i32,
+    radius: f32,
+    background: Background,
+) {
+    if width < 2 || height < 2 || stroke <= 0 || gap <= 0 {
+        return;
+    }
+    let Some(band) = super::tile_plan::gap_band(
+        width as u32,
+        height as u32,
+        radius,
+        stroke as u32,
+        gap as u32,
+    ) else {
+        return;
+    };
+    let (w, h) = (width as f64, height as f64);
+    let (outer, inner) = (band.outer_inset as f64, band.inner_inset as f64);
+    context.new_path();
+    rounded_rect_path(
+        context,
+        outer,
+        outer,
+        w - 2.0 * outer,
+        h - 2.0 * outer,
+        band.outer_rx as f64,
+        band.outer_ry as f64,
+    );
+    rounded_rect_path(
+        context,
+        inner,
+        inner,
+        w - 2.0 * inner,
+        h - 2.0 * inner,
+        band.inner_rx as f64,
+        band.inner_ry as f64,
+    );
+    context.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
+    let rgb = background.rgb();
     context.set_source_rgb(
         rgb[0] as f64 / 255.0,
         rgb[1] as f64 / 255.0,
@@ -1337,9 +1420,22 @@ fn rebuild_preview(
         let border_project = project.clone();
         let border_px = Rc::new(Cell::new(0));
         let border_stroke = border_px.clone();
+        let gap_px = Rc::new(Cell::new(0));
+        let border_gap = gap_px.clone();
         border.set_draw_func(move |_, cr, width, height| {
             let data = border_project.borrow();
             let radius = super::tile_plan::radius(&data);
+            if data.border.rgb().is_some() {
+                draw_collage_gap(
+                    cr,
+                    width,
+                    height,
+                    border_stroke.get(),
+                    border_gap.get(),
+                    radius,
+                    data.background,
+                );
+            }
             draw_collage_border(cr, width, height, data.border, border_stroke.get(), radius);
         });
         tile.add_overlay(&border);
@@ -1572,6 +1668,7 @@ fn rebuild_preview(
             photo_radius: Cell::new(0),
             border,
             border_px,
+            gap_px,
         });
     }
 
@@ -1591,7 +1688,7 @@ fn update_geometry(
     // Log only when geometry inputs change, rather than every frame clock tick.
     let trace_key = if super::tile_plan::trace_enabled() {
         Some(format!(
-            "{}x{} layout={:?} keep={} radius={} border={:?}/{} spacing={} items={:?}",
+            "{}x{} layout={:?} keep={} radius={} border={:?}/{}/gap={} spacing={} items={:?}",
             width as i32,
             height as i32,
             project.layout,
@@ -1599,6 +1696,7 @@ fn update_geometry(
             project.corner_radius,
             project.border,
             project.border_width,
+            project.border_gap,
             project.spacing,
             project
                 .items
@@ -1651,6 +1749,7 @@ fn update_geometry(
         set_preview_corner_class(&preview.outer, &preview.outer_radius, radius_step);
         preview.outer.set_size_request(w, h);
         preview.border_px.set(plan.stroke as i32);
+        preview.gap_px.set(plan.gap as i32);
         preview.border.queue_draw();
         if should_log {
             eprintln!(
@@ -2380,6 +2479,71 @@ mod border_parity_tests {
             assert!(
                 differ <= border * 0.04,
                 "{w}x{h} radius={fraction} stroke={stroke}: {differ:.1} of {border:.1} border pixels differ"
+            );
+        }
+    }
+    /// How much of each pixel the preview paints as gap (white over a red
+    /// photo).
+    fn preview_gap(w: i32, h: i32, fraction: f32, stroke: i32, gap: i32) -> Vec<f32> {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            rounded_rect(&cr, w as f64, h as f64, fraction as f64);
+            cr.clip();
+            cr.set_source_rgb(1.0, 0.0, 0.0);
+            cr.paint().unwrap();
+            // The outline is left out: Cairo would paint its soft inner edge
+            // over the gap's soft outer edge and count that pixel twice.
+            draw_collage_gap(&cr, w, h, stroke, gap, fraction, Background::White);
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        (0..h as usize)
+            .flat_map(|y| (0..w as usize).map(move |x| (x, y)))
+            .map(|(x, y)| data[y * stride + x * 4 + 1] as f32 / 255.0)
+            .collect()
+    }
+
+    /// How much of each pixel the export makes transparent as gap.
+    fn export_gap(w: u32, h: u32, fraction: f32, stroke: u32, gap: u32) -> Vec<f32> {
+        let mut tile = image::RgbaImage::from_pixel(w, h, image::Rgba([255, 0, 0, 255]));
+        super::super::render::round_corners(&mut tile, fraction);
+        let rounded = tile.clone();
+        super::super::render::clear_photo_gap(&mut tile, fraction, stroke, gap);
+        rounded
+            .pixels()
+            .zip(tile.pixels())
+            .map(|(before, after)| (before.0[3] as f32 - after.0[3] as f32) / 255.0)
+            .collect()
+    }
+
+    #[test]
+    fn the_preview_gap_is_the_exported_gap() {
+        for (w, h, fraction, stroke, gap) in [
+            (120, 80, 0.0, 4, 5),
+            (120, 80, 0.2, 3, 6),
+            (90, 90, 0.5, 5, 4),
+            (200, 70, 0.1, 2, 8),
+        ] {
+            let preview = preview_gap(w, h, fraction, stroke, gap);
+            let export = export_gap(w as u32, h as u32, fraction, stroke as u32, gap as u32);
+            let cleared = export.iter().sum::<f32>();
+            assert!(cleared > 0.0);
+            let differ = preview
+                .iter()
+                .zip(&export)
+                .map(|(a, b)| (a - b).abs())
+                .sum::<f32>();
+            // Same shape: the totals agree. Per pixel, the export's 2x2 samples
+            // differ from Cairo's smoothing along the ring's two curved edges.
+            let painted = preview.iter().sum::<f32>();
+            assert!(
+                (painted - cleared).abs() <= cleared * 0.01,
+                "{w}x{h} radius={fraction}: preview gap {painted:.1}, export gap {cleared:.1}"
+            );
+            assert!(
+                differ <= cleared * 0.06,
+                "{w}x{h} radius={fraction} stroke={stroke} gap={gap}: {differ:.1} of {cleared:.1} gap pixels differ"
             );
         }
     }

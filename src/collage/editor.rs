@@ -2315,11 +2315,9 @@ fn choose_export_destination(
             .flatten()
             .map(|photo| std::path::PathBuf::from(photo.path))
     });
-    let initial_name = saved_path
-        .as_ref()
-        .and_then(|path| path.file_name())
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| format!("collage.{extension}"));
+    // Every Save and Export suggests a fresh, sortable timestamped name.
+    let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
+    let initial_name = format!("collage-{stamp}.{extension}");
     let save_title = if saved_path.is_some() {
         "Save Collage"
     } else {

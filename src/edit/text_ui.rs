@@ -91,6 +91,45 @@ impl TextSelection {
         true
     }
 
+    /// Put the selected layers on the layer clipboard, in stacking order.
+    /// An empty selection leaves the clipboard as it was.
+    fn copy(&self, layers: &[TextLayerSpec]) {
+        let mut indices = self.indices.borrow().clone();
+        indices.sort_unstable();
+        indices.dedup();
+        let copied: Vec<_> = indices.iter().filter_map(|&i| layers.get(i).cloned()).collect();
+        if !copied.is_empty() {
+            LAYER_CLIPBOARD.with(|clipboard| clipboard.borrow_mut().text = copied);
+        }
+    }
+
+    /// Add the clipboard's layers on top, a step down and right of the last
+    /// paste, as one Undo step, and select them.
+    fn paste(&self, session: &mut EditSession) -> bool {
+        let pasted = LAYER_CLIPBOARD.with(|clipboard| {
+            let mut clipboard = clipboard.borrow_mut();
+            for layer in clipboard.text.iter_mut() {
+                layer.x = (layer.x + LAYER_PASTE_OFFSET).clamp(0.0, 1.0);
+                layer.y = (layer.y + LAYER_PASTE_OFFSET).clamp(0.0, 1.0);
+            }
+            clipboard.text.clone()
+        });
+        if pasted.is_empty() {
+            return false;
+        }
+        let first = session.recipe.text_layers.len();
+        session.mutate(|recipe| {
+            recipe.text_layers.extend(pasted.into_iter().map(|layer| TextLayerSpec {
+                id: TextLayerSpec::new_default().id,
+                ..layer
+            }));
+        });
+        let layers = &session.recipe.text_layers;
+        self.order.replace(layers.iter().map(|layer| layer.id.clone()).collect());
+        self.indices.replace((first..layers.len()).collect());
+        true
+    }
+
     fn apply(&self, recipe: &mut EditRecipe, mut edit: impl FnMut(&mut TextLayerSpec)) {
         for &index in self.indices.borrow().iter() {
             if let Some(layer) = recipe.text_layers.get_mut(index) {

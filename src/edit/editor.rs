@@ -184,22 +184,62 @@ include!("overlays_ui.rs");
 include!("draw_ui.rs");
 include!("text_ui.rs");
 
-// Delete belongs to the active panel even when a list or style control
-// has focus. Leave editing keys to caption, numeric and popup widgets.
-fn selection_delete_keys(
+/// What a layer key asks of the active Text or Draw panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LayerKey {
+    Delete,
+    Copy,
+    Cut,
+    Paste,
+}
+
+fn layer_key(key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> Option<LayerKey> {
+    use gtk::gdk::{Key, ModifierType};
+    let modifiers = modifiers & gtk::accelerator_get_default_mod_mask();
+    if modifiers.is_empty() {
+        return matches!(key, Key::Delete | Key::KP_Delete).then_some(LayerKey::Delete);
+    }
+    if modifiers != ModifierType::CONTROL_MASK {
+        return None;
+    }
+    match key {
+        Key::c | Key::C => Some(LayerKey::Copy),
+        Key::x | Key::X => Some(LayerKey::Cut),
+        Key::v | Key::V => Some(LayerKey::Paste),
+        _ => None,
+    }
+}
+
+/// Copied layers, kept per kind for the whole app session so they can be
+/// pasted into another photo. Each paste lands a step down and to the right
+/// of the last one.
+#[derive(Default)]
+struct LayerClipboard {
+    text: Vec<TextLayerSpec>,
+    drawings: Vec<super::model::DrawAnnotation>,
+}
+
+const LAYER_PASTE_OFFSET: f32 = 0.02;
+
+thread_local! {
+    static LAYER_CLIPBOARD: RefCell<LayerClipboard> = RefCell::new(LayerClipboard::default());
+}
+
+// Delete, Copy, Cut and Paste belong to the active panel even when a list or
+// style control has focus. Leave editing keys to caption, numeric and popup
+// widgets.
+fn selection_keys(
     text: gtk::ToggleButton,
     draw: gtk::ToggleButton,
-    delete_text: impl Fn() + 'static,
-    delete_draw: Rc<dyn Fn()>,
+    text_action: impl Fn(LayerKey) + 'static,
+    draw_action: Rc<dyn Fn(LayerKey)>,
 ) -> gtk::EventControllerKey {
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     keys.connect_key_pressed(move |controller, key, _, modifiers| {
-        if !matches!(key, gtk::gdk::Key::Delete | gtk::gdk::Key::KP_Delete)
-            || modifiers.intersects(gtk::accelerator_get_default_mod_mask())
-        {
+        let Some(action) = layer_key(key, modifiers) else {
             return glib::Propagation::Proceed;
-        }
+        };
         let focus = controller
             .widget()
             .and_then(|widget| widget.root())
@@ -212,9 +252,9 @@ fn selection_delete_keys(
             return glib::Propagation::Proceed;
         }
         if text.is_active() {
-            delete_text();
+            text_action(action);
         } else if draw.is_active() {
-            delete_draw();
+            draw_action(action);
         } else {
             return glib::Propagation::Proceed;
         }
@@ -3466,7 +3506,7 @@ pub fn build(
         })
     };
 
-    let (update_draw_canvas, select_drawing, forget_drawing_selection, delete_draw) =
+    let (update_draw_canvas, select_drawing, forget_drawing_selection, layer_keys_draw) =
         build_draw_panel(
             &draw_box,
             &draw_layer,
@@ -3486,17 +3526,30 @@ pub fn build(
         let selected = selected_text.clone();
         let sync = sync_text_panel.clone();
         let update_history = update_history_buttons.clone();
-        root.add_controller(selection_delete_keys(
+        let redraw_overlay_canvas = redraw_overlay_canvas.clone();
+        root.add_controller(selection_keys(
             text_toggle.clone(),
             draw_toggle.clone(),
-            move || {
-                let removed = selected.delete_selected(&mut session.borrow_mut());
-                if removed {
+            move |action| {
+                let changed = match action {
+                    LayerKey::Delete => selected.delete_selected(&mut session.borrow_mut()),
+                    LayerKey::Copy => {
+                        selected.copy(&session.borrow().recipe.text_layers);
+                        false
+                    }
+                    LayerKey::Cut => {
+                        selected.copy(&session.borrow().recipe.text_layers);
+                        selected.delete_selected(&mut session.borrow_mut())
+                    }
+                    LayerKey::Paste => selected.paste(&mut session.borrow_mut()),
+                };
+                if changed {
                     update_history();
                     sync();
+                    redraw_overlay_canvas();
                 }
             },
-            delete_draw,
+            layer_keys_draw,
         ));
     }
     {
@@ -3995,30 +4048,38 @@ mod panel_tests {
         let selected = TextSelection::default();
         selected.reconcile(&recipe.text_layers);
         selected.pick(2, true);
-        let draws = Rc::new(Cell::new(0));
-        let keys = selection_delete_keys(
+        let selected = Rc::new(selected);
+        let draws = Rc::new(RefCell::new(Vec::new()));
+        let keys = selection_keys(
             text.clone(),
             draw.clone(),
             {
                 let session = session.clone();
-                move || {
-                    selected.delete_selected(&mut session.borrow_mut());
+                let selected = selected.clone();
+                move |action| match action {
+                    LayerKey::Delete => {
+                        selected.delete_selected(&mut session.borrow_mut());
+                    }
+                    LayerKey::Copy => selected.copy(&session.borrow().recipe.text_layers),
+                    LayerKey::Paste => {
+                        selected.paste(&mut session.borrow_mut());
+                    }
+                    LayerKey::Cut => unreachable!("not pressed here"),
                 }
             },
             {
                 let draws = draws.clone();
-                Rc::new(move || draws.set(draws.get() + 1))
+                Rc::new(move |action| draws.borrow_mut().push(action))
             },
         );
         root.add_controller(keys.clone());
         window.present();
         settle_gtk();
-        let press = |key: gtk::gdk::Key| {
-            keys.emit_by_name::<bool>(
-                "key-pressed",
-                &[&key, &0u32, &gtk::gdk::ModifierType::empty()],
-            )
+        let press_with = |key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType| {
+            keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &modifiers])
         };
+        let press = |key: gtk::gdk::Key| press_with(key, gtk::gdk::ModifierType::empty());
+        let ctrl = |key: gtk::gdk::Key| press_with(key, gtk::gdk::ModifierType::CONTROL_MASK);
         text.set_active(true);
         assert!(caption.grab_focus());
         assert!(!press(gtk::gdk::Key::Delete));
@@ -4034,11 +4095,34 @@ mod panel_tests {
         );
         assert!(session.borrow_mut().undo());
         assert_eq!(session.borrow().recipe, recipe);
+        // Ctrl+C in a caption copies its text, not the layer.
+        assert!(caption.grab_focus());
+        assert!(!ctrl(gtk::gdk::Key::c));
+        assert!(text.grab_focus());
+        selected.reconcile(&session.borrow().recipe.text_layers);
+        selected.set(Some(1));
+        assert!(ctrl(gtk::gdk::Key::c));
+        assert!(ctrl(gtk::gdk::Key::v));
+        {
+            let layers = &session.borrow().recipe.text_layers;
+            assert_eq!(layers.len(), 4);
+            assert_ne!(layers[3].id, layers[1].id);
+            assert!((layers[3].x - layers[1].x - LAYER_PASTE_OFFSET).abs() < 1e-6);
+            assert_eq!(selected.get(), Some(3));
+        }
+        assert!(session.borrow_mut().undo());
+        assert_eq!(session.borrow().recipe, recipe);
+        LAYER_CLIPBOARD.with(|clipboard| *clipboard.borrow_mut() = LayerClipboard::default());
         text.set_active(false);
         assert!(!press(gtk::gdk::Key::Delete));
         draw.set_active(true);
         assert!(press(gtk::gdk::Key::KP_Delete));
-        assert_eq!(draws.get(), 1);
+        assert!(ctrl(gtk::gdk::Key::v));
+        assert!(!press_with(
+            gtk::gdk::Key::v,
+            gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::SHIFT_MASK
+        ));
+        assert_eq!(*draws.borrow(), [LayerKey::Delete, LayerKey::Paste]);
         window.close();
     }
 

@@ -123,7 +123,9 @@ Draw freehand with the pen or highlighter, or add lines, arrows, rectangles and 
 
 ![PIC v1.0.5 — editor Draw panel with Drawings](../../screenshots/v1.05/editor-draw-layers.jpg)
 
-The **Drawings** list shows one row per drawing with its colour and shape; select a row to select that drawing, or use its trash button to remove it (one undo step). The Delete key removes a multi-selection. Drawings are part of the same non-destructive recipe as text and overlays.
+The **Drawings** list shows one row per drawing with its colour and shape; select a row to select that drawing, or use its trash button to remove it (one undo step). The Delete key removes a multi-selection. With the Select tool, drag a shape's bottom-right corner to resize it; hold **Shift** or **Ctrl** while dragging to keep its proportions. Drawings are part of the same non-destructive recipe as text and overlays.
+
+**Copy and paste layers:** in the Text and Draw tabs, **Ctrl+C** copies the selected layers, **Ctrl+X** cuts them and **Ctrl+V** pastes them on top, a little down and to the right, already selected and as one undo step. Copies stay on the clipboard while PIC runs, so you can paste them onto another photo. In a text field these keys edit the text as usual.
 
 **Select any layer from any tab:** clicking text, an overlay or a drawing on the photo opens its tab with it selected.
 

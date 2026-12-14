@@ -121,7 +121,7 @@ fn build_draw_panel(
     update_history_buttons: Rc<dyn Fn()>,
     queue_preview: Rc<dyn Fn()>,
     select_other_layer: Rc<dyn Fn((f32, f32)) -> bool>,
-) -> (Rc<dyn Fn()>, Rc<dyn Fn(usize)>, Rc<dyn Fn()>, Rc<dyn Fn()>) {
+) -> (Rc<dyn Fn()>, Rc<dyn Fn(usize)>, Rc<dyn Fn()>, Rc<dyn Fn(LayerKey)>) {
     use super::model::DrawAnnotation;
     let tools = Rc::new(Cell::new(DrawTool::Pen));
     let selected = Rc::new(Cell::new(None::<usize>));
@@ -991,7 +991,7 @@ fn build_draw_panel(
         let display = display.clone();
         let preview_dimensions = preview_dimensions.clone();
         let session = session.clone();
-        drag.connect_drag_update(move |_, dx, dy| {
+        drag.connect_drag_update(move |g, dx, dy| {
             if gesture.borrow().handed_off {
                 return;
             }
@@ -1016,6 +1016,11 @@ fn build_draw_panel(
                 }
                 DrawTool::Select => {
                     if !s.selecting_box && !s.before.is_empty() {
+                        // Shift or Ctrl keeps a resized shape's proportions.
+                        let keep_aspect = g.current_event_state().intersects(
+                            gtk::gdk::ModifierType::SHIFT_MASK
+                                | gtk::gdk::ModifierType::CONTROL_MASK,
+                        );
                         let ox = s.current.0 - s.start.0;
                         let oy = s.current.1 - s.start.1;
                         let mut recipe = session.borrow_mut();
@@ -1028,16 +1033,16 @@ fn build_draw_panel(
                                             (a.min(p.0), b.max(p.0), c.min(p.1), d.max(p.1))
                                         },
                                     );
-                                    let nw = (maxx - minx + ox).max(0.005);
-                                    let nh = (maxy - miny + oy).max(0.005);
+                                    let (sx, sy) = resize_scale(
+                                        (maxx - minx, maxy - miny),
+                                        (ox, oy),
+                                        keep_aspect,
+                                    );
                                     item.points = before
                                         .points
                                         .iter()
                                         .map(|(x, y)| {
-                                            (
-                                                minx + (x - minx) * nw / (maxx - minx).max(0.005),
-                                                miny + (y - miny) * nh / (maxy - miny).max(0.005),
-                                            )
+                                            (minx + (x - minx) * sx, miny + (y - miny) * sy)
                                         })
                                         .collect();
                                 } else {
@@ -1205,6 +1210,67 @@ fn build_draw_panel(
         });
         layer.add_controller(key);
     }
+    // Ctrl+C / Ctrl+X / Ctrl+V / Delete from the editor's layer keys. A paste
+    // adds the copies on top as one Undo step and leaves them selected, ready
+    // to move.
+    let layer_keys: Rc<dyn Fn(LayerKey)> = {
+        let session = session.clone();
+        let selected = selected.clone();
+        let selected_many = selected_many.clone();
+        let select = select.clone();
+        let layer = layer.clone();
+        let update = update_history_buttons.clone();
+        let delete_selected = delete_selected.clone();
+        Rc::new(move |action| {
+            let copy = || {
+                let mut indices = selected_many.borrow().clone();
+                if indices.is_empty() {
+                    indices.extend(selected.get());
+                }
+                indices.sort_unstable();
+                indices.dedup();
+                let recipe = session.borrow();
+                let copied: Vec<_> = indices
+                    .iter()
+                    .filter_map(|&i| recipe.recipe.drawings.get(i).cloned())
+                    .collect();
+                if !copied.is_empty() {
+                    LAYER_CLIPBOARD.with(|clipboard| clipboard.borrow_mut().drawings = copied);
+                }
+            };
+            match action {
+                LayerKey::Delete => delete_selected(),
+                LayerKey::Copy => copy(),
+                LayerKey::Cut => {
+                    copy();
+                    delete_selected();
+                }
+                LayerKey::Paste => {
+                    let pasted = LAYER_CLIPBOARD.with(|clipboard| {
+                        let mut clipboard = clipboard.borrow_mut();
+                        for item in clipboard.drawings.iter_mut() {
+                            for point in item.points.iter_mut() {
+                                point.0 += LAYER_PASTE_OFFSET;
+                                point.1 += LAYER_PASTE_OFFSET;
+                            }
+                        }
+                        clipboard.drawings.clone()
+                    });
+                    if pasted.is_empty() {
+                        return;
+                    }
+                    let first = session.borrow().recipe.drawings.len();
+                    session.borrow_mut().mutate(|r| r.drawings.extend(pasted));
+                    let last = session.borrow().recipe.drawings.len() - 1;
+                    select.set_active(true);
+                    *selected_many.borrow_mut() = (first..=last).collect();
+                    selected.set(Some(last));
+                    update();
+                    layer.queue_draw();
+                }
+            }
+        })
+    };
     // Clicking a drawing from another tab (Text, Overlays) opens Draw with
     // that drawing selected, ready to move.
     let select_drawing: Rc<dyn Fn(usize)> = {
@@ -1263,7 +1329,23 @@ fn build_draw_panel(
         }
         layer_for_update.queue_draw();
     });
-    (update, select_drawing, forget_selection, delete_selected)
+    (update, select_drawing, forget_selection, layer_keys)
+}
+
+/// Scale factors for dragging a shape's bottom-right corner by `offset`
+/// from its `size`. With `keep_aspect` both axes take the larger change, so
+/// a square stays square (normalised axes scale by the same factor, so the
+/// pixel proportions hold too).
+fn resize_scale(size: (f32, f32), offset: (f32, f32), keep_aspect: bool) -> (f32, f32) {
+    let (w, h) = (size.0.max(0.005), size.1.max(0.005));
+    let sx = (size.0 + offset.0).max(0.005) / w;
+    let sy = (size.1 + offset.1).max(0.005) / h;
+    if !keep_aspect {
+        return (sx, sy);
+    }
+    let s = if (sx - 1.0).abs() >= (sy - 1.0).abs() { sx } else { sy };
+    let s = s.max(0.005 / w.min(h));
+    (s, s)
 }
 
 fn draw_kind_label(kind: super::model::DrawKind) -> &'static str {
@@ -1551,7 +1633,7 @@ mod draw_ui_tests {
         };
         let parent = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let session = Rc::new(RefCell::new(EditSession::new(EditRecipe::default())));
-        let (_, select_drawing, forget_selection, delete_selected) = build_draw_panel(
+        let (_, select_drawing, forget_selection, layer_keys) = build_draw_panel(
             &parent,
             &gtk::DrawingArea::new(),
             session.clone(),
@@ -1597,13 +1679,36 @@ mod draw_ui_tests {
             .mutate(|r| r.drawings.push(stroke(0x222222ff)));
         swatch.emit_clicked();
         assert_eq!(session.borrow().recipe.drawings[0].color, 0x222222ff);
-        delete_selected();
+        layer_keys(LayerKey::Delete);
         assert_eq!(session.borrow().recipe.drawings.len(), 1);
         select_drawing(0);
-        delete_selected();
+        layer_keys(LayerKey::Delete);
         assert!(session.borrow().recipe.drawings.is_empty());
         assert!(session.borrow_mut().undo());
         assert_eq!(session.borrow().recipe.drawings.len(), 1);
+        // Copy then Paste twice: each copy lands a step further on, selected.
+        select_drawing(0);
+        layer_keys(LayerKey::Copy);
+        layer_keys(LayerKey::Paste);
+        layer_keys(LayerKey::Paste);
+        let drawings = session.borrow().recipe.drawings.clone();
+        assert_eq!(drawings.len(), 3);
+        let step = |i: usize| drawings[i].points[0].0 - drawings[0].points[0].0;
+        assert!((step(1) - LAYER_PASTE_OFFSET).abs() < 1e-6);
+        assert!((step(2) - 2.0 * LAYER_PASTE_OFFSET).abs() < 1e-6);
+        assert!(session.borrow_mut().undo());
+        assert_eq!(session.borrow().recipe.drawings.len(), 2);
+        LAYER_CLIPBOARD.with(|clipboard| *clipboard.borrow_mut() = LayerClipboard::default());
+    }
+
+    #[test]
+    fn shift_resize_keeps_the_shape_proportions() {
+        let free = resize_scale((0.2, 0.1), (0.2, 0.0), false);
+        assert!((free.0 - 2.0).abs() < 1e-6 && (free.1 - 1.0).abs() < 1e-6);
+        let locked = resize_scale((0.2, 0.1), (0.2, 0.0), true);
+        assert!((locked.0 - 2.0).abs() < 1e-6 && (locked.1 - 2.0).abs() < 1e-6);
+        let shrink = resize_scale((0.2, 0.1), (0.0, -0.08), true);
+        assert!((shrink.0 - shrink.1).abs() < 1e-6 && shrink.0 < 1.0);
     }
 
     #[test]

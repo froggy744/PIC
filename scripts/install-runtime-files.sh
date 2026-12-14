@@ -5,11 +5,15 @@
 #
 #   install-runtime-files.sh SOURCE_DIR DEST_DIR
 #
-# Installs images/, themes/ and the onboarding tour screenshots. resources/ is
-# NOT installed: build.rs compiles icons.gresource.xml into the binary and
-# main.rs registers those embedded bytes, so the loose icon SVGs, the XML and
-# the prebuilt icons.gresource are build inputs only. AppStream metadata,
-# desktop icons, schemas and system icon themes have their own installers.
+# Installs themes/ and images/theme/ (album cover and bookshelf artwork, read
+# through resolve_runtime_dir). Not installed, because the binary embeds them:
+# - resources/: build.rs compiles icons.gresource.xml into the binary and
+#   main.rs registers those bytes; the loose SVGs, the XML and the prebuilt
+#   icons.gresource are build inputs only.
+# - images/onboarding/ (the setup tour images): include_bytes! in
+#   src/library_home/setup.rs.
+# AppStream metadata, desktop icons, schemas and system icon themes have their
+# own installers.
 
 set -euo pipefail
 
@@ -20,7 +24,9 @@ fi
 source_dir="$1"
 dest_dir="$2"
 
-for folder in images themes; do
+runtime_folders=(themes images/theme)
+
+for folder in "${runtime_folders[@]}"; do
     if [[ ! -d "$source_dir/$folder" ]] || [[ -z "$(find "$source_dir/$folder" -type f -print -quit)" ]]; then
         echo "Required runtime folder missing or empty: $source_dir/$folder" >&2
         exit 1
@@ -28,16 +34,8 @@ for folder in images themes; do
 done
 
 mkdir -p "$dest_dir"
-for folder in images themes; do
-    rm -rf "${dest_dir:?}/$folder"
+rm -rf "${dest_dir:?}/themes" "${dest_dir:?}/images" "${dest_dir:?}/screenshots"
+for folder in "${runtime_folders[@]}"; do
+    mkdir -p "$(dirname "$dest_dir/$folder")"
     cp -a "$source_dir/$folder" "$dest_dir/$folder"
 done
-
-mkdir -p "$dest_dir/screenshots"
-shopt -s nullglob
-screenshots=("$source_dir"/images/onboarding/wiz-*.jpg)
-if [[ ${#screenshots[@]} -eq 0 ]]; then
-    echo "Onboarding screenshots missing: $source_dir/images/onboarding/wiz-*.jpg" >&2
-    exit 1
-fi
-cp -a "${screenshots[@]}" "$dest_dir/screenshots/"

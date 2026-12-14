@@ -1006,7 +1006,38 @@ copy_runtime_resources() {
     # embedded in the binary, so resources/ is not installed.
     bash "$SOURCE_DIR/scripts/install-runtime-files.sh" "$SOURCE_DIR" "$resource_root" || \
         die "Could not install PIC's runtime files into $resource_root"
-    ok "Bundled runtime files: $resource_root (images, themes, screenshots)"
+    ok "Bundled runtime files: $resource_root (themes, images/theme)"
+}
+
+# Bundle the icon-theme data used by GTK/libadwaita widgets into the AppDir.
+#   bundle_icon_themes HOST_ICONS_DIR APPDIR_ICONS_DIR
+# Adwaita (without cursors/) and AdwaitaLegacy are copied whole, not only
+# index.theme, so symbolic toolbar/sidebar icons do not fall back to
+# missing-image placeholders when the host theme differs. Left out:
+# - Adwaita/cursors (~12 MB): libXcursor and libwayland-cursor search
+#   ~/.icons, ~/.local/share/icons and /usr/share/icons, never the AppDir
+#   (XDG_DATA_DIRS is not on their path), so the host's cursors are used.
+# - hicolor's icons: on the build host that folder holds every installed
+#   application's icons (Firefox, darktable, ...). Only index.theme is needed
+#   (Adwaita inherits hicolor); PIC's own icon is already installed there, so
+#   the directory is merged, never replaced (the AppDir root icon symlink
+#   points into it).
+bundle_icon_themes() {
+    local host_icons="$1"
+    local app_icons="$2"
+    mkdir -p "$app_icons"
+    if [[ -d "$host_icons/Adwaita" ]]; then
+        mkdir -p "$app_icons/Adwaita"
+        (cd "$host_icons/Adwaita" && tar --exclude='./cursors' -cf - .) | (cd "$app_icons/Adwaita" && tar -xf -)
+    fi
+    if [[ -d "$host_icons/AdwaitaLegacy" ]]; then
+        mkdir -p "$app_icons/AdwaitaLegacy"
+        cp -a "$host_icons/AdwaitaLegacy/." "$app_icons/AdwaitaLegacy/"
+    fi
+    if [[ -f "$host_icons/hicolor/index.theme" ]]; then
+        mkdir -p "$app_icons/hicolor"
+        cp -a "$host_icons/hicolor/index.theme" "$app_icons/hicolor/index.theme"
+    fi
 }
 
 validate_packaging_resources() {
@@ -1258,21 +1289,7 @@ build_appimage() {
             glib-compile-schemas "$appdir/usr/share/glib-2.0/schemas" || true
         fi
     fi
-    # Bundle the icon-theme data used by GTK/libadwaita widgets. Adwaita
-    # inherits from hicolor, and Ubuntu may also provide AdwaitaLegacy assets
-    # referenced by applications/themes. Copy the complete available themes,
-    # not only index.theme, so symbolic toolbar/sidebar icons do not fall back
-    # to missing-image placeholders when the host theme differs.
-    mkdir -p "$appdir/usr/share/icons"
-    for icon_theme in Adwaita AdwaitaLegacy hicolor; do
-        if [[ -d "/usr/share/icons/$icon_theme" ]]; then
-            # Merge rather than replace: linuxdeploy has already installed
-            # PIC's own application icon under hicolor, and replacing that
-            # directory would leave the AppDir root icon symlink dangling.
-            mkdir -p "$appdir/usr/share/icons/$icon_theme"
-            cp -a "/usr/share/icons/$icon_theme/." "$appdir/usr/share/icons/$icon_theme/"
-        fi
-    done
+    bundle_icon_themes /usr/share/icons "$appdir/usr/share/icons"
 
     # The embedded icon is used by AppImage-aware launchers/integrators. GNOME
     # Files does not automatically render arbitrary executable files using it.

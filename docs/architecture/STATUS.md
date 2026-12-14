@@ -47,7 +47,7 @@ Review: `mattpocock-skills:improve-codebase-architecture` (report in the session
 
 ## Parked candidates
 
-Each waits for an explicit request from the owner, by number. Write-ups, where there is one, are in [`STATUS-completed.md`](STATUS-completed.md) under the same number; for 63-66, 69-72 and 79-83 the row is the record.
+Each waits for an explicit request from the owner, by number. Write-ups, where there is one, are in [`STATUS-completed.md`](STATUS-completed.md) under the same number; for 63-66, 69-72, 79-83 and 92 the row is the record.
 
 | # | Candidate | Strength | State | Branch | Owning modules |
 |---|---|---|---|---|---|
@@ -76,6 +76,7 @@ Each waits for an explicit request from the owner, by number. Write-ups, where t
 | 81 | InfoBar action catalogue with named ids instead of constructor positions | Worth exploring | **parked** (owner, 2026-12-13); deferred until there is a practical need (owner, 2026-12-12); when scheduled: stable action identities, existing toolbar preferences and appearance preserved | | `src/infobar.rs` |
 | 82 | Album appearance preferences beside `albums/` instead of in Settings | Speculative | parked indefinitely (owner, 2026-12-12): insufficient architectural benefit | | `src/settings.rs`, `src/albums/` |
 | 83 | RAW compatibility: Nikon High Efficiency★ NEF (Z5 II) develops under Scene2 instead of falling back to the camera JPEG | Worth exploring | **parked** (owner, 2026-12-13); not started; found by RAW Stage 1.6 (12 owner portraits unusable for validation); outside Stage 1.6 scope | | `third-party/rawler/src/decoders/nef*`, `src/thumbnail/raw_source.rs` |
+| 92 | Contact sheet (owner feature request): a photographer's contact sheet of the selected photos (or the current folder/album when nothing is selected) as a grid over several pages, with a caption under each photo (filename, date, rating, shutter/aperture/ISO/focal length), a page header (title defaulting to the folder or album name, date) and "Page 1 of N"; cells reuse the collage border and gap. Built on Print's page machinery (paper, orientation, multi-page preview, rendering through `apply_recipe`), not the collage engine (one free-form canvas). PDF through GTK's "Print to File", no new dependency | Worth exploring | **saved for later** (owner, 2026-12-14), not started. Open decisions: (1) entry point: a "Contact Sheet…" Info bar button beside Print (proposed), a layout inside the Print dialog, or another menu; (2) output: Print/PDF only, or also save pages as JPEG/PNG through the collage export encoder; (3) the caption fields. About half a day to a day | | new `src/contact_sheet/`, `src/window/print.rs` (page setup, preview), `src/collage/tile_plan.rs` + `render.rs` (border and gap), `src/infobar.rs` |
 
 ## Open follow-ups (not release blockers)
 

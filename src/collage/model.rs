@@ -311,6 +311,9 @@ pub(super) fn border_pixels(canvas_short_side: u32, fraction: f32) -> u32 {
 
 /// The Thickness slider's thinnest end, a hairline; also the default.
 pub const MIN_BORDER_WIDTH: f32 = 0.001;
+/// The Opacity slider's faintest end; at 0 the outline would be gone, which
+/// is what "No border" is for.
+pub const MIN_BORDER_OPACITY: f32 = 0.1;
 /// The Thickness slider's thickest end.
 pub const MAX_BORDER_WIDTH: f32 = 0.04;
 
@@ -599,6 +602,8 @@ pub struct CollageProject {
     /// Clear space between the outline and the photo, as a fraction of the
     /// canvas short side (0 = the outline touches the photo).
     pub border_gap: f32,
+    /// How solid the outline is, MIN_BORDER_OPACITY..=1.
+    pub border_opacity: f32,
     pub round_corners: bool,
     pub corner_radius: f32,
     pub layout: LayoutKind,
@@ -651,6 +656,7 @@ impl CollageProject {
             border: PhotoBorder::None,
             border_width: default_border_width(),
             border_gap: 0.0,
+            border_opacity: 1.0,
             round_corners: false,
             corner_radius: 0.06,
             layout: LayoutKind::SmartMosaic,
@@ -830,6 +836,7 @@ impl CollageProject {
             border: self.border,
             border_width: self.border_width,
             border_gap: self.border_gap,
+            border_opacity: self.border_opacity,
             round_corners: self.round_corners,
             corner_radius: self.corner_radius,
             spacing: self.spacing,
@@ -881,6 +888,7 @@ impl CollageProject {
         self.border = draft.border;
         self.border_width = draft.border_width.clamp(MIN_BORDER_WIDTH, MAX_BORDER_WIDTH);
         self.border_gap = draft.border_gap.clamp(0.0, MAX_BORDER_GAP);
+        self.border_opacity = draft.border_opacity.clamp(MIN_BORDER_OPACITY, 1.0);
         self.corner_radius = draft.corner_radius.clamp(0.0, 0.5);
         self.round_corners = draft.round_corners && self.corner_radius > 0.0;
         self.spacing = draft.spacing.clamp(0.0, 0.08);
@@ -946,6 +954,10 @@ fn default_border_width() -> f32 {
     MIN_BORDER_WIDTH
 }
 
+fn default_border_opacity() -> f32 {
+    1.0
+}
+
 /// Persisted snapshot of an in-progress collage; stored as JSON in the
 /// library's settings table so work survives leaving the collage editor.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -964,6 +976,8 @@ pub struct CollageDraft {
     pub border_width: f32,
     #[serde(default)]
     pub border_gap: f32,
+    #[serde(default = "default_border_opacity")]
+    pub border_opacity: f32,
     pub round_corners: bool,
     pub corner_radius: f32,
     pub spacing: f32,
@@ -1017,6 +1031,7 @@ mod draft_tests {
             border: PhotoBorder::Grey,
             border_width: 0.025,
             border_gap: 0.02,
+            border_opacity: 0.5,
             round_corners: true,
             corner_radius: 0.15,
             layout: LayoutKind::Grid,
@@ -1055,6 +1070,7 @@ mod draft_tests {
         assert_eq!(draft.border, PhotoBorder::Grey);
         assert!((draft.border_width - 0.025).abs() < 1e-6);
         assert!((draft.border_gap - 0.02).abs() < 1e-6);
+        assert!((draft.border_opacity - 0.5).abs() < 1e-6);
         assert_eq!(draft.aspect, AspectRatio::Square);
         assert!((draft.custom_aspect - 1.5).abs() < 1e-6);
         assert!(draft.round_corners);
@@ -1099,6 +1115,7 @@ mod draft_tests {
             border: PhotoBorder::None,
             border_width: default_border_width(),
             border_gap: 0.0,
+            border_opacity: 1.0,
             round_corners: false,
             corner_radius: 0.0,
             layout: LayoutKind::Mosaic,

@@ -211,6 +211,7 @@ mod tests {
             border: crate::collage::model::PhotoBorder::None,
             border_width: crate::collage::model::MIN_BORDER_WIDTH,
             border_gap: 0.0,
+            border_opacity: 1.0,
             round_corners: false,
             corner_radius: 0.06,
             layout,

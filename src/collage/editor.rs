@@ -684,6 +684,18 @@ pub fn build(
     ));
     border_gap.set_sensitive(project.borrow().border != PhotoBorder::None);
     controls.append(&labelled_control_row("Gap", &border_gap));
+    let border_opacity = gtk::Scale::with_range(
+        gtk::Orientation::Horizontal,
+        super::model::MIN_BORDER_OPACITY as f64,
+        1.0,
+        0.05,
+    );
+    border_opacity.set_value(project.borrow().border_opacity as f64);
+    border_opacity.set_draw_value(false);
+    border_opacity.set_hexpand(true);
+    border_opacity.set_tooltip_text(Some("How solid the border is"));
+    border_opacity.set_sensitive(project.borrow().border != PhotoBorder::None);
+    controls.append(&labelled_control_row("Opacity", &border_opacity));
     for (index, button) in border_swatches.iter().enumerate() {
         let commands = commands.clone();
         button.connect_toggled(move |button| {
@@ -710,6 +722,15 @@ pub fn build(
             send(
                 &commands,
                 CollageCommand::SetBorderGap(scale.value() as f32),
+            );
+        });
+    }
+    {
+        let commands = commands.clone();
+        border_opacity.connect_value_changed(move |scale| {
+            send(
+                &commands,
+                CollageCommand::SetBorderOpacity(scale.value() as f32),
             );
         });
     }
@@ -752,6 +773,7 @@ pub fn build(
         let border_swatches = border_swatches.clone();
         let border_thickness = border_thickness.clone();
         let border_gap = border_gap.clone();
+        let border_opacity = border_opacity.clone();
         let corner_radius = corner_radius.clone();
         let spacing = spacing.clone();
         Rc::new(move |effect: Effect| {
@@ -790,6 +812,8 @@ pub fn build(
                 border_thickness.set_sensitive(data.border != PhotoBorder::None);
                 border_gap.set_value(data.border_gap as f64);
                 border_gap.set_sensitive(data.border != PhotoBorder::None);
+                border_opacity.set_value(data.border_opacity as f64);
+                border_opacity.set_sensitive(data.border != PhotoBorder::None);
                 corner_radius.set_value(if data.round_corners {
                     data.corner_radius as f64
                 } else {
@@ -948,6 +972,8 @@ pub fn build(
 /// CSS border. A CSS border consumes space in GtkFrame and shifts the child.
 /// It fills the tile plan's border band, exactly the band the export paints:
 /// from the tile's rounded edge to an inner rounded rectangle one stroke in.
+/// `under` is what a see-through outline shows: the canvas colour when a gap
+/// detaches the outline from the photo, else (None) the photo's edge.
 fn draw_collage_border(
     context: &gtk::cairo::Context,
     width: i32,
@@ -955,6 +981,8 @@ fn draw_collage_border(
     color: PhotoBorder,
     stroke: i32,
     radius: f32,
+    opacity: f32,
+    under: Option<Background>,
 ) {
     let Some(rgb) = color.rgb() else {
         return;
@@ -990,10 +1018,16 @@ fn draw_collage_border(
         band.inner_ry as f64,
     );
     context.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
-    context.set_source_rgb(
+    if let Some(under) = under.filter(|_| opacity < 1.0) {
+        let [r, g, b] = under.rgb();
+        context.set_source_rgb(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
+        let _ = context.fill_preserve();
+    }
+    context.set_source_rgba(
         rgb[0] as f64 / 255.0,
         rgb[1] as f64 / 255.0,
         rgb[2] as f64 / 255.0,
+        opacity.clamp(0.0, 1.0) as f64,
     );
     let _ = context.fill();
 }
@@ -1441,7 +1475,16 @@ fn rebuild_preview(
                     data.background,
                 );
             }
-            draw_collage_border(cr, width, height, data.border, border_stroke.get(), radius);
+            draw_collage_border(
+                cr,
+                width,
+                height,
+                data.border,
+                border_stroke.get(),
+                radius,
+                data.border_opacity,
+                (border_gap.get() > 0).then_some(data.background),
+            );
         });
         tile.add_overlay(&border);
         tile.set_measure_overlay(&border, false);
@@ -2441,7 +2484,7 @@ mod border_parity_tests {
             cr.clip();
             cr.set_source_rgb(1.0, 0.0, 0.0);
             cr.paint().unwrap();
-            draw_collage_border(&cr, w, h, PhotoBorder::Black, stroke, fraction);
+            draw_collage_border(&cr, w, h, PhotoBorder::Black, stroke, fraction, 1.0, None);
         }
         let stride = surface.stride() as usize;
         let data = surface.data().unwrap();
@@ -2459,7 +2502,7 @@ mod border_parity_tests {
     fn export_border(w: u32, h: u32, fraction: f32, stroke: u32) -> Vec<f32> {
         let mut tile = image::RgbaImage::from_pixel(w, h, image::Rgba([255, 0, 0, 255]));
         super::super::render::round_corners(&mut tile, fraction);
-        super::super::render::draw_photo_border(&mut tile, fraction, [0, 0, 0], stroke);
+        super::super::render::draw_photo_border(&mut tile, fraction, [0, 0, 0], stroke, 1.0, None);
         tile.pixels()
             .map(|p| (255.0 - p.0[0] as f32) / 255.0 * p.0[3] as f32 / 255.0)
             .collect()

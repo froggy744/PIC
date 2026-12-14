@@ -29,6 +29,7 @@ pub(super) enum CollageCommand {
     SetBorder(PhotoBorder),
     SetBorderWidth(f32),
     SetBorderGap(f32),
+    SetBorderOpacity(f32),
     /// Two photos exchange places (by item index).
     Swap(usize, usize),
     /// Turn a photo in its tile by quarter turns (+1 clockwise).
@@ -63,6 +64,7 @@ enum Burst {
     Spacing,
     BorderWidth,
     BorderGap,
+    BorderOpacity,
 }
 
 impl CollageCommand {
@@ -75,6 +77,7 @@ impl CollageCommand {
             CollageCommand::SetSpacing(_) => Some(Burst::Spacing),
             CollageCommand::SetBorderWidth(_) => Some(Burst::BorderWidth),
             CollageCommand::SetBorderGap(_) => Some(Burst::BorderGap),
+            CollageCommand::SetBorderOpacity(_) => Some(Burst::BorderOpacity),
             _ => None,
         }
     }
@@ -292,6 +295,14 @@ fn apply(project: &mut CollageProject, command: CollageCommand) -> Effect {
             project.border_gap = gap;
             Effect::Geometry
         }
+        SetBorderOpacity(opacity) => {
+            let opacity = opacity.clamp(crate::collage::model::MIN_BORDER_OPACITY, 1.0);
+            if project.border_opacity == opacity {
+                return Effect::None;
+            }
+            project.border_opacity = opacity;
+            Effect::Geometry
+        }
         Swap(first, second) => {
             let count = project.items.len();
             if first == second || first >= count || second >= count {
@@ -332,6 +343,7 @@ fn apply(project: &mut CollageProject, command: CollageCommand) -> Effect {
             project.border = PhotoBorder::None;
             project.border_width = crate::collage::model::MIN_BORDER_WIDTH;
             project.border_gap = 0.0;
+            project.border_opacity = 1.0;
             project.round_corners = false;
             project.corner_radius = 0.0;
             project.spacing = 0.018;

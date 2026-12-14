@@ -263,7 +263,17 @@ fn render_tile(
         // The gap is cut out of the photo first: it is transparent, so the
         // collage background shows between the outline and the photo.
         clear_photo_gap(&mut image, fraction, plan.stroke, plan.gap);
-        draw_photo_border(&mut image, fraction, color, plan.stroke);
+        // A see-through outline shows the canvas when a gap detaches it from
+        // the photo, else the photo's own edge.
+        let under = (plan.gap > 0).then_some(project.background.rgb());
+        draw_photo_border(
+            &mut image,
+            fraction,
+            color,
+            plan.stroke,
+            project.border_opacity,
+            under,
+        );
     }
     let (x, y) = (geometry.x, geometry.y);
     if collage_trace_enabled() {
@@ -330,12 +340,17 @@ pub(super) fn round_corners(image: &mut RgbaImage, radius_ratio: f32) {
 /// Draw an inset photo outline that follows straight, rounded and circular
 /// edges. Use the same normalized radius as the GTK preview. The existing
 /// alpha mask (if rounded) is preserved, including anti-aliased corner pixels.
+/// At `opacity` below 1 the outline shows `under` (or, for None, the pixel's
+/// own colour) through it.
 pub(super) fn draw_photo_border(
     image: &mut RgbaImage,
     radius_ratio: f32,
     color: [u8; 3],
     thickness: u32,
+    opacity: f32,
+    under: Option<[u8; 3]>,
 ) {
+    let opacity = opacity.clamp(0.0, 1.0);
     let width = image.width();
     let height = image.height();
     let Some(band) = border_band(width, height, radius_ratio, thickness) else {
@@ -377,13 +392,13 @@ pub(super) fn draw_photo_border(
             if interior_samples == 4 {
                 continue;
             }
-            let outline_samples = 4 - interior_samples;
+            let coverage = (4 - interior_samples) as f32 / 4.0;
             let pixel = image.get_pixel_mut(x, y);
             for (channel, outline_color) in color.into_iter().enumerate() {
-                pixel.0[channel] = ((pixel.0[channel] as u16 * interior_samples
-                    + outline_color as u16 * outline_samples
-                    + 2)
-                    / 4) as u8;
+                let own = pixel.0[channel] as f32;
+                let behind = under.map_or(own, |under| under[channel] as f32);
+                let outline = behind * (1.0 - opacity) + outline_color as f32 * opacity;
+                pixel.0[channel] = (own * (1.0 - coverage) + outline * coverage).round() as u8;
             }
         }
     }
@@ -483,7 +498,7 @@ mod tests {
     fn border_none_is_unchanged_and_square_outline_stays_inside() {
         let original = RgbaImage::from_pixel(80, 60, image::Rgba([10, 20, 30, 255]));
         let mut bordered = original.clone();
-        draw_photo_border(&mut bordered, 0.0, [255, 255, 255], 3);
+        draw_photo_border(&mut bordered, 0.0, [255, 255, 255], 3, 1.0, None);
         assert_eq!(bordered.get_pixel(0, 25).0, [255, 255, 255, 255]);
         assert_eq!(bordered.get_pixel(40, 30).0, [10, 20, 30, 255]);
         assert_eq!(bordered.get_pixel(40, 1).0, [255, 255, 255, 255]);
@@ -494,7 +509,7 @@ mod tests {
     fn the_gap_between_outline_and_photo_is_transparent() {
         let mut tile = RgbaImage::from_pixel(80, 60, image::Rgba([10, 20, 30, 255]));
         clear_photo_gap(&mut tile, 0.0, 3, 4);
-        draw_photo_border(&mut tile, 0.0, [255, 255, 255], 3);
+        draw_photo_border(&mut tile, 0.0, [255, 255, 255], 3, 1.0, None);
         // Outline, then the clear gap, then the untouched photo.
         assert_eq!(tile.get_pixel(40, 1).0, [255, 255, 255, 255]);
         assert_eq!(tile.get_pixel(40, 4).0[3], 0);
@@ -507,10 +522,21 @@ mod tests {
     }
 
     #[test]
+    fn a_half_opaque_border_shows_the_photo_or_with_a_gap_the_canvas() {
+        let mut tile = RgbaImage::from_pixel(80, 60, image::Rgba([0, 0, 200, 255]));
+        draw_photo_border(&mut tile, 0.0, [255, 255, 255], 3, 0.5, None);
+        assert_eq!(tile.get_pixel(40, 1).0, [128, 128, 228, 255]);
+        let mut tile = RgbaImage::from_pixel(80, 60, image::Rgba([0, 0, 200, 255]));
+        draw_photo_border(&mut tile, 0.0, [255, 255, 255], 3, 0.5, Some([0, 0, 0]));
+        assert_eq!(tile.get_pixel(40, 1).0, [128, 128, 128, 255]);
+        assert_eq!(tile.get_pixel(40, 30).0, [0, 0, 200, 255]);
+    }
+
+    #[test]
     fn black_circle_border_tracks_alpha_and_preserves_centre() {
         let mut tile = RgbaImage::from_pixel(80, 80, image::Rgba([200, 100, 50, 255]));
         round_corners(&mut tile, 0.5);
-        draw_photo_border(&mut tile, 0.5, [0, 0, 0], 4);
+        draw_photo_border(&mut tile, 0.5, [0, 0, 0], 4, 1.0, None);
         assert_eq!(tile.get_pixel(0, 0).0[3], 0);
         assert_eq!(tile.get_pixel(40, 1).0, [0, 0, 0, 255]);
         assert_eq!(tile.get_pixel(40, 40).0, [200, 100, 50, 255]);
@@ -520,7 +546,7 @@ mod tests {
     fn grey_outline_on_rounded_tile_has_no_square_corners() {
         let mut tile = RgbaImage::from_pixel(80, 80, image::Rgba([255, 10, 10, 255]));
         round_corners(&mut tile, 0.5);
-        draw_photo_border(&mut tile, 0.5, [136, 136, 136], 3);
+        draw_photo_border(&mut tile, 0.5, [136, 136, 136], 3, 1.0, None);
         assert_eq!(tile.get_pixel(0, 0).0[3], 0);
         assert_eq!(tile.get_pixel(40, 1).0, [136, 136, 136, 255]);
         assert_eq!(tile.get_pixel(40, 40).0, [255, 10, 10, 255]);

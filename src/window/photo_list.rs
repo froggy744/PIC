@@ -23,7 +23,7 @@ use crate::sidebar::{self, SidebarFilter};
 #[derive(Clone, Debug)]
 pub(super) struct PhotoListRequest {
     /// The sidebar destination being shown. It decides the Recently Added
-    /// limit, History's own order and the Folder stream.
+    /// limit, History's switch and the Folder stream.
     pub(super) filter: SidebarFilter,
     /// Which photos belong: destination, search, rating, metadata filters.
     pub(super) scope: db::BrowseScope,
@@ -100,7 +100,8 @@ impl Default for PhotoList {
 /// The photos `request` shows, in order. `None` for destinations without a
 /// photo grid (Albums, Library). Steps, in this order: query, formats,
 /// RAW+JPEG pairing, Recently Added limit (no search), Files check, order
-/// (Folder stream, History's own order without a search, otherwise `sort`).
+/// (Folder stream, otherwise `sort`; History's own sort defaults to Date
+/// edited).
 pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) -> Option<PhotoList> {
     let history_switch = request.filter == SidebarFilter::History && request.search_is_empty();
     let (mut photos, pair_mode, history) = if history_switch {
@@ -139,7 +140,7 @@ pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) ->
                 .as_deref(),
         );
         sort_folder_stream(&mut photos, &folders, request.sort, display_mode);
-    } else if request.filter != SidebarFilter::History || !request.search_is_empty() {
+    } else {
         sort_photos(&mut photos, request.sort);
     }
     let pair_folders = if stream {
@@ -526,5 +527,33 @@ mod tests {
             .unwrap()
             .history
             .is_none());
+    }
+
+    #[test]
+    fn history_sorts_like_the_library_and_by_date_edited() {
+        let c = library();
+        // b.png (3) edited now, c.jpg (4) an hour ago, d.png (5) 40 days ago.
+        let now = chrono::Local::now().timestamp_millis();
+        let hour = 60 * 60 * 1000;
+        c.execute_batch(&format!(
+            "UPDATE recently_edited SET edited_at={now} WHERE photo_id=3;
+             UPDATE recently_edited SET edited_at={} WHERE photo_id=4;
+             INSERT INTO recently_edited(photo_id,event_id,edited_at) VALUES (5,1,{});",
+            now - hour,
+            now - 40 * 24 * hour
+        ))
+        .unwrap();
+        let history = |field, direction| {
+            let sort = PhotoSort { field, direction };
+            ids(
+                &c,
+                &PhotoListRequest::for_view(&c, SidebarFilter::History, "", sort),
+            )
+        };
+        use SortDirection::{Ascending, Descending};
+        assert_eq!(history(SortField::DateEdited, Descending), [3, 4, 5]);
+        assert_eq!(history(SortField::DateEdited, Ascending), [5, 4, 3]);
+        // Any other sort orders the whole list, as in the Library.
+        assert_eq!(history(SortField::Name, Descending), [5, 4, 3]);
     }
 }

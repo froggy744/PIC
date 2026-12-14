@@ -229,7 +229,7 @@ impl Gallery {
         let row_pitch = gallery_tile_block_height(
             self.tile_height.get(),
             self.show_file_names.get(),
-            self.group_mode.get() == GroupMode::History,
+            photos_show_history_captions(&self.current_photos),
         )
             as f64
             + ITEM_PADDING * 2.0;
@@ -560,7 +560,7 @@ fn group_label(photo: &PhotoObject, mode: GroupMode, date: GroupDate) -> String 
 /// Sticky History heading buckets from the last edit time, newest bucket
 /// first. "Earlier This Week" is a rolling 7-day window (excluding today and
 /// yesterday); "Earlier This Month" is the rest of the current calendar month.
-fn history_group_label(edited_at: i64) -> String {
+pub(crate) fn history_group_label(edited_at: i64) -> String {
     if edited_at <= 0 {
         return "Unknown Date".to_string();
     }

@@ -178,6 +178,7 @@ impl DateBrowser {
                         .map(|date| date.timestamp_millis());
                     a.cmp(&b)
                 }
+                super::SortField::DateEdited => a.edited_at().cmp(&b.edited_at()),
                 super::SortField::DateAdded => a.mtime().cmp(&b.mtime()),
                 super::SortField::Rating => a.rating().cmp(&b.rating()),
                 super::SortField::Name => std::path::Path::new(&a.path())

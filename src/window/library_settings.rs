@@ -14,9 +14,8 @@ use std::rc::Rc;
 use rusqlite::Connection;
 
 use super::{
-    grid, grid_thumbnail_size_from_setting, group_date_for_sort, group_mode_from_key, PhotoSort,
-    RatingFilter, SortDirection, SortField, GROUP_MODE_SETTING_KEY, RATING_FILTER_SETTING_KEY,
-    SORT_DIRECTION_SETTING_KEY, SORT_FIELD_SETTING_KEY,
+    grid, grid_thumbnail_size_from_setting, group_date_for_sort, group_mode_from_key,
+    saved_view_sort, RatingFilter, GROUP_MODE_SETTING_KEY, RATING_FILTER_SETTING_KEY,
 };
 use crate::db;
 
@@ -37,7 +36,6 @@ pub(super) struct ThumbnailPreferences {
 /// Everything a library brings with it when it opens.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct LibrarySettings {
-    pub(super) sort: PhotoSort,
     /// The saved date grouping, or `None` when the sort is not by a date.
     pub(super) group_mode: grid::GroupMode,
     pub(super) thumbnails: ThumbnailPreferences,
@@ -74,10 +72,8 @@ impl LibrarySettings {
                 .flatten()
                 .unwrap_or_default()
         };
-        let sort = PhotoSort {
-            field: SortField::from_key(&text(SORT_FIELD_SETTING_KEY)),
-            direction: SortDirection::from_key(&text(SORT_DIRECTION_SETTING_KEY)),
-        };
+        // The Library sort; History's own sort does not decide its grouping.
+        let sort = saved_view_sort(connection, crate::sidebar::SidebarFilter::All);
         let group_mode = if group_date_for_sort(sort).is_some() {
             group_mode_from_key(&text(GROUP_MODE_SETTING_KEY))
         } else {
@@ -85,7 +81,6 @@ impl LibrarySettings {
         };
         let saved_bool = |key| crate::settings::saved_bool(connection, key).unwrap_or(false);
         Self {
-            sort,
             group_mode,
             thumbnails: ThumbnailPreferences {
                 fit_whole_photo: saved_bool(db::THUMBNAIL_FIT_WHOLE_PHOTO_SETTING_KEY),
@@ -119,6 +114,9 @@ pub(super) fn apply_to_gallery(gallery: &Rc<grid::Gallery>, preferences: &Thumbn
 
 #[cfg(test)]
 mod tests {
+    use super::super::{
+        SortDirection, SortField, SORT_DIRECTION_SETTING_KEY, SORT_FIELD_SETTING_KEY,
+    };
     use super::*;
 
     fn library(settings: &[(&str, &str)]) -> Connection {
@@ -134,9 +132,11 @@ mod tests {
 
     #[test]
     fn a_library_with_no_saved_values_opens_with_the_startup_defaults() {
-        let settings = LibrarySettings::open(&library(&[])).unwrap();
-        assert_eq!(settings.sort.field, SortField::DateTaken);
-        assert_eq!(settings.sort.direction, SortDirection::Descending);
+        let connection = library(&[]);
+        let settings = LibrarySettings::open(&connection).unwrap();
+        let sort = saved_view_sort(&connection, crate::sidebar::SidebarFilter::All);
+        assert_eq!(sort.field, SortField::DateTaken);
+        assert_eq!(sort.direction, SortDirection::Descending);
         assert_eq!(settings.group_mode, grid::GroupMode::None);
         assert_eq!(
             settings.thumbnails,
@@ -152,8 +152,33 @@ mod tests {
     }
 
     #[test]
+    fn history_keeps_its_own_sort_and_defaults_to_date_edited() {
+        use crate::sidebar::SidebarFilter::{All, History};
+        let connection = library(&[(SORT_FIELD_SETTING_KEY, "name")]);
+        assert_eq!(
+            saved_view_sort(&connection, History).field,
+            SortField::DateEdited
+        );
+        assert_eq!(
+            saved_view_sort(&connection, History).direction,
+            SortDirection::Descending
+        );
+        db::set_setting(
+            &connection,
+            super::super::HISTORY_SORT_FIELD_SETTING_KEY,
+            "rating",
+        )
+        .unwrap();
+        assert_eq!(
+            saved_view_sort(&connection, History).field,
+            SortField::Rating
+        );
+        assert_eq!(saved_view_sort(&connection, All).field, SortField::Name);
+    }
+
+    #[test]
     fn a_library_keeps_every_saved_preference() {
-        let settings = LibrarySettings::read(&library(&[
+        let connection = library(&[
             (SORT_FIELD_SETTING_KEY, "date-added"),
             (SORT_DIRECTION_SETTING_KEY, "ascending"),
             (GROUP_MODE_SETTING_KEY, "year"),
@@ -163,9 +188,11 @@ mod tests {
             (db::ZOOM_ANIMATIONS_ENABLED_SETTING_KEY, "false"),
             ("honeycomb.gap", "borderless"),
             (super::super::GRID_THUMBNAIL_SIZE_SETTING_KEY, "256"),
-        ]));
-        assert_eq!(settings.sort.field, SortField::DateAdded);
-        assert_eq!(settings.sort.direction, SortDirection::Ascending);
+        ]);
+        let settings = LibrarySettings::read(&connection);
+        let sort = saved_view_sort(&connection, crate::sidebar::SidebarFilter::All);
+        assert_eq!(sort.field, SortField::DateAdded);
+        assert_eq!(sort.direction, SortDirection::Ascending);
         assert_eq!(settings.group_mode, grid::GroupMode::Year);
         assert_eq!(
             settings.thumbnails,
@@ -301,6 +328,7 @@ pub(super) struct SwitchProbe {
 ///     a_library_switch_applies_the_settings_startup_applies -- --ignored --test-threads=1
 #[cfg(test)]
 mod switch_tests {
+    use super::super::{SORT_DIRECTION_SETTING_KEY, SORT_FIELD_SETTING_KEY};
     use super::*;
     use gtk4::{gio, glib};
     use libadwaita as adw;

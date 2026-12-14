@@ -98,7 +98,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let saved_view_scroll = session.gallery_scroll;
     let saved_albums_scroll = session.albums_scroll;
     crate::startup_trace::mark("startup_catalog_metadata", Some(startup_catalog_started));
-    let sort = Rc::new(Cell::new(library_settings.sort));
+    // History keeps its own sort; every other view shares the Library one.
+    let sort = Rc::new(Cell::new(saved_view_sort(&connection.borrow(), initial_filter)));
     // Rating filtering is session-only (LibrarySettings::open cleared the
     // saved one). Starting PIC with a stale saved star filter is surprising
     // and can make rating shortcuts appear to throw the gallery around or
@@ -5665,7 +5666,7 @@ fn start_photo_export_single(
             } else {
                 new_session.view(SessionEntry::LibrarySwitch, &folders, &albums)
             };
-            let new_sort = new_settings.sort;
+            let new_sort = saved_view_sort(&new_connection, new_filter);
             let new_group = new_settings.group_mode;
             let switch_photos_started = Instant::now();
             // The new library opens unfiltered by rating (opening reset the

@@ -1379,7 +1379,7 @@ impl Gallery {
         let row_pitch = gallery_tile_block_height(
             self.tile_height.get(),
             self.show_file_names.get(),
-            self.group_mode.get() == GroupMode::History,
+            photos_show_history_captions(&self.current_photos),
         )
             as f64
             + ITEM_PADDING * 2.0;
@@ -1549,7 +1549,7 @@ impl Gallery {
         // History rows also carry the edit caption.
         let photo_row_height = f64::from(
             folder_model_row_height(FolderRowKind::Photos, tile_height, filename_visible)
-                + history_caption_height(self.group_mode.get() == GroupMode::History),
+                + history_caption_height(photos_show_history_captions(&self.current_photos)),
         );
         let smallest_row_height = header_height.min(photo_row_height).max(1.0);
         let view_start = scroll_y.max(0.0);
@@ -2454,7 +2454,7 @@ impl Gallery {
                                     gallery_tile_block_height(
                                     tile_height.get(),
                                     show_file_names.get(),
-                                    group_mode.get() == GroupMode::History,
+                                    photos_show_history_captions(&current_photos),
                                 )
                                         + TILE_ROW_SPACING,
                                 ))
@@ -2484,7 +2484,7 @@ impl Gallery {
                                 gallery_tile_block_height(
                                     tile_height.get(),
                                     show_file_names.get(),
-                                    group_mode.get() == GroupMode::History,
+                                    photos_show_history_captions(&current_photos),
                                 )
                                     + TILE_ROW_SPACING,
                             ))

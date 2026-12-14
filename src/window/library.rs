@@ -698,6 +698,7 @@ fn sort_photos(photos: &mut [db::Photo], sort: PhotoSort) {
 
 fn photo_ordering(left: &db::Photo, right: &db::Photo, sort: PhotoSort) -> Ordering {
     let ordering = match sort.field {
+        SortField::DateEdited => directed_ordering(left.edited_at.cmp(&right.edited_at), sort.direction),
         SortField::DateTaken => compare_optional(
             left.taken_at.as_deref(),
             right.taken_at.as_deref(),

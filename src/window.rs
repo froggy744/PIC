@@ -111,6 +111,8 @@ const THEME_SETTING_KEY: &str = "appearance-theme";
 pub(crate) const EDIT_PANEL_CSS: &str = crate::css::BASE;
 const SORT_FIELD_SETTING_KEY: &str = "photo-sort-field";
 const SORT_DIRECTION_SETTING_KEY: &str = "photo-sort-direction";
+const HISTORY_SORT_FIELD_SETTING_KEY: &str = "history-sort-field";
+const HISTORY_SORT_DIRECTION_SETTING_KEY: &str = "history-sort-direction";
 const RATING_FILTER_SETTING_KEY: &str = crate::db::browse_scope::RATING_SETTING;
 const GROUP_MODE_SETTING_KEY: &str = "photo-group-mode";
 const GRID_THUMBNAIL_SIZE_SETTING_KEY: &str = "grid-thumbnail-size";
@@ -129,6 +131,8 @@ const LEGACY_GRID_THUMBNAIL_SIZE: i32 = 136;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SortField {
+    /// History only: the last edit time.
+    DateEdited,
     DateTaken,
     DateAdded,
     Rating,
@@ -140,6 +144,7 @@ enum SortField {
 impl SortField {
     fn key(self) -> &'static str {
         match self {
+            Self::DateEdited => "date-edited",
             Self::DateTaken => "date-taken",
             Self::DateAdded => "date-added",
             Self::Rating => "rating",
@@ -151,6 +156,7 @@ impl SortField {
 
     fn from_key(key: &str) -> Self {
         match key {
+            "date-edited" => Self::DateEdited,
             "date-added" => Self::DateAdded,
             "rating" => Self::Rating,
             "name" => Self::Name,
@@ -184,7 +190,7 @@ impl SortDirection {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PhotoSort {
     field: SortField,
     direction: SortDirection,
@@ -214,12 +220,48 @@ fn group_mode_from_key(key: &str) -> grid::GroupMode {
     }
 }
 
+/// History keeps its own sort (default: Date edited, newest first); every
+/// other view shares the Library sort. These are the settings `filter`'s
+/// sort is saved under.
+fn sort_setting_keys(filter: sidebar::SidebarFilter) -> (&'static str, &'static str) {
+    if filter == sidebar::SidebarFilter::History {
+        (
+            HISTORY_SORT_FIELD_SETTING_KEY,
+            HISTORY_SORT_DIRECTION_SETTING_KEY,
+        )
+    } else {
+        (SORT_FIELD_SETTING_KEY, SORT_DIRECTION_SETTING_KEY)
+    }
+}
+
+/// The saved sort `filter` shows: History's own, or the Library's.
+fn saved_view_sort(connection: &Connection, filter: sidebar::SidebarFilter) -> PhotoSort {
+    let (field_key, direction_key) = sort_setting_keys(filter);
+    let text = |key| db::setting(connection, key).ok().flatten();
+    let field = match text(field_key) {
+        Some(field) => SortField::from_key(&field),
+        None if filter == sidebar::SidebarFilter::History => SortField::DateEdited,
+        None => SortField::DateTaken,
+    };
+    PhotoSort {
+        field,
+        direction: SortDirection::from_key(&text(direction_key).unwrap_or_default()),
+    }
+}
+
 fn group_date_for_sort(sort: PhotoSort) -> Option<grid::GroupDate> {
     match sort.field {
         SortField::DateTaken => Some(grid::GroupDate::Taken),
         SortField::DateAdded => Some(grid::GroupDate::Added),
         _ => None,
     }
+}
+
+/// Whether the toolbar's Group by applies to `filter`: the Library views,
+/// and History (unless it is sorted by Date edited, which has its own
+/// sections).
+fn sort_groups_apply(filter: sidebar::SidebarFilter) -> bool {
+    is_library_filter(filter) || filter == sidebar::SidebarFilter::History
 }
 
 fn is_library_filter(filter: sidebar::SidebarFilter) -> bool {
@@ -254,14 +296,15 @@ fn apply_gallery_grouping(
         return;
     }
 
-    // History always buckets by last edit time outside global search.
-    if filter == sidebar::SidebarFilter::History {
+    // History sorted by Date edited shows its edit-date sections (Today,
+    // Yesterday, ...); sorted otherwise it groups like the Library.
+    if filter == sidebar::SidebarFilter::History && sort.field == SortField::DateEdited {
         gallery.set_grouping(grid::GroupMode::History, grid::GroupDate::Taken);
         return;
     }
 
-    // User-selectable date grouping remains a Library-only feature.
-    if is_library_filter(filter) && mode != grid::GroupMode::None {
+    // User-selectable date grouping: the Library and History.
+    if sort_groups_apply(filter) && mode != grid::GroupMode::None {
         let date = group_date_for_sort(sort).unwrap_or(grid::GroupDate::Taken);
         gallery.set_grouping(mode, date);
         return;

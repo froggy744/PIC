@@ -1369,11 +1369,11 @@ impl SectionedFolderView {
     }
 
     /// One Grid row's pitch on this surface: the tile with its filename
-    /// caption and, in History, its edit caption, plus the row spacing. Every
+    /// caption and, for History's rows, their edit caption, plus the row spacing. Every
     /// row position on the surface uses it, so rows and tiles never overlap.
     pub(super) fn line_height(&self) -> i32 {
         folder_line_height(self.tile_height.get(), self.show_file_names.get())
-            + history_caption_height(self.group_mode.get() == GroupMode::History)
+            + history_caption_height(photos_show_history_captions(&self.current_photos))
     }
 
     fn refresh_model(self: &Rc<Self>) {

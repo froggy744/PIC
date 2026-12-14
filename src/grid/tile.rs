@@ -135,6 +135,17 @@ fn tile_block_height(tile_height: i32, filename_visible: bool) -> i32 {
     tile_height.max(1) + filename_caption_height(filename_visible)
 }
 
+/// Whether `photos` carry History's edit caption: the History query's rows
+/// do, every other view's don't. Row pitches leave room for it whatever the
+/// grouping or sort.
+fn photos_show_history_captions(photos: &RefCell<Vec<PhotoObject>>) -> bool {
+    photos.try_borrow().is_ok_and(|photos| {
+        photos
+            .first()
+            .is_some_and(|photo| photo.history_caption().is_some())
+    })
+}
+
 fn history_caption_height(visible: bool) -> i32 {
     if visible {
         HISTORY_CAPTION_HEIGHT

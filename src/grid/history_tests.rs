@@ -229,7 +229,7 @@ fn history_group_ranges_merge_contiguous_edit_buckets() {
 
 #[test]
 #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
-fn history_grid_gives_every_edit_bucket_its_own_heading_and_rows() {
+fn grouped_grid_gives_every_group_its_own_heading_and_rows() {
     gtk::init().unwrap();
     let gallery = Rc::new(Gallery::new(
         &[],
@@ -240,12 +240,6 @@ fn history_grid_gives_every_edit_bucket_its_own_heading_and_rows() {
         |_, _| {},
         |_| {},
     ));
-    // Two buckets each smaller than a row: a flat grid would share a row.
-    let photos = [(1, 0), (2, 0), (3, 1), (4, 40), (5, 40), (6, 40)]
-        .map(|(id, days)| history_photo(id, days));
-    gallery.replace(&photos);
-    gallery.set_grouping(GroupMode::History, GroupDate::Taken);
-    assert!(gallery.using_virtual_photo_surface());
     let scroll = gtk::ScrolledWindow::builder()
         .child(&gallery.folder_sectioned_root)
         .build();
@@ -256,43 +250,69 @@ fn history_grid_gives_every_edit_bucket_its_own_heading_and_rows() {
         .child(&scroll)
         .build();
     window.present();
-    let context = glib::MainContext::default();
-    let until = std::time::Instant::now() + std::time::Duration::from_millis(250);
-    while std::time::Instant::now() < until {
-        while context.pending() {
-            context.iteration(false);
+    let settle = || {
+        let context = glib::MainContext::default();
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        while std::time::Instant::now() < until {
+            while context.pending() {
+                context.iteration(false);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    gallery.sectioned_folder.refresh_model();
+    };
+    let taken = |id: i64, month: u32| crate::db::Photo {
+        taken_at: Some(format!("2024-{month:02}-10 12:00:00")),
+        history_caption: None,
+        edited_at: 0,
+        ..history_photo(id, 0)
+    };
+    // History's edit buckets and the Library's months: groups smaller than
+    // a row each, so a flat grid would put two of them on one row.
+    let cases = [
+        (
+            GroupMode::History,
+            [(1, 0), (2, 0), (3, 1), (4, 40), (5, 40), (6, 40)]
+                .map(|(id, days)| history_photo(id, days)),
+        ),
+        (
+            GroupMode::Month,
+            [(1, 3), (2, 3), (3, 2), (4, 1), (5, 1), (6, 1)].map(|(id, month)| taken(id, month)),
+        ),
+    ];
+    for (mode, photos) in cases {
+        gallery.replace(&photos);
+        gallery.set_grouping(mode, GroupDate::Taken);
+        assert!(gallery.using_virtual_photo_surface(), "{mode:?}");
+        settle();
+        gallery.sectioned_folder.refresh_model();
 
-    let view = &gallery.sectioned_folder;
-    assert!(
-        gallery.current_columns.get() > 3,
-        "every bucket fits one row"
-    );
-    let ranges = view.group_ranges.borrow().clone();
-    let geometry = view.geometry.borrow().clone();
-    assert_eq!(ranges.len(), 3);
-    assert_eq!(geometry.len(), 3);
-    // Rows carry the edit caption under the filename.
-    let row = f64::from(view.line_height());
-    assert!(
-        view.line_height()
-            > folder_line_height(gallery.tile_height.get(), gallery.show_file_names.get())
-    );
-    for (range, section) in ranges.iter().zip(&geometry) {
-        // Each bucket's first photo starts its own row under its heading,
-        // and its last photo ends before the next heading.
-        assert_eq!(
-            view.y_for_index(range.start as u32),
-            Some(section.first_photo_y)
+        let view = &gallery.sectioned_folder;
+        assert!(
+            gallery.current_columns.get() > 3,
+            "every group fits one row"
         );
-        let last = view.y_for_index(range.end as u32 - 1).unwrap();
-        assert!(last + row <= section.end_y + 0.5);
-    }
-    for pair in geometry.windows(2) {
-        assert!(pair[1].header_y >= pair[0].end_y);
+        let ranges = view.group_ranges.borrow().clone();
+        let geometry = view.geometry.borrow().clone();
+        assert_eq!(ranges.len(), 3, "{mode:?}");
+        assert_eq!(geometry.len(), 3, "{mode:?}");
+        // Only History rows carry the edit caption under the filename.
+        let plain = folder_line_height(gallery.tile_height.get(), gallery.show_file_names.get());
+        assert_eq!(view.line_height() > plain, mode == GroupMode::History);
+        let row = f64::from(view.line_height());
+        for (range, section) in ranges.iter().zip(&geometry) {
+            // Each group's first photo starts its own row under its heading,
+            // and its last photo ends before the next heading.
+            assert_eq!(
+                view.y_for_index(range.start as u32),
+                Some(section.first_photo_y),
+                "{mode:?}"
+            );
+            let last = view.y_for_index(range.end as u32 - 1).unwrap();
+            assert!(last + row <= section.end_y + 0.5, "{mode:?}");
+        }
+        for pair in geometry.windows(2) {
+            assert!(pair[1].header_y >= pair[0].end_y, "{mode:?}");
+        }
     }
     window.close();
 }

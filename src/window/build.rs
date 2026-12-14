@@ -1158,7 +1158,10 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     return;
                 }
             };
-            if filter.get() != sidebar::SidebarFilter::All {
+            // All Photos in Grid layout only (not the walls).
+            if filter.get() != sidebar::SidebarFilter::All
+                || gallery.layout() != grid::PhotoLayout::Grid
+            {
                 label.set_visible(false);
                 return;
             }
@@ -1166,48 +1169,52 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             label.set_visible(true);
         }
     });
-    let scrollbar = grid_scroll.vscrollbar();
-    let scrub_press = gtk::GestureClick::new();
-    scrub_press.set_button(0);
-    {
-        let dragging = scrub_dragging.clone();
-        let hide_generation = scrub_hide_generation.clone();
-        let adjustment = grid_scroll.vadjustment();
-        let update = update_scrub_date.clone();
-        scrub_press.connect_pressed(move |_, _, _, _| {
-            hide_generation.set(hide_generation.get().wrapping_add(1));
-            dragging.set(true);
-            update(adjustment.value());
-        });
-    }
-    {
-        let dragging = scrub_dragging.clone();
-        let hide_generation = scrub_hide_generation.clone();
-        let label = scrub_date_label.clone();
-        scrub_press.connect_released(move |_, _, _, _| {
-            if !dragging.replace(false) {
-                return;
-            }
-            let generation = hide_generation.get().wrapping_add(1);
-            hide_generation.set(generation);
-            let label = label.clone();
-            let hide_generation = hide_generation.clone();
-            glib::timeout_add_local_once(Duration::from_millis(550), move || {
-                if hide_generation.get() == generation {
-                    label.set_visible(false);
+    // The flat GridView and the sectioned surface (grouped Grid) both show
+    // the bubble while their scrollbar is dragged.
+    for scroller in [&grid_scroll, &folder_scroll] {
+        let scrollbar = scroller.vscrollbar();
+        let scrub_press = gtk::GestureClick::new();
+        scrub_press.set_button(0);
+        {
+            let dragging = scrub_dragging.clone();
+            let hide_generation = scrub_hide_generation.clone();
+            let adjustment = scroller.vadjustment();
+            let update = update_scrub_date.clone();
+            scrub_press.connect_pressed(move |_, _, _, _| {
+                hide_generation.set(hide_generation.get().wrapping_add(1));
+                dragging.set(true);
+                update(adjustment.value());
+            });
+        }
+        {
+            let dragging = scrub_dragging.clone();
+            let hide_generation = scrub_hide_generation.clone();
+            let label = scrub_date_label.clone();
+            scrub_press.connect_released(move |_, _, _, _| {
+                if !dragging.replace(false) {
+                    return;
+                }
+                let generation = hide_generation.get().wrapping_add(1);
+                hide_generation.set(generation);
+                let label = label.clone();
+                let hide_generation = hide_generation.clone();
+                glib::timeout_add_local_once(Duration::from_millis(550), move || {
+                    if hide_generation.get() == generation {
+                        label.set_visible(false);
+                    }
+                });
+            });
+        }
+        scrollbar.add_controller(scrub_press);
+        {
+            let dragging = scrub_dragging.clone();
+            let update = update_scrub_date.clone();
+            scroller.vadjustment().connect_value_changed(move |adjustment| {
+                if dragging.get() {
+                    update(adjustment.value());
                 }
             });
-        });
-    }
-    scrollbar.add_controller(scrub_press);
-    {
-        let dragging = scrub_dragging.clone();
-        let update = update_scrub_date.clone();
-        grid_scroll.vadjustment().connect_value_changed(move |adjustment| {
-            if dragging.get() {
-                update(adjustment.value());
-            }
-        });
+        }
     }
 
     let gallery_scroll_stack = gtk::Stack::new();

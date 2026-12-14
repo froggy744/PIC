@@ -972,7 +972,7 @@ impl SectionedFolderView {
                     wanted_tiles.push((item.photo_index as u32, item.section, row as u32, 0));
                 }
             }
-            if self.group_mode.get().wall_sections(self.layout_mode.get()) {
+            if self.group_mode.get().in_flow_sections() {
                 wanted_headers.extend(visible_section_span(&geometry, top, bottom));
             }
         }
@@ -1563,6 +1563,9 @@ impl SectionedFolderView {
                         self.current_columns.get(),
                     );
                 }
+                if !restored {
+                    self.restore_anchor_when_ready(photo_id, offset);
+                }
             }
         }
 
@@ -1991,6 +1994,37 @@ impl SectionedFolderView {
             );
         }
         true
+    }
+
+    /// Retry [`Self::restore_anchor`] over the next frames. Zooming in makes
+    /// the content taller, and GTK applies the taller scroll range only in
+    /// its next layout pass; until then the anchor cannot be reached. A newer
+    /// restore or [`Self::cancel_photo_restore`] stops the retry.
+    fn restore_anchor_when_ready(self: &Rc<Self>, photo_id: i64, offset: f64) {
+        const MAX_FRAMES: u32 = 30;
+        let generation = self.next_photo_restore_generation();
+        let weak = Rc::downgrade(self);
+        let frames = Cell::new(0_u32);
+        self.root.add_tick_callback(move |_, _| {
+            let Some(view) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if view.photo_restore_generation.get() != generation {
+                return glib::ControlFlow::Break;
+            }
+            frames.set(frames.get() + 1);
+            let restored = view.restore_anchor(photo_id, offset);
+            if restored || frames.get() >= MAX_FRAMES {
+                if std::env::var_os("PICASA_TRACE").is_some() {
+                    eprintln!(
+                        "PIC_SECTIONED_REFLOW photo_anchor_retry photo_id={photo_id} restored={restored} frames={}",
+                        frames.get()
+                    );
+                }
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
     }
 
     fn y_for_index(&self, index: u32) -> Option<f64> {

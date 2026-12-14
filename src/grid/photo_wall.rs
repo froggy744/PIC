@@ -66,7 +66,7 @@ impl SectionedFolderView {
             .iter()
             .map(PhotoObject::photo_wall_aspect_ratio)
             .collect::<Vec<_>>();
-        let sections = if self.group_mode.get().wall_sections(self.layout_mode.get()) {
+        let sections = if self.group_mode.get().in_flow_sections() {
             self.group_ranges
                 .borrow()
                 .iter()

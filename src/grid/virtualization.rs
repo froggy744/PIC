@@ -311,10 +311,13 @@ impl Gallery {
         self.store.splice(0, self.store.n_items(), &photos);
         if self.group_mode.get() != GroupMode::None {
             self.rebuild_group_ranges();
-            self.update_group_header_for_scroll(self.last_scroll_y.get());
         }
-        if self.layout() != PhotoLayout::Grid {
+        // Walls and grouped Grid draw on the sectioned surface; ungrouped
+        // Grid is the flat GridView with its sticky heading.
+        if self.using_virtual_photo_surface() {
             self.sectioned_folder.refresh_model();
+        } else if self.group_mode.get() != GroupMode::None {
+            self.update_group_header_for_scroll(self.last_scroll_y.get());
         }
         let selected_positions = gtk::Bitset::new_empty();
         for (position, photo) in photos.iter().enumerate() {

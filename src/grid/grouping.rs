@@ -11,23 +11,17 @@ pub enum GroupMode {
     /// Internal date grouping for the History stream. Buckets are
     /// Today / Yesterday / Earlier This Week / Earlier This Month / month-year
     /// from `edited_at`, not EXIF or import dates. Not a user preference.
-    /// Drawn as in-flow sections, like Folder (see [`Self::in_flow_sections`]).
     History,
 }
 
 impl GroupMode {
     /// Whether this grouping is drawn as in-flow sections: every group has
     /// its own heading and starts a new row, so a photo can never sit under
-    /// another group's heading. Folder and History. The Library's date
-    /// groupings keep one sticky heading over a flat grid.
+    /// another group's heading. Every grouping is (Day, Month, Year, Folder,
+    /// History), in Grid and in the wall layouts; only `None` is one flat
+    /// stream.
     pub(crate) fn in_flow_sections(self) -> bool {
-        matches!(self, Self::Folder | Self::History)
-    }
-
-    /// Whether a wall layout (Photo Wall, Masonry, Honeycomb) draws these
-    /// groups as headed sections. Honeycomb heads every grouping.
-    fn wall_sections(self, layout: PhotoLayout) -> bool {
-        self.in_flow_sections() || (layout == PhotoLayout::Honeycomb && self != Self::None)
+        self != Self::None
     }
 }
 
@@ -158,7 +152,7 @@ impl Gallery {
     fn section_headings_in_flow(&self) -> bool {
         match self.layout() {
             PhotoLayout::Grid => self.sectioned_groups(),
-            layout => self.group_mode.get().wall_sections(layout),
+            _ => self.group_mode.get().in_flow_sections(),
         }
     }
 
@@ -213,10 +207,9 @@ impl Gallery {
     /// intentionally bypasses grouping, so a scrub indicator can be useful
     /// even when the regular sticky date heading is disabled.
     pub fn month_label_for_scroll_position(&self, scroll_y: f64, date: GroupDate) -> String {
-        self.current_photos
-            .borrow()
-            .get(self.index_for_scroll_position(scroll_y))
-            .map(|photo| group_label(photo, GroupMode::Month, date))
+        // Grouped Grid scrolls the sectioned surface, not the GridView.
+        self.photo_for_scroll_position(scroll_y)
+            .map(|photo| group_label(&photo, GroupMode::Month, date))
             .unwrap_or_else(|| "Unknown Date".to_string())
     }
 

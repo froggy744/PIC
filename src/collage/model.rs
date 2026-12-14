@@ -301,10 +301,18 @@ impl PhotoBorder {
 /// their respective canvas dimensions, so output borders scale with image
 /// resolution without looking thicker on large tiles or thinner on small ones.
 ///
-/// The factor keeps the existing 0.005..0.04 slider range visually subtle.
+/// The factor keeps the slider range visually subtle: its thinnest end is a
+/// hairline (1 px in the preview, 1-2 px on a full-size export).
 pub(super) fn border_pixels(canvas_short_side: u32, fraction: f32) -> u32 {
-    ((canvas_short_side.max(1) as f32 * fraction.clamp(0.005, 0.04) * 0.4).round() as u32).max(1)
+    ((canvas_short_side.max(1) as f32 * fraction.clamp(MIN_BORDER_WIDTH, MAX_BORDER_WIDTH) * 0.4)
+        .round() as u32)
+        .max(1)
 }
+
+/// The Thickness slider's thinnest end, a hairline; also the default.
+pub const MIN_BORDER_WIDTH: f32 = 0.001;
+/// The Thickness slider's thickest end.
+pub const MAX_BORDER_WIDTH: f32 = 0.04;
 
 /// The Gap slider's top: 3% of the canvas short side, about twice the
 /// thickest outline.
@@ -318,7 +326,7 @@ pub(super) fn gap_pixels(canvas_short_side: u32, fraction: f32) -> u32 {
 
 #[cfg(test)]
 mod photo_border_tests {
-    use super::border_pixels;
+    use super::{border_pixels, MIN_BORDER_WIDTH};
 
     #[test]
     fn every_tile_uses_the_same_canvas_border_width() {
@@ -334,6 +342,10 @@ mod photo_border_tests {
     #[test]
     fn width_scales_with_export_resolution_and_slider() {
         assert_eq!(border_pixels(600, 0.005), 1);
+        // The thinnest end is a hairline in the preview and on export.
+        assert_eq!(border_pixels(600, MIN_BORDER_WIDTH), 1);
+        assert_eq!(border_pixels(4000, MIN_BORDER_WIDTH), 2);
+        assert_eq!(border_pixels(6000, MIN_BORDER_WIDTH), 2);
         assert_eq!(border_pixels(600, 0.04), 10);
         assert_eq!(border_pixels(2400, 0.025), 24);
     }
@@ -867,7 +879,7 @@ impl CollageProject {
         self.custom_aspect = draft.custom_aspect.clamp(0.01, 100.0);
         self.background = draft.background;
         self.border = draft.border;
-        self.border_width = draft.border_width.clamp(0.005, 0.04);
+        self.border_width = draft.border_width.clamp(MIN_BORDER_WIDTH, MAX_BORDER_WIDTH);
         self.border_gap = draft.border_gap.clamp(0.0, MAX_BORDER_GAP);
         self.corner_radius = draft.corner_radius.clamp(0.0, 0.5);
         self.round_corners = draft.round_corners && self.corner_radius > 0.0;
@@ -931,7 +943,7 @@ fn collage_photo_from_object(photo: &PhotoObject) -> CollagePhoto {
 pub const COLLAGE_DRAFT_VERSION: u32 = 1;
 
 fn default_border_width() -> f32 {
-    0.012
+    MIN_BORDER_WIDTH
 }
 
 /// Persisted snapshot of an in-progress collage; stored as JSON in the

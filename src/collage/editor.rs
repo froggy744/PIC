@@ -658,7 +658,12 @@ pub fn build(
     .set_active(true);
     controls.append(&labelled_control_row("Photo border", &photo_border));
 
-    let border_thickness = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.005, 0.04, 0.001);
+    let border_thickness = gtk::Scale::with_range(
+        gtk::Orientation::Horizontal,
+        super::model::MIN_BORDER_WIDTH as f64,
+        super::model::MAX_BORDER_WIDTH as f64,
+        0.001,
+    );
     border_thickness.set_value(project.borrow().border_width as f64);
     border_thickness.set_draw_value(false);
     border_thickness.set_hexpand(true);

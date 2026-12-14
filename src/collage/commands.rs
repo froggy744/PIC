@@ -274,7 +274,10 @@ fn apply(project: &mut CollageProject, command: CollageCommand) -> Effect {
             Effect::Geometry
         }
         SetBorderWidth(width) => {
-            let width = width.clamp(0.005, 0.04);
+            let width = width.clamp(
+                crate::collage::model::MIN_BORDER_WIDTH,
+                crate::collage::model::MAX_BORDER_WIDTH,
+            );
             if project.border_width == width {
                 return Effect::None;
             }
@@ -327,7 +330,7 @@ fn apply(project: &mut CollageProject, command: CollageCommand) -> Effect {
             project.custom_aspect = 16.0 / 9.0;
             project.background = Background::White;
             project.border = PhotoBorder::None;
-            project.border_width = 0.012;
+            project.border_width = crate::collage::model::MIN_BORDER_WIDTH;
             project.border_gap = 0.0;
             project.round_corners = false;
             project.corner_radius = 0.0;

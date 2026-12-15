@@ -5855,6 +5855,19 @@ fn transfer_gallery_focus(had_gallery_focus: bool, target: &impl IsA<gtk::Widget
     }
 }
 
+/// Recount the sidebar's Library counts (History included) after a change
+/// the photo change fan-out does not see.
+fn recount_library(
+    sidebar: &Rc<RefCell<Option<gtk::ScrolledWindow>>>,
+    connection: &Rc<RefCell<rusqlite::Connection>>,
+) {
+    if let Some(sidebar) = sidebar.borrow().as_ref() {
+        if let Ok(counts) = db::sidebar_counts(&connection.borrow()) {
+            sidebar::update_library_counts(sidebar, counts);
+        }
+    }
+}
+
 #[cfg(test)]
 mod gallery_search_focus_tests {
     use super::*;

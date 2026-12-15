@@ -497,6 +497,7 @@
             let connection = connection.clone();
             let filter = filter.clone();
             let destination_click = destination_click.clone();
+            let sidebar_selection_slot = sidebar_selection_slot.clone();
             Rc::new(move || {
                 let dialog = adw::AlertDialog::new(
                     Some("Clear History?"),
@@ -510,6 +511,7 @@
                 let connection = connection.clone();
                 let filter = filter.clone();
                 let destination_click = destination_click.clone();
+                let sidebar_selection = sidebar_selection_slot.clone();
                 let error_parent: gtk::Widget = parent.clone().upcast();
                 dialog.choose(Some(&parent), None::<&gio::Cancellable>, move |response| {
                     if response != "clear" {
@@ -517,6 +519,7 @@
                     }
                     match db::clear_edit_history(&connection.borrow()) {
                         Ok(()) => {
+                            recount_library(&sidebar_selection, &connection);
                             if filter.get() == sidebar::SidebarFilter::History {
                                 destination_click(sidebar::SidebarFilter::History);
                             }
@@ -2411,7 +2414,11 @@
     collage_close_slot.replace(Some({
         let button = add_selected_to_collage.clone();
         let workspace = workspace.clone();
+        let sidebar_selection = sidebar_selection_slot.clone();
+        let connection = connection.clone();
         Rc::new(move || {
+            // A saved collage joins History: recount the Library counts.
+            recount_library(&sidebar_selection, &connection);
             // Saves the draft for "Resume Collage?", clears the grid
             // selection (else the next Collage click reads as an explicit
             // selection and skips Resume) and detaches the editor.

@@ -131,7 +131,12 @@ pub(super) fn plan(kind: ChangeKind, view: &ChangeView) -> FanOut {
     };
     FanOut {
         shown,
-        library_counts: matches!(kind, ChangeKind::Marks(_) | ChangeKind::Trashed),
+        // An edit, paste or reset moves the photo into or out of History,
+        // whose sidebar count is one of the Library counts.
+        library_counts: matches!(
+            kind,
+            ChangeKind::Marks(_) | ChangeKind::Trashed | ChangeKind::Recipes { more_coming: false }
+        ),
         album_counts: !matches!(
             kind,
             ChangeKind::Indexed | ChangeKind::Recipes { more_coming: true }
@@ -208,7 +213,9 @@ mod tests {
         for (kind, library, albums) in [
             (Marks(KeepPhotos), true, true),
             (Trashed, true, true),
-            (RECIPES, false, true),
+            (RECIPES, true, true),
+            // A bulk edit recounts once, at its end.
+            (Recipes { more_coming: true }, false, false),
             (Rotated, false, true),
             (Renamed, false, true),
             (Tagged, false, true),

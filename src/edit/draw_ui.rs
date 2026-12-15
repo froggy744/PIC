@@ -29,6 +29,29 @@ struct DrawGesture {
     handed_off: bool,
 }
 
+/// Data key holding the SVG resource a Draw tool icon shows (None for the
+/// symbolic icon).
+const DRAW_ICON_RESOURCE: &str = "pic-draw-icon-resource";
+
+/// Show a full-colour Draw tool SVG crisp at the icon's scale: rasterised at
+/// 24 px times the scale factor (48 px on a 4K screen at 200 %), where
+/// `Image::set_resource` would stretch a 24 px bitmap.
+fn show_draw_icon_resource(icon: &gtk::Image, resource: &str) {
+    let size = 24 * icon.scale_factor().max(1);
+    match gtk::gdk_pixbuf::Pixbuf::from_resource_at_scale(resource, size, size, true) {
+        #[allow(deprecated)]
+        Ok(pixbuf) => icon.set_paintable(Some(&gtk::gdk::Texture::for_pixbuf(&pixbuf))),
+        Err(_) => icon.set_resource(Some(resource)),
+    }
+    unsafe { icon.set_data(DRAW_ICON_RESOURCE, resource.to_owned()) };
+}
+
+/// The SVG resource a Draw tool icon shows, if it shows one.
+#[cfg(test)]
+fn draw_icon_resource(icon: &gtk::Image) -> Option<String> {
+    unsafe { icon.data::<String>(DRAW_ICON_RESOURCE).map(|value| value.as_ref().clone()) }
+}
+
 fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
     let icon = gtk::Image::new();
     icon.set_pixel_size(24);
@@ -55,6 +78,7 @@ fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
                 .is_some()
             {
                 icon.set_icon_name(Some(&symbolic_name));
+                unsafe { icon.steal_data::<String>(DRAW_ICON_RESOURCE) };
                 return;
             }
             // The original SVGs keep their outlined strokes. Choose by the
@@ -81,7 +105,7 @@ fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
             } else {
                 "light"
             };
-            icon.set_resource(Some(&format!("/picrs/icons/{resource_base}-{variant}.svg")));
+            show_draw_icon_resource(&icon, &format!("/picrs/icons/{resource_base}-{variant}.svg"));
         })
     };
     button.connect_map({
@@ -89,6 +113,11 @@ fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
         move |_| update_icon()
     });
     button.connect_toggled({
+        let update_icon = update_icon.clone();
+        move |_| update_icon()
+    });
+    // Moving to a screen of another scale (4K at 200 %) renders it again.
+    icon.connect_scale_factor_notify({
         let update_icon = update_icon.clone();
         move |_| update_icon()
     });
@@ -1522,12 +1551,12 @@ mod draw_ui_tests {
             assert!(image.height() >= 24);
             assert!(pen.height() >= image.height());
             assert_eq!(
-                image.resource().as_deref(),
+                draw_icon_resource(&image).as_deref(),
                 Some(format!("/picrs/icons/draw-pen-{selected_variant}.svg").as_str())
             );
             pen.set_active(false);
             assert_eq!(
-                image.resource().as_deref(),
+                draw_icon_resource(&image).as_deref(),
                 Some("/picrs/icons/draw-pen-light.svg")
             );
             window.close();
@@ -1535,6 +1564,30 @@ mod draw_ui_tests {
                 gtk::style_context_remove_provider_for_display(&display, &provider);
             }
         }
+    }
+
+    /// Run under GDK_SCALE=2 (a 4K screen at 200 %) to prove the HiDPI path:
+    /// `GDK_SCALE=2 xvfb-run ... cargo test draw_tool_icons_render_at_the_screen_scale -- --ignored`
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn draw_tool_icons_render_at_the_screen_scale() {
+        adw::init().unwrap();
+        crate::register_bundled_icons();
+        let pen = draw_tool_button("draw-pen-symbolic", "Pen");
+        let image = pen.child().unwrap().downcast::<gtk::Image>().unwrap();
+        let window = gtk::Window::new();
+        window.set_child(Some(&pen));
+        window.present();
+        let context = gtk::glib::MainContext::default();
+        while context.pending() {
+            context.iteration(false);
+        }
+        let scale = image.scale_factor();
+        let paintable = image.paintable().expect("the outlined SVG as a texture");
+        assert_eq!(paintable.intrinsic_width(), 24 * scale, "rendered for scale {scale}");
+        assert_eq!(paintable.intrinsic_height(), 24 * scale);
+        assert_eq!(image.pixel_size(), 24, "still 24 logical pixels");
+        window.close();
     }
 
     #[test]
@@ -1578,7 +1631,7 @@ mod draw_ui_tests {
         // Without Terminal the outlined SVG files are shown.
         for button in [&pen, &line] {
             let image = button.child().unwrap().downcast::<gtk::Image>().unwrap();
-            assert!(image.resource().is_some());
+            assert!(draw_icon_resource(&image).is_some());
         }
         // Switch to Terminal with the panel open.
         let terminal = gtk::CssProvider::new();
@@ -1597,7 +1650,7 @@ mod draw_ui_tests {
         let green = gtk::gdk::RGBA::parse("#72e498").unwrap();
         for button in [&pen, &line] {
             let image = button.child().unwrap().downcast::<gtk::Image>().unwrap();
-            assert_eq!(image.resource(), None);
+            assert_eq!(draw_icon_resource(&image), None);
             assert!(image
                 .icon_name()
                 .is_some_and(|name| name.ends_with("-symbolic")));

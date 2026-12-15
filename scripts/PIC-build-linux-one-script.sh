@@ -1145,18 +1145,19 @@ build_appimage() {
     local linuxdeploy app_work appdir desktop staging_icon output_name deployed_bin real_bin resource_root app_icon_dir
     local svg_loader glycin_svg pixbuf_query deployed_svg_loader deployed_pixbuf_query
     local -a linuxdeploy_args
-    # libmount and libblkid always come from the host (util-linux; every
-    # systemd distro has them, and the bundled GLib needs only MOUNT_2.26).
-    # The build host's older libmount watches /run/mount/utab.lock, which
-    # newer hosts such as Fedora 44 make root-only: GLib's mount monitor then
-    # fails ("Error creating IO channel for /proc/self/mountinfo: Permission
-    # denied") and PIC never sees a drive being mounted, so its folders stay
-    # unavailable. Excluded as a pair so host libmount gets its own libblkid.
-    # Every linuxdeploy pass must carry these, or a later pass bundles them.
-    local -a host_only_libraries=(
-        --exclude-library 'libmount.so*'
-        --exclude-library 'libblkid.so*'
-    )
+    # What must and must not be bundled lives in scripts/appimage-bundle-rules,
+    # checked by scripts/check-appimage.sh. Its `host` libraries (libmount,
+    # libblkid) are excluded from every linuxdeploy pass, or a later pass
+    # bundles them again.
+    local bundle_rules="$REPO_ROOT/scripts/appimage-bundle-rules"
+    local check_appimage="$REPO_ROOT/scripts/check-appimage.sh"
+    [[ -s "$bundle_rules" && -x "$check_appimage" ]] || \
+        die "AppImage bundle rules or their checker are missing: $bundle_rules, $check_appimage"
+    local -a host_only_libraries=()
+    local rule when value
+    while read -r rule when value _; do
+        [[ "$rule" == host ]] && host_only_libraries+=(--exclude-library "$value")
+    done < "$bundle_rules"
     if ! linuxdeploy="$(linuxdeploy_path)"; then
         return 1
     fi
@@ -1269,14 +1270,6 @@ build_appimage() {
         -print -quit | grep -q .; then
         die "AppImage staging unexpectedly contains a diagnostic helper/probe binary"
     fi
-    if ldd "$real_bin" | grep -q 'libnfs'; then
-        find "$appdir" -type f -name 'libnfs.so*' -print -quit | grep -q . || \
-            die "AppImage is missing the libnfs runtime required by direct PIC NFS"
-    fi
-    if ldd "$real_bin" | grep -q 'libsmbclient'; then
-        find "$appdir" -type f -name 'libsmbclient.so*' -print -quit | grep -q . || \
-            die "AppImage is missing the libsmbclient runtime required by direct PIC SMB"
-    fi
 
     # Desktop settings (button layout, fonts, colour scheme, ...) reach the
     # bundled GLib through its own dconf GSettings backend; see
@@ -1314,20 +1307,9 @@ build_appimage() {
         "$appdir/$APP_ID.$ICON_EXT" \
         "$appdir/usr/share/icons/hicolor/$([[ "$ICON_EXT" == svg ]] && printf scalable || printf 256x256)/apps/$APP_ID.$ICON_EXT"
 
-    # Bundle libselinux with the other non-glibc dependencies. GTK, Samba and
-    # other deployed libraries may link it, and minimal hosts such as CachyOS
-    # do not necessarily install it as a system package.
-    if ldd "$real_bin" | grep -q 'libselinux.so.1'; then
-        find "$appdir/usr/lib" -maxdepth 1 \( -type f -o -type l \) -name 'libselinux.so.1' -print -quit | grep -q . || \
-            die "AppImage is missing libselinux.so.1 required by its runtime"
-        ok "Bundled libselinux runtime"
-    fi
-
-    if find "$appdir" \( -type f -o -type l \) \( -name 'libmount.so*' -o -name 'libblkid.so*' \) \
-        -print -quit | grep -q .; then
-        die "AppImage bundles libmount/libblkid; they must come from the host (see host_only_libraries)"
-    fi
-    ok "libmount and libblkid left to the host"
+    # libselinux, libnfs, libsmbclient, the dconf backend, libmount/libblkid
+    # left to the host, no exported jpeg_* symbols: scripts/appimage-bundle-rules.
+    "$check_appimage" "$appdir" || die "AppDir breaks the AppImage bundle rules"
 
     log "Writing AppImage: $DIST_DIR/$output_name"
     (
@@ -1340,6 +1322,11 @@ build_appimage() {
     )
     [[ -s "$DIST_DIR/$output_name" ]] || return 1
     chmod +x "$DIST_DIR/$output_name"
+    # The final linuxdeploy pass can deploy libraries again: check the file.
+    if ! "$check_appimage" "$DIST_DIR/$output_name"; then
+        rm -f "$DIST_DIR/$output_name"
+        die "AppImage breaks the AppImage bundle rules; removed $output_name"
+    fi
     APPIMAGE_OUTPUT="$DIST_DIR/$output_name"
     ok "AppImage created: $APPIMAGE_OUTPUT"
 

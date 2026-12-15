@@ -12,6 +12,8 @@ on:
     paths:
       - '.github/workflows/appimage-release.yml'
       - 'scripts/PIC-build-linux-one-script.sh'
+      - 'scripts/appimage-bundle-rules'
+      - 'scripts/check-appimage.sh'
   release:
     types: [published]
 
@@ -136,6 +138,17 @@ jobs:
         run: |
           ./scripts/PIC-build-linux-one-script.sh local --appimage-only --skip-tests
 
+      - name: Verify AppImage bundle rules
+        # scripts/appimage-bundle-rules: bundled SVG loader and its cache
+        # helper, libselinux, libnfs, libsmbclient, the dconf backend;
+        # libmount/libblkid left to the host; no exported jpeg_* symbols;
+        # GLIBC <= 2.39.
+        run: |
+          set -euo pipefail
+          appimage="$(find dist -maxdepth 1 -type f -name '*.AppImage' -print -quit)"
+          test -n "$appimage"
+          scripts/check-appimage.sh --release "$appimage"
+
       - name: Verify bundled SVG icon runtime
         run: |
           set -euo pipefail
@@ -143,21 +156,9 @@ jobs:
           test -n "$appimage"
           rm -rf squashfs-root
           APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --appimage-extract >/dev/null
-          test -s squashfs-root/usr/lib/libpixbufloader-svg.so
-          test -x squashfs-root/usr/libexec/pic-gdk-pixbuf-query-loaders
-          test -s squashfs-root/usr/lib/libselinux.so.1
           # Without its own dconf backend the bundled GLib cannot read the
           # desktop's settings, and GNOME's minimize/maximize buttons vanish.
-          test -s squashfs-root/usr/lib/gio/modules/libdconfsettings.so
           grep -Fq 'GIO_EXTRA_MODULES="$PREFIX/lib/gio/modules' squashfs-root/usr/bin/pic-rs
-          echo "Bundled libselinux runtime is present."
-
-          # Static TurboJPEG symbols must not override GTK's shared JPEG ABI.
-          nm -D --defined-only squashfs-root/usr/libexec/pic-rs > /tmp/pic-exported-symbols.txt
-          if grep -Eq '[[:space:]]jpeg_[[:alnum:]_]+$' /tmp/pic-exported-symbols.txt; then
-            echo "::error::Static JPEG symbols are exported and can crash GTK image decoding on other distributions."
-            exit 1
-          fi
 
           smoke_home="$(mktemp -d)"
           smoke_log="$(mktemp)"
@@ -195,31 +196,6 @@ jobs:
             exit "$status"
           fi
           rm -rf squashfs-root "$smoke_home" "$smoke_log"
-
-      - name: Verify GLIBC compatibility ceiling
-        run: |
-          set -euo pipefail
-          appimage="$(find dist -maxdepth 1 -type f -name '*.AppImage' -print -quit)"
-          test -n "$appimage"
-          APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --appimage-extract >/dev/null
-          max="$(
-            find squashfs-root -type f -print0 |
-            xargs -0 -r strings 2>/dev/null |
-            grep -oE 'GLIBC_[0-9]+\.[0-9]+' |
-            sed 's/GLIBC_//' |
-            sort -V |
-            tail -n1
-          )"
-          echo "Highest GLIBC symbol referenced: ${max:-none}"
-          if [[ -n "${max:-}" ]] && [[ "$(printf '%s\n%s\n' "$max" "2.39" | sort -V | head -n1)" == "$max" ]]; then
-            echo "GLIBC compatibility check passed."
-          elif [[ -z "${max:-}" ]]; then
-            echo "No GLIBC version references found."
-          else
-            echo "::error::AppImage references GLIBC $max, newer than Ubuntu 24.04's 2.39 compatibility target."
-            exit 1
-          fi
-          rm -rf squashfs-root
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4

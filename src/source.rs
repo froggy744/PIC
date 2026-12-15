@@ -302,6 +302,13 @@ pub fn file_available(reference: &str) -> bool {
 }
 
 pub fn cached_source_available(reference: &str) -> bool {
+    // A local root is a cheap directory check whose answer changes when its
+    // drive is mounted or unmounted. Never retain it: a cached "offline" would
+    // outlive a missed mount event (the AppImage libmount bug, e62b60d2) and
+    // every path that reads folders without a refresh (library switch).
+    if !reference.contains("://") {
+        return Path::new(reference).is_dir();
+    }
     let key = format!("source:{reference}");
     #[cfg(target_os = "linux")]
     if crate::network_shares::private(reference) {
@@ -873,4 +880,42 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn original_read_count() -> usize {
     ORIGINAL_READ_PROBE.with(|count| count.get())
+}
+
+#[cfg(test)]
+mod source_availability_tests {
+    use super::*;
+
+    /// A local root that appears or disappears (a drive mounted or unmounted)
+    /// is seen at the next check, without waiting for `refresh_availability`:
+    /// a missed mount event must not keep a folder offline.
+    #[test]
+    fn local_root_availability_follows_the_drive_without_a_refresh() {
+        let root = std::env::temp_dir().join(format!(
+            "pic-local-root-availability-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let reference = root.to_string_lossy().into_owned();
+
+        assert!(!cached_source_available(&reference), "absent root is offline");
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(cached_source_available(&reference), "mounted root is online");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(!cached_source_available(&reference), "unmounted root is offline");
+    }
+
+    /// Network roots keep the last off-thread probe: checking them must never
+    /// reach the server from the calling (often GTK) thread.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn network_root_availability_reads_only_the_last_probe() {
+        let reference = "smb://pic-test-unreachable.invalid/share";
+        let key = format!("source:{reference}");
+        availability_cache().lock().unwrap().remove(&key);
+        assert!(cached_source_available(reference), "unprobed share is assumed online");
+        availability_cache().lock().unwrap().insert(key.clone(), false);
+        assert!(!cached_source_available(reference));
+        availability_cache().lock().unwrap().remove(&key);
+    }
 }

@@ -105,9 +105,9 @@ EOF
     [[ "$backend" == wayland ]] && debug_env=(GDK_DEBUG=opengl,vulkan GSK_DEBUG=renderer)
     start_app "$log" PICASA_TRACE=1 PIC_STARTUP_TRACE=1 "${debug_env[@]}"
 
-    # Cold start: the unmounted root is offline (network roots are not probed
-    # yet at that point, so they count as online).
-    if wait_log "$log" "stage=folder_availability roots=$roots unavailable=1 " 60 1; then
+    # Cold start: the unmounted root is offline, and so are the shares: they
+    # are probed in the background and never assumed online before that.
+    if wait_log "$log" "stage=folder_availability roots=$roots unavailable=$roots " 60 1; then
         step "cold start: unmounted root offline" ok "$(grep -oE 'max_root_check_us=[0-9]+' "$log" | head -1)"
     else
         step "cold start: unmounted root offline" FAIL "$(grep -m1 'stage=folder_availability' "$log" || echo 'no startup availability trace')"
@@ -143,28 +143,28 @@ while time.monotonic() < stop:
 EOF
     local lag_pid=$!
 
-    # Each drive change must reach the folders in its first refresh, which
-    # publishes local roots before the network probe. Startup does not probe
-    # shares, so until the first refresh's probe they count as online.
-    # expect_refresh name action expected-offline [network_done]
+    # The dead share is probed in the background from startup and reported
+    # unreachable (its probe fails or stalls) without any mount event.
+    if wait_log "$log" "root_probe .*(reachable=false|stalled=true).* root=$DEAD_SHARE" 15 1; then
+        step "probe: dead share offline at startup" ok
+    else
+        step "probe: dead share offline at startup" FAIL "no root_probe answer for $DEAD_SHARE"
+    fi
+    # Each drive change must reach the folders (offline count: the drive's
+    # root plus the dead share; live shares online) within MOUNT_WAIT.
+    # expect_refresh name action expected-offline
     expect_refresh() {
-        local name="$1" action="$2" expected="$3" phase="${4:-false}" n t0 line
+        local name="$1" action="$2" expected="$3" n t0
         n=$(wc -l <"$log"); t0=$(date +%s.%N)
         mark "$log" "$name"
         $action
-        if wait_log "$log" "availability_refresh .*network_done=$phase " "$MOUNT_WAIT" "$((n + 1))"; then
-            line="$(tail -n +"$((n + 1))" "$log" | grep -m1 -E "availability_refresh .*network_done=$phase ")"
-            if [[ "$line" == *"offline_folders=$expected" ]]; then
-                step "$name" ok "$(elapsed "$t0")"
-            else
-                step "$name" FAIL "expected offline_folders=$expected: ${line#PICASA_TRACE }"
-            fi
+        if wait_log "$log" "availability_refresh .*offline_folders=$expected$" "$MOUNT_WAIT" "$((n + 1))"; then
+            step "$name" ok "$(elapsed "$t0")"
         else
-            step "$name" FAIL "no refresh within ${MOUNT_WAIT} s"
+            step "$name" FAIL "no refresh to offline_folders=$expected within ${MOUNT_WAIT} s: $(tail -n +"$((n + 1))" "$log" | grep -m1 availability_refresh | cut -c1-120)"
         fi
     }
-    expect_refresh "mount: root comes online" mount_drive 0
-    expect_refresh "probe: dead share offline, live online" : 1 true
+    expect_refresh "mount: root comes online" mount_drive 1
     sleep 1
     expect_refresh "unmount: root goes offline" unmount_drive 2
     sleep 1

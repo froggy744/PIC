@@ -53,7 +53,7 @@ class AppImageHostCheckTests(unittest.TestCase):
         for step in (
             'cold start: unmounted root offline',
             'mount: root comes online',
-            'probe: dead share offline, live online',
+            'probe: dead share offline at startup',
             'unmount: root goes offline',
             'remount: root comes online again',
             'GTK main loop answers while mounting',

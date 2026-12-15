@@ -82,7 +82,11 @@ For an event with thousands of photos, add a **Time blocks** condition to a new 
 
 Search matches photo and folder names and, since v1.0.5, capture dates ("May 2023", "14 May 2023", "14/05/2023") and album names. Matching albums appear in the suggestions and open the album. Choose a folder suggestion with the keyboard and press Enter to navigate there; Esc clears search. **Open in Folder** on a photo returns to its folder section. Closing the viewer restores the photo selection and browsing position.
 
-History shows recently edited photos and recorded operations, including saved edits and collage work. It is distinct from Recently Added, which reflects catalogue additions. Since v1.0.7, the switch at the top shows **All**, **Collages** or **Photos**, each with its count. History keeps its own sort: **Date edited**, newest first, groups it by edit date; any other sort and Group by work as in the Library.
+History shows recently edited photos and recorded operations, including saved edits and collage work. It is distinct from Recently Added, which reflects catalogue additions. Since v1.0.7, the switch at the top shows **All**, **Collages** or **Photos**, each with its count.
+
+![PIC v1.0.7 — History's All, Collages and Photos switch](../../screenshots/v1.07/history-switch.jpg)
+
+History keeps its own sort: **Date edited**, newest first, groups it by edit date; any other sort and Group by work as in the Library.
 
 ![PIC V1 — search](../../screenshots/screenshots-V1/search.jpg)
 
@@ -91,6 +95,8 @@ History shows recently edited photos and recorded operations, including saved ed
 ## Create from your selection
 
 Select multiple photos and open the collage workspace. Choose Grid, Mosaic or Smart AI, adjust the layout and appearance, then create an exported JPEG. Save a project when you want to resume work later; saved collage work also appears in History. Since v1.0.7, the border has **Thickness** (from a hairline), **Gap** and **Opacity** sliders, and the export dialog offers **Open** and **Open With…**.
+
+![PIC v1.0.7 — collage border with Thickness, Gap and Opacity](../../screenshots/v1.07/collage-border-gap.jpg)
 
 ![PIC V1 — collage create](../../screenshots/screenshots-V1/collage%20create.jpg)
 

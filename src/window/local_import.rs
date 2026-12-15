@@ -12,6 +12,9 @@ pub(super) fn queue_local_import(
     root: &str,
 ) -> Result<(), String> {
     crate::db::mark_import_root(&connection.borrow(), root).map_err(|error| error.to_string())?;
+    // Probe the new root now (off the GTK thread), so its rows are not shown
+    // as unknown while the import runs.
+    crate::source::roots().add_root(root);
     let mut job = job.borrow_mut();
     job.authorize_photo_scan(super::PhotoScanRequestReason::ImportFolder)
         .expect("local import is an authorized scan reason");

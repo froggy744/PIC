@@ -22,11 +22,6 @@ fn folder_availability_states(folders: &[db::Folder]) -> Vec<(i64, bool)> {
         .collect()
 }
 
-fn publish_before_network_probe(publish: impl FnOnce(), probe: impl FnOnce()) {
-    publish();
-    probe();
-}
-
 fn invalidate_availability_refreshes() {
     AVAILABILITY_GENERATION.fetch_add(1, AtomicOrdering::Relaxed);
 }
@@ -34,31 +29,6 @@ fn invalidate_availability_refreshes() {
 #[cfg(test)]
 mod availability_tests {
     use super::*;
-
-    #[test]
-    fn local_availability_is_published_before_network_probe() {
-        let (updates, received) = std::sync::mpsc::channel();
-        let (release, blocked) = std::sync::mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            publish_before_network_probe(
-                || updates.send("local").unwrap(),
-                || {
-                    blocked.recv().unwrap();
-                    updates.send("network").unwrap();
-                },
-            );
-        });
-        assert_eq!(
-            received.recv_timeout(Duration::from_secs(1)).unwrap(),
-            "local"
-        );
-        release.send(()).unwrap();
-        assert_eq!(
-            received.recv_timeout(Duration::from_secs(1)).unwrap(),
-            "network"
-        );
-        worker.join().unwrap();
-    }
 
     #[test]
     fn availability_refresh_only_updates_folders_whose_state_changed() {
@@ -233,119 +203,232 @@ fn show_unavailable_dialog(
     dialog.present(Some(parent));
 }
 
-fn refresh_availability_ui(
-    connection: &Rc<RefCell<Connection>>,
-    folder_cache: &Rc<RefCell<Vec<db::Folder>>>,
-    gallery: &Rc<RefCell<Weak<grid::Gallery>>>,
-    sidebar: &Rc<RefCell<Option<gtk::ScrolledWindow>>>,
-    availability_refresh_slot: &Rc<RefCell<Option<Rc<dyn Fn()>>>>,
-    refresh_filtered_gallery: Rc<dyn Fn()>,
-) {
-    let generation = AVAILABILITY_GENERATION.fetch_add(1, AtomicOrdering::Relaxed) + 1;
-    let gallery_for_result = gallery.borrow().upgrade();
-    let previous_folder_availability = folder_cache
-        .borrow()
-        .iter()
-        .map(|folder| (folder.id, folder.available))
-        .collect::<std::collections::HashMap<_, _>>();
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let database = db::connection_path(&connection.borrow()).ok();
-    std::thread::spawn(move || {
-        crate::source::refresh_availability();
-        let sidebar_data = (|| {
-            let database = database
-                .ok_or_else(|| anyhow::anyhow!("active library has no database path"))?;
-            let connection = db::open_existing(&database)?;
-            let collect = |previous: &std::collections::HashMap<i64, bool>| {
-                let folders = db::folders(&connection)?;
-                let updates = changed_folder_availability(previous, &folders);
-                let display_mode = sidebar::FolderDisplayMode::from_setting(
-                    db::setting(&connection, sidebar::FOLDER_DISPLAY_MODE_SETTING_KEY)
-                        .ok()
-                        .flatten()
-                        .as_deref(),
-                );
-                let order = folder_stream_order(&folders, display_mode);
-                Ok::<_, anyhow::Error>((
-                    updates, order, folders, db::sidebar_counts(&connection)?,
-                ))
-            };
-            let initial = collect(&previous_folder_availability)?;
-            let initial_availability = initial.2.iter()
-                .map(|folder| (folder.id, folder.available))
-                .collect();
-            publish_before_network_probe(
-                || { let _ = sender.send((generation, Ok(initial), false)); },
-                || {
-                    let result = (|| {
-                        #[cfg(target_os="linux")]
-                        crate::source::probe_network_roots(&db::imported_root_paths(&connection)?);
-                        collect(&initial_availability)
-                    })();
-                    let _ = sender.send((generation, result, true));
-                },
-            );
-            Ok::<(), anyhow::Error>(())
-        })();
-        if let Err(error) = sidebar_data {
-            let _ = sender.send((generation, Err(error), true));
-        }
-    });
+/// How long startup and a library switch wait for local roots (a directory
+/// check each) so the first view shows their real state. Only a hung drive
+/// ever makes them wait this long; network roots are never waited for.
+const LOCAL_ROOT_WAIT: Duration = Duration::from_millis(150);
 
-    let sidebar = sidebar.clone();
-    let folder_cache = folder_cache.clone();
-    let availability_refresh_slot = availability_refresh_slot.clone();
-    glib::timeout_add_local(Duration::from_millis(50), move || match receiver.try_recv() {
-        Ok((result_generation, sidebar_data, done)) => {
-            if result_generation == AVAILABILITY_GENERATION.load(AtomicOrdering::Relaxed) {
-                match sidebar_data {
-                    Ok((gallery_updates, folder_order, folders, counts)) => {
-                        if std::env::var_os("PICASA_TRACE").is_some() {
-                            eprintln!(
-                                "PICASA_TRACE availability_refresh generation={result_generation} network_done={done} changed_vs_sidebar={} offline_folders={}",
-                                gallery_updates.len(),
-                                folders.iter().filter(|folder| !folder.available).count(),
-                            );
-                        }
-                        folder_cache.replace(folders.clone());
-                        if !gallery_updates.is_empty() {
-                            refresh_filtered_gallery();
-                        }
-                        if let Some(gallery) = gallery_for_result.as_ref() {
-                            gallery.set_folder_catalog(&folders, &folder_order);
-                            // Reconcile against the photo objects, not against
-                            // the sidebar cache: the cache is replaced above at
-                            // once, while the badge pass is chunked and can be
-                            // cancelled by a newer refresh. Diffing only the
-                            // cache would then leave stale offline badges after
-                            // a remount. The gallery skips photos whose state
-                            // already matches, so unchanged folders cost nothing.
-                            gallery.apply_folder_availability(
-                                &folder_availability_states(&folders),
-                                move || {
-                                    AVAILABILITY_GENERATION.load(AtomicOrdering::Relaxed)
-                                        == result_generation
-                                },
-                            );
-                        }
-                        if let Some(sidebar) = sidebar.borrow().as_ref() {
-                            if let Some(on_unavailable) =
-                                availability_refresh_slot.borrow().as_ref().cloned()
-                            {
-                                sidebar::refresh(sidebar, &folders, counts, on_unavailable);
-                            }
-                        }
-                    }
-                    Err(error) => eprintln!("Could not refresh availability UI: {error}"),
-                }
+/// Open `connection`'s library in root availability: its roots replace the
+/// previous library's, and answers for that library are dropped from here on.
+fn open_library_roots(connection: &Connection) {
+    let roots = db::imported_root_folder_paths(connection).unwrap_or_default();
+    crate::source::roots().open_library(roots, LOCAL_ROOT_WAIT);
+}
+
+/// The folder view read off the GTK thread for one availability update.
+struct AvailabilityView {
+    generation: u64,
+    roots_version: u64,
+    force: bool,
+    folders: Vec<db::Folder>,
+    order: Vec<i64>,
+    counts: db::SidebarCounts,
+}
+
+/// The GTK side of root availability: what the window shows of it. Root
+/// availability says when something changed; this reads the folder list off
+/// the GTK thread and applies it, rebuilding the sidebar and badges only
+/// when a folder's availability changed (or a caller forces it, after the
+/// folder list itself changed).
+struct AvailabilityUi {
+    connection: Rc<RefCell<Connection>>,
+    folder_cache: Rc<RefCell<Vec<db::Folder>>>,
+    gallery: Rc<RefCell<Weak<grid::Gallery>>>,
+    sidebar: Rc<RefCell<Option<gtk::ScrolledWindow>>>,
+    on_unavailable: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+    refresh_filtered_gallery: Rc<dyn Fn()>,
+    rebuild_folder_watches: Rc<dyn Fn()>,
+    /// The root availability version the window last showed.
+    shown_version: Cell<u64>,
+    /// A folder read is running; at most one more is queued behind it.
+    reading: Cell<bool>,
+    queued: Cell<Option<bool>>,
+}
+
+thread_local! {
+    static AVAILABILITY_UI: RefCell<Option<Rc<AvailabilityUi>>> = const { RefCell::new(None) };
+}
+
+/// Attach the window's availability view (GTK thread, once per window) and
+/// listen to root availability. Changes that happened since `shown_version`
+/// (a drive mounted while the window was being built) are applied at once.
+fn attach_availability_ui(ui: AvailabilityUi) {
+    let ui = Rc::new(ui);
+    AVAILABILITY_UI.with(|slot| slot.replace(Some(ui.clone())));
+    crate::source::roots().set_listener(std::sync::Arc::new(|_version| {
+        // Any thread: hop to the GTK thread, never synchronously.
+        glib::idle_add_once(|| request_availability_view(false));
+    }));
+    if crate::source::roots().version() != ui.shown_version.get() {
+        request_availability_view(false);
+    }
+}
+
+/// The window now shows root availability `version` (a library switch read
+/// its folders itself).
+fn availability_view_shown(version: u64) {
+    AVAILABILITY_UI.with(|slot| {
+        if let Some(ui) = slot.borrow().as_ref() {
+            ui.shown_version.set(version);
+        }
+    });
+}
+
+/// Explicit refresh (the `!` badge, Retry, an import or removal finished):
+/// probe every root again and re-read the folder list now, applying it even
+/// when no availability changed (folders or counts may have).
+fn refresh_availability_now() {
+    crate::source::forget_cached_file_availability();
+    crate::source::roots().refresh();
+    request_availability_view(true);
+}
+
+/// A drive or share may have come or gone: probe again. The window follows
+/// only if some root's answer changed.
+fn mounts_changed() {
+    crate::source::forget_cached_file_availability();
+    crate::source::roots().refresh();
+}
+
+/// Read the folder view off the GTK thread, then apply it. One read at a
+/// time; requests during a read collapse into one more.
+fn request_availability_view(force: bool) {
+    let Some(ui) = AVAILABILITY_UI.with(|slot| slot.borrow().clone()) else {
+        return;
+    };
+    if ui.reading.get() {
+        ui.queued.set(Some(force || ui.queued.get().unwrap_or(false)));
+        return;
+    }
+    let Ok(database) = db::connection_path(&ui.connection.borrow()) else {
+        return;
+    };
+    ui.reading.set(true);
+    let generation = AVAILABILITY_GENERATION.load(AtomicOrdering::Relaxed);
+    std::thread::spawn(move || {
+        let view = (|| {
+            let connection = db::open_existing(&database)?;
+            // An import or removal changed the roots: probe new ones, and
+            // give new local roots the startup wait (this is a worker).
+            if crate::source::roots().set_roots(&db::imported_root_folder_paths(&connection)?) {
+                crate::source::roots().wait_for_local_roots(LOCAL_ROOT_WAIT);
             }
-            if done || result_generation != AVAILABILITY_GENERATION.load(AtomicOrdering::Relaxed) {
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
+            let roots_version = crate::source::roots().version();
+            let folders = db::folders(&connection)?;
+            let display_mode = sidebar::FolderDisplayMode::from_setting(
+                db::setting(&connection, sidebar::FOLDER_DISPLAY_MODE_SETTING_KEY)
+                    .ok()
+                    .flatten()
+                    .as_deref(),
+            );
+            let order = folder_stream_order(&folders, display_mode);
+            let counts = db::sidebar_counts(&connection)?;
+            Ok::<_, anyhow::Error>(AvailabilityView {
+                generation,
+                roots_version,
+                force,
+                folders,
+                order,
+                counts,
+            })
+        })();
+        glib::idle_add_once(move || apply_availability_view(view));
+    });
+}
+
+fn apply_availability_view(view: anyhow::Result<AvailabilityView>) {
+    let Some(ui) = AVAILABILITY_UI.with(|slot| slot.borrow().clone()) else {
+        return;
+    };
+    ui.reading.set(false);
+    match view {
+        Ok(view) if view.generation == AVAILABILITY_GENERATION.load(AtomicOrdering::Relaxed) => {
+            let previous = ui
+                .folder_cache
+                .borrow()
+                .iter()
+                .map(|folder| (folder.id, folder.available))
+                .collect::<std::collections::HashMap<_, _>>();
+            let changed = changed_folder_availability(&previous, &view.folders);
+            let folders_changed = previous.len() != view.folders.len()
+                || view.folders.iter().any(|folder| !previous.contains_key(&folder.id));
+            ui.shown_version.set(view.roots_version);
+            crate::source::replace_folder_availability(db::folder_reachability(&view.folders));
+            if std::env::var_os("PICASA_TRACE").is_some() {
+                eprintln!(
+                    "PICASA_TRACE availability_refresh version={} forced={} changed={} folders_changed={folders_changed} offline_folders={}",
+                    view.roots_version,
+                    view.force,
+                    changed.len(),
+                    view.folders.iter().filter(|folder| !folder.available).count(),
+                );
+            }
+            ui.folder_cache.replace(view.folders.clone());
+            if view.force || !changed.is_empty() || folders_changed {
+                apply_folder_view(&ui, &view, !changed.is_empty());
             }
         }
-        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-        Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+        Ok(_) => {}
+        Err(error) => eprintln!("Could not refresh availability UI: {error}"),
+    }
+    if let Some(force) = ui.queued.take() {
+        request_availability_view(force);
+    } else if crate::source::roots().version() != ui.shown_version.get() {
+        request_availability_view(false);
+    }
+}
+
+fn apply_folder_view(ui: &AvailabilityUi, view: &AvailabilityView, availability_changed: bool) {
+    if availability_changed {
+        (ui.refresh_filtered_gallery)();
+        // A watched folder on a drive that just appeared needs a monitor and
+        // one catch-up refresh; one that vanished loses its monitor.
+        (ui.rebuild_folder_watches)();
+    }
+    if let Some(gallery) = ui.gallery.borrow().upgrade() {
+        gallery.set_folder_catalog(&view.folders, &view.order);
+        // Reconcile against the photo objects, not against the sidebar
+        // cache: the badge pass is chunked and can be cancelled by a newer
+        // refresh, so diffing only the cache could leave stale offline
+        // badges after a remount. Photos whose state matches cost nothing.
+        let generation = view.generation;
+        gallery.apply_folder_availability(&folder_availability_states(&view.folders), move || {
+            AVAILABILITY_GENERATION.load(AtomicOrdering::Relaxed) == generation
+        });
+    }
+    if let Some(sidebar) = ui.sidebar.borrow().as_ref() {
+        if let Some(on_unavailable) = ui.on_unavailable.borrow().as_ref().cloned() {
+            sidebar::refresh(sidebar, &view.folders, view.counts, on_unavailable);
+        }
+    }
+}
+
+/// Watch for drives and shares coming and going, from the start of window
+/// building: a mount during startup is never missed. Bursts (one mount can
+/// change several mount tables) collapse into one probe 250 ms later.
+fn install_mount_watch(window: &adw::ApplicationWindow) {
+    let pending = Rc::new(Cell::new(false));
+    let schedule: Rc<dyn Fn()> = Rc::new(move || {
+        if pending.replace(true) {
+            return;
+        }
+        let pending = pending.clone();
+        glib::timeout_add_local_once(Duration::from_millis(250), move || {
+            pending.set(false);
+            // Only folder availability is re-evaluated: cached thumbnails
+            // stay usable; no thumbnail recovery, scan or per-photo checks.
+            mounts_changed();
+        });
     });
+    let volume_monitor = gio::VolumeMonitor::get();
+    let added = schedule.clone();
+    volume_monitor.connect_mount_added(move |_, _| added());
+    let removed = schedule.clone();
+    volume_monitor.connect_mount_removed(move |_, _| removed());
+    let changed = schedule.clone();
+    volume_monitor.connect_mount_changed(move |_, _| changed());
+    unsafe {
+        window.set_data("picasa-volume-monitor", volume_monitor);
+    }
+    crate::platform::install_native_mount_monitor(window, schedule);
 }

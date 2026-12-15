@@ -774,51 +774,8 @@
     // so its full-catalog cache checks cannot delay the first visible photo.
     let thumbnail_recovery_requested = Rc::new(Cell::new(false));
     let thumbnail_recovery_deferred = Rc::new(Cell::new(false));
-    let volume_monitor = gio::VolumeMonitor::get();
-    let mount_refresh_pending = Rc::new(Cell::new(false));
-    let schedule_mount_refresh: Rc<dyn Fn()> = {
-        let availability_refresh = availability_refresh.clone();
-        let rebuild_folder_watches = rebuild_folder_watches.clone();
-        let pending = mount_refresh_pending.clone();
-        Rc::new(move || {
-            if pending.replace(true) {
-                return;
-            }
-            let availability_refresh = availability_refresh.clone();
-            let rebuild_folder_watches = rebuild_folder_watches.clone();
-            let pending = pending.clone();
-            glib::timeout_add_local_once(Duration::from_millis(250), move || {
-                pending.set(false);
-                // Mount changes only re-evaluate folder availability for the
-                // offline badge. Cached thumbnails stay usable; do not start
-                // thumbnail recovery, scanning, or per-photo file checks.
-                availability_refresh();
-                // A watched folder on a drive that just appeared needs a
-                // monitor and one catch-up refresh; one that vanished loses
-                // its monitor.
-                rebuild_folder_watches();
-            });
-        })
-    };
-    let schedule_mount_refresh_for_mount = schedule_mount_refresh.clone();
-    volume_monitor.connect_mount_added(move |_, _| {
-        
-        schedule_mount_refresh_for_mount();
-    });
-    let schedule_mount_refresh_for_unmount = schedule_mount_refresh.clone();
-    volume_monitor.connect_mount_removed(move |_, _| {
-        
-        schedule_mount_refresh_for_unmount();
-    });
-    let schedule_mount_refresh_for_change = schedule_mount_refresh.clone();
-    volume_monitor.connect_mount_changed(move |_, _| {
-        
-        schedule_mount_refresh_for_change();
-    });
-    unsafe {
-        window.set_data("picasa-volume-monitor", volume_monitor);
-    }
-    crate::platform::install_native_mount_monitor(&window, schedule_mount_refresh.clone());
+    // Mount watching starts with the window (`install_mount_watch` in
+    // window/availability.rs), before the first folder read.
     let sidebar_for_events = sidebar.clone();
 
     let left_header = adw::HeaderBar::new();

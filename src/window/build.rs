@@ -80,7 +80,14 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             library_settings::LibrarySettings::read(&connection.borrow())
         });
     let startup_catalog_started = Instant::now();
+    // Watch mounts before the first folder read, then open the library's
+    // roots (local ones answered within a short wait, shares probed in the
+    // background): a drive mounted at any point of startup is seen.
+    install_mount_watch(&window);
+    open_library_roots(&connection.borrow());
     let folders = db::folders(&connection.borrow()).unwrap_or_default();
+    crate::source::replace_folder_availability(db::folder_reachability(&folders));
+    let startup_roots_version = crate::source::roots().version();
     let folder_cache = Rc::new(RefCell::new(folders.clone()));
     // The sidebar counts whole albums (never under a rating left saved by
     // the last session; it is reset below).
@@ -347,45 +354,41 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     };
     let availability_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let availability_refresh: Rc<dyn Fn()> = {
-        let connection = connection.clone();
-        let folder_cache = folder_cache.clone();
-        let gallery = gallery_for_actions.clone();
-        let sidebar = sidebar_for_unavailable.clone();
-        let slot = availability_refresh_slot.clone();
-        let filter = filter.clone();
-        let search = search_text.clone();
-        let sort = sort.clone();
-        let rating_filter = rating_filter.clone();
-        Rc::new(move || {
-            let connection_for_filter = connection.clone();
-            let gallery_for_filter = gallery.clone();
+        let refresh_filtered_gallery: Rc<dyn Fn()> = {
+            let connection = connection.clone();
+            let gallery = gallery_for_actions.clone();
             let filter = filter.clone();
-            let search = search.clone();
+            let search = search_text.clone();
             let sort = sort.clone();
             let rating_filter = rating_filter.clone();
-            let refresh_filtered_gallery: Rc<dyn Fn()> = Rc::new(move || {
+            Rc::new(move || {
                 if rating_filter
                     .get()
                     .files_choice()
                     .is_some_and(|choice| choice.row().follows_availability)
                 {
-                    if let Some(gallery) = gallery_for_filter.borrow().upgrade() {
-                        refresh_grid(&connection_for_filter, filter.get(), &search.borrow(), sort.get(), &gallery);
+                    if let Some(gallery) = gallery.borrow().upgrade() {
+                        refresh_grid(&connection, filter.get(), &search.borrow(), sort.get(), &gallery);
                     }
                 }
-            });
-            debug_assert!(PhotoScanRequestReason::AvailabilityUpdate
-                .scan_kind()
-                .is_none());
-            refresh_availability_ui(
-                &connection,
-                &folder_cache,
-                &gallery,
-                &sidebar,
-                &slot,
-                refresh_filtered_gallery,
-            );
-        })
+            })
+        };
+        debug_assert!(PhotoScanRequestReason::AvailabilityUpdate
+            .scan_kind()
+            .is_none());
+        attach_availability_ui(AvailabilityUi {
+            connection: connection.clone(),
+            folder_cache: folder_cache.clone(),
+            gallery: gallery_for_actions.clone(),
+            sidebar: sidebar_for_unavailable.clone(),
+            on_unavailable: availability_refresh_slot.clone(),
+            refresh_filtered_gallery,
+            rebuild_folder_watches: rebuild_folder_watches.clone(),
+            shown_version: Cell::new(startup_roots_version),
+            reading: Cell::new(false),
+            queued: Cell::new(None),
+        });
+        Rc::new(refresh_availability_now)
     };
     availability_refresh_slot.replace(Some(availability_refresh.clone()));
     // The one owner of the album surfaces; the sidebar and the Albums home
@@ -5259,6 +5262,7 @@ fn start_photo_export_single(
                     eprintln!("Could not register imported SD-card destination {root}: {error}");
                     return;
                 }
+                crate::source::roots().add_root(&root);
                 sidebar_refresh();
                 {
                     let mut job = scan_job.borrow_mut();
@@ -5416,6 +5420,7 @@ fn start_photo_export_single(
             if let Err(error)=db::register_network_import(&connection.borrow(),&root) {
                 eprintln!("Could not save queued network import {root}: {error}");return;
             }
+            crate::source::roots().add_root(&root);
             sidebar_refresh();
             {
                 let mut job=scan_job.borrow_mut();
@@ -5654,7 +5659,11 @@ fn start_photo_export_single(
             crate::startup_trace::mark("switch_database_open", Some(switch_started));
             // Clears the session-only filters (rating, metadata) as startup does.
             let new_settings = library_settings::LibrarySettings::open(&new_connection)?;
+            // The new library's roots replace the old ones; answers still
+            // coming for the old library are dropped.
+            open_library_roots(&new_connection);
             let folders = db::folders(&new_connection).map_err(|error| error.to_string())?;
+            let switch_roots_version = crate::source::roots().version();
             let counts = db::sidebar_counts(&new_connection).unwrap_or_default();
             let new_session = SessionState::load(&new_connection);
             let new_filter = if counts.photos == 0 {
@@ -5690,6 +5699,8 @@ fn start_photo_export_single(
             connection.replace(new_connection);
             settings_window.menu_controls.reload(&connection.borrow());
             folder_cache.replace(folders.clone());
+            crate::source::replace_folder_availability(db::folder_reachability(&folders));
+            availability_view_shown(switch_roots_version);
             info.clear_photo();
             filter.set(new_filter);
             date_browser_button.set_visible(new_filter == sidebar::SidebarFilter::All);

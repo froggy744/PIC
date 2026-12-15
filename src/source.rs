@@ -5,12 +5,14 @@ use std::time::{Duration, Instant};
 
 pub mod availability;
 pub mod original_probe;
+pub mod root_availability;
+
+pub use root_availability::RootAvailability;
 
 use anyhow::{Context, Result};
 use gio::prelude::*;
 
 static AVAILABILITY_CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
-static FOLDER_AVAILABILITY: OnceLock<Mutex<HashMap<i64, bool>>> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ViewerReadLane {
@@ -261,22 +263,22 @@ fn availability_cache() -> &'static Mutex<HashMap<String, bool>> {
     AVAILABILITY_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn folder_availability() -> &'static Mutex<HashMap<i64, bool>> {
-    FOLDER_AVAILABILITY.get_or_init(|| Mutex::new(HashMap::new()))
+/// The open library's root availability: the one owner of "is this drive or
+/// share there?" (see [`root_availability`]).
+pub fn roots() -> &'static RootAvailability {
+    RootAvailability::shared()
 }
 
-/// Replace the current imported-source state. This is intentionally keyed by
-/// folder, never by photo: every photo in a folder inherits one source result.
+/// Publish each folder's reachability for the open library. Keyed by folder,
+/// never by photo: every photo in a folder inherits one source result.
 pub fn replace_folder_availability(availability: HashMap<i64, bool>) {
-    *folder_availability().lock().unwrap() = availability;
+    roots().publish_folders(availability);
 }
 
 /// A photo without a registered folder keeps the historical online default.
-/// Registered photos are online only when their imported source is available.
+/// Registered photos are online only when their imported source is reachable.
 pub fn folder_available(folder_id: Option<i64>) -> bool {
-    folder_id
-        .and_then(|id| folder_availability().lock().unwrap().get(&id).copied())
-        .unwrap_or(true)
+    roots().folder_reachable(folder_id)
 }
 
 fn query_exists(reference: &str, directory: bool) -> bool {
@@ -301,31 +303,6 @@ pub fn file_available(reference: &str) -> bool {
     query_exists(reference, false)
 }
 
-pub fn cached_source_available(reference: &str) -> bool {
-    // A local root is a cheap directory check whose answer changes when its
-    // drive is mounted or unmounted. Never retain it: a cached "offline" would
-    // outlive a missed mount event (the AppImage libmount bug, e62b60d2) and
-    // every path that reads folders without a refresh (library switch).
-    if !reference.contains("://") {
-        return Path::new(reference).is_dir();
-    }
-    let key = format!("source:{reference}");
-    #[cfg(target_os = "linux")]
-    if crate::network_shares::private(reference) {
-        // Never block GTK to probe DietPi; explicit import/refresh workers probe.
-        return availability_cache()
-            .lock()
-            .unwrap()
-            .get(&key)
-            .copied()
-            .unwrap_or(true);
-    }
-    let mut cache = availability_cache().lock().unwrap();
-    *cache
-        .entry(key)
-        .or_insert_with(|| query_exists(reference, true))
-}
-
 pub fn cached_file_available(reference: &str) -> bool {
     // Local paths are cheap to check and can change when a removable drive is
     // mounted or unmounted, so do not retain a stale result for them.
@@ -348,39 +325,10 @@ pub fn cached_file_available(reference: &str) -> bool {
         .or_insert_with(|| query_exists(reference, false))
 }
 
-pub fn refresh_availability() {
-    let mut cache = availability_cache().lock().unwrap();
-    // Keep the last network result until the background probe replaces it.
-    // Local mounts must not wait for an unreachable remote server.
-    cache.retain(|key, _| {
-        #[cfg(target_os = "linux")]
-        if let Some(reference) = key.strip_prefix("source:") {
-            return crate::network_shares::private(reference);
-        }
-        false
-    });
-}
-
-/// Probe only imported network roots off the GTK thread, then populate the
-/// per-root cache used by db::folders() and all descendants' offline badges.
-#[cfg(target_os = "linux")]
-pub fn probe_network_roots(roots: &[String]) {
-    let probes = roots
-        .iter()
-        .filter(|root| crate::network_shares::private(root))
-        .map(|root| {
-            (
-                format!("source:{root}"),
-                crate::network_shares::stat(root)
-                    .map(|stat| stat.is_dir)
-                    .unwrap_or(false),
-            )
-        })
-        .collect::<Vec<_>>();
-    let mut cache = availability_cache().lock().unwrap();
-    for (key, available) in probes {
-        cache.insert(key, available);
-    }
+/// Forget remembered GIO file answers (a drive or share may have come or
+/// gone). Root availability has its own owner, [`roots`].
+pub fn forget_cached_file_availability() {
+    availability_cache().lock().unwrap().clear();
 }
 
 /// A stored location is either a local path or a GIO URI (such as nfs://...).
@@ -880,42 +828,4 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn original_read_count() -> usize {
     ORIGINAL_READ_PROBE.with(|count| count.get())
-}
-
-#[cfg(test)]
-mod source_availability_tests {
-    use super::*;
-
-    /// A local root that appears or disappears (a drive mounted or unmounted)
-    /// is seen at the next check, without waiting for `refresh_availability`:
-    /// a missed mount event must not keep a folder offline.
-    #[test]
-    fn local_root_availability_follows_the_drive_without_a_refresh() {
-        let root = std::env::temp_dir().join(format!(
-            "pic-local-root-availability-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        let reference = root.to_string_lossy().into_owned();
-
-        assert!(!cached_source_available(&reference), "absent root is offline");
-        std::fs::create_dir_all(&root).unwrap();
-        assert!(cached_source_available(&reference), "mounted root is online");
-        std::fs::remove_dir_all(&root).unwrap();
-        assert!(!cached_source_available(&reference), "unmounted root is offline");
-    }
-
-    /// Network roots keep the last off-thread probe: checking them must never
-    /// reach the server from the calling (often GTK) thread.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn network_root_availability_reads_only_the_last_probe() {
-        let reference = "smb://pic-test-unreachable.invalid/share";
-        let key = format!("source:{reference}");
-        availability_cache().lock().unwrap().remove(&key);
-        assert!(cached_source_available(reference), "unprobed share is assumed online");
-        availability_cache().lock().unwrap().insert(key.clone(), false);
-        assert!(!cached_source_available(reference));
-        availability_cache().lock().unwrap().remove(&key);
-    }
 }

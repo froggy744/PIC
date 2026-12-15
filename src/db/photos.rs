@@ -409,10 +409,14 @@ pub fn folders(connection: &Connection) -> Result<Vec<Folder>> {
     let mut root_checks = 0usize;
     let mut unavailable_roots = 0usize;
     let mut slowest_root_check_us = 0u128;
+    // A pure read: each imported root's state comes from root availability,
+    // which probes off the GTK thread. Nothing here touches the filesystem
+    // or publishes global state.
+    let roots = crate::source::roots();
     let availability = folder_availability_by_id(&folders, |path| {
         root_checks += 1;
         let check_started = trace_startup.then(std::time::Instant::now);
-        let available = crate::source::cached_source_available(path);
+        let available = roots.reachable(path);
         if let Some(check_started) = check_started {
             slowest_root_check_us = slowest_root_check_us.max(check_started.elapsed().as_micros());
             unavailable_roots += usize::from(!available);
@@ -428,8 +432,21 @@ pub fn folders(connection: &Connection) -> Result<Vec<Folder>> {
     for folder in &mut folders {
         folder.available = availability.get(&folder.id).copied().unwrap_or(true);
     }
-    crate::source::replace_folder_availability(availability);
     Ok(folders)
+}
+
+/// Every imported root, nested ones included: the roots whose availability
+/// is probed (`source::roots`). Descendants inherit their root's state.
+pub fn imported_root_folder_paths(connection: &Connection) -> Result<Vec<String>> {
+    let mut statement =
+        connection.prepare("SELECT path FROM folders WHERE imported_root = 1 ORDER BY path")?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
+}
+
+/// Each folder's reachability, keyed by id, for `source::replace_folder_availability`.
+pub fn folder_reachability(folders: &[Folder]) -> HashMap<i64, bool> {
+    folders.iter().map(|folder| (folder.id, folder.available)).collect()
 }
 
 /// Return only user-selected scan roots. Discovered descendants are never

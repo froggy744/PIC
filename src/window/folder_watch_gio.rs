@@ -137,11 +137,8 @@ fn observable(folder: &db::Folder) -> bool {
         // network sources use explicit refresh, never GVfs.
         return false;
     }
-    // The cached availability can lag a mount that just appeared, and local
-    // directories are cheap to probe.
-    if folder.path.contains("://") {
-        folder.available
-    } else {
-        std::path::Path::new(&folder.path).is_dir()
-    }
+    // Root availability answers off the GTK thread, and a change in it
+    // rebuilds the watches, so its answer is current here; never probe the
+    // filesystem on the GTK thread (a hung drive would freeze the window).
+    folder.available
 }

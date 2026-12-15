@@ -69,7 +69,7 @@ Compare is not restored when PIC restarts. Removing a photo (for example moving 
 
 Search photo and folder names from the top bar. Use the suggestion list to choose a folder and **Enter** to open it; PIC clears the search and navigates to that folder. **Esc** clears search text. History collects recently edited photos and recorded editing operations.
 
-Sorting includes date taken, name, file size, dimensions, date added and rating. Grouping by Day or Month is available in library views; Folder view supplies its own folder sections.
+Sorting includes date taken, name, file size, dimensions, date added and rating. Grouping by Day, Month or Year is available in library views and History; Folder view supplies its own folder sections.
 
 ## More space for photos
 
@@ -98,6 +98,8 @@ Use **Edit** for a quick fix such as cropping a screenshot: **Save Copy** writes
 - **Masonry**: Left / Right move to the tile beside on screen.
 
 ![PIC v1.0.5 — InfoBar with Edit, Draw and Libraries](../../screenshots/v1.05/infobar-edit-draw-libraries.jpg)
+
+**Take Screenshot…** (since v1.0.7) in the InfoBar captures the desktop now or after 3, 5 or 10 seconds. PIC saves it in `Pictures/Screenshots`, adds it to the library and opens it in Draw.
 
 **Next:** [Folders →](folders.md)
 

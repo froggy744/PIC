@@ -109,6 +109,8 @@ Click **Add Text** to drop an editable text layer on the photo, then type your w
 - **Reset Placement** — back to centre at full opacity (keeps your wording and styling)
 - **Remove Text** — delete it from this photo
 
+Since v1.0.7, the **Metadata** menu beside **+ Add text** inserts a photo detail: capture date, time or timestamp, camera, lens, focal length, aperture, shutter speed or ISO. Paste the text onto another photo and it shows that photo's details. Select several text layers in the list (Ctrl-click or Shift-click) to change their font, size, colour or style together, or press **Delete** to remove them.
+
 Since v1.0.5, **+ Add text** sits beside the Text heading, position uses an **Offset X / Y** row and five placement buttons (left, top, centre, bottom, right), and the **Text Layers** list gives every layer its own trash button. Overlays work the same way.
 
 ![PIC v1.0.5 — editor Text panel with Text Layers](../../screenshots/v1.05/editor-text-layers.jpg)
@@ -119,7 +121,7 @@ Text layers live in the same edit recipe as overlays: they composite above every
 
 ### ✏️ Draw — pen, shapes and arrows
 
-Draw freehand with the pen or highlighter, or add lines, arrows, rectangles and ellipses on top of the photo; pick a colour, thickness and opacity, and erase. The InfoBar's **Draw** button opens the editor straight on this tab, with the pen ready.
+Draw freehand with the pen or highlighter, or add lines, arrows, rectangles, ellipses, triangles and hexagons on top of the photo; pick a colour, thickness and opacity, and erase. The colour in use shows a ring on its swatch. Since v1.0.7, **Outline | Filled** switches a rectangle, ellipse, triangle or hexagon between an outline and a solid shape, and **Corners** rounds straight-sided shapes. The InfoBar's **Draw** button opens the editor straight on this tab, with the pen ready.
 
 ![PIC v1.0.5 — editor Draw panel with Drawings](../../screenshots/v1.05/editor-draw-layers.jpg)
 

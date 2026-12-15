@@ -43,14 +43,14 @@ Import from folders and supported cameras or SD cards, and browse supported SMB/
 
 ## See PIC in action
 
-**New in v1.0.6:** Compare Mode for choosing between similar shots, and three Christmas themes. Read the [v1.0.6 release notes](docs/releases/v1.0.6.md).
+**New in v1.0.7:** Scene2 RAW development, a cinematic Library Home, Settings 2.0, Smart Album Time blocks, Activity and Operation Reports, Print 2.0, new Draw shapes, desktop screenshots and collage borders with a gap. Read the [v1.0.7 release notes](docs/releases/v1.0.7.md).
 
 <p align="center">
-  <img src="screenshots/v1.06/compare-mode.jpg" alt="PIC v1.0.6 Compare Mode showing two photos side by side" width="100%">
+  <img src="screenshots/v1.07/library-home-hero.jpg" alt="PIC v1.0.7 Library Home with the hero photo and Explore your library shortcuts" width="100%">
 </p>
 
 <p align="center">
-  <img src="screenshots/v1.06/christmas-cranberry.jpg" alt="PIC v1.0.6 Christmas Cranberry theme" width="100%">
+  <img src="screenshots/v1.07/settings.jpg" alt="PIC v1.0.7 Settings window" width="100%">
 </p>
 
 Choose between the Matrix Rain screensaver and Matrix Ken Burns, which overlays animated code on a slowly moving photo:
@@ -59,7 +59,7 @@ Choose between the Matrix Rain screensaver and Matrix Ken Burns, which overlays 
   <img src="screenshots/v1.07/screensaver-matrix.jpg" alt="PIC screensaver settings with Matrix Rain selected and Matrix Ken Burns available" width="100%">
 </p>
 
-Explore the [full screenshot gallery](docs/SHOWCASE.md) for albums, editing, collages, themes and more. Earlier highlights, such as Smart Albums and Focus mode, are in the [v1.0.5 release notes](docs/releases/v1.0.5.md).
+Explore the [full screenshot gallery](docs/SHOWCASE.md) for albums, editing, collages, themes and more. Earlier highlights are in the [v1.0.6 release notes](docs/releases/v1.0.6.md) (Compare Mode and the Christmas themes) and the [v1.0.5 release notes](docs/releases/v1.0.5.md) (Smart Albums and Focus mode).
 
 ## Documentation
 

@@ -60,7 +60,7 @@ Select a photo and choose the pencil button or **Edit** from its context menu. E
 
 ## Create a collage
 
-Select several photos and choose the collage action. Choose **Mosaic**, **Smart AI** (Smart Mosaic) or **Grid**, then adjust orientation, aspect ratio, background, round corners and spacing. Use **Shuffle** to try a different arrangement and **Add** to include more photos. **Create Collage…** renders and exports the result as a JPEG. Saved projects can be resumed later.
+Select several photos and choose the collage action. Choose **Mosaic**, **Smart AI** (Smart Mosaic) or **Grid**, then adjust orientation, aspect ratio, background, round corners, spacing and the photo border. Use **Shuffle** to try a different arrangement and **Add** to include more photos. **Create Collage…** renders and exports the result as a JPEG. Saved projects can be resumed later.
 
 ![PIC V1 — edit mode - tools](../../screenshots/screenshots-V1/edit%20mode%20-%20tools.jpg)
 

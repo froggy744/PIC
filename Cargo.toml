@@ -1,6 +1,6 @@
 [package]
 name = "pic-rs"
-version = "1.0.7-beta"
+version = "1.0.7"
 edition = "2021"
 description = "A fast native GTK photo gallery"
 license = "MIT"

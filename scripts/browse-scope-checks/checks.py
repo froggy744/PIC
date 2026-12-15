@@ -161,7 +161,7 @@ def pick_rating(label):
 def quit_app(proc):
     x("windowactivate", "--sync", win, check=False)
     key("alt+F4")
-    press("button", "Close Picasa")
+    press("button", "Close PIC")
     proc.wait(20)
 
 

@@ -1230,11 +1230,7 @@ impl SectionedFolderView {
                         label
                     });
                 let range = &ranges[section_index];
-                label.set_text(&format!(
-                    "{}   ·   {} photos",
-                    range.label,
-                    range.end.saturating_sub(range.start)
-                ));
+                label.set_text(&section_heading(&range.label, range.end.saturating_sub(range.start)));
                 self.root.put(&label, heading_x, 0.0);
                 self.live_headers
                     .borrow_mut()
@@ -1244,11 +1240,7 @@ impl SectionedFolderView {
             // Headers survive a photo-model refresh so a focused pair toggle
             // keeps its allocation and focus. Refresh its count in place.
             let range = &ranges[section_index];
-            label.set_text(&format!(
-                "{}   ·   {} photos",
-                range.label,
-                range.end.saturating_sub(range.start)
-            ));
+            label.set_text(&section_heading(&range.label, range.end.saturating_sub(range.start)));
             label.set_size_request(heading_width, SECTIONED_HEADER_HEIGHT as i32);
             if !self.reflow_active.get() || !header_was_existing {
                 self.root
@@ -2584,9 +2576,21 @@ impl Gallery {
 
 }
 
+/// A section heading: its name and how many photos it holds.
+fn section_heading(label: &str, count: usize) -> String {
+    let noun = if count == 1 { "photo" } else { "photos" };
+    format!("{label}   ·   {count} {noun}")
+}
+
 #[cfg(test)]
 mod section_lookup_tests {
     use super::*;
+
+    #[test]
+    fn section_heading_says_photo_for_one() {
+        assert_eq!(section_heading("Today", 1), "Today   ·   1 photo");
+        assert_eq!(section_heading("Today", 3), "Today   ·   3 photos");
+    }
 
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]

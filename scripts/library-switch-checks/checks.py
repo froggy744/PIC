@@ -186,7 +186,7 @@ try:
     # Quit through the Exit confirmation; the close handler saves the session.
     x("windowactivate", "--sync", win, check=False)
     key("alt+F4")
-    press("button", "Close Picasa")
+    press("button", "Close PIC")
     proc.wait(20)
     exited_at = saved_scroll(library_a())
     check("Exit through the confirmation saves the viewport", exited_at is not None,
@@ -205,7 +205,7 @@ try:
     time.sleep(4)
     shot("restarted.png")
     key("alt+F4")
-    press("button", "Close Picasa")
+    press("button", "Close PIC")
     proc.wait(20)
     restarted_at = saved_scroll(library_a())
     check("A restart comes back to where the library was left",

@@ -80,13 +80,13 @@ fn install_close_confirmation(
         }
 
         let dialog = adw::AlertDialog::builder()
-            .heading("Close Picasa?")
+            .heading("Close PIC?")
             .body("Are you sure you want to close the application?")
             .default_response("cancel")
             .close_response("cancel")
             .build();
         dialog.add_response("cancel", "Cancel");
-        dialog.add_response("close", "Close Picasa");
+        dialog.add_response("close", "Close PIC");
         dialog.set_response_appearance("close", adw::ResponseAppearance::Destructive);
 
         let window_for_response = window.clone();

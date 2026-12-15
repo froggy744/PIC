@@ -35,6 +35,8 @@ A passing display test swallows `stderr`, so add `-- --nocapture` when a trace i
 | `PIC_EXPORT_BENCH_MAX_EDGE` | `edit/export_benchmark.rs` | Export size of the benchmark (default 3840). |
 | `PIC_NEF_HALF_EXPORT` | `thumbnail/viewer.rs` | `0` turns off the half-size Nikon develop for small exports (always full-size sensor develop). |
 
+Root availability under `PICASA_TRACE`: `root_probe library=N reachable=true|false elapsed_ms=N root=PATH` for each probe (off the GTK thread), `root_probe library=N stalled=true root=PATH` when one outlives the 4 s stall limit, and `availability_refresh version=N forced=true|false changed=N folders_changed=true|false offline_folders=N` each time the window reads the folder view (it rebuilds the sidebar and badges only when `forced`, `changed` > 0 or `folders_changed`). `PIC_STARTUP stage=folder_availability roots=N unavailable=N` counts roots not known reachable (unknown counts as unavailable) at each folder read.
+
 Lightbox large images under `PICASA_TRACE`: `PIC_DECODE stage=full_decode_retain action=publish|skip_not_owner|skip_limit|take_native|release_navigation|release_close`, `stage=full_decode_reuse`, `stage=rgba_resize opaque=`, `stage=rgba_conversion source=rgba_moved`. `scripts/bench-lightbox-large-images.sh` counts cancellations from `decode_done ... outcome=error` and `display_discard` lines.
 
 Test-only variables (`PIC_TEST_*`, `PICASA_TEST_*`, `PIC_BENCH_*`) are read by `#[ignore]`d tests and benchmarks. Find each one's meaning at its read site with `grep -rn '"PIC_TEST_<NAME>"' src`.

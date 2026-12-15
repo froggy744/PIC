@@ -730,6 +730,21 @@ fn build_text_panel(
         });
     }
 
+    {
+        // The active colour's swatch carries the selection ring; it follows
+        // the colour button, whichever way the colour changed.
+        let swatches = swatch_buttons.clone();
+        let custom = custom_swatch.clone();
+        let mark = move |rgba: &gtk::gdk::RGBA| {
+            let level = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+            mark_selected_swatch(&swatches, &custom, |preset: &(f32, f32, f32)| {
+                (level(preset.0), level(preset.1), level(preset.2))
+                    == (level(rgba.red()), level(rgba.green()), level(rgba.blue()))
+            });
+        };
+        mark(&colour_button.rgba());
+        colour_button.connect_rgba_notify(move |button| mark(&button.rgba()));
+    }
     for (swatch, color) in swatch_buttons {
         let colour_button = colour_button.clone();
         swatch.connect_clicked(move |_| {

@@ -3914,6 +3914,48 @@ mod panel_tests {
 
     #[test]
     #[ignore = "requires a display"]
+    fn text_colour_swatch_shows_the_active_colour() {
+        adw::init().unwrap();
+        let panel = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let session = Rc::new(RefCell::new(EditSession::new(EditRecipe::default())));
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::db::SCHEMA).unwrap();
+        let _sync = build_text_panel(
+            &panel,
+            Rc::new(RefCell::new(db)),
+            crate::photo_object::PhotoObject::from_photo(&crate::db::Photo::default()),
+            session,
+            Rc::new(TextSelection::default()),
+            Rc::new(Cell::new(false)),
+            Rc::new(|| {}),
+            Rc::new(|| {}),
+            Rc::new(|| {}),
+            gtk::ToggleButton::new(),
+            Rc::new(Cell::new((800, 600))),
+        );
+        let widgets = descendants(&panel);
+        let swatches = widgets
+            .iter()
+            .filter(|w| w.has_css_class("text-colour-swatch"))
+            .cloned()
+            .collect::<Vec<_>>();
+        let marked = || {
+            swatches
+                .iter()
+                .filter(|w| w.has_css_class("swatch-selected"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let red = swatches.iter().find(|w| w.has_css_class("text-swatch-red")).unwrap();
+        red.downcast_ref::<gtk::Button>().unwrap().emit_clicked();
+        assert_eq!(marked(), vec![red.clone()], "the clicked colour carries the ring");
+        let blue = swatches.iter().find(|w| w.has_css_class("text-swatch-blue")).unwrap();
+        blue.downcast_ref::<gtk::Button>().unwrap().emit_clicked();
+        assert_eq!(marked(), vec![blue.clone()], "the ring moves with the colour");
+    }
+
+    #[test]
+    #[ignore = "requires a display"]
     fn text_multiselect_formats_only_selected_layers_in_one_undo_step() {
         adw::init().unwrap();
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 4);

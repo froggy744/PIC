@@ -74,6 +74,35 @@ fn editor_button_group<W: IsA<gtk::Widget>>(columns: usize, buttons: &[&W]) -> g
     grid
 }
 
+/// Mark the swatch whose preset `matches` as the selected colour, or the
+/// custom-colour button when no preset does (a picked colour).
+fn mark_selected_swatch<T>(
+    buttons: &[(gtk::Button, T)],
+    custom: &gtk::Button,
+    matches: impl Fn(&T) -> bool,
+) {
+    let mut found = false;
+    for (button, preset) in buttons {
+        let selected = !found && matches(preset);
+        found |= selected;
+        set_swatch_selected(button, selected);
+    }
+    set_swatch_selected(custom, !found);
+}
+
+fn set_swatch_selected(button: &gtk::Button, selected: bool) {
+    if selected {
+        button.add_css_class("swatch-selected");
+    } else {
+        button.remove_css_class("swatch-selected");
+    }
+    button.update_state(&[gtk::accessible::State::Pressed(if selected {
+        gtk::AccessibleTristate::True
+    } else {
+        gtk::AccessibleTristate::False
+    })]);
+}
+
 /// Swatch row for the shared palette plus a trailing custom-colour button.
 fn editor_colour_palette<T: Copy>(
     values: [T; 8],

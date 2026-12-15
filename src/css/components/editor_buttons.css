@@ -19,6 +19,11 @@
 .pic-editor-panel button.text-swatch-green  { background-color: #1fb848; }
 .pic-editor-panel button.text-swatch-blue   { background-color: #266bff; }
 .pic-editor-panel button.text-swatch-purple { background-color: #ad4de0; }
+/* The active colour: an accent ring inside the swatch with a gap in the
+ * panel colour, visible on white, black and an accent-coloured swatch. */
+.pic-editor-panel button.text-colour-swatch.swatch-selected {
+  box-shadow: inset 0 0 0 2px @accent_bg_color, inset 0 0 0 4px @window_bg_color;
+}
 
 .pic-editor-panel menubutton.editor-neutral-button > button,
 .pic-editor-panel button.editor-neutral-button {

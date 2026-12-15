@@ -341,6 +341,13 @@ fn build_draw_panel(
         });
     }
     let color = Rc::new(Cell::new(0xf21f1fffu32));
+    // The active colour's swatch carries the selection ring.
+    let mark_colour: Rc<dyn Fn(u32)> = {
+        let swatches = color_buttons.clone();
+        let custom = custom.clone();
+        Rc::new(move |rgba| mark_selected_swatch(&swatches, &custom, |preset| *preset == rgba))
+    };
+    mark_colour(color.get());
     let apply_selected_color = Rc::new({
         let session = session.clone();
         let selected = selected.clone();
@@ -373,8 +380,10 @@ fn build_draw_panel(
     for (button, rgba) in color_buttons {
         let color = color.clone();
         let apply_selected_color = apply_selected_color.clone();
+        let mark_colour = mark_colour.clone();
         button.connect_clicked(move |_| {
             color.set(rgba);
+            mark_colour(rgba);
             apply_selected_color(rgba);
         });
     }
@@ -382,6 +391,7 @@ fn build_draw_panel(
         let colour_row = colour_row.clone();
         let color = color.clone();
         let apply_selected_color = apply_selected_color.clone();
+        let mark_colour = mark_colour.clone();
         let chooser = gtk::ColorDialog::new();
         custom.connect_clicked(move |_| {
             let current = color.get();
@@ -394,6 +404,7 @@ fn build_draw_panel(
             let dialog = chooser.clone();
             let color = color.clone();
             let apply_selected_color = apply_selected_color.clone();
+            let mark_colour = mark_colour.clone();
             let parent_window = colour_row
                 .root()
                 .and_then(|root| root.downcast::<gtk::Window>().ok());
@@ -409,6 +420,7 @@ fn build_draw_panel(
                             | (q(picked.blue()) << 8)
                             | q(picked.alpha());
                         color.set(rgba);
+                        mark_colour(rgba);
                         apply_selected_color(rgba);
                     }
                 },
@@ -865,6 +877,7 @@ fn build_draw_panel(
         let width = width.clone();
         let opacity = opacity.clone();
         let color = color.clone();
+        let mark_colour = mark_colour.clone();
         let selected_many = selected_many.clone();
         let select_other_layer = select_other_layer.clone();
         let corners = corners.clone();
@@ -935,6 +948,7 @@ fn build_draw_panel(
                             width.set_value((item.width * 1000.).clamp(1., 36.) as f64);
                             opacity.set_value((item.opacity * 100.).clamp(5., 100.) as f64);
                             color.set(item.color);
+                            mark_colour(item.color);
                             if item.kind.has_corners() {
                                 corners.set_value((item.corner * 100.).clamp(0., 50.) as f64);
                             }
@@ -1566,6 +1580,21 @@ mod draw_ui_tests {
         }
     }
 
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn the_custom_button_is_marked_when_no_preset_matches() {
+        gtk::init().unwrap();
+        let (_, buttons, custom) = editor_colour_palette([1u32, 2, 3, 4, 5, 6, 7, 8]);
+        mark_selected_swatch(&buttons, &custom, |preset| *preset == 3);
+        let marked = |button: &gtk::Button| button.has_css_class("swatch-selected");
+        assert!(marked(&buttons[2].0));
+        assert_eq!(buttons.iter().filter(|(button, _)| marked(button)).count(), 1);
+        assert!(!marked(&custom));
+        mark_selected_swatch(&buttons, &custom, |preset| *preset == 42);
+        assert!(buttons.iter().all(|(button, _)| !marked(button)));
+        assert!(marked(&custom), "a picked colour marks the custom button");
+    }
+
     /// Run under GDK_SCALE=2 (a 4K screen at 200 %) to prove the HiDPI path:
     /// `GDK_SCALE=2 xvfb-run ... cargo test draw_tool_icons_render_at_the_screen_scale -- --ignored`
     #[test]
@@ -1732,9 +1761,24 @@ mod draw_ui_tests {
             .mutate(|r| r.drawings.push(stroke(0x222222ff)));
         swatch.emit_clicked();
         assert_eq!(session.borrow().recipe.drawings[0].color, 0x222222ff);
+        // The clicked colour, and only it, carries the selection ring.
+        let marked_swatches = || {
+            let mut marked = Vec::new();
+            let mut child = swatch.parent().unwrap().first_child();
+            while let Some(next) = child {
+                if next.has_css_class("swatch-selected") {
+                    marked.push(next.clone());
+                }
+                child = next.next_sibling();
+            }
+            marked
+        };
+        assert_eq!(marked_swatches(), vec![swatch.clone().upcast::<gtk::Widget>()]);
         layer_keys(LayerKey::Delete);
         assert_eq!(session.borrow().recipe.drawings.len(), 1);
         select_drawing(0);
+        // A layer-list selection leaves the pen colour (and its ring) alone.
+        assert_eq!(marked_swatches(), vec![swatch.clone().upcast::<gtk::Widget>()]);
         layer_keys(LayerKey::Delete);
         assert!(session.borrow().recipe.drawings.is_empty());
         assert!(session.borrow_mut().undo());

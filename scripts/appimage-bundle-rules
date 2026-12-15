@@ -1,0 +1,35 @@
+# AppImage bundle rules: the one list of what the AppImage must and must not
+# contain. Read by scripts/check-appimage.sh (which verifies an AppImage or
+# AppDir) and by build_appimage in scripts/PIC-build-linux-one-script.sh
+# (every `host` row becomes a linuxdeploy --exclude-library).
+#
+# Columns: rule  when  value  reason...
+#   rule  bundle    must be in the AppImage. A value with a `/` is a path in
+#                   the AppDir; otherwise a file name glob under usr/lib.
+#         host      must NOT be in the AppImage (file name glob, anywhere):
+#                   the library comes from the host system.
+#         no-export no symbol matching this glob may be exported by
+#                   usr/libexec/pic-rs.
+#         glibc-max no file may reference a newer GLIBC_x.y symbol version.
+#   when  always    every build.
+#         linked    only when usr/libexec/pic-rs links a library of that name.
+#         release   only for the release build (check-appimage.sh --release):
+#                   the Ubuntu 24.04 build. Local builds on newer hosts use
+#                   the host SVG decoder and a newer glibc.
+#
+# Add a `host` row only with evidence that the bundled copy fails on a real
+# host (see docs/architecture/STATUS.md, candidate 95).
+
+bundle     linked   libselinux.so.1                          minimal hosts such as CachyOS do not install it
+bundle     linked   libnfs.so*                               direct PIC NFS
+bundle     linked   libsmbclient.so*                         direct PIC SMB
+bundle     always   usr/lib/gio/modules/libdconfsettings.so  the bundled GLib reads desktop settings (GNOME title-bar buttons) through it
+bundle     release  usr/lib/libpixbufloader-svg.so           GdkPixbuf SVG loader for symbolic icons
+bundle     release  usr/libexec/pic-gdk-pixbuf-query-loaders builds the SVG loader cache at launch
+
+host       always   libmount.so*    an older libmount watches /run/mount/utab.lock, root-only on newer hosts (Fedora 44): GLib's mount monitor fails and mounted drives stay unavailable (e62b60d2)
+host       always   libblkid.so*    excluded with libmount, so the host libmount gets its own libblkid
+
+no-export  always   jpeg_*          static TurboJPEG symbols must not override GTK's shared JPEG ABI
+
+glibc-max  release  2.39            Ubuntu 24.04 compatibility target

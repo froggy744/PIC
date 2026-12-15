@@ -64,6 +64,19 @@ The test gives PIC temporary HOME/config/data/cache directories and a temporary 
 
 The native suite requires an active Fedora Wayland session, Vulkan-capable GTK 4, `vulkaninfo`, `lspci`, `pkg-config`, Python 3 with `pyatspi`, and `ydotool` plus `ydotoold` with access to `/dev/uinput`. Install `python3-pyatspi` and `ydotool` if they are missing. The script builds `target/release/pic-rs` if needed. For an existing binary, set `PIC_GUI_APP=/path/to/pic-rs`. If Vulkan or automated Wayland input is unavailable, the report is BLOCKED and includes system diagnostics, application logs, and harness output. Test artifacts are retained for inspection.
 
+## AppImage host check (packaged AppImage on this host)
+
+`scripts/appimage-host-check.sh [--release] [--backend x11|wayland|all] [--network-root URI]... FILE.AppImage` runs a packaged AppImage the way only a real host can show, without touching the real library, desktop or display:
+
+- the **bundle rules** (`scripts/check-appimage.sh`; pass `--release` for an AppImage built by the release workflow);
+- per backend, in a private D-Bus session and HOME: **x11** under Xvfb, **wayland** natively under headless `mutter --no-x11` (no Xwayland to fall back to);
+- a library with one local root on a FUSE drive image (`fuse2fs`, no root needed) and an unreachable NFS share (`192.0.2.1`, RFC 5737): cold start offline, mount online, the share probe, unmount offline, remount online, each from PIC's `PICASA_TRACE availability_refresh` lines;
+- GTK main-loop lag while mounting (round trips of `org.gtk.Actions.List`, answered on the GTK thread; fails above 250 ms);
+- no GLib/GIO warnings (the libmount bug showed as `Error creating IO channel for /proc/self/mountinfo`);
+- on Wayland: GTK's default renderer on a `GdkWaylandToplevel` and its GPU, and the OpenGL renderer through EGL (PIC's editor needs GL).
+
+`--network-root URI` adds a live NFS/SMB share that must come online. Needs `mutter`, `xvfb-run`, `dbus-run-session`, `fuse2fs` (e2fsprogs), Python with PIL and gi. Report in `reports/appimage-host-check/<time>/report.md`, logs per backend beside it. Run it on the newest distro you have against the AppImage you are about to publish: the Ubuntu release runner cannot show what breaks on newer hosts.
+
 ## Front-surface interaction checks
 
 `scripts/front-surface-checks/run.sh` starts PIC with `cargo run` (debug build) on its own private Xvfb, D-Bus and AT-SPI bus, against a copy of the newest harness run's temporary library, and checks that the zoom slider, Space, 1:1, Escape and sort reach the surface in front (gallery, viewer, editor, date overview). It judges from `PICASA_TRACE` route lines, the slider's range, value and tooltip, and screenshots, and prints one PASS/FAIL line per check. Run a harness suite once first so a library exists. To compare with another tree, set `PIC_CHECK_REPO` to a worktree of it (the build shares this repository's `target/`). Output: `reports/front-surface-checks/<time>/`.

@@ -111,6 +111,7 @@ libutil.so.1 libc6 glibc
 libgcc_s.so.1 libgcc-s1 gcc-libs
 libstdc++.so.6 libstdc++6 gcc-libs
 libcom_err.so.2 libcom-err2 e2fsprogs
+libmount.so.1 libmount1 util-linux-libs
 libdrm.so.2 libdrm2 libdrm
 libEGL.so.1 libegl1 libglvnd
 libGL.so.1 libgl1 libglvnd

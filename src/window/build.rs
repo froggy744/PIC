@@ -3129,6 +3129,12 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 open_edit(id);
             }) as Rc<dyn Fn(i64)>
         };
+        // A saved collage joins History: recount the Library counts.
+        let on_collage_saved: Rc<dyn Fn()> = {
+            let sidebar_selection = sidebar_selection_slot.clone();
+            let connection = connection.clone();
+            Rc::new(move || recount_library(&sidebar_selection, &connection))
+        };
         collage_open_slot.replace(Some(Rc::new(move |ids| {
             let add_mode_slot = collage_add_mode_slot.clone();
             let close_slot = collage_close_slot.clone();
@@ -3144,6 +3150,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     let collage_editor = collage_editor.clone();
                     let workspace = workspace.clone();
                     let open_edit_from_collage = open_edit_from_collage.clone();
+                    let on_collage_saved = on_collage_saved.clone();
                     move |photos, draft| {
                         while let Some(child) = collage_page.first_child() {
                             collage_page.remove(&child);
@@ -3174,6 +3181,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                             close,
                             draft,
                             open_edit_from_collage.clone(),
+                            on_collage_saved.clone(),
                         );
                         collage_page.append(&editor.root);
                         collage_editor.replace(Some(editor));

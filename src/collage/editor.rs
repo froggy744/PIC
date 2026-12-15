@@ -249,6 +249,7 @@ pub fn build(
     on_close: Rc<dyn Fn()>,
     draft: Option<super::model::CollageDraft>,
     on_edit_photo: Rc<dyn Fn(i64)>,
+    on_saved: Rc<dyn Fn()>,
 ) -> CollageEditor {
     let display = gtk::prelude::WidgetExt::display(parent);
     if !COLLAGE_CSS_INSTALLED.with(Cell::get) {
@@ -926,7 +927,12 @@ pub fn build(
         let parent = parent.clone();
         let saved_photo_id = saved_photo_id.clone();
         export.connect_clicked(move |_| {
-            choose_export_path(&parent, project.clone(), saved_photo_id.clone())
+            choose_export_path(
+                &parent,
+                project.clone(),
+                saved_photo_id.clone(),
+                on_saved.clone(),
+            )
         });
     }
     add_photos.connect_clicked(move |_| on_add_photos());
@@ -1915,6 +1921,7 @@ mod sizing_tests {
             Rc::new(|| {}),
             None,
             Rc::new(|_| {}),
+            Rc::new(|| {}),
         );
         editor.project.borrow_mut().items = (0..9)
             .map(|i| CollageItem {
@@ -2163,6 +2170,7 @@ fn choose_export_path(
     window: &gtk::Window,
     project: Rc<RefCell<CollageProject>>,
     saved_photo_id: Rc<Cell<Option<i64>>>,
+    on_saved: Rc<dyn Fn()>,
 ) {
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
     content.set_spacing(12);
@@ -2290,17 +2298,26 @@ fn choose_export_path(
                 },
                 jpeg_quality: choice.jpeg_quality,
             };
-            choose_export_destination(&window, project.clone(), options, saved_photo_id.clone());
+            choose_export_destination(
+                &window,
+                project.clone(),
+                options,
+                saved_photo_id.clone(),
+                on_saved.clone(),
+            );
         });
     }
     dialog.present(Some(window));
 }
 
+/// `on_saved` runs once the collage is saved and in the library, so the
+/// window can recount what a new History item changes.
 fn choose_export_destination(
     window: &gtk::Window,
     project: Rc<RefCell<CollageProject>>,
     options: super::render::ExportOptions,
     saved_photo_id: Rc<Cell<Option<i64>>>,
+    on_saved: Rc<dyn Fn()>,
 ) {
     let extension = match options.format {
         super::render::ExportFormat::Jpeg => "jpg",
@@ -2336,6 +2353,7 @@ fn choose_export_destination(
     let retry_project = project.clone();
     let retry_options = options;
     let retry_saved_photo_id = saved_photo_id.clone();
+    let retry_on_saved = on_saved.clone();
     let on_selected = Rc::new(move |path: std::path::PathBuf, confirmed_replace| {
         let project = project.borrow().clone();
         let photo_id = saved_photo_id.get();
@@ -2381,6 +2399,8 @@ fn choose_export_destination(
         let saved_photo_id = saved_photo_id.clone();
         let retry_project = retry_project.clone();
         let retry_saved_photo_id = retry_saved_photo_id.clone();
+        let on_saved = on_saved.clone();
+        let retry_on_saved = retry_on_saved.clone();
         glib::timeout_add_local(Duration::from_millis(50), move || {
             let finished = done.load(std::sync::atomic::Ordering::Relaxed).min(total);
             bar.set_fraction(finished as f64 / total.max(1) as f64);
@@ -2392,6 +2412,7 @@ fn choose_export_destination(
             match receiver.try_recv() {
                 Ok(Ok(id)) => {
                     saved_photo_id.set(Some(id));
+                    on_saved();
                     progress.force_close();
                     let dialog = adw::AlertDialog::builder()
                         .heading("Collage exported")
@@ -2445,12 +2466,14 @@ fn choose_export_destination(
                     let retry_window = window.clone();
                     let retry_project = retry_project.clone();
                     let retry_saved_photo_id = retry_saved_photo_id.clone();
+                    let retry_on_saved = retry_on_saved.clone();
                     dialog.connect_response(Some("choose-another"), move |_, _| {
                         choose_export_destination(
                             &retry_window,
                             retry_project.clone(),
                             retry_options,
                             retry_saved_photo_id.clone(),
+                            retry_on_saved.clone(),
                         );
                     });
                     dialog.present(Some(&window));
@@ -2744,6 +2767,7 @@ mod command_display_tests {
             Rc::new(|| {}),
             None,
             Rc::new(|_| {}),
+            Rc::new(|| {}),
         );
         editor.project.borrow_mut().items = (0..7)
             .map(|i| CollageItem {
@@ -2827,6 +2851,7 @@ mod command_display_tests {
             Rc::new(|| {}),
             None,
             Rc::new(|_| {}),
+            Rc::new(|| {}),
         );
         window.set_child(Some(&editor.root));
         window.present();

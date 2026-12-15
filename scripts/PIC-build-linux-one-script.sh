@@ -1145,6 +1145,18 @@ build_appimage() {
     local linuxdeploy app_work appdir desktop staging_icon output_name deployed_bin real_bin resource_root app_icon_dir
     local svg_loader glycin_svg pixbuf_query deployed_svg_loader deployed_pixbuf_query
     local -a linuxdeploy_args
+    # libmount and libblkid always come from the host (util-linux; every
+    # systemd distro has them, and the bundled GLib needs only MOUNT_2.26).
+    # The build host's older libmount watches /run/mount/utab.lock, which
+    # newer hosts such as Fedora 44 make root-only: GLib's mount monitor then
+    # fails ("Error creating IO channel for /proc/self/mountinfo: Permission
+    # denied") and PIC never sees a drive being mounted, so its folders stay
+    # unavailable. Excluded as a pair so host libmount gets its own libblkid.
+    # Every linuxdeploy pass must carry these, or a later pass bundles them.
+    local -a host_only_libraries=(
+        --exclude-library 'libmount.so*'
+        --exclude-library 'libblkid.so*'
+    )
     if ! linuxdeploy="$(linuxdeploy_path)"; then
         return 1
     fi
@@ -1185,6 +1197,7 @@ build_appimage() {
     log "Creating AppDir with linuxdeploy"
     linuxdeploy_args=(
         --appdir "$appdir"
+        "${host_only_libraries[@]}"
         --executable "$NATIVE_BIN"
         --desktop-file "$desktop"
         --icon-file "$staging_icon"
@@ -1207,6 +1220,7 @@ build_appimage() {
         chmod +x "$deployed_pixbuf_query"
         APPIMAGE_EXTRACT_AND_RUN=1 "$linuxdeploy" \
             --appdir "$appdir" \
+            "${host_only_libraries[@]}" \
             --deploy-deps-only "$deployed_pixbuf_query"
         [[ -x "$deployed_pixbuf_query" ]] || \
             die "GdkPixbuf loader-cache helper was not staged correctly."
@@ -1274,6 +1288,7 @@ build_appimage() {
     cp -f "$dconf_module" "$appdir/usr/lib/gio/modules/libdconfsettings.so"
     APPIMAGE_EXTRACT_AND_RUN=1 "$linuxdeploy" \
         --appdir "$appdir" \
+        "${host_only_libraries[@]}" \
         --deploy-deps-only "$appdir/usr/lib/gio/modules/libdconfsettings.so"
     ok "Bundled GLib dconf settings backend: $dconf_module"
 
@@ -1308,6 +1323,12 @@ build_appimage() {
         ok "Bundled libselinux runtime"
     fi
 
+    if find "$appdir" \( -type f -o -type l \) \( -name 'libmount.so*' -o -name 'libblkid.so*' \) \
+        -print -quit | grep -q .; then
+        die "AppImage bundles libmount/libblkid; they must come from the host (see host_only_libraries)"
+    fi
+    ok "libmount and libblkid left to the host"
+
     log "Writing AppImage: $DIST_DIR/$output_name"
     (
         cd "$DIST_DIR"
@@ -1315,7 +1336,7 @@ build_appimage() {
         LDAI_OUTPUT="$output_name" \
         LDAI_NO_APPSTREAM=1 \
         APPIMAGE_EXTRACT_AND_RUN=1 \
-            "$linuxdeploy" --appdir "$appdir" --output appimage
+            "$linuxdeploy" --appdir "$appdir" "${host_only_libraries[@]}" --output appimage
     )
     [[ -s "$DIST_DIR/$output_name" ]] || return 1
     chmod +x "$DIST_DIR/$output_name"

@@ -101,6 +101,7 @@ struct Plan {
     wb: [f32; 3],
     exposure: f32,
     shadow_lift: f32,
+    backlight: f32,
     contrast: f32,
     portrait_guard: bool,
 }
@@ -239,6 +240,7 @@ impl Plan {
             wb: [1.0; 3],
             exposure: 1.0,
             shadow_lift: 0.0,
+            backlight: 0.0,
             contrast: 0.0,
             portrait_guard: stats.portrait_signal,
         };
@@ -337,6 +339,13 @@ fn map_luminance(y: f32, plan: Plan) -> f32 {
         let shadow_mask = 1.0 - smoothstep(0.22, 0.36, y);
         mapped += plan.shadow_lift * black_protect * shadow_mask;
     }
+    if plan.backlight > 0.0 && y < 0.39 {
+        // Anchor black and the midtones. At strength 3 the minimum slope
+        // of y + 3y(1-y/k)^3 is 0.25, so texture keeps its tonal ordering.
+        let toe = smoothstep(0.01, 0.055, y);
+        let lift = plan.backlight * toe * y * (1.0 - y / 0.39).powi(3);
+        mapped = mapped.max(y + lift);
+    }
     if plan.contrast > 0.0 {
         mapped += plan.contrast * 4.0 * (mapped - 0.5) * mapped * (1.0 - mapped);
     }
@@ -349,8 +358,20 @@ fn map_luminance(y: f32, plan: Plan) -> f32 {
 /// Apply all enabled automatic edits together from one set of source statistics.
 /// Auto adjustments are always recomputed from the *unedited* decoded frame;
 /// they are not baked into the photo, and toggles preserve alpha and dimensions.
-pub fn apply<T: ToneSample>(image: &mut ToneImage<T>, color: bool, contrast: bool, brightness: bool)
+pub(super) fn enhance<T: ToneSample>(image: &mut ToneImage<T>, legacy: bool)
 where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
+    apply_version(image, true, true, true, !legacy);
+}
+
+fn apply_version<T: ToneSample>(
+    image: &mut ToneImage<T>,
+    color: bool,
+    contrast: bool,
+    brightness: bool,
+    recover_backlight: bool,
+) where
     Rgba<T>: image::Pixel<Subpixel = T>,
 {
     if !(color || contrast || brightness) {
@@ -359,11 +380,31 @@ where
     let Some(stats) = Analysis::measure(image) else {
         return;
     };
-    let plan = Plan::estimate(stats, color, contrast, brightness);
+    let mut plan = Plan::estimate(stats, color, contrast, brightness);
+    if brightness && recover_backlight {
+        // A bright sky can put the median above the ordinary shadow trigger.
+        // Require substantial dark and bright areas in separate grid cells.
+        let occupied = |bright: bool| {
+            stats
+                .regions
+                .iter()
+                .filter(|r| {
+                    let count = if bright { r.bright } else { r.dark };
+                    r.pixels >= 4 && count > r.pixels / 2
+                })
+                .count()
+        };
+        if occupied(false) >= 2 && occupied(true) >= 2 {
+            plan.backlight = 3.0
+                * smoothstep(0.72, 0.94, stats.p88)
+                * (1.0 - smoothstep(0.10, 0.18, stats.p12))
+                * smoothstep(0.22, 0.36, stats.p50);
+        }
+    }
     let issues = score_challenges(&stats);
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
-            "PIC_EDIT_AUTO_ENGINE samples={} p12={:.3} p50={:.3} p88={:.3} p99={:.3} exposure={:.3} shadows={:.3} contrast={:.3} portrait={} wb={:?} challenges=shadow:{:.2},exposure:{:.2},highlights:{:.2},contrast:{:.2},cast:{:.2},confidence:{:.2}",
+            "PIC_EDIT_AUTO_ENGINE samples={} p12={:.3} p50={:.3} p88={:.3} p99={:.3} exposure={:.3} shadows={:.3} backlight={:.3} contrast={:.3} portrait={} wb={:?} challenges=shadow:{:.2},exposure:{:.2},highlights:{:.2},contrast:{:.2},cast:{:.2},confidence:{:.2}",
             stats.samples,
             stats.p12,
             stats.p50,
@@ -371,6 +412,7 @@ where
             stats.p99,
             plan.exposure,
             plan.shadow_lift,
+            plan.backlight,
             plan.contrast,
             plan.portrait_guard,
             plan.wb,
@@ -431,6 +473,10 @@ where
 mod tests {
     use super::*;
     use image::Rgba;
+
+    fn apply(image: &mut RgbaImage, color: bool, contrast: bool, brightness: bool) {
+        apply_version(image, color, contrast, brightness, true);
+    }
 
     #[test]
     fn neutral_midgray_is_stable_and_alpha_survives() {

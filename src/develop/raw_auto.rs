@@ -208,6 +208,11 @@ fn raw_auto_comparison() -> anyhow::Result<()> {
             .save(output.join(format!("{id}-{label}.png")))?;
             Ok(())
         };
+        if let Ok(saved) = std::env::var("PIC_TEST_EDIT_RECIPE") {
+            let saved = EditRecipe::decode(&saved);
+            anyhow::ensure!(saved.scene2_settings(true).is_some(), "expected Scene2");
+            capture("saved", &saved)?;
+        }
         capture("candidate", &recipe)?;
         recipe.vibrance = 0.;
         capture("tone", &recipe)?;

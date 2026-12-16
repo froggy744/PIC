@@ -1011,6 +1011,8 @@ pub struct EditRecipe {
     pub auto_color: bool,
     pub auto_brightness: bool,
     pub auto_enhance: bool,
+    /// Preserve the rendering of saved Auto Enhance edits until re-enabled.
+    pub legacy_auto_enhance: bool,
     pub black_white: bool,
     pub sepia: bool,
     pub filter: super::filters::FilterPreset,
@@ -1057,6 +1059,7 @@ impl Default for EditRecipe {
             auto_color: false,
             auto_brightness: false,
             auto_enhance: false,
+            legacy_auto_enhance: false,
             black_white: false,
             sepia: false,
             filter: super::filters::FilterPreset::None,
@@ -1083,6 +1086,7 @@ impl EditRecipe {
         // A stored edit without a process key predates candidate 45: it
         // keeps the process it was made with.
         recipe.raw_process = crate::develop::RawProcess::Legacy1;
+        let mut backlight_recovery = false;
         for part in value.split('|') {
             let Some((key, value)) = part.split_once('=') else {
                 continue;
@@ -1121,6 +1125,7 @@ impl EditRecipe {
                 "autocolor" => recipe.auto_color = flag(),
                 "autobrightness" => recipe.auto_brightness = flag(),
                 "autoenhance" => recipe.auto_enhance = flag(),
+                "enhanceproc" => backlight_recovery = value == "2",
                 "bw" => recipe.black_white = flag(),
                 "sepia" => recipe.sepia = flag(),
                 "filter" => recipe.filter = super::filters::FilterPreset::decode(value),
@@ -1141,6 +1146,7 @@ impl EditRecipe {
                 _ => {}
             }
         }
+        recipe.legacy_auto_enhance = recipe.auto_enhance && !backlight_recovery;
         recipe
     }
 
@@ -1203,6 +1209,9 @@ impl EditRecipe {
         if !self.drawings.is_empty() {
             encoded.push_str("|dr=");
             encoded.push_str(&encode_draw(&self.drawings));
+        }
+        if self.auto_enhance && !self.legacy_auto_enhance {
+            encoded.push_str("|enhanceproc=2");
         }
         if let Some(key) = self.raw_process.key() {
             encoded.push_str("|rawproc=");

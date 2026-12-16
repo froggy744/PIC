@@ -773,7 +773,7 @@ where
             apply_auto_brightness(&mut image);
         }
         if recipe.auto_enhance {
-            super::auto_develop::apply(&mut image, true, true, true);
+            super::auto_develop::enhance(&mut image, recipe.legacy_auto_enhance);
         }
         if let Some(original) = before_auto {
             blend_filter_amount(&mut image, &original, filter_amount);
@@ -2003,6 +2003,32 @@ mod tests {
             );
         }
         assert!((drawings[0].width - original[0].width).abs() < 0.0001);
+    }
+
+    #[test]
+    fn auto_enhance_backlit_foreground_survives_a_bright_median() {
+        // A backlit rider with a bright sky and a middle-grey horizon.
+        let source = RgbaImage::from_fn(128, 128, |x, y| {
+            let level = match y {
+                0..=31 => 245,
+                32..=95 => 100,
+                _ => x as u8 / 3,
+            };
+            Rgba([level, level, level, 255])
+        });
+        let recipe = EditRecipe {
+            auto_enhance: true,
+            ..Default::default()
+        };
+        let result = apply_recipe(source.clone(), &recipe);
+        assert!(result.get_pixel(63, 110)[0] >= 40, "bring out the rider");
+        assert_eq!(result.get_pixel(0, 110)[0], 0);
+        assert_eq!(result.get_pixel(0, 60)[0], 100);
+        assert_eq!(result.get_pixel(0, 10)[0], 245);
+        let reopened = EditRecipe::decode(&recipe.encode());
+        assert_eq!(result, apply_recipe(source.clone(), &reopened));
+        let old = EditRecipe::decode("v=1|autoenhance=1|rawproc=2");
+        assert_eq!(apply_recipe(source.clone(), &old), source);
     }
 
     #[test]

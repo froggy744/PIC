@@ -2286,7 +2286,10 @@ pub fn build(
         syncing.clone(),
         queue_preview.clone(),
         update_history_buttons.clone(),
-        |r, v| r.auto_enhance = v,
+        |r, v| {
+            r.auto_enhance = v;
+            r.legacy_auto_enhance = false;
+        },
     );
     {
         let session = session.clone();

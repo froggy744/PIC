@@ -122,3 +122,38 @@ Probes ruled out along the way (zoom 100, idle machine): skipping the unload alo
 ## Higher refresh rates
 
 See [240HZ.md](240HZ.md) for what to re-measure and where time remains for a 240 Hz target.
+
+## Real-world checks after the fixes (2026-12-16, HEAD `11d6fadf`)
+
+**Visual (Xvfb, old build `4c581c02` against new):**
+- Honeycomb zoom 219: 0.26 % of pixels differ, only antialiased hexagon edges. Gap width and colour unchanged.
+- All Photos Grid zoom 100, frozen 1.2 s after a scripted scroll: every tile shows the same photo in both
+  builds. No blanks and no leftover stand-ins.
+
+**Fast flicks (36 wheel notches/s, Walk):**
+
+| View | fps | Missed |
+|---|---:|---:|
+| All Photos Honeycomb 219, Photo Wall 219 | 117–118 | 2.6 % |
+| All Photos Grid 100 / 219 | 109 / 103 | 12 % / 17 % |
+| Folder Grid 100 | 108 | 13 % |
+| All Photos Masonry 219 | 104 | 22 % |
+| Folder Masonry 100 | 94 | 26 % |
+
+**Large library (4TBP, 212,932 photos over NFS):** All Photos Grid 219 112 fps (2.2 % missed), the same at
+36 notches/s 119 fps (1.8 %), Folder Grid 117 fps (2.5 %). Library size is not a factor.
+
+**Cold thumbnail cache (empty `XDG_CACHE_HOME`, NEF originals on USB):** Folder Grid 219 112 fps (7 %),
+All Photos Grid 219 101 fps (19 %, one 83 ms frame) while thumbnails generate.
+
+**Release build** (`cargo run --release`): within a few fps of debug for the same cases (Folder Masonry
+fast flick 95 against 94, All Photos Grid 111/106 against 109/103). The remaining cost is GTK style, layout and GPU
+work, not PIC's Rust code.
+
+**Masonry under fast flicks (open):** GTK marks show twice Grid's CSS validation (p95 6.2 ms against 2.2 ms)
+and update phase (p95 9.9 against 4.9). Ruled out: re-parenting recycled tiles. Keeping pooled tiles parented
+and hidden gave 97 then 78 fps against 95, so it was discarded. PIC-side signals in the stack samples: GObject
+property reads through the `Properties`-derived getters (~3 %, every `photo.id()`/`path()` goes through
+`ObjectExt::property`) and `SectionedFolderView::refresh` (~2.7 %). Neither is large enough alone. Next step if
+this matters: find which style changes Masonry makes per frame (`GTK_DEBUG=css`/style-change tracing on one
+recycled tile).

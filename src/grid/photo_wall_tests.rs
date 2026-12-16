@@ -161,6 +161,44 @@ fn grid_scrub_settle_preserves_loaded_thumbnail_after_ram_eviction() {
         picture.paintable().is_none(),
         "settle retained a different photo's thumbnail"
     );
+
+    // Wheel scrolling rebinds tiles like a scrub does: the previous picture
+    // stays as a stand-in (blanking and restoring every tile restyled it and
+    // cost a third of the frame rate), and the settle removes it.
+    let next_paintable: gtk::gdk::Paintable = gtk::gdk::MemoryTexture::new(
+        40,
+        30,
+        gtk::gdk::MemoryFormat::R8g8b8a8,
+        &glib::Bytes::from_owned(vec![64_u8; 40 * 30 * 4]),
+        40 * 4,
+    )
+    .upcast();
+    folder_thumbnail_cache_insert(
+        photo_presentation_key(&next).unwrap(),
+        next_paintable.clone(),
+    );
+    assert!(gallery.refresh_visible_grid_tiles() > 0);
+    assert_eq!(picture.paintable().as_ref(), Some(&next_paintable));
+    let wheel = glib::Object::builder::<PhotoObject>()
+        .property("id", 93_i64)
+        .property("path", "/virtual/wheel-next.jpg")
+        .property("original-available", false)
+        .build();
+    wheel.set_cached_thumbnail_path("/virtual/wheel-next-thumb.jpg");
+    crate::grid::set_gallery_scrolling(true);
+    tile.bind_photo(&wheel);
+    assert_eq!(
+        picture.paintable().as_ref(),
+        Some(&next_paintable),
+        "wheel scrolling blanked a rebound tile"
+    );
+    assert!(!picture.has_css_class("missing-thumbnail"));
+    crate::grid::set_gallery_scrolling(false);
+    assert!(gallery.refresh_visible_grid_tiles() > 0);
+    assert!(
+        picture.paintable().is_none(),
+        "settle retained a different photo's thumbnail after wheel scrolling"
+    );
     window.close();
 }
 

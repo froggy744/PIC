@@ -14,8 +14,16 @@ fn grid_zoom_animation_active() -> bool {
     GRID_ZOOM_ANIMATION_ACTIVE.with(Cell::get)
 }
 
+/// Whether a recycled tile keeps its previous picture as a stand-in until its
+/// own thumbnail arrives, instead of blanking to the placeholder.
+///
+/// Wheel scrolling counts as motion too: blanking every rebound All Photos
+/// tile and restoring it a moment later toggled CSS on each one, and the
+/// style revalidation held a zoomed-out grid to ~79 fps on a 120 Hz display
+/// (~115 fps with stand-ins). The All Photos settle clears any stand-in that
+/// did not receive its own thumbnail (`refresh_visible_grid_tiles`).
 fn preserve_grid_paintable_during_motion() -> bool {
-    grid_scrub_active() || grid_zoom_animation_active()
+    grid_scrub_active() || grid_zoom_animation_active() || gallery_scrolling()
 }
 
 fn photo_presentation_key(photo: &PhotoObject) -> Option<String> {
@@ -1479,8 +1487,8 @@ impl SquareTile {
             return true;
         }
 
-        // During a direct scrollbar scrub GTK can recycle the same handful of
-        // GridView cells hundreds of times per second. Keep the previous
+        // During scrolling (wheel or a direct scrollbar scrub) GTK can recycle
+        // the same handful of GridView cells hundreds of times per second. Keep the previous
         // paintable as a transient visual backstop instead of flashing the
         // empty template on every rebind. The correct thumbnail replaces it
         // atomically when the worker completion arrives. Once scrubbing

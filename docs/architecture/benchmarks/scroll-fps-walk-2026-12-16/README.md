@@ -101,3 +101,20 @@ more than it saves. With the border pass gone, that is no longer true. `cached_m
 |---|---:|---:|
 | 100 | 42.0 fps | 101.1 fps (cold 90, warm 115) |
 | 219 | 115.6 fps | 116.3 fps |
+
+## Fix: All Photos keeps stand-ins while the wheel scrolls
+
+Cause (sysprof GTK marks + stack samples): late frames were GTK CSS revalidation, not PIC CPU time.
+During wheel scrolling, each rebound All Photos tile whose thumbnail was not in RAM was blanked: paintable
+cleared, `missing-thumbnail` class added and the placeholder shown, then all undone when the thumbnail arrived.
+A scrollbar scrub already kept the previous picture as a stand-in. `preserve_grid_paintable_during_motion` now also
+covers wheel scrolling (`gallery_scrolling()`). The All Photos settle (`refresh_visible_grid_tiles`) still clears any
+stand-in that did not get its own thumbnail.
+
+Probes ruled out along the way (zoom 100, idle machine): skipping the unload alone 81 fps, skipping badge refresh
+78 fps, skipping the async request 85 fps. The Folder fast bind gave 104 fps.
+
+| All Photos Grid | Before | After |
+|---|---:|---:|
+| zoom 100 | 79.1 fps (51 % missed) | 115.5 fps (4.9 % missed) |
+| zoom 350 | 109.4 fps (12 % missed) | 117.3 fps (2.6 % missed) |

@@ -1,5 +1,4 @@
 """Exercise package staging with actual tracked-layout icons and fake build tools."""
-import json
 import os
 from pathlib import Path
 import shutil
@@ -11,29 +10,33 @@ import xml.etree.ElementTree as ET
 ROOT=Path(__file__).resolve().parents[2]
 
 class PackageIcons(unittest.TestCase):
-    def test_deb_and_rpm_include_tracked_icons(self):
-        for kind in ('deb','rpm'):
-            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
-                root=Path(tmp)/'checkout with spaces'
-                (root/'scripts').mkdir(parents=True)
-                shutil.copy2(ROOT/f'scripts/build-{kind}.sh',root/f'scripts/build-{kind}.sh')
-                (root/'Cargo.toml').touch()
-                (root/'target/release').mkdir(parents=True)
-                binary=root/'target/release/pic-rs';binary.write_text('#!/bin/sh\nexit 0\n');binary.chmod(0o755)
-                (root/'icon').mkdir()
-                (root/'icon/pic-48.png').write_bytes(b'test-png')
-                tools=Path(tmp)/'tools';tools.mkdir()
-                cargo=tools/'cargo'
-                metadata={'packages':[{'id':'pic','name':'pic-rs','version':'1.0.0','targets':[{'name':'pic-rs','kind':['bin']}]}]}
-                cargo.write_text('#!/bin/sh\nif [ "$1" = metadata ]; then\ncat <<\'JSON\'\n'+json.dumps(metadata)+'\nJSON\nfi\n');cargo.chmod(0o755)
-                for name in ('dpkg-deb','ldd'):
-                    p=tools/name;p.write_text('#!/bin/sh\nexit 0\n');p.chmod(0o755)
-                p=tools/'rpmbuild';p.write_text('#!/bin/sh\nmkdir -p "$TEST_REPO/target/rpmbuild/RPMS"\ntouch "$TEST_REPO/target/rpmbuild/RPMS/pic.rpm"\n');p.chmod(0o755)
-                env=dict(os.environ,PATH=f'{tools}:/usr/bin:/bin',TEST_REPO=str(root))
-                result=subprocess.run(['bash',str(root/f'scripts/build-{kind}.sh')],cwd=tmp,env=env,text=True,capture_output=True)
-                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-                payload=root/('target/package-deb' if kind=='deb' else 'target/rpmbuild/SOURCES/payload')
-                self.assertEqual((payload/'usr/share/icons/hicolor/48x48/apps/io.github.froggy744.PIC.png').read_bytes(),b'test-png')
+    def test_native_packages_install_the_appimage_icon(self):
+        """deb, rpm and Arch packages install the AppImage's hicolor app icon."""
+        app_id='io.github.froggy744.PIC'
+        icon=f'usr/share/icons/hicolor/256x256/apps/{app_id}.png'
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp=Path(tmp);tools=tmp/'tools';tools.mkdir();out=tmp/'out';out.mkdir()
+            tree={'usr/bin/pic-rs':'','usr/libexec/pic-rs':'','usr/share/pic-rs/themes/.keep':'',
+                  'usr/share/pic-rs/images/.keep':'',f'usr/share/applications/{app_id}.desktop':'',
+                  f'usr/share/metainfo/{app_id}.metainfo.xml':'','usr/lib/.keep':'',icon:'test-png'}
+            unpack=''.join(f'mkdir -p "squashfs-root/{Path(path).parent}"\nprintf %s "{body}" > "squashfs-root/{path}"\n'
+                           for path,body in tree.items())
+            appimage=tmp/'PIC.AppImage'
+            appimage.write_text('#!/bin/sh\n[ "$1" = --appimage-extract ] || exit 1\n'+unpack);appimage.chmod(0o755)
+            readelf=tools/'readelf'
+            readelf.write_text('#!/bin/sh\ncase "$1" in\n-h) echo "  Machine:                           Advanced Micro Devices X86-64";;\n'
+                               '-VW) echo "  0x0010:   Name: GLIBC_2.34  Flags: none  Version: 2";;\nesac\n');readelf.chmod(0o755)
+            nfpm=tools/'nfpm'
+            nfpm.write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in --config) c=$2; shift;; --packager) p=$2; shift;; esac; shift; done\n'
+                            f'cp "$c" "$TEST_OUT/$p.yaml"\nsrc=$(grep -B1 "dst: /{icon}" "$c" | sed -n \'s/.*src: "\\(.*\\)"/\\1/p\')\n'
+                            'cp "$src" "$TEST_OUT/$p-icon.png"\n');nfpm.chmod(0o755)
+            env=dict(os.environ,PATH=f'{tools}:/usr/bin:/bin',TEST_OUT=str(out),PIC_DIST_DIR=str(tmp/'dist'))
+            result=subprocess.run(['bash',str(ROOT/'scripts/build-native-packages.sh'),'--appimage',str(appimage),'--version','1.0.0'],
+                                  cwd=tmp,env=env,text=True,capture_output=True)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            for packager in ('deb','rpm','archlinux'):
+                with self.subTest(packager=packager):
+                    self.assertEqual((out/f'{packager}-icon.png').read_text(),'test-png')
 
     def test_generator_requires_explicit_artwork(self):
         result=subprocess.run(['bash',str(ROOT/'scripts/generate-icon.sh')],cwd='/tmp',text=True,capture_output=True)

@@ -44,6 +44,32 @@ mod tests {
     }
 
     #[test]
+    fn broad_whites_remain_luminous_after_recovery() {
+        let mut frame = ramp(0.13);
+        for pixel in frame.pixels.iter_mut().step_by(8) {
+            *pixel = frame.as_shot_neutral.map(|v| 4.0 * v);
+        }
+        let recipe = suggest(&frame).unwrap().unwrap();
+        assert!(recipe.highlights < -0.5);
+        let scene =
+            crate::develop::test_camera_render_float(&frame, recipe.scene2_settings(true).unwrap());
+        let result = crate::edit::render::apply_recipe(scene, &recipe.display_stage());
+        assert!(result.get_pixel(0, 0)[1] >= 235);
+    }
+
+    #[test]
+    fn dim_saturated_scene_allows_selective_shadows_without_exposure() {
+        let mut frame = ramp(0.025);
+        for rgb in &mut frame.pixels {
+            rgb[2] *= 0.25;
+        }
+        let recipe = suggest(&frame).unwrap().unwrap();
+        assert_eq!(recipe.exposure, 0.);
+        assert_eq!(recipe.fill_light, 0.);
+        assert!(recipe.shadows > 0. && recipe.shadows <= 0.13);
+    }
+
+    #[test]
     fn raw_auto_exposure() {
         let dark = suggest(&ramp(0.06)).unwrap().unwrap();
         assert!(dark.exposure > 0.0 && dark.exposure <= 2.0);
@@ -111,12 +137,22 @@ pub(crate) fn suggest(frame: &CameraImage) -> anyhow::Result<Option<EditRecipe>>
     // Keep the white endpoint monotonic and avoid lifting already open blacks.
     let pressure = ((bright - 0.80) / 0.19).clamp(0., 1.);
     recipe.highlights = -0.85 * pressure;
+    // Highlights handles sensor recovery. Whites subtracts an equal RGB
+    // offset even from pure white. Keep broad whites (shirts, bright sky)
+    // luminous when they were already present before exposure correction.
+    let white_area = ((hi - 0.90) / 0.08).clamp(0., 1.);
     recipe.whites = -0.66 * pressure;
     // Fill reaches the midtones, Shadows fades earlier. Counterweight
     // their overlap so a backlit subject can gain light without turning
-    // deep shadows grey. No extra lift on flat or strongly coloured scenes.
+    // deep shadows grey. Keep broad fill off in strongly coloured scenes.
     recipe.fill_light = pressure * confidence * ((0.60 - mid) * 1.35).clamp(0., 0.27);
-    recipe.shadows = ((0.145 - dark) * 1.6).clamp(0., 0.20) * confidence - 0.95 * recipe.fill_light;
+    // Colourful clothing can veto exposure across a dim group portrait.
+    // Allow a smaller, masked lift when the median and toe are both dark.
+    // The rendered colour check below still applies to this lift.
+    let dim = ((0.34 - mid) / 0.14).clamp(0., 1.);
+    let shadow_confidence = confidence.max(0.65 * dim);
+    recipe.shadows =
+        ((0.145 - dark) * 1.6).clamp(0., 0.20) * shadow_confidence - 0.95 * recipe.fill_light;
     recipe.blacks = ((0.065 - dark) * 0.85).clamp(-0.08, 0.09);
     recipe.contrast = -0.15 * pressure;
     let recovered =
@@ -124,7 +160,7 @@ pub(crate) fn suggest(frame: &CameraImage) -> anyhow::Result<Option<EditRecipe>>
     let (_, _, _, sat) = measure(&recovered);
     // Preserve as-shot WB. Event lighting and skin are not neutral references.
     recipe.vibrance = ((0.40 - sat) * 2.4).clamp(0., 0.48);
-    protect_colour(frame, &samples, &mut recipe)?;
+    protect_colour(frame, &samples, &mut recipe, 0.48 * white_area * pressure)?;
     // Use exactly the same precision in the live editor and after reopening.
     let encoded = recipe.encode();
     Ok((!encoded.is_empty()).then(|| EditRecipe::decode(&encoded)))
@@ -137,6 +173,7 @@ fn protect_colour(
     frame: &CameraImage,
     samples: &[[f32; 3]],
     recipe: &mut EditRecipe,
+    white_restore: f32,
 ) -> anyhow::Result<()> {
     let clipped = |r: &EditRecipe| -> anyhow::Result<f32> {
         let params =
@@ -156,6 +193,18 @@ fn protect_colour(
         Ok(count as f32 / samples.len() as f32)
     };
     let mut risk = clipped(recipe)?;
+    // Bright coloured skies can share the same high percentile as white
+    // clothing. Allow 0.1 percentage point of sampling variation in
+    // colour clipping so isolated pixels cannot veto a broad white area.
+    if white_restore > 0. {
+        let mut trial = recipe.clone();
+        trial.whites += white_restore;
+        let restored = clipped(&trial)?;
+        if restored <= risk + 0.001 {
+            *recipe = trial;
+            risk = restored;
+        }
+    }
     if risk < 0.08 {
         return Ok(());
     }

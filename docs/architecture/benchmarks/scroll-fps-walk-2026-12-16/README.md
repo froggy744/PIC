@@ -91,3 +91,13 @@ not enough.)
 | 350 | 62.4 fps | 106.1 fps |
 
 Zoom 100 stays limited by the live per-tile mask (tiles < 150 px).
+
+## Fix: pre-masked textures at every zoom
+
+Small tiles (< 150 px) kept the live per-tile GSK mask, on the assumption that pre-masking hundreds of tiles costs
+more than it saves. With the border pass gone, that is no longer true. `cached_mask_applies` now covers every zoom.
+
+| Zoom | Before | After |
+|---|---:|---:|
+| 100 | 42.0 fps | 101.1 fps (cold 90, warm 115) |
+| 219 | 115.6 fps | 116.3 fps |

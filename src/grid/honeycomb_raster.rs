@@ -212,16 +212,13 @@ pub(super) fn cached_render_enabled() -> bool {
         .is_some_and(|value| value == "live" || value == "gsk")
 }
 
-/// Smallest tile width that is rendered from a pre-masked texture.
+/// Whether a tile of this width draws from a pre-masked texture.
 ///
-/// A zoomed-out Honeycomb view shows hundreds of tiles at once. Pre-masking
-/// all of them needs one rasterisation and one texture upload per tile, which
-/// costs more than the live mask saves, so the small zoom levels keep the
-/// live path.
-const CACHED_MASK_MIN_TILE_WIDTH: i32 = 150;
-
+/// Every zoom level does: the live path pushes one GSK mask per tile per
+/// frame, which held a fully zoomed-out view (hundreds of tiles) to about
+/// 42 fps on a 120 Hz display, against about 100 fps pre-masked.
 pub(super) fn cached_mask_applies(tile_width: i32) -> bool {
-    cached_render_enabled() && tile_width >= CACHED_MASK_MIN_TILE_WIDTH
+    cached_render_enabled() && tile_width > 0
 }
 
 pub(super) fn set_generation(generation: u64) {

@@ -118,3 +118,7 @@ Probes ruled out along the way (zoom 100, idle machine): skipping the unload alo
 |---|---:|---:|
 | zoom 100 | 79.1 fps (51 % missed) | 115.5 fps (4.9 % missed) |
 | zoom 350 | 109.4 fps (12 % missed) | 117.3 fps (2.6 % missed) |
+
+## Higher refresh rates
+
+See [240HZ.md](240HZ.md) for what to re-measure and where time remains for a 240 Hz target.

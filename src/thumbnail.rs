@@ -580,8 +580,7 @@ mod color;
 #[cfg(test)]
 mod raw_quality;
 mod raw_source;
-#[cfg(test)]
-pub use raw_source::RawFailure;
+pub(crate) use raw_source::RawFailure;
 pub use raw_source::{NoticeSurface, SourceProvenance};
 include!("thumbnail/decoders.rs");
 include!("thumbnail/batch.rs");

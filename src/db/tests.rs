@@ -166,6 +166,32 @@ mod tests {
     }
 
     #[test]
+    fn raw_auto_guarded_writes_and_undo_preserve_newer_edits() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch("INSERT INTO photos(id,path) VALUES (1,'a.nef'),(2,'b.nef')")
+            .unwrap();
+        let a = photo(&c, 1).unwrap().unwrap();
+        let b = photo(&c, 2).unwrap().unwrap();
+        let event = commit_raw_auto(&c, &a, "auto1", None).unwrap().unwrap();
+        assert_eq!(commit_raw_auto(&c, &a, "duplicate", None).unwrap(), None);
+        assert_eq!(
+            commit_raw_auto(&c, &b, "auto2", Some(event)).unwrap(),
+            Some(event)
+        );
+        set_edit_recipe(&c, 1, "manual").unwrap();
+        assert!(!undo_raw_auto(&c, 1, "auto1", event).unwrap());
+        assert!(undo_raw_auto(&c, 2, "auto2", event).unwrap());
+        assert_eq!(photo(&c, 1).unwrap().unwrap().edit_recipe, "manual");
+        assert_eq!(photo(&c, 2).unwrap().unwrap().edit_recipe, "");
+        assert!(commit_raw_auto(&c, &b, "fail", Some(-1)).is_err());
+        assert_eq!(photo(&c, 2).unwrap().unwrap().edit_recipe, "");
+        c.execute_batch("UPDATE photos SET mtime=42 WHERE id=2")
+            .unwrap();
+        assert_eq!(commit_raw_auto(&c, &b, "stale", None).unwrap(), None);
+    }
+
+    #[test]
     fn history_records_only_changed_commits_and_reorders_unique_items() {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(SCHEMA).unwrap();

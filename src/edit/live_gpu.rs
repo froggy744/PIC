@@ -4045,6 +4045,10 @@ mod tests {
         let cases = [
             ("tone", tone.clone()),
             (
+                "RAW Auto",
+                crate::develop::raw_auto::suggest(&frame).unwrap().unwrap(),
+            ),
+            (
                 "tone+sharpen",
                 EditRecipe {
                     sharpen: 0.6,

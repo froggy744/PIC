@@ -11,6 +11,7 @@ mod legacy;
 mod look;
 mod pixel;
 mod profile;
+pub(crate) mod raw_auto;
 mod sensor;
 
 pub use sensor::UnsupportedLayout;

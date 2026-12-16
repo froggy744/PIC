@@ -25,6 +25,7 @@ pub struct EditEditor {
     /// The preview worker and its full-size base frames: the thread ends
     /// and the frames are freed when the editor drops.
     preview_worker: PreviewWorker,
+    raw_auto_stop: Arc<std::sync::atomic::AtomicBool>,
     preview_base_cache: Arc<Mutex<Vec<PreviewBase>>>,
     /// Closure slots that close `Rc` cycles (a panel's sync closure reaches
     /// `sync_controls`, which reads the slot); emptied on drop.
@@ -53,6 +54,8 @@ pub struct EditEditor {
 
 impl Drop for EditEditor {
     fn drop(&mut self) {
+        self.raw_auto_stop
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self.preview_worker.borrow_mut().take();
         self.preview_base_cache
             .lock()
@@ -1160,6 +1163,18 @@ pub fn build(
     auto_row.attach(&auto_color, 0, 1, 1, 1);
     auto_row.attach(&auto_brightness, 1, 1, 1, 1);
     filters_box.append(&auto_row);
+    let raw_auto = gtk::Button::with_label("RAW Auto");
+    raw_auto.set_tooltip_text(Some(
+        "Set editable sliders from the original sensor data. Available on unedited RAW photos.",
+    ));
+    raw_auto.set_visible(crate::image_format::uses(
+        &photo.path(),
+        crate::image_format::DecoderKind::Raw,
+    ));
+    editor_neutral_button(&raw_auto);
+    auto_row.attach(&raw_auto, 0, 2, 2, 1);
+    let analyzing = Rc::new(Cell::new(false));
+    let raw_auto_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     // Consistent with preset intensity controls: 100% is the existing full
     // look, 0% leaves the creative filter unapplied. Manual tools stay intact.
@@ -2032,10 +2047,20 @@ pub fn build(
         // follows the recipe.
         let session = session.clone();
         let row = use_current_raw_row.clone();
+        let auto_button = raw_auto.downgrade();
+        let stop = raw_auto_stop.clone();
+        let analyzing = analyzing.clone();
         let is_raw =
             crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw);
         Rc::new(move || {
             update_history();
+            if let Some(button) = auto_button.upgrade() {
+                let unedited = session.borrow().recipe.is_default();
+                if analyzing.get() && !unedited {
+                    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                button.set_sensitive(!analyzing.get() && unedited);
+            }
             row.set_visible(
                 session
                     .borrow()
@@ -2517,6 +2542,73 @@ pub fn build(
             sync_controls();
             update_history_buttons();
             queue_preview();
+        });
+    }
+
+    {
+        let session = session.clone();
+        let sync = sync_controls.clone();
+        let refresh = update_history_buttons.clone();
+        let preview = queue_preview.clone();
+        let photo = photo.clone();
+        let status = status.clone();
+        let stop = raw_auto_stop.clone();
+        raw_auto.connect_clicked(move |button| {
+            use std::sync::atomic::Ordering;
+            if analyzing.get()
+                || !session.borrow().recipe.is_default()
+                || session.borrow().action_active()
+            {
+                return;
+            }
+            stop.store(false, Ordering::Relaxed);
+            analyzing.set(true);
+            button.set_label("Analysing RAW…");
+            button.set_sensitive(false);
+            let button = button.downgrade();
+            let session = session.clone();
+            let sync = sync.clone();
+            let refresh = refresh.clone();
+            let preview = preview.clone();
+            let photo = photo.clone();
+            let status = status.clone();
+            let analyzing = analyzing.clone();
+            let stop = stop.clone();
+            let path = photo.path();
+            let saved = photo.edit_recipe();
+            glib::spawn_future_local(async move {
+                use crate::develop::raw_auto::{analyze, Outcome};
+                let result = analyze(path.clone(), stop.clone()).await;
+                let Some(button) = button.upgrade() else {
+                    return;
+                };
+                analyzing.set(false);
+                button.set_label("RAW Auto");
+                refresh();
+                // A redraw or zoom can advance the preview generation without
+                // changing the edit. Only an edit or closed session cancels us.
+                if stop.load(Ordering::Relaxed)
+                    || photo.path() != path
+                    || photo.edit_recipe() != saved
+                    || !session.borrow().recipe.is_default()
+                    || session.borrow().action_active()
+                {
+                    return;
+                }
+                let message = match result {
+                    Ok(Outcome::Ready(recipe)) => {
+                        session.borrow_mut().replace(*recipe);
+                        sync();
+                        refresh();
+                        preview();
+                        return;
+                    }
+                    Ok(Outcome::Skip(reason)) => reason.to_string(),
+                    Err(error) => format!("RAW Auto failed: {error}"),
+                };
+                status.set_text(&message);
+                status.set_visible(true);
+            });
         });
     }
 
@@ -3761,6 +3853,7 @@ pub fn build(
     }
 
     EditEditor {
+        raw_auto_stop,
         root,
         _full_resolution: crate::full_resolution::FullResolutionUse::acquire(),
         preview_worker,

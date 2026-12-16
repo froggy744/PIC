@@ -262,3 +262,54 @@ fn save_collage_project_inner(
     transaction.commit()?;
     Ok(id)
 }
+
+/// An Auto result can arrive after an edit, rescan, rename or move to Trash.
+/// Claim the unchanged row and record its History event atomically.
+pub(crate) fn commit_raw_auto(
+    connection: &Connection,
+    source: &Photo,
+    recipe: &str,
+    event: Option<i64>,
+) -> Result<Option<i64>> {
+    anyhow::ensure!(!recipe.is_empty(), "empty Auto result");
+    let tx = connection.unchecked_transaction()?;
+    if tx.execute(
+        "UPDATE photos SET edit_recipe=?1 WHERE id=?2 AND path=?3 AND mtime IS ?4
+         AND size_bytes IS ?5 AND added_at=?6 AND trashed=0 AND edit_recipe=''",
+        params![
+            recipe,
+            source.id,
+            source.path,
+            source.mtime,
+            source.size_bytes,
+            source.added_at
+        ],
+    )? == 0
+    {
+        return Ok(None);
+    }
+    let id = record_edit(&tx, source.id, "raw_auto", event)?;
+    tx.commit()?;
+    Ok(Some(id))
+}
+
+/// Only the most recent edit from this exact batch can be undone.
+pub(crate) fn undo_raw_auto(
+    connection: &Connection,
+    id: i64,
+    recipe: &str,
+    event: i64,
+) -> Result<bool> {
+    let tx = connection.unchecked_transaction()?;
+    if tx.execute(
+        "UPDATE photos SET edit_recipe='' WHERE id=?1 AND trashed=0 AND edit_recipe=?2
+         AND EXISTS (SELECT 1 FROM recently_edited WHERE photo_id=?1 AND event_id=?3)",
+        params![id, recipe, event],
+    )? == 0
+    {
+        return Ok(false);
+    }
+    forget_edit_history(&tx, id, None)?;
+    tx.commit()?;
+    Ok(true)
+}

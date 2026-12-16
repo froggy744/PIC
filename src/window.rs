@@ -55,6 +55,7 @@ use photo_sort::{
 };
 mod photo_mark_commands;
 mod photo_marks;
+mod raw_auto;
 pub(crate) fn shutdown_activity_persistence() {
     activity::shutdown_persistence();
 }
@@ -474,6 +475,7 @@ struct PhotoActionContext {
     open_collage: Rc<dyn Fn(Vec<i64>)>,
     open_edit: Rc<dyn Fn(i64)>,
     edit_clipboard: Rc<RefCell<Option<String>>>,
+    raw_auto: Rc<raw_auto::Batch>,
     /// Same pipeline as the info-bar Export button (size + file type + Stop bar).
     /// Export the selection anchored on the given photo.
     export: Rc<dyn Fn(&crate::photo_object::PhotoObject)>,
@@ -516,6 +518,7 @@ impl PhotoActionContext {
             open_collage: Rc::new(|_| {}),
             open_edit: Rc::new(|_| {}),
             edit_clipboard: Rc::new(RefCell::new(None)),
+            raw_auto: Rc::default(),
             export: Rc::new(|_| {}),
             window: glib::WeakRef::new(),
             context_menu_host: Rc::new(RefCell::new(None)),

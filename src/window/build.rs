@@ -461,6 +461,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         open_collage: open_collage.clone(),
         open_edit: open_edit.clone(),
         edit_clipboard: edit_clipboard.clone(),
+        raw_auto: Rc::default(),
         export: export_photos.clone(),
         albums: album_list.clone(),
         window: window.clone().upcast::<gtk::Window>().downgrade(),

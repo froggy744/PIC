@@ -622,6 +622,32 @@ fn show_photo_context_menu(
     let paste_edits = add_action("Paste Edits");
     let paste_overlays = add_action("Paste Text & Overlays Only");
     let reset_edits = add_action("Reset Edits");
+    let raw_auto = add_action("RAW Auto");
+    raw_auto.set_tooltip_text(Some("Adjust unedited RAW photos in the selection"));
+    raw_auto.set_visible(
+        selection_ids.len() > 1
+            || crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw),
+    );
+    raw_auto.set_sensitive(!context.raw_auto.running());
+    let undo_auto = add_action("Undo Last RAW Auto Batch");
+    undo_auto.set_visible(context.raw_auto.can_undo(&context));
+    {
+        let context = context.clone();
+        let ids = selection_ids.clone();
+        let dismiss = dismiss_menu.clone();
+        raw_auto.connect_clicked(move |_| {
+            dismiss();
+            raw_auto::start(&context, ids.clone());
+        });
+    }
+    {
+        let context = context.clone();
+        let dismiss = dismiss_menu.clone();
+        undo_auto.connect_clicked(move |_| {
+            dismiss();
+            raw_auto::undo(&context);
+        });
+    }
     let clicked_recipe = photo.edit_recipe();
     let clicked_is_edited = !crate::edit::EditRecipe::decode(&clicked_recipe).is_default();
     copy_edits.set_sensitive(clicked_is_edited);
@@ -1038,6 +1064,8 @@ fn show_photo_context_menu(
         (Some(&paste_edits), can.recipe),
         (Some(&paste_overlays), can.recipe),
         (Some(&reset_edits), can.recipe),
+        (Some(&raw_auto), can.recipe),
+        (Some(&undo_auto), can.recipe),
         (Some(&favorite), can.marks),
         (open_in_folder.as_ref(), can.open_in_folder),
         (Some(&rename), can.file_operations),
@@ -3328,6 +3356,79 @@ mod photo_actions_tests {
         ACTIVE_PHOTO_MENU
             .with(|active| active.borrow().clone())
             .expect("photo context menu is showing")
+    }
+
+    #[test]
+    #[ignore = "requires GTK and PIC_RAW_BASELINE_INPUT with two distinct supported RAWs"]
+    fn raw_auto_editor_and_batch_agree() {
+        use gtk::prelude::*;
+        gtk::init().unwrap();
+        let paths = std::fs::read_to_string(std::env::var("PIC_RAW_BASELINE_INPUT").unwrap()).unwrap();
+        let c = Rc::new(RefCell::new(
+            rusqlite::Connection::open_in_memory().unwrap(),
+        ));
+        c.borrow().execute_batch(db::SCHEMA).unwrap();
+        for (i, path) in paths.lines().take(2).enumerate() {
+            c.borrow()
+                .execute(
+                    "INSERT INTO photos(id,path) VALUES (?1,?2)",
+                    rusqlite::params![i + 1, path],
+                )
+                .unwrap();
+        }
+        c.borrow().execute_batch("INSERT INTO photos(id,path,edit_recipe) VALUES (3,'edited.nef','manual'),(4,'jpeg.jpg','')").unwrap();
+        let context = PhotoActionContext::for_tests(&c);
+        let recipe = |id| db::photo(&c.borrow(), id).unwrap().unwrap().edit_recipe;
+        let wait = |ready: &dyn Fn() -> bool| {
+            let start = std::time::Instant::now();
+            while !ready() && start.elapsed().as_secs() < 30 {
+                settle_gtk_layout();
+            }
+            assert!(ready());
+        };
+        let activity = context.operation_progress.activity();
+        raw_auto::start(&context, vec![1, 2]);
+        let id = activity.manager().active(&activity.library())[0].id;
+        activity.stop(id);
+        wait(&|| !context.raw_auto.running());
+        assert!(recipe(1).is_empty());
+        raw_auto::start(&context, vec![1, 1, 2, 3, 4]);
+        wait(&|| !context.raw_auto.running());
+        let first = recipe(1);
+        assert!(!first.is_empty() && !recipe(2).is_empty());
+        assert_ne!(first, recipe(2));
+        assert_eq!(recipe(3), "manual");
+        assert!(recipe(4).is_empty());
+        db::set_edit_recipe(&c.borrow(), 2, "changed").unwrap();
+        raw_auto::undo(&context);
+        wait(&|| !context.raw_auto.running());
+        assert!(recipe(1).is_empty());
+        assert_eq!(recipe(2), "changed");
+        let photo =
+            crate::photo_object::PhotoObject::from_photo(&db::photo(&c.borrow(), 1).unwrap().unwrap());
+        let window = gtk::Window::new();
+        let editor = crate::edit::build_editor(
+            &window,
+            c.clone(),
+            photo,
+            Rc::new(|| {}),
+            Rc::new(|_| {}),
+            Rc::new(|_| {}),
+        );
+        window.set_default_size(1400, 900);
+        window.set_child(Some(&editor.root));
+        window.present();
+        wait(&|| editor.preview_ready());
+        let button = find_action(editor.root.upcast_ref(), "RAW Auto").unwrap();
+        assert!(button.is_sensitive());
+        button.emit_clicked();
+        wait(&|| button.label().as_deref() == Some("RAW Auto"));
+        assert!(!button.is_sensitive());
+        find_action(editor.root.upcast_ref(), "Done")
+            .unwrap()
+            .emit_clicked();
+        assert_eq!(first, recipe(1));
+        window.close();
     }
 
     #[test]

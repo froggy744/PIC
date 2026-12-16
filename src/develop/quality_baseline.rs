@@ -327,3 +327,48 @@ fn raw_combined_stage16_native_crop() {
     file.flush().unwrap();
     println!("NATIVE {name} frame={w}x{h} crop={x0},{y0},{x1},{y1}");
 }
+
+/// One local RAW path per line. Preserve manifest order even for unsupported files.
+#[test]
+#[ignore = "private RAW Auto baseline, see scripts/raw-fixtures/RAW-AUTO.md"]
+fn raw_auto_event_baseline() -> anyhow::Result<()> {
+    use crate::develop::{DevelopIntent, DevelopSize};
+    use crate::edit::{model::EditRecipe, render};
+
+    let input = std::fs::read_to_string(std::env::var("PIC_RAW_BASELINE_INPUT")?)?;
+    let output = std::path::PathBuf::from(std::env::var_os("PIC_RAW_BASELINE_OUTPUT").unwrap());
+    std::fs::create_dir(&output)?;
+    let _guard = crate::full_resolution::FullResolutionUse::acquire();
+    let mut status = String::new();
+    for (index, path) in input.lines().enumerate() {
+        let id = index + 1;
+        let recipe = EditRecipe::default();
+        let sensor = crate::thumbnail::decode_scene2_float(
+            path,
+            &recipe.scene2_settings(true).unwrap(),
+            DevelopSize::Half,
+            DevelopIntent::Background,
+            &|| false,
+        )?;
+        let mut auto = recipe.clone();
+        auto.auto_enhance = true;
+        let (source, enhanced) = if let Some(frame) = sensor {
+            let frame = render::RenderFrame::Float(frame);
+            let plain = render::apply_recipe(frame.clone(), &recipe.display_stage());
+            plain.save(output.join(format!("{id}-scene2.png")))?;
+            ("sensor", render::apply_recipe(frame, &auto.display_stage()))
+        } else {
+            let (image, provenance) =
+                render::render_for_export_sourced(path, 0, &auto.encode(), 0, 0, 0)?;
+            anyhow::ensure!(
+                provenance.is_camera_jpeg_fallback(),
+                "unexpected source {id}"
+            );
+            ("fallback", image)
+        };
+        enhanced.save(output.join(format!("{id}-auto.png")))?;
+        status.push_str(&format!("{id},{source}\n"));
+        std::fs::write(output.join("sources.csv"), &status)?;
+    }
+    Ok(())
+}

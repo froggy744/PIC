@@ -11,7 +11,8 @@
 #    - a library whose one local root is on a FUSE drive image (fuse2fs, no
 #      root needed) plus an unreachable NFS share (192.0.2.1, RFC 5737);
 #    - cold start with the drive unmounted: the local root is offline;
-#    - mount: the root comes online; unmount: offline again (mount monitor);
+#    - drive mounted during startup: the root comes online;
+#    - unmount: offline; remount: online again (mount monitor);
 #    - GTK main-loop lag while that happens (org.gtk.Actions round trips);
 #    - no GLib/GIO warnings or criticals, the app still running;
 #    - wayland: GTK renders on a native Wayland surface (default renderer),
@@ -113,9 +114,26 @@ EOF
         step "cold start: unmounted root offline" FAIL "$(grep -m1 'stage=folder_availability' "$log" || echo 'no startup availability trace')"
     fi
 
-    # PIC watches mounts only once its window is built: a drive mounted
-    # earlier is seen at the next mount event (a known startup race, not
-    # what this check measures). Wait for the window, then let it settle.
+    # Each drive change must reach the folders (offline count: the drive's
+    # root plus the dead share; live shares online) within MOUNT_WAIT.
+    # expect_refresh name action expected-offline
+    expect_refresh() {
+        local name="$1" action="$2" expected="$3" n t0
+        n=$(wc -l <"$log"); t0=$(date +%s.%N)
+        mark "$log" "$name"
+        $action
+        if wait_log "$log" "availability_refresh .*offline_folders=$expected$" "$MOUNT_WAIT" "$((n + 1))"; then
+            step "$name" ok "$(elapsed "$t0")"
+        else
+            step "$name" FAIL "no refresh to offline_folders=$expected within ${MOUNT_WAIT} s: $(tail -n +"$((n + 1))" "$log" | grep -m1 availability_refresh | cut -c1-120)"
+        fi
+    }
+    # A drive mounted during startup (right after the first folder read, the
+    # window not built yet) comes online with no later mount event: PIC
+    # watches mounts from the start of window building.
+    expect_refresh "startup mount: root comes online" mount_drive 1
+
+    # Wait for the window, then let it settle.
     if ! wait_log "$log" 'stage=window_present_call' 60 1; then
         step "window presented" FAIL "no window_present_call trace"
     fi
@@ -150,22 +168,6 @@ EOF
     else
         step "probe: dead share offline at startup" FAIL "no root_probe answer for $DEAD_SHARE"
     fi
-    # Each drive change must reach the folders (offline count: the drive's
-    # root plus the dead share; live shares online) within MOUNT_WAIT.
-    # expect_refresh name action expected-offline
-    expect_refresh() {
-        local name="$1" action="$2" expected="$3" n t0
-        n=$(wc -l <"$log"); t0=$(date +%s.%N)
-        mark "$log" "$name"
-        $action
-        if wait_log "$log" "availability_refresh .*offline_folders=$expected$" "$MOUNT_WAIT" "$((n + 1))"; then
-            step "$name" ok "$(elapsed "$t0")"
-        else
-            step "$name" FAIL "no refresh to offline_folders=$expected within ${MOUNT_WAIT} s: $(tail -n +"$((n + 1))" "$log" | grep -m1 availability_refresh | cut -c1-120)"
-        fi
-    }
-    expect_refresh "mount: root comes online" mount_drive 1
-    sleep 1
     expect_refresh "unmount: root goes offline" unmount_drive 2
     sleep 1
     expect_refresh "remount: root comes online again" mount_drive 1

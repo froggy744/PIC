@@ -52,7 +52,7 @@ class AppImageHostCheckTests(unittest.TestCase):
         source = SCRIPT.read_text()
         for step in (
             'cold start: unmounted root offline',
-            'mount: root comes online',
+            'startup mount: root comes online',
             'probe: dead share offline at startup',
             'unmount: root goes offline',
             'remount: root comes online again',

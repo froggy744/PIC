@@ -70,7 +70,7 @@ The native suite requires an active Fedora Wayland session, Vulkan-capable GTK 4
 
 - the **bundle rules** (`scripts/check-appimage.sh`; pass `--release` for an AppImage built by the release workflow);
 - per backend, in a private D-Bus session and HOME: **x11** under Xvfb, **wayland** natively under headless `mutter --no-x11` (no Xwayland to fall back to);
-- a library with one local root on a FUSE drive image (`fuse2fs`, no root needed) and an unreachable NFS share (`192.0.2.1`, RFC 5737): cold start offline (shares are never assumed online before their probe), the dead share reported unreachable from startup (`root_probe`), mount online, unmount offline, remount online, each from PIC's `PICASA_TRACE` lines;
+- a library with one local root on a FUSE drive image (`fuse2fs`, no root needed) and an unreachable NFS share (`192.0.2.1`, RFC 5737): cold start offline (shares are never assumed online before their probe), the dead share reported unreachable from startup (`root_probe`), a drive mounted during startup (right after the first folder read) online with no later mount event, unmount offline, remount online, each from PIC's `PICASA_TRACE` lines;
 - GTK main-loop lag while mounting (round trips of `org.gtk.Actions.List`, answered on the GTK thread; fails above 250 ms);
 - no GLib/GIO warnings (the libmount bug showed as `Error creating IO channel for /proc/self/mountinfo`);
 - on Wayland: GTK's default renderer on a `GdkWaylandToplevel` and its GPU, and the OpenGL renderer through EGL (PIC's editor needs GL).

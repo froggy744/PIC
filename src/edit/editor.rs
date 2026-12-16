@@ -2579,6 +2579,10 @@ pub fn build(
             let stop = stop.clone();
             let path = photo.path();
             let saved = photo.edit_recipe();
+            let source_version = |p: &crate::photo_object::PhotoObject| {
+                (p.id(), p.added_at(), p.mtime(), p.size_bytes())
+            };
+            let version = source_version(&photo);
             glib::spawn_future_local(async move {
                 use crate::develop::raw_auto::{analyze, Outcome};
                 let result = analyze(path.clone(), stop.clone()).await;
@@ -2592,6 +2596,7 @@ pub fn build(
                 // changing the edit. Only an edit or closed session cancels us.
                 if stop.load(Ordering::Relaxed)
                     || photo.path() != path
+                    || source_version(&photo) != version
                     || photo.edit_recipe() != saved
                     || !session.borrow().recipe.is_default()
                     || session.borrow().action_active()

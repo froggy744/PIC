@@ -6,6 +6,29 @@ use crate::edit::model::EditRecipe;
 mod tests {
     use super::*;
 
+    #[test]
+    fn raw_auto_rechecks_the_original_when_delivering_a_result() {
+        use crate::develop::{cache::DevelopKey, DevelopSize};
+        let path = std::env::temp_dir().join(format!("pic-auto-{}.nef", std::process::id()));
+        let file = std::fs::File::create_new(&path).unwrap();
+        let before = DevelopKey::for_file(&path, DevelopSize::Full, None).unwrap();
+        let context = glib::MainContext::new();
+        let result = || {
+            context
+                .block_on(deliver(
+                    path.to_string_lossy().into_owned(),
+                    before.clone(),
+                    Box::default(),
+                ))
+                .unwrap()
+        };
+        assert!(matches!(result(), Outcome::Ready(_)));
+        file.set_len(1024).unwrap();
+        assert!(matches!(result(), Outcome::Skip(_)));
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(result(), Outcome::Skip(_)));
+    }
+
     fn ramp(level: f32) -> CameraImage {
         let mut frame = crate::develop::test_camera(vec![[0.; 3]; 4096], 5500.);
         for (i, rgb) in frame.pixels.iter_mut().enumerate() {
@@ -286,8 +309,8 @@ fn raw_auto_comparison() -> anyhow::Result<()> {
 
 /// No JPEG fallback. The editor and selection command await the same worker.
 /// A skip is distinct from an I/O or decoder failure in the activity report.
-pub(crate) enum Outcome {
-    Ready(Box<EditRecipe>),
+pub(crate) enum Outcome<T = Box<EditRecipe>> {
+    Ready(T),
     Skip(&'static str),
 }
 
@@ -295,7 +318,8 @@ pub(crate) async fn analyze(
     path: String,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> anyhow::Result<Outcome> {
-    gio::spawn_blocking(move || {
+    let original = path.clone();
+    let pending = gio::spawn_blocking(move || {
         crate::background_compute::run(|| {
             use super::{cache::DevelopKey, camera_frame, DevelopIntent, DevelopSize};
             let cancelled = || stop.load(std::sync::atomic::Ordering::Relaxed);
@@ -309,8 +333,7 @@ pub(crate) async fn analyze(
                 return Ok(Outcome::Skip("Original unavailable"));
             }
             let path = std::path::Path::new(&path);
-            let version = || DevelopKey::for_file(path, DevelopSize::Full, None);
-            let before = version()?;
+            let before = DevelopKey::for_file(path, DevelopSize::Full, None)?;
             let frame = match camera_frame(path, DevelopIntent::Background, &cancelled) {
                 Ok(frame) => frame,
                 Err(e)
@@ -323,17 +346,51 @@ pub(crate) async fn analyze(
                 Err(e) => return Err(e),
             };
             let recipe = suggest(&frame)?;
-            if cancelled() || before != version()? {
-                return Ok(Outcome::Skip("Cancelled or original changed"));
+            if cancelled() {
+                return Ok(Outcome::Skip("Cancelled"));
             }
-            Ok(match recipe {
-                Some(r) => Outcome::Ready(Box::new(r)),
+            Ok::<_, anyhow::Error>(match recipe {
+                Some(r) => Outcome::Ready((before, Box::new(r))),
                 None => Outcome::Skip("Insufficient tonal range"),
             })
         })
     })
     .await
-    .map_err(|_| anyhow::anyhow!("RAW Auto worker stopped"))?
+    .map_err(|_| anyhow::anyhow!("RAW Auto worker stopped"))??;
+    match pending {
+        Outcome::Skip(reason) => Ok(Outcome::Skip(reason)),
+        Outcome::Ready((before, recipe)) => deliver(original, before, recipe).await,
+    }
+}
+
+// Check after the analysis result has crossed the GTK queue. A local stat
+// needs no further yield before the caller applies the recipe. URI metadata
+// can involve a network round trip and must stay off the GTK thread.
+async fn deliver(
+    path: String,
+    before: super::cache::DevelopKey,
+    recipe: Box<EditRecipe>,
+) -> anyhow::Result<Outcome> {
+    let remote = path.contains("://");
+    let check = move || {
+        super::cache::DevelopKey::for_file(
+            std::path::Path::new(&path),
+            super::DevelopSize::Full,
+            None,
+        )
+    };
+    let current = if remote {
+        gio::spawn_blocking(check)
+            .await
+            .map_err(|_| anyhow::anyhow!("RAW Auto version check stopped"))?
+    } else {
+        check()
+    };
+    Ok(if current.is_ok_and(|key| key == before) {
+        Outcome::Ready(recipe)
+    } else {
+        Outcome::Skip("Original changed or unavailable")
+    })
 }
 
 #[test]

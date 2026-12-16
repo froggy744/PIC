@@ -288,6 +288,19 @@ pub(crate) fn commit_raw_auto(
     {
         return Ok(None);
     }
+    // Clear History or resetting the last item can remove the event between
+    // photos. SQLite can then reuse its rowid for an unrelated edit.
+    let event = if let Some(id) = event {
+        anyhow::ensure!(id > 0, "invalid RAW Auto event");
+        tx.query_row(
+            "SELECT id FROM editing_events WHERE id=?1 AND action='raw_auto'",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?
+    } else {
+        None
+    };
     let id = record_edit(&tx, source.id, "raw_auto", event)?;
     tx.commit()?;
     Ok(Some(id))
@@ -303,7 +316,8 @@ pub(crate) fn undo_raw_auto(
     let tx = connection.unchecked_transaction()?;
     if tx.execute(
         "UPDATE photos SET edit_recipe='' WHERE id=?1 AND trashed=0 AND edit_recipe=?2
-         AND EXISTS (SELECT 1 FROM recently_edited WHERE photo_id=?1 AND event_id=?3)",
+         AND EXISTS (SELECT 1 FROM recently_edited r JOIN editing_events e ON e.id=r.event_id
+                     WHERE r.photo_id=?1 AND r.event_id=?3 AND e.action='raw_auto')",
         params![id, recipe, event],
     )? == 0
     {

@@ -166,6 +166,30 @@ mod tests {
     }
 
     #[test]
+    fn raw_auto_resumes_after_history_clear_and_event_id_reuse() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch("INSERT INTO photos(id,path) VALUES (1,'a.nef'),(2,'b.nef'),(3,'c.nef'),(4,'d.nef')").unwrap();
+        let commit = |id, event| {
+            let source = photo(&c, id).unwrap().unwrap();
+            commit_raw_auto(&c, &source, "auto", event).unwrap().unwrap()
+        };
+        let first = commit(1, None);
+        clear_edit_history(&c).unwrap();
+        let second = commit(2, Some(first));
+        assert!(!undo_raw_auto(&c, 1, "auto", second).unwrap());
+
+        clear_edit_history(&c).unwrap();
+        set_edit_recipe(&c, 4, "manual").unwrap();
+        assert!(!undo_raw_auto(&c, 4, "manual", second).unwrap());
+        let third = commit(3, Some(second));
+        assert_ne!(third, second);
+        assert!(undo_raw_auto(&c, 3, "auto", third).unwrap());
+        assert_eq!(photo(&c, 2).unwrap().unwrap().edit_recipe, "auto");
+        assert_eq!(photo(&c, 4).unwrap().unwrap().edit_recipe, "manual");
+    }
+
+    #[test]
     fn raw_auto_guarded_writes_and_undo_preserve_newer_edits() {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(SCHEMA).unwrap();

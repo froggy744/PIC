@@ -1873,7 +1873,7 @@ impl InfoBar {
         self.disconnect_preview_thumbnail_notify();
         self.preview_photo_id.set(photo.id());
         if let Some(thumb_path) = &preview.thumbnail {
-            set_info_preview(&self.preview, &thumb_path.to_string_lossy(), photo);
+            set_info_preview(&self.preview, &thumb_path.to_string_lossy(), preview);
         } else {
             self.preview.set_icon_name(Some("image-x-generic-symbolic"));
             let preview = self.preview.downgrade();
@@ -1882,10 +1882,10 @@ impl InfoBar {
             let handler =
                 photo.connect_notify_local(Some("thumbnail-available"), move |photo, _| {
                     if photo.thumbnail_available() && active_id.get() == expected_id {
-                        if let (Some(preview), Some(path)) =
-                            (preview.upgrade(), existing_info_thumbnail(photo))
+                        let inputs = PreviewInputs::of(photo);
+                        if let (Some(preview), Some(path)) = (preview.upgrade(), &inputs.thumbnail)
                         {
-                            set_info_preview(&preview, &path.to_string_lossy(), photo);
+                            set_info_preview(&preview, &path.to_string_lossy(), &inputs);
                         }
                     }
                 });
@@ -2246,10 +2246,35 @@ struct PreviewInputs {
 
 impl PreviewInputs {
     fn of(photo: &PhotoObject) -> Self {
+        let edit_recipe = photo.edit_recipe();
+        // Use the same developed thumbnail as the gallery. Only probe the
+        // local cache here, never open a network original on the GTK thread.
+        if !edit_recipe.is_empty() {
+            let recipe = crate::edit::EditRecipe::decode(&edit_recipe);
+            let source = photo.path();
+            if let Some(path) = crate::thumbnail::scene2_thumbnail_settings(&source, &recipe)
+                .and_then(|settings| {
+                    crate::thumbnail::scene2_cache_path(
+                        &source,
+                        Some(photo.mtime()),
+                        Some(photo.size_bytes()),
+                        &settings,
+                    )
+                    .ok()
+                })
+                .filter(|path| path.is_file())
+            {
+                return Self {
+                    thumbnail: Some(path),
+                    rotation: photo.rotation(),
+                    edit_recipe: recipe.display_stage().encode(),
+                };
+            }
+        }
         Self {
             thumbnail: existing_info_thumbnail(photo),
             rotation: photo.rotation(),
-            edit_recipe: photo.edit_recipe(),
+            edit_recipe,
         }
     }
 }
@@ -2653,9 +2678,9 @@ fn set_metric_values<const N: usize>(details: &gtk::Box, values: [impl AsRef<str
     }
 }
 
-fn set_info_preview(preview: &gtk::Image, path: &str, photo: &PhotoObject) {
+fn set_info_preview(preview: &gtk::Image, path: &str, inputs: &PreviewInputs) {
     if let Some(rotated) =
-        crate::photo_texture::edited_thumbnail(path, photo.rotation(), &photo.edit_recipe())
+        crate::photo_texture::edited_thumbnail(path, inputs.rotation, &inputs.edit_recipe)
     {
         preview.set_paintable(Some(&rotated));
     } else {
@@ -2964,6 +2989,31 @@ mod layout_tests {
         info.show_gallery_focus(Some(&second));
         assert_eq!(info.rating_value.text().as_str(), "");
         assert!(!info.rating_value.is_visible());
+    }
+
+    #[test]
+    fn developed_preview_only_applies_display_adjustments() {
+        let source = format!("nfs://example.invalid/photos/{}.nef", std::process::id());
+        let recipe = crate::edit::EditRecipe {
+            exposure: 0.85,
+            highlights: -0.7,
+            contrast: 0.55,
+            ..Default::default()
+        };
+        let photo: PhotoObject = glib::Object::builder()
+            .property("path", &source)
+            .property("edit-recipe", recipe.encode())
+            .build();
+        let settings = recipe.scene2_settings(true).unwrap();
+        let path =
+            crate::thumbnail::scene2_cache_path(&source, Some(0), Some(0), &settings).unwrap();
+        assert_eq!(PreviewInputs::of(&photo).edit_recipe, recipe.encode());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::File::create_new(&path).unwrap();
+        let inputs = PreviewInputs::of(&photo);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(inputs.thumbnail, Some(path));
+        assert_eq!(inputs.edit_recipe, recipe.display_stage().encode());
     }
 
     #[test]

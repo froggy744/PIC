@@ -924,10 +924,10 @@ fn replicate_blocks(
 }
 
 /// The viewer's picture of a Scene2 RAW at `viewport_width`×`viewport_height`
-/// (candidate 45.6): `None` while the camera JPEG covers the request (the
-/// same rule as Legacy1's Nikon sensor frame; a bounded remote request
-/// always keeps the camera JPEG), otherwise the sensor developed with the
-/// RAW stage (half size when that covers the request), fitted to it.
+/// (candidate 45.6): unedited photos keep the camera JPEG for bounded
+/// remote requests or while it covers a local request. Otherwise use the
+/// sensor develop with the RAW stage, fitted to the viewport (half size
+/// when that covers the request).
 /// `None` too for anything [`decode_scene2_float`] would not develop.
 /// An `edited` photo always develops (candidate 46): its thumbnail and
 /// editor show the develop, so Fit must not show the camera JPEG instead.
@@ -1115,16 +1115,13 @@ fn develop_scene2_for_viewer_float(
     }
     let (width, height) = (viewport_width.max(1), viewport_height.max(1));
     let native = (width, height) == (u32::MAX, u32::MAX);
-    if !native {
+    if !native && !edited {
         if reference.contains("://") {
             return Ok(None);
         }
-        let preview = if edited {
-            None
-        } else {
+        if let Some((preview_width, preview_height)) =
             nef_embedded_preview_dimensions(Path::new(reference)).ok().flatten()
-        };
-        if let Some((preview_width, preview_height)) = preview {
+        {
             if !viewer_requests_native_pixels(
                 preview_width,
                 preview_height,

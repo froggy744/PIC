@@ -276,6 +276,31 @@ fn every_camera_develops_at_native_size_through_scene2() {
     }
 }
 
+#[test]
+#[ignore = "requires PIC_TEST_REMOTE_RAW and PIC_TEST_EDIT_RECIPE for a supported Scene2 RAW"]
+fn edited_remote_raw_fit_matches_editor() {
+    let path = std::env::var("PIC_TEST_REMOTE_RAW").unwrap();
+    assert!(path.contains("://"));
+    let recipe = crate::edit::EditRecipe::decode(&std::env::var("PIC_TEST_EDIT_RECIPE").unwrap());
+    assert!(!recipe.is_default());
+    let settings = recipe.scene2_settings(true).unwrap();
+    let (width, height) = (1465, 974);
+    let fit = |edited| {
+        thumbnail::decode_scene2_for_viewer_float(&path, &settings, edited, width, height, &|| {
+            false
+        })
+        .unwrap()
+    };
+    assert!(fit(false).is_none(), "keep the unedited camera preview");
+    let _guard = crate::full_resolution::FullResolutionUse::acquire();
+    let frame = fit(true).expect("edited remote Fit must develop the sensor");
+    let viewer = render::apply_recipe(frame, &recipe.display_stage());
+    let editor = render::render_for_viewer(&path, 0, &recipe, width, height).unwrap();
+    assert!(viewer == editor, "Fit and editor pixels differ");
+    // Synthetic cache fingerprint, as the original is a URI.
+    check_gallery_fit_and_editor(path, 1, recipe);
+}
+
 /// 45.6: the viewer keeps the camera JPEG while it covers the request (no
 /// engine call at Fit, A3) and develops the sensor once it does not.
 #[test]
@@ -622,10 +647,6 @@ fn the_drag_draft_matches_the_released_frame() {
 #[test]
 #[ignore = "requires PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md); NEVER commit test images"]
 fn an_edited_raw_matches_across_gallery_fit_and_editor() {
-    // Keep the stored thumbnail out of the user's real cache.
-    let cache = std::env::temp_dir().join(format!("pic-scene2-thumbs-{}", std::process::id()));
-    std::env::set_var("XDG_CACHE_HOME", &cache);
-    assert!(crate::thumbnail::cache_dir().unwrap().starts_with(&cache));
     let path = fixture("private/DSC_1255.NEF");
     let size_bytes = std::fs::metadata(&path).unwrap().len() as i64;
     let recipe = crate::edit::EditRecipe {
@@ -635,6 +656,14 @@ fn an_edited_raw_matches_across_gallery_fit_and_editor() {
         contrast: 0.2,
         ..Default::default()
     };
+    check_gallery_fit_and_editor(path, size_bytes, recipe);
+}
+
+fn check_gallery_fit_and_editor(path: String, size_bytes: i64, recipe: crate::edit::EditRecipe) {
+    // Keep the stored thumbnail out of the user's real cache.
+    let cache = std::env::temp_dir().join(format!("pic-scene2-thumbs-{}", std::process::id()));
+    std::env::set_var("XDG_CACHE_HOME", &cache);
+    assert!(crate::thumbnail::cache_dir().unwrap().starts_with(&cache));
     let settings = recipe.scene2_settings(true).unwrap();
     let _editor = crate::full_resolution::FullResolutionUse::acquire();
     let base = render::decode_edit_base_raw(&path, 0, Some(settings), u32::MAX, u32::MAX).unwrap();
@@ -680,8 +709,8 @@ fn an_edited_raw_matches_across_gallery_fit_and_editor() {
         size_bytes,
         0,
         recipe.encode(),
-        6016,
-        4016,
+        i64::from(editor.width()),
+        i64::from(editor.height()),
         true,
     );
     assert!(

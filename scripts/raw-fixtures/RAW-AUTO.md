@@ -76,7 +76,9 @@ cannot diagnose sensor clipping. Camera models and compression are confounded.
 In the editor open Quick Fixes and choose **RAW Auto** on an unedited RAW.
 The command sets ordinary sliders in one undo step. Adjust them before Done.
 The button is disabled while analysis runs and after making edits. Reset or
-undo to the original to enable it again. Auto Enhance is unchanged.
+undo to the original to enable it again. Auto Enhance remains a separate
+control. New Auto Enhance edits can recover backlit shadows. Saved edits
+without the new process marker keep their previous appearance.
 
 For a selection, right-click and choose **RAW Auto**. Existing edits, JPEGs,
 unsupported sensor data and unavailable originals are skipped. Check Activity
@@ -183,7 +185,57 @@ not a measurement of irreversible sensor clipping.
 The native CPU editor and export matched pixel-for-pixel on one supported
 NEF. The synthetic OpenGL comparison passed under Xvfb with Mesa warnings.
 GTK tested a two-photo batch, duplicate IDs, pre-existing edits, a JPEG,
-Stop, guarded undo and matching editor/selection recipes. Large-batch
-throughput, physical GPU performance, indoor and high-ISO quality, other
-cameras and photographer acceptance remain unverified. No change to default
-Scene2, automatic import behaviour or Nikon HE★ compatibility.
+Stop, guarded undo and matching editor/selection recipes. These scores
+predate the Stage 6.1 refinements. Scene2 defaults, automatic import and
+Nikon HE★ compatibility remain unchanged.
+
+## Stages 6.1–6.3 · Follow-up checks on 40100b63
+
+### Photographic refinement
+
+Compared 13 D300S and D800 NEFs with e4e6a5e5 at quarter resolution.
+The set included backlight, flash, indoor groups and ISO 3200 portraits.
+On the white-jacket portrait the 99.9th percentile of display luminance
+rose from 213 to 242 out of 255. On an indoor group the median rose from
+51 to 59. Restoring whites unconditionally increased colour clipping in
+sunsets. The final version allows up to 0.1 percentage point more clipping
+on the metering grid. The three backlit examples retained their previous
+sampled clipping rates. A native CPU editor and export comparison matched
+pixel for pixel on the ISO 3200 portrait.
+
+On six Z5 development pairs, RAW Auto scored closer to the finished JPEG
+than Scene2 and Auto Enhance on all six. These examples informed development.
+Photographer acceptance and equivalence to Lightroom Auto remain open.
+
+### Batch reliability
+
+A temporary GTK test used a fresh SQLite catalogue under Xvfb. The 50 local
+Z5 files took 34.3 seconds including Stop and catalogue reopen. The 50 D800
+and D300S files over NFS took 50.1 seconds. The different sources and cameras
+prevent attributing the timing difference to storage alone.
+
+Stop took 265 ms after five commits. Reopening in the same process and
+resubmitting all 100 preserved those five and completed the other 95.
+Undo restored 94 and preserved one newer edit. A second reopen confirmed
+the result. Source file sizes and modification times were unchanged.
+Peak process RSS was 1,167 MiB. The longest main-loop iteration was 22.3 ms
+with a 16 ms timer. The test omitted a populated gallery and crash recovery.
+
+### Live preview
+
+PIC reported hardware OpenGL 4.6 through Mesa 26.2.8 Zink over RADV on a
+Radeon RX 9070 XT under Xvfb. A temporary probe used one full camera frame
+per model. After applying RAW Auto, it raised exposure by 0.25 EV and
+returned to the proposed value. GL timer queries excluded readback.
+
+| Camera | Two slider draws (ms) | Highest sampled resident VRAM (MiB) | Mean absolute RGB difference (8-bit levels) |
+|---|---:|---:|---:|
+| Z5 | 2.99 / 2.09 | 1,019 | 0.038 |
+| D800 | 1.98 / 2.19 | 2,030 | 0.095 |
+| D300S | 0.90 / 0.90 | 1,270 | 0.055 |
+
+Each 960 × 640 centre crop at 1:1 differed from the CPU float pipeline by
+at most one level per channel. The last 1,270 MiB remained resident
+immediately after closing the test window. Long-session memory stability,
+native desktop frame rate and full-frame parity remain unverified.
+RAW Auto analysis itself runs on the CPU.

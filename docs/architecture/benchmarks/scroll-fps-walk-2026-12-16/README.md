@@ -1,0 +1,63 @@
+# Scroll FPS — Walk library (3,120 photos), 2026-12-16
+
+Build: debug `cargo run` at HEAD `292adbae` (1.0.8-alpha). Fedora GNOME Wayland, 120 Hz display
+(8.3 ms frame budget), window 1920×1080, Vulkan (RADV).
+
+## Method
+
+- An isolated copy of `Walk.db` (scratch `XDG_DATA_HOME`). The real library and its settings were not touched.
+  The real thumbnail cache was used, so thumbnails were mostly already cached, as in daily use.
+- The built-in scripted wheel bench (`PIC_SCROLL_BENCH`, 12 wheel notches/s) with `PIC_SCROLL_FRAME_TRACE=1`.
+  Each run has three phases: `cold` (60 notches down), `warm` (4 × 8 up/8 down) and `cold2` (60 more down).
+  The table combines all three.
+- All Photos Grid runs through the `photos` hook. Masonry, Photo Wall and Honeycomb draw in the virtual photo
+  surface, so those runs, and every Folder view run, use the `folder` hook.
+  Folder view = the `DCIM/Z5` folder (1,277 photos).
+- Zoom = `grid-thumbnail-size`: 100 (fully zoomed out), 219 (middle), 350 (your current setting).
+- Missed frame = interval > 12.5 ms (missed a 120 Hz vsync); hitch = interval > 25 ms.
+
+## Results
+
+| View | Layout | Zoom | Avg fps | Missed vsync | Hitch >25 ms | Worst ms |
+|---|---|---|---:|---:|---:|---:|
+| All Photos | Grid | 100 | **78.7** | **51.7 %** | 0.5 % | 31.8 |
+| All Photos | Grid | 219 | 97.9 | 23.6 % | 0.1 % | 25.8 |
+| All Photos | Grid | 350 | 109.4 | 12.2 % | 0.1 % | 30.6 |
+| All Photos | Masonry | 100 | 110.8 | 9.4 % | 0.0 % | 23.7 |
+| All Photos | Masonry | 219 | 107.3 | 14.8 % | 0.1 % | 25.1 |
+| All Photos | Masonry | 350 | 116.0 | 4.1 % | 0.0 % | 22.1 |
+| All Photos | Photo Wall | 100 | 109.4 | 15.0 % | 0.1 % | 36.7 |
+| All Photos | Photo Wall | 219 | 114.8 | 5.1 % | 0.1 % | 38.8 |
+| All Photos | Photo Wall | 350 | 117.0 | 2.5 % | 0.1 % | 32.8 |
+| All Photos | Honeycomb | 100 | **31.7** | **95.8 %** | **87.3 %** | 50.1 |
+| All Photos | Honeycomb | 219 | **61.1** | **89.5 %** | 0.6 % | 35.7 |
+| All Photos | Honeycomb | 350 | **62.4** | **88.4 %** | 0.7 % | 31.2 |
+| Folder | Grid | 100 | 113.5 | 6.6 % | 0.1 % | 30.0 |
+| Folder | Grid | 219 | 111.5 | 8.0 % | 0.1 % | 32.1 |
+| Folder | Grid | 350 | 115.5 | 4.4 % | 0.1 % | 26.2 |
+| Folder | Masonry | 100 | 102.2 | 16.6 % | 0.4 % | 30.3 |
+| Folder | Masonry | 219 | 109.2 | 12.9 % | 0.2 % | 35.5 |
+| Folder | Masonry | 350 | 114.3 | 6.0 % | 0.1 % | 35.4 |
+
+No frame in any run exceeded 51 ms. Raw logs and the analysis script are under
+`/tmp/claude-1000/s/047890053523/scratchpad/walkbench/` (temporary).
+
+## Findings
+
+1. **Honeycomb is the outlier.** It runs at half the display rate (~61 fps) at zoom 219/350. Fully zoomed out
+   it drops to a third (~32 fps): 87 % of frames take 25–50 ms. This is a steady per-frame cost, not loading:
+   cold and warm phases are equal.
+2. **All Photos Grid loses smoothness as you zoom out**: 109 → 98 → 79 fps. At zoom 100 half the frames miss
+   the 120 Hz vsync, though almost none miss two (~60–120 fps judder). The same zoom in the **Folder** Grid holds
+   113 fps, so the cost belongs to the All Photos GtkGridView path, not to thumbnail count.
+3. Folder Grid, Masonry and Photo Wall are healthy everywhere (102–117 fps; misses mostly single vsyncs).
+   Masonry and Photo Wall dip slightly when zoomed out (9–17 % missed).
+4. Cold and warm phases barely differ, so thumbnail decoding is not the bottleneck with a warm cache.
+
+## Not covered / caveats
+
+- Folder view Photo Wall and Honeycomb, and Recently Added: not run (the run was stopped early).
+  Favourites (1 photo), Ratings (11) and History (3) are too short to scroll.
+- Debug profile (`opt-level=1` for the crate). Release fps will be higher, but the relative ranking should hold.
+- Scripted wheel at 12 notches/s; fast hand flicks (30–45/s) were not measured.
+- The thumbnail cache was warm; a first visit after clearing the cache was not tested.

@@ -934,6 +934,11 @@ impl SectionedFolderView {
                 self.tile_width.get(),
                 self.tile_height.get(),
                 self.root.scale_factor(),
+                if self.honeycomb_borderless.get() {
+                    0
+                } else {
+                    (self.honeycomb_border_width.get() - 2.0).max(0.0).round() as u32
+                },
             );
             if generation != self.mask_generation.get() {
                 self.mask_generation.set(generation);

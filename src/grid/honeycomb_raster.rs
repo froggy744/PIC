@@ -12,7 +12,7 @@ const PENDING_BUDGET_BYTES: usize = 96 * 1024 * 1024;
 const PENDING_JOB_LIMIT: usize = 64;
 const QUEUED_JOB_LIMIT: usize = 64;
 const WORKER_COUNT: usize = 4;
-const CACHE_ALGORITHM_VERSION: u8 = 1;
+const CACHE_ALGORITHM_VERSION: u8 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct MaskCacheKey {
@@ -22,6 +22,8 @@ pub(super) struct MaskCacheKey {
     pub(super) tile_width: u32,
     pub(super) tile_height: u32,
     pub(super) scale_factor: u32,
+    /// Separator stroke in logical pixels, cut out of the hexagon's rim.
+    pub(super) separator: u32,
     render_width: u32,
     render_height: u32,
     crop_x: i32,
@@ -37,6 +39,7 @@ impl MaskCacheKey {
         tile_width: u32,
         tile_height: u32,
         scale_factor: u32,
+        separator: u32,
     ) -> Option<Self> {
         let (render_width, render_height, crop_x, crop_y) =
             gtk_cover_geometry(source_width, source_height, tile_width, tile_height)?;
@@ -49,6 +52,7 @@ impl MaskCacheKey {
             tile_width,
             tile_height,
             scale_factor,
+            separator,
             render_width,
             render_height,
             crop_x,
@@ -172,7 +176,7 @@ type Queue = Arc<(Mutex<QueueState>, Condvar)>;
 static MASK_CACHE: OnceLock<Mutex<MaskCache>> = OnceLock::new();
 static MASK_QUEUE: OnceLock<Queue> = OnceLock::new();
 static MASK_CURRENT_GENERATION: AtomicU64 = AtomicU64::new(0);
-static MASK_VIEW_GEOMETRY: OnceLock<Mutex<Option<(bool, i32, i32, i32)>>> = OnceLock::new();
+static MASK_VIEW_GEOMETRY: OnceLock<Mutex<Option<(bool, i32, i32, i32, u32)>>> = OnceLock::new();
 static MASK_WORKERS_STARTED: AtomicBool = AtomicBool::new(false);
 static MASK_HITS: AtomicU64 = AtomicU64::new(0);
 static MASK_MISSES: AtomicU64 = AtomicU64::new(0);
@@ -259,12 +263,18 @@ pub(super) fn set_generation(generation: u64) {
 /// scrollbar appearing or a sidebar animating would otherwise invalidate
 /// every queued and freshly rasterised mask, leaving tiles stuck on the slow
 /// live GSK fallback.
-pub(super) fn update_view_geometry(enabled: bool, width: i32, height: i32, scale: i32) -> u64 {
+pub(super) fn update_view_geometry(
+    enabled: bool,
+    width: i32,
+    height: i32,
+    scale: i32,
+    separator: u32,
+) -> u64 {
     let geometry = MASK_VIEW_GEOMETRY.get_or_init(|| Mutex::new(None));
     let Ok(mut previous) = geometry.lock() else {
         return current_generation();
     };
-    let current = (enabled, width, height, scale);
+    let current = (enabled, width, height, scale, separator);
     if previous.as_ref() != Some(&current) {
         *previous = Some(current);
         let generation = MASK_CURRENT_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
@@ -487,6 +497,7 @@ fn mask_worker(queue: Queue) {
             job.key.tile_width,
             job.key.tile_height,
             job.key.scale_factor,
+            job.key.separator,
         );
         let worker_us = started.elapsed().as_micros() as u64;
         MASK_WORKER_US.fetch_add(worker_us, Ordering::Relaxed);
@@ -690,6 +701,7 @@ pub(super) fn rasterize_hex_cover(
     tile_w: u32,
     tile_h: u32,
     scale_factor: u32,
+    separator: u32,
 ) -> Option<RgbaImage> {
     let expected_len = (src_w as usize)
         .checked_mul(src_h as usize)?
@@ -712,7 +724,7 @@ pub(super) fn rasterize_hex_cover(
     // The hexagon coverage only depends on the tile geometry, never on the
     // photo. Computing it once per geometry instead of once per photo removes
     // 64 point-in-hex tests from every output pixel of every rasterisation.
-    let coverage = hex_coverage_map(tile_w, tile_h, scale_factor)?;
+    let coverage = hex_coverage_map(tile_w, tile_h, scale_factor, separator)?;
 
     // Resampling the photo into the tile geometry is the expensive part of a
     // rasterisation. A direct area-average sampler over the source footprint
@@ -848,7 +860,7 @@ const COVERAGE_SAMPLE_GRID: u32 = 8;
 const COVERAGE_FULL: u32 = COVERAGE_SAMPLE_GRID * COVERAGE_SAMPLE_GRID;
 const COVERAGE_CACHE_ENTRIES: usize = 8;
 
-type CoverageKey = (u32, u32, u32);
+type CoverageKey = (u32, u32, u32, u32);
 
 /// Per-pixel hexagon coverage for one tile geometry.
 ///
@@ -879,10 +891,20 @@ fn coverage_cache() -> &'static Mutex<CoverageCache> {
 /// The map is shared by every photo rendered at that geometry, so a Honeycomb
 /// grid only pays the 8x8 supersampling cost once per zoom level instead of
 /// once per tile.
-fn hex_coverage_map(tile_w: u32, tile_h: u32, scale_factor: u32) -> Option<Arc<HexCoverage>> {
+///
+/// `separator` cuts a band of that width (in logical pixels) centred on the
+/// hexagon's edge, so half of it lies inside: the gap between photos shows
+/// the gallery background without a separate per-tile border pass.
+fn hex_coverage_map(
+    tile_w: u32,
+    tile_h: u32,
+    scale_factor: u32,
+    separator: u32,
+) -> Option<Arc<HexCoverage>> {
     let out_w = tile_w.checked_mul(scale_factor)?;
     let out_h = tile_h.checked_mul(scale_factor)?;
-    let key = (tile_w, tile_h, scale_factor);
+    let key = (tile_w, tile_h, scale_factor, separator);
+    let inset = separator as f64 / 2.0;
     if let Ok(mut cache) = coverage_cache().lock() {
         if let Some(index) = cache.entries.iter().position(|(entry, _)| *entry == key) {
             let entry = cache.entries.remove(index)?;
@@ -904,7 +926,9 @@ fn hex_coverage_map(tile_w: u32, tile_h: u32, scale_factor: u32) -> Option<Arc<H
                         (px as f64 + (sx as f64 + 0.5) / sample_grid as f64) / scale_factor as f64;
                     let y =
                         (py as f64 + (sy as f64 + 0.5) / sample_grid as f64) / scale_factor as f64;
-                    if point_in_hex(&vertices, x, y) {
+                    if point_in_hex(&vertices, x, y)
+                        && (inset <= 0.0 || edge_distance(&vertices, x, y) >= inset)
+                    {
                         covered = covered.saturating_add(1);
                     }
                 }
@@ -920,6 +944,23 @@ fn hex_coverage_map(tile_w: u32, tile_h: u32, scale_factor: u32) -> Option<Arc<H
         }
     }
     Some(map)
+}
+
+/// Distance from (x, y) to the nearest edge line of a convex hexagon.
+pub(super) fn edge_distance(vertices: &[(f64, f64); 6], x: f64, y: f64) -> f64 {
+    let mut nearest = f64::INFINITY;
+    let mut previous = vertices.len() - 1;
+    for current in 0..vertices.len() {
+        let (x1, y1) = vertices[previous];
+        let (x2, y2) = vertices[current];
+        let length = (x2 - x1).hypot(y2 - y1);
+        if length > 0.0 {
+            let distance = ((x2 - x1) * (y1 - y) - (x1 - x) * (y2 - y1)).abs() / length;
+            nearest = nearest.min(distance);
+        }
+        previous = current;
+    }
+    nearest
 }
 
 fn point_in_hex(vertices: &[(f64, f64); 6], x: f64, y: f64) -> bool {
@@ -949,7 +990,7 @@ mod tests {
     #[test]
     fn cover_raster_has_expected_dimensions_and_center_colour() {
         let source = solid_rgba(7, 3, [30, 90, 180, 255]);
-        let output = rasterize_hex_cover(&source, 7, 3, 9, 7, 1).unwrap();
+        let output = rasterize_hex_cover(&source, 7, 3, 9, 7, 1, 0).unwrap();
         assert_eq!((output.width(), output.height()), (9, 7));
         assert_eq!(output.get_pixel(4, 3).0, [30, 90, 180, 255]);
     }
@@ -967,7 +1008,7 @@ mod tests {
     fn cover_crop_centres_landscape_portrait_square_and_extreme_sources() {
         for (src_w, src_h) in [(31, 9), (9, 31), (15, 15), (101, 3), (3, 101)] {
             let pixels = solid_rgba(src_w, src_h, [100, 40, 20, 255]);
-            let output = rasterize_hex_cover(&pixels, src_w, src_h, 17, 19, 1).unwrap();
+            let output = rasterize_hex_cover(&pixels, src_w, src_h, 17, 19, 1, 0).unwrap();
             assert_eq!((output.width(), output.height()), (17, 19));
             assert_eq!(output.get_pixel(8, 9).0, [100, 40, 20, 255]);
         }
@@ -976,7 +1017,7 @@ mod tests {
     #[test]
     fn fractional_device_scale_keeps_hex_edges_antialiased() {
         let pixels = solid_rgba(13, 11, [20, 80, 140, 255]);
-        let output = rasterize_hex_cover(&pixels, 13, 11, 17, 19, 2).unwrap();
+        let output = rasterize_hex_cover(&pixels, 13, 11, 17, 19, 2, 0).unwrap();
         assert_eq!((output.width(), output.height()), (34, 38));
         assert_eq!(output.get_pixel(0, 0)[3], 0);
         assert_eq!(output.get_pixel(17, 19)[3], 255);
@@ -984,38 +1025,62 @@ mod tests {
     }
 
     #[test]
+    fn separator_band_is_cut_from_the_hexagon_rim_only() {
+        let source = vec![255u8; 4 * 4 * 4];
+        let (w, h) = (40u32, 46u32);
+        let plain = rasterize_hex_cover(&source, 4, 4, w, h, 1, 0).unwrap();
+        let cut = rasterize_hex_cover(&source, 4, 4, w, h, 1, 3).unwrap();
+        let vertices = super::super::honeycomb::vertices(w as f64, h as f64);
+        for y in 0..h {
+            for x in 0..w {
+                let (cx, cy) = (x as f64 + 0.5, y as f64 + 0.5);
+                let alpha = cut.get_pixel(x, y)[3];
+                if !point_in_hex(&vertices, cx, cy) {
+                    continue;
+                }
+                let distance = edge_distance(&vertices, cx, cy);
+                if distance >= 2.5 {
+                    assert_eq!(alpha, plain.get_pixel(x, y)[3], "inside at {x},{y}");
+                } else if distance <= 0.5 {
+                    assert_eq!(alpha, 0, "band not cut at {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn rejects_mismatched_source_buffers_and_zero_dimensions() {
-        assert!(rasterize_hex_cover(&[0; 8], 2, 2, 8, 8, 1).is_none());
-        assert!(rasterize_hex_cover(&[], 0, 2, 8, 8, 1).is_none());
-        assert!(rasterize_hex_cover(&[], 2, 2, 8, 8, 0).is_none());
+        assert!(rasterize_hex_cover(&[0; 8], 2, 2, 8, 8, 1, 0).is_none());
+        assert!(rasterize_hex_cover(&[], 0, 2, 8, 8, 1, 0).is_none());
+        assert!(rasterize_hex_cover(&[], 2, 2, 8, 8, 0, 0).is_none());
     }
 
     #[test]
     fn mask_cache_key_tracks_presentation_revision_geometry_and_scale() {
-        let key = MaskCacheKey::new("photo-v4", 900, 600, 180, 208, 1).unwrap();
+        let key = MaskCacheKey::new("photo-v4", 900, 600, 180, 208, 1, 0).unwrap();
         assert_ne!(
             key,
-            MaskCacheKey::new("photo-v5", 900, 600, 180, 208, 1).unwrap()
+            MaskCacheKey::new("photo-v5", 900, 600, 180, 208, 1, 0).unwrap()
         );
         assert_ne!(
             key,
-            MaskCacheKey::new("photo-v4", 600, 900, 180, 208, 1).unwrap()
+            MaskCacheKey::new("photo-v4", 600, 900, 180, 208, 1, 0).unwrap()
         );
         assert_ne!(
             key,
-            MaskCacheKey::new("photo-v4", 900, 600, 219, 253, 1).unwrap()
+            MaskCacheKey::new("photo-v4", 900, 600, 219, 253, 1, 0).unwrap()
         );
         assert_ne!(
             key,
-            MaskCacheKey::new("photo-v4", 900, 600, 180, 208, 2).unwrap()
+            MaskCacheKey::new("photo-v4", 900, 600, 180, 208, 2, 0).unwrap()
         );
     }
 
     #[test]
     fn mask_cache_lru_never_exceeds_its_byte_budget() {
         let mut cache = MaskCache::new(8);
-        let first = MaskCacheKey::new("first", 2, 2, 1, 1, 1).unwrap();
-        let second = MaskCacheKey::new("second", 2, 2, 1, 1, 1).unwrap();
+        let first = MaskCacheKey::new("first", 2, 2, 1, 1, 1, 0).unwrap();
+        let second = MaskCacheKey::new("second", 2, 2, 1, 1, 1, 0).unwrap();
         assert!(cache.insert(first.clone(), glib::Bytes::from_owned(vec![1; 6])));
         assert!(cache.insert(second.clone(), glib::Bytes::from_owned(vec![2; 6])));
         assert_eq!(cache.bytes(), 6);
@@ -1108,6 +1173,7 @@ mod tests {
                     tile_w as u32,
                     tile_h as u32,
                     1,
+                    0,
                 )
                 .unwrap();
                 let cached_bytes = glib::Bytes::from_owned(cached.into_raw());

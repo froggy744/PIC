@@ -76,3 +76,18 @@ new `append_cairo` stroke node for each tile on every snapshot, so GSK rasterise
 Cairo surfaces per frame. The hexagon mask beside it is built once (`ensure_hex_mask`) and reused.
 At zoom 100 the remaining cost (48 fps) is the live per-tile mask: tiles under 150 px skip the pre-masked
 texture path (`CACHED_MASK_MIN_TILE_WIDTH`).
+
+## Fix: separator cut into the hexagon (same branch)
+
+The per-tile border pass is gone. The separator band is cut out of the photo itself: the live hex mask
+(`ensure_hex_mask`) and the pre-masked raster coverage (`hex_coverage_map`, now keyed by separator width).
+The gallery background shows through the gap. (Caching only the stroke node gave 62 → 76 fps at zoom 350,
+not enough.)
+
+| Zoom | Before | After |
+|---|---:|---:|
+| 100 | 31.7 fps | 42.0 fps |
+| 219 | 61.1 fps | 115.6 fps |
+| 350 | 62.4 fps | 106.1 fps |
+
+Zoom 100 stays limited by the live per-tile mask (tiles < 150 px).

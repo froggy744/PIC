@@ -175,6 +175,7 @@ struct HoneycombMaskKeyCache {
     tile_width: u32,
     tile_height: u32,
     scale_factor: u32,
+    separator: u32,
     mtime: i64,
     size_bytes: i64,
     key: crate::grid::honeycomb_raster::MaskCacheKey,
@@ -413,7 +414,16 @@ mod square_tile {
             }
             cr.close_path();
             cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-            let _ = cr.fill();
+            let _ = cr.fill_preserve();
+            // The separator is a band centred on the hexagon's edge. Cutting
+            // its inner half out of the mask lets the gallery background show
+            // through, with no second masked pass per tile.
+            let separator = self.hex_separator.get();
+            if separator > 0.0 {
+                cr.set_operator(gtk::cairo::Operator::Clear);
+                cr.set_line_width(separator);
+                let _ = cr.stroke();
+            }
             drop(cr);
             self.hex_mask
                 .replace(mask.to_node().map(|node| (w, h, node)));
@@ -443,45 +453,11 @@ mod square_tile {
                     obj.snapshot_child(&child, snapshot);
                 }
             }
-            // The lattice retains its 2px geometric gap. A 3px stroke clipped
-            // inside each hex contributes 1.5px per side: 5px visible separation.
-            // Borderless keeps the same photos, masks and hit-test geometry.
-            if self.hex_separator.get() > 0.0 {
-                snapshot.push_mask(gtk::gsk::MaskMode::Alpha);
-                let cr = snapshot.append_cairo(&bounds);
-                let points =
-                    super::honeycomb::vertices(self.hex_width.get(), self.hex_height.get());
-                cr.move_to(points[0].0, points[0].1);
-                for &(x, y) in &points[1..] {
-                    cr.line_to(x, y);
-                }
-                cr.close_path();
-                cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-                cr.set_line_width(self.hex_separator.get());
-                let _ = cr.stroke();
-                drop(cr);
-                snapshot.pop();
-                let mut ancestor = obj.parent();
-                while let Some(widget) = ancestor {
-                    if widget.has_css_class("photo-grid") {
-                        // A tile can be snapshotted in the overscan band and
-                        // moved on screen without being snapshotted again. Paint
-                        // the theme background over the whole tile so the cached
-                        // separator is never clipped to an earlier viewport.
-                        #[allow(deprecated)] // GTK 4.12 theme background painting.
-                        snapshot.render_background(
-                            &widget.style_context(),
-                            0.0,
-                            0.0,
-                            w as f64,
-                            h as f64,
-                        );
-                        break;
-                    }
-                    ancestor = widget.parent();
-                }
-                snapshot.pop();
-            }
+            // The lattice retains its 2px geometric gap. A 3px separator band
+            // on each hex edge removes 1.5px inside per side: 5px visible
+            // separation. The band is cut out of the photo itself (the live
+            // hex mask or the pre-masked texture), so the gallery background
+            // shows through. Borderless keeps the same masks and hit-testing.
             let selected = self.hex_selected.get();
             let hover = obj.state_flags().contains(gtk::StateFlags::PRELIGHT);
             if selected || hover {
@@ -1822,6 +1798,9 @@ impl SquareTile {
     fn set_hex_dimensions(&self, width: f64, height: f64, border_width: f64) {
         let stroke = (border_width - 2.0).max(0.0);
         if self.imp().hex_separator.replace(stroke) != stroke {
+            // The separator is part of the mask and the pre-masked texture.
+            self.clear_honeycomb_mask_cached();
+            self.imp().hex_mask.take();
             self.queue_draw();
         }
         if self.imp().hex_width.replace(width) != width || self.imp().hex_height.get() != height {
@@ -1844,6 +1823,7 @@ impl SquareTile {
         let tile_width: u32 = self.width().try_into().ok()?;
         let tile_height: u32 = self.height().try_into().ok()?;
         let scale_factor: u32 = self.scale_factor().try_into().ok()?;
+        let separator = self.imp().hex_separator.get().round() as u32;
         let photo = self.imp().photo.borrow();
         let photo = photo.as_ref()?;
         let mtime = photo.mtime();
@@ -1859,6 +1839,7 @@ impl SquareTile {
                 && cached.tile_width == tile_width
                 && cached.tile_height == tile_height
                 && cached.scale_factor == scale_factor
+                && cached.separator == separator
                 && cached.mtime == mtime
                 && cached.size_bytes == size_bytes
             {
@@ -1877,6 +1858,7 @@ impl SquareTile {
             tile_width,
             tile_height,
             scale_factor,
+            separator,
         )?;
         self.imp().honeycomb_mask_key_cache.replace(Some(HoneycombMaskKeyCache {
             presentation_key: presentation_key.to_owned(),
@@ -1885,6 +1867,7 @@ impl SquareTile {
             tile_width,
             tile_height,
             scale_factor,
+            separator,
             mtime,
             size_bytes,
             key: key.clone(),

@@ -61,3 +61,18 @@ No frame in any run exceeded 51 ms. Raw logs and the analysis script are under
 - Debug profile (`opt-level=1` for the crate). Release fps will be higher, but the relative ranking should hold.
 - Scripted wheel at 12 notches/s; fast hand flicks (30–45/s) were not measured.
 - The thumbnail cache was warm; a first visit after clearing the cache was not tested.
+
+## Follow-up: Honeycomb with borders off
+
+The same Honeycomb runs with `honeycomb.gap = borderless`:
+
+| Zoom | With borders | Borderless |
+|---|---:|---:|
+| 100 | 31.7 fps | 48.2 fps |
+| 350 | 62.4 fps | 115.0 fps |
+
+The hexagon border costs half the frame rate. `SquareTile::snapshot_hexagon` (`src/grid/tile.rs`) builds a
+new `append_cairo` stroke node for each tile on every snapshot, so GSK rasterises and uploads hundreds of new
+Cairo surfaces per frame. The hexagon mask beside it is built once (`ensure_hex_mask`) and reused.
+At zoom 100 the remaining cost (48 fps) is the live per-tile mask: tiles under 150 px skip the pre-masked
+texture path (`CACHED_MASK_MIN_TILE_WIDTH`).

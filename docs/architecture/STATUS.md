@@ -132,7 +132,7 @@ Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-c
     - Related open question, not tone: the Canon EOS 6D fixture's frame-wide magenta comes from its as-shot WB levels (Stage 1.6).
 - **Settings 2.0 (48):** Settings reopen memory is flat. Undecided: whether Library Manager and Settings window preferences should be app-wide instead of per library.
 - **Activity (55-61):** library switching during a running scan has no automated test of the scan timer (checked by hand by the owner 2026-12-09); SMB/NFS/offline folder actions are unit-tested only. The scan view still emits `ShowProgress`, `StatusVisible` and `HideProgressAfter`, which the Activity button ignores.
-- **Albums (2026-12-13):** the album card menu has no Delete Album (Delete Albums… in the header covers it; the sidebar row menu has one). Unit test `network_raw_targeted_root_orientation_is_applied_once` failed in the 2026-12-13 full run ("root EXIF is outside the initial header"); scanner code was not changed, not yet run on an older `main`.
+- **Albums (2026-12-13):** the album card menu has no Delete Album (Delete Albums… in the header covers it; the sidebar row menu has one). (The `network_raw_targeted_root_orientation_is_applied_once` failure from the 2026-12-13 full run was fixed the same day by `49b42c2c`, "empty partial EXIF is no EXIF"; passes on `main` 2026-12-16.)
 
 ## Known check failures (pre-existing, do not chase)
 

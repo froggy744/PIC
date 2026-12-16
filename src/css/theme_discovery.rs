@@ -831,6 +831,18 @@ mod tests {
                     theme.id,
                     scheme
                 );
+                // Text views and `.view` inputs paint the view pair (#305).
+                let view_fg = style.lookup_color("view_fg_color").unwrap();
+                let view_bg = style.lookup_color("view_bg_color").unwrap();
+                let a = luminance(view_fg);
+                let b = luminance(view_bg);
+                let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(
+                    contrast >= 4.5,
+                    "{} {:?}: view text contrast {contrast:.2}",
+                    theme.id,
+                    scheme
+                );
             }
             gtk4::style_context_remove_provider_for_display(&display, &provider);
         }

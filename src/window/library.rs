@@ -688,7 +688,7 @@ fn rating_filter_tooltip(collection: sidebar::SidebarFilter, value: RatingFilter
     if toolbar_rating_applies(collection) {
         value.tooltip()
     } else {
-        "Rating filter is not used in Ratings"
+        "Filter unavailable in Ratings"
     }
 }
 
@@ -1501,7 +1501,7 @@ mod photo_action_tests {
             assert!(!crate::window::toolbar_rating_applies(collection));
             assert_eq!(
                 crate::window::rating_filter_tooltip(collection, RatingFilter::Unrated),
-                "Rating filter is not used in Ratings"
+                "Filter unavailable in Ratings"
             );
         }
         for collection in [

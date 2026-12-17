@@ -60,10 +60,10 @@ pub(super) fn spec(mode: SliderMode) -> SliderSpec {
             step: 0.25,
             page: 5.0,
             round_digits: -1,
-            tooltip: "Photo zoom — left: Fit, middle: 100%, right: 200%",
+            tooltip: "Photo zoom (Fit · 100% · 200%)",
         },
         SliderMode::Edit => SliderSpec {
-            tooltip: "Edit zoom — left: Fit, middle: 100%, right: 200%",
+            tooltip: "Edit zoom (Fit · 100% · 200%)",
             ..spec(SliderMode::Photo)
         },
     }
@@ -183,7 +183,7 @@ mod tests {
                 step: 0.25,
                 page: 5.0,
                 round_digits: -1,
-                tooltip: "Photo zoom — left: Fit, middle: 100%, right: 200%",
+                tooltip: "Photo zoom (Fit · 100% · 200%)",
             }
         );
         assert_eq!(
@@ -194,7 +194,7 @@ mod tests {
                 step: 0.25,
                 page: 5.0,
                 round_digits: -1,
-                tooltip: "Edit zoom — left: Fit, middle: 100%, right: 200%",
+                tooltip: "Edit zoom (Fit · 100% · 200%)",
             }
         );
         // The thumbnail range has one stop per zoom level.

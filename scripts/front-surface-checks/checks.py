@@ -99,7 +99,7 @@ try:
 
     # 3. Editor.
     mark = log_len()
-    press("button", "Open or close photo editor")
+    press("button", "Photo editor")
     wait(lambda: "Edit zoom" in (slider_name() or ""), "editor slider", 20)
     _, _, hi = slider()
     check("Edit button opens the editor and the slider switches to edit zoom", hi == 100, f"range 0..{hi}; slider name={slider_name()!r}")
@@ -120,7 +120,7 @@ try:
     check("Editor: Escape leaves the editor", hi == 7, f"range 0..{hi}; slider name={slider_name()!r}")
 
     # 4. Date browser.
-    press("toggle button", "Browse photos by year and month")
+    press("toggle button", "Browse by date")
     year = wait(lambda: find("button", contains="Unknown Date") or find("button", contains="20"), "overview tile", 10)
     time.sleep(1)
     overview1 = shot("overview-before.png")

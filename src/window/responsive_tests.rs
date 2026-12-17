@@ -1104,7 +1104,7 @@ fn toolbar_rating_filter_shows_it_is_off_in_ratings() {
         assert!(!rating_button.is_sensitive(), "{destination:?}");
         assert_eq!(
             rating_button.tooltip_text().as_deref(),
-            Some("Rating filter is not used in Ratings"),
+            Some("Filter unavailable in Ratings"),
             "{destination:?}"
         );
     }
@@ -1362,7 +1362,7 @@ fn toolbar_actions_share_one_geometry() {
 
     let collage = descendants(&infobar)
         .into_iter()
-        .find(|widget| widget.tooltip_text().as_deref() == Some("Start a new blank collage"))
+        .find(|widget| widget.tooltip_text().as_deref() == Some("New collage"))
         .unwrap()
         .downcast::<gtk::Button>()
         .unwrap();
@@ -1371,7 +1371,7 @@ fn toolbar_actions_share_one_geometry() {
         .find(|widget| {
             widget
                 .tooltip_text()
-                .is_some_and(|text| text.starts_with("Compare photos side by side"))
+                .is_some_and(|text| text == "Compare (Shift+C)")
         })
         .unwrap()
         .downcast::<gtk::Button>()
@@ -1389,10 +1389,10 @@ fn toolbar_actions_share_one_geometry() {
             })
             .unwrap()
     };
-    let promote = compare_control("Promote the candidate");
-    let compare = compare_control("Lock the current photo");
-    let sync = compare_control("Zoom both photos");
-    let done = compare_control("Back to the gallery");
+    let promote = compare_control("Swap reference photo");
+    let compare = compare_control("Lock reference photo");
+    let sync = compare_control("Sync zoom and pan");
+    let done = compare_control("Back to gallery");
     shot("compare-header", &compare_bar);
     let glyph = |widget: &gtk::Widget| {
         descendants(widget)

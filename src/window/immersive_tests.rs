@@ -216,7 +216,7 @@ fn immersive_compact_switch_reuses_overlay_and_restores_compact_page() {
                 .downcast_ref::<gtk::Label>()
                 .is_some_and(|label| label.text() == "PIC")
                 || widget.downcast_ref::<gtk::Button>().is_some_and(|button| {
-                    button.tooltip_text().as_deref() == Some("Switch to normal sidebar")
+                    button.tooltip_text().as_deref() == Some("Show full sidebar")
                 }))
     }) {
         let bounds = widget.compute_bounds(&shell_widget).expect("header bounds");
@@ -232,7 +232,7 @@ fn immersive_compact_switch_reuses_overlay_and_restores_compact_page() {
     let expand = descendants(&shell.clone().upcast::<gtk::Widget>())
         .into_iter()
         .filter_map(|w| w.downcast::<gtk::Button>().ok())
-        .find(|b| b.tooltip_text().as_deref() == Some("Switch to normal sidebar"))
+        .find(|b| b.tooltip_text().as_deref() == Some("Show full sidebar"))
         .expect("immersive compact expand button");
     expand.emit_clicked();
     settle_over_sidebar(&window);
@@ -623,7 +623,7 @@ fn immersive_search_centers_selected_folder() {
     let expand = descendants(&root)
         .into_iter()
         .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
-        .find(|button| button.tooltip_text().as_deref() == Some("Switch to normal sidebar"))
+        .find(|button| button.tooltip_text().as_deref() == Some("Show full sidebar"))
         .unwrap();
     assert!(expand.grab_focus());
     expand.emit_clicked();
@@ -794,7 +794,7 @@ fn compact_start_keeps_the_pin_when_switching_to_normal() {
     let root = window.clone().upcast::<gtk::Widget>();
     let split = main_split(&root).unwrap();
     assert!(!split.shows_sidebar(), "the compact rail starts in place");
-    button_with_tooltip(&root, "Switch to normal sidebar").emit_clicked();
+    button_with_tooltip(&root, "Show full sidebar").emit_clicked();
     settle();
     assert!(split.shows_sidebar(), "normal mode opens the sidebar");
     assert!(
@@ -1356,7 +1356,7 @@ fn closing_the_editor_returns_a_library_photo_to_the_viewer() {
             .find(|widget| {
                 widget.is::<gtk::Button>()
                     && widget.is_drawable()
-                    && widget.tooltip_text().as_deref() == Some("Open or close photo editor")
+                    && widget.tooltip_text().as_deref() == Some("Photo editor")
             })
             .and_downcast::<gtk::Button>()
             .expect("Edit button missing")

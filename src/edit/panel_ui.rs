@@ -231,10 +231,10 @@ fn editor_offset_row(parent: &gtk::Box) -> (gtk::SpinButton, gtk::SpinButton) {
     let offset_x = gtk::SpinButton::with_range(-100000.0, 100000.0, 1.0);
     let offset_y = gtk::SpinButton::with_range(-100000.0, 100000.0, 1.0);
     offset_x.set_tooltip_text(Some(
-        "Horizontal offset from the selected position, in photo pixels",
+        "Horizontal offset (px)",
     ));
     offset_y.set_tooltip_text(Some(
-        "Vertical offset from the selected position, in photo pixels",
+        "Vertical offset (px)",
     ));
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     row.set_hexpand(true);
@@ -286,7 +286,7 @@ fn editor_position_buttons(
     let centre_across = gtk::Button::new();
     centre_across.set_child(Some(&gtk::Label::new(Some("↔"))));
     centre_across.set_size_request(0, 34);
-    let tooltip = "Centre left to right, keep the height";
+    let tooltip = "Centre horizontally";
     centre_across.set_tooltip_text(Some(tooltip));
     centre_across.update_property(&[gtk::accessible::Property::Label(tooltip)]);
     centre_across.add_css_class("flat");

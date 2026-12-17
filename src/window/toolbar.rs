@@ -521,7 +521,7 @@
     let focus_mode_button = crate::toolbar_action::toggle(
         icons::FOCUS_MODE,
         "Focus mode",
-        "Focus mode: dim all but one photo",
+        "Focus mode",
     );
     focus_mode_button.set_active(
         crate::settings::saved_bool(&connection.borrow(), db::FOCUS_MODE_SETTING_KEY)
@@ -578,7 +578,7 @@
     header_tools.append(&info.view_toggle);
     info.append_menu_action(&settings, "Appearance");
     let screensaver = gtk::Button::from_icon_name(icons::SCREENSAVER);
-    screensaver.set_tooltip_text(Some("Photo screensaver · Picasa & iPhoto"));
+    screensaver.set_tooltip_text(Some("Screensaver"));
     screensaver.add_css_class("flat");
     info.append_utility(&screensaver, "Screensaver");
     let parent_for_screensaver = window.downgrade();

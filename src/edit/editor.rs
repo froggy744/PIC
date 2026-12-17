@@ -17,6 +17,8 @@ use super::model::{
     CropRect, EditRecipe, EditSession, OverlayAnchor, OverlaySpec, TextAlign, TextLayerSpec,
 };
 
+const APPLY_CROP_HINT: &str = "Apply crop";
+
 pub struct EditEditor {
     pub root: gtk::Box,
     /// Keeps the developed RAW frame while the editor is open; dropped with
@@ -81,8 +83,8 @@ impl EditEditor {
 
     /// Updates the icon-only Back button's tooltip for its return context.
     pub fn set_back_label(&self, label: &str, tooltip: &str) {
-        self.back_button
-            .set_tooltip_text(Some(&format!("{label}: {tooltip}")));
+        self.back_button.update_property(&[gtk::accessible::Property::Label(label)]);
+        self.back_button.set_tooltip_text(Some(tooltip));
     }
 
     pub fn fit(&self) {
@@ -360,22 +362,22 @@ pub fn build(
 
     let tools_toggle = gtk::ToggleButton::with_label("Tools");
     tools_toggle.set_active(true);
-    tools_toggle.set_tooltip_text(Some("Show editing controls"));
+    tools_toggle.set_tooltip_text(Some("Light and colour adjustments"));
     let filters_toggle = gtk::ToggleButton::with_label("Filters");
     filters_toggle.set_group(Some(&tools_toggle));
-    filters_toggle.set_tooltip_text(Some("Show one-tap photo filters"));
+    filters_toggle.set_tooltip_text(Some("Photo filters"));
     let crop_toggle = gtk::ToggleButton::with_label("Crop");
     crop_toggle.set_group(Some(&tools_toggle));
-    crop_toggle.set_tooltip_text(Some("Crop, straighten and compose the photo"));
+    crop_toggle.set_tooltip_text(Some("Crop and straighten"));
     let overlays_toggle = gtk::ToggleButton::with_label("Overlays");
     overlays_toggle.set_group(Some(&tools_toggle));
-    overlays_toggle.set_tooltip_text(Some("Place PNG/JPG logos, badges and banners on the photo"));
+    overlays_toggle.set_tooltip_text(Some("Add PNG or JPEG"));
     let text_toggle = gtk::ToggleButton::with_label("Text");
     text_toggle.set_group(Some(&tools_toggle));
-    text_toggle.set_tooltip_text(Some("Place editable text layers on the photo"));
+    text_toggle.set_tooltip_text(Some("Add or edit text"));
     let draw_toggle = gtk::ToggleButton::with_label("Draw");
     draw_toggle.set_group(Some(&tools_toggle));
-    draw_toggle.set_tooltip_text(Some("Draw and manage annotations on the photo"));
+    draw_toggle.set_tooltip_text(Some("Draw and annotate"));
     for button in [
         &tools_toggle,
         &filters_toggle,
@@ -429,15 +431,15 @@ pub fn build(
     action_tabs.append(&separator);
     let reset = action_tab(
         "document-revert-symbolic",
-        "Reset all edits to the original",
+        "Reset all edits",
     );
     let export = action_tab(
         "document-save-symbolic",
-        "Export the current edited photo (size and file type)",
+        "Export edited photo",
     );
     let copy = action_tab(
         "edit-copy-symbolic",
-        "Copy the edited photo to paste into another app",
+        "Copy edited photo",
     );
 
     let done = gtk::Button::new();
@@ -453,7 +455,7 @@ pub fn build(
     })));
     if outside_library {
         done.set_tooltip_text(Some(
-            "Save the edited photo as a new file next to the original",
+            "Save copy beside original",
         ));
     }
     done.set_child(Some(&done_content));
@@ -1149,7 +1151,7 @@ pub fn build(
     let auto_brightness = gtk::ToggleButton::with_label("Auto Brightness");
     let auto_enhance = gtk::ToggleButton::with_label("Auto Enhance");
     auto_enhance.set_tooltip_text(Some(
-        "Recover low-light detail while protecting portraits and highlights",
+        "Recover shadow detail",
     ));
     auto_enhance.set_hexpand(true);
     auto_contrast.set_hexpand(true);
@@ -1165,7 +1167,7 @@ pub fn build(
     filters_box.append(&auto_row);
     let raw_auto = gtk::Button::with_label("RAW Auto");
     raw_auto.set_tooltip_text(Some(
-        "Set editable sliders from the original sensor data. Available on unedited RAW photos.",
+        "Auto-adjust unedited RAW photos",
     ));
     raw_auto.set_visible(crate::image_format::uses(
         &photo.path(),
@@ -1184,7 +1186,7 @@ pub fn build(
         });
     filter_amount.set_digits(0);
     filter_amount.set_tooltip_text(Some(
-        "Opacity of enabled filters and Quick Fixes (0–100%). Manual adjustments stay unchanged.",
+        "Filter and Quick Fix strength",
     ));
 
     let mut filter_buttons = Vec::new();
@@ -1283,9 +1285,9 @@ pub fn build(
     straighten.add_css_class("crop-straighten-scale");
 
     let reset_crop = gtk::Button::with_label("Reset Crop");
-    reset_crop.set_tooltip_text(Some("Remove the crop and return to the full photo"));
+    reset_crop.set_tooltip_text(Some("Restore full frame"));
     let apply_crop_button = gtk::Button::with_label("Apply Crop");
-    apply_crop_button.set_tooltip_text(Some("Commit the crop and leave selection mode"));
+    apply_crop_button.set_tooltip_text(Some(APPLY_CROP_HINT));
     apply_crop_button.add_css_class("suggested-action");
     apply_crop_button.add_css_class("crop-apply-button");
     editor_action_row(&crop_box, &[&reset_crop, &apply_crop_button]);
@@ -1302,7 +1304,7 @@ pub fn build(
     // a RAW photo edited with an older process; one Undo step.
     let use_current_raw = gtk::Button::with_label("Use current RAW processing");
     use_current_raw.set_tooltip_text(Some(
-        "Develop this photo with PIC's current RAW engine. Your adjustments stay; Undo returns to the old processing",
+        "Update RAW processing without losing edits",
     ));
     editor_neutral_button(&use_current_raw);
     let use_current_raw_row = editor_button_group(1, &[&use_current_raw]);
@@ -1322,9 +1324,9 @@ pub fn build(
     let shadows = add_slider(&row, "Shadows", -1.0, 1.0, 0.02, 2);
     let row = slider_pair(&light_box);
     let whites = add_slider(&row, "Whites", -1.0, 1.0, 0.02, 2);
-    whites.set_tooltip_text(Some("Adjust the brightest tones and white point"));
+    whites.set_tooltip_text(Some("Set white point"));
     let blacks = add_slider(&row, "Blacks", -1.0, 1.0, 0.02, 2);
-    blacks.set_tooltip_text(Some("Adjust the darkest tones and black point"));
+    blacks.set_tooltip_text(Some("Set black point"));
     let fill_light = add_slider(&light_box, "Fill Light", -1.0, 1.0, 0.02, 2);
     editor_section_divider(&tools_box);
 
@@ -1335,11 +1337,11 @@ pub fn build(
     let row = slider_pair(&colour_box);
     let saturation = add_slider(&row, "Saturation", -1.0, 1.0, 0.02, 2);
     let vibrance = add_slider(&row, "Vibrance", -1.0, 1.0, 0.02, 2);
-    vibrance.set_tooltip_text(Some("Adjust muted colours more than vivid colours"));
+    vibrance.set_tooltip_text(Some("Emphasise muted colours"));
     let row = slider_pair(&colour_box);
     let temperature = add_slider(&row, "Warmth", -1.0, 1.0, 0.02, 2);
     let tint = add_slider(&row, "Tint", -1.0, 1.0, 0.02, 2);
-    tint.set_tooltip_text(Some("Shift colour balance between green and magenta"));
+    tint.set_tooltip_text(Some("Green–magenta balance"));
     editor_section_divider(&tools_box);
 
     editor_section_heading(&tools_box, "DETAIL & EFFECTS");
@@ -1351,15 +1353,15 @@ pub fn build(
     let clarity = add_slider(&row, "Clarity", -1.0, 1.0, 0.02, 2);
     let row = slider_pair(&detail_box);
     let smooth = add_slider(&row, "Smooth", 0.0, 1.0, 0.02, 2);
-    smooth.set_tooltip_text(Some("Soften fine texture while preserving strong edges"));
+    smooth.set_tooltip_text(Some("Smooth texture, preserve edges"));
     let grain = add_slider(&row, "Grain", 0.0, 1.0, 0.02, 2);
     let vignette = add_slider(&detail_box, "Vignette", -1.0, 1.0, 0.02, 2);
     vignette.set_tooltip_text(Some(
-        "Drag left to lighten photo edges, right to darken them; the centre is neutral",
+        "Left lightens, right darkens",
     ));
     let reset_adjustments = gtk::Button::with_label("Reset adjustments");
     reset_adjustments.set_tooltip_text(Some(
-        "Return every Tools slider to neutral; filters, crop and layers stay",
+        "Reset sliders only",
     ));
     editor_action_row(&tools_box, &[&reset_adjustments]);
 
@@ -3226,7 +3228,7 @@ pub fn build(
             overlay_layer.set_cursor_from_name(None);
             overlay_layer.queue_draw();
             apply_crop_button.set_label("Crop Again");
-            apply_crop_button.set_tooltip_text(Some("Start another crop selection"));
+            apply_crop_button.set_tooltip_text(Some("Crop again"));
 
             if changed {
                 update_history_buttons();
@@ -3267,7 +3269,7 @@ pub fn build(
                 crop_overlay.queue_draw();
                 apply_crop_button.set_label("Apply Crop");
                 apply_crop_button
-                    .set_tooltip_text(Some("Commit the crop and leave selection mode"));
+                    .set_tooltip_text(Some(APPLY_CROP_HINT));
             } else {
                 apply_crop();
                 overlay_layer.set_visible(true);
@@ -3396,7 +3398,7 @@ pub fn build(
                 crop_overlay.set_visible(true);
                 crop_overlay.queue_draw();
                 button.set_label("Apply Crop");
-                button.set_tooltip_text(Some("Commit the crop and leave selection mode"));
+                button.set_tooltip_text(Some(APPLY_CROP_HINT));
             }
         });
     }

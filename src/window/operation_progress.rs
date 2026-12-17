@@ -190,7 +190,7 @@ impl OperationProgressUi {
     /// Stop for one operation's row, or for the preparation row (`None`).
     fn create_stop_button(&self, operation: Option<activity::ActivityId>, enabled: bool) -> gtk::Button {
         let button = gtk::Button::with_label("Stop");
-        button.set_tooltip_text(Some("Stop the active operation"));
+        button.set_tooltip_text(Some("Stop operation"));
         button.add_css_class("flat");
         button.set_size_request(-1, 32);
         button.set_sensitive(enabled);

@@ -168,9 +168,9 @@ fn build_text_panel(
     let metadata = gtk::MenuButton::new();
     metadata.set_label("Metadata");
     metadata.set_always_show_arrow(false);
-    metadata.set_tooltip_text(Some("Insert a field that updates when pasted onto another photo"));
+    metadata.set_tooltip_text(Some("Insert photo metadata"));
     let add_text = gtk::Button::with_label("+ Add text");
-    add_text.set_tooltip_text(Some("Add a text layer on top of this photo"));
+    add_text.set_tooltip_text(Some("Add text layer"));
     editor_heading_with_actions(parent, "TEXT", &[metadata.upcast_ref(), add_text.upcast_ref()]);
 
     let fields = Rc::new(super::text_metadata::editor_fields(&connection.borrow(), &photo));
@@ -292,7 +292,7 @@ fn build_text_panel(
         editor_slider_column(&appearance_columns, "Size", (0.5, 50.0, 0.5), 4.5, |n| {
             format!("{n:.1}%")
         });
-    size_slider.set_tooltip_text(Some("Font size as a percentage of the photo height"));
+    size_slider.set_tooltip_text(Some("Font size (% of photo height)"));
     let (opacity_row, _opacity_value) =
         editor_slider_column(&appearance_columns, "Opacity", (0.0, 1.0, 0.01), 1.0, |n| {
             format!("{:.0}%", n * 100.0)
@@ -306,13 +306,13 @@ fn build_text_panel(
     let (offset_x, offset_y) = editor_offset_row(&position_section);
     let (anchor_buttons, centre_across) = editor_position_buttons(&position_section);
     let fit_width = gtk::Button::with_label("Fit Width");
-    fit_width.set_tooltip_text(Some("Scale text to span the photo width"));
+    fit_width.set_tooltip_text(Some("Match photo width"));
     fit_width.add_css_class("crop-reset-button");
     let fit_screen = gtk::Button::with_label("Fit Screen");
-    fit_screen.set_tooltip_text(Some("Scale text to fit inside the photo"));
+    fit_screen.set_tooltip_text(Some("Fit inside photo"));
     fit_screen.add_css_class("crop-reset-button");
     let reset_placement = gtk::Button::with_label("Reset");
-    reset_placement.set_tooltip_text(Some("Centre this text and reset its position offsets"));
+    reset_placement.set_tooltip_text(Some("Centre text"));
     reset_placement.add_css_class("crop-reset-button");
     for button in [&fit_width, &fit_screen, &reset_placement] {
         editor_neutral_button(button);
@@ -329,7 +329,7 @@ fn build_text_panel(
     list.set_hexpand(true);
     list.set_halign(gtk::Align::Fill);
     list.set_selection_mode(gtk::SelectionMode::Multiple);
-    list.set_tooltip_text(Some("Ctrl-click to select individual layers, Shift-click for a range"));
+    list.set_tooltip_text(Some("Ctrl-click individual layers. Shift-click a range."));
     list.add_css_class("overlay-list");
     parent.append(&list);
     {
@@ -422,7 +422,7 @@ fn build_text_panel(
                     trash.add_css_class("flat");
                     trash.add_css_class("editor-row-delete");
                     trash.set_valign(gtk::Align::Center);
-                    trash.set_tooltip_text(Some("Delete this text layer from the photo"));
+                    trash.set_tooltip_text(Some("Delete text layer"));
                     {
                         let delete_layer = delete_layer.clone();
                         trash.connect_clicked(move |_| delete_layer(index));

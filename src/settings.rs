@@ -13,6 +13,7 @@ mod honeycomb;
 pub(crate) mod library_manager;
 mod library_manager_widgets;
 mod shell;
+pub(crate) mod tooltips;
 pub(crate) use honeycomb::saved_width as honeycomb_border_width;
 pub(crate) mod menus;
 
@@ -126,7 +127,7 @@ impl CornerStylePickers {
             let theme_controls_corners = engine.active_corner_style().is_some();
             dropdown.set_sensitive(!theme_controls_corners);
             dropdown.set_tooltip_text(
-                theme_controls_corners.then_some("The selected theme sets the corner style"),
+                theme_controls_corners.then_some("Corner style follows theme"),
             );
         }
         self.syncing.set(false);
@@ -716,7 +717,7 @@ fn folders_page(
 
     let exclusions = gtk::Button::with_label("Manage Excluded folders…");
     exclusions.set_halign(gtk::Align::Start);
-    exclusions.set_tooltip_text(Some("View or restore folders excluded from future scans"));
+    exclusions.set_tooltip_text(Some("Manage excluded folders"));
     exclusions.connect_clicked(move |button| {
         let dialog = adw::Dialog::builder()
             .title("Excluded folders")
@@ -2486,6 +2487,13 @@ fn interface_page_with_corner_style(
         Some("Animate thumbnails when zooming in or out."),
         Some(zoom_animations.upcast_ref()),
     );
+    let show_tooltips = tooltips::switch(connection.clone());
+    append_row(
+        &effects_list,
+        "Show tooltips",
+        Some("Show hints when you hover over controls and photos."),
+        Some(show_tooltips.upcast_ref()),
+    );
     content.append(&effects_list);
 
     let views_list = settings_list();
@@ -3422,9 +3430,9 @@ mod tests {
                 "Reset all theme settings",
             ],
         );
-        // Switch order: three thumbnail toggles, zoom animations, then
+        // Switch order: three thumbnail toggles, zoom animations, tooltips, then
         // bookshelf and album covers at the end.
-        assert_eq!(switches.len(), 6);
+        assert_eq!(switches.len(), 7);
         assert!(switches[3].is_active());
         switches[3].set_active(false);
         assert_eq!(animation_notified.get(), 1);

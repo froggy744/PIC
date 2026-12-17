@@ -382,10 +382,10 @@ fn add_scale_default_affordance(scale: &gtk::Scale, default_value: f64) {
         // A small visible detent marks the neutral/default position.
         scale.add_mark(default_value, gtk::PositionType::Bottom, None);
         scale.set_tooltip_text(Some(
-            "Drag through the centre mark to snap to the default; right-click to reset this slider",
+            "Snaps to centre. Right-click to reset.",
         ));
     } else {
-        scale.set_tooltip_text(Some("Right-click to reset this slider to its default"));
+        scale.set_tooltip_text(Some("Right-click to reset"));
     }
 
     let reset = gtk::GestureClick::new();

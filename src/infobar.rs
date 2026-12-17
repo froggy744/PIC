@@ -362,7 +362,7 @@ impl InfoBar {
         let selection_clear = action_button(
             icons::CLEAR_SELECTION,
             "Clear selection",
-            "Clear selected photos",
+            "Clear selection",
         );
         selection_controls.append(&selection_clear);
         let trailing = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -370,7 +370,7 @@ impl InfoBar {
         let properties_button = action_button(
             icons::PROPERTIES,
             "Properties",
-            "Show or hide photo properties",
+            "Photo properties",
         );
         properties_button.add_css_class("properties-toggle");
         layout.set_end_widget(Some(&trailing));
@@ -500,15 +500,15 @@ impl InfoBar {
         rating_popover.set_child(Some(&rating_box));
         rating.set_popover(Some(&rating_popover));
 
-        let edit = action_button(icons::EDIT, "Edit", "Open or close photo editor");
+        let edit = action_button(icons::EDIT, "Edit", "Photo editor");
         // Draw is used most, so it gets the pencil and opens straight there.
-        let draw = action_button(icons::DRAW, "Draw", "Draw on the photo");
+        let draw = action_button(icons::DRAW, "Draw", "Draw");
 
-        let collage = action_button(icons::COLLAGE, "Collage", "Start a new blank collage");
+        let collage = action_button(icons::COLLAGE, "Collage", "New collage");
         let compare = action_button(
             icons::COMPARE,
             "Compare",
-            "Compare photos side by side (Shift+C): the selected ones, or this one with the rest of the view",
+            "Compare (Shift+C)",
         );
         let photo_layout = Rc::new(Cell::new(crate::grid::PhotoLayout::Grid));
         // Lives in the header tools (`window/toolbar.rs`), not in this bar.
@@ -554,7 +554,7 @@ impl InfoBar {
         grid_zoom.set_hexpand(false);
         grid_zoom.set_valign(gtk::Align::Center);
         grid_zoom.set_tooltip_text(Some(
-            "Thumbnail size (Ctrl + wheel); click the middle to reset",
+            "Thumbnail size (Ctrl + wheel)",
         ));
 
         // Observe centre clicks without placing another widget on the trough.
@@ -567,12 +567,12 @@ impl InfoBar {
         let one_to_one = gtk::ToggleButton::with_label("1:1");
         configure_action_button(&one_to_one, "Actual size");
         one_to_one.add_css_class("one-to-one-btn");
-        one_to_one.set_tooltip_text(Some("Show at 100% (1:1)"));
+        one_to_one.set_tooltip_text(Some("Actual size (100%)"));
 
         let rotate = action_button(
             icons::ROTATE,
             "Rotate",
-            "Rotate clockwise (right-click to rotate counter-clockwise)",
+            "Rotate clockwise (right-click to reverse)",
         );
 
         let export = action_button(icons::EXPORT, "Export", "Export photo");
@@ -580,7 +580,7 @@ impl InfoBar {
         let import_photos = action_button(
             icons::IMPORT,
             "Import",
-            "Import photos from camera or SD card",
+            "Import from camera or SD card",
         );
 
         let more = action_button(icons::SETTINGS, "Settings", "Settings");
@@ -3051,7 +3051,7 @@ mod layout_tests {
         gtk::init().unwrap();
         let info = InfoBar::new();
         let screensaver = gtk::Button::from_icon_name("media-playback-start-symbolic");
-        screensaver.set_tooltip_text(Some("Photo screensaver"));
+        screensaver.set_tooltip_text(Some("Screensaver"));
         info.append_utility(&screensaver, "Screensaver");
         // The photo toolbar sizes a window when it opens and the window then
         // keeps that size, so narrow the bar inside a wide window instead: a
@@ -3198,7 +3198,7 @@ mod layout_tests {
         gtk::init().unwrap();
         let info = InfoBar::new();
         let screensaver = gtk::Button::from_icon_name("media-playback-start-symbolic");
-        screensaver.set_tooltip_text(Some("Photo screensaver"));
+        screensaver.set_tooltip_text(Some("Screensaver"));
         info.append_utility(&screensaver, "Screensaver");
         let overflow = info.actions.last_child().unwrap();
         let window = gtk::Window::builder()

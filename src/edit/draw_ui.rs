@@ -202,8 +202,8 @@ fn build_draw_panel(
     let arrow_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let arrow_start = gtk::CheckButton::with_label("Start head");
     let arrow_end = gtk::CheckButton::with_label("End head");
-    arrow_start.set_tooltip_text(Some("Add an arrowhead at the start"));
-    arrow_end.set_tooltip_text(Some("Add an arrowhead at the end"));
+    arrow_start.set_tooltip_text(Some("Start arrowhead"));
+    arrow_end.set_tooltip_text(Some("End arrowhead"));
     arrow_end.set_active(true);
     arrow_row.append(&arrow_start);
     arrow_row.append(&arrow_end);
@@ -214,7 +214,7 @@ fn build_draw_panel(
     let outline_style = editor_tool_button(&gtk::Label::new(Some("Outline")), "Outline shapes");
     let filled_style = editor_tool_button(
         &gtk::Label::new(Some("Filled")),
-        "Fill shapes with the colour",
+        "Fill shapes",
     );
     filled_style.set_group(Some(&outline_style));
     outline_style.set_active(true);
@@ -272,7 +272,7 @@ fn build_draw_panel(
             format!("{n:.0}%")
         });
     corners.set_tooltip_text(Some(
-        "Round the corners of rectangles, triangles and hexagons",
+        "Round shape corners",
     ));
     corners.set_sensitive(false);
     {
@@ -812,7 +812,7 @@ fn build_draw_panel(
                 trash.add_css_class("flat");
                 trash.add_css_class("editor-row-delete");
                 trash.set_valign(gtk::Align::Center);
-                trash.set_tooltip_text(Some("Delete this drawing from the photo"));
+                trash.set_tooltip_text(Some("Delete drawing"));
                 {
                     let session = session.clone();
                     let selected = selected.clone();

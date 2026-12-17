@@ -2448,13 +2448,13 @@ fn ensure_text_warning(frame: &gtk::Overlay, class: &str) -> gtk::Widget {
         (
             "image-missing-symbolic",
             "Missing",
-            "Original file missing: it was moved or deleted",
+            "Original file missing",
         )
     } else {
         (
             "dialog-warning-symbolic",
             "Corrupt",
-            "Corrupt file: the original cannot be decoded",
+            "Original file unreadable",
         )
     };
     let badge = gtk::Box::new(gtk::Orientation::Horizontal, 0);

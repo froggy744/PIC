@@ -148,7 +148,7 @@ pub(super) fn append_album_filter(list: &gtk::ListBox, album: &Album, on_delete:
     }
     // PIC's own albums (Library Hero) cannot be deleted, so have no menu.
     if album.is_system() {
-        row.set_tooltip_text(Some("Photos chosen for the Library Hero on Home"));
+        row.set_tooltip_text(Some("Featured photos on Home"));
         return;
     }
     let album_id = album.id;

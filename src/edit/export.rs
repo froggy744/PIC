@@ -74,7 +74,7 @@ fn connect_copy_action(
                 return;
             }
             copy.set_icon_name("object-select-symbolic");
-            copy.set_tooltip_text(Some("Copied. Paste it into another app"));
+            copy.set_tooltip_text(Some("Photo copied"));
             let copy = copy.downgrade();
             glib::timeout_add_local_once(Duration::from_millis(1600), move || {
                 if let Some(copy) = copy.upgrade() {

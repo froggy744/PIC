@@ -852,7 +852,7 @@ fn add_folder_context_menu(list: &gtk::ListBox, row: &gtk::ListBoxRow, folder: &
         }
         if !folder_for_menu.imported_root {
             refresh_item
-                .set_tooltip_text(Some("Only explicitly imported folders can be refreshed"));
+                .set_tooltip_text(Some("Refresh requires an imported folder"));
         }
         let path = folder_for_menu.path.clone();
         let popover_for_refresh = popover.clone();

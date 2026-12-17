@@ -139,28 +139,24 @@ impl CompareWidgets {
         let promote = gtk::Button::builder()
             .child(&content(icons::PROMOTE, "Promote"))
             .tooltip_text(
-                "Promote the candidate: it becomes the reference and the two \
-                 photos swap sides (P). Available while a reference is locked",
+                "Swap reference photo (P)",
             )
             .build();
         let compare_button = gtk::ToggleButton::builder()
             .child(&content(icons::COMPARE, "Compare"))
             .tooltip_text(
-                "Lock the current photo as the reference and browse the other \
-                 side against it; zoom and pan follow together. Off: browse \
-                 in pairs",
+                "Lock reference photo",
             )
             .build();
         let sync_button = gtk::ToggleButton::builder()
             .child(&content(icons::COMPARE_SYNC, "Sync"))
             .tooltip_text(
-                "Zoom both photos together: a double-click zooms both, and zoom \
-                 and pan follow while browsing in pairs (L)",
+                "Sync zoom and pan (L)",
             )
             .build();
         let done = gtk::Button::builder()
             .label("Done")
-            .tooltip_text("Back to the gallery (Esc)")
+            .tooltip_text("Back to gallery (Esc)")
             .build();
         for (button, label) in [
             (promote.upcast_ref::<gtk::Widget>(), "Promote"),
@@ -201,7 +197,7 @@ impl CompareWidgets {
             let pin = toolbar_action::toggle(
                 icons::PIN,
                 "Pin",
-                "Pin this photo; scroll over the other side to browse",
+                "Pin this photo",
             );
             header.append(&role);
             header.append(&title);

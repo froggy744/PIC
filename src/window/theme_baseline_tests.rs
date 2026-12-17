@@ -368,11 +368,11 @@ fn theme_appearance_baseline() {
     grid.emit_by_name::<()>("activate", &[&2_u32]);
     settle_long();
     shot("viewer", &root);
-    button_with_tooltip(&root, "Open or close photo editor").emit_clicked();
+    button_with_tooltip(&root, "Photo editor").emit_clicked();
     settle_long();
     settle_long();
     shot("editor", &root);
-    button_with_tooltip(&root, "Open or close photo editor").emit_clicked();
+    button_with_tooltip(&root, "Photo editor").emit_clicked();
     settle_long();
 
     if start_theme == theme {

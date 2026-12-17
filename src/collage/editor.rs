@@ -395,19 +395,19 @@ pub fn build(
             &mosaic_tile,
             LayoutKind::Mosaic,
             "Mosaic",
-            "Mosaic: varied tile sizes, no dominant photo",
+            "Mixed tile sizes",
         ),
         (
             &smart_tile,
             LayoutKind::SmartMosaic,
             "Smart AI",
-            "Smart AI: analyses thumbnails for the strongest focal layout",
+            "Choose a focal photo automatically",
         ),
         (
             &grid_tile,
             LayoutKind::Grid,
             "Grid",
-            "Grid: uniform tiles, photos crop to fill",
+            "Equal tiles, cropped to fill",
         ),
     ] {
         let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -439,7 +439,7 @@ pub fn build(
     // Fit and Fill describe photo scaling separately from canvas orientation.
     // Grid always crops to fill, so neither scaling choice is editable there.
     let fit_toggle = gtk::ToggleButton::with_label("Fit");
-    fit_toggle.set_tooltip_text(Some("Fit photos inside their tiles (keep aspect ratio)"));
+    fit_toggle.set_tooltip_text(Some("Fit without cropping"));
     let fill_toggle = gtk::ToggleButton::with_label("Fill");
     fill_toggle.set_group(Some(&fit_toggle));
     if project.borrow().keep_photo_aspect {
@@ -542,12 +542,12 @@ pub fn build(
     custom_width.set_value((project.borrow().custom_aspect * 9.0).round().max(1.0) as f64);
     custom_width.set_numeric(true);
     custom_width.set_digits(0);
-    custom_width.set_tooltip_text(Some("Custom aspect width"));
+    custom_width.set_tooltip_text(Some("Aspect ratio width"));
     let custom_height = gtk::SpinButton::with_range(1.0, 10_000.0, 1.0);
     custom_height.set_value(9.0);
     custom_height.set_numeric(true);
     custom_height.set_digits(0);
-    custom_height.set_tooltip_text(Some("Custom aspect height"));
+    custom_height.set_tooltip_text(Some("Aspect ratio height"));
     let custom_ratio = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     custom_ratio.append(&custom_width);
     custom_ratio.append(&gtk::Label::new(Some(":")));
@@ -618,7 +618,7 @@ pub fn build(
     corner_radius.set_digits(3);
     corner_radius.set_draw_value(false);
     corner_radius.set_tooltip_text(Some(
-        "0% is square; 50% produces a true circular crop for every photo",
+        "0% square, 50% circular",
     ));
     corner_radius.set_hexpand(true);
     controls.append(&corner_radius);
@@ -673,7 +673,7 @@ pub fn build(
     border_thickness.set_value(project.borrow().border_width as f64);
     border_thickness.set_draw_value(false);
     border_thickness.set_hexpand(true);
-    border_thickness.set_tooltip_text(Some("Border thickness relative to each photo's size"));
+    border_thickness.set_tooltip_text(Some("Border width relative to photo size"));
     border_thickness.set_sensitive(project.borrow().border != PhotoBorder::None);
     controls.append(&labelled_control_row("Thickness", &border_thickness));
     let border_gap = gtk::Scale::with_range(
@@ -686,7 +686,7 @@ pub fn build(
     border_gap.set_draw_value(false);
     border_gap.set_hexpand(true);
     border_gap.set_tooltip_text(Some(
-        "Clear space between the border and the photo; the background shows through",
+        "Space inside the border",
     ));
     border_gap.set_sensitive(project.borrow().border != PhotoBorder::None);
     controls.append(&labelled_control_row("Gap", &border_gap));
@@ -699,7 +699,7 @@ pub fn build(
     border_opacity.set_value(project.borrow().border_opacity as f64);
     border_opacity.set_draw_value(false);
     border_opacity.set_hexpand(true);
-    border_opacity.set_tooltip_text(Some("How solid the border is"));
+    border_opacity.set_tooltip_text(Some("Border opacity"));
     border_opacity.set_sensitive(project.borrow().border != PhotoBorder::None);
     controls.append(&labelled_control_row("Opacity", &border_opacity));
     for (index, button) in border_swatches.iter().enumerate() {
@@ -897,12 +897,12 @@ pub fn build(
         export.set_label("Save Collage…");
     }
     export.add_css_class("suggested-action");
-    export.set_tooltip_text(Some("Render and export the collage as a JPEG"));
+    export.set_tooltip_text(Some("Export as JPEG"));
     let close = icon_label_button("application-exit-symbolic", "Exit", "Exit collage");
     let add_photos = icon_label_button(
         "list-add-symbolic",
         "Add Photos",
-        "Add photos from the library",
+        "Add photos from library",
     );
     let footer_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     footer_actions.set_homogeneous(true);

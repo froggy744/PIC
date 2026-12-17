@@ -835,7 +835,7 @@ pub fn open(
     mosaic_tiles.set_width_request(94);
     let mosaic_tiles_value = gtk::SpinButton::new(Some(&mosaic_tiles.adjustment()), 1.0, 0);
     mosaic_tiles_value.set_width_chars(5);
-    mosaic_tiles_value.set_tooltip_text(Some("Enter an exact tile count"));
+    mosaic_tiles_value.set_tooltip_text(Some("Tile count"));
     let tiles_control = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     tiles_control.append(&mosaic_tiles);
     tiles_control.append(&mosaic_tiles_value);
@@ -853,16 +853,16 @@ pub fn open(
     }
     let tile_counts = Rc::new(RefCell::new(saved_tile_counts));
     mosaic_tiles.set_tooltip_text(Some(
-        "Photos repeat when needed. Mosaic and Changing Grid support up to 10,000 tiles; animated print styles have smaller limits.",
+        "Mosaic and Changing Grid support 10,000 tiles. Photos may repeat.",
     ));
 
     let captions_switch = gtk::Switch::new();
     captions_switch.set_active(current.captions);
-    captions_switch.set_tooltip_text(Some("Show photo filename and date from the library"));
+    captions_switch.set_tooltip_text(Some("Filename and date"));
     let captions_row = option_cell("Captions", &captions_switch);
     let clock_switch = gtk::Switch::new();
     clock_switch.set_active(current.clock);
-    clock_switch.set_tooltip_text(Some("Show a discreet local-time clock"));
+    clock_switch.set_tooltip_text(Some("Local time"));
     let clock_row = option_cell("Clock", &clock_switch);
     let background_colour = Rc::new(Cell::new(current.background_colour));
     let colour_style = Rc::new(Cell::new(current.style));
@@ -872,7 +872,7 @@ pub fn open(
     control_size.add_widget(&clock_switch);
     control_size.add_widget(&colour_button);
     colour_button.set_cursor_from_name(Some("pointer"));
-    colour_button.set_tooltip_text(Some("Choose background colour"));
+    colour_button.set_tooltip_text(Some("Background colour"));
     let colour_css = gtk::CssProvider::new();
     #[allow(deprecated)]
     colour_button
@@ -935,12 +935,12 @@ pub fn open(
     let shuffle_photos_row = option_cell("Shuffle photos", &shuffle_photos_switch);
     let shuffle_tiles_switch = gtk::Switch::new();
     shuffle_tiles_switch.set_active(current.shuffle_tiles);
-    shuffle_tiles_switch.set_tooltip_text(Some("Change tile positions in a shuffled order"));
+    shuffle_tiles_switch.set_tooltip_text(Some("Shuffle tiles"));
     let shuffle_tiles_row = option_cell("Shuffle tiles", &shuffle_tiles_switch);
     let exclude_portraits_switch = gtk::Switch::new();
     exclude_portraits_switch.set_active(current.exclude_portraits);
     exclude_portraits_switch.set_tooltip_text(Some(
-        "Skip photos taller than they are wide after rotation and crop",
+        "Skip vertical photos after edits",
     ));
     let exclude_portraits_row = option_cell("Skip portraits", &exclude_portraits_switch);
 
@@ -2595,7 +2595,7 @@ mod tests {
         assert_eq!(duration.value(), 0.9);
         assert!(find(root, &|widget| widget
             .downcast_ref::<gtk::Label>()
-            .is_some_and(|label| label.text() == "Square Picasa photo wall"))
+            .is_some_and(|label| label.text() == Style::Mosaic.subtitle()))
         .is_some());
         let source = label("Photos")
             .next_sibling()

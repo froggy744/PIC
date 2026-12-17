@@ -140,20 +140,20 @@ impl Style {
         const DARK: Background = Background::Colour([9, 11, 16]);
         const MATRIX: Background = Background::Colour([0, 4, 1]);
         let (key, label, subtitle, stage, default_tiles, background) = match self {
-            Self::Mosaic => ("mosaic", "Mosaic", "Square Picasa photo wall", Stage::Wall, DEFAULT_MOSAIC_TILES, DARK),
+            Self::Mosaic => ("mosaic", "Mosaic", "Square photo tiles", Stage::Wall, DEFAULT_MOSAIC_TILES, DARK),
             Self::Grid => ("grid", "Changing Grid", "Full-screen tiled gallery", Stage::Wall, DEFAULT_MOSAIC_TILES, DARK),
             Self::PicturePile => ("pile", "Picture Pile", "Layered scrapbook photographs", Stage::Prints, DEFAULT_MOSAIC_TILES, DARK),
             Self::Floating => ("floating", "Floating Prints", "Scattered framed pictures", Stage::Prints, 12, DARK),
             Self::IPhoto => ("iphoto", "Ken Burns", "Cinematic pan and zoom", Stage::Cinema, DEFAULT_MOSAIC_TILES, DARK),
             Self::Fade => ("fade", "Fullscreen Fade", "Gentle full-screen slideshow", Stage::Cinema, DEFAULT_MOSAIC_TILES, DARK),
-            Self::CoverFlow => ("coverflow", "Cover Flow", "Browse photos as a reflective Cover Flow", Stage::CoverFlow, DEFAULT_MOSAIC_TILES, Background::Theme),
-            Self::Flying => ("flying", "Flying Photos", "Photographs fly in from the distance and past you", Stage::Flying, 30, Background::Colour([230, 230, 224])),
-            Self::PhotoDrift => ("photo-drift", "Photo Drift", "Photos gently drift across a scattered, layered field", Stage::Prints, 30, Background::Colour([235, 232, 224])),
+            Self::CoverFlow => ("coverflow", "Cover Flow", "Carousel with reflections", Stage::CoverFlow, DEFAULT_MOSAIC_TILES, Background::Theme),
+            Self::Flying => ("flying", "Flying Photos", "Photos fly past", Stage::Flying, 30, Background::Colour([230, 230, 224])),
+            Self::PhotoDrift => ("photo-drift", "Photo Drift", "Drifting photo layers", Stage::Prints, 30, Background::Colour([235, 232, 224])),
             // Resolved to a real style before the player starts; in Settings
             // it behaves like a wall.
             Self::Surprise => ("surprise", "Surprise Me", "Random style on launch", Stage::Wall, DEFAULT_MOSAIC_TILES, DARK),
-            Self::MatrixRain => ("matrix-rain", "Matrix Rain", "Animated Katakana rain on black, no photos", Stage::Cinema, DEFAULT_MOSAIC_TILES, MATRIX),
-            Self::MatrixKenBurns => ("matrix-ken-burns", "Matrix Ken Burns", "Green photo with fixed Katakana streams and slow pan and zoom", Stage::Cinema, DEFAULT_MOSAIC_TILES, MATRIX),
+            Self::MatrixRain => ("matrix-rain", "Matrix Rain", "Katakana rain without photos", Stage::Cinema, DEFAULT_MOSAIC_TILES, MATRIX),
+            Self::MatrixKenBurns => ("matrix-ken-burns", "Matrix Ken Burns", "Green photos with Katakana streams", Stage::Cinema, DEFAULT_MOSAIC_TILES, MATRIX),
         };
         StyleSpec {
             key,

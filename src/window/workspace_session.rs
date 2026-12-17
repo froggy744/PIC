@@ -145,8 +145,8 @@ impl WorkspaceSession {
     /// default.
     pub(super) fn back_label(&self) -> Option<(&'static str, &'static str)> {
         match self.editor? {
-            EditOrigin::Collage => Some(("Back to Collage", "Return to the collage")),
-            EditOrigin::Library => Some(("Back to Library", "Return to the Library index")),
+            EditOrigin::Collage => Some(("Back to Collage", "Return to collage")),
+            EditOrigin::Library => Some(("Back to Library", "Return to library")),
             EditOrigin::OutsideViewer | EditOrigin::Viewer | EditOrigin::Photos => None,
         }
     }

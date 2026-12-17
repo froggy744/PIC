@@ -134,7 +134,7 @@ fn build_inner(
 
     let delete_several = gtk::Button::with_label("Delete Albums…");
     delete_several.add_css_class("albums-delete-several");
-    delete_several.set_tooltip_text(Some("Choose several albums to delete together"));
+    delete_several.set_tooltip_text(Some("Select albums to delete"));
     header.append(&delete_several);
     let create = gtk::Button::with_label("New Album");
     create.add_css_class("suggested-action");

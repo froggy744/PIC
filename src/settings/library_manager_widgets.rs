@@ -294,8 +294,8 @@ pub(super) fn page(
     new.set_child(Some(&new_content));
     new.set_menu_model(Some(&new_menu));
     new.set_action_name(Some("libraries.new"));
-    new.set_tooltip_text(Some("New library (Ctrl+N); add an existing one (Ctrl+O)"));
-    new.set_dropdown_tooltip("Add an existing library or restore a backup");
+    new.set_tooltip_text(Some("New library (Ctrl+N)"));
+    new.set_dropdown_tooltip("Add library (Ctrl+O) or restore backup");
     new.add_css_class("suggested-action");
     new.set_valign(gtk::Align::Center);
     let header = gtk::Box::new(gtk::Orientation::Horizontal, 24);
@@ -326,7 +326,7 @@ pub(super) fn page(
     let properties = gtk::Button::with_label(command_label("properties"));
     properties.set_action_name(Some("current.properties"));
     properties.set_valign(gtk::Align::Center);
-    properties.set_tooltip_text(Some("Everything about the open library"));
+    properties.set_tooltip_text(Some("Library properties"));
     let current_menu = gio::Menu::new();
     let current_marks = gio::Menu::new();
     current_marks.append(Some(command_label("rename")), Some("current.rename"));
@@ -345,9 +345,9 @@ pub(super) fn page(
     current_more.set_menu_model(Some(&current_menu));
     current_more.add_css_class("flat");
     current_more.set_valign(gtk::Align::Center);
-    current_more.set_tooltip_text(Some("More actions for the open library"));
+    current_more.set_tooltip_text(Some("Current library actions"));
     current_more.update_property(&[gtk::accessible::Property::Label(
-        "More actions for the open library",
+        "Current library actions",
     )]);
     let current_card = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     current_card.add_css_class("card");
@@ -368,7 +368,7 @@ pub(super) fn page(
     toolbar.append(&attention);
     let filter = gtk::DropDown::from_strings(&["All libraries", "Favourites", "Archived"]);
     filter.set_valign(gtk::Align::Center);
-    filter.set_tooltip_text(Some("Which libraries the list shows"));
+    filter.set_tooltip_text(Some("Filter libraries"));
     filter.update_property(&[gtk::accessible::Property::Label("Show")]);
     {
         let manager = Rc::downgrade(&manager);
@@ -391,7 +391,7 @@ pub(super) fn page(
     open.set_child(Some(&open_content));
     open.set_action_name(Some("libraries.open"));
     open.set_valign(gtk::Align::Center);
-    open.set_tooltip_text(Some("Open the selected library (Enter or double-click)"));
+    open.set_tooltip_text(Some("Open library (Enter or double-click)"));
     // The list's own menu: view options and commands on every library.
     let more_menu = gio::Menu::new();
     let view_section = gio::Menu::new();
@@ -419,10 +419,10 @@ pub(super) fn page(
     let more = gtk::MenuButton::new();
     more.set_icon_name("view-more-symbolic");
     more.set_menu_model(Some(&more_menu));
-    more.set_tooltip_text(Some("More list actions"));
+    more.set_tooltip_text(Some("Library list options"));
     more.add_css_class("flat");
     more.set_valign(gtk::Align::Center);
-    more.update_property(&[gtk::accessible::Property::Label("More list actions")]);
+    more.update_property(&[gtk::accessible::Property::Label("Library list options")]);
 
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
@@ -914,9 +914,9 @@ fn favourite_column(manager: Weak<Manager>) -> gtk::ColumnViewColumn {
                 star.remove_css_class("is-favourite");
             }
             let tip = if favourite {
-                "Remove from favourites"
+                "Remove from Favourites"
             } else {
-                "Add to favourites"
+                "Add to Favourites"
             };
             star.set_tooltip_text(Some(tip));
             star.update_property(&[gtk::accessible::Property::Label(tip)]);

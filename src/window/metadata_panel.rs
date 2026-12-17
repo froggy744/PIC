@@ -215,7 +215,7 @@ impl MetadataPanel {
         let button = gtk::ToggleButton::new();
         button.add_css_class("metadata-filter-toggle");
         button.add_css_class("metadata-header-toggle");
-        button.set_tooltip_text(Some("Show or hide photo filters"));
+        button.set_tooltip_text(Some("Photo filters"));
         crate::toolbar_action::adopt(&button, "Filters");
         // Icon-only beside Sort and the existing rating button in the top bar.
         let title = gtk::Box::new(gtk::Orientation::Horizontal, 3);
@@ -266,7 +266,7 @@ impl MetadataPanel {
         filters_button.set_icon_name("list-add-symbolic");
         filters_button
             .update_property(&[gtk::accessible::Property::Label("Choose filter categories")]);
-        filters_button.set_tooltip_text(Some("Choose filter categories to show"));
+        filters_button.set_tooltip_text(Some("Choose filter categories"));
         let filters_popover = gtk::Popover::new();
         let filters_list = gtk::Box::new(gtk::Orientation::Vertical, 2);
         filters_list.add_css_class("metadata-filter-options");
@@ -337,9 +337,9 @@ impl MetadataPanel {
         pin_button.set_child(Some(&gtk::Image::from_icon_name("view-pin-symbolic")));
         pin_button.add_css_class("metadata-filter-utility");
         pin_button.add_css_class("metadata-filter-pin");
-        pin_button.set_tooltip_text(Some("Keep filters open when navigating"));
+        pin_button.set_tooltip_text(Some("Keep filters open"));
         pin_button.update_property(&[gtk::accessible::Property::Label(
-            "Keep filters open when navigating",
+            "Keep filters open",
         )]);
         pin_button.set_active(
             db::setting(&connection.borrow(), "metadata_filter_pinned")
@@ -1122,7 +1122,7 @@ impl MetadataPanel {
                 .set_text(&format!("{active} filters active"));
         }
         self.button
-            .set_tooltip_text(Some(&format!("Filter photos · {active} active categories")));
+            .set_tooltip_text(Some(&format!("Active filter categories: {active}")));
         for (field, selection) in state.categories {
             for value in selection.values {
                 let chip = gtk::Button::with_label(&format!(
@@ -1253,9 +1253,9 @@ impl MetadataPanel {
             let tooltip = if field == Field::CaptureDate {
                 "YYYY-MM-DD (inclusive)"
             } else if field == Field::CaptureTime {
-                "HH:MM, any date (inclusive); 22:00 to 02:00 passes midnight"
+                "HH:MM (inclusive). Overnight ranges allowed."
             } else if field == Field::Shutter {
-                "Seconds, e.g. 0.001 for 1/1000"
+                "Seconds (0.001 = 1/1000 s)"
             } else {
                 "Inclusive numeric range"
             };

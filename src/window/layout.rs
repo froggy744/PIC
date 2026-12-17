@@ -898,7 +898,7 @@
                 menu.set_tooltip_text(Some("Hide sidebar"));
             } else {
                 menu.set_icon_name("view-pin-symbolic");
-                menu.set_tooltip_text(Some("Always Show"));
+                menu.set_tooltip_text(Some("Always show sidebar"));
             }
         })
     };
@@ -928,7 +928,7 @@
     // This existing compact page also serves as immersive overlay content.
     let compact_immersive_toggle = gtk::Button::from_icon_name("pan-end-symbolic");
     compact_immersive_toggle.add_css_class("flat");
-    compact_immersive_toggle.set_tooltip_text(Some("Switch to normal sidebar"));
+    compact_immersive_toggle.set_tooltip_text(Some("Show full sidebar"));
     compact_immersive_toggle.set_visible(false);
     compact_header.pack_start(&compact_immersive_toggle);
     compact_sidebar_page.append(&compact_header);
@@ -2193,7 +2193,7 @@
     compact_right_toggle.add_css_class("flat");
     // Round like the window's title buttons it sits beside (#297).
     compact_right_toggle.add_css_class("header-round-toggle");
-    compact_right_toggle.set_tooltip_text(Some("Switch to normal sidebar"));
+    compact_right_toggle.set_tooltip_text(Some("Show full sidebar"));
     {
         let expand = set_sidebar_expanded.clone();
         compact_right_toggle.connect_clicked(move |_| expand(true));
@@ -2401,7 +2401,7 @@
     add_selected_to_collage.set_visible(false);
     add_selected_to_collage.add_css_class("suggested-action");
     add_selected_to_collage
-        .set_tooltip_text(Some("Add the selected library photos to the collage"));
+        .set_tooltip_text(Some("Add selection to collage"));
     right_header.pack_end(&add_selected_to_collage);
     collage_add_mode_slot.replace(Some({
         let prepare = collage_prepare_add_slot.clone();

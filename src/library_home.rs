@@ -724,7 +724,7 @@ impl CinematicHome {
         hero_menu.add_css_class("home-cinema-action");
         hero_menu.add_css_class("home-cinema-hero-menu");
         hero_menu.set_valign(gtk::Align::Center);
-        hero_menu.set_tooltip_text(Some("Hero options"));
+        hero_menu.set_tooltip_text(Some("Library Hero options"));
         hero_menu.update_property(&[gtk::accessible::Property::Label("Hero options")]);
         actions.append(&hero_menu);
         copy.append(&actions);

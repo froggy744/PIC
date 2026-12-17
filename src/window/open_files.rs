@@ -512,7 +512,7 @@ mod window_tests {
                 .and_downcast::<gtk::Button>()
         };
         let edit = button(&widgets, &|widget| {
-            widget.tooltip_text().as_deref() == Some("Open or close photo editor")
+            widget.tooltip_text().as_deref() == Some("Photo editor")
         })
         .expect("Edit button missing");
         assert!(
@@ -533,7 +533,7 @@ mod window_tests {
         .expect("the editor did not offer Save Copy");
         assert!(
             button(&widgets, &|widget| widget.tooltip_text().as_deref()
-                == Some("Copy the edited photo to paste into another app"))
+                == Some("Copy edited photo"))
             .is_some(),
             "the editor has no Copy button"
         );
@@ -698,7 +698,7 @@ mod window_tests {
         assert!(button("Export photo").is_sensitive(), "Export must be on");
         assert!(button("Print photo").is_sensitive(), "Print must be on");
         assert!(
-            !button("Rotate clockwise (right-click to rotate counter-clockwise)").is_sensitive(),
+            !button("Rotate clockwise (right-click to reverse)").is_sensitive(),
             "Rotate writes the catalogue"
         );
 
@@ -742,7 +742,7 @@ mod window_tests {
                 .find(|widget| {
                     widget.is::<gtk::Button>()
                         && widget.is_drawable()
-                        && widget.tooltip_text().as_deref() == Some("Open or close photo editor")
+                        && widget.tooltip_text().as_deref() == Some("Photo editor")
                 })
                 .and_downcast::<gtk::Button>()
                 .expect("Edit button missing")

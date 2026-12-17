@@ -1169,7 +1169,7 @@ fn build_overlays_panel(
     // Overlays: pick the overlay the controls below edit.
     let import = gtk::Button::with_label("+ Add overlay");
     import.set_tooltip_text(Some(
-        "Add a PNG or JPG from its current location. Keep the file there to keep the overlay available.",
+        "Import PNG or JPEG",
     ));
     editor_heading_with_actions(parent, "OVERLAYS", &[import.upcast_ref()]);
     let list = gtk::ListBox::new();
@@ -1196,15 +1196,15 @@ fn build_overlays_panel(
     let (offset_x, offset_y) = editor_offset_row(&position_section);
     let (anchor_buttons, centre_across) = editor_position_buttons(&position_section);
     let fit_width = gtk::Button::with_label("Fit Width");
-    fit_width.set_tooltip_text(Some("Stretch this overlay across the full photo width"));
+    fit_width.set_tooltip_text(Some("Match photo width"));
     fit_width.add_css_class("crop-reset-button");
     let fit_screen = gtk::Button::with_label("Fit Screen");
     fit_screen.set_tooltip_text(Some(
-        "Scale this overlay down until it fits entirely inside the photo",
+        "Fit inside photo",
     ));
     fit_screen.add_css_class("crop-reset-button");
     let reset_placement = gtk::Button::with_label("Reset");
-    reset_placement.set_tooltip_text(Some("Centre this overlay at the size it was imported"));
+    reset_placement.set_tooltip_text(Some("Centre at original size"));
     reset_placement.add_css_class("crop-reset-button");
     for button in [&fit_width, &fit_screen, &reset_placement] {
         editor_neutral_button(button);
@@ -1305,7 +1305,7 @@ fn build_overlays_panel(
                     warning.set_pixel_size(16);
                     warning.add_css_class("warning");
                     warning.set_tooltip_text(Some(
-                        "Overlay image is missing or unreadable. Restore the file at its saved location to show it again.",
+                        "Overlay missing or unreadable",
                     ));
                     row_content.append(&warning);
                 }
@@ -1313,7 +1313,7 @@ fn build_overlays_panel(
                 trash.add_css_class("flat");
                 trash.add_css_class("editor-row-delete");
                 trash.set_valign(gtk::Align::Center);
-                trash.set_tooltip_text(Some("Delete this overlay from the photo"));
+                trash.set_tooltip_text(Some("Delete overlay"));
                 {
                     let delete_overlay = delete_overlay.clone();
                     trash.connect_clicked(move |_| delete_overlay(index));

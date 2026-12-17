@@ -34,7 +34,7 @@ pub(super) const PAGES: &[PageSpec] = &[
     PageSpec {
         name: "interface",
         title: "Interface",
-        subtitle: "Thumbnails, start page and interface effects",
+        subtitle: "Thumbnails, startup and tooltips",
         icon: "preferences-desktop-display-symbolic",
         data: false,
         group: "General",
@@ -42,7 +42,7 @@ pub(super) const PAGES: &[PageSpec] = &[
     PageSpec {
         name: "menus",
         title: "Menus",
-        subtitle: "Choose which features appear in menus",
+        subtitle: "Visible menu items",
         icon: "open-menu-symbolic",
         data: false,
         group: "General",
@@ -74,7 +74,7 @@ pub(super) const PAGES: &[PageSpec] = &[
     PageSpec {
         name: "database",
         title: "Libraries",
-        subtitle: "Manage PIC libraries, backups and maintenance",
+        subtitle: "Libraries, backups and maintenance",
         icon: "x-office-address-book-symbolic",
         data: true,
         group: "Library",
@@ -90,7 +90,7 @@ pub(super) const PAGES: &[PageSpec] = &[
     PageSpec {
         name: "formats",
         title: "File formats",
-        subtitle: "Which file types PIC shows and how RAW pairs appear",
+        subtitle: "File types and RAW pairs",
         icon: "image-x-generic-symbolic",
         data: false,
         group: "Library",
@@ -98,7 +98,7 @@ pub(super) const PAGES: &[PageSpec] = &[
     PageSpec {
         name: "library",
         title: "Stats",
-        subtitle: "An overview of the open library",
+        subtitle: "Current library overview",
         icon: "document-properties-symbolic",
         data: true,
         group: "Library",
@@ -106,7 +106,7 @@ pub(super) const PAGES: &[PageSpec] = &[
     PageSpec {
         name: "maintenance",
         title: "Maintenance",
-        subtitle: "Thumbnail cache, overlay copies and clearing a library",
+        subtitle: "Thumbnail cache, overlays and library cleanup",
         icon: "edit-clear-all-symbolic",
         data: false,
         group: "Library",

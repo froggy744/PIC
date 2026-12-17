@@ -67,14 +67,14 @@ impl LibraryStatus {
     /// One sentence for the inspector and the row tooltip.
     pub fn explanation(self) -> &'static str {
         match self {
-            Self::Open => "PIC is browsing this library now.",
+            Self::Open => "Current library",
             Self::Available => "Ready to open.",
             Self::Checking => "Checking the database…",
-            Self::Unreadable => "The database file is there but could not be read.",
+            Self::Unreadable => "Database unreadable",
             Self::Offline => {
-                "The drive or network folder that holds this database is not connected."
+                "Drive or network folder offline"
             }
-            Self::Missing => "The database file was moved or deleted.",
+            Self::Missing => "Database file missing",
         }
     }
 

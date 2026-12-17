@@ -1273,7 +1273,7 @@ impl SectionedFolderView {
                         button.add_css_class("flat");
                         button.add_css_class("raw-jpeg-pair-toggle");
                         button.set_tooltip_text(Some(
-                            "RAW + JPEG pair view: click to cycle Both / JPEG / RAW",
+                            "Cycle both, JPEG or RAW",
                         ));
                         let mode = self.raw_jpeg_mode.clone();
                         let changed = self.raw_jpeg_mode_changed.clone();

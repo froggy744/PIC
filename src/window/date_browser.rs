@@ -374,7 +374,7 @@ impl DateBrowser {
         spacer.set_hexpand(true);
         self.0.breadcrumbs.append(&spacer);
         let exit = gtk::Button::from_icon_name("window-close-symbolic");
-        exit.set_tooltip_text(Some("Exit browsing"));
+        exit.set_tooltip_text(Some("Exit date browser"));
         exit.add_css_class("flat");
         let callback = self.0.on_exit.clone();
         exit.connect_clicked(move |_| callback());

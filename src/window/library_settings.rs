@@ -39,6 +39,7 @@ pub(super) struct LibrarySettings {
     /// The saved date grouping, or `None` when the sort is not by a date.
     pub(super) group_mode: grid::GroupMode,
     pub(super) thumbnails: ThumbnailPreferences,
+    pub(super) show_tooltips: bool,
 }
 
 impl LibrarySettings {
@@ -82,6 +83,7 @@ impl LibrarySettings {
         let saved_bool = |key| crate::settings::saved_bool(connection, key).unwrap_or(false);
         Self {
             group_mode,
+            show_tooltips: crate::settings::tooltips::saved(connection),
             thumbnails: ThumbnailPreferences {
                 fit_whole_photo: saved_bool(db::THUMBNAIL_FIT_WHOLE_PHOTO_SETTING_KEY),
                 show_file_names: saved_bool(db::THUMBNAIL_FILE_NAMES_SETTING_KEY),
@@ -102,9 +104,10 @@ pub(super) fn apply_process_wide(preferences: &ThumbnailPreferences) {
     crate::thumbnail::set_high_quality_thumbnails_enabled(preferences.high_quality);
 }
 
-/// Apply a library's thumbnail preferences to the gallery. None of these
-/// setters persists anything, so applying cannot write a value back.
-pub(super) fn apply_to_gallery(gallery: &Rc<grid::Gallery>, preferences: &ThumbnailPreferences) {
+/// Apply the active library's display preferences without saving them again.
+pub(super) fn apply_to_gallery(gallery: &Rc<grid::Gallery>, settings: &LibrarySettings) {
+    crate::settings::tooltips::apply(settings.show_tooltips);
+    let preferences = &settings.thumbnails;
     apply_process_wide(preferences);
     gallery.set_fit_whole_photo(preferences.fit_whole_photo);
     gallery.set_show_file_names(preferences.show_file_names);
@@ -137,6 +140,7 @@ mod tests {
         let sort = saved_sort(&connection, crate::sidebar::SidebarFilter::All);
         assert_eq!(sort.field, SortField::DateTaken);
         assert_eq!(sort.direction, SortDirection::Descending);
+        assert!(settings.show_tooltips);
         assert_eq!(settings.group_mode, grid::GroupMode::None);
         assert_eq!(
             settings.thumbnails,
@@ -161,6 +165,7 @@ mod tests {
             (db::THUMBNAIL_FILE_NAMES_SETTING_KEY, "true"),
             (db::THUMBNAIL_HIGH_QUALITY_SETTING_KEY, "true"),
             (db::ZOOM_ANIMATIONS_ENABLED_SETTING_KEY, "false"),
+            ("show-tooltips", "false"),
             ("honeycomb.gap", "borderless"),
             (super::super::GRID_THUMBNAIL_SIZE_SETTING_KEY, "256"),
         ]);
@@ -168,6 +173,7 @@ mod tests {
         let sort = saved_sort(&connection, crate::sidebar::SidebarFilter::All);
         assert_eq!(sort.field, SortField::DateAdded);
         assert_eq!(sort.direction, SortDirection::Ascending);
+        assert!(!settings.show_tooltips);
         assert_eq!(settings.group_mode, grid::GroupMode::Year);
         assert_eq!(
             settings.thumbnails,

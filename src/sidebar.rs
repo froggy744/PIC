@@ -1762,7 +1762,7 @@ fn append_rating_section(parent: &gtk::ListBox, counts: [i64; 5], scrolled: &gtk
     heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
     title_area.append(&heading);
     title_area.set_tooltip_text(Some(
-        "Show all rated photos; double-click to expand or collapse ratings",
+        "All rated photos. Double-click to toggle ratings.",
     ));
     header_content.append(&title_area);
     header_content.append(&indicator);

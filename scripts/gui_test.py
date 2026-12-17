@@ -1491,7 +1491,7 @@ def smoke_test() -> None:
         wait_for(lambda: sum(abs(a - b) for a, b in zip(
             Image.open(screenshot("11b-editor-reset-adjusted-wait.png")).convert("RGB").getpixel((1050 + MOUSE_OFFSET_X, 450 + MOUSE_OFFSET_Y)),
             center_before)) > 20, "second Exposure change to render", timeout=10)
-        press_button("Reset all edits to the original")
+        press_button("Reset all edits")
         try:
             wait_for(lambda: sum(abs(a - b) for a, b in zip(
                 Image.open(screenshot("11b-editor-reset-wait.png")).convert("RGB").getpixel((1050 + MOUSE_OFFSET_X, 450 + MOUSE_OFFSET_Y)),

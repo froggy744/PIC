@@ -89,7 +89,8 @@ impl ActivityIndicator {
             tooltip: if unread == 0 {
                 "Activity".to_owned()
             } else {
-                format!("Activity, {unread} unread failures")
+                let noun = if unread == 1 { "failure" } else { "failures" };
+                format!("Activity · {unread} unread {noun}")
             },
         }
     }
@@ -313,7 +314,7 @@ mod tests {
         let indicator = ActivityIndicator::of(&state);
         assert!(indicator.busy);
         assert_eq!(indicator.badge.as_deref(), Some("1"));
-        assert_eq!(indicator.tooltip, "Activity, 1 unread failures");
+        assert_eq!(indicator.tooltip, "Activity · 1 unread failure");
         let view = ActivityView::of(&state, ActivityMode::Recent);
         assert_eq!(
             view.rows[..2],

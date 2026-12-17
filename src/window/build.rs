@@ -665,7 +665,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // Corner style belongs to the whole application, not just thumbnails.
     // Balanced is the default; prior square-thumbnail settings migrate.
     crate::settings::CornerStyle::saved(&connection.borrow()).apply(&window);
-    library_settings::apply_to_gallery(&gallery, &library_settings.thumbnails);
+    library_settings::apply_to_gallery(&gallery, &library_settings);
     gallery_for_actions.replace(Rc::downgrade(&gallery));
     apply_gallery_grouping(&gallery, filter.get(), sort.get(), group_mode.get(), true);
     crate::startup_trace::mark("gallery_configured", Some(build_started));
@@ -1861,7 +1861,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let date_browser_button = crate::toolbar_action::toggle(
         crate::toolbar_action::icons::CALENDAR,
         "Date browser",
-        "Browse photos by year and month",
+        "Browse by date",
     );
     date_browser_button.set_visible(filter.get() == sidebar::SidebarFilter::All);
     let date_browser_snapshot: Rc<RefCell<Option<grid::DateBrowserSnapshot>>> = Rc::new(RefCell::new(None));
@@ -4125,7 +4125,7 @@ fn show_photo_export_dialog(
     custom_size.set_value(3000.0);
     custom_size.set_numeric(true);
     custom_size.set_digits(0);
-    custom_size.set_tooltip_text(Some("Maximum output size for the longest edge"));
+    custom_size.set_tooltip_text(Some("Longest edge (px)"));
     let custom_size_row = size_row + 1;
     grid.attach(&custom_size_label, 0, custom_size_row, 1, 1);
     grid.attach(&custom_size, 1, custom_size_row, 1, 1);
@@ -4147,7 +4147,7 @@ fn show_photo_export_dialog(
     quality.set_value(crate::edit::export_batch::default_export_quality() as f64);
     quality.set_draw_value(false);
     quality.set_hexpand(true);
-    quality.set_tooltip_text(Some("JPEG image quality; disabled for PNG and WebP"));
+    quality.set_tooltip_text(Some("JPEG quality"));
     let quality_value = gtk::Label::new(None);
     quality_value.set_width_chars(5);
     quality_value.set_xalign(1.0);
@@ -5738,7 +5738,7 @@ fn start_photo_export_single(
             );
             gallery.set_folder_catalog(&folders, &folder_stream_order(&folders, display_mode));
             crate::settings::CornerStyle::saved(&connection.borrow()).apply(&window);
-            library_settings::apply_to_gallery(&gallery, &new_settings.thumbnails);
+            library_settings::apply_to_gallery(&gallery, &new_settings);
             match new_settings.thumbnails.grid_size {
                 Some(width) => {
                     gallery.request_slider_zoom(width);

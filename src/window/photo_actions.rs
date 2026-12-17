@@ -583,9 +583,9 @@ fn show_photo_context_menu(
             content.append(&label);
             row.set_child(Some(&content));
             row.set_tooltip_text(Some(if album.is_smart() {
-                "Open this Smart Album"
+                "Open Smart Album"
             } else {
-                "Open this album"
+                "Open album"
             }));
             let dismiss_for_open = dismiss_menu.clone();
             let open_host = host_widget.clone();
@@ -623,7 +623,7 @@ fn show_photo_context_menu(
     let paste_overlays = add_action("Paste Text & Overlays Only");
     let reset_edits = add_action("Reset Edits");
     let raw_auto = add_action("RAW Auto");
-    raw_auto.set_tooltip_text(Some("Adjust unedited RAW photos in the selection"));
+    raw_auto.set_tooltip_text(Some("Auto-adjust unedited RAW photos"));
     raw_auto.set_visible(
         selection_ids.len() > 1
             || crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw),
@@ -824,7 +824,7 @@ fn show_photo_context_menu(
     if crate::network_shares::private(&photo.path()) {
         for action in [&rename, &file_manager, &delete] {
             action.set_sensitive(false);
-            action.set_tooltip_text(Some("Direct network shares are read-only inside PIC; no desktop mount or remote write is attempted"));
+            action.set_tooltip_text(Some("Read-only network share"));
         }
     }
 
@@ -865,7 +865,7 @@ fn show_photo_context_menu(
     #[cfg(target_os = "linux")]
     if crate::network_shares::private(&photo.path()) {
         open_with.set_sensitive(false);
-        open_with.set_tooltip_text(Some("Network originals stay in PIC's private SMB/NFS transport; desktop file-manager mounts are disabled"));
+        open_with.set_tooltip_text(Some("Save locally to open in another app"));
     }
     let file = crate::source::file(&photo.path());
     let open_with_file = file.clone();
@@ -2164,7 +2164,7 @@ fn properties_marks(rating: i32, favorite: bool) -> gtk::Box {
         stars.append(&icon);
     }
     let rating_text = if rating > 0 {
-        format!("Rating: {rating} / 5")
+        format!("Rating: {rating} of 5")
     } else {
         "Unrated".to_string()
     };
@@ -2562,7 +2562,7 @@ fn properties_add_tag_button(
                 labels.extend(existing);
                 let names: Vec<&str> = labels.iter().map(String::as_str).collect();
                 let dropdown = gtk::DropDown::from_strings(&names);
-                dropdown.set_tooltip_text(Some("Use a tag already assigned to other photos"));
+                dropdown.set_tooltip_text(Some("Choose an existing tag"));
                 let entry_for_dropdown = entry.clone();
                 dropdown.connect_selected_notify(move |dropdown| {
                     let index = dropdown.selected() as usize;
@@ -2635,9 +2635,9 @@ fn populate_properties_albums(album_rows: &gtk::Box, context: &PhotoActionContex
             &album.name,
             Some((
                 if album.is_smart() {
-                    "Open this Smart Album"
+                    "Open Smart Album"
                 } else {
-                    "Open this album"
+                    "Open album"
                 },
                 open,
             )),
@@ -3750,7 +3750,7 @@ mod photo_actions_tests {
             10.0,
         );
         let link = find_action(&menu(), "Holiday").expect("In Albums lists Holiday");
-        assert_eq!(link.tooltip_text().as_deref(), Some("Open this album"));
+        assert_eq!(link.tooltip_text().as_deref(), Some("Open album"));
         dismiss_active_photo_context_menu();
 
         // The lightbox can show a photo that is not the gallery selection.

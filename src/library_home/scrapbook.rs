@@ -536,7 +536,7 @@ impl ScrapbookDashboard {
 
         let add_album = gtk::Button::new();
         add_album.add_css_class("scrapbook-create-album");
-        add_album.set_tooltip_text(Some("Create a new album"));
+        add_album.set_tooltip_text(Some("New album"));
         let add_body = gtk::Box::new(gtk::Orientation::Vertical, 8);
         add_body.set_halign(gtk::Align::Center);
         add_body.set_valign(gtk::Align::Center);
@@ -615,7 +615,7 @@ impl ScrapbookDashboard {
             let add = gtk::Button::with_label("+ Add photos");
             add.add_css_class("scrapbook-section-action");
             add.set_tooltip_text(Some(
-                "Choose more photos from your PIC library for this album",
+                "Add photos from library",
             ));
             let dashboard = self.clone();
             add.connect_clicked(move |_| {
@@ -737,7 +737,7 @@ impl ScrapbookDashboard {
         for tag in tags {
             let chip = gtk::Button::with_label(&format!("{tag} ×"));
             chip.add_css_class("scrapbook-tag-chip");
-            chip.set_tooltip_text(Some("Remove this tag"));
+            chip.set_tooltip_text(Some("Remove tag"));
             let dashboard = self.clone();
             chip.connect_clicked(move |_| {
                 let result = db::open_existing(&dashboard.database)
@@ -775,7 +775,7 @@ impl ScrapbookDashboard {
                 let names: Vec<&str> = labels.iter().map(String::as_str).collect();
                 let dropdown = gtk::DropDown::from_strings(&names);
                 dropdown.add_css_class("scrapbook-existing-tags");
-                dropdown.set_tooltip_text(Some("Reuse a tag already used in PIC"));
+                dropdown.set_tooltip_text(Some("Choose an existing tag"));
                 let entry_for_dropdown = entry.clone();
                 dropdown.connect_selected_notify(move |dropdown| {
                     let index = dropdown.selected() as usize;
@@ -869,7 +869,7 @@ impl ScrapbookDashboard {
         self.inspector_actions.append(&edit);
 
         let album = action_button("Album", "folder-new-symbolic");
-        album.set_tooltip_text(Some("Add selected photo to an existing album"));
+        album.set_tooltip_text(Some("Add to Album"));
         let database = self.database.clone();
         let dashboard_for_album = self.clone();
         album.connect_clicked(move |button| {

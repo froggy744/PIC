@@ -2116,7 +2116,7 @@ fn theme_swatch_colors(css: &str, dark: bool) -> [gtk::gdk::RGBA; 3] {
         };
         let mut parts = rest.splitn(2, char::is_whitespace);
         if let (Some(name), Some(value)) = (parts.next(), parts.next()) {
-            defined.insert(name, value.trim().trim_end_matches(';').trim());
+            defined.insert(name, value.split(';').next().unwrap_or_default().trim());
         }
     }
     let resolve = |names: &[&str]| {
@@ -2940,6 +2940,17 @@ mod tests {
         AvailabilityCount,
     };
     use std::cell::RefCell;
+
+    #[test]
+    fn theme_swatch_reads_colours_followed_by_a_comment() {
+        let css = "@define-color ink #1A1A1A;   /* text; selection */\n\
+                   @define-color accent_bg_color @ink;\n\
+                   @define-color headerbar_bg_color #FFFFFF; /* bars */\n\
+                   @define-color window_bg_color #FAFAFA;";
+        let expected =
+            ["#1A1A1A", "#FFFFFF", "#FAFAFA"].map(|c| gtk4::gdk::RGBA::parse(c).unwrap());
+        assert_eq!(super::theme_swatch_colors(css, false), expected);
+    }
 
     #[test]
     fn availability_count_reports_each_page_and_saves_the_totals() {

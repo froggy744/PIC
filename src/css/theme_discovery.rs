@@ -589,7 +589,7 @@ mod tests {
     fn shipped_themes_state_their_manifest() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("themes");
         let themes = discover(&root);
-        assert_eq!(themes.len(), 30);
+        assert_eq!(themes.len(), 31);
         for theme in &themes {
             let header = metadata_from_css(&theme.css);
             assert!(header.layer.is_some(), "{}: no layer", theme.id);

@@ -164,7 +164,7 @@ are not toolbar actions and stay theme/native owned. Check a theme with
 Theme folder names are stable saved ids. The current shipped folders are
 `standard`, `iDark` (base), `PIC-Default`, `PIC-Dark`, `scrapbook`,
 `christmas-evergreen`, `christmas-cranberry`, `christmas-frost`, `Picasa-3`,
-`apperture`, `aqua`, `archive ledger`, `aurora`, `frappe`, `GbandV2`, `glass`,
+`apperture`, `aqua`, `archive ledger`, `aurora`, `darkroom`, `frappe`, `GbandV2`, `glass`,
 `grey`, `lars`, `latte`, `Monochrome-Studio`, `neomorphism`, `nord`, `purple`,
 `retro`, `snowleopard`, `teal`, `Terminal`, `tron`, `velvet-dusk` and
 `windows old`. The picker reads their display names from metadata.

@@ -315,6 +315,13 @@ mod samsung_dng_preview_tests {
     }
 
     #[test]
+    fn home_preview_uses_embedded_dng_without_sensor_pixels() {
+        let fixture = Fixture::new(b"samsung\0", 24, false);
+        let image = home_source(fixture.0.to_str().unwrap(), 1200).unwrap();
+        assert_eq!(image.to_rgb8().get_pixel(0, 0).0, [255, 37, 128]);
+    }
+
+    #[test]
     fn samsung_thumbnail_succeeds_without_any_sensor_pixels() {
         let fixture = Fixture::new(b"samsung\0", 24, false);
         let decoded = decode_raw_thumbnail(fixture.0.to_str().unwrap()).unwrap();

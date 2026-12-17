@@ -328,6 +328,77 @@ fn decode_viewer_jpeg(
     Ok(DynamicImage::ImageRgb8(corrected))
 }
 
+/// A display source with no sensor development or full-image RAW fallback.
+/// Read network JPEG orientation from the same bytes as the pixels.
+pub(crate) fn home_source(reference: &str, target: u32) -> Result<DynamicImage> {
+    let jpeg = |bytes: &[u8]| decode_viewer_jpeg(bytes, target, target, reference);
+    let (image, orientation) = if is_nikon_raw(reference) {
+        let bytes = if crate::network_shares::private(reference) {
+            remote_nef_embedded_jpeg(reference, true)?
+        } else {
+            nef_embedded_preview(&crate::source::materialize(reference)?)?
+        }
+        .context("no embedded Nikon preview")?;
+        (jpeg(&bytes)?, exif_orientation(reference))
+    } else if is_raw(reference) {
+        rawler_decode(reference, "home_preview", || {
+            if is_dng(reference) && crate::network_shares::private(reference) {
+                let mut reader = RemoteNefReader::open(reference)?;
+                let size = reader.size;
+                let preview = dng_embedded_preview_from_reader(&mut reader, size)?
+                    .context("no embedded DNG preview")?;
+                reader.seek(SeekFrom::Start(0))?;
+                return Ok((
+                    DynamicImage::ImageRgb8(preview.image),
+                    orientation_from_container(&mut reader),
+                ));
+            }
+            let (source, orientation) = if reference.contains("://") {
+                let bytes = crate::source::read(reference)?;
+                let orientation = orientation_from_container(&mut Cursor::new(&bytes));
+                let source = rawler::rawsource::RawSource::new_from_shared_vec(Arc::new(bytes))
+                    .with_path(Path::new(reference));
+                (source, orientation)
+            } else {
+                let local = crate::source::materialize(reference)?;
+                let orientation = exif_orientation(reference);
+                if is_dng(reference) {
+                    if let Some(preview) = dng_embedded_preview(&local)? {
+                        return Ok((DynamicImage::ImageRgb8(preview.image), orientation));
+                    }
+                }
+                (rawler::rawsource::RawSource::new(&local)?, orientation)
+            };
+            let image = rawler::get_decoder(&source)?
+                .preview_image(&source, &rawler::decoders::RawDecodeParams::default())?
+                .context("no embedded RAW preview")?;
+            Ok((image, orientation))
+        })?
+    } else {
+        let bytes = crate::source::read(reference)?;
+        if is_jpeg(reference) {
+            (jpeg(&bytes)?, jpeg_orientation_from_header(&bytes))
+        } else if is_heif(reference) {
+            (DynamicImage::ImageRgb8(decode_heif(&bytes)?.image), 1)
+        } else if is_svg(reference) {
+            let (_, w, h) = load_svg_pixbuf(&bytes, 1, 1)?;
+            let scale = target as f64 / w.min(h).max(1) as f64;
+            let (pixels, _, _) = decode_svg_rgba(
+                &bytes,
+                (w as f64 * scale).ceil().min(8192.) as u32,
+                (h as f64 * scale).ceil().min(8192.) as u32,
+            )?;
+            (DynamicImage::ImageRgba8(pixels), 1)
+        } else {
+            (
+                image::load_from_memory(&bytes)?,
+                orientation_from_container(&mut Cursor::new(&bytes)),
+            )
+        }
+    };
+    Ok(apply_orientation(image, orientation))
+}
+
 fn decode_nef_jpeg_thumbnail(
     bytes: &[u8],
     max_edge: u32,

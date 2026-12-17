@@ -11,6 +11,7 @@ use gtk4 as gtk;
 use crate::{db, photo_object::PhotoObject, sidebar::SidebarFilter, thumbnail_display};
 
 mod hero;
+mod preview;
 mod scrapbook;
 mod setup;
 use scrapbook::ScrapbookDashboard;
@@ -72,92 +73,14 @@ struct Snapshot {
 }
 
 struct CinematicHome {
-    /// The hero photographs: one cinematic photo or a collage.
-    hero_view: Rc<HeroView>,
-    /// What the hero shows now, with the preview each photo was drawn from,
-    /// so an unchanged refresh does not rebuild it.
-    shown: std::cell::RefCell<Vec<(i64, usize)>>,
+    hero: gtk::DrawingArea,
+    previews: Rc<preview::Previews>,
     hero_state: Rc<HeroState>,
     hero_menu: gtk::Button,
     cards: Vec<gtk::Picture>,
     summary: gtk::Label,
     resume: gtk::Button,
     latest_edit: Rc<Cell<Option<i64>>>,
-}
-
-/// The hero's photographs. Cached thumbnails show at once; sharper
-/// previews sized to the panels replace them as they finish decoding off
-/// the GTK thread, and again when the hero grows.
-#[derive(Default)]
-struct HeroView {
-    area: glib::WeakRef<gtk::DrawingArea>,
-    pixbufs: std::cell::RefCell<Vec<gtk::gdk_pixbuf::Pixbuf>>,
-    /// The photos behind `pixbufs`, in the same order.
-    sources: std::cell::RefCell<Vec<db::Photo>>,
-    /// Bumped whenever the photos change, so late decodes are dropped.
-    generation: Cell<u64>,
-    /// The largest panel (physical pixels) sharp previews were asked for.
-    requested: Cell<(u32, u32)>,
-}
-
-impl HeroView {
-    fn show(&self, sources: Vec<db::Photo>, pixbufs: Vec<gtk::gdk_pixbuf::Pixbuf>) {
-        self.generation.set(self.generation.get() + 1);
-        self.requested.set((0, 0));
-        self.sources.replace(sources);
-        self.pixbufs.replace(pixbufs);
-        if let Some(area) = self.area.upgrade() {
-            area.queue_draw();
-        }
-    }
-
-    /// After a draw: ask for sharper previews when the panels need more
-    /// pixels than were last asked for.
-    fn panels_drawn(self: &Rc<Self>, panel: (u32, u32)) {
-        let (w, h) = self.requested.get();
-        let grown = panel.0 as f64 > w as f64 * 1.2 || panel.1 as f64 > h as f64 * 1.2;
-        if !grown || self.sources.borrow().is_empty() {
-            return;
-        }
-        self.requested.set(panel);
-        let generation = self.generation.get();
-        for (index, photo) in self.sources.borrow().iter().enumerate() {
-            let photo = photo.clone();
-            let task = gtk::gio::spawn_blocking(move || {
-                hero::sharp_preview(&photo, panel.0, panel.1).map(|image| {
-                    (
-                        image.width() as i32,
-                        image.height() as i32,
-                        image.into_raw(),
-                    )
-                })
-            });
-            let view = Rc::downgrade(self);
-            glib::spawn_future_local(async move {
-                let Ok(Some((width, height, pixels))) = task.await else {
-                    return;
-                };
-                let Some(view) = view.upgrade() else { return };
-                if view.generation.get() != generation {
-                    return;
-                }
-                if let Some(slot) = view.pixbufs.borrow_mut().get_mut(index) {
-                    *slot = gtk::gdk_pixbuf::Pixbuf::from_bytes(
-                        &glib::Bytes::from_owned(pixels),
-                        gtk::gdk_pixbuf::Colorspace::Rgb,
-                        true,
-                        8,
-                        width,
-                        height,
-                        width * 4,
-                    );
-                }
-                if let Some(area) = view.area.upgrade() {
-                    area.queue_draw();
-                }
-            });
-        }
-    }
 }
 
 /// What the hero options menu needs from the last snapshot.
@@ -664,7 +587,7 @@ impl CinematicHome {
 
         // The photographs fill the hero's right side at their own
         // proportions (cropped to cover, never padded or blurred); see
-        // `hero`. Everything comes from the existing preview cache.
+        // `hero`. Cached stand-ins appear before the background previews.
         let backing = gtk::Box::new(gtk::Orientation::Vertical, 0);
         hero_frame.set_child(Some(&backing));
         let hero = gtk::DrawingArea::new();
@@ -673,12 +596,11 @@ impl CinematicHome {
         hero.set_halign(gtk::Align::Fill);
         hero.set_valign(gtk::Align::Fill);
         hero.set_can_target(false);
-        let hero_view = Rc::new(HeroView::default());
-        hero_view.area.set(Some(&hero));
+        let previews = Rc::new(preview::Previews::default());
         // The text block (logo, title, buttons): the photographs start clear of it.
         let copy_slot: Rc<std::cell::RefCell<glib::WeakRef<gtk::Box>>> = Rc::default();
         {
-            let view = hero_view.clone();
+            let view = previews.clone();
             let copy_slot = copy_slot.clone();
             hero.set_draw_func(move |area, cr, width, height| {
                 let page = page_color(area.upcast_ref());
@@ -690,23 +612,22 @@ impl CinematicHome {
                     .map(|bounds| f64::from(bounds.x() + bounds.width()))
                     .unwrap_or(0.0);
                 let start = hero::photo_start(width, text_right);
-                let pixbufs = view.pixbufs.borrow().clone();
+                let pixbufs = view.hero();
                 hero::draw(cr, width, height, start, page, &pixbufs);
                 if pixbufs.is_empty() {
                     return;
                 }
-                let scale = f64::from(area.scale_factor());
                 let panel = hero::panels(width, height, pixbufs.len(), start)
                     .iter()
                     .map(|p| {
-                        (
-                            ((p[1].0 - p[0].0).max(p[2].0 - p[3].0) * scale).ceil() as u32,
-                            (height * scale).ceil() as u32,
+                        preview::physical(
+                            (p[1].0 - p[0].0).max(p[2].0 - p[3].0),
+                            height,
+                            area.scale_factor(),
                         )
                     })
                     .fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)));
-                let view = view.clone();
-                glib::idle_add_local_once(move || view.panels_drawn(panel));
+                view.panel.set(panel);
             });
         }
         hero_frame.add_overlay(&hero);
@@ -886,6 +807,9 @@ impl CinematicHome {
         let previous = Cell::new((0, 0));
         let previous_logo_width = Cell::new(180);
         let previous_dark_page = Cell::new(dark_page);
+        let queue = previews.clone();
+        let card_views = cards.clone();
+        let hero_area = hero.clone();
         root.add_tick_callback(move |root, _| {
             let Some(content) = weak_content.upgrade() else {
                 return glib::ControlFlow::Break;
@@ -893,6 +817,7 @@ impl CinematicHome {
             if !content.is_mapped() {
                 return glib::ControlFlow::Continue;
             }
+            queue.tick(&hero_area, &card_views);
             // A theme switch restyles without a signal; follow the page colour.
             let dark_page = page_is_dark(content.upcast_ref());
             if previous_dark_page.replace(dark_page) != dark_page {
@@ -943,8 +868,8 @@ impl CinematicHome {
             glib::ControlFlow::Continue
         });
         Self {
-            hero_view,
-            shown: Default::default(),
+            hero,
+            previews,
             hero_state: Default::default(),
             hero_menu,
             cards,
@@ -970,23 +895,22 @@ impl CinematicHome {
             .map(|photo| photo.id);
         self.latest_edit.set(latest);
         self.resume.set_sensitive(latest.is_some());
-        let previews = [
-            data.added
-                .iter()
-                .find_map(|photo| snapshot.images.get(&photo.id)),
-            data.edited
-                .iter()
-                .find_map(|photo| snapshot.images.get(&photo.id)),
-            data.favorites
-                .iter()
-                .find_map(|photo| snapshot.images.get(&photo.id)),
+        let cached = |photo: &&db::Photo| snapshot.images.contains_key(&photo.id);
+        let covers = [
+            data.added.iter().find(cached),
+            data.edited.iter().find(cached),
+            data.favorites.iter().find(cached),
             data.albums
                 .iter()
                 .filter_map(|(_, cover)| cover.as_ref())
-                .find_map(|photo| snapshot.images.get(&photo.id)),
+                .find(cached),
         ];
-        for (picture, image) in self.cards.iter().zip(previews) {
-            set_picture(picture, image);
+        for (index, (picture, photo)) in self.cards.iter().zip(covers).enumerate() {
+            self.previews.set(
+                3 + index,
+                photo.map(|p| (p, snapshot.images[&p.id].as_ref())),
+            );
+            self.previews.show_card(index, picture);
         }
         self.summary.set_text(&format!(
             "{} photos   ·   {} favourites   ·   {} folders",
@@ -1022,19 +946,7 @@ impl CinematicHome {
         let ids = composition.ids();
         self.hero_state.pinned.set(!data.hero_pinned.is_empty());
         self.hero_state.shuffled.set(data.hero_shuffle != 0);
-        let shown: Vec<(i64, usize)> = ids
-            .iter()
-            .filter_map(|id| {
-                snapshot
-                    .images
-                    .get(id)
-                    .map(|image| (*id, Arc::as_ptr(image) as usize))
-            })
-            .collect();
-        if *self.shown.borrow() == shown {
-            return;
-        }
-        let sources: Vec<db::Photo> = ids
+        let sources: Vec<&db::Photo> = ids
             .iter()
             .filter(|id| snapshot.images.contains_key(id))
             .filter_map(|id| {
@@ -1045,26 +957,18 @@ impl CinematicHome {
                     .chain(&data.added)
                     .chain(&data.edited)
                     .find(|photo| photo.id == *id)
-                    .cloned()
             })
             .collect();
-        let photos: Vec<_> = sources
-            .iter()
-            .filter_map(|photo| snapshot.images.get(&photo.id))
-            .map(|image| {
-                gtk::gdk_pixbuf::Pixbuf::from_bytes(
-                    &glib::Bytes::from(&image.pixels[..]),
-                    gtk::gdk_pixbuf::Colorspace::Rgb,
-                    true,
-                    8,
-                    image.width,
-                    image.height,
-                    image.width * 4,
-                )
-            })
-            .collect();
-        self.hero_view.show(sources, photos);
-        self.shown.replace(shown);
+        for index in 0..3 {
+            self.previews.set(
+                index,
+                sources
+                    .get(index)
+                    .map(|&p| (p, snapshot.images[&p.id].as_ref())),
+            );
+        }
+        self.previews.panel.set((0, 0));
+        self.hero.queue_draw();
     }
 }
 
@@ -1281,20 +1185,5 @@ fn render_brand_logo(picture: &gtk::Picture, svg: &[u8], width: i32) {
     if let Some(pixbuf) = pixbuf {
         let texture = gtk::gdk::Texture::for_pixbuf(&pixbuf);
         picture.set_paintable(Some(&texture));
-    }
-}
-
-fn set_picture(picture: &gtk::Picture, image: Option<&Arc<PreviewImage>>) {
-    if let Some(image) = image {
-        let texture = gtk::gdk::MemoryTexture::new(
-            image.width,
-            image.height,
-            gtk::gdk::MemoryFormat::R8g8b8a8,
-            &glib::Bytes::from_owned(image.pixels.clone()),
-            image.width as usize * 4,
-        );
-        picture.set_paintable(Some(&texture));
-    } else {
-        picture.set_paintable(None::<&gtk::gdk::Paintable>);
     }
 }

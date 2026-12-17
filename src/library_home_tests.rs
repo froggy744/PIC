@@ -712,3 +712,75 @@ fn scrapbook_refill_frees_the_replaced_photo_tiles() {
     drop(conn);
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn home_upgrades_hero_and_all_four_card_stand_ins() {
+    libadwaita::init().unwrap();
+    let (path, connection) = fixture();
+    let original = path.with_extension("jpg");
+    image::RgbImage::from_fn(2400, 1200, |x, _| {
+        image::Rgb([if x % 24 < 12 { 0 } else { 255 }; 3])
+    })
+    .save(&original)
+    .unwrap();
+    let photo = db::Photo {
+        id: 1,
+        path: original.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    let mut data = db::library_home_data(&connection).unwrap();
+    data.hero_pinned = vec![photo.clone()];
+    data.added = vec![photo.clone()];
+    data.edited = vec![photo.clone()];
+    data.favorites = vec![photo.clone()];
+    data.albums[0].1 = Some(photo);
+    let snapshot = Snapshot {
+        data,
+        images: HashMap::from([(
+            1,
+            Arc::new(PreviewImage {
+                width: 64,
+                height: 32,
+                pixels: vec![128; 64 * 32 * 4],
+            }),
+        )]),
+    };
+    let root = gtk::ScrolledWindow::new();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    root.set_child(Some(&content));
+    let navigate: Navigate = Rc::new(|_| {});
+    let edit: PhotoCommand = Rc::new(|_| {});
+    let home = CinematicHome::new(&root, &content, &navigate, &edit);
+    home.populate(&snapshot);
+    assert_eq!(home.previews.hero()[0].width(), 64);
+    let window = gtk::Window::new();
+    window.set_default_size(1440, 900);
+    window.set_child(Some(&root));
+    window.present();
+    let ready = || {
+        let (w, h) = home.previews.panel.get();
+        let hero = &home.previews.hero()[0];
+        w > 64
+            && hero.width() >= w as i32
+            && hero.height() >= h as i32
+            && home.cards.iter().all(|card| {
+                let pixels = card.paintable().unwrap();
+                card.width() > 64
+                    && pixels.intrinsic_width() >= card.width() * card.scale_factor()
+                    && pixels.intrinsic_height() >= card.height() * card.scale_factor()
+            })
+    };
+    let start = std::time::Instant::now();
+    while !ready() && start.elapsed() < Duration::from_secs(8) {
+        glib::MainContext::default().iteration(false);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(ready(), "Home still showing undersized images");
+    let bytes = home.previews.hero()[0].read_pixel_bytes();
+    assert!(bytes.as_ref().chunks_exact(4).any(|px| px[0] < 30));
+    window.close();
+    drop(connection);
+    std::fs::remove_file(original).unwrap();
+    std::fs::remove_file(path).unwrap();
+}

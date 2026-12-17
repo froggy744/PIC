@@ -28,14 +28,16 @@ remains. The hero height, branding and buttons are unchanged.
 
 ### Sharpness
 
-The cached thumbnails (320 or 640 px) show at once, then a sharper preview
-of each hero photo replaces its thumbnail: the original decoded off the GTK
-thread (`gio::spawn_blocking`) at reduced scale (TurboJPEG DCT scaling for
-JPEG), oriented, rotated and edited exactly like the thumbnail, and reduced
-to just cover its panel in physical pixels (HiDPI included). It is decoded
-again only when the hero grows by more than 20%. RAW (no extra RAW
-development), HEIF, SVG and network photos keep the thumbnail, as do files
-that cannot be read. At most three panel-sized images are held.
+The hero and four Explore your library cards show cached thumbnails first.
+`library_home/preview.rs` requests enough pixels to cover each area after
+orientation, rotation and recipe geometry, including HiDPI scaling. Two
+background jobs can run at once, with hero panels first. A resize keeps the
+current image until a result at least as large in both dimensions arrives.
+
+Home reads local and network originals through the existing photo decoders.
+RAW photos use embedded previews only. If a source is offline or unreadable,
+Home keeps the stand-in and can retry on refresh or an availability change.
+`PICASA_TRACE=1` logs target, decoded and displayed dimensions under `PIC_HOME`.
 
 ## How it is chosen
 
@@ -57,9 +59,7 @@ what was chosen: 1 photo shows 1, 2 show 2, 3 show 3. Library photos appear
 only in the automatic choice.
 
 A composition never repeats a photo. Only photos with a cached preview take
-part (the same cache and worker Home already uses), so missing, offline and
-corrupt files simply drop out; no RAW file is developed for the hero (see
-Sharpness).
+part. A cached photo remains eligible while its original is offline.
 
 ## Storage (per library database)
 
@@ -99,6 +99,10 @@ of the whole album after Shuffle Hero.
 
 ## Tests
 
+- `library_home::preview::tests` covers device sizing, crop detail, late
+  results, refresh and missing files.
+- `home_upgrades_hero_and_all_four_card_stand_ins` checks the delivered
+  image sizes on a GTK display.
 - `library_home::hero::tests`: choice rules, panel geometry and a pixel test
   of the drawing (no padding, page-coloured gaps and text side).
 - `db::home_tests::library_hero_*`: old pin value, pinned compositions,

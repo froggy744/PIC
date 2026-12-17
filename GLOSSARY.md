@@ -9,7 +9,8 @@ Domain terms used in code, docs and reviews. Use these names exactly; code paths
 | **Thumbnail presentation** | Getting the right thumbnail, at the right size, onto every visible tile: visibility, request queueing, prefetch, the decoded-thumbnail RAM cache and delivery. One module: `grid/presentation.rs`. |
 | **Visible tiles** | A surface's visible band plus where each tile is *placed* (not where GTK last allocated it). The seam every surface answers through. Code: `visible_presentation_tiles`. |
 | **Presentation target** | The short-edge size, in device pixels, a gallery thumbnail is decoded at for the current zoom (128/192/256/384 px buckets, or full size). Cached thumbnails remember the target they were decoded for. |
-| **Stand-in** | A cached thumbnail decoded for a smaller zoom, shown while the sharper one loads, so a zoom-in never blanks a tile. |
+| **Stand-in** | A cached thumbnail shown while a sharper image loads, so a gallery tile or Home preview stays visible. |
+| **Home preview** | A photo shown in the Library Home hero or one of the four Explore your library cards. Its size is the area the photo covers on screen, measured in device pixels. |
 | **Settled tile** | A tile showing its thumbnail at a size good enough for the current presentation target. Pumps skip settled tiles. |
 | **Scrub** | A direct scrollbar drag that moves more than about a page per event; it switches the pumps to model-derived targets. Decided by `ScrollMotion::moved` (`window/scroll_motion.rs`). |
 | **Settle** | The moment scrolling stops (90 ms of quiet after a scrub in All Photos, 110 ms after any move in Folders), when visible tiles are refreshed and prefetch runs within the RAM cache budget. Only the newest `SettleTicket` settles. |

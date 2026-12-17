@@ -166,7 +166,7 @@ Theme folder names are stable saved ids. The current shipped folders are
 `christmas-evergreen`, `christmas-cranberry`, `christmas-frost`, `Picasa-3`,
 `apperture`, `aqua`, `archive ledger`, `aurora`, `darkroom`, `frappe`, `gallery-white`, `GbandV2`, `glass`,
 `grey`, `lars`, `latte`, `Monochrome-Studio`, `neomorphism`, `nord`, `purple`,
-`retro`, `snowleopard`, `teal`, `Terminal`, `tron`, `velvet-dusk` and
+`retro`, `snowleopard`, `teal`, `Terminal`, `tron`, `velvet-dusk`, `whitesur-duo` and
 `windows old`. The picker reads their display names from metadata.
 
 ### Christmas collection

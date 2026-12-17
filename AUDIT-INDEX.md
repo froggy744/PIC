@@ -26,7 +26,7 @@
 | `.cargo/config.toml` | Forces clang + mold linker. |
 | `native/private_smb.c`, `native/private_nfs.c` | C shims for userspace SMB/NFS, statically linked (symbols hidden). |
 | `resources/` | **Icon bundle** sources: `icon-names.txt` (Adwaita names PIC uses), `icons/` (imported by `scripts/build-icon-bundle.sh`), `custom-icons/` (PIC's own artwork), `icons.gresource.xml` (compiled into the binary by `build.rs`), prebuilt `icons.gresource`; check `scripts/tests/test_icon_names.py`. Flatpak/AppStream metainfo. Not installed by packages: `scripts/install-runtime-files.sh` (**Runtime file selection**) installs `themes/` and `images/theme/` only (the tour images in `images/onboarding/` are `include_bytes!`). |
-| `themes/<id>/` | Runtime-discovered themes, 32 folders (see `docs/THEMES.md`). |
+| `themes/<id>/` | Runtime-discovered themes, 33 folders (see `docs/THEMES.md`). |
 | `images/` | Bundled art (onboarding, bookshelf row template, album covers). |
 | `scripts/` | GUI test harness (`test-gui.sh`, `test-gui-native.sh`, `test-gui-wayland.sh`), packaging (`PIC-build-linux-one-script.sh`; **AppImage bundle rules** `appimage-bundle-rules` + `check-appimage.sh [--release]`, tests `scripts/tests/test_appimage_bundle_rules.py`; **AppImage host check** `appimage-host-check.sh FILE.AppImage`, tests `test_appimage_host_check.py`; `build-native-packages.sh` repackages an AppImage as deb/rpm/Arch, `test-native-packages.sh` tests them in containers, see `docs/build/linux.md`), native/share/theme tests. |
 | `tests/compact_sidebar_x11_drag.py` | Standalone X11 XTest smoke test for the sidebar divider (small GTK repro, not the app). |

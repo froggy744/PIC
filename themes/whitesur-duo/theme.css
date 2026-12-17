@@ -1,0 +1,250 @@
+/* picasa-theme
+   version: 1
+   name: WhiteSur Duo
+   dark: false
+   color-scheme: theme
+   mode: overlay
+   window-controls: native
+   corner-style: user
+   layer: overlay
+   features: none
+   picker-group: auto
+*/
+
+/* ==========================================================================
+   WhiteSur Duo: WhiteSur Dark and WhiteSur Light in one window.
+   The sidebar and its header wear the dark half; photo pages, toolbars and
+   the editor wear the light half. One blue accent joins the two. Surfaces
+   are neutral greys, so nothing around a photo tints its colours.
+   ========================================================================== */
+
+/* ---- 1. Palette ---- */
+
+/* Dark half: sidebar and sidebar header. */
+@define-color ws_dark_bar #3A3A3A;
+@define-color ws_dark #2C2C2C;
+@define-color ws_dark_hover #474747;
+@define-color ws_dark_line #1F1F1F;
+@define-color ws_dark_text #F2F2F2;
+@define-color ws_dark_dim #B4B4B4;
+
+/* Light half: everything else. */
+@define-color ws_bar #FFFFFF;               /* toolbars, menus                 */
+@define-color ws_page #F2F2F2;              /* photo pages, panels             */
+@define-color ws_field #EBEBEB;             /* search field, buttons           */
+@define-color ws_hover #D9D9D9;
+@define-color ws_line #D0D0D0;              /* separators and borders          */
+@define-color ws_ink #242424;               /* text                            */
+@define-color ws_dim #5E5E5E;               /* secondary text                  */
+
+@define-color ws_blue #0860F2;              /* selection, focus, sliders       */
+@define-color ws_red #D0202A;               /* favourites                      */
+@define-color ws_warning #F2C14E;           /* offline                         */
+
+@define-color accent_bg_color @ws_blue;
+@define-color accent_fg_color #FFFFFF;
+@define-color accent_color @ws_blue;
+
+@define-color window_bg_color @ws_page;
+@define-color window_fg_color @ws_ink;
+@define-color view_bg_color @ws_page;
+@define-color view_fg_color @ws_ink;
+/* Sidebar crossfade cover (and Albums coverflow): the photo page surface (#277). */
+@define-color theme_bg_color @view_bg_color;
+@define-color theme_fg_color @ws_ink;
+@define-color headerbar_bg_color @ws_bar;
+@define-color headerbar_fg_color @ws_ink;
+@define-color card_bg_color @ws_bar;
+@define-color card_fg_color @ws_ink;
+@define-color dialog_bg_color @ws_page;
+@define-color dialog_fg_color @ws_ink;
+@define-color popover_bg_color @ws_bar;
+@define-color popover_fg_color @ws_ink;
+
+/* Toolbar buttons and quick filters (see docs/THEMES.md). */
+@define-color pic_toolbar_hover_bg @ws_field;
+@define-color pic_toolbar_active_bg @ws_hover;
+@define-color pic_filter_hover_bg @ws_field;
+@define-color pic_filter_separator @ws_line;
+@define-color pic_filter_dim_fg @ws_dim;
+
+/* ---- 2. Window and headers ---- */
+
+window { background: @ws_page; color: @ws_ink; }
+.layout-left-column { background: @ws_dark; color: @ws_dark_text; border-right: 1px solid @ws_dark_line; }
+.layout-left-header {
+    background: @ws_dark_bar;
+    border-bottom: 1px solid @ws_dark_line;
+    box-shadow: none;
+    color: @ws_dark_text;
+}
+.layout-right-header {
+    background: @ws_bar;
+    border-bottom: 1px solid @ws_line;
+    box-shadow: none;
+    color: @ws_ink;
+}
+.app-title { color: inherit; font-weight: 700; text-shadow: none; }
+.layout-left-header .brand-dot { background-color: #6465FF; }
+.layout-left-header button,
+.layout-left-header .sidebar-toggle-button { color: @ws_dark_text; }
+.layout-right-header button { color: @ws_ink; }
+.layout-left-header button:hover { background: @ws_dark_hover; }
+.layout-right-header button:hover { background: @ws_field; }
+
+/* The native window buttons as red, yellow and green lights. They stay GTK's
+   own buttons, so the desktop still decides their side and which ones show.
+   The symbols appear when the pointer is over the group. */
+windowcontrols > button > image {
+    -gtk-icon-size: 14px;
+    padding: 0;
+    border-radius: 9999px;
+    color: transparent;
+}
+windowcontrols > button.close > image { background-color: #FE6255; }
+windowcontrols > button.minimize > image { background-color: #FDC831; }
+windowcontrols > button.maximize > image { background-color: #2CD241; }
+windowcontrols:hover > button > image,
+windowcontrols > button:focus-visible > image { color: alpha(black, 0.65); }
+windowcontrols > button:active > image { box-shadow: inset 0 0 0 14px alpha(black, 0.20); }
+
+/* ---- 3. Search field ---- */
+
+.search-field {
+    min-height: 32px;
+    border-radius: 6px;
+    background: @ws_field;
+    border: 1px solid transparent;
+    color: @ws_ink;
+    box-shadow: none;
+}
+.search-field:focus-within { border-color: @ws_blue; }
+.search-field image { color: @ws_dim; }
+.search-field entry { background: transparent; color: @ws_ink; caret-color: @ws_ink; }
+
+/* ---- 4. Photo grid ---- */
+
+.photo-grid { background: @ws_page; }
+.section-heading { color: @ws_ink; font-size: 14px; font-weight: 700; text-shadow: none; }
+.section-more-btn { color: @ws_dim; }
+.section-more-btn:hover { background: @ws_field; color: @ws_ink; }
+
+.photo-frame { box-shadow: none; }
+.photo-tile {
+    border-radius: 6px;
+    border: 2px solid transparent;
+    background: @ws_hover;
+    box-shadow: none;
+}
+.photo-tile:hover { border-color: alpha(@ws_blue, 0.50); box-shadow: none; }
+.thumbnail { border-radius: 4px; }
+.missing-thumbnail { background: @ws_hover; }
+
+.folder-photo-selected.photo-tile,
+gridview.section-grid > child:selected .photo-tile,
+gridview.section-grid > item:selected .photo-tile { border-color: @ws_blue; box-shadow: none; }
+.selection-badge { background: @ws_blue; color: @ws_bar; box-shadow: none; }
+.offline-badge, .sidebar-offline-badge { color: #2A1A00; background: @ws_warning; }
+
+.folder-section-title { color: @ws_ink; text-shadow: none; }
+.folder-section-count, .folder-section-icon { color: @ws_dim; }
+
+/* ---- 5. Sidebar: the dark half ---- */
+
+.navigation-sidebar { background: @ws_dark; color: @ws_dark_text; }
+.navigation-sidebar row,
+.navigation-sidebar .compact-sidebar-button,
+.navigation-sidebar .compact-sidebar-option { color: @ws_dark_text; }
+.navigation-sidebar row:hover,
+.navigation-sidebar .compact-sidebar-button:hover,
+.navigation-sidebar .compact-sidebar-option:hover { background: @ws_dark_bar; }
+.navigation-sidebar row.sidebar-scroll-location {
+    background: @ws_dark_bar;
+    box-shadow: inset 3px 0 0 0 @ws_blue;
+    color: @ws_dark_text;
+}
+.navigation-sidebar row:selected { background: @ws_blue; color: #FFFFFF; font-weight: 700; }
+.navigation-sidebar .sidebar-section-heading-title { color: @ws_dark_text; }
+.navigation-sidebar .heading,
+.navigation-sidebar .dim-label,
+.navigation-sidebar .folder-count,
+.navigation-sidebar .sidebar-count { color: @ws_dark_dim; }
+.navigation-sidebar row:selected .folder-count,
+.navigation-sidebar row:selected .sidebar-count { color: #FFFFFF; }
+.section-count { color: @ws_dim; }
+
+/* Settings has a sidebar of its own: dark from the header down. */
+.settings-sidebar, .settings-sidebar headerbar { background: @ws_dark; color: @ws_dark_text; box-shadow: none; }
+.settings-sidebar headerbar { background: @ws_dark_bar; }
+.settings-sidebar headerbar button { color: @ws_dark_text; }
+.settings-sidebar entry { background: @ws_dark_hover; color: @ws_dark_text; caret-color: @ws_dark_text; }
+
+/* ---- 6. Segmented toggles: crop and collage ---- */
+
+.crop-aspect-button:checked,
+.crop-orientation-row button:checked,
+.collage-layout-tile:checked,
+.collage-tabs > button:checked { background: @ws_blue; color: @ws_bar; }
+.crop-aspect-button:checked:hover,
+.crop-orientation-row button:checked:hover,
+.collage-layout-tile:checked:hover,
+.collage-tabs > button:checked:hover { background: alpha(@ws_blue, 0.85); }
+
+/* ---- 7. InfoBar, context menu and actions ---- */
+
+.photo-info-bar { background: @ws_bar; border-top: 1px solid @ws_line; color: @ws_ink; }
+.info-preview { background: @ws_bar; border: 1px solid @ws_line; }
+.info-title, .metric-val { color: @ws_ink; }
+.metric-key, .photo-info-bar .dim-label { color: @ws_dim; opacity: 1; }
+
+.photo-context-menu, .photo-context-menu viewport { background: @ws_bar; }
+.photo-context-menu { border: 1px solid @ws_line; box-shadow: 0 4px 16px alpha(#000000, 0.16); }
+.photo-context-menu button,
+.photo-context-item, .photo-context-submenu > button { color: @ws_ink; }
+.photo-context-menu button:hover,
+.photo-context-item:hover, .photo-context-submenu > button:hover { background: @ws_hover; }
+.photo-context-separator { background: @ws_line; }
+
+.photo-action-button { color: @ws_ink; background: @ws_field; border: 1px solid @ws_line; box-shadow: none; }
+.photo-action-button:hover { background: @ws_hover; }
+button.clear-action-button { color: @ws_ink; background: @ws_field; border: 1px solid @ws_line; }
+button.clear-action-button:hover { color: @ws_ink; background: @ws_hover; border-color: @ws_dim; }
+button.clear-action-button:active { background: @ws_line; }
+
+.favorite-btn.active, .favorite-btn.active image, .favorite-badge { color: @ws_red; }
+.one-to-one-btn:checked { color: @ws_bar; background: @ws_blue; }
+
+.scroll-scrub-date {
+    padding: 7px 10px;
+    border-radius: 6px;
+    background: alpha(@ws_bar, 0.94);
+    color: @ws_ink;
+    font-weight: 700;
+    border: 1px solid @ws_line;
+    box-shadow: none;
+}
+
+/* ---- 8. Viewer and editor toolbar (the base theme's are dark) ---- */
+
+.lightbox-backdrop, .lightbox-picture.photo-grid { background: @ws_page; }
+
+.edit-mode-toolbar { background: @ws_bar; color: @ws_ink; border-bottom: 1px solid @ws_line; }
+.edit-panel-tabs.linked { background: @ws_field; }
+.edit-panel-tabs.linked button.flat { background: @ws_field; color: @ws_dim; }
+.edit-panel-tabs.linked button.flat:hover { background: @ws_hover; color: @ws_ink; }
+.edit-panel-tabs.linked button.flat:checked,
+.edit-panel-tabs.linked button.flat:checked:hover {
+    background: @ws_bar;
+    color: @ws_ink;
+    box-shadow: inset 0 0 0 1px @ws_line;
+}
+.edit-toolbar-actions button.edit-toolbar-icon-button { background: @ws_field; color: @ws_ink; }
+.edit-toolbar-actions button.edit-toolbar-icon-button:hover { background: @ws_hover; }
+.edit-toolbar-actions button.edit-toolbar-back,
+.edit-history-group.linked button.edit-toolbar-icon-button { background: transparent; }
+.edit-toolbar-actions button.edit-toolbar-back:hover,
+.edit-history-group.linked button.edit-toolbar-icon-button:hover { background: @ws_hover; }
+.edit-history-group.linked { background: @ws_field; }
+.edit-toolbar-actions separator.edit-toolbar-divider { background: @ws_line; }
+.edit-toolbar-actions button.edit-toolbar-done { background: @ws_blue; color: @ws_bar; }
+.edit-toolbar-actions button.edit-toolbar-done:hover { background: alpha(@ws_blue, 0.85); }

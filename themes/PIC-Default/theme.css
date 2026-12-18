@@ -131,6 +131,16 @@ scrollbar slider:active { background: alpha(@pic_text_color, 0.68); background-c
     color: @pic_bar_text;
 }
 .layout-left-column { border: none; box-shadow: inset -1px 0 0 alpha(black, 0.38); }
+/* Light thumb, no ring, on the dark sidebar: the theme-wide thumb uses the
+   dark page text colour and libadwaita's light-style outline shows as a pale
+   frame here. */
+.layout-left-column scrollbar slider {
+    background: alpha(@pic_bar_text, 0.30);
+    background-clip: padding-box;
+    outline-color: transparent;
+}
+.layout-left-column scrollbar slider:hover { background: alpha(@pic_bar_text, 0.50); background-clip: padding-box; }
+.layout-left-column scrollbar slider:active { background: alpha(@pic_bar_text, 0.65); background-clip: padding-box; }
 .navigation-sidebar row {
     color: @pic_bar_text;
     border-radius: 6px;

@@ -98,15 +98,12 @@ Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-c
 
 When the owner asks for a marketing or promo video, read [`marketing/video/VIDEO-GUIDE.md`](../../marketing/video/VIDEO-GUIDE.md) first and keep its style (made so far: walkthrough, themes and immersive mode, 2026-12-18). Film only on the private Xvfb display with the `marketing/video/capture/` scripts, never on the owner's desktop. Finished MP4s and heavy assets go in `/home/peet/PIC-marketing/` (not in git). When the video is done, commit the project sources and any guide updates under `marketing/video/<name>/` and push them to `main` (`[skip ci]`), without asking again.
 
-## Website (next, not started; 2026-12-18)
+## Website (live; 2026-12-18)
 
-The owner wants a PIC website. Advice given, no decision yet. Ask which option (numbered list, not either/or):
-
-1. **GitHub Pages (recommended):** a separate public repo (e.g. `froggy744/pic-site`, creating it needs the owner's OK), plain static HTML/CSS, "Deploy from a branch", no build step. GitHub's automatic Pages deploy job runs in that repo only, away from PIC's no-Actions rule. Limits fit the MP4s (100 MB per file, 1 GB per site).
-2. **Build locally first**, owner previews, then picks the host.
-3. **Cloudflare Pages** with an own domain: faster, free analytics, but 25 MB per file, so the promo MP4s must be hosted elsewhere (YouTube, GitHub release asset, R2).
-
-Planned content: one fast page in the promo video style (see the guide above): hero with logo and the walkthrough video, feature sections (immersive mode, themes, editing, RAW), theme screenshot gallery, download buttons (AppImage, Flatpak, .deb, .rpm) linking to GitHub Releases. Sources: `/home/peet/PIC-marketing/` (MP4s, theme screenshots in `themes/assets/shots/`), logos in `docs/assets/github/`.
+Live at **https://froggy744.github.io/PIC/** (GitHub Pages, public repo `froggy744/froggy744.github.io`, deploy from branch `main` /root; GitHub's Pages job runs in that repo only, never in PIC). The root and `/pic` forward to `/PIC/`.
+Layout **B "Playground"** chosen from a 3-variant prototype: headline "Rediscover your photography." (as in the v1.0.7 release), theme switcher cycling 33 theme screenshots, feature tabs, 3 videos, download buttons.
+Local clone `/home/peet/pic-site/`: the page is `PIC/index.html` + `PIC/assets/` (~15 MB; videos are 1280px re-encodes of the `/home/peet/PIC-marketing/` MP4s). The local-only branch `prototype` keeps all 3 variants (A Cinema, B, C Download first).
+Per release: bump the `RELEASE` object (tag + 5 file names) in the page script, commit, push. No `[skip ci]` in that repo: it would skip the Pages deploy.
 
 ## Known check failures (pre-existing, do not chase)
 

@@ -98,6 +98,16 @@ Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-c
 
 When the owner asks for a marketing or promo video, read [`marketing/video/VIDEO-GUIDE.md`](../../marketing/video/VIDEO-GUIDE.md) first and keep its style (made so far: walkthrough, themes and immersive mode, 2026-12-18). Film only on the private Xvfb display with the `marketing/video/capture/` scripts, never on the owner's desktop. Finished MP4s and heavy assets go in `/home/peet/PIC-marketing/` (not in git). When the video is done, commit the project sources and any guide updates under `marketing/video/<name>/` and push them to `main` (`[skip ci]`), without asking again.
 
+## Website (next, not started; 2026-12-18)
+
+The owner wants a PIC website. Advice given, no decision yet. Ask which option (numbered list, not either/or):
+
+1. **GitHub Pages (recommended):** a separate public repo (e.g. `froggy744/pic-site`, creating it needs the owner's OK), plain static HTML/CSS, "Deploy from a branch", no build step. GitHub's automatic Pages deploy job runs in that repo only, away from PIC's no-Actions rule. Limits fit the MP4s (100 MB per file, 1 GB per site).
+2. **Build locally first**, owner previews, then picks the host.
+3. **Cloudflare Pages** with an own domain: faster, free analytics, but 25 MB per file, so the promo MP4s must be hosted elsewhere (YouTube, GitHub release asset, R2).
+
+Planned content: one fast page in the promo video style (see the guide above): hero with logo and the walkthrough video, feature sections (immersive mode, themes, editing, RAW), theme screenshot gallery, download buttons (AppImage, Flatpak, .deb, .rpm) linking to GitHub Releases. Sources: `/home/peet/PIC-marketing/` (MP4s, theme screenshots in `themes/assets/shots/`), logos in `docs/assets/github/`.
+
 ## Known check failures (pre-existing, do not chase)
 
 - Display tests `closing_the_viewer_clears_a_half_typed_search` and `closing_the_editor_returns_a_library_photo_to_the_viewer` (`immersive_tests.rs`) fail on `main` @ `f81293b0` (checked 2026-12-13): activating a grid tile does not open the viewer in the test window ("the viewer opened", lines 1407 and 1346). Not investigated.

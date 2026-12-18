@@ -92,6 +92,16 @@ window { background: @ws_page; color: @ws_ink; }
 .layout-left-header button:hover { background: @ws_dark_hover; }
 .layout-right-header button:hover { background: @ws_field; }
 
+/* Sidebar scrollbar on the dark half: a light thumb with no ring. libadwaita's
+   light-style outline reads as a wide pale frame on the dark sidebar. The
+   size stays the same as the gallery scrollbar. */
+.layout-left-column scrollbar slider {
+    background-color: alpha(@ws_dark_text, 0.30);
+    outline-color: transparent;
+}
+.layout-left-column scrollbar slider:hover { background-color: alpha(@ws_dark_text, 0.50); }
+.layout-left-column scrollbar slider:active { background-color: alpha(@ws_dark_text, 0.65); }
+
 /* The native window buttons as red, yellow and green lights. They stay GTK's
    own buttons, so the desktop still decides their side and which ones show.
    The symbols appear when the pointer is over the group. */

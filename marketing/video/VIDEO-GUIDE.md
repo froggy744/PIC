@@ -47,6 +47,20 @@ Projects so far:
   drag the rail to icons only and back. Three takes (`take1` immersive, `take2` Settings, `take3` rail drag)
   cut into 7 segments at 1.25–1.8× speed.
 
+- **collage** (29.5 s), **views** (30.1 s), **search** (23.8 s), **settings** (31.2 s), made 2026-12-18 with
+  `make_project.py` (below) from the takes in `capture/takes/` (standard theme, Demo library). Settings also
+  registers copies of the neutral RAW and old Demo libraries (`extra-libs.sh`): never show the owner's other
+  library names, they are personal.
+
+### Generator: `make_project.py`
+
+`python3 -I make_project.py specs/<name>.json` cuts the take (`segments`: from, to, speed), writes
+`/home/peet/PIC-marketing/<name>/` (assets, `index.html`, `synth.py`, `times.json`) with captions, chips,
+window moves, sheen, wipe, outro and music times all derived from the segment lengths. Then run synth, check,
+snapshot and render as in steps 4–5. Raw takes live in `/home/peet/PIC-marketing/takes/`.
+Take scripts: `capture/takes/<name>.sh` (each starts with `fresh.sh`, which also kills a leftover capture PIC:
+a second PIC hands over to the first, so a stale one gets filmed instead).
+
 ## Tools on this machine
 
 ffmpeg, Xvfb, openbox, xdotool, ImageMagick `import`, sqlite3, python3 + numpy, Node 22.

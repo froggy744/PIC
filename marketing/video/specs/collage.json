@@ -1,0 +1,7 @@
+{"name": "collage", "take": "/home/peet/PIC-marketing/takes/take-collage.mp4", "bigword": "PIC · COLLAGE · PIC · COLLAGE",
+ "segments": [[1.5, 12.0, 2.0], [12.3, 25.0, 1.5], [25.0, 30.6, 1.5], [30.6, 45.0, 1.6]],
+ "scenes": [
+  {"seg": [0, 0], "kicker": "Collage", "title": [["Pick", 0], ["photos.", 0], ["Get", 0], ["a", 0], ["collage.", 1]], "chips": [["✅ <b>Select</b> → Collage", 1.2]]},
+  {"seg": [1, 1], "kicker": "Layouts", "title": [["Mosaic.", 0], ["Grid.", 0], ["Smart", 1], ["AI.", 1]], "chips": [["🔀 <b>Shuffle</b> for a new mix", 5.5]]},
+  {"seg": [2, 3], "kicker": "Style it", "title": [["Make", 0], ["it", 0], ["yours.", 1]], "chips": [["<b>Corners</b> · <b>Spacing</b> · <b>Borders</b>", 4.5]]}
+ ]}

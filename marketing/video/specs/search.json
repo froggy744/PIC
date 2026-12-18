@@ -1,0 +1,8 @@
+{"name": "search", "take": "/home/peet/PIC-marketing/takes/take-search.mp4", "bigword": "PIC · SEARCH · PIC · SEARCH",
+ "segments": [[1.5, 6.2, 1.0], [6.2, 9.9, 1.0], [9.9, 16.2, 1.2], [18.4, 27.0, 1.2]],
+ "scenes": [
+  {"seg": [0, 0], "kicker": "Search", "title": [["Type", 0], ["it.", 0], ["Find", 1], ["it.", 1]], "chips": [["🔎 Photo and folder <b>names</b>", 1.0]]},
+  {"seg": [1, 1], "kicker": "By date", "title": [["Any", 0], ["month.", 0], ["Any", 1], ["day.", 1]], "chips": [["📅 <b>Oct 2026</b>", 0.6]]},
+  {"seg": [2, 2], "kicker": "Albums too", "title": [["Straight", 0], ["to", 0], ["the", 0], ["album.", 1]]},
+  {"seg": [3, 3], "kicker": "Filters", "title": [["Narrow", 0], ["it", 0], ["down.", 1]], "chips": [["<b>Camera</b> · <b>Date</b> · <b>Aperture</b> · <b>Edited</b> · <b>Tags</b>", 1.6]]}
+ ]}

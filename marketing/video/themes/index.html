@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en" data-resolution="landscape">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face { font-family: 'PIC Display'; src: url('assets/InterDisplay-BlackItalic.ttf'); font-weight: 900; font-style: italic; }
+      @font-face { font-family: 'PIC Text'; src: url('assets/Inter-ExtraBold.ttf'); font-weight: 800; }
+      :root { --bg: #0b0d12; --bg2: #151a24; --blue: #2f6bff; --sky: #7fb2ff; --red: #e04a4a; --green: #39d26b; --ink: #fff; --acc: #7fb2ff; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: 'PIC Text', sans-serif; color: var(--ink);
+        background: radial-gradient(90% 80% at 50% 70%, #18223a 0%, var(--bg2) 45%, var(--bg) 100%); }
+      #tint { position: absolute; inset: 0; opacity: 0; }
+      #tint.xmas { background: radial-gradient(90% 80% at 50% 70%, #1f4a33 0%, #12261c 50%, #0a120d 100%); }
+      #tint2 { position: absolute; inset: 0; opacity: 0; background: radial-gradient(90% 80% at 50% 70%, #0d3b1a 0%, #06140a 55%, #000 100%); }
+      #glow { position: absolute; left: 360px; top: 260px; width: 1200px; height: 800px; border-radius: 50%;
+        background: radial-gradient(circle, rgba(47,107,255,.32), rgba(127,178,255,.08) 45%, transparent 70%); filter: blur(40px); }
+      .flake { position: absolute; border-radius: 50%; background: #fff; }
+      #snow { position: absolute; inset: 0; opacity: 0; }
+
+      #wall { position: absolute; left: -120px; top: -80px; width: 2400px; display: grid; grid-template-columns: repeat(6, 384px); gap: 16px; transform: rotate(-8deg); }
+      #wall img { width: 384px; height: 216px; border-radius: 10px; object-fit: cover; }
+      #wallshade { position: absolute; inset: 0; background: radial-gradient(60% 60% at 50% 50%, rgba(8,10,14,.72), rgba(8,10,14,.35)); }
+      #intro { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+      #intro .big { font: 900 italic 190px/1 'PIC Display'; letter-spacing: -.04em; }
+      #intro .big .hl { color: var(--sky); }
+      #i-logo { height: 60px; margin-bottom: 34px; }
+
+      #logo { position: absolute; top: 70px; right: 216px; height: 36px; }
+      .cap { position: absolute; left: 216px; top: 44px; width: 1300px; height: 150px; }
+      .kick { display: inline-flex; align-items: center; gap: 14px; font: 800 28px/1 'PIC Text'; letter-spacing: .18em; color: var(--acc); text-transform: uppercase; }
+      .kick::before { content: ''; width: 46px; height: 5px; background: var(--acc); border-radius: 3px; }
+      .new { background: var(--blue); color: #fff; padding: 7px 12px; border-radius: 8px; letter-spacing: .12em; margin-right: -2px; }
+      .ttl { margin-top: 16px; font: 900 italic 76px/1.0 'PIC Display'; letter-spacing: -.03em; white-space: nowrap; }
+      .line { display: inline-block; overflow: hidden; padding: 4px 6px 12px 0; }
+      .w { display: inline-block; margin-right: .22em; }
+      .hl { color: var(--acc); }
+      #c1 { --acc: #f2c14e; } #c3 { --acc: var(--green); }
+
+      #stage { position: absolute; inset: 0; perspective: 2400px; }
+      #win { position: absolute; left: 216px; top: 216px; width: 1488px; height: 837px; border-radius: 22px; overflow: hidden; opacity: 0;
+        background: #000; box-shadow: 0 50px 120px rgba(0,0,0,.6), 0 0 0 2px rgba(255,255,255,.10); }
+      .slide { position: absolute; inset: 0; opacity: 0; }
+      .slide img, .slide video { position: absolute; inset: 0; width: 1488px; height: 837px; object-fit: cover; }
+      .name { position: absolute; left: 28px; bottom: 28px; padding: 14px 26px; border-radius: 999px; background: rgba(10,12,16,.78);
+        border: 2px solid rgba(255,255,255,.18); font: 800 34px/1 'PIC Text'; color: #fff; }
+      #count { position: absolute; right: 244px; top: 120px; font: 900 italic 76px/1 'PIC Display'; color: var(--sky); opacity: 0; }
+
+      #wipe { position: absolute; top: -400px; left: 0; width: 420px; height: 1900px; background: var(--blue); z-index: 20; }
+      #outro { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; z-index: 10; }
+      #o-logo { height: 110px; }
+      #outro .ttl { font-size: 96px; margin-top: 34px; }
+      #outro .hl { color: var(--sky); }
+      #outro .tag { margin-top: 26px; font: 800 28px/1 'PIC Text'; letter-spacing: .32em; color: var(--sky); }
+      .chip { display: inline-flex; align-items: center; gap: 12px; padding: 14px 26px; border-radius: 999px; margin-top: 54px;
+        background: rgba(255,255,255,.08); border: 2px solid rgba(127,178,255,.55); font: 800 30px/1 'PIC Text'; color: #fff; }
+      .chip b { color: var(--sky); }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="34.9" data-width="1920" data-height="1080">
+      <div id="tint" class="xmas"></div><div id="tint2"></div>
+      <div id="glow"></div>
+      <div id="snow" data-layout-ignore><i class="flake" style="left:483px;top:421px;width:4px;height:4px;opacity:0.75"></i><i class="flake" style="left:980px;top:117px;width:4px;height:4px;opacity:0.39"></i><i class="flake" style="left:822px;top:925px;width:8px;height:8px;opacity:0.79"></i><i class="flake" style="left:1567px;top:-80px;width:6px;height:6px;opacity:0.64"></i><i class="flake" style="left:737px;top:366px;width:6px;height:6px;opacity:0.80"></i><i class="flake" style="left:536px;top:239px;width:4px;height:4px;opacity:0.81"></i><i class="flake" style="left:1652px;top:333px;width:8px;height:8px;opacity:0.46"></i><i class="flake" style="left:634px;top:393px;width:8px;height:8px;opacity:0.40"></i><i class="flake" style="left:1240px;top:491px;width:10px;height:10px;opacity:0.63"></i><i class="flake" style="left:364px;top:306px;width:10px;height:10px;opacity:0.50"></i><i class="flake" style="left:1675px;top:921px;width:8px;height:8px;opacity:0.35"></i><i class="flake" style="left:597px;top:972px;width:8px;height:8px;opacity:0.82"></i><i class="flake" style="left:1041px;top:199px;width:10px;height:10px;opacity:0.58"></i><i class="flake" style="left:590px;top:682px;width:10px;height:10px;opacity:0.44"></i><i class="flake" style="left:624px;top:331px;width:4px;height:4px;opacity:0.39"></i><i class="flake" style="left:947px;top:374px;width:10px;height:10px;opacity:0.74"></i><i class="flake" style="left:297px;top:200px;width:4px;height:4px;opacity:0.58"></i><i class="flake" style="left:415px;top:703px;width:8px;height:8px;opacity:0.45"></i><i class="flake" style="left:892px;top:456px;width:6px;height:6px;opacity:0.85"></i><i class="flake" style="left:206px;top:-74px;width:6px;height:6px;opacity:0.50"></i><i class="flake" style="left:1192px;top:286px;width:4px;height:4px;opacity:0.53"></i><i class="flake" style="left:363px;top:395px;width:10px;height:10px;opacity:0.36"></i><i class="flake" style="left:731px;top:-31px;width:8px;height:8px;opacity:0.75"></i><i class="flake" style="left:669px;top:-163px;width:8px;height:8px;opacity:0.51"></i><i class="flake" style="left:313px;top:640px;width:4px;height:4px;opacity:0.51"></i><i class="flake" style="left:392px;top:709px;width:8px;height:8px;opacity:0.43"></i><i class="flake" style="left:781px;top:125px;width:8px;height:8px;opacity:0.67"></i><i class="flake" style="left:744px;top:-109px;width:10px;height:10px;opacity:0.44"></i><i class="flake" style="left:1605px;top:542px;width:8px;height:8px;opacity:0.66"></i><i class="flake" style="left:899px;top:224px;width:10px;height:10px;opacity:0.85"></i><i class="flake" style="left:232px;top:-79px;width:4px;height:4px;opacity:0.38"></i><i class="flake" style="left:345px;top:106px;width:4px;height:4px;opacity:0.65"></i><i class="flake" style="left:1193px;top:310px;width:8px;height:8px;opacity:0.90"></i><i class="flake" style="left:250px;top:883px;width:8px;height:8px;opacity:0.78"></i><i class="flake" style="left:838px;top:210px;width:10px;height:10px;opacity:0.46"></i><i class="flake" style="left:898px;top:640px;width:10px;height:10px;opacity:0.37"></i><i class="flake" style="left:862px;top:708px;width:6px;height:6px;opacity:0.71"></i><i class="flake" style="left:876px;top:241px;width:10px;height:10px;opacity:0.45"></i><i class="flake" style="left:75px;top:320px;width:8px;height:8px;opacity:0.48"></i><i class="flake" style="left:426px;top:274px;width:10px;height:10px;opacity:0.83"></i><i class="flake" style="left:290px;top:465px;width:4px;height:4px;opacity:0.84"></i><i class="flake" style="left:644px;top:957px;width:4px;height:4px;opacity:0.89"></i><i class="flake" style="left:825px;top:-118px;width:10px;height:10px;opacity:0.56"></i><i class="flake" style="left:880px;top:231px;width:6px;height:6px;opacity:0.54"></i><i class="flake" style="left:1345px;top:765px;width:8px;height:8px;opacity:0.80"></i><i class="flake" style="left:1081px;top:240px;width:8px;height:8px;opacity:0.54"></i><i class="flake" style="left:803px;top:816px;width:4px;height:4px;opacity:0.82"></i><i class="flake" style="left:573px;top:191px;width:4px;height:4px;opacity:0.57"></i><i class="flake" style="left:1268px;top:61px;width:8px;height:8px;opacity:0.72"></i><i class="flake" style="left:123px;top:142px;width:10px;height:10px;opacity:0.66"></i><i class="flake" style="left:1528px;top:626px;width:10px;height:10px;opacity:0.47"></i><i class="flake" style="left:6px;top:232px;width:6px;height:6px;opacity:0.36"></i><i class="flake" style="left:1794px;top:327px;width:4px;height:4px;opacity:0.57"></i><i class="flake" style="left:1576px;top:580px;width:6px;height:6px;opacity:0.65"></i><i class="flake" style="left:1799px;top:213px;width:6px;height:6px;opacity:0.72"></i><i class="flake" style="left:677px;top:951px;width:10px;height:10px;opacity:0.85"></i><i class="flake" style="left:900px;top:-146px;width:4px;height:4px;opacity:0.37"></i><i class="flake" style="left:1217px;top:31px;width:10px;height:10px;opacity:0.66"></i><i class="flake" style="left:526px;top:84px;width:4px;height:4px;opacity:0.55"></i><i class="flake" style="left:1572px;top:871px;width:4px;height:4px;opacity:0.51"></i><i class="flake" style="left:710px;top:-47px;width:4px;height:4px;opacity:0.88"></i><i class="flake" style="left:929px;top:580px;width:6px;height:6px;opacity:0.78"></i><i class="flake" style="left:637px;top:595px;width:6px;height:6px;opacity:0.77"></i><i class="flake" style="left:1752px;top:619px;width:4px;height:4px;opacity:0.39"></i><i class="flake" style="left:1875px;top:549px;width:10px;height:10px;opacity:0.58"></i><i class="flake" style="left:1456px;top:709px;width:4px;height:4px;opacity:0.70"></i><i class="flake" style="left:401px;top:419px;width:10px;height:10px;opacity:0.58"></i><i class="flake" style="left:1635px;top:943px;width:6px;height:6px;opacity:0.55"></i><i class="flake" style="left:333px;top:161px;width:6px;height:6px;opacity:0.53"></i><i class="flake" style="left:1760px;top:493px;width:8px;height:8px;opacity:0.65"></i></div>
+
+      <div id="introwrap" class="clip" data-start="0" data-duration="2.7" data-track-index="2">
+        <div id="wall" data-layout-ignore><img src="assets/shots/apperture_home.jpg" alt="" /><img src="assets/shots/aqua_home.jpg" alt="" /><img src="assets/shots/archive_ledger_home.jpg" alt="" /><img src="assets/shots/aurora_home.jpg" alt="" /><img src="assets/shots/christmas-cranberry_home.jpg" alt="" /><img src="assets/shots/christmas-evergreen_home.jpg" alt="" /><img src="assets/shots/christmas-frost_home.jpg" alt="" /><img src="assets/shots/darkroom_home.jpg" alt="" /><img src="assets/shots/frappe_home.jpg" alt="" /><img src="assets/shots/gallery-white_home.jpg" alt="" /><img src="assets/shots/GbandV2_home.jpg" alt="" /><img src="assets/shots/glass_home.jpg" alt="" /><img src="assets/shots/grey_home.jpg" alt="" /><img src="assets/shots/iDark_home.jpg" alt="" /><img src="assets/shots/lars_home.jpg" alt="" /><img src="assets/shots/latte_home.jpg" alt="" /><img src="assets/shots/Monochrome-Studio_home.jpg" alt="" /><img src="assets/shots/neomorphism_home.jpg" alt="" /><img src="assets/shots/nord_home.jpg" alt="" /><img src="assets/shots/Picasa-3_home.jpg" alt="" /><img src="assets/shots/PIC-Dark_home.jpg" alt="" /><img src="assets/shots/PIC-Default_home.jpg" alt="" /><img src="assets/shots/purple_home.jpg" alt="" /><img src="assets/shots/retro_home.jpg" alt="" /><img src="assets/shots/scrapbook_home.jpg" alt="" /><img src="assets/shots/snowleopard_home.jpg" alt="" /><img src="assets/shots/standard_home.jpg" alt="" /><img src="assets/shots/teal_home.jpg" alt="" /><img src="assets/shots/Terminal_home.jpg" alt="" /><img src="assets/shots/tron_home.jpg" alt="" /><img src="assets/shots/velvet-dusk_home.jpg" alt="" /><img src="assets/shots/whitesur-duo_home.jpg" alt="" /><img src="assets/shots/windows_old_home.jpg" alt="" /><img src="assets/shots/apperture_home.jpg" alt="" /><img src="assets/shots/aqua_home.jpg" alt="" /><img src="assets/shots/archive_ledger_home.jpg" alt="" /></div>
+        <div id="wallshade"></div>
+        <div id="intro">
+          <img id="i-logo" src="assets/logo.png" alt="" />
+          <div class="big"><span class="line"><span class="w">33</span><span class="w hl">themes.</span></span></div>
+        </div>
+      </div>
+
+      <img id="logo" src="assets/logo.png" alt="" />
+      <div class="cap clip" id="c1" data-start="2.6" data-duration="7.20" data-track-index="1">
+        <div class="kick">Christmas collection</div>
+        <h2 class="ttl"><span class="line"><span class="w">Deck</span><span class="w">the</span><span class="w hl">library.</span></span></h2>
+      </div>
+      <div class="cap clip" id="c2" data-start="9.8" data-duration="6.60" data-track-index="1">
+        <div class="kick"><span class="new">New</span>Just added</div>
+        <h2 class="ttl"><span class="line"><span class="w">Darkroom.</span><span class="w">Gallery.</span><span class="w hl">WhiteSur.</span></span></h2>
+      </div>
+      <div class="cap clip" id="c3" data-start="16.4" data-duration="6.00" data-track-index="1">
+        <div class="kick">Terminal theme</div>
+        <h2 class="ttl"><span class="line"><span class="w">Plus</span><span class="w">a</span><span class="w hl">code-rain</span><span class="w hl">screensaver.</span></span></h2>
+      </div>
+      <div class="cap clip" id="c4" data-start="22.4" data-duration="9.10" data-track-index="1">
+        <div class="kick">And many more</div>
+        <h2 class="ttl"><span class="line"><span class="w">Light,</span><span class="w">dark,</span><span class="w hl">retro.</span></span></h2>
+      </div>
+
+      <div id="stage"><div id="win">
+        <div class="slide" id="s0"><img src="assets/shots/christmas-evergreen_home.jpg" alt="" /><div class="name">Christmas Evergreen</div></div><div class="slide" id="s1"><img src="assets/shots/christmas-evergreen_all.jpg" alt="" /><div class="name">Christmas Evergreen</div></div><div class="slide" id="s2"><img src="assets/shots/christmas-cranberry_home.jpg" alt="" /><div class="name">Christmas Cranberry</div></div><div class="slide" id="s3"><img src="assets/shots/christmas-cranberry_all.jpg" alt="" /><div class="name">Christmas Cranberry</div></div><div class="slide" id="s4"><img src="assets/shots/christmas-frost_home.jpg" alt="" /><div class="name">Christmas Frost</div></div><div class="slide" id="s5"><img src="assets/shots/christmas-frost_all.jpg" alt="" /><div class="name">Christmas Frost</div></div><div class="slide" id="s6"><img src="assets/shots/darkroom_home.jpg" alt="" /><div class="name">Darkroom</div></div><div class="slide" id="s7"><img src="assets/shots/darkroom_all.jpg" alt="" /><div class="name">Darkroom</div></div><div class="slide" id="s8"><img src="assets/shots/gallery-white_home.jpg" alt="" /><div class="name">Gallery White</div></div><div class="slide" id="s9"><img src="assets/shots/gallery-white_all.jpg" alt="" /><div class="name">Gallery White</div></div><div class="slide" id="s10"><img src="assets/shots/whitesur-duo_home.jpg" alt="" /><div class="name">WhiteSur Duo</div></div><div class="slide" id="s11"><img src="assets/shots/whitesur-duo_all.jpg" alt="" /><div class="name">WhiteSur Duo</div></div><div class="slide" id="s12"><img src="assets/shots/Terminal_home.jpg" alt="" /><div class="name">Terminal</div></div><div class="slide" id="s13"><video id="v13" class="clip" data-start="18.0" data-duration="2.2" data-track-index="0" src="assets/rain.mp4" muted playsinline></video><div class="name">Screensaver · Matrix Rain</div></div><div class="slide" id="s14"><video id="v14" class="clip" data-start="20.2" data-duration="2.2" data-track-index="0" src="assets/matrix.mp4" muted playsinline></video><div class="name">Screensaver · Matrix Ken Burns</div></div><div class="slide" id="s15"><img src="assets/shots/PIC-Default_home.jpg" alt="" /><div class="name">PIC Default</div></div><div class="slide" id="s16"><img src="assets/shots/PIC-Dark_home.jpg" alt="" /><div class="name">PIC Pro Dark</div></div><div class="slide" id="s17"><img src="assets/shots/scrapbook_home.jpg" alt="" /><div class="name">PIC Scrapbook</div></div><div class="slide" id="s18"><img src="assets/shots/glass_home.jpg" alt="" /><div class="name">Apple Liquid Glass</div></div><div class="slide" id="s19"><img src="assets/shots/aqua_home.jpg" alt="" /><div class="name">Aqua</div></div><div class="slide" id="s20"><img src="assets/shots/archive_ledger_home.jpg" alt="" /><div class="name">Archive Ledger</div></div><div class="slide" id="s21"><img src="assets/shots/latte_home.jpg" alt="" /><div class="name">Latte Lavender</div></div><div class="slide" id="s22"><img src="assets/shots/Monochrome-Studio_home.jpg" alt="" /><div class="name">Monochrome Studio</div></div><div class="slide" id="s23"><img src="assets/shots/neomorphism_home.jpg" alt="" /><div class="name">Neumorphism — Soft UI</div></div><div class="slide" id="s24"><img src="assets/shots/Picasa-3_home.jpg" alt="" /><div class="name">Picasa 3</div></div><div class="slide" id="s25"><img src="assets/shots/purple_home.jpg" alt="" /><div class="name">Purple/Pink</div></div><div class="slide" id="s26"><img src="assets/shots/retro_home.jpg" alt="" /><div class="name">Retro</div></div><div class="slide" id="s27"><img src="assets/shots/snowleopard_home.jpg" alt="" /><div class="name">Snow Leopard</div></div><div class="slide" id="s28"><img src="assets/shots/teal_home.jpg" alt="" /><div class="name">Teal</div></div><div class="slide" id="s29"><img src="assets/shots/windows_old_home.jpg" alt="" /><div class="name">Windows Old Screen</div></div><div class="slide" id="s30"><img src="assets/shots/apperture_home.jpg" alt="" /><div class="name">Aperture</div></div><div class="slide" id="s31"><img src="assets/shots/aurora_home.jpg" alt="" /><div class="name">Aurora</div></div><div class="slide" id="s32"><img src="assets/shots/frappe_home.jpg" alt="" /><div class="name">Catppuccin Frappe</div></div><div class="slide" id="s33"><img src="assets/shots/GbandV2_home.jpg" alt="" /><div class="name">GBand v2</div></div><div class="slide" id="s34"><img src="assets/shots/iDark_home.jpg" alt="" /><div class="name">iDark</div></div><div class="slide" id="s35"><img src="assets/shots/lars_home.jpg" alt="" /><div class="name">LCARS</div></div><div class="slide" id="s36"><img src="assets/shots/grey_home.jpg" alt="" /><div class="name">Neutral Grey</div></div><div class="slide" id="s37"><img src="assets/shots/nord_home.jpg" alt="" /><div class="name">Nord</div></div><div class="slide" id="s38"><img src="assets/shots/tron_home.jpg" alt="" /><div class="name">TRON Cinematic</div></div><div class="slide" id="s39"><img src="assets/shots/velvet-dusk_home.jpg" alt="" /><div class="name">Velvet Dusk</div></div><div class="slide" id="s40"><img src="assets/shots/standard_home.jpg" alt="" /><div class="name">Standard GTK4</div></div>
+      </div></div>
+
+      <div id="outro" class="clip" data-start="31.5" data-duration="3.40" data-track-index="2">
+        <img src="assets/logo.png" alt="" id="o-logo" />
+        <h2 class="ttl"><span class="line"><span class="w">Pick</span><span class="w">your</span><span class="w hl">look.</span></span></h2>
+        <div class="tag" id="o-tag">33 THEMES · SWITCH LIVE · FREE FOR LINUX</div>
+        <div class="chip" id="o-chip">⬇️ github.com/<b>froggy744/PIC</b></div>
+      </div>
+
+      <div id="wipe"></div>
+      <audio id="music" data-start="0" data-duration="34.9" data-track-index="3" data-volume="1" src="assets/soundtrack.mp3"></audio>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const E = 'power3.out';
+      const END = 34.9, XS = 9.8, MX = 16.4, MO = 22.4, OUT = 31.5;
+      const SL = [[2.6, 1.2], [3.8, 1.2], [5.0, 1.2], [6.2, 1.2], [7.4, 1.2], [8.6, 1.2], [9.8, 1.1], [10.9, 1.1], [12.0, 1.1], [13.1, 1.1], [14.2, 1.1], [15.299999999999999, 1.1], [16.4, 1.6], [18.0, 2.2], [20.2, 2.2], [22.4, 0.35], [22.75, 0.35], [23.1, 0.35], [23.45, 0.35], [23.8, 0.35], [24.15, 0.35], [24.5, 0.35], [24.85, 0.35], [25.2, 0.35], [25.55, 0.35], [25.9, 0.35], [26.25, 0.35], [26.6, 0.35], [26.95, 0.35], [27.3, 0.35], [27.65, 0.35], [28.0, 0.35], [28.35, 0.35], [28.7, 0.35], [29.05, 0.35], [29.4, 0.35], [29.75, 0.35], [30.1, 0.35], [30.45, 0.35], [30.8, 0.35], [31.15, 0.35]];
+
+      // intro wall
+      tl.fromTo('#wall', { x: 0, y: 0 }, { x: -260, y: -60, duration: 2.7, ease: 'none' }, 0);
+      tl.fromTo('#i-logo', { y: -10 }, { y: 0, duration: .8, ease: E }, 0);
+      tl.fromTo('#intro .big', { scale: 1.12 }, { scale: 1, duration: 1.2, ease: 'expo.out' }, 0);
+      tl.to('#introwrap', { opacity: 0, duration: .3 }, 2.35);
+
+      tl.set('#glow', { opacity: .8 }, 0);
+      tl.from('#logo', { opacity: 0, duration: .4 }, 2.6);
+
+      // backgrounds per section
+      tl.to('#tint', { opacity: 1, duration: .5 }, 2.5); tl.to('#tint', { opacity: 0, duration: .5 }, XS - .2);
+      tl.to('#snow', { opacity: 1, duration: .5 }, 2.5); tl.to('#snow', { opacity: 0, duration: .5 }, XS - .2);
+      tl.fromTo('.flake', { y: -120 }, { y: 380, x: '+=40', duration: XS - 2.4, ease: 'none' }, 2.4);
+      tl.to('#tint2', { opacity: 1, duration: .4 }, MX); tl.to('#tint2', { opacity: 0, duration: .4 }, MO - .1);
+
+      // window + slides
+      tl.set('#win', { transformPerspective: 2400 }, 0);
+      tl.fromTo('#win', { opacity: 0, y: 120, rotateX: 14, scale: .92 }, { opacity: 1, y: 0, rotateX: 0, scale: 1, duration: .8, ease: 'expo.out' }, 2.45);
+      SL.forEach(([s, d], i) => {
+        const fast = d < .5;
+        tl.set('#s' + i, { opacity: 1, zIndex: i + 1 }, s);
+        if (!fast) tl.fromTo('#s' + i + ' > img, #s' + i + ' > video', { scale: 1.0 }, { scale: 1.04, duration: d, ease: 'none' }, s);
+        if (!fast) tl.from('#s' + i + ' .name', { x: -40, opacity: 0, duration: .3, ease: E }, s + .05);
+        tl.set('#s' + i, { opacity: 0 }, s + d + (i === SL.length - 1 ? 0 : .05));
+      });
+      tl.to('#win', { rotateY: -3, duration: XS - 3.2, ease: 'sine.inOut' }, 3.2);
+      tl.to('#win', { rotateY: 3, duration: MX - XS, ease: 'sine.inOut' }, XS);
+      tl.to('#win', { rotateY: 0, scale: 1.03, duration: MO - MX, ease: 'sine.inOut' }, MX);
+      tl.to('#win', { scale: 1.0, duration: .5, ease: E }, MO);
+      tl.to('#win', { y: 900, rotateX: -18, scale: .85, opacity: 0, duration: .6, ease: 'expo.in' }, OUT - .55);
+
+      function caption(id, start, end) {
+        const s = '#' + id;
+        tl.from(s + ' .kick', { clipPath: 'inset(0 100% 0 0)', duration: .35, ease: E }, start);
+        tl.from(s + ' .w', { yPercent: 115, rotate: 6, opacity: 0, duration: .5, stagger: .07, ease: 'back.out(1.8)' }, start + .08);
+        tl.to(s + ' .w', { yPercent: -115, opacity: 0, duration: .25, stagger: .02, ease: 'power2.in' }, end - .32);
+        tl.to(s + ' .kick', { opacity: 0, x: -30, duration: .25, ease: 'power2.in' }, end - .3);
+      }
+      caption('c1', 2.65, XS); caption('c2', XS + .05, MX); caption('c3', MX + .05, MO); caption('c4', MO + .05, OUT);
+
+      tl.set('#wipe', { x: -900, rotation: 16 }, 0);
+      tl.fromTo('#wipe', { x: -900 }, { x: 2400, duration: .6, ease: 'power3.inOut', immediateRender: false }, OUT - .3);
+      tl.to('#logo', { opacity: 0, duration: .3 }, OUT - .3);
+      tl.from('#o-logo', { scale: .4, opacity: 0, duration: .7, ease: 'back.out(1.8)' }, OUT + .05);
+      tl.from('#outro .w', { yPercent: 115, opacity: 0, duration: .55, stagger: .1, ease: 'back.out(1.8)' }, OUT + .3);
+      tl.from('#o-tag', { y: 30, scale: 1.2, opacity: 0, duration: .6, ease: E }, OUT + .4);
+      tl.from('#o-chip', { y: 40, opacity: 0, scale: .7, duration: .5, ease: 'back.out(2.2)' }, OUT + .55);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines['main'] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

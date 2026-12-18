@@ -84,10 +84,11 @@ Gotchas found while filming (installed build 1.0.8-alpha):
   and wiggle a few pixels; stopping exactly on the screen edge does not reveal.
 - Ctrl+scroll up does nothing at the largest size: zoom out first, then back in. Zooming scrolls the gallery;
   scroll back to the top with plain wheel-up clicks before a take.
-- Writing `compact-sidebar-enabled=true` into the library copy is ignored at startup: switch the sidebar
-  style on camera with the gear icon in the bottom bar (x≈1540, y≈1060) › Sidebar › Sidebar style.
-- The compact rail's drag handle is ~4 px **inside** its right edge (grab at edge − 4); grabbing the edge
-  itself selects a photo instead. "Compact with titles" resets the rail to ~157 px.
+- To start in compact mode, `set_setting compact-sidebar-enabled true` before `pic_start` (checked: works).
+  On camera, switch it with the gear icon in the bottom bar (x≈1540, y≈1060) › Sidebar › Sidebar style.
+- The compact rail's drag handle is a 16 px strip ending **on** the visible edge line. Find the line's x in
+  a screenshot (`magick shot.png -crop 400x1+0+600 txt:-`) and grab on or left of it; x = rail width is
+  already the gallery and selects a photo. "Compact with titles" resets the rail to ~150–157 px.
 - Bottom-bar gear = Settings; ⋮ = toolbar menu (Customise / Hide toolbar).
 
 ### 2. Footage → `assets/app.mp4`

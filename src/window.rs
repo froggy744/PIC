@@ -66,7 +66,7 @@ mod scan_view;
 mod scan_view_widgets;
 use album_list::AlbumChange;
 use album_list_widgets::AlbumList;
-use photo_change_widgets::{photo_changed, PhotoChange};
+use photo_change_widgets::{photo_changed, recount_library, PhotoChange};
 use photo_list::{photo_list, photo_list_has_photos, PhotoList, PhotoListRequest};
 mod folder_watch;
 mod folder_watch_gio;

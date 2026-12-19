@@ -464,9 +464,6 @@ impl<T> PrintPreparation<T> {
     }
 }
 
-/// Failed photos named in the dialog; the rest are in the Activity report.
-const PRINT_FAILURES_LISTED: usize = 5;
-
 /// Heading and body of the dialog about photos that cannot be printed.
 fn print_failure_message(prepared: usize, failures: &[PrintFailure]) -> (String, String) {
     let heading = match (prepared, failures.len()) {
@@ -477,15 +474,11 @@ fn print_failure_message(prepared: usize, failures: &[PrintFailure]) -> (String,
             prepared + failed
         ),
     };
-    let mut lines: Vec<String> = failures
+    let failures: Vec<(String, String)> = failures
         .iter()
-        .take(PRINT_FAILURES_LISTED)
-        .map(|failure| format!("{}: {}", crate::source::filename(&failure.path), failure.reason))
+        .map(|failure| (crate::source::filename(&failure.path), failure.reason.clone()))
         .collect();
-    if failures.len() > PRINT_FAILURES_LISTED {
-        lines.push(format!("and {} more", failures.len() - PRINT_FAILURES_LISTED));
-    }
-    (heading, lines.join("\n"))
+    (heading, list_failures(&failures))
 }
 
 /// Say which photos are missing from the print. With some prepared, the user

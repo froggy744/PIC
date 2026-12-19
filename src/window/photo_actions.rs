@@ -1690,22 +1690,22 @@ fn show_delete_confirmation(
     let parent_for_response = parent.clone();
     dialog.connect_response(Some("delete"), move |_, _| {
         if let Err((heading, message)) = trash_photos(&context, &selection) {
-            show_error(&parent_for_response, heading, &message);
+            show_error(&parent_for_response, &heading, &message);
         }
     });
     dialog.present(Some(parent));
 }
 
 /// Move the photos to the system Trash and mark them trashed, then report
-/// the photos trashed as one photo change. Stops at the first
-/// failure and returns the heading and message to show; photos trashed
-/// before it are still shown as gone.
+/// the photos trashed as one photo change. A photo that cannot be moved stays
+/// in the library and the rest still go; the heading and message to show
+/// then name the photos left.
 fn trash_photos(
     context: &PhotoActionContext,
     selection: &[i64],
-) -> Result<(), (&'static str, String)> {
-    let mut result = Ok(());
+) -> Result<(), (String, String)> {
     let mut trashed = Vec::new();
+    let mut failures: Vec<(String, String)> = Vec::new();
     for id in selection {
         // Resolve the on-disk path from the database instead of trusting
         // grid tiles: menu actions must not depend on tile recycling.
@@ -1713,28 +1713,57 @@ fn trash_photos(
             Ok(Some(record)) => record.path,
             Ok(None) => continue,
             Err(error) => {
-                result = Err(("Could not delete photo", error.to_string()));
-                break;
+                failures.push((format!("Photo {id}"), error.to_string()));
+                continue;
             }
         };
+        let name = crate::source::filename(&path);
 
         if let Err(error) = db::set_trashed(&context.connection.borrow(), *id, true) {
-            result = Err(("Could not delete photo", error.to_string()));
-            break;
+            failures.push((name, error.to_string()));
+            continue;
         }
 
         if let Err(error) = crate::source::file(&path).trash(gio::Cancellable::NONE) {
             let _ = db::set_trashed(&context.connection.borrow(), *id, false);
-            result = Err(("Could not move photo to Trash", error.to_string()));
-            break;
+            failures.push((name, error.to_string()));
+            continue;
         }
         trashed.push(*id);
     }
 
-    if result.is_ok() || !trashed.is_empty() {
+    if failures.is_empty() || !trashed.is_empty() {
         photo_changed(context, PhotoChange::Trashed(&trashed));
     }
-    result
+    if failures.is_empty() {
+        return Ok(());
+    }
+    let heading = if selection.len() == 1 {
+        "Could not move photo to Trash".to_owned()
+    } else {
+        format!(
+            "{} of {} photos could not be moved to Trash",
+            failures.len(),
+            selection.len()
+        )
+    };
+    Err((heading, list_failures(&failures)))
+}
+
+/// Failed files named in a dialog before "and N more".
+const FAILURES_LISTED: usize = 5;
+
+/// The body of a dialog about files that failed: each name and its reason.
+fn list_failures(failures: &[(String, String)]) -> String {
+    let mut lines: Vec<String> = failures
+        .iter()
+        .take(FAILURES_LISTED)
+        .map(|(name, reason)| format!("{name}: {reason}"))
+        .collect();
+    if failures.len() > FAILURES_LISTED {
+        lines.push(format!("and {} more", failures.len() - FAILURES_LISTED));
+    }
+    lines.join("\n")
 }
 
 /// Rotate the current photo a quarter turn and report it as one photo
@@ -3847,7 +3876,7 @@ mod photo_actions_tests {
             "1"
         );
 
-        // A failure part-way still shows the photos already trashed.
+        // A photo that cannot be trashed does not hold back the ones after it.
         std::fs::remove_file(photos.join("b.jpg")).unwrap();
         connection
             .borrow()
@@ -3859,7 +3888,10 @@ mod photo_actions_tests {
         std::fs::write(photos.join("d.jpg"), [0xff, 0xd8, 0xff, 0xd9]).unwrap();
         sidebar::update_library_counts(&sidebar, db::sidebar_counts(&connection.borrow()).unwrap());
         assert_eq!(sidebar::library_count_for_test(&sidebar, sidebar::SidebarFilter::All), "2");
-        assert!(trash_photos(&context, &[4, 2]).is_err());
+        let (heading, message) = trash_photos(&context, &[2, 4]).unwrap_err();
+        assert!(!photos.join("d.jpg").exists());
+        assert!(heading.starts_with("1 of 2 photos"), "{heading}");
+        assert!(message.starts_with("b.jpg: "), "{message}");
         assert_eq!(sidebar::library_count_for_test(&sidebar, sidebar::SidebarFilter::All), "1");
         // Let the background grid and Smart Album refreshes finish first.
         drop(context);

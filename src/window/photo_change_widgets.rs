@@ -89,6 +89,19 @@ fn photo_view_shown(context: &PhotoActionContext) -> bool {
         .is_some_and(|front| matches!(front.current(), Front::Lightbox | Front::Compare))
 }
 
+/// Recount the sidebar's Library counts (History included) after a change
+/// the photo change fan-out does not see.
+pub(super) fn recount_library(
+    sidebar: &std::cell::RefCell<Option<gtk4::ScrolledWindow>>,
+    connection: &std::cell::RefCell<rusqlite::Connection>,
+) {
+    if let Some(sidebar) = sidebar.borrow().as_ref() {
+        if let Ok(counts) = db::sidebar_counts(&connection.borrow()) {
+            sidebar::update_library_counts(sidebar, counts);
+        }
+    }
+}
+
 /// Show `change` everywhere: the photo objects first, then what
 /// [`photo_change::plan`] asks for.
 pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
@@ -144,11 +157,7 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
         context.albums.changed(AlbumChange::PhotosChanged);
     }
     if fan_out.library_counts {
-        if let Some(sidebar) = context.sidebar.borrow().as_ref() {
-            if let Ok(counts) = db::sidebar_counts(&context.connection.borrow()) {
-                sidebar::update_library_counts(sidebar, counts);
-            }
-        }
+        recount_library(&context.sidebar, &context.connection);
     }
 
     let gallery = context.gallery.borrow().upgrade();

@@ -6,7 +6,6 @@
 //! exact text.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Receiver;
@@ -15,12 +14,12 @@ use std::time::{Duration, Instant};
 use gtk4 as gtk;
 
 use super::activity::{FailureKind, Operation, OperationKind, ReportFile};
+use super::scan_job::{RefreshStart, ScanJob};
 use super::scan_view::{ScanEffect, ScanTrace, ScanView, ScanViewFacts};
 use super::{
     browse_scope, photo_changed, refresh_grid, refresh_grid_preserving_folder_viewport,
     refresh_smart_album_counts, restore_section_layout, run_ui_guarded, PhotoActionContext,
-    PhotoChange, PhotoScanRequestReason, RefreshPrepareEvent, ScanJobKind, ScanJobState,
-    ScanUiEvent,
+    PhotoChange, RefreshPrepareEvent, ScanUiEvent,
 };
 use crate::operation_outcome::FileOutcome;
 use crate::{db, grid, sidebar};
@@ -38,7 +37,7 @@ pub(super) struct ScanTimerParts {
     pub context: PhotoActionContext,
     pub gallery: Rc<grid::Gallery>,
     pub sidebar: gtk::ScrolledWindow,
-    pub scan_job: Rc<RefCell<ScanJobState>>,
+    pub scan_job: Rc<RefCell<ScanJob>>,
     pub scan_receiver: Receiver<ScanUiEvent>,
     pub refresh_prepare_receiver: Receiver<RefreshPrepareEvent>,
     pub start_next_scan: Rc<dyn Fn()>,
@@ -67,17 +66,8 @@ pub(super) fn install(parts: ScanTimerParts) {
             let Some(root) = root.to_str().map(str::to_owned) else {
                 return;
             };
-            {
-                let mut job = retry_job.borrow_mut();
-                if job.kind.is_none() {
-                    job.authorize_photo_scan(PhotoScanRequestReason::UserFolderRefresh);
-                }
-                if job.kind == Some(ScanJobKind::Maintenance) {
-                    return;
-                }
-                if !job.pending.contains(&root) && job.active_root.as_ref() != Some(&root) {
-                    job.pending.push_back(root);
-                }
+            if !retry_job.borrow_mut().retry(root) {
+                return;
             }
             retry_start();
         }));
@@ -86,6 +76,7 @@ pub(super) fn install(parts: ScanTimerParts) {
         parts,
         thumbnail_pending_since: None,
         scan_operation: RefCell::new(None),
+        scan_generation: Cell::new(0),
         thumbnail_operation: None,
         thumbnails_stopped: Rc::new(Cell::new(false)),
     };
@@ -144,6 +135,8 @@ struct ScanTimer {
     thumbnail_pending_since: Option<Instant>,
     /// The scan job's current folder (import, refresh or preview recovery).
     scan_operation: RefCell<Option<Operation>>,
+    /// The scan job generation `scan_operation` began in.
+    scan_generation: Cell<u64>,
     /// Priority previews, shown once they have been pending a moment.
     thumbnail_operation: Option<Operation>,
     thumbnails_stopped: Rc<Cell<bool>>,
@@ -186,29 +179,18 @@ impl ScanViewFacts for WindowFacts<'_> {
 
 impl ScanTimer {
     /// Operations whose scan can no longer report its end finish here: a
-    /// library switch interrupted the job, or another scan replaced it (a
-    /// refresh preempting preview recovery). Their events are discarded, so
-    /// no finish event will come.
-    fn finish_operations_of_closed_library(&mut self) {
+    /// library switch or clearing the database ended the job, or another scan
+    /// replaced it. Their events are discarded, so no finish event will come;
+    /// the scan job says why.
+    fn finish_superseded_operations(&mut self) {
         let library = self.parts.context.operation_progress.activity().library();
-        let job_operation = match self.parts.scan_job.borrow().kind {
-            Some(ScanJobKind::Import) => Some(OperationKind::Import),
-            Some(ScanJobKind::Maintenance) => Some(OperationKind::ThumbnailGeneration),
-            Some(_) => Some(OperationKind::LibraryRefresh),
-            None => None,
+        let (generation, superseded) = {
+            let job = self.parts.scan_job.borrow();
+            (job.generation(), job.superseded())
         };
-        let stale = self.scan_operation.borrow().as_ref().map(|operation| {
-            if operation.library() != library {
-                "Stopped on library switch"
-            } else if job_operation.as_ref() != Some(operation.kind()) {
-                "Stopped · another scan started"
-            } else {
-                ""
-            }
-        });
-        if let Some(summary) = stale.filter(|summary| !summary.is_empty()) {
+        if self.scan_generation.get() != generation {
             if let Some(operation) = self.scan_operation.borrow_mut().take() {
-                operation.finish(summary);
+                operation.finish(superseded);
             }
         }
         if self
@@ -242,7 +224,7 @@ impl ScanTimer {
                 Some("Stopping previews…"),
                 Some(Rc::new(move || {
                     stopped.set(true);
-                    scan_job.borrow_mut().stop_requested = true;
+                    scan_job.borrow_mut().previews_stopped();
                     crate::thumbnail::cancel_priority_generation();
                 })),
             );
@@ -280,7 +262,7 @@ impl ScanTimer {
     }
 
     fn tick(&mut self) {
-        self.finish_operations_of_closed_library();
+        self.finish_superseded_operations();
         let parts = &self.parts;
         let ui_tick_started = Instant::now();
         let activity = parts.context.operation_progress.activity().clone();
@@ -429,7 +411,7 @@ impl ScanTimer {
             );
         }
 
-        let job_generation = self.parts.scan_job.borrow().generation;
+        let job_generation = self.parts.scan_job.borrow().generation();
         let search_active = !self.parts.context.search.borrow().is_empty();
         let work = self.view.end_tick(
             job_generation,
@@ -545,6 +527,8 @@ impl ScanTimer {
                         let scan = activity.begin(operation, name, None);
                         scan.set_stop(Some(stopping), Some(parts.cancel_scan_job.clone()));
                         self.scan_operation.replace(Some(scan));
+                        self.scan_generation
+                            .set(parts.scan_job.borrow().generation());
                     }
                 }
                 ScanEffect::ActivityFinish(summary) => {
@@ -698,103 +682,62 @@ impl ScanTimer {
         while let Ok(prepare_event) = parts.refresh_prepare_receiver.try_recv() {
             match prepare_event {
                 RefreshPrepareEvent::LibraryReady { generation, roots } => {
-                    if generation != scan_job.borrow().generation {
-                        continue;
-                    }
-                    let roots = match roots {
-                        Ok(roots) => roots.into_iter().collect::<VecDeque<_>>(),
+                    let started = match roots {
+                        Ok(roots) => scan_job.borrow_mut().refresh_ready(generation, roots),
                         Err(error) => {
-                            eprintln!("Could not refresh library folders: {error}");
-                            let mut job = scan_job.borrow_mut();
-                            job.kind = None;
-                            job.active = None;
-                            job.active_root = None;
-                            job.pending.clear();
-                            activity.set_preparing_stoppable(false);
-                            activity.finish_preparing(
-                                OperationKind::LibraryRefresh,
-                                "Library refresh",
-                                "Library refresh failed · could not read library folders",
-                            );
+                            if scan_job.borrow_mut().refresh_failed(generation) {
+                                eprintln!("Could not refresh library folders: {error}");
+                                activity.set_preparing_stoppable(false);
+                                activity.finish_preparing(
+                                    OperationKind::LibraryRefresh,
+                                    "Library refresh",
+                                    "Library refresh failed · could not read library folders",
+                                );
+                            }
                             continue;
                         }
                     };
-                    if roots.is_empty() {
-                        let mut job = scan_job.borrow_mut();
-                        job.kind = None;
-                        job.active = None;
-                        job.active_root = None;
-                        job.pending.clear();
-                        activity.set_preparing_stoppable(false);
-                        activity.finish_preparing(
-                            OperationKind::LibraryRefresh,
-                            "Library refresh",
-                            "No library folders to refresh",
-                        );
-                        continue;
-                    }
-                    let should_start = {
-                        let mut job = scan_job.borrow_mut();
-                        if job.stop_requested {
-                            job.kind = None;
-                            job.active = None;
-                            job.active_root = None;
-                            job.pending.clear();
-                            false
-                        } else {
-                            job.pending = roots;
-                            true
+                    let summary = match started {
+                        RefreshStart::Ignored => continue,
+                        RefreshStart::Start => {
+                            (parts.start_next_scan)();
+                            continue;
                         }
+                        RefreshStart::Empty => "No library folders to refresh",
+                        RefreshStart::Stopped => "Library refresh stopped",
                     };
-                    if should_start {
-                        (parts.start_next_scan)();
-                    } else {
-                        activity.set_preparing_stoppable(false);
-                        activity.finish_preparing(
-                            OperationKind::LibraryRefresh,
-                            "Library refresh",
-                            "Library refresh stopped",
-                        );
-                    }
+                    activity.set_preparing_stoppable(false);
+                    activity.finish_preparing(
+                        OperationKind::LibraryRefresh,
+                        "Library refresh",
+                        summary,
+                    );
                 }
                 RefreshPrepareEvent::FolderReady {
                     generation,
                     path,
                     imported_root,
                 } => {
-                    if generation != scan_job.borrow().generation {
-                        continue;
-                    }
-                    let ok = match imported_root {
-                        Ok(ok) => ok,
+                    let roots = match imported_root {
+                        Ok(true) => vec![path],
+                        Ok(false) => Vec::new(),
                         Err(error) => {
                             eprintln!("Could not validate refresh folder: {error}");
-                            false
+                            Vec::new()
                         }
                     };
-                    let should_start = {
-                        let mut job = scan_job.borrow_mut();
-                        if !ok || job.stop_requested {
-                            job.kind = None;
-                            job.active = None;
-                            job.active_root = None;
-                            job.pending.clear();
-                            false
-                        } else {
-                            job.pending.clear();
-                            job.pending.push_back(path);
-                            true
+                    let started = scan_job.borrow_mut().refresh_ready(generation, roots);
+                    match started {
+                        RefreshStart::Ignored => {}
+                        RefreshStart::Start => (parts.start_next_scan)(),
+                        RefreshStart::Empty | RefreshStart::Stopped => {
+                            activity.set_preparing_stoppable(false);
+                            activity.finish_preparing(
+                                OperationKind::LibraryRefresh,
+                                "Folder refresh",
+                                "Folder refresh stopped",
+                            );
                         }
-                    };
-                    if should_start {
-                        (parts.start_next_scan)();
-                    } else {
-                        activity.set_preparing_stoppable(false);
-                        activity.finish_preparing(
-                            OperationKind::LibraryRefresh,
-                            "Folder refresh",
-                            "Folder refresh stopped",
-                        );
                     }
                 }
             }

@@ -1,5 +1,4 @@
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
@@ -61,6 +60,8 @@ pub(crate) fn shutdown_activity_persistence() {
 }
 mod album_list;
 mod album_list_widgets;
+mod scan_job;
+use scan_job::{PhotoScanRequestReason, ScanJob};
 mod scan_view;
 mod scan_view_widgets;
 use album_list::AlbumChange;
@@ -254,48 +255,6 @@ fn grid_thumbnail_size_from_setting(connection: &Connection) -> Option<i32> {
         .filter(|size| *size != LEGACY_GRID_THUMBNAIL_SIZE)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ScanJobKind {
-    Import,
-    Refresh,
-    FolderRefresh,
-    Maintenance,
-}
-
-/// Only direct user actions may authorize filesystem discovery/photo scanning.
-/// Passive UI and filesystem signals are represented here so they cannot be
-/// accidentally mapped onto a scan job later.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PhotoScanRequestReason {
-    UserFolderRefresh,
-    ManualLibraryRefresh,
-    ImportFolder,
-    #[cfg(test)]
-    FilesystemNotification,
-    DebouncedWatchRefresh,
-    AvailabilityUpdate,
-    #[cfg(test)]
-    ProgrammaticSidebarSelection,
-}
-
-impl PhotoScanRequestReason {
-    fn scan_kind(self) -> Option<ScanJobKind> {
-        match self {
-            Self::UserFolderRefresh => Some(ScanJobKind::FolderRefresh),
-            Self::ManualLibraryRefresh => Some(ScanJobKind::Refresh),
-            Self::ImportFolder => Some(ScanJobKind::Import),
-            // Raw filesystem signals never cross the scan boundary directly.
-            // Only the coalesced/debounced watch request may start a targeted scan.
-            Self::DebouncedWatchRefresh => Some(ScanJobKind::FolderRefresh),
-            #[cfg(test)]
-            Self::FilesystemNotification => None,
-            Self::AvailabilityUpdate => None,
-            #[cfg(test)]
-            Self::ProgrammaticSidebarSelection => None,
-        }
-    }
-}
-
 #[derive(Debug)]
 struct ScanUiEvent {
     generation: u64,
@@ -314,90 +273,6 @@ enum RefreshPrepareEvent {
         path: String,
         imported_root: Result<bool, String>,
     },
-}
-
-#[derive(Default)]
-struct ScanJobState {
-    generation: u64,
-    kind: Option<ScanJobKind>,
-    pending: VecDeque<String>,
-    resume_roots: std::collections::HashSet<String>,
-    active: Option<scanner::ScanControl>,
-    active_root: Option<String>,
-    imported_total: usize,
-    failed_total: usize,
-    stop_requested: bool,
-}
-
-impl ScanJobState {
-    /// Leaving a library stops its scan job as Stop does: the running and
-    /// queued network imports are paused in that library, so they do not
-    /// start again by themselves when the library is opened later.
-    fn stop_for_library_switch(&mut self, connection: &Connection) {
-        if let Some(active) = self.active.take() {
-            active.cancel();
-        }
-        for root in self.active_root.iter().chain(self.pending.iter()) {
-            if let Err(error) = crate::db::pause_network_import(connection, root) {
-                eprintln!("Could not save stopped import {root}: {error}");
-            }
-        }
-        self.generation = self.generation.wrapping_add(1);
-        self.kind = None;
-        self.active_root = None;
-        self.pending.clear();
-        self.resume_roots.clear();
-        self.stop_requested = true;
-    }
-
-    fn enqueue_network_import(&mut self, root: String, resume: bool) -> bool {
-        if self.active_root.as_ref() == Some(&root) || self.pending.contains(&root) {
-            return false;
-        }
-        self.preempt_maintenance();
-        if self.kind.is_none() {
-            self.authorize_photo_scan(PhotoScanRequestReason::ImportFolder);
-        }
-        if resume {
-            self.resume_roots.insert(root.clone());
-        }
-        self.pending.push_back(root);
-        true
-    }
-    fn preempt_maintenance(&mut self) -> bool {
-        if self.kind != Some(ScanJobKind::Maintenance) {
-            return false;
-        }
-        if let Some(active) = self.active.take() {
-            active.cancel();
-        }
-        self.active_root = None;
-        self.generation = self.generation.wrapping_add(1);
-        self.kind = None;
-        self.pending.clear();
-        self.resume_roots.clear();
-        self.stop_requested = false;
-        true
-    }
-
-    /// Crosses the authorization boundary for photo discovery/scanning.
-    /// Passive reasons leave every job field untouched.
-    fn authorize_photo_scan(&mut self, reason: PhotoScanRequestReason) -> Option<u64> {
-        let kind = reason.scan_kind()?;
-        crate::thumbnail::resume_priority_generation();
-        if let Some(previous) = self.active.take() {
-            previous.cancel();
-        }
-        self.active_root = None;
-        self.generation = self.generation.wrapping_add(1);
-        self.kind = Some(kind);
-        self.pending.clear();
-        self.resume_roots.clear();
-        self.imported_total = 0;
-        self.failed_total = 0;
-        self.stop_requested = false;
-        Some(self.generation)
-    }
 }
 
 fn spawn_tagged_scan(
@@ -532,152 +407,6 @@ include!("window/operation_progress.rs");
 include!("window/build.rs");
 include!("window/startup.rs");
 
-#[cfg(test)]
-mod photo_scan_authorization_tests {
-    use super::{PhotoScanRequestReason, ScanJobKind, ScanJobState};
-
-    fn authorized_kind(reason: PhotoScanRequestReason) -> Option<ScanJobKind> {
-        let mut job = ScanJobState::default();
-        let generation = job.authorize_photo_scan(reason);
-        assert_eq!(generation.is_some(), job.kind.is_some());
-        assert_eq!(generation.unwrap_or_default(), job.generation);
-        job.kind
-    }
-
-    fn assert_denied_without_job_mutation(reason: PhotoScanRequestReason) {
-        let mut job = ScanJobState {
-            generation: 41,
-            pending: std::collections::VecDeque::from(["keep".to_string()]),
-            imported_total: 7,
-            failed_total: 3,
-            stop_requested: true,
-            ..Default::default()
-        };
-
-        assert_eq!(job.authorize_photo_scan(reason), None);
-        assert_eq!(job.generation, 41);
-        assert_eq!(job.kind, None);
-        assert_eq!(
-            job.pending,
-            std::collections::VecDeque::from(["keep".to_string()])
-        );
-        assert_eq!(job.imported_total, 7);
-        assert_eq!(job.failed_total, 3);
-        assert!(job.stop_requested);
-    }
-
-    #[test]
-    fn filesystem_notifications_cannot_authorize_a_refresh() {
-        assert_denied_without_job_mutation(PhotoScanRequestReason::FilesystemNotification);
-    }
-
-    #[test]
-    fn debounced_watch_refresh_authorizes_targeted_scanning() {
-        assert_eq!(
-            authorized_kind(PhotoScanRequestReason::DebouncedWatchRefresh),
-            Some(ScanJobKind::FolderRefresh)
-        );
-    }
-
-    #[test]
-    fn availability_updates_cannot_authorize_a_refresh() {
-        assert_denied_without_job_mutation(PhotoScanRequestReason::AvailabilityUpdate);
-    }
-
-    #[test]
-    fn programmatic_sidebar_selection_cannot_authorize_a_refresh() {
-        assert_denied_without_job_mutation(PhotoScanRequestReason::ProgrammaticSidebarSelection);
-    }
-
-    #[test]
-    fn manual_library_refresh_authorizes_scanning() {
-        assert_eq!(
-            authorized_kind(PhotoScanRequestReason::ManualLibraryRefresh),
-            Some(ScanJobKind::Refresh)
-        );
-    }
-
-    #[test]
-    fn manual_refresh_can_preempt_startup_thumbnail_recovery() {
-        let control = crate::scanner::ScanControl::default();
-        let mut job = ScanJobState {
-            generation: 7,
-            kind: Some(ScanJobKind::Maintenance),
-            active: Some(control.clone()),
-            ..Default::default()
-        };
-
-        assert!(job.preempt_maintenance());
-        assert_eq!(job.kind, None);
-        assert!(job.active.is_none());
-        assert_eq!(job.generation, 8);
-        assert!(control.is_cancelled());
-    }
-
-    #[test]
-    fn explicit_folder_refresh_authorizes_scanning() {
-        assert_eq!(
-            authorized_kind(PhotoScanRequestReason::UserFolderRefresh),
-            Some(ScanJobKind::FolderRefresh)
-        );
-    }
-
-    #[test]
-    fn import_authorization_remains_unchanged() {
-        assert_eq!(
-            authorized_kind(PhotoScanRequestReason::ImportFolder),
-            Some(ScanJobKind::Import)
-        );
-    }
-
-    #[test]
-    fn adding_another_network_folder_preserves_the_active_import() {
-        let control = crate::scanner::ScanControl::default();
-        let mut job = ScanJobState {
-            generation: 9,
-            kind: Some(ScanJobKind::Import),
-            active: Some(control.clone()),
-            active_root: Some("nfs://nas/first".into()),
-            ..Default::default()
-        };
-        assert!(job.enqueue_network_import("nfs://nas/second".into(), true));
-        assert!(!control.is_cancelled());
-        assert_eq!(job.generation, 9);
-        assert_eq!(
-            job.pending,
-            std::collections::VecDeque::from(["nfs://nas/second".to_string()])
-        );
-        assert!(job.resume_roots.contains("nfs://nas/second"));
-        assert!(!job.enqueue_network_import("nfs://nas/second".into(), true));
-        assert!(!job.enqueue_network_import("nfs://nas/first".into(), true));
-    }
-
-    #[test]
-    fn switching_library_pauses_its_network_imports_instead_of_resuming_them() {
-        let connection = rusqlite::Connection::open_in_memory().unwrap();
-        connection.execute_batch(crate::db::SCHEMA).unwrap();
-        for root in ["smb://nas/first", "nfs://nas/second"] {
-            crate::db::mark_import_root(&connection, root).unwrap();
-            crate::db::register_network_import(&connection, root).unwrap();
-        }
-        let control = crate::scanner::ScanControl::default();
-        let mut job = ScanJobState {
-            generation: 3,
-            kind: Some(ScanJobKind::Import),
-            active: Some(control.clone()),
-            active_root: Some("smb://nas/first".into()),
-            pending: ["nfs://nas/second".to_string()].into(),
-            ..Default::default()
-        };
-        job.stop_for_library_switch(&connection);
-        assert!(control.is_cancelled() && !control.should_resume());
-        assert!(job.active.is_none() && job.active_root.is_none() && job.pending.is_empty());
-        assert_eq!(job.generation, 4);
-        assert!(crate::db::resumable_network_imports(&connection)
-            .unwrap()
-            .is_empty());
-    }
-}
 include!("window/search.rs");
 include!("window/availability.rs");
 include!("window/albums.rs");

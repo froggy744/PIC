@@ -25,7 +25,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-16)
 
-Nothing is in progress.
+**In progress: 79, Scan job** (branch `refactor/scan-job`, see Round seventeen).
 
 - **Owner request (2026-12-16): scroll FPS.** Three scroll fixes merged into `main` (Honeycomb, Honeycomb zoomed out, All Photos zoomed out); write-up in [`STATUS-completed.md`](STATUS-completed.md), report in [`benchmarks/scroll-fps-walk-2026-12-16/`](benchmarks/scroll-fps-walk-2026-12-16/README.md).
 - **Rounds fifteen and sixteen (2026-12-14/15):** 93-97 merged into `main`, archived.
@@ -61,7 +61,6 @@ Each waits for an explicit request from the owner, by number. Write-ups, where t
 | 70 | Header homes: where each header and its title buttons live per mode (#297) | Strong | **parked** (owner, 2026-12-13), not started | | `src/window/layout.rs` (`place_window_controls`), `src/window/immersive.rs`, `src/window/sidebar_presentation.rs` |
 | 71 | Library Home page state: Home, Setup, Help from one reducer | Worth exploring | **parked** (owner, 2026-12-13), not started | | `src/library_home.rs` |
 | 72 | Sidebar section open state in one value (Shared joins `SectionsOpen`) | Speculative | **parked** (owner, 2026-12-13), not started | | `src/sidebar.rs`, `src/window/layout.rs` |
-| 79 | Scan job owns its transitions (Stop, maintenance cancel and recovery each reset a different subset of `ScanJobState` by hand) | Strong | **parked** (owner, 2026-12-13); accepted (owner, 2026-12-12); reproduce a real scan lifecycle failure before any production change; tests must exercise the same transition methods production calls | | `src/window.rs` (`ScanJobState`), `src/window/build.rs` |
 | 80 | Print, collage export and Settings stats run through Activity's `Operation` (print drops failed renders silently) | Worth exploring | **parked** (owner, 2026-12-13); accepted (owner, 2026-12-12); silent print failures first, reuse Activity's `Operation`, incremental; review the overlap with parked 34 | | `src/window/print.rs`, `src/collage/editor.rs`, `src/settings.rs`, `src/window/activity/` |
 | 81 | InfoBar action catalogue with named ids instead of constructor positions | Worth exploring | **parked** (owner, 2026-12-13); deferred until there is a practical need (owner, 2026-12-12); when scheduled: stable action identities, existing toolbar preferences and appearance preserved | | `src/infobar.rs` |
 | 82 | Album appearance preferences beside `albums/` instead of in Settings | Speculative | parked indefinitely (owner, 2026-12-12): insufficient architectural benefit | | `src/settings.rs`, `src/albums/` |
@@ -112,6 +111,20 @@ Implemented on `main` (2026-12-19). "Export metadata…" in both library menus (
 - **99 CSV file:** `src/csv_file.rs`, also used by the Operation Report; its output is unchanged.
 - **Limits:** GPS is yes/no only (no coordinates in the catalogue); a photo without an EXIF date shows its file date.
 - **Same review, not started:** 100 one background job for the Settings worker loops (overlaps parked 80; the Operation Report's CSV export never ends its "Exporting…" state if its worker dies), 101 one table for the Library Manager's commands.
+
+## Round seventeen (owner asked, 2026-12-19): 79 in progress
+
+Review at `main` @ `6980ffee`.
+- **79 · Scan job owns its transitions** (branch `refactor/scan-job`, waiting for the owner's check and merge). Reproduced first: a local import during a network import cancelled it without resume and dropped the queued network folders. Decisions (owner, 2026-12-19): a local or card import goes first and the network import continues after it; a second local import waits; a local import still replaces a refresh, and Activity says so; every import has its own Activity row; Clear Database ends the row ("Stopped · database cleared") and the spinner; Stop, library switching and scan speed unchanged.
+  - Owner: `src/window/scan_job.rs` (`ScanJob`, private fields, so nothing else can reset part of a job). `build()`, the scan timer and `ScanView` call its transitions.
+  - Also fixed by it: a refresh's folder list replaced a network import queued while the refresh was being prepared; a network folder added right after Stop was dropped.
+  - Kept as it was: a network import added during a refresh waits for the refresh and runs in its job and Activity row.
+  - Not verified: a real NAS import paused by a local import (no reachable share here; covered by `an_interrupted_import_continues_to_completion` with a fake source).
+- Waiting for the owner's choice: 80 (print slice) and 100.
+- **80, print slice:** `render_and_print` drops failed renders (`.ok()`, then `flatten()`); if all fail, only stderr says so.
+- **100:** eleven worker loops in Settings and the Operation Report. All three in `operation_report.rs` keep polling while the window is open if their worker dies.
+
+Small fixes: `recount_library` (`build.rs:5875`, since `0537c4b9`) is the one `check-presentation-owners.sh` hit; 89, read only: `trash_photos` stops at the first failure, so a network photo that cannot be trashed leaves the photos after it.
 
 ## Known check failures (pre-existing, do not chase)
 

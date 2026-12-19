@@ -138,6 +138,54 @@ fn first_photo_is_committed_while_directory_listing_is_still_blocked() {
     );
 }
 
+/// A local import interrupts a network import in the middle of a folder and
+/// the scan job starts it again after: every photo arrives, none is dropped.
+#[test]
+fn an_interrupted_import_continues_to_completion() {
+    let fixture = Fixture::new();
+    let root = "nfs://nas/photos";
+    let records = vec![
+        photo_record("nfs://nas/photos/first.jpg"),
+        photo_record("nfs://nas/photos/second.jpg"),
+    ];
+    let run = |control: &ScanControl, resume, source: Arc<FakeSource>| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let (database, worker) = (fixture.0.clone(), control.clone());
+        let thread = std::thread::spawn(move || {
+            run_with_source(root, &database, Some(&sender), &worker, resume, source)
+        });
+        (thread, receiver)
+    };
+
+    let control = ScanControl::default();
+    let (thread, events) = run(
+        &control,
+        true,
+        source(records[..1].to_vec(), Some(root), false),
+    );
+    while !matches!(
+        events.recv_timeout(Duration::from_secs(3)).unwrap(),
+        ScanEvent::PhotosIndexed { .. }
+    ) {}
+    control.interrupt();
+    thread.join().unwrap().unwrap();
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, ScanEvent::Cancelled { .. })));
+    let connection = db::open_existing(&fixture.0).unwrap();
+    assert_eq!(db::resumable_network_imports(&connection).unwrap(), [root]);
+
+    let (thread, events) = run(&ScanControl::default(), true, source(records, None, false));
+    thread.join().unwrap().unwrap();
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, ScanEvent::Finished { failed: 0, .. })));
+    assert_eq!(db::photos(&connection, None, false, None).unwrap().len(), 2);
+    assert!(db::resumable_network_imports(&connection)
+        .unwrap()
+        .is_empty());
+}
+
 #[test]
 fn incomplete_listing_keeps_committed_photos_and_never_reconciles_deletions() {
     let fixture = Fixture::new();

@@ -17,7 +17,8 @@ use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::{format_count, scan_may_append_new_photos, ScanJobKind, ScanJobState};
+use super::scan_job::{ScanJob, ScanJobKind};
+use super::{format_count, scan_may_append_new_photos};
 use crate::db;
 use crate::image_format::RawJpegPairMode;
 use crate::scanner::ScanEvent;
@@ -232,11 +233,11 @@ impl ScanView {
     /// for the gallery outside a thumbnail pass.
     pub(super) fn begin_tick(
         &self,
-        job: &ScanJobState,
+        job: &ScanJob,
         priority_pending: usize,
         priority_completions: usize,
     ) -> Vec<ScanEffect> {
-        let quiet = !self.network_scan && !job.stop_requested && self.thumbnail_total == 0;
+        let quiet = !self.network_scan && !job.stop_requested() && self.thumbnail_total == 0;
         if quiet && priority_pending > 0 {
             vec![
                 ScanEffect::Status("Creating visible thumbnails…".to_owned()),
@@ -252,17 +253,12 @@ impl ScanView {
     /// Whether an event of generation `generation` is shown: not from an
     /// older generation, and after Stop only the job's end and catalogue
     /// changes. The first event of a generation resets the view.
-    pub(super) fn admit(
-        &mut self,
-        job: &ScanJobState,
-        generation: u64,
-        event: &ScanEvent,
-    ) -> Admission {
+    pub(super) fn admit(&mut self, job: &ScanJob, generation: u64, event: &ScanEvent) -> Admission {
         let mut admission = Admission::default();
         // Events from a cancelled/superseded scan are still allowed to
         // finish in their worker threads, but they must never overwrite
         // the progress UI or completion state of the newer job.
-        if generation != job.generation {
+        if generation != job.generation() {
             return admission;
         }
         if self.displayed_generation != Some(generation) {
@@ -274,14 +270,14 @@ impl ScanView {
             self.pending_sidebar_counts = None;
             self.photos_since_sidebar_update = 0;
         }
-        admission.admitted = !job.stop_requested || passes_after_stop(event);
+        admission.admitted = !job.stop_requested() || passes_after_stop(event);
         admission
     }
 
     /// An admitted event: update the view and the job, and say what to show.
     pub(super) fn on_event(
         &mut self,
-        job: &mut ScanJobState,
+        job: &mut ScanJob,
         event: &ScanEvent,
         facts: &dyn ScanViewFacts,
         now: Instant,
@@ -294,12 +290,12 @@ impl ScanView {
                 self.network_scan = root
                     .to_str()
                     .is_some_and(|path| path.starts_with("nfs://") || path.starts_with("smb://"));
-                let is_user_job = !matches!(job.kind, Some(ScanJobKind::Maintenance) | None);
+                let is_user_job = !matches!(job.kind(), Some(ScanJobKind::Maintenance) | None);
                 let folder_name = root
                     .file_name()
                     .and_then(|name| name.to_str())
                     .unwrap_or_else(|| root.to_str().unwrap_or("folder"));
-                let (activity_name, activity_operation) = match job.kind {
+                let (activity_name, activity_operation) = match job.kind() {
                     Some(ScanJobKind::Import) => (
                         format!("Importing {folder_name}"),
                         super::activity::OperationKind::Import,
@@ -329,7 +325,7 @@ impl ScanView {
                 // library/folder appended duplicate sidebar rows; right-clicking
                 // those stale rows could start another refresh against
                 // duplicated UI state.
-                if job.kind == Some(ScanJobKind::Import) {
+                if job.kind() == Some(ScanJobKind::Import) {
                     effects.push(ScanEffect::AppendSidebarFolder(folder.clone()));
                 }
             }
@@ -435,11 +431,11 @@ impl ScanView {
                 // A Folder view had no live appends: rebuild its stream in
                 // place (selected folder and scroll kept), and only when new
                 // photos are missing from it.
-                if !is_refresh(job.kind) && shows_folder_stream(facts) {
+                if !is_refresh(job.kind()) && shows_folder_stream(facts) {
                     if self.view_stale {
                         effects.push(ScanEffect::RebuildFolderStream);
                     }
-                } else if !is_refresh(job.kind) {
+                } else if !is_refresh(job.kind()) {
                     effects.push(ScanEffect::RefreshGrid);
                 }
                 if !self.network_scan {
@@ -486,7 +482,7 @@ impl ScanView {
                 }
             }
             ScanEvent::Failed { path, error } => {
-                let operation = match job.kind {
+                let operation = match job.kind() {
                     Some(ScanJobKind::Import) => super::activity::OperationKind::Import,
                     Some(ScanJobKind::Maintenance) => {
                         super::activity::OperationKind::ThumbnailGeneration
@@ -516,11 +512,18 @@ impl ScanView {
                 self.finished(job, *imported, *failed, facts, &mut effects);
             }
             ScanEvent::Cancelled { imported } => {
-                job.active = None;
-                job.active_root = None;
-                job.pending.clear();
-                job.imported_total += *imported;
-                let kind = job.kind.take();
+                let end = job.cancelled(*imported);
+                if end.more {
+                    self.next_import(
+                        format!(
+                            "Import paused · {imported} photos added · continues after the local import"
+                        ),
+                        facts,
+                        &mut effects,
+                    );
+                    return effects;
+                }
+                let kind = end.kind;
                 let message = match kind {
                     Some(ScanJobKind::Refresh) => {
                         format!("Library refresh stopped · {imported} photos updated")
@@ -575,7 +578,7 @@ impl ScanView {
     /// the rest.
     fn photos_indexed(
         &mut self,
-        job: &ScanJobState,
+        job: &ScanJob,
         photos: &[crate::scanner::IndexedPhoto],
         facts: &dyn ScanViewFacts,
         effects: &mut Vec<ScanEffect>,
@@ -599,7 +602,7 @@ impl ScanView {
             .filter(|indexed| indexed.newly_discovered && appends_here)
             .count();
         effects.push(ScanEffect::Trace(ScanTrace::WatchIndexed {
-            kind: job.kind,
+            kind: job.kind(),
             filter,
             photos: photos.len(),
             new,
@@ -657,31 +660,38 @@ impl ScanView {
     /// One folder of the job finished: start the next, or end the job.
     fn finished(
         &mut self,
-        job: &mut ScanJobState,
+        job: &mut ScanJob,
         imported: usize,
         failed: usize,
         facts: &dyn ScanViewFacts,
         effects: &mut Vec<ScanEffect>,
     ) {
         effects.push(ScanEffect::Trace(ScanTrace::Complete { imported, failed }));
-        job.active = None;
-        job.active_root = None;
-        job.imported_total += imported;
-        job.failed_total += failed;
-        let (kind, total_imported, total_failed) = (job.kind, job.imported_total, job.failed_total);
+        let end = job.finished(imported, failed);
+        let (kind, total_imported, total_failed) = (end.kind, end.imported, end.failed);
 
-        if !job.pending.is_empty() && !job.stop_requested {
+        if end.more {
             // Start exactly one next folder. Finished arrives after that
             // folder's thumbnail pass, so refresh progress stays serialized
             // end-to-end.
-            effects.push(ScanEffect::StartNextScan);
+            if kind == Some(ScanJobKind::Import) {
+                let message = completion_message(
+                    kind,
+                    self.thumbnail_total,
+                    total_imported,
+                    total_failed,
+                    facts.recovery_deferred(),
+                );
+                self.next_import(message, facts, effects);
+            } else {
+                effects.push(ScanEffect::StartNextScan);
+            }
             return;
         }
 
         // An entirely offline (or already cached) pass did no work. Report
         // that check briefly, then leave it quiet until the next reconnect.
         if kind == Some(ScanJobKind::Maintenance) && self.thumbnail_total == 0 {
-            job.kind = None;
             effects.extend([
                 ScanEffect::ActivityFinish("No previews need work".to_owned()),
                 ScanEffect::Spinning(false),
@@ -733,7 +743,6 @@ impl ScanView {
             total_failed,
             facts.recovery_deferred(),
         );
-        job.kind = None;
         // A folder refresh skips the availability pass, which is the normal
         // owner of folder-row counts, so redraw the rows from the catalogue
         // or they keep pre-scan counts.
@@ -749,6 +758,26 @@ impl ScanView {
             ScanEffect::RebuildFolderWatches,
             ScanEffect::StatusVisible(true),
             ScanEffect::HideProgressAfter(MESSAGE_HOLD),
+        ]);
+    }
+
+    /// One import of the job ended and another follows: show its photos and
+    /// folders now, end its Activity row, and start the next import.
+    fn next_import(
+        &mut self,
+        message: String,
+        facts: &dyn ScanViewFacts,
+        effects: &mut Vec<ScanEffect>,
+    ) {
+        if self.view_stale {
+            effects.push(self.rebuild_effect(facts));
+        }
+        effects.extend([
+            ScanEffect::RefreshAvailability,
+            ScanEffect::RebuildFolderWatches,
+            ScanEffect::ActivityFinish(message),
+            ScanEffect::Status("Starting the next import…".to_owned()),
+            ScanEffect::StartNextScan,
         ]);
     }
 
@@ -998,12 +1027,8 @@ mod tests {
         }
     }
 
-    fn job(kind: ScanJobKind) -> ScanJobState {
-        ScanJobState {
-            generation: 7,
-            kind: Some(kind),
-            ..ScanJobState::default()
-        }
+    fn job(kind: ScanJobKind) -> ScanJob {
+        ScanJob::running(kind, &[])
     }
 
     fn photo(id: i64, folder: i64, path: &str) -> db::Photo {
@@ -1032,7 +1057,7 @@ mod tests {
     /// nothing for an event that is not admitted beyond its reset.
     fn step(
         view: &mut ScanView,
-        job: &mut ScanJobState,
+        job: &mut ScanJob,
         generation: u64,
         event: &ScanEvent,
         facts: &Facts,
@@ -1128,7 +1153,7 @@ mod tests {
             statuses(&step(&mut view, &mut job, 7, &failed, &facts, now)),
             ["Scanning… some files failed"]
         );
-        job.generation = 8;
+        job.set_generation(8);
         let again = step(&mut view, &mut job, 8, &failed, &facts, now);
         assert!(matches!(again[0], ScanEffect::ShowProgress));
         assert_eq!(statuses(&again), ["Some files could not be added: bad"]);
@@ -1169,7 +1194,7 @@ mod tests {
         ] {
             let mut view = ScanView::new(now);
             let mut job = job(ScanJobKind::Import);
-            job.stop_requested = true;
+            let _ = job.stop();
             let admission = view.admit(&job, 7, &event);
             assert_eq!(admission.admitted, passes, "{event:?}");
             assert!(
@@ -1494,7 +1519,7 @@ mod tests {
         assert!(work.append.is_empty());
         assert!(work.sidebar_counts.is_none());
         // The next event of the new generation shows the progress again.
-        job.generation = 8;
+        job.set_generation(8);
         let effects = step(
             &mut view,
             &mut job,
@@ -1759,9 +1784,8 @@ mod tests {
         let now = Instant::now();
         let facts = Facts::default();
         let mut view = ScanView::new(now);
-        let mut job = job(ScanJobKind::Refresh);
-        job.pending.push_back("/p/b".into());
-        job.active_root = Some("/p/a".into());
+        let mut job = ScanJob::running(ScanJobKind::Refresh, &["/p/a", "/p/b"]);
+        job.start();
 
         let effects = step(
             &mut view,
@@ -1777,11 +1801,10 @@ mod tests {
         assert!(has(&effects, |e| matches!(e, ScanEffect::StartNextScan)));
         assert!(statuses(&effects).is_empty());
         assert!(!has(&effects, |e| matches!(e, ScanEffect::RefreshGrid)));
-        assert_eq!((job.imported_total, job.failed_total), (3, 1));
-        assert_eq!(job.active_root, None);
-        assert_eq!(job.kind, Some(ScanJobKind::Refresh));
+        assert_eq!(job.totals(), (3, 1));
+        assert_eq!(job.kind(), Some(ScanJobKind::Refresh));
 
-        job.pending.clear();
+        job.clear_queue();
         let last = step(
             &mut view,
             &mut job,
@@ -1797,7 +1820,7 @@ mod tests {
             statuses(&last),
             ["Library refresh complete · 5 updated · 1 failed"]
         );
-        assert_eq!(job.kind, None);
+        assert_eq!(job.kind(), None);
         assert!(has(&last, |e| matches!(e, ScanEffect::RefreshGrid)));
         assert!(has(&last, |e| matches!(e, ScanEffect::RefreshAvailability)));
         assert!(has(&last, |e| matches!(
@@ -1811,7 +1834,7 @@ mod tests {
 
         // Stop wins over the queue: no next folder.
         let mut job = job_with_queue(ScanJobKind::Refresh);
-        job.stop_requested = true;
+        let _ = job.stop();
         let stopped = step(
             &mut view,
             &mut job,
@@ -1826,10 +1849,8 @@ mod tests {
         assert!(!has(&stopped, |e| matches!(e, ScanEffect::StartNextScan)));
     }
 
-    fn job_with_queue(kind: ScanJobKind) -> ScanJobState {
-        let mut job = job(kind);
-        job.pending.push_back("/p/next".into());
-        job
+    fn job_with_queue(kind: ScanJobKind) -> ScanJob {
+        ScanJob::running(kind, &["/p/next"])
     }
 
     #[test]
@@ -2008,7 +2029,7 @@ mod tests {
                 &effects,
                 |e| matches!(e, ScanEffect::HideProgressAfter(d) if *d == MESSAGE_HOLD)
             ));
-            assert_eq!(job.kind, None);
+            assert_eq!(job.kind(), None);
             statuses(&effects).pop().unwrap()
         };
         use ScanJobKind::*;
@@ -2058,7 +2079,6 @@ mod tests {
         let facts = Facts::default();
         let mut view = ScanView::new(now);
         let mut job = job(ScanJobKind::Maintenance);
-        job.active_root = Some("/p".into());
         let effects = step(
             &mut view,
             &mut job,
@@ -2075,7 +2095,7 @@ mod tests {
             e,
             ScanEffect::RebuildFolderWatches | ScanEffect::RefreshGrid
         )));
-        assert_eq!((job.kind, job.active_root.as_deref()), (None, None));
+        assert_eq!(job.kind(), None);
     }
 
     #[test]
@@ -2095,8 +2115,8 @@ mod tests {
         ] {
             let mut view = ScanView::new(now);
             let mut job = job_with_queue(kind);
-            job.stop_requested = true;
-            job.imported_total = 10;
+            let _ = job.stop();
+            job.set_totals(10, 0);
             let effects = step(
                 &mut view,
                 &mut job,
@@ -2114,8 +2134,8 @@ mod tests {
                 e,
                 ScanEffect::StopButton(false)
             )));
-            assert!(job.pending.is_empty());
-            assert_eq!((job.kind, job.imported_total), (None, 14));
+            assert!(job.waiting().is_empty());
+            assert_eq!((job.kind(), job.totals().0), (None, 14));
         }
     }
 
@@ -2134,7 +2154,7 @@ mod tests {
         ] {
             let mut view = ScanView::new(now);
             let mut job = job(kind);
-            job.stop_requested = true;
+            let _ = job.stop();
             let cancelled = ScanEvent::Cancelled { imported: 2 };
             let effects = step(&mut view, &mut job, 7, &cancelled, &facts, now);
             let redraw = has(&effects, |e| matches!(e, ScanEffect::RedrawFolderRows));
@@ -2230,7 +2250,7 @@ mod tests {
     /// Runs `events` and returns every effect.
     fn run_events(
         view: &mut ScanView,
-        job: &mut ScanJobState,
+        job: &mut ScanJob,
         facts: &Facts,
         events: &[ScanEvent],
     ) -> Vec<ScanEffect> {
@@ -2273,7 +2293,7 @@ mod tests {
             );
             assert_eq!(drain_appends(&mut view, 7, now), [live], "{case}");
             // Stop right after the second half is catalogued.
-            job.stop_requested = true;
+            let _ = job.stop();
             let stopped = run_events(
                 &mut view,
                 &mut job,
@@ -2339,7 +2359,7 @@ mod tests {
             ])],
         );
         assert!(drain_appends(&mut view, 7, now).is_empty());
-        job.stop_requested = true;
+        let _ = job.stop();
         let stopped = run_events(
             &mut view,
             &mut job,
@@ -2375,7 +2395,7 @@ mod tests {
                 "{mode:?}"
             );
             assert_eq!(facts.twin_lookups.get(), lookups, "{mode:?}");
-            job.stop_requested = true;
+            let _ = job.stop();
             let stopped = run_events(
                 &mut view,
                 &mut job,
@@ -2491,7 +2511,7 @@ mod tests {
         // Stop after live appends: rebuilt once, in order.
         let mut view = ScanView::new(now);
         let mut job = job_with_queue(ScanJobKind::Refresh);
-        job.stop_requested = true;
+        let _ = job.stop();
         let stopped = run_events(
             &mut view,
             &mut job,
@@ -2547,7 +2567,7 @@ mod tests {
             let mut view = ScanView::new(Instant::now());
             let mut job = job_with_queue(kind);
             let mut all = run_events(&mut view, &mut job, &facts, &events);
-            job.stop_requested = true;
+            let _ = job.stop();
             all.extend(run_events(
                 &mut view,
                 &mut job,
@@ -2584,7 +2604,7 @@ mod tests {
             (0, 0),
             "the next folder starts first"
         );
-        job.pending.clear();
+        job.clear_queue();
         let last = run_events(
             &mut view,
             &mut job,
@@ -2610,7 +2630,7 @@ mod tests {
             let mut view = ScanView::new(Instant::now());
             let mut job = job_with_queue(kind);
             run_events(&mut view, &mut job, &facts, &[one(1, 1, "/p/a.jpg")]);
-            job.stop_requested = true;
+            let _ = job.stop();
             let stopped = run_events(
                 &mut view,
                 &mut job,
@@ -2632,7 +2652,7 @@ mod tests {
                 ScanEvent::IndexingFinished { imported: 1 },
             ],
         );
-        job.stop_requested = true;
+        let _ = job.stop();
         let stopped = run_events(
             &mut view,
             &mut job,
@@ -2681,7 +2701,56 @@ mod tests {
             [ScanEffect::StatusVisible(false)]
         ));
         assert!(view.begin_tick(&job, 0, 0).is_empty());
-        job.stop_requested = true;
+        let _ = job.stop();
         assert!(view.begin_tick(&job, 3, 0).is_empty());
+    }
+
+    /// Two imports in one job: each ends its own Activity row with its own
+    /// photos before the next begins.
+    #[test]
+    fn every_import_of_a_job_gets_its_own_activity_row() {
+        let now = Instant::now();
+        let facts = Facts::default();
+        let mut view = ScanView::new(now);
+        let mut job = ScanJob::running(ScanJobKind::Import, &["smb://nas/photos"]);
+        job.start();
+        assert!(job.queue_import("/card".into()));
+
+        let rows = |effects: &[ScanEffect]| -> Vec<String> {
+            effects
+                .iter()
+                .filter_map(|effect| match effect {
+                    ScanEffect::ActivityBegin { name, .. } => Some(format!("begin {name}")),
+                    ScanEffect::ActivityFinish(text) => Some(text.clone()),
+                    ScanEffect::StartNextScan => Some("start next".to_owned()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut run = |job: &mut ScanJob, event: ScanEvent| {
+            let effects = step(&mut view, job, 7, &event, &facts, now);
+            job.start();
+            rows(&effects)
+        };
+        let started = |root: &str| ScanEvent::Started { root: root.into() };
+        let finished = |imported| ScanEvent::Finished {
+            imported,
+            failed: 0,
+        };
+        assert_eq!(
+            run(&mut job, ScanEvent::Cancelled { imported: 12 }),
+            [
+                "Import paused · 12 photos added · continues after the local import",
+                "start next"
+            ]
+        );
+        assert_eq!(run(&mut job, started("/card")), ["begin Importing card"]);
+        assert_eq!(run(&mut job, finished(5)), ["Added 5 photos", "start next"]);
+        assert_eq!(
+            run(&mut job, started("smb://nas/photos")),
+            ["begin Importing photos"]
+        );
+        assert_eq!(run(&mut job, finished(20)), ["Added 20 photos"]);
+        assert_eq!(job.kind(), None);
     }
 }

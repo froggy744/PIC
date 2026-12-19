@@ -5013,22 +5013,14 @@ fn start_photo_export_single(
     let (refresh_prepare_sender, refresh_prepare_receiver) =
         std::sync::mpsc::channel::<RefreshPrepareEvent>();
 
-    let scan_job = Rc::new(RefCell::new(ScanJobState::default()));
+    let scan_job = Rc::new(RefCell::new(ScanJob::default()));
     maintenance_cancel_scans.replace(Some({
         let scan_job = scan_job.clone();
         let folder_watcher = folder_watcher.clone();
+        let operation_progress = operation_progress.clone();
         Rc::new(move || {
             let traced = std::env::var_os("PIC_LIBRARY_MAINTENANCE_TRACE").is_some();
-            let mut job = scan_job.borrow_mut();
-            if let Some(active) = job.active.take() {
-                active.interrupt();
-            }
-            job.generation = job.generation.wrapping_add(1);
-            job.kind = None;
-            job.active_root = None;
-            job.pending.clear();
-            job.resume_roots.clear();
-            job.stop_requested = true;
+            scan_job::stop_for_cleared_database(&scan_job, operation_progress.activity());
             folder_watcher.clear_pending();
             if traced {
                 eprintln!("PIC_LIBRARY_MAINTENANCE action=cancel_scans phase=complete");
@@ -5045,7 +5037,7 @@ fn start_photo_export_single(
             let Some(refresh) = refresh.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            refresh.set_sensitive(job.borrow().kind.is_none());
+            refresh.set_sensitive(job.borrow().is_idle());
             glib::ControlFlow::Continue
         });
     }
@@ -5055,29 +5047,16 @@ fn start_photo_export_single(
         let scan_job = scan_job.clone();
         let scan_sender = scan_sender.clone();
         Rc::new(move || {
-            let next = {
-                let mut job = scan_job.borrow_mut();
-                if job.active.is_some() {
-                    None
-                } else {
-                    job.pending.pop_front().map(|root| {
-                        let resume=job.resume_roots.remove(&root);
-                        (root,job.generation,resume)
-                    })
-                }
-            };
-            let Some((root, generation, resume)) = next else {
-                return;
-            };
-            
-            let Ok(database) = db::active_database_path() else {
-                scan_job.borrow_mut().kind = None;
-                return;
-            };
-            let control = spawn_tagged_scan(root.clone(), database, generation, scan_sender.clone(),resume);
-            let mut job = scan_job.borrow_mut();
-            job.active_root = Some(root);
-            job.active = Some(control);
+            scan_job.borrow_mut().start_next(|root, generation, resume| {
+                let database = db::active_database_path().ok()?;
+                Some(spawn_tagged_scan(
+                    root.to_owned(),
+                    database,
+                    generation,
+                    scan_sender.clone(),
+                    resume,
+                ))
+            });
         })
     };
 
@@ -5087,15 +5066,9 @@ fn start_photo_export_single(
         let operation_progress = operation_progress.clone();
         let refresh = refresh.clone();
         Rc::new(move |reason: PhotoScanRequestReason, path: String| {
-            
-            if reason.scan_kind().is_none() {
-                
+            let Some(generation) = scan_job.borrow_mut().begin_refresh(reason) else {
                 return;
-            }
-            if scan_job.borrow().kind.is_some() {
-                
-                return;
-            }
+            };
             // A full Refresh All may still have a background availability/sidebar
             // rebuild pending. Do not let that stale worker mutate the sidebar
             // while a targeted folder refresh is starting.
@@ -5105,11 +5078,6 @@ fn start_photo_export_single(
             activity.set_preparing(true);
             activity.set_preparing_status(&format!("Refreshing {}…", crate::source::filename(&path)));
             activity.set_preparing_stoppable(true);
-            let generation = {
-                let mut job = scan_job.borrow_mut();
-                job.authorize_photo_scan(reason)
-                    .expect("folder refresh reason was authorized")
-            };
             let sender = refresh_prepare_sender.clone();
             let database = db::active_database_path();
             std::thread::spawn(move || {
@@ -5139,7 +5107,7 @@ fn start_photo_export_single(
         let scan_job = scan_job.clone();
         let refresh_folder_slot = refresh_folder_slot.clone();
         glib::timeout_add_local(Duration::from_millis(250), move || {
-            let busy = scan_job.borrow().kind.is_some();
+            let busy = !scan_job.borrow().is_idle();
             if let Some(path) = folder_watcher.take_due(busy) {
                 if let Some(callback) = refresh_folder_slot.borrow().as_ref() {
                     callback(PhotoScanRequestReason::DebouncedWatchRefresh, path);
@@ -5155,27 +5123,20 @@ fn start_photo_export_single(
         let connection = connection.clone();
         let refresh_status_progress = operation_progress.clone();
         Rc::new(move || {
-            let mut job = scan_job.borrow_mut();
             // Stop means the whole current job. In particular, a library refresh
             // must not continue with the next queued folder after cancellation.
-            job.stop_requested = true;
-            // Signal before SQLite persistence, which can wait for the writer.
-            if let Some(control) = job.active.as_ref() { control.cancel(); }
+            let kind = scan_job.borrow().kind();
+            let stopped = scan_job.borrow_mut().stop();
             // The thumbnail worker may finish its current decoder batch before
             // it reports cancellation. Hide/disable Stop immediately so the
             // user sees that the request was accepted.
             let activity = refresh_status_progress.activity();
             activity.set_preparing_stoppable(false);
-            activity.set_preparing_status(if matches!(job.kind, Some(ScanJobKind::Refresh | ScanJobKind::FolderRefresh)) {
+            activity.set_preparing_status(if matches!(kind, Some(scan_job::ScanJobKind::Refresh | scan_job::ScanJobKind::FolderRefresh)) {
                 "Stopping refresh…"
             } else { "Stopping scan…" });
-            for root in job.active_root.iter().chain(job.pending.iter()) {
-                if let Err(error)=db::pause_network_import(&connection.borrow(),root) {
-                    eprintln!("Could not save stopped import {root}: {error}");
-                }
-            }
-            job.pending.clear();
-            job.resume_roots.clear();
+            // Last: SQLite can wait for the writer.
+            local_import::pause_network_imports(&connection.borrow(), &stopped);
         })
     };
     // Each operation's row stops only that operation; the preparation row
@@ -5198,7 +5159,7 @@ fn start_photo_export_single(
         let requested = thumbnail_recovery_requested.clone();
         let operation_progress = operation_progress.clone();
         Rc::new(move || {
-            if scan_job.borrow().kind.is_some() || !requested.get() {
+            if !scan_job.borrow().is_idle() || !requested.get() {
                 return;
             }
             crate::startup_trace::mark("thumbnail_recovery_start", None);
@@ -5216,15 +5177,9 @@ fn start_photo_export_single(
             if photos.is_empty() {
                 return;
             }
-            let mut job = scan_job.borrow_mut();
-            job.generation = job.generation.wrapping_add(1);
-            job.kind = Some(ScanJobKind::Maintenance);
-            job.imported_total = 0;
-            job.failed_total = 0;
-            job.stop_requested = false;
-            let control = scanner::ScanControl::default();
-            job.active_root = None;
-            job.active = Some(control.clone());
+            let Some((generation, control)) = scan_job.borrow_mut().begin_maintenance() else {
+                return;
+            };
             let activity = operation_progress.activity();
             activity.set_preparing(true);
             activity.set_preparing_status("Checking previews…");
@@ -5232,7 +5187,7 @@ fn start_photo_export_single(
             spawn_thumbnail_recovery(
                 photos,
                 startup_paths.clone(),
-                job.generation,
+                generation,
                 sender.clone(),
                 control,
             );
@@ -5267,18 +5222,11 @@ fn start_photo_export_single(
             let start_next_scan = start_next_scan.clone();
             let operation_progress = operation_progress.clone();
             let imported: Rc<dyn Fn(String)> = Rc::new(move |root: String| {
-                if let Err(error) = db::mark_import_root(&connection.borrow(), &root) {
+                if let Err(error) = local_import::queue_local_import(&connection, &scan_job, &root) {
                     eprintln!("Could not register imported SD-card destination {root}: {error}");
                     return;
                 }
-                crate::source::roots().add_root(&root);
                 sidebar_refresh();
-                {
-                    let mut job = scan_job.borrow_mut();
-                    job.authorize_photo_scan(PhotoScanRequestReason::ImportFolder)
-                        .expect("SD-card import is an authorized scan reason");
-                    job.pending.push_back(root);
-                }
                 start_next_scan();
             });
             crate::sd_import::present(&parent, imported, operation_progress);
@@ -5378,7 +5326,7 @@ fn start_photo_export_single(
     #[cfg(target_os="linux")]
     match db::resumable_network_imports(&connection.borrow()) {
         Ok(roots) if !roots.is_empty() => {
-            for root in roots { scan_job.borrow_mut().enqueue_network_import(root,true); }
+            for root in roots { scan_job.borrow_mut().queue_import(root); }
             start_next_scan();
         }
         Ok(_) => {},
@@ -5421,7 +5369,7 @@ fn start_photo_export_single(
         let connection=connection_for_network.clone();
         let sidebar_refresh=sidebar_refresh_for_network.clone();
         let queue_network_import: Rc<dyn Fn(String)> = Rc::new(move |root: String| {
-            if scan_job.borrow().active_root.as_ref()==Some(&root) || scan_job.borrow().pending.contains(&root) { return; }
+            if scan_job.borrow().has(&root) { return; }
             if let Err(error)=db::mark_import_root(&connection.borrow(),&root){
                 eprintln!("Could not register imported folder {root}: {error}");
                 return;
@@ -5431,10 +5379,7 @@ fn start_photo_export_single(
             }
             crate::source::roots().add_root(&root);
             sidebar_refresh();
-            {
-                let mut job=scan_job.borrow_mut();
-                job.enqueue_network_import(root,true);
-            }
+            scan_job.borrow_mut().queue_import(root);
             start_next_scan();
         });
         let selected: Rc<dyn Fn(String)> = {
@@ -5489,18 +5434,12 @@ fn start_photo_export_single(
     let operation_progress_for_refresh_click = operation_progress.clone();
 
     refresh.connect_clicked(move |button| {
-        
-        let maintenance_was_active = scan_job_for_refresh
-            .borrow()
-            .kind
-            == Some(ScanJobKind::Maintenance);
-        if maintenance_was_active {
-            scan_job_for_refresh.borrow_mut().preempt_maintenance();
-            
-        } else if scan_job_for_refresh.borrow().kind.is_some() {
-            
+        let Some(generation) = scan_job_for_refresh
+            .borrow_mut()
+            .begin_refresh(PhotoScanRequestReason::ManualLibraryRefresh)
+        else {
             return;
-        }
+        };
         button.set_sensitive(false);
         // Do not request a full post-refresh thumbnail recovery pass here.
         // Refresh scans already create thumbnails for changed items; a recovery
@@ -5511,13 +5450,6 @@ fn start_photo_export_single(
         activity.set_preparing(true);
         activity.set_preparing_status("Refreshing library…");
         activity.set_preparing_stoppable(true);
-        
-
-        let generation = {
-            let mut job = scan_job_for_refresh.borrow_mut();
-            job.authorize_photo_scan(PhotoScanRequestReason::ManualLibraryRefresh)
-                .expect("manual library refresh is an authorized scan reason")
-        };
 
         let sender = refresh_prepare_sender_for_click.clone();
         let database = db::active_database_path();
@@ -5651,7 +5583,8 @@ fn start_photo_export_single(
                 eprintln!("Could not save the session before switching library: {error}");
             }
 
-            scan_job.borrow_mut().stop_for_library_switch(&connection.borrow());
+            let stopped = scan_job.borrow_mut().leave_library();
+            local_import::pause_network_imports(&connection.borrow(), &stopped);
             nav_fade_cancel();
             invalidate_pending_grid_navigation();
             gallery.cancel_folder_destination_hold();
@@ -5783,7 +5716,7 @@ fn start_photo_export_single(
             #[cfg(target_os="linux")]
             {
                 let roots=db::resumable_network_imports(&connection.borrow()).map_err(|error|error.to_string())?;
-                for root in roots {scan_job.borrow_mut().enqueue_network_import(root,true);}
+                for root in roots {scan_job.borrow_mut().queue_import(root);}
                 start_next_scan();
             }
             // Come back to where this library was left, as startup does, once
@@ -5836,7 +5769,7 @@ fn start_photo_export_single(
         let connection = connection.clone();
         let scan_job = scan_job.clone();
         Rc::new(move || {
-            if let Some(active)=scan_job.borrow().active.as_ref() {active.interrupt();}
+            scan_job.borrow().interrupt();
             if let Err(error) = record_session(
                 &*connection.borrow(),
                 SessionChange::Leave(leave_snapshot()),

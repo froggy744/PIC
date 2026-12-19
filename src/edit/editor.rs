@@ -10,7 +10,8 @@ use rusqlite::Connection;
 
 use super::filters::FilterPreset;
 use super::live_gpu::{
-    gpu_base_recipe, gpu_tone_supported, gpu_tone_supported_for_view, EditRendererMode,
+    drag_shows_drafts, gpu_base_recipe, gpu_draws_preview, gpu_tone_supported,
+    gpu_tone_supported_for_view, EditRendererMode,
     LiveGpuCanvas,
 };
 use super::model::{
@@ -1661,7 +1662,9 @@ pub fn build(
                     let native = native_one_to_one.get();
                     let gpu_base_requested = gpu_canvas.is_some()
                         && !gpu_failed.get()
-                        && gpu_tone_supported_for_view(&recipe, native, rotation);
+                        && gpu_draws_preview(&recipe, native, rotation, interactive);
+                    let gpu_draft = gpu_base_requested
+                        && !gpu_tone_supported_for_view(&recipe, native, rotation);
                     // Retain the last sharp frame while unsupported CPU effects
                     // render. Never magnify an interactive draft at any zoom.
                     let interactive_draft = false;
@@ -1884,9 +1887,11 @@ pub fn build(
                                             );
                                         }
                                         // Under a stand-in the unadjusted GPU base is never
-                                        // seen; skip its (large) texture upload.
+                                        // seen; skip its (large) texture upload. During a
+                                        // drag the last exact frame stays instead.
                                         if let Some(texture) = texture.filter(|_| {
-                                            !(gpu_base_requested && placeholder_active.get())
+                                            !(gpu_base_requested
+                                                && (gpu_draft || placeholder_active.get()))
                                         }) {
                                             picture.set_paintable(Some(&texture));
                                             // Keep the CPU preview visible until the first
@@ -2017,10 +2022,11 @@ pub fn build(
             let recipe = session.borrow().recipe.clone();
             if let Some(gpu_canvas) = &gpu_canvas {
                 if !gpu_failed.get()
-                    && gpu_tone_supported_for_view(
+                    && gpu_draws_preview(
                         &recipe,
                         native_one_to_one.get(),
                         active_rotation.get(),
+                        session.borrow().action_active(),
                     )
                 {
                     if gpu_canvas.has_source_for(&photo.path(), active_rotation.get(), &recipe) {
@@ -2058,7 +2064,10 @@ pub fn build(
                                 canvas_zoom.get(),
                             );
                         }
-                        picture.set_opacity(0.0);
+                        // A new source still waits for its first frame.
+                        if gpu_canvas.has_presented_frame() {
+                            picture.set_opacity(0.0);
+                        }
                         gpu_canvas.set_recipe(&recipe);
                         sync_gpu_view();
                         draw_layer.queue_draw();
@@ -2682,7 +2691,17 @@ pub fn build(
                     queue_preview();
                 })
             },
-            settled: update_history_buttons.clone(),
+            settled: {
+                let session = session.clone();
+                let update_history_buttons = update_history_buttons.clone();
+                let queue_preview = queue_preview.clone();
+                Rc::new(move || {
+                    update_history_buttons();
+                    if drag_shows_drafts(&session.borrow()) {
+                        queue_preview();
+                    }
+                })
+            },
         },
     );
     refresh_curve_slot.replace(Some(refresh_curve));

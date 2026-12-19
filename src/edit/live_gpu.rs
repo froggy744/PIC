@@ -1777,6 +1777,11 @@ impl LiveGpuCanvas {
         self.area.queue_render();
     }
 
+    /// Whether the current source has been on screen yet.
+    pub fn has_presented_frame(&self) -> bool {
+        self.state.borrow().has_presented_frame
+    }
+
     pub fn hide(&self) {
         self.area.set_visible(false);
     }
@@ -1874,6 +1879,24 @@ pub fn gpu_tone_supported_for_view(
     }
     let has_auto = recipe.auto_color || recipe.auto_contrast;
     !has_auto || (native_one_to_one && rotation.rem_euclid(360) == 0)
+}
+
+/// Whether the GPU draws the next preview. While a control is dragged it also
+/// draws Auto corrections it only matches closely: the CPU needs far too long
+/// per frame to follow the pointer. The exact CPU frame follows on release.
+pub fn gpu_draws_preview(
+    recipe: &EditRecipe,
+    native_one_to_one: bool,
+    rotation: i32,
+    dragging: bool,
+) -> bool {
+    gpu_tone_supported_for_view(recipe, native_one_to_one, rotation)
+        || (dragging && super::tone::gpu_missing_reason(recipe).is_none())
+}
+
+/// Whether a drag may have shown a draft, so its end must queue a preview.
+pub fn drag_shows_drafts(session: &super::model::EditSession) -> bool {
+    session.raw_stage().is_some() || session.recipe.auto_color || session.recipe.auto_contrast
 }
 
 pub fn gpu_base_recipe(recipe: &EditRecipe) -> EditRecipe {
@@ -4095,6 +4118,16 @@ mod tests {
                 },
             ),
             ("tone", tone.clone()),
+            // Shown only while a control is dragged.
+            (
+                "drag draft",
+                EditRecipe {
+                    auto_color: true,
+                    filter: FilterPreset::Clarendon,
+                    curves: test_curves(),
+                    ..tone.clone()
+                },
+            ),
             (
                 "RAW Auto",
                 crate::develop::raw_auto::suggest(&frame).unwrap().unwrap(),
@@ -4126,7 +4159,10 @@ mod tests {
             ),
         ];
         for (name, recipe) in cases {
-            assert!(gpu_tone_supported(&recipe), "{name} must run on the GPU");
+            assert!(
+                gpu_draws_preview(&recipe, true, 0, name == "drag draft"),
+                "{name} must run on the GPU"
+            );
             assert!(canvas.has_source_for("fixture.nef", 0, &recipe), "{name}");
             canvas.set_recipe(&recipe);
             canvas.request_readback();
@@ -4324,6 +4360,24 @@ mod tests {
         assert!(
             gpu_tone_supported_for_view(&plain, false, 90),
             "non-automatic edits retain GPU FIT and rotation support"
+        );
+    }
+
+    #[test]
+    fn a_drag_draws_auto_corrections_on_the_gpu() {
+        let mut recipe = EditRecipe::default();
+        recipe.auto_color = true;
+        recipe.filter = FilterPreset::Clarendon;
+        recipe.crop.left = 0.1;
+        assert!(gpu_draws_preview(&recipe, false, 90, true));
+        assert!(
+            !gpu_draws_preview(&recipe, false, 90, false),
+            "exact on release"
+        );
+        recipe.vignette = 0.5;
+        assert!(
+            !gpu_draws_preview(&recipe, false, 90, true),
+            "the shader has no vignette"
         );
     }
 

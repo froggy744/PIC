@@ -422,8 +422,9 @@ fn connect_scale(
 ) {
     add_scale_default_affordance(scale, default_value);
     // value_changed already queues the final full-resolution recipe, so
-    // settling the drag only closes its undo action. A Scene2 RAW drag shows
-    // drafts, though (45.5): settling queues its native frame.
+    // settling the drag only closes its undo action. A drag of a Scene2 RAW
+    // (45.5) or with Auto corrections shows drafts, though: settling queues
+    // the exact frame.
     let changed: Rc<dyn Fn()> = {
         let update_history = update_history.clone();
         let queue_preview = queue_preview.clone();
@@ -436,7 +437,7 @@ fn connect_scale(
         let session = session.clone();
         Rc::new(move || {
             update_history();
-            if session.borrow().raw_stage().is_some() {
+            if drag_shows_drafts(&session.borrow()) {
                 queue_preview();
             }
         })

@@ -66,8 +66,8 @@ pub fn is_neutral(recipe: &EditRecipe) -> bool {
         .all(off)
 }
 
-/// Why the GPU tone kernel cannot draw `recipe` yet, or `None` when it can.
-/// The reason is the trace label of the editor's CPU fallback.
+/// Why the GPU tone kernel cannot draw `recipe` exactly yet, or `None` when
+/// it can. The reason is the trace label of the editor's CPU fallback.
 pub fn gpu_unsupported_reason(recipe: &EditRecipe) -> Option<&'static str> {
     let any_auto = recipe.auto_color || recipe.auto_contrast;
     // A filtered/cropped GPU histogram prepass exists, but does not yet match
@@ -75,6 +75,21 @@ pub fn gpu_unsupported_reason(recipe: &EditRecipe) -> Option<&'static str> {
     // CPU for creative looks and non-identity geometry until strict parity is
     // proven. Standalone/both autos on plain, uncropped photos are verified.
     let geometry_changes_pixels = !recipe.crop.is_full() || recipe.straighten.abs() >= 0.01;
+    if let Some(reason) = gpu_missing_reason(recipe) {
+        Some(reason)
+    } else if any_auto && recipe.filter != FilterPreset::None {
+        Some("auto_with_filter")
+    } else if any_auto && geometry_changes_pixels {
+        Some("auto_with_geometry")
+    } else {
+        None
+    }
+}
+
+/// What of `recipe` the shader does not draw at all. A recipe that is only
+/// inexact (see [`gpu_unsupported_reason`]) can still be shown during a drag.
+pub fn gpu_missing_reason(recipe: &EditRecipe) -> Option<&'static str> {
+    let any_auto = recipe.auto_color || recipe.auto_contrast;
     if recipe.auto_brightness {
         Some("auto_brightness")
     } else if recipe.auto_enhance {
@@ -86,10 +101,6 @@ pub fn gpu_unsupported_reason(recipe: &EditRecipe) -> Option<&'static str> {
         Some("smooth")
     } else if recipe.vignette.abs() > 0.001 {
         Some("vignette")
-    } else if any_auto && recipe.filter != FilterPreset::None {
-        Some("auto_with_filter")
-    } else if any_auto && geometry_changes_pixels {
-        Some("auto_with_geometry")
     } else {
         None
     }

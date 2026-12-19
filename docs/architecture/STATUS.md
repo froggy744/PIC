@@ -25,7 +25,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-16)
 
-**In progress: 79, Scan job** (branch `refactor/scan-job`, see Round seventeen).
+Nothing is in progress.
 
 - **Owner request (2026-12-16): scroll FPS.** Three scroll fixes merged into `main` (Honeycomb, Honeycomb zoomed out, All Photos zoomed out); write-up in [`STATUS-completed.md`](STATUS-completed.md), report in [`benchmarks/scroll-fps-walk-2026-12-16/`](benchmarks/scroll-fps-walk-2026-12-16/README.md).
 - **Rounds fifteen and sixteen (2026-12-14/15):** 93-97 merged into `main`, archived.
@@ -112,14 +112,10 @@ Implemented on `main` (2026-12-19). "Export metadata…" in both library menus (
 - **Limits:** GPS is yes/no only (no coordinates in the catalogue); a photo without an EXIF date shows its file date.
 - **Same review, not started:** 100 one background job for the Settings worker loops (overlaps parked 80; the Operation Report's CSV export never ends its "Exporting…" state if its worker dies), 101 one table for the Library Manager's commands.
 
-## Round seventeen (owner asked, 2026-12-19): 79 in progress
+## Round seventeen (owner asked, 2026-12-19): 79 merged
 
 Review at `main` @ `6980ffee`.
-- **79 · Scan job owns its transitions** (branch `refactor/scan-job`, waiting for the owner's check and merge). Reproduced first: a local import during a network import cancelled it without resume and dropped the queued network folders. Decisions (owner, 2026-12-19): a local or card import goes first and the network import continues after it; a second local import waits; a local import still replaces a refresh, and Activity says so; every import has its own Activity row; Clear Database ends the row ("Stopped · database cleared") and the spinner; Stop, library switching and scan speed unchanged.
-  - Owner: `src/window/scan_job.rs` (`ScanJob`, private fields, so nothing else can reset part of a job). `build()`, the scan timer and `ScanView` call its transitions.
-  - Also fixed by it: a refresh's folder list replaced a network import queued while the refresh was being prepared; a network folder added right after Stop was dropped.
-  - Kept as it was: a network import added during a refresh waits for the refresh and runs in its job and Activity row.
-  - Not verified: a real NAS import paused by a local import (no reachable share here; covered by `an_interrupted_import_continues_to_completion` with a fake source).
+- **79, Scan job:** merged 2026-12-19 (`46856128`), archived. Open: a real NAS import paused by a local import is not verified (no reachable share; covered with a fake source).
 - Waiting for the owner's choice: 80 (print slice) and 100.
 - **80, print slice:** `render_and_print` drops failed renders (`.ok()`, then `flatten()`); if all fail, only stderr says so.
 - **100:** eleven worker loops in Settings and the Operation Report. All three in `operation_report.rs` keep polling while the window is open if their worker dies.

@@ -2524,6 +2524,7 @@ fn package_type() -> &'static str {
 /// The project's public pages (verified 2026-12-07: repository, releases,
 /// issue tracker with issues enabled, MIT licence file, contributors).
 const PROJECT_URL: &str = "https://github.com/froggy744/PIC";
+const WEBSITE_URL: &str = "https://froggy744.github.io/PIC/";
 
 fn open_link(widget: &impl IsA<gtk::Widget>, url: &str) {
     let parent = widget.root().and_downcast::<gtk::Window>();
@@ -2641,18 +2642,29 @@ fn about_page() -> gtk::ScrolledWindow {
     description.set_halign(gtk::Align::Center);
     content.append(&description);
 
-    // Project links: the repository is the primary action.
+    // The website has its own row: a fourth button beside the project links
+    // would widen the Settings window's minimum size.
+    let website = gtk::Button::new();
+    let website_content = adw::ButtonContent::new();
+    website_content.set_icon_name("go-home-symbolic");
+    website_content.set_label("froggy744.github.io/PIC");
+    website.set_child(Some(&website_content));
+    website.add_css_class("pill");
+    website.add_css_class("about-link-button");
+    website.add_css_class("suggested-action");
+    website.set_halign(gtk::Align::Center);
+    website.set_tooltip_text(Some(WEBSITE_URL));
+    website.update_property(&[gtk::accessible::Property::Label("PIC website")]);
+    website.connect_clicked(|button| open_link(button, WEBSITE_URL));
+    content.append(&website);
+
+    // Project links.
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     actions.set_halign(gtk::Align::Center);
-    for (icon, label, path, primary) in [
-        ("web-browser-symbolic", "GitHub", "", true),
-        ("package-x-generic-symbolic", "Releases", "/releases", false),
-        (
-            "dialog-warning-symbolic",
-            "Report issue",
-            "/issues/new",
-            false,
-        ),
+    for (icon, label, path) in [
+        ("web-browser-symbolic", "GitHub", ""),
+        ("package-x-generic-symbolic", "Releases", "/releases"),
+        ("dialog-warning-symbolic", "Report issue", "/issues/new"),
     ] {
         let button = gtk::Button::new();
         let inner = adw::ButtonContent::new();
@@ -2661,9 +2673,6 @@ fn about_page() -> gtk::ScrolledWindow {
         button.set_child(Some(&inner));
         button.add_css_class("pill");
         button.add_css_class("about-link-button");
-        if primary {
-            button.add_css_class("suggested-action");
-        }
         let url = format!("{PROJECT_URL}{path}");
         button.set_tooltip_text(Some(&url));
         button.connect_clicked(move |button| open_link(button, &url));

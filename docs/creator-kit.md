@@ -4,7 +4,7 @@
 
 **Short description (ready to quote):** PIC gives Linux users a friendly home for their existing photos. Browse in Grid, Photo Wall or Masonry, organise with albums and ratings, edit non-destructively, make collages and enjoy a full-screen viewer and screensaver — without a cloud account or subscription.
 
-**Project:** [GitHub](https://github.com/froggy744/PIC) · **Downloads:** [Releases](https://github.com/froggy744/PIC/releases) · **Guides:** [Documentation](README.md) · **Feedback:** [Issues](https://github.com/froggy744/PIC/issues)
+**Website:** [froggy744.github.io/PIC](https://froggy744.github.io/PIC/) · **Project:** [GitHub](https://github.com/froggy744/PIC) · **Downloads:** [Releases](https://github.com/froggy744/PIC/releases) · **Guides:** [Documentation](README.md) · **Feedback:** [Issues](https://github.com/froggy744/PIC/issues)
 
 ## Why it is worth showing
 

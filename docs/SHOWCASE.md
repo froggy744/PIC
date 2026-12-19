@@ -2,7 +2,7 @@
 
 A tour of PIC's actual Linux interface, captured from the V1.01 demo library. The gallery uses the new colourful photo set throughout; one earlier V1 capture is included for network-share browsing, which is not shown in the new set.
 
-[Download PIC](https://github.com/froggy744/PIC/releases/latest) · [Getting started](guides/getting-started.md) · [Back to the main README](../README.md)
+[PIC website and videos](https://froggy744.github.io/PIC/) · [Download PIC](https://github.com/froggy744/PIC/releases/latest) · [Getting started](guides/getting-started.md) · [Back to the main README](../README.md)
 
 ## New in v1.0.5
 

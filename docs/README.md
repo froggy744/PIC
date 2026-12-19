@@ -1,6 +1,6 @@
 # PIC V1 — Documentation
 
-Welcome to the PIC user guides. Start with **[Getting started](guides/getting-started.md)**, then explore a topic below. The guides now use the supplied V1 screenshots.
+Welcome to the PIC user guides. Start with **[Getting started](guides/getting-started.md)**, then explore a topic below. The guides now use the supplied V1 screenshots. For a quick tour with videos, visit the **[PIC website](https://froggy744.github.io/PIC/)**.
 
 ![PIC V1 — library index](../screenshots/screenshots-V1/library%20index.jpg)
 

@@ -11,6 +11,7 @@
   <p><strong>The classic photo-library experience, reimagined for Linux.</strong></p>
   <p>PIC (Personal Image Catalogue) is a free, open-source photo manager and editor for Linux. Browse and organise photos where they already live, make non-destructive edits, and create collages — all in a native Rust and GTK4/libadwaita app.</p>
   <p><strong>Local-first. No cloud account. No subscription.</strong> Your originals stay in their folders.</p>
+  <p><strong><a href="https://froggy744.github.io/PIC/">Visit the PIC website</a></strong> · <a href="https://froggy744.github.io/PIC/#videos">Watch the videos</a> · <a href="https://froggy744.github.io/PIC/#download">Download</a></p>
 </div>
 
 <p align="center">
@@ -63,6 +64,7 @@ Explore the [full screenshot gallery](docs/SHOWCASE.md) for albums, editing, col
 
 ## Documentation
 
+- [PIC website](https://froggy744.github.io/PIC/): feature tour, themes and videos
 - [Getting started](docs/guides/getting-started.md) · [Navigation and viewer](docs/guides/navigation.md)
 - [Library, albums and search](docs/guides/library.md) · [Folders and network shares](docs/guides/folders.md)
 - [Edit Mode](docs/guides/edit-mode.md) · [Crop Mode](docs/guides/crop-mode.md)

@@ -25,7 +25,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-16)
 
-**In progress: 100, Background job** (branch `refactor/background-job`, see Round seventeen).
+Nothing is in progress.
 
 - **Owner request (2026-12-16): scroll FPS.** Three scroll fixes merged into `main` (Honeycomb, Honeycomb zoomed out, All Photos zoomed out); write-up in [`STATUS-completed.md`](STATUS-completed.md), report in [`benchmarks/scroll-fps-walk-2026-12-16/`](benchmarks/scroll-fps-walk-2026-12-16/README.md).
 - **Rounds fifteen and sixteen (2026-12-14/15):** 93-97 merged into `main`, archived.
@@ -112,12 +112,12 @@ Implemented on `main` (2026-12-19). "Export metadata…" in both library menus (
 - **Limits:** GPS is yes/no only (no coordinates in the catalogue); a photo without an EXIF date shows its file date.
 - **Same review, not started:** 101 one table for the Library Manager's commands. (100 is in Round seventeen.)
 
-## Round seventeen (owner asked, 2026-12-19): 79 and the print slice of 80 merged
+## Round seventeen (owner asked, 2026-12-19): 79, 100 and the print slice of 80 merged
 
 Review at `main` @ `6980ffee`.
 - **79, Scan job:** merged 2026-12-19 (`46856128`), archived. Open: a real NAS import paused by a local import is not verified (no reachable share; covered with a fake source).
 - **80, print slice:** merged 2026-12-19 (`96f6e3b1`), archived. The rest of 80 stays parked.
-- **100, Background job** (owner asked, 2026-12-19; branch `refactor/background-job`, waiting for the owner's merge): `background_job::run(work, done)` (`src/background_job.rs`) replaces ten thread, channel and timer loops in `settings.rs`, `settings/database.rs` and `window/operation_report.rs`. A worker that panics is a failure with a message, so the Operation Report cannot stay on "Exporting…". The availability count keeps its own loop (it reports progress) and now says "Could not update" when its worker dies. Copying a report that fails is printed to the terminal. Test: `a_worker_that_panics_is_a_failure`.
+- **100, Background job:** merged 2026-12-19 (`8f752848`), archived.
 - **80, print slice:** `render_and_print` drops failed renders (`.ok()`, then `flatten()`); if all fail, only stderr says so.
 - **100:** eleven worker loops in Settings and the Operation Report. All three in `operation_report.rs` keep polling while the window is open if their worker dies.
 

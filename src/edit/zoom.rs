@@ -189,6 +189,17 @@ mod native_preview_geometry_tests {
     use super::*;
 
     #[test]
+    fn a_layout_scrolls_to_the_named_point_or_keeps_the_centre() {
+        // The point Ctrl+wheel named for this content size.
+        assert_eq!(scroll_after_layout(Some((2000.0, 300.0)), 0.5, 800.0, 2000.0), 300.0);
+        // Meant for another size: keep the middle of the view.
+        assert_eq!(scroll_after_layout(Some((2500.0, 300.0)), 0.5, 800.0, 2000.0), 600.0);
+        assert_eq!(scroll_after_layout(None, 0.9, 800.0, 2000.0), 1200.0);
+        // A photo that fits has nothing to scroll.
+        assert_eq!(scroll_after_layout(Some((500.0, -150.0)), 0.5, 800.0, 800.0), 0.0);
+    }
+
+    #[test]
     fn zoom_steps_start_from_the_current_view_and_pause_at_fit() {
         let fit = 0.2;
         let native = current_zoom(true, 0.0, fit);
@@ -265,10 +276,6 @@ mod native_preview_geometry_tests {
     }
 }
 
-/// Where the next layout of one canvas axis should scroll to, instead of
-/// keeping the view's centre: `(content size it is meant for, scroll value)`.
-type PendingScroll = Rc<Cell<Option<(f64, f64)>>>;
-
 /// The middle of the view as a fraction of the photo.
 fn view_centre(value: f64, page: f64, upper: f64) -> f64 {
     if upper <= page || upper <= 0.0 {
@@ -278,30 +285,58 @@ fn view_centre(value: f64, page: f64, upper: f64) -> f64 {
     }
 }
 
-/// Keep what is in the middle of the view there when the photo or the canvas
-/// changes size (zoom slider, +/-, window resize); a [`PendingScroll`] set by
-/// Ctrl+wheel keeps the point under the pointer instead. This acts inside
-/// GTK's layout, so no frame shows the photo at a wrong place.
-fn keep_view_centre(adjustment: &gtk::Adjustment) -> PendingScroll {
-    let centre_of = |a: &gtk::Adjustment| view_centre(a.value(), a.page_size(), a.upper());
-    let pending = PendingScroll::default();
-    let centre = Rc::new(Cell::new(0.5));
-    {
-        let centre = centre.clone();
-        adjustment.connect_value_changed(move |adjustment| centre.set(centre_of(adjustment)));
-    }
-    let next = pending.clone();
-    adjustment.connect_changed(move |adjustment| {
-        let (page, upper) = (adjustment.page_size(), adjustment.upper());
-        let target = match next.take() {
-            Some((content, value)) if (content.max(page) - upper).abs() <= 2.0 => value,
-            _ => centre.get() * upper - page * 0.5,
+/// One scroll direction of the canvas. It keeps what is in the middle of the
+/// view there when the photo or the canvas changes size (zoom slider, +/-,
+/// window resize), or the point Ctrl+wheel names. This acts inside GTK's
+/// layout, so no frame shows the photo at a wrong place.
+#[derive(Clone)]
+struct CanvasAxis {
+    adjustment: gtk::Adjustment,
+    centre: Rc<Cell<f64>>,
+    /// Where the next layout should scroll to instead of keeping the centre:
+    /// `(content size it is meant for, scroll value)`.
+    pending: Rc<Cell<Option<(f64, f64)>>>,
+}
+
+impl CanvasAxis {
+    fn new(adjustment: &gtk::Adjustment) -> Self {
+        let centre_of = |a: &gtk::Adjustment| view_centre(a.value(), a.page_size(), a.upper());
+        let axis = Self {
+            adjustment: adjustment.clone(),
+            centre: Rc::new(Cell::new(0.5)),
+            pending: Rc::default(),
         };
-        let last = (upper - page).max(adjustment.lower());
-        adjustment.set_value(target.clamp(adjustment.lower(), last));
-        centre.set(centre_of(adjustment));
-    });
-    pending
+        let centre = axis.centre.clone();
+        adjustment.connect_value_changed(move |adjustment| centre.set(centre_of(adjustment)));
+        let (centre, pending) = (axis.centre.clone(), axis.pending.clone());
+        adjustment.connect_changed(move |adjustment| {
+            let (page, upper) = (adjustment.page_size(), adjustment.upper());
+            let value = scroll_after_layout(pending.take(), centre.get(), page, upper);
+            adjustment.set_value(value);
+            centre.set(centre_of(adjustment));
+        });
+        axis
+    }
+
+    /// The scroll value the next frame will have. A zoom asks for a new
+    /// `content` size at once, but the adjustment follows only in the layout:
+    /// whoever draws before that must not use the old value with the new size.
+    fn upcoming_value(&self, content: i32) -> f64 {
+        let page = self.adjustment.page_size();
+        let upper = f64::from(content).max(page);
+        if (upper - self.adjustment.upper()).abs() < 0.5 {
+            return self.adjustment.value();
+        }
+        scroll_after_layout(self.pending.get(), self.centre.get(), page, upper)
+    }
+}
+
+fn scroll_after_layout(pending: Option<(f64, f64)>, centre: f64, page: f64, upper: f64) -> f64 {
+    let target = match pending {
+        Some((content, value)) if (content.max(page) - upper).abs() <= 2.0 => value,
+        _ => centre * upper - page * 0.5,
+    };
+    target.clamp(0.0, (upper - page).max(0.0))
 }
 
 /// One zoom step (+/-, Ctrl+wheel) from `current`, both relative to Fit.

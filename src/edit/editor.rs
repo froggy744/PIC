@@ -944,8 +944,8 @@ pub fn build(
                 })
         })
     };
-    let pending_scroll_h = keep_view_centre(&picture_scroll.hadjustment());
-    let pending_scroll_v = keep_view_centre(&picture_scroll.vadjustment());
+    let axis_h = CanvasAxis::new(&picture_scroll.hadjustment());
+    let axis_v = CanvasAxis::new(&picture_scroll.vadjustment());
     {
         let navigator = crate::navigator::Navigator::new(&preview_area, &picture_scroll);
         let wanted = proxy.clone();
@@ -972,6 +972,8 @@ pub fn build(
     let gpu_failed = Rc::new(Cell::new(false));
     let sync_gpu_view: Rc<dyn Fn()> = if let Some(gpu_canvas) = gpu_canvas.clone() {
         let gpu_canvas = gpu_canvas.clone();
+        let picture = picture.clone();
+        let (axis_h, axis_v) = (axis_h.clone(), axis_v.clone());
         let picture_scroll = picture_scroll.clone();
         let preview_dimensions = preview_dimensions.clone();
         let native_one_to_one = native_one_to_one.clone();
@@ -1011,9 +1013,10 @@ pub fn build(
             let scale = logical_scale_for_physical(physical_scale, device_scale);
             let pad_x = ((width - dimensions.0 as f64 * scale) * 0.5).max(0.0);
             let pad_y = ((height - dimensions.1 as f64 * scale) * 0.5).max(0.0);
+            // This runs before the layout of the frame it draws.
             gpu_canvas.set_view(
-                hadj.value(),
-                vadj.value(),
+                axis_h.upcoming_value(picture.width_request()),
+                axis_v.upcoming_value(picture.height_request()),
                 width,
                 height,
                 scale,
@@ -2975,6 +2978,7 @@ pub fn build(
         let canvas_zoom = canvas_zoom.clone();
         let native_one_to_one = native_one_to_one.clone();
         let canvas_pointer = canvas_pointer.clone();
+        let picture = picture.clone();
         canvas_zoom_scroll.connect_scroll(move |controller, _, dy| {
             if !controller
                 .current_event_state()
@@ -2999,8 +3003,9 @@ pub fn build(
             } else {
                 canvas_size_for_zoom(&picture_scroll, dimensions, old_multiplier)
             };
-            let old_h_value = picture_scroll.hadjustment().value();
-            let old_v_value = picture_scroll.vadjustment().value();
+            // An earlier wheel step may still wait for its layout.
+            let old_h_value = axis_h.upcoming_value(picture.width_request());
+            let old_v_value = axis_v.upcoming_value(picture.height_request());
             let viewport_width = picture_scroll.width().max(1) as f64;
             let viewport_height = picture_scroll.height().max(1) as f64;
 
@@ -3032,8 +3037,8 @@ pub fn build(
                     old_height,
                     new_height,
                 );
-                pending_scroll_h.set(Some((new_width, target_h)));
-                pending_scroll_v.set(Some((new_height, target_v)));
+                axis_h.pending.set(Some((new_width, target_h)));
+                axis_v.pending.set(Some((new_height, target_v)));
             }
 
             glib::Propagation::Stop

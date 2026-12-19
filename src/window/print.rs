@@ -349,6 +349,7 @@ pub(crate) struct PhotoPrintRequest {
 pub(crate) fn print_photos<W: IsA<gtk::Window>>(
     parent: &W,
     connection: &Rc<RefCell<Connection>>,
+    activity: &Rc<activity::ActivityState>,
     requests: Vec<PhotoPrintRequest>,
 ) {
     if requests.is_empty() {
@@ -378,6 +379,7 @@ pub(crate) fn print_photos<W: IsA<gtk::Window>>(
         std::sync::Arc::new(requests),
         job_name,
         saved_config,
+        activity.clone(),
     );
     let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let cancel_on_close = cancelled.clone();
@@ -418,15 +420,112 @@ pub(crate) fn print_photos<W: IsA<gtk::Window>>(
     });
 }
 
+/// What preparing the photos led to: each photo's raster or why it has none,
+/// in selection order. A photo nothing was recorded for (its worker died)
+/// counts as failed, so no photo can go missing unnoticed.
+struct PrintPreparation<T> {
+    paths: Vec<String>,
+    results: Vec<Option<Result<T, String>>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PrintFailure {
+    path: String,
+    reason: String,
+}
+
+impl<T> PrintPreparation<T> {
+    fn new(paths: Vec<String>) -> Self {
+        let results = paths.iter().map(|_| None).collect();
+        Self { paths, results }
+    }
+
+    fn record(&mut self, index: usize, result: Result<T, String>) {
+        self.results[index] = Some(result);
+    }
+
+    /// Photos done so far, and how many of them failed.
+    fn progress(&self) -> (usize, usize) {
+        let done = self.results.iter().flatten();
+        (done.clone().count(), done.filter(|result| result.is_err()).count())
+    }
+
+    /// The rasters to print and the photos left out.
+    fn finish(self) -> (Vec<T>, Vec<PrintFailure>) {
+        let mut prepared = Vec::new();
+        let mut failures = Vec::new();
+        for (path, result) in self.paths.into_iter().zip(self.results) {
+            match result.unwrap_or_else(|| Err("Preparing it stopped unexpectedly".to_owned())) {
+                Ok(raster) => prepared.push(raster),
+                Err(reason) => failures.push(PrintFailure { path, reason }),
+            }
+        }
+        (prepared, failures)
+    }
+}
+
+/// Failed photos named in the dialog; the rest are in the Activity report.
+const PRINT_FAILURES_LISTED: usize = 5;
+
+/// Heading and body of the dialog about photos that cannot be printed.
+fn print_failure_message(prepared: usize, failures: &[PrintFailure]) -> (String, String) {
+    let heading = match (prepared, failures.len()) {
+        (0, 1) => "Could not prepare the photo for printing".to_owned(),
+        (0, failed) => format!("Could not prepare the {failed} photos for printing"),
+        (_, failed) => format!(
+            "{failed} of {} photos could not be prepared",
+            prepared + failed
+        ),
+    };
+    let mut lines: Vec<String> = failures
+        .iter()
+        .take(PRINT_FAILURES_LISTED)
+        .map(|failure| format!("{}: {}", crate::source::filename(&failure.path), failure.reason))
+        .collect();
+    if failures.len() > PRINT_FAILURES_LISTED {
+        lines.push(format!("and {} more", failures.len() - PRINT_FAILURES_LISTED));
+    }
+    (heading, lines.join("\n"))
+}
+
+/// Say which photos are missing from the print. With some prepared, the user
+/// prints those (`print_rest`) or cancels.
+fn present_print_failures(
+    parent: &gtk::Window,
+    prepared: usize,
+    failures: &[PrintFailure],
+    print_rest: impl Fn() + 'static,
+) {
+    let (heading, body) = print_failure_message(prepared, failures);
+    let alert = adw::AlertDialog::new(Some(&heading), Some(&body));
+    if prepared == 0 {
+        alert.add_response("cancel", "_Close");
+    } else {
+        alert.add_response("cancel", "_Cancel");
+        let rest = if prepared == 1 {
+            "_Print 1 Photo".to_owned()
+        } else {
+            format!("_Print {prepared} Photos")
+        };
+        alert.add_response("print", &rest);
+        alert.connect_response(Some("print"), move |_, _| print_rest());
+    }
+    alert.set_default_response(Some("cancel"));
+    alert.set_close_response("cancel");
+    alert.present(Some(parent));
+}
+
 /// Render every photo from its file at the size it prints at, with a
 /// progress dialog, then open the system print dialog with the rasters.
-/// A photo that cannot be rendered is left out of the print.
+/// Photos that cannot be rendered are recorded in Activity, and the user
+/// decides whether to print without them.
 fn render_and_print(
     weak_parent: glib::SendWeakRef<gtk::Window>,
     extras: Rc<RefCell<PrintExtras>>,
     requests: std::sync::Arc<Vec<PhotoPrintRequest>>,
     job_name: String,
     saved_config: Option<String>,
+    activity: &Rc<activity::ActivityState>,
 ) {
     let Some(parent) = weak_parent.upgrade() else {
         return;
@@ -451,7 +550,13 @@ fn render_and_print(
     alert.set_extra_child(Some(&progress));
     alert.add_response("cancel", "_Cancel");
     alert.set_close_response("cancel");
-    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let operation = activity.begin(
+        OperationKind::Print,
+        "Preparing photos to print",
+        Some(count as u64),
+    );
+    operation.set_stop(None, None);
+    let cancelled = operation.cancel_token();
     let finished = Rc::new(Cell::new(false));
     {
         let cancelled = cancelled.clone();
@@ -463,48 +568,102 @@ fn render_and_print(
         });
     }
     alert.present(Some(&parent));
+    let mut preparation = Some(PrintPreparation::new(
+        requests.iter().map(|request| request.reference.clone()).collect(),
+    ));
     let receiver = spawn_print_renders(
         (0..count).collect::<Vec<usize>>(),
         PRINT_RENDER_WORKERS,
         cancelled.clone(),
-        move |index: &usize| render_for_print(&requests[*index], bound).ok(),
+        move |index: &usize| {
+            render_for_print(&requests[*index], bound).map_err(|error| format!("{error:#}"))
+        },
     );
-    let mut slots: Vec<Option<gtk::cairo::ImageSurface>> = vec![None; count];
-    let mut done = 0usize;
+    let mut operation = Some(operation);
     glib::timeout_add_local(std::time::Duration::from_millis(30), move || {
         if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+            finished.set(true);
+            alert.close();
+            if let Some(operation) = operation.take() {
+                operation.finish("Print cancelled");
+            }
             persist_print_state(None, &extras.borrow());
             return glib::ControlFlow::Break;
         }
         // One raster per tick keeps the progress dialog responsive.
         match receiver.try_recv() {
             Ok((index, image)) => {
-                slots[index] = image.as_ref().and_then(build_page_surface);
-                done += 1;
-                progress.set_fraction(done as f64 / count as f64);
-                progress.set_text(Some(&format!("{done} of {count}")));
+                let surface = image.and_then(|image| {
+                    build_page_surface(&image)
+                        .ok_or_else(|| "Could not build the page image".to_owned())
+                });
+                if let Some(preparation) = preparation.as_mut() {
+                    preparation.record(index, surface);
+                    let (done, failed) = preparation.progress();
+                    progress.set_fraction(done as f64 / count as f64);
+                    progress.set_text(Some(&format!("{done} of {count}")));
+                    if let Some(operation) = operation.as_ref() {
+                        operation.progress(done as u64, Some(count as u64), failed as u64);
+                    }
+                }
                 glib::ControlFlow::Continue
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 finished.set(true);
                 alert.close();
-                let prepared: Vec<_> = slots.drain(..).flatten().collect();
-                if prepared.is_empty() {
-                    eprintln!("Could not prepare the selected photos for printing");
-                } else {
-                    run_print_operation(
-                        &weak_parent,
-                        &extras,
-                        Rc::new(prepared),
-                        &job_name,
-                        saved_config.as_deref(),
+                let (Some(preparation), Some(operation)) = (preparation.take(), operation.take())
+                else {
+                    return glib::ControlFlow::Break;
+                };
+                let (prepared, failures) = preparation.finish();
+                for failure in &failures {
+                    operation.file(
+                        failure.path.clone().into(),
+                        crate::operation_outcome::FileOutcome::Failed,
+                        failure.reason.clone(),
                     );
+                }
+                operation.finish(&print_summary(prepared.len(), failures.len()));
+                let count = prepared.len();
+                let prepared = Rc::new(prepared);
+                let print = {
+                    let weak_parent = weak_parent.clone();
+                    let extras = extras.clone();
+                    let job_name = job_name.clone();
+                    let saved_config = saved_config.clone();
+                    move || {
+                        run_print_operation(
+                            &weak_parent,
+                            &extras,
+                            prepared.clone(),
+                            &job_name,
+                            saved_config.as_deref(),
+                        )
+                    }
+                };
+                if failures.is_empty() {
+                    print();
+                } else {
+                    persist_print_state(None, &extras.borrow());
+                    if let Some(parent) = weak_parent.upgrade() {
+                        present_print_failures(&parent, count, &failures, print);
+                    }
                 }
                 glib::ControlFlow::Break
             }
         }
     });
+}
+
+/// The Activity summary of a prepared print.
+fn print_summary(prepared: usize, failed: usize) -> String {
+    let photos = |count: usize| format!("{count} {}", if count == 1 { "photo" } else { "photos" });
+    match (prepared, failed) {
+        (prepared, 0) => format!("{} ready to print", photos(prepared)),
+        (0, failed) => format!("Print failed — {} could not be prepared", photos(failed)),
+        (prepared, failed) => format!("{} ready to print · {failed} failed", photos(prepared)),
+    }
 }
 
 /// Threads reading stand-ins from the thumbnail cache (milliseconds each).
@@ -648,6 +807,7 @@ fn run_print_dialog(
     requests: std::sync::Arc<Vec<PhotoPrintRequest>>,
     job_name: String,
     saved_config: Option<String>,
+    activity: Rc<activity::ActivityState>,
 ) -> (adw::Dialog, Rc<dyn Fn()>) {
     let parent = weak_parent.upgrade().expect("print parent is open");
     let (dialog, redraw) = build_print_dialog(
@@ -674,6 +834,7 @@ fn run_print_dialog(
                 requests.clone(),
                 job_name.clone(),
                 saved_config.clone(),
+                &activity,
             );
         } else {
             persist_print_state(None, &extras.borrow());
@@ -1648,6 +1809,118 @@ mod print_extras_tests {
         let expected: Vec<(usize, u64)> = photos.into_iter().enumerate().collect();
         assert_eq!(delivered, expected);
         assert_eq!(most_at_once.load(Ordering::SeqCst), 3);
+    }
+
+    fn failure(path: &str, reason: &str) -> PrintFailure {
+        PrintFailure {
+            path: path.into(),
+            reason: reason.into(),
+        }
+    }
+
+    #[test]
+    fn every_photo_is_printed_or_named_as_failed() {
+        let paths = ["/p/a.jpg", "/p/b.NEF", "/p/c.jpg", "/p/d.jpg"];
+        let mut preparation = PrintPreparation::new(paths.map(str::to_owned).to_vec());
+        // Workers finish in any order; nothing arrives for d.
+        preparation.record(2, Ok("c"));
+        preparation.record(1, Err("No such file".to_owned()));
+        preparation.record(0, Ok("a"));
+        assert_eq!(preparation.progress(), (3, 1));
+        let (prepared, failures) = preparation.finish();
+        assert_eq!(prepared, ["a", "c"]);
+        assert_eq!(
+            failures,
+            [
+                failure("/p/b.NEF", "No such file"),
+                failure("/p/d.jpg", "Preparing it stopped unexpectedly"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_failure_message_names_the_photos() {
+        let one = [failure("/p/a.jpg", "No such file")];
+        assert_eq!(
+            print_failure_message(0, &one),
+            (
+                "Could not prepare the photo for printing".into(),
+                "a.jpg: No such file".into()
+            )
+        );
+        assert_eq!(print_failure_message(9, &one).0, "1 of 10 photos could not be prepared");
+        let (_, body) = print_failure_message(1, &vec![one[0].clone(); 7]);
+        assert_eq!(body.lines().count(), 6);
+        assert!(body.ends_with("and 2 more"));
+    }
+
+    /// Print with one good and one missing photo, then with none good: the
+    /// window says so, offers the rest only when there is one, and Activity
+    /// keeps the failure.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn a_photo_that_cannot_be_printed_is_reported() {
+        adw::init().unwrap();
+        let folder = std::env::temp_dir().join(format!("pic-print-failed-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let good = folder.join("good.png");
+        image::RgbaImage::new(40, 30).save(&good).unwrap();
+        let request = |path: &std::path::Path| PhotoPrintRequest {
+            reference: path.to_string_lossy().into_owned(),
+            rotation: 0,
+            edit_recipe: String::new(),
+            source_width: 40,
+            source_height: 30,
+            mtime: None,
+            size_bytes: None,
+            job_name: String::new(),
+        };
+        let missing = folder.join("missing.png");
+        let window = adw::Window::new();
+        window.present();
+        for (requests, heading, offers_rest) in [
+            (
+                vec![request(&missing), request(&good)],
+                "1 of 2 photos could not be prepared",
+                true,
+            ),
+            (
+                vec![request(&missing)],
+                "Could not prepare the photo for printing",
+                false,
+            ),
+        ] {
+            let activity = activity::ActivityState::in_memory();
+            let weak_parent = glib::SendWeakRef::<gtk::Window>::default();
+            weak_parent.set(Some(window.upcast_ref()));
+            render_and_print(
+                weak_parent,
+                Rc::new(RefCell::new(PrintExtras::default())),
+                std::sync::Arc::new(requests),
+                "test".into(),
+                None,
+                &activity,
+            );
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let alert = loop {
+                glib::MainContext::default().iteration(false);
+                let alert = window
+                    .visible_dialog()
+                    .and_downcast::<adw::AlertDialog>()
+                    .filter(|alert| alert.heading().as_deref() == Some(heading));
+                if let Some(alert) = alert {
+                    break alert;
+                }
+                assert!(std::time::Instant::now() < deadline, "no dialog: {heading}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            assert!(alert.body().starts_with("missing.png: "), "{}", alert.body());
+            assert_eq!(alert.has_response("print"), offers_rest);
+            let library = activity.library();
+            assert_eq!(activity.manager().failures(&library).len(), 1);
+            alert.force_close();
+        }
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

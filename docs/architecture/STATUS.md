@@ -25,7 +25,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-16)
 
-Nothing is in progress.
+**In progress: 80, print slice** (branch `fix/print-failures`, see Round seventeen).
 
 - **Owner request (2026-12-16): scroll FPS.** Three scroll fixes merged into `main` (Honeycomb, Honeycomb zoomed out, All Photos zoomed out); write-up in [`STATUS-completed.md`](STATUS-completed.md), report in [`benchmarks/scroll-fps-walk-2026-12-16/`](benchmarks/scroll-fps-walk-2026-12-16/README.md).
 - **Rounds fifteen and sixteen (2026-12-14/15):** 93-97 merged into `main`, archived.
@@ -116,7 +116,8 @@ Implemented on `main` (2026-12-19). "Export metadata…" in both library menus (
 
 Review at `main` @ `6980ffee`.
 - **79, Scan job:** merged 2026-12-19 (`46856128`), archived. Open: a real NAS import paused by a local import is not verified (no reachable share; covered with a fake source).
-- Waiting for the owner's choice: 80 (print slice) and 100.
+- **80, print slice** (owner asked, 2026-12-19; branch `fix/print-failures`, waiting for the owner's check and merge): a photo that cannot be rendered, or whose worker died, is named in a dialog with its reason (Cancel, or Print the rest; only Close when none is left) and recorded in Activity (`OperationKind::Print`). Every print now has an Activity row for its preparation. Code: `PrintPreparation`, `present_print_failures` in `src/window/print.rs`. Tests: `every_photo_is_printed_or_named_as_failed`, `the_failure_message_names_the_photos`, display test `a_photo_that_cannot_be_printed_is_reported`. The rest of 80 (collage export, Settings stats) stays parked.
+- Waiting for the owner's choice: 100.
 - **80, print slice:** `render_and_print` drops failed renders (`.ok()`, then `flatten()`); if all fail, only stderr says so.
 - **100:** eleven worker loops in Settings and the Operation Report. All three in `operation_report.rs` keep polling while the window is open if their worker dies.
 

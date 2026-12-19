@@ -4639,6 +4639,7 @@ fn start_photo_export_single(
     let info_for_print = Rc::downgrade(&info);
     let window_for_print = window.clone();
     let connection_for_print = connection.clone();
+    let activity_for_print = operation_progress.activity().clone();
     let gallery_for_print = gallery.clone();
 
     info.print.connect_clicked(move |_| {
@@ -4654,7 +4655,7 @@ fn start_photo_export_single(
         let ids = gallery_for_print.selected_photo_ids(Some(photo.id()));
         let requests = anchored_print_requests(&connection_for_print.borrow(), &photo, &ids);
 
-        print_photos(&window_for_print, &connection_for_print, requests);
+        print_photos(&window_for_print, &connection_for_print, &activity_for_print, requests);
     });
 
     let layout_started = Instant::now();

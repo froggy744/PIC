@@ -44,6 +44,8 @@ pub(crate) enum OperationKind {
     Import,
     ThumbnailGeneration,
     Export,
+    /// Rendering photos for the print dialog.
+    Print,
     MetadataIndex,
     /// Copying photos from a card or camera before they are scanned.
     CardImport,
@@ -68,6 +70,7 @@ impl OperationKind {
             Self::Import => "import".into(),
             Self::ThumbnailGeneration => "thumbnail".into(),
             Self::Export => "export".into(),
+            Self::Print => "print".into(),
             Self::MetadataIndex => "metadata".into(),
             Self::CardImport => "card-import".into(),
             Self::EditBatch => "edit-batch".into(),
@@ -84,6 +87,7 @@ impl From<&str> for OperationKind {
             "refresh" => Self::LibraryRefresh,
             "thumbnail" => Self::ThumbnailGeneration,
             "export" => Self::Export,
+            "print" => Self::Print,
             "metadata" => Self::MetadataIndex,
             "card-import" => Self::CardImport,
             "edit-batch" => Self::EditBatch,

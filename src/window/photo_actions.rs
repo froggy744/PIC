@@ -1049,7 +1049,7 @@ fn show_photo_context_menu(
             dismiss_menu();
             let requests = anchored_print_requests(&context.connection.borrow(), &photo, &ids);
             if let Some(window) = context.window.upgrade() {
-                print_photos(&window, &context.connection, requests);
+                print_photos(&window, &context.connection, context.operation_progress.activity(), requests);
             }
         });
     }

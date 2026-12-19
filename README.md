@@ -46,6 +46,23 @@ Import from folders and supported cameras or SD cards, and browse supported SMB/
 
 **New in v1.0.7.1:** export photo metadata to CSV, RAW Auto, three new themes and smoother scrolling. Read the [v1.0.7.1 release notes](docs/releases/v1.0.7.1.md).
 
+The new themes, **Darkroom**, **Gallery White** and **WhiteSur Duo**:
+
+<p align="center">
+  <img src="screenshots/v1.07.1/theme-darkroom.jpg" alt="PIC v1.0.7.1 Library Home in the Darkroom theme, neutral charcoal with an amber accent" width="100%">
+  <br><em>Darkroom</em>
+</p>
+
+<p align="center">
+  <img src="screenshots/v1.07.1/theme-gallery-white.jpg" alt="PIC v1.0.7.1 Library Home in the Gallery White theme, white walls with black outlines" width="100%">
+  <br><em>Gallery White</em>
+</p>
+
+<p align="center">
+  <img src="screenshots/v1.07.1/theme-whitesur-duo.jpg" alt="PIC v1.0.7.1 Library Home in the WhiteSur Duo theme, a dark sidebar beside light pages" width="100%">
+  <br><em>WhiteSur Duo</em>
+</p>
+
 **New in v1.0.7:** Scene2 RAW development, a cinematic Library Home, Settings 2.0, Smart Album Time blocks, Activity and Operation Reports, Print 2.0, new Draw shapes, desktop screenshots and collage borders with a gap. Read the [v1.0.7 release notes](docs/releases/v1.0.7.md).
 
 <p align="center">

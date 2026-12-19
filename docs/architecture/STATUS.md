@@ -105,6 +105,16 @@ Layout **B "Playground"** chosen from a 3-variant prototype: headline "Rediscove
 Local clone `/home/peet/pic-site/`: the page is `PIC/index.html` + `PIC/assets/` (~15 MB; videos are 1280px re-encodes of the `/home/peet/PIC-marketing/` MP4s). The local-only branch `prototype` keeps all 3 variants (A Cinema, B, C Download first).
 Per release: bump the `RELEASE` object (tag + 5 file names) in the page script, commit, push. No `[skip ci]` in that repo: it would skip the Pages deploy.
 
+## Next feature: export photo metadata to CSV (requested by the owner 2026-12-19)
+
+Goal: in library management (Settings › Libraries), export the metadata of a library's photos to one CSV file, one row per photo. Not started.
+- **Today:** there is no metadata export. The editor's Text › **Metadata** menu (`src/edit/text_metadata.rs`) only inserts one photo's details into a text layer, and exported photos keep their EXIF.
+- **Entry point:** a new "Export metadata…" action beside "Back up…" in the library actions (`src/settings/library_manager.rs`).
+- **Data:** the `photos` and `photo_metadata` tables (path, capture date, camera, lens, exposure, size, rating, favourite), plus tags and albums. Read only; never write to originals or the library.
+- **Reuse:** the CSV save flow of the Operation Report (`choose_csv_path` and `export_csv` in `src/window/operation_report.rs`).
+- **To decide:** the column list, whether to leave out trashed photos, whether libraries that are not open can be exported.
+- **Website:** the home page already says "export image metadata for your workflow"; this feature makes that true.
+
 ## Known check failures (pre-existing, do not chase)
 
 - Display tests `closing_the_viewer_clears_a_half_typed_search` and `closing_the_editor_returns_a_library_photo_to_the_viewer` (`immersive_tests.rs`) fail on `main` @ `f81293b0` (checked 2026-12-13): activating a grid tile does not open the viewer in the test window ("the viewer opened", lines 1407 and 1346). Not investigated.

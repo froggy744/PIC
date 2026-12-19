@@ -28,7 +28,7 @@ const HEADER: [&str; 22] = [
     "camera",
     "lens",
     "aperture",
-    "shutter_speed_seconds",
+    "shutter_speed",
     "iso",
     "focal_length_mm",
     "exposure_bias_ev",
@@ -117,7 +117,7 @@ pub fn export(library: &Path, destination: &Path) -> Result<usize> {
                 &measure("aperture")?,
                 &row.get::<_, Option<f64>>("shutter_speed")?
                     .filter(|value| *value > 0.0)
-                    .map(shutter_seconds)
+                    .map(shutter_speed)
                     .unwrap_or_default(),
                 &whole("iso")?,
                 &measure("focal_length")?,
@@ -230,10 +230,15 @@ fn decimal(value: f64) -> String {
     trimmed(format!("{value:.6}"))
 }
 
-/// Nine decimals, so the fastest speeds convert back to the right fraction:
-/// 1/640 s is "0.0015625", 1/32000 s is "0.00003125".
-fn shutter_seconds(value: f64) -> String {
-    trimmed(format!("{value:.9}"))
+/// As a camera shows it: "1/640", and seconds for long exposures: "2.5".
+/// Speeds between whole fractions, such as 0.4 s, are seconds too.
+fn shutter_speed(seconds: f64) -> String {
+    let fraction = (1.0 / seconds).round();
+    if fraction >= 2.0 && (fraction * seconds - 1.0).abs() < 0.05 {
+        format!("1/{fraction}")
+    } else {
+        trimmed(format!("{seconds:.1}"))
+    }
 }
 
 fn trimmed(text: String) -> String {
@@ -309,7 +314,7 @@ mod tests {
         assert_eq!(lines[0], format!("\"{}\"", HEADER.join("\",\"")));
         assert_eq!(
             lines[1],
-            r#""a ""one"".nef","/p/a ""one"".nef","RAW","6016","4016","1000","2019-05-01 10:20:30","Nikon Z 5","50mm","1.8","0.00003125","200","50","0","no","Auto","yes","5","yes","Holiday; Sea","Café, at noon","Best; trip""#
+            r#""a ""one"".nef","/p/a ""one"".nef","RAW","6016","4016","1000","2019-05-01 10:20:30","Nikon Z 5","50mm","1.8","1/32000","200","50","0","no","Auto","yes","5","yes","Holiday; Sea","Café, at noon","Best; trip""#
         );
         assert_eq!(
             lines[2],
@@ -323,6 +328,23 @@ mod tests {
         );
         drop(connection);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn shutter_speeds_read_as_on_the_camera() {
+        for (seconds, shown) in [
+            (0.0005, "1/2000"),
+            (0.0015625, "1/640"),
+            (0.001563, "1/640"),
+            (1.0 / 3.0, "1/3"),
+            (0.4, "0.4"),
+            (0.5, "1/2"),
+            (1.0, "1"),
+            (2.5, "2.5"),
+            (30.0, "30"),
+        ] {
+            assert_eq!(shutter_speed(seconds), shown);
+        }
     }
 
     #[test]

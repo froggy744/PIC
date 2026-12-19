@@ -278,7 +278,7 @@
 | `path_migration.rs` | 190 | Stored path rewrite after relocating application storage. |
 | `albums.rs` | 443 | Album CRUD + cover frames/photos; Smart Album rules (`create_smart_album`, `set_album_rules`, `album_rules`), the one membership predicate `album_membership`, `manual_albums` (destinations only), `albums_containing_photo` (the photo menu's In Albums). |
 | `metadata.rs` | 155 | photo_metadata store/normalize/backfill. |
-| `metadata_csv.rs` | 342 | **Metadata export**: `export(library, destination)` writes one CSV row per photo not in the trash, from a read-only snapshot of any library; older catalogues leave missing columns blank. |
+| `metadata_csv.rs` | 376 | **Metadata export**: `export(library, destination)` writes one CSV row per photo not in the trash, from a read-only snapshot of any library; older catalogues leave missing columns blank. |
 | `scrapbook.rs` | 101 | Scrapbook tags/notes. |
 | `overlay_assets.rs` | 69 | Legacy overlay asset metadata (display names of hash-only overlays). Copies live on disk: see `edit/overlay_store.rs`. |
 

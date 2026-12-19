@@ -121,7 +121,7 @@ Review at `main` @ `6980ffee`.
 - **80, print slice:** `render_and_print` drops failed renders (`.ok()`, then `flatten()`); if all fail, only stderr says so.
 - **100:** eleven worker loops in Settings and the Operation Report. All three in `operation_report.rs` keep polling while the window is open if their worker dies.
 
-Small fixes, done 2026-12-19 on branch `fix/review-small-fixes` (waiting for the owner's merge): `recount_library` moved into `photo_change_widgets.rs`, so `check-presentation-owners.sh` has no hit; `trash_photos` no longer stops at the first photo that cannot be moved (a network photo, say): the rest go and the dialog names the ones left. Test: `trashing_photos_updates_library_counts`.
+Small fixes, merged 2026-12-19 (`0d48859f`): `recount_library` moved into `photo_change_widgets.rs`, so `check-presentation-owners.sh` has no hit; `trash_photos` no longer stops at the first photo that cannot be moved (a network photo, say): the rest go and the dialog names the ones left. Test: `trashing_photos_updates_library_counts`.
 
 ## Known check failures (pre-existing, do not chase)
 

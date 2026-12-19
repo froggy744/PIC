@@ -2,6 +2,8 @@
 // tone curve is drawn over the photo's histogram. The section sits below
 // Reset adjustments, or above Light when the user moves it there.
 
+use super::tone_curve::CurveChannel;
+
 /// Library settings: "top" puts the graph above Light (default: bottom);
 /// "false" hides the histogram behind the curve.
 const CURVE_PLACE_SETTING: &str = "editor-curve-place";
@@ -60,38 +62,47 @@ impl CurveGraph {
 /// What the graph needs from the editor.
 struct CurvePanelHooks {
     connection: Rc<RefCell<Connection>>,
-    photo: crate::photo_object::PhotoObject,
     session: Rc<RefCell<EditSession>>,
-    rotation: Rc<Cell<i32>>,
-    /// The first preview arrived: the histogram waits for it, so it never
-    /// competes with opening the photo.
-    preview_ready: Rc<Cell<bool>>,
+    proxy: super::photo_proxy::ProxyFeed,
     /// After each value (history buttons, preview).
     changed: Rc<dyn Fn()>,
     /// After a drag closed its Undo step.
     settled: Rc<dyn Fn()>,
 }
 
-struct CurvePanel {
-    /// Redraw from the recipe and measure the histogram again.
-    refresh: Rc<dyn Fn()>,
-    /// Emptied when the editor closes: ends the histogram thread.
-    worker: Rc<RefCell<Option<super::histogram::HistogramWorker>>>,
+/// Which curve the graph edits, and its selected point.
+#[derive(Clone, Default)]
+struct CurveFocus {
+    channel: Rc<Cell<CurveChannel>>,
+    point: Rc<Cell<Option<usize>>>,
+}
+
+impl CurveFocus {
+    fn curve(&self, session: &RefCell<EditSession>) -> super::tone_curve::ToneCurve {
+        *session.borrow().recipe.curves.get(self.channel.get())
+    }
+
+    /// `edit` applied to this curve of a recipe.
+    fn apply<'a>(
+        &self,
+        edit: impl FnOnce(&mut super::tone_curve::ToneCurve) + 'a,
+    ) -> impl FnOnce(&mut EditRecipe) + 'a {
+        let channel = self.channel.get();
+        move |recipe| edit(recipe.curves.get_mut(channel))
+    }
 }
 
 /// Build the section in `parent`: at the end, or right after `top_anchor`.
+/// Returns its refresh: redraw from the recipe.
 fn curve_panel(
     parent: &gtk::Box,
     top_anchor: &impl IsA<gtk::Widget>,
     hooks: CurvePanelHooks,
-) -> CurvePanel {
-    use super::histogram::{Histogram, HistogramRequest, HistogramWorker};
+) -> Rc<dyn Fn()> {
     let CurvePanelHooks {
         connection,
-        photo,
         session,
-        rotation,
-        preview_ready,
+        proxy,
         changed,
         settled,
     } = hooks;
@@ -104,15 +115,40 @@ fn curve_panel(
     let section = gtk::Box::new(gtk::Orientation::Vertical, 6);
     section.set_hexpand(true);
     let reset = gtk::Button::with_label("Reset");
-    reset.set_tooltip_text(Some("Reset curve"));
+    reset.set_tooltip_text(Some("Reset this curve"));
+    let focus = CurveFocus::default();
+    let channels = CurveChannel::EACH.map(|channel| {
+        let (label, name) = match channel {
+            CurveChannel::All => ("RGB", "All colours"),
+            CurveChannel::Red => ("R", "Red only"),
+            CurveChannel::Green => ("G", "Green only"),
+            CurveChannel::Blue => ("B", "Blue only"),
+        };
+        let button = gtk::ToggleButton::with_label(label);
+        button.set_tooltip_text(Some(name));
+        button.update_property(&[gtk::accessible::Property::Label(name)]);
+        button.add_css_class("editor-curve-channel");
+        button
+    });
+    for button in &channels[1..] {
+        button.set_group(Some(&channels[0]));
+    }
+    channels[0].set_active(true);
     let options = gtk::MenuButton::new();
     options.set_icon_name("view-more-symbolic");
     options.set_tooltip_text(Some("Graph options"));
     options.update_property(&[gtk::accessible::Property::Label("Graph options")]);
     editor_heading_with_actions(
         &section,
-        "TONE CURVE",
-        &[reset.upcast_ref(), options.upcast_ref()],
+        "CURVE",
+        &[
+            channels[0].upcast_ref(),
+            channels[1].upcast_ref(),
+            channels[2].upcast_ref(),
+            channels[3].upcast_ref(),
+            reset.upcast_ref(),
+            options.upcast_ref(),
+        ],
     );
     let graph = gtk::DrawingArea::new();
     graph.add_css_class("editor-curve-graph");
@@ -146,91 +182,66 @@ fn curve_panel(
     };
     place(at_top);
 
-    let selected = Rc::new(Cell::new(None::<usize>));
-    let histogram = Rc::new(RefCell::new(None::<Histogram>));
-    let worker = Rc::new(RefCell::new(Some(HistogramWorker::spawn())));
     {
         let session = session.clone();
-        let selected = selected.clone();
-        let histogram = histogram.clone();
+        let focus = focus.clone();
+        let proxy = proxy.clone();
         let show_histogram = show_histogram.clone();
         graph.set_draw_func(move |widget, cr, width, height| {
-            let histogram = histogram.borrow();
+            let frame = proxy.frame().filter(|_| show_histogram.get());
             draw_curve_graph(
                 cr,
                 CurveGraph::of(width, height),
                 &widget.color(),
-                histogram.as_ref().filter(|_| show_histogram.get()),
-                &session.borrow().recipe.curve,
-                selected.get(),
+                frame.as_ref().map(|frame| &frame.histogram),
+                &session.borrow().recipe.curves,
+                &focus,
             );
         });
+    }
+    {
+        // Nothing is measured while another tab hides the graph.
+        let looking = graph.downgrade();
+        let show_histogram = show_histogram.clone();
+        let graph = graph.downgrade();
+        proxy.add_viewer(
+            move || {
+                show_histogram.get() && looking.upgrade().is_some_and(|graph| graph.is_mapped())
+            },
+            move || {
+                if let Some(graph) = graph.upgrade() {
+                    graph.queue_draw();
+                }
+            },
+        );
     }
 
     let refresh: Rc<dyn Fn()> = {
         let graph = graph.downgrade();
         let session = session.clone();
-        let show_histogram = show_histogram.clone();
-        let worker = worker.clone();
-        let polling = Rc::new(Cell::new(false));
+        let focus = focus.clone();
         let reset = reset.downgrade();
         Rc::new(move || {
-            let Some(area) = graph.upgrade() else {
-                return;
-            };
-            area.queue_draw();
-            if let Some(reset) = reset.upgrade() {
-                reset.set_sensitive(session.borrow().recipe.curve != Default::default());
+            if let (Some(graph), Some(reset)) = (graph.upgrade(), reset.upgrade()) {
+                graph.queue_draw();
+                reset.set_sensitive(focus.curve(&session) != Default::default());
             }
-            if !show_histogram.get() || !area.is_mapped() || polling.replace(true) {
-                return;
-            }
-            let graph = graph.clone();
-            let session = session.clone();
-            let rotation = rotation.clone();
-            let photo = photo.clone();
-            let preview_ready = preview_ready.clone();
-            let histogram = histogram.clone();
-            let worker = worker.clone();
-            let polling = polling.clone();
-            let mut asked = false;
-            glib::timeout_add_local(Duration::from_millis(16), move || {
-                let mut worker = worker.borrow_mut();
-                let (Some(worker), Some(area)) = (worker.as_mut(), graph.upgrade()) else {
-                    return glib::ControlFlow::Break;
-                };
-                if !preview_ready.get() {
-                    return glib::ControlFlow::Continue;
-                }
-                // Each tick asks for the newest edit, so a drag needs no
-                // queue of its own.
-                let (recipe, raw) = {
-                    let session = session.borrow();
-                    (session.recipe.clone(), session.raw_stage())
-                };
-                worker.request(HistogramRequest {
-                    path: photo.path(),
-                    rotation: rotation.get(),
-                    recipe,
-                    raw,
-                    source_long_edge: photo.width().max(photo.height()).max(0) as u32,
-                });
-                if let Some(result) = worker.poll() {
-                    histogram.replace(result);
-                    area.queue_draw();
-                }
-                if worker.busy() || !std::mem::replace(&mut asked, true) {
-                    return glib::ControlFlow::Continue;
-                }
-                polling.set(false);
-                glib::ControlFlow::Break
-            });
         })
     };
     {
-        // Nothing is measured while another tab hides the graph.
+        let proxy = proxy.clone();
+        graph.connect_map(move |_| proxy.refresh());
+    }
+    for (button, channel) in channels.iter().zip(CurveChannel::EACH) {
+        let focus = focus.clone();
         let refresh = refresh.clone();
-        graph.connect_map(move |_| refresh());
+        button.connect_toggled(move |button| {
+            if button.is_active() {
+                focus.channel.set(channel);
+                focus.point.set(None);
+                refresh();
+            }
+        });
     }
 
     let actions = gtk::gio::SimpleActionGroup::new();
@@ -261,6 +272,7 @@ fn curve_panel(
             action.set_state(&shown.to_variant());
             save_curve_setting(&connection, HISTOGRAM_SETTING, &shown.to_string());
             refresh();
+            proxy.refresh();
         });
     }
     actions.add_action(&histogram_action);
@@ -278,19 +290,19 @@ fn curve_panel(
     {
         let session = session.clone();
         let changed = changed.clone();
-        let selected = selected.clone();
+        let focus = focus.clone();
         reset.connect_clicked(move |_| {
             session
                 .borrow_mut()
-                .mutate(|recipe| recipe.curve = Default::default());
-            selected.set(None);
+                .mutate(focus.apply(|curve| *curve = Default::default()));
+            focus.point.set(None);
             changed();
         });
     }
-    connect_curve_pointer(&graph, &session, &selected, &changed, settled);
-    connect_curve_keys(&graph, session, selected, changed);
+    connect_curve_pointer(&graph, &session, &focus, &changed, settled);
+    connect_curve_keys(&graph, session, focus, changed);
     refresh();
-    CurvePanel { refresh, worker }
+    refresh
 }
 
 fn save_curve_setting(connection: &Rc<RefCell<Connection>>, key: &str, value: &str) {
@@ -305,7 +317,7 @@ fn save_curve_setting(connection: &Rc<RefCell<Connection>>, key: &str, value: &s
 fn connect_curve_pointer(
     graph: &gtk::DrawingArea,
     session: &Rc<RefCell<EditSession>>,
-    selected: &Rc<Cell<Option<usize>>>,
+    focus: &CurveFocus,
     changed: &Rc<dyn Fn()>,
     settled: Rc<dyn Fn()>,
 ) {
@@ -319,7 +331,7 @@ fn connect_curve_pointer(
     let drag = gtk::GestureDrag::new();
     drag.set_button(1);
     {
-        let (session, selected, changed) = (session.clone(), selected.clone(), changed.clone());
+        let (session, focus, changed) = (session.clone(), focus.clone(), changed.clone());
         let (edit, origin) = (edit.clone(), origin.clone());
         drag.connect_drag_begin(move |gesture, x, y| {
             let Some(area) = gesture.widget() else {
@@ -328,7 +340,7 @@ fn connect_curve_pointer(
             gesture.set_state(gtk::EventSequenceState::Claimed);
             area.grab_focus();
             let graph = CurveGraph::of(area.width(), area.height());
-            let hit = graph.point_at(&session.borrow().recipe.curve, x, y);
+            let hit = graph.point_at(&focus.curve(&session), x, y);
             let time = gesture.current_event_time();
             let double = area.settings().gtk_double_click_time().max(0) as u32;
             let removes = hit.is_some_and(|hit| {
@@ -340,22 +352,26 @@ fn connect_curve_pointer(
             edit.press(&mut session.borrow_mut());
             let index = match hit {
                 Some(index) if removes => {
-                    edit.change(&mut session.borrow_mut(), |r| r.curve.remove(index));
+                    edit.change(
+                        &mut session.borrow_mut(),
+                        focus.apply(|curve| curve.remove(index)),
+                    );
                     None
                 }
                 Some(index) => Some(index),
                 None => {
                     let mut added = None;
-                    edit.change(&mut session.borrow_mut(), |r| {
-                        added = r.curve.insert(graph.level_at(x));
-                    });
+                    edit.change(
+                        &mut session.borrow_mut(),
+                        focus.apply(|curve| added = curve.insert(graph.level_at(x))),
+                    );
                     added
                 }
             };
-            selected.set(index);
+            focus.point.set(index);
             last_press.set(index.map(|index| (time, index)));
             if let Some(index) = index {
-                origin.set(session.borrow().recipe.curve.points()[index]);
+                origin.set(focus.curve(&session).points()[index]);
             }
             if removes || hit.is_none() {
                 changed();
@@ -364,10 +380,10 @@ fn connect_curve_pointer(
         });
     }
     {
-        let (session, selected, changed) = (session.clone(), selected.clone(), changed.clone());
+        let (session, focus, changed) = (session.clone(), focus.clone(), changed.clone());
         let edit = edit.clone();
         drag.connect_drag_update(move |gesture, dx, dy| {
-            let (Some(area), Some(index)) = (gesture.widget(), selected.get()) else {
+            let (Some(area), Some(index)) = (gesture.widget(), focus.point.get()) else {
                 return;
             };
             if !edit.borrow().held() || (dx == 0.0 && dy == 0.0) {
@@ -377,8 +393,10 @@ fn connect_curve_pointer(
             let from = origin.get();
             let x = from.x + (dx / graph.width) as f32;
             let y = from.y - (dy / graph.height) as f32;
-            edit.borrow_mut()
-                .change(&mut session.borrow_mut(), |r| r.curve.move_to(index, x, y));
+            edit.borrow_mut().change(
+                &mut session.borrow_mut(),
+                focus.apply(|curve| curve.move_to(index, x, y)),
+            );
             changed();
         });
     }
@@ -400,17 +418,19 @@ fn connect_curve_pointer(
 
     let remove = gtk::GestureClick::new();
     remove.set_button(3);
-    let (session, selected, changed) = (session.clone(), selected.clone(), changed.clone());
+    let (session, focus, changed) = (session.clone(), focus.clone(), changed.clone());
     remove.connect_pressed(move |gesture, _, x, y| {
         let Some(area) = gesture.widget() else {
             return;
         };
         gesture.set_state(gtk::EventSequenceState::Claimed);
         let graph = CurveGraph::of(area.width(), area.height());
-        let hit = graph.point_at(&session.borrow().recipe.curve, x, y);
+        let hit = graph.point_at(&focus.curve(&session), x, y);
         if let Some(index) = hit {
-            session.borrow_mut().mutate(|r| r.curve.remove(index));
-            selected.set(None);
+            session
+                .borrow_mut()
+                .mutate(focus.apply(|curve| curve.remove(index)));
+            focus.point.set(None);
             changed();
         }
     });
@@ -422,7 +442,7 @@ fn connect_curve_pointer(
 fn connect_curve_keys(
     graph: &gtk::DrawingArea,
     session: Rc<RefCell<EditSession>>,
-    selected: Rc<Cell<Option<usize>>>,
+    focus: CurveFocus,
     changed: Rc<dyn Fn()>,
 ) {
     use gtk::gdk::Key;
@@ -433,11 +453,11 @@ fn connect_curve_keys(
         {
             return glib::Propagation::Proceed;
         }
-        let curve = session.borrow().recipe.curve;
+        let curve = focus.curve(&session);
         let count = curve.points().len();
-        let current = selected.get().filter(|index| *index < count);
+        let current = focus.point.get().filter(|index| *index < count);
         if matches!(key, Key::Page_Up | Key::Page_Down) {
-            selected.set(Some(match (current, key) {
+            focus.point.set(Some(match (current, key) {
                 (None, _) => 0,
                 (Some(index), Key::Page_Up) => (index + 1) % count,
                 (Some(index), _) => (index + count - 1) % count,
@@ -456,8 +476,10 @@ fn connect_curve_keys(
             Key::Up => (0.0, CURVE_KEY_STEP),
             Key::Down => (0.0, -CURVE_KEY_STEP),
             Key::Delete | Key::KP_Delete => {
-                session.borrow_mut().mutate(|r| r.curve.remove(index));
-                selected.set(None);
+                session
+                    .borrow_mut()
+                    .mutate(focus.apply(|curve| curve.remove(index)));
+                focus.point.set(None);
                 changed();
                 return glib::Propagation::Stop;
             }
@@ -466,20 +488,29 @@ fn connect_curve_keys(
         let point = curve.points()[index];
         session
             .borrow_mut()
-            .mutate(|r| r.curve.move_to(index, point.x + dx, point.y + dy));
+            .mutate(focus.apply(|curve| curve.move_to(index, point.x + dx, point.y + dy)));
         changed();
         glib::Propagation::Stop
     });
     graph.add_controller(keys);
 }
 
+fn channel_colour(channel: CurveChannel) -> Option<(f64, f64, f64)> {
+    match channel {
+        CurveChannel::All => None,
+        CurveChannel::Red => Some((0.95, 0.30, 0.30)),
+        CurveChannel::Green => Some((0.25, 0.75, 0.35)),
+        CurveChannel::Blue => Some((0.35, 0.55, 1.0)),
+    }
+}
+
 fn draw_curve_graph(
     cr: &gtk::cairo::Context,
     graph: CurveGraph,
     colour: &gtk::gdk::RGBA,
-    histogram: Option<&super::histogram::Histogram>,
-    curve: &super::tone_curve::ToneCurve,
-    selected: Option<usize>,
+    histogram: Option<&super::photo_proxy::Histogram>,
+    curves: &super::tone_curve::ToneCurves,
+    focus: &CurveFocus,
 ) {
     let ink = |alpha: f64| {
         cr.set_source_rgba(
@@ -489,13 +520,21 @@ fn draw_curve_graph(
             alpha,
         )
     };
+    // A colour's curve is drawn in that colour, the shared one in the text
+    // colour.
+    let pen = |channel, alpha: f64| match channel_colour(channel) {
+        Some((r, g, b)) => cr.set_source_rgba(r, g, b, alpha),
+        None => ink(alpha),
+    };
+    let shown = focus.channel.get();
     let (left, top) = graph.to_widget(0.0, 1.0);
     let (right, bottom) = graph.to_widget(1.0, 0.0);
 
     if let Some(histogram) = histogram {
-        const CHANNELS: [(f64, f64, f64); 3] =
-            [(0.90, 0.25, 0.25), (0.25, 0.75, 0.35), (0.30, 0.50, 0.95)];
-        for (heights, (r, g, b)) in histogram.heights().iter().zip(CHANNELS) {
+        for (heights, channel) in histogram.heights().iter().zip(&CurveChannel::EACH[1..]) {
+            if shown != CurveChannel::All && shown != *channel {
+                continue;
+            }
             cr.move_to(left, bottom);
             for (level, height) in heights.iter().enumerate() {
                 let (x, y) = graph.to_widget(level as f32 / 255.0, *height);
@@ -503,6 +542,7 @@ fn draw_curve_graph(
             }
             cr.line_to(right, bottom);
             cr.close_path();
+            let (r, g, b) = channel_colour(*channel).unwrap_or_default();
             cr.set_source_rgba(r, g, b, 0.38);
             let _ = cr.fill();
         }
@@ -524,19 +564,36 @@ fn draw_curve_graph(
     cr.line_to(right, top);
     let _ = cr.stroke();
 
-    let nodes = curve.nodes();
-    ink(0.95);
-    cr.set_line_width(1.8);
-    let steps = graph.width.ceil() as usize;
-    for step in 0..=steps {
-        let level = step as f32 / steps as f32;
-        let (x, y) = graph.to_widget(level, nodes.eval(level));
-        cr.line_to(x, y);
+    let trace = |curve: &super::tone_curve::ToneCurve| {
+        let nodes = curve.nodes();
+        let steps = graph.width.ceil() as usize;
+        for step in 0..=steps {
+            let level = step as f32 / steps as f32;
+            let (x, y) = graph.to_widget(level, nodes.eval(level));
+            cr.line_to(x, y);
+        }
+        let _ = cr.stroke();
+    };
+    // The other curves in use stay faintly visible.
+    cr.set_line_width(1.2);
+    for channel in CurveChannel::EACH {
+        let curve = curves.get(channel);
+        if channel != shown && !curve.is_identity() {
+            pen(channel, 0.45);
+            trace(curve);
+        }
     }
-    let _ = cr.stroke();
+    let curve = curves.get(shown);
+    pen(shown, 0.95);
+    cr.set_line_width(1.8);
+    trace(curve);
     for (index, point) in curve.points().iter().enumerate() {
         let (x, y) = graph.to_widget(point.x, point.y);
-        let radius = if selected == Some(index) { 5.5 } else { 3.5 };
+        let radius = if focus.point.get() == Some(index) {
+            5.5
+        } else {
+            3.5
+        };
         cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
         let _ = cr.fill();
     }
@@ -548,7 +605,7 @@ mod curve_panel_tests {
 
     #[test]
     #[ignore = "requires a display"]
-    fn a_curve_drag_is_one_undo_step_and_the_graph_moves_to_the_top() {
+    fn a_blue_curve_drag_is_one_undo_step_and_the_graph_moves_to_the_top() {
         gtk::init().unwrap();
         let connection = Connection::open_in_memory().unwrap();
         connection.execute_batch(crate::db::SCHEMA).unwrap();
@@ -565,10 +622,8 @@ mod curve_panel_tests {
                 anchor,
                 CurvePanelHooks {
                     connection: connection.clone(),
-                    photo: crate::photo_object::PhotoObject::from_photo(&Default::default()),
                     session: session.clone(),
-                    rotation: Rc::new(Cell::new(0)),
-                    preview_ready: Rc::new(Cell::new(false)),
+                    proxy: super::super::photo_proxy::ProxyFeed::new(|| None),
                     changed: Rc::new(|| {}),
                     settled: Rc::new(|| {}),
                 },
@@ -597,6 +652,15 @@ mod curve_panel_tests {
             }
             child = widget.next_sibling();
         };
+        let blue = section
+            .first_child()
+            .and_then(|heading| {
+                std::iter::successors(heading.first_child(), |widget| widget.next_sibling())
+                    .filter_map(|widget| widget.downcast::<gtk::ToggleButton>().ok())
+                    .find(|button| button.label().as_deref() == Some("B"))
+            })
+            .expect("the blue button");
+        blue.set_active(true);
         let drag = (0..)
             .map_while(|i| area.observe_controllers().item(i))
             .find_map(|item| item.downcast::<gtk::GestureDrag>().ok())
@@ -604,16 +668,24 @@ mod curve_panel_tests {
         let graph = CurveGraph::of(area.width(), area.height());
         let (x, y) = graph.to_widget(0.5, 0.2); // away from the curve
         drag.emit_by_name::<()>("drag-begin", &[&x, &y]);
-        assert!(session.borrow().recipe.curve.is_identity(), "a press alone");
+        assert!(
+            session.borrow().recipe.curves.is_identity(),
+            "a press alone"
+        );
         for step in 1..=5 {
             let dy = -graph.height * 0.04 * step as f64;
             drag.emit_by_name::<()>("drag-update", &[&0.0f64, &dy]);
         }
         drag.emit_by_name::<()>("drag-end", &[&0.0f64, &0.0f64]);
-        let point = session.borrow().recipe.curve.points()[1];
+        let point = session
+            .borrow()
+            .recipe
+            .curves
+            .get(CurveChannel::Blue)
+            .points()[1];
         assert!((point.x - 0.5).abs() < 0.001 && (point.y - 0.7).abs() < 0.001);
         assert!(session.borrow_mut().undo());
-        assert_eq!(session.borrow().recipe.curve, Default::default());
+        assert_eq!(session.borrow().recipe.curves, Default::default());
         assert!(!session.borrow().can_undo());
 
         section

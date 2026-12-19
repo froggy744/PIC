@@ -189,6 +189,18 @@ mod native_preview_geometry_tests {
     use super::*;
 
     #[test]
+    fn zoom_steps_start_from_the_current_view_and_pause_at_fit() {
+        let fit = 0.2;
+        let native = current_zoom(true, 0.0, fit);
+        assert!((native - 5.0).abs() < 1e-9);
+        assert!(stepped_zoom(native, true, fit) > native, "in from 1:1");
+        assert!((stepped_zoom(native, false, fit) - native / 1.15).abs() < 1e-9);
+        assert_eq!(stepped_zoom(1.1, false, fit), 1.0);
+        assert!(stepped_zoom(1.0, false, fit) < 1.0);
+        assert_eq!(stepped_zoom(100.0, true, 0.1), 20.0);
+    }
+
+    #[test]
     fn native_refinement_does_not_recenter_unchanged_image() {
         let native = (4000, 3000);
         assert!(!native_preview_needs_reanchor(native, native, false));
@@ -253,6 +265,75 @@ mod native_preview_geometry_tests {
     }
 }
 
+/// Where the next layout of one canvas axis should scroll to, instead of
+/// keeping the view's centre: `(content size it is meant for, scroll value)`.
+type PendingScroll = Rc<Cell<Option<(f64, f64)>>>;
+
+/// The middle of the view as a fraction of the photo.
+fn view_centre(value: f64, page: f64, upper: f64) -> f64 {
+    if upper <= page || upper <= 0.0 {
+        0.5
+    } else {
+        (value + page * 0.5) / upper
+    }
+}
+
+/// Keep what is in the middle of the view there when the photo or the canvas
+/// changes size (zoom slider, +/-, window resize); a [`PendingScroll`] set by
+/// Ctrl+wheel keeps the point under the pointer instead. This acts inside
+/// GTK's layout, so no frame shows the photo at a wrong place.
+fn keep_view_centre(adjustment: &gtk::Adjustment) -> PendingScroll {
+    let centre_of = |a: &gtk::Adjustment| view_centre(a.value(), a.page_size(), a.upper());
+    let pending = PendingScroll::default();
+    let centre = Rc::new(Cell::new(0.5));
+    {
+        let centre = centre.clone();
+        adjustment.connect_value_changed(move |adjustment| centre.set(centre_of(adjustment)));
+    }
+    let next = pending.clone();
+    adjustment.connect_changed(move |adjustment| {
+        let (page, upper) = (adjustment.page_size(), adjustment.upper());
+        let target = match next.take() {
+            Some((content, value)) if (content.max(page) - upper).abs() <= 2.0 => value,
+            _ => centre.get() * upper - page * 0.5,
+        };
+        let last = (upper - page).max(adjustment.lower());
+        adjustment.set_value(target.clamp(adjustment.lower(), last));
+        centre.set(centre_of(adjustment));
+    });
+    pending
+}
+
+/// One zoom step (+/-, Ctrl+wheel) from `current`, both relative to Fit.
+/// Steps are proportional, so each looks the same size at any zoom, and stop
+/// at Fit on the way past it.
+fn stepped_zoom(current: f64, zoom_in: bool, fit: f64) -> f64 {
+    const STEP: f64 = 1.15;
+    let next = if zoom_in {
+        current * STEP
+    } else {
+        current / STEP
+    };
+    let next = if (current - 1.0) * (next - 1.0) < 0.0 && (current - 1.0).abs() > 0.001 {
+        1.0
+    } else {
+        next
+    };
+    // At least 200% of the photo's own pixels, however small Fit is.
+    next.clamp(0.25, (2.0 / fit.max(f64::EPSILON)).max(8.0))
+}
+
+/// The zoom relative to Fit that shows the photo as it is now.
+fn current_zoom(native_one_to_one: bool, canvas_zoom: f64, fit: f64) -> f64 {
+    if native_one_to_one {
+        1.0 / fit.max(f64::EPSILON)
+    } else if canvas_zoom <= 0.0 {
+        1.0
+    } else {
+        canvas_zoom
+    }
+}
+
 fn apply_canvas_zoom(
     picture: &gtk::Picture,
     scroll: &gtk::ScrolledWindow,
@@ -267,8 +348,9 @@ fn apply_canvas_zoom(
         picture.set_valign(gtk::Align::Fill);
         picture.set_size_request(1, 1);
         scroll.set_cursor_from_name(None);
-        scroll.hadjustment().set_value(0.0);
-        scroll.vadjustment().set_value(0.0);
+        // The layout scrolls to 0: a fitted photo has nothing to scroll.
+        // Doing it here would lose the view's centre when 1:1 passes
+        // through Fit on its way to another zoom.
         return;
     }
     // Positive zoom values are multipliers of the current Fit scale.

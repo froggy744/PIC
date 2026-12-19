@@ -287,20 +287,14 @@ impl Lightbox {
             // Treat clicks on it as inside the lightbox so the capture-phase
             // backdrop handler does not close the viewer before its buttons
             // receive the click.
-            let inside_context_menu = root_for_outside
-                .pick(x, y, gtk::PickFlags::DEFAULT)
-                .is_some_and(|picked| {
-                    let mut current = Some(picked);
-                    while let Some(widget) = current {
-                        if widget.has_css_class("photo-context-menu")
-                            || widget.has_css_class("offline-badge")
-                        {
-                            return true;
-                        }
-                        current = widget.parent();
-                    }
-                    false
-                });
+            let picked = root_for_outside.pick(x, y, gtk::PickFlags::DEFAULT);
+            let inside = |classes: &[&str]| {
+                std::iter::successors(picked.clone(), |widget| widget.parent())
+                    .any(|widget| classes.iter().any(|class| widget.has_css_class(class)))
+            };
+            let inside_context_menu = inside(&["photo-context-menu", "offline-badge"]);
+            // The navigator can lie beside a narrow photo.
+            let inside_picture = inside_picture || inside(&[crate::navigator::CSS_CLASS]);
 
             if !inside_context_menu {
                 crate::window::dismiss_active_photo_context_menu();
@@ -1175,6 +1169,8 @@ impl Lightbox {
     /// hides the pane with [`Lightbox::open`] and [`Lightbox::close`].
     pub fn set_embedded_close_handler(&self, handler: impl Fn() + 'static) {
         self.embedded_close.replace(Some(Rc::new(handler)));
+        // Two linked photos side by side need no navigator.
+        self.pane.navigator.set_enabled(false);
     }
 
     /// Called once per [`Lightbox::open`] (without a shared-element source),

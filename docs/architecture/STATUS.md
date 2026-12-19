@@ -27,7 +27,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 Nothing is in progress.
 
-- **Owner request #307 (2026-12-19): tone curve and histogram**, done on `feat/307-tone-curve-histogram`, not merged. New modules `edit/tone_curve.rs`, `edit/histogram.rs`, `edit/curve_ui.rs`. GPU and CPU agree within 1 level for JPEG and RAW with a curve. Open: the issue also says zooming in Edit is unpleasant, without saying how; not started.
+- **Owner request #307 (2026-12-19): tone curves (RGB, R, G, B), histogram and navigator**, done on `feat/307-tone-curve-histogram`, not merged. New modules `edit/tone_curve.rs`, `edit/photo_proxy.rs`, `edit/curve_ui.rs`, `navigator.rs`. GPU and CPU agree within 1 level for JPEG and RAW with a curve. Zoom in Edit: the slider and +/- keep the view's centre, +/- step by 15% from what is on screen (1:1 included). The viewer's slider still re-centres (deliberate, see `lightbox/render.rs`).
 - **Owner request (2026-12-16): scroll FPS.** Three scroll fixes merged into `main` (Honeycomb, Honeycomb zoomed out, All Photos zoomed out); write-up in [`STATUS-completed.md`](STATUS-completed.md), report in [`benchmarks/scroll-fps-walk-2026-12-16/`](benchmarks/scroll-fps-walk-2026-12-16/README.md).
 - **Rounds fifteen and sixteen (2026-12-14/15):** 93-97 merged into `main`, archived.
 - **Rounds ten to fourteen closed:** what merged is archived; everything still open is in Parked candidates (88-91 included).

@@ -17,6 +17,7 @@ struct ViewerPane {
     offline: Rc<OfflinePresentation>,
     picture: gtk::Picture,
     picture_viewport: gtk::ScrolledWindow,
+    navigator: crate::navigator::Navigator,
     raw_loading_spinner: gtk::Spinner,
     zoom_pointer: Rc<Cell<Option<(f64, f64)>>>,
     pending_one_to_one_anchor: Rc<Cell<Option<ViewportZoomAnchor>>>,
@@ -81,6 +82,7 @@ impl ViewerPane {
         picture_viewport.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
         picture_viewport.set_child(Some(&picture));
         root.add_overlay(&picture_viewport);
+        let navigator = viewer_navigator(root, &picture, &picture_viewport, &photos, &index);
 
         let raw_loading_spinner = gtk::Spinner::new();
         raw_loading_spinner.set_widget_name("lightbox-raw-loading-spinner");
@@ -326,6 +328,7 @@ impl ViewerPane {
             offline,
             picture,
             picture_viewport,
+            navigator,
             raw_loading_spinner,
             zoom_pointer,
             pending_one_to_one_anchor,
@@ -342,4 +345,61 @@ impl ViewerPane {
             decode_cancel,
         }
     }
+}
+
+/// The navigator over a zoomed photo. Its image is a small copy of the picture
+/// on screen, made in the background once per picture and only while zoomed.
+fn viewer_navigator(
+    root: &gtk::Overlay,
+    picture: &gtk::Picture,
+    viewport: &gtk::ScrolledWindow,
+    photos: &Rc<RefCell<Vec<PhotoObject>>>,
+    index: &Rc<Cell<usize>>,
+) -> crate::navigator::Navigator {
+    let navigator = crate::navigator::Navigator::new(root, viewport);
+    // The texture last copied, and the photo it belongs to.
+    let copied = Rc::new(RefCell::new(glib::WeakRef::<gtk::gdk::Texture>::new()));
+    let copied_photo = Rc::new(Cell::new(None));
+    let refresh: Rc<dyn Fn()> = {
+        let picture = picture.downgrade();
+        let (photos, index) = (photos.clone(), index.clone());
+        let navigator = navigator.downgrade();
+        Rc::new(move || {
+            let (Some(navigator), Some(picture)) = (navigator.upgrade(), picture.upgrade()) else {
+                return;
+            };
+            if !navigator.wanted() {
+                return;
+            }
+            let photo = photos.borrow().get(index.get()).map(|photo| photo.id());
+            if copied_photo.replace(photo) != photo {
+                navigator.set_image(None);
+            }
+            let texture = picture.paintable().and_downcast::<gtk::gdk::Texture>();
+            let Some(texture) = texture else {
+                return;
+            };
+            if copied.borrow().upgrade().as_ref() == Some(&texture) {
+                return;
+            }
+            copied.replace(texture.downgrade());
+            let copied = copied.clone();
+            glib::spawn_future_local(async move {
+                let source = texture.downgrade();
+                let image =
+                    gtk::gio::spawn_blocking(move || crate::navigator::small_copy(&texture)).await;
+                // A newer picture makes its own copy.
+                let newest = copied.borrow().upgrade();
+                if newest.is_some() && newest == source.upgrade() {
+                    navigator.set_image(image.ok().flatten().as_ref());
+                }
+            });
+        })
+    };
+    navigator.connect_wanted({
+        let refresh = refresh.clone();
+        move || refresh()
+    });
+    picture.connect_paintable_notify(move |_| refresh());
+    navigator
 }

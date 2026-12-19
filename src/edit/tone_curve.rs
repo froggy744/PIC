@@ -1,9 +1,9 @@
-//! Tone curve: the photographer's own mapping from input to output level
-//! (#307). One curve acts on red, green and blue alike, after the Contrast
-//! slider and before the B&W/Sepia look.
+//! Tone curves: the photographer's own mapping from input to output level
+//! (#307). Each colour has its own curve, and a shared one then acts on all
+//! three alike; both after the Contrast slider and before the B&W/Sepia look.
 //!
 //! This module owns the points, their ordering rules, the interpolation and
-//! the stored form. The CPU tone kernel evaluates [`CurveNodes::eval`]; the
+//! the stored form. The CPU tone kernel evaluates [`CurveKernel::apply`]; the
 //! GPU kernel gets the same nodes as uniforms and evaluates the same formula
 //! ([`GLSL`]), so neither side needs a lookup table that could round
 //! differently.
@@ -242,15 +242,101 @@ impl CurveNodes {
     }
 }
 
-/// [`CurveNodes::eval`] for the GPU tone kernel, over `uCurve` (the nodes)
-/// and `uCurveCount` (0: no curve). Needs `TONE_CURVE_MAX`.
+/// Which colours a curve acts on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CurveChannel {
+    #[default]
+    All,
+    Red,
+    Green,
+    Blue,
+}
+
+impl CurveChannel {
+    /// In storage and uniform order.
+    pub const EACH: [Self; 4] = [Self::All, Self::Red, Self::Green, Self::Blue];
+
+    /// The recipe key its curve is stored under.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::All => "curve",
+            Self::Red => "curver",
+            Self::Green => "curveg",
+            Self::Blue => "curveb",
+        }
+    }
+}
+
+/// A recipe's four curves.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ToneCurves([ToneCurve; 4]);
+
+impl ToneCurves {
+    pub fn get(&self, channel: CurveChannel) -> &ToneCurve {
+        &self.0[channel as usize]
+    }
+
+    pub fn get_mut(&mut self, channel: CurveChannel) -> &mut ToneCurve {
+        &mut self.0[channel as usize]
+    }
+
+    pub fn is_identity(&self) -> bool {
+        self.0.iter().all(ToneCurve::is_identity)
+    }
+
+    /// Ready to render; `None` when no curve changes anything.
+    pub fn kernel(&self) -> Option<CurveKernel> {
+        (!self.is_identity()).then(|| {
+            CurveKernel(
+                self.0
+                    .map(|curve| (!curve.is_identity()).then(|| curve.nodes())),
+            )
+        })
+    }
+}
+
+/// The curves that change something, in [`CurveChannel::EACH`] order.
+#[derive(Clone, Copy, Debug)]
+pub struct CurveKernel([Option<CurveNodes>; 4]);
+
+impl CurveKernel {
+    /// Each colour through its own curve, then through the shared one. Keep
+    /// [`GLSL`]'s `toneCurves` the same.
+    pub fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
+        let [all, colours @ ..] = &self.0;
+        let through = |curve: &Option<CurveNodes>, value| match curve {
+            Some(curve) => curve.eval(value),
+            None => value,
+        };
+        std::array::from_fn(|i| through(all, through(&colours[i], rgb[i])))
+    }
+
+    /// Uniform values: the points in use per curve (0: no curve), and
+    /// [`MAX_POINTS`] nodes for each.
+    pub fn uniforms(&self) -> ([i32; 4], [[f32; 3]; 4 * MAX_POINTS]) {
+        let mut counts = [0; 4];
+        let mut nodes = [[0.0; 3]; 4 * MAX_POINTS];
+        for (i, curve) in self.0.iter().enumerate() {
+            if let Some(curve) = curve {
+                counts[i] = curve.len as i32;
+                nodes[i * MAX_POINTS..][..MAX_POINTS].copy_from_slice(&curve.nodes);
+            }
+        }
+        (counts, nodes)
+    }
+}
+
+/// [`CurveKernel::apply`] for the GPU tone kernel. Needs `TONE_CURVE_MAX`.
 pub const GLSL: &str = r#"
-uniform int uCurveCount;
-uniform vec3 uCurve[TONE_CURVE_MAX];
-float toneCurve(float value) {
+uniform int uCurveCount[4];
+uniform vec3 uCurve[4 * TONE_CURVE_MAX];
+float toneCurve(int curve, float value) {
+    int count = uCurveCount[curve];
+    if (count == 0) return value;
+    int first = curve * TONE_CURVE_MAX;
     float x = clamp(value, 0.0, 1.0);
-    if (x <= uCurve[0].x) return uCurve[0].y;
-    for (int i = 1; i < uCurveCount; i++) {
+    if (x <= uCurve[first].x) return uCurve[first].y;
+    for (int i = first + 1; i < first + count; i++) {
         vec3 a = uCurve[i - 1];
         vec3 b = uCurve[i];
         if (x <= b.x) {
@@ -262,7 +348,12 @@ float toneCurve(float value) {
             return clamp(y, 0.0, 1.0);
         }
     }
-    return uCurve[uCurveCount - 1].y;
+    return uCurve[first + count - 1].y;
+}
+vec3 toneCurves(vec3 c) {
+    return vec3(toneCurve(0, toneCurve(1, c.r)),
+                toneCurve(0, toneCurve(2, c.g)),
+                toneCurve(0, toneCurve(3, c.b)));
 }
 "#;
 

@@ -799,7 +799,7 @@ where
     let tint = recipe.tint;
     let saturation = 1.0 + recipe.saturation;
     let vibrance = recipe.vibrance;
-    let curve = (!recipe.curve.is_identity()).then(|| recipe.curve.nodes());
+    let curves = recipe.curves.kernel();
     let tone_map_started = std::time::Instant::now();
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
         let alpha = pixel[3];
@@ -868,10 +868,8 @@ where
             g = apply_contrast_curve(g, recipe.contrast);
             b = apply_contrast_curve(b, recipe.contrast);
         }
-        if let Some(curve) = &curve {
-            r = curve.eval(r);
-            g = curve.eval(g);
-            b = curve.eval(b);
+        if let Some(curves) = &curves {
+            [r, g, b] = curves.apply([r, g, b]);
         }
 
         // B&W and Sepia tiles also respect Filter Amount; manual exposure,
@@ -3230,8 +3228,13 @@ mod tests {
     fn the_tone_curve_maps_every_channel_after_contrast() {
         let source = RgbaImage::from_pixel(1, 1, Rgba([64, 128, 200, 91]));
         let mut recipe = EditRecipe::default();
-        recipe.curve.move_to(0, 0.0, 1.0);
-        recipe.curve.move_to(1, 1.0, 0.0);
+        let negative = |recipe: &mut EditRecipe, channel| {
+            let curve = recipe.curves.get_mut(channel);
+            curve.move_to(0, 0.0, 1.0);
+            curve.move_to(1, 1.0, 0.0);
+        };
+        use super::super::tone_curve::CurveChannel;
+        negative(&mut recipe, CurveChannel::All);
         assert_eq!(
             apply_recipe(source.clone(), &recipe).get_pixel(0, 0).0,
             [191, 127, 55, 91],
@@ -3240,11 +3243,18 @@ mod tests {
         let mut contrast = EditRecipe::default();
         contrast.contrast = 0.5;
         let expected = apply_recipe(source.clone(), &contrast).get_pixel(0, 0).0;
-        contrast.curve = recipe.curve;
-        let actual = apply_recipe(source, &contrast).get_pixel(0, 0).0;
+        contrast.curves = recipe.curves;
+        let actual = apply_recipe(source.clone(), &contrast).get_pixel(0, 0).0;
         for channel in 0..3 {
             assert!(actual[channel].abs_diff(255 - expected[channel]) <= 1);
         }
+        let mut green = EditRecipe::default();
+        negative(&mut green, CurveChannel::Green);
+        assert_eq!(
+            apply_recipe(source, &green).get_pixel(0, 0).0,
+            [64, 127, 200, 91],
+            "a green curve leaves red and blue alone"
+        );
     }
 
     #[test]

@@ -6,11 +6,11 @@ pub mod export_batch;
 pub mod export_benchmark;
 mod export_metadata;
 pub mod filters;
-mod histogram;
 pub mod live_gpu;
 pub mod model;
 pub mod overlay_store;
 pub mod overlays;
+mod photo_proxy;
 pub mod quick_save;
 #[cfg(test)]
 mod raw_golden_tests;

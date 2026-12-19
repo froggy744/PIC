@@ -1,14 +1,20 @@
-//! Histogram of the photo as edited (#307): how many pixels have each red,
-//! green and blue level once every adjustment is applied.
+//! Photo proxy: one small copy of the photo being edited, with every
+//! adjustment applied (#307). The histogram and the navigator show it.
 //!
-//! The editor's live picture may exist only on the GPU, so the histogram
-//! does not read it back. A worker keeps one small copy of the photo and runs
-//! it through the shared render chokepoint (`render::render_sized`), which
-//! gives the same answer in GPU and CPU mode and costs the same for a photo
-//! of any size. Text, overlays and drawings are left out: it describes the
-//! photo.
+//! The editor's live picture may exist only on the GPU, so nothing is read
+//! back from it. A worker keeps one small copy of the photo and runs it
+//! through the shared render chokepoint (`render::render_sized`), which gives
+//! the same answer in GPU and CPU mode and costs the same for a photo of any
+//! size. Text, overlays and drawings are left out: the proxy is the photo.
+//!
+//! [`ProxyFeed`] is the editor's side: it asks for the newest edit while
+//! someone is looking and tells them when a frame arrived.
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
+
+use gtk4::glib;
 
 use super::model::EditRecipe;
 use super::render::{EditBase, NoObserver, RenderSize};
@@ -55,9 +61,15 @@ impl Histogram {
     }
 }
 
-/// What to measure.
+/// The edited photo, small, and what was counted in it.
+pub struct ProxyFrame {
+    pub image: image::RgbaImage,
+    pub histogram: Histogram,
+}
+
+/// What to render.
 #[derive(Clone, Debug, PartialEq)]
-pub struct HistogramRequest {
+pub struct ProxyRequest {
     pub path: String,
     pub rotation: i32,
     pub recipe: EditRecipe,
@@ -67,18 +79,18 @@ pub struct HistogramRequest {
     pub source_long_edge: u32,
 }
 
-/// Measures on its own thread, newest request first; the thread and its small
+/// Renders on its own thread, newest request first; the thread and its small
 /// copy go when this is dropped.
-pub struct HistogramWorker {
-    requests: Sender<HistogramRequest>,
-    results: Receiver<(HistogramRequest, Option<Histogram>)>,
-    wanted: Option<HistogramRequest>,
+struct ProxyWorker {
+    requests: Sender<ProxyRequest>,
+    results: Receiver<(ProxyRequest, Option<ProxyFrame>)>,
+    wanted: Option<ProxyRequest>,
     busy: bool,
 }
 
-impl HistogramWorker {
-    pub fn spawn() -> Self {
-        let (requests, jobs) = channel::<HistogramRequest>();
+impl ProxyWorker {
+    fn spawn() -> Self {
+        let (requests, jobs) = channel::<ProxyRequest>();
         let (done, results) = channel();
         std::thread::spawn(move || {
             let mut proxy = None;
@@ -86,8 +98,8 @@ impl HistogramWorker {
                 while let Ok(newer) = jobs.try_recv() {
                     request = newer;
                 }
-                let histogram = measure(&request, &mut proxy);
-                if done.send((request, histogram)).is_err() {
+                let frame = render(&request, &mut proxy);
+                if done.send((request, frame)).is_err() {
                     break;
                 }
             }
@@ -100,8 +112,8 @@ impl HistogramWorker {
         }
     }
 
-    /// Ask for a histogram. Asking again for the same edit does nothing.
-    pub fn request(&mut self, mut request: HistogramRequest) {
+    /// Ask for a frame. Asking again for the same edit does nothing.
+    fn request(&mut self, mut request: ProxyRequest) {
         request.recipe.overlays.clear();
         request.recipe.text_layers.clear();
         request.recipe.drawings.clear();
@@ -112,36 +124,132 @@ impl HistogramWorker {
         self.busy = self.requests.send(request).is_ok();
     }
 
-    /// The newest finished histogram, if one finished since the last call.
+    /// The newest finished frame, if one finished since the last call.
     /// During a drag this may be a step behind the last request. The inner
     /// `None` means the photo could not be read.
-    pub fn poll(&mut self) -> Option<Option<Histogram>> {
-        let (request, histogram) = self.results.try_iter().last()?;
+    fn poll(&mut self) -> Option<Option<ProxyFrame>> {
+        let (request, frame) = self.results.try_iter().last()?;
         if self.wanted.as_ref() == Some(&request) {
             self.busy = false;
         }
-        Some(histogram)
+        Some(frame)
     }
 
     /// Whether the last request is still to come.
-    pub fn busy(&self) -> bool {
+    fn busy(&self) -> bool {
         self.busy
     }
 }
 
-struct Proxy {
+struct Viewer {
+    looking: Box<dyn Fn() -> bool>,
+    changed: Box<dyn Fn()>,
+}
+
+/// The editor's handle on the proxy. Clones share one feed.
+#[derive(Clone)]
+pub struct ProxyFeed(Rc<Feed>);
+
+struct Feed {
+    /// The edit on screen, `None` while the photo is still opening: the proxy
+    /// never competes with the first preview.
+    current: Box<dyn Fn() -> Option<ProxyRequest>>,
+    worker: RefCell<Option<ProxyWorker>>,
+    viewers: RefCell<Vec<Rc<Viewer>>>,
+    frame: RefCell<Option<Rc<ProxyFrame>>>,
+    polling: Cell<bool>,
+}
+
+impl ProxyFeed {
+    pub fn new(current: impl Fn() -> Option<ProxyRequest> + 'static) -> Self {
+        Self(Rc::new(Feed {
+            current: Box::new(current),
+            worker: RefCell::new(Some(ProxyWorker::spawn())),
+            viewers: RefCell::default(),
+            frame: RefCell::default(),
+            polling: Cell::new(false),
+        }))
+    }
+
+    /// `changed` runs after each new frame. Nothing is rendered unless some
+    /// viewer is `looking`.
+    pub fn add_viewer(&self, looking: impl Fn() -> bool + 'static, changed: impl Fn() + 'static) {
+        self.0.viewers.borrow_mut().push(Rc::new(Viewer {
+            looking: Box::new(looking),
+            changed: Box::new(changed),
+        }));
+    }
+
+    pub fn frame(&self) -> Option<Rc<ProxyFrame>> {
+        self.0.frame.borrow().clone()
+    }
+
+    /// Call after an edit, and when a viewer starts looking.
+    pub fn refresh(&self) {
+        let looking = self
+            .0
+            .viewers
+            .borrow()
+            .iter()
+            .any(|viewer| (viewer.looking)());
+        if !looking || self.0.polling.replace(true) {
+            return;
+        }
+        let feed = Rc::downgrade(&self.0);
+        let mut asked = false;
+        glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+            let Some(feed) = feed.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            // Each tick asks for the newest edit, so a drag needs no queue.
+            let request = (feed.current)();
+            let (result, busy) = {
+                let mut worker = feed.worker.borrow_mut();
+                let Some(worker) = worker.as_mut() else {
+                    return glib::ControlFlow::Break;
+                };
+                let Some(request) = request else {
+                    return glib::ControlFlow::Continue;
+                };
+                worker.request(request);
+                (worker.poll(), worker.busy())
+            };
+            if let Some(frame) = result {
+                feed.frame.replace(frame.map(Rc::new));
+                let viewers = feed.viewers.borrow().clone();
+                for viewer in viewers {
+                    (viewer.changed)();
+                }
+            }
+            if busy || !std::mem::replace(&mut asked, true) {
+                return glib::ControlFlow::Continue;
+            }
+            feed.polling.set(false);
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// The editor closed: end the thread and free the pixels.
+    pub fn close(&self) {
+        self.0.worker.borrow_mut().take();
+        self.0.viewers.borrow_mut().clear();
+        self.0.frame.borrow_mut().take();
+    }
+}
+
+struct Base {
     path: String,
     raw: Option<crate::develop::Scene2Settings>,
     base: EditBase,
 }
 
-fn measure(request: &HistogramRequest, proxy: &mut Option<Proxy>) -> Option<Histogram> {
+fn render(request: &ProxyRequest, proxy: &mut Option<Base>) -> Option<ProxyFrame> {
     let started = std::time::Instant::now();
     if !proxy
         .as_ref()
         .is_some_and(|proxy| proxy.path == request.path && proxy.raw == request.raw)
     {
-        *proxy = Some(Proxy {
+        *proxy = Some(Base {
             path: request.path.clone(),
             raw: request.raw,
             base: decode(request)?,
@@ -161,19 +269,19 @@ fn measure(request: &HistogramRequest, proxy: &mut Option<Proxy>) -> Option<Hist
     let histogram = Histogram::of(&image);
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
-            "PIC_EDIT histogram size={}x{} elapsed_ms={:.1}",
+            "PIC_EDIT proxy size={}x{} elapsed_ms={:.1}",
             image.width(),
             image.height(),
             started.elapsed().as_secs_f64() * 1000.0
         );
     }
-    Some(histogram)
+    Some(ProxyFrame { image, histogram })
 }
 
 /// The small copy, not yet turned by the library rotation. A RAW slider
 /// changes it, so it comes from the frame the editor already developed when
 /// there is one.
-fn decode(request: &HistogramRequest) -> Option<EditBase> {
+fn decode(request: &ProxyRequest) -> Option<EditBase> {
     if let Some(settings) = &request.raw {
         // The developer returns at least eight times the edge asked for.
         if let Ok(Some(image)) = crate::develop::scene2_thumbnail_float(
@@ -195,7 +303,7 @@ fn decode(request: &HistogramRequest) -> Option<EditBase> {
         }
     }
     super::render::decode_edit_base_raw(&request.path, 0, request.raw, PROXY_EDGE, PROXY_EDGE)
-        .map_err(|error| eprintln!("PIC_EDIT histogram: {error}"))
+        .map_err(|error| eprintln!("PIC_EDIT proxy: {error}"))
         .ok()
 }
 
@@ -203,7 +311,7 @@ fn decode(request: &HistogramRequest) -> Option<EditBase> {
 mod tests {
     use super::*;
 
-    fn wait(worker: &mut HistogramWorker) -> Histogram {
+    fn wait(worker: &mut ProxyWorker) -> ProxyFrame {
         for _ in 0..1000 {
             if let Some(result) = worker.poll() {
                 if !worker.busy() {
@@ -212,7 +320,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        panic!("no histogram");
+        panic!("no frame");
     }
 
     #[test]
@@ -232,8 +340,8 @@ mod tests {
         image::RgbaImage::from_pixel(64, 48, image::Rgba([100, 100, 100, 255]))
             .save(&path)
             .unwrap();
-        let mut worker = HistogramWorker::spawn();
-        let mut request = HistogramRequest {
+        let mut worker = ProxyWorker::spawn();
+        let mut request = ProxyRequest {
             path: path.to_string_lossy().into_owned(),
             rotation: 90,
             recipe: EditRecipe::default(),
@@ -241,16 +349,20 @@ mod tests {
             source_long_edge: 64,
         };
         worker.request(request.clone());
-        assert_eq!(wait(&mut worker).channels[0][100], 64 * 48);
+        assert_eq!(wait(&mut worker).histogram.channels[0][100], 64 * 48);
 
         request.recipe.text_layers = vec![super::super::model::TextLayerSpec::new_default()];
         worker.request(request.clone());
         assert!(!worker.busy(), "a text layer changes nothing");
 
-        request.recipe.curve.move_to(0, 0.0, 1.0);
-        request.recipe.curve.move_to(1, 1.0, 0.0);
+        let curve = request
+            .recipe
+            .curves
+            .get_mut(super::super::tone_curve::CurveChannel::All);
+        curve.move_to(0, 0.0, 1.0);
+        curve.move_to(1, 1.0, 0.0);
         worker.request(request);
-        assert_eq!(wait(&mut worker).channels[0][155], 64 * 48);
+        assert_eq!(wait(&mut worker).histogram.channels[0][155], 64 * 48);
         std::fs::remove_file(path).unwrap();
     }
 }

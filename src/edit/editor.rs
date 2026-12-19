@@ -29,8 +29,8 @@ pub struct EditEditor {
     preview_worker: PreviewWorker,
     raw_auto_stop: Arc<std::sync::atomic::AtomicBool>,
     preview_base_cache: Arc<Mutex<Vec<PreviewBase>>>,
-    /// The graph's histogram thread and its small copy of the photo.
-    histogram_worker: Rc<RefCell<Option<super::histogram::HistogramWorker>>>,
+    /// The small copy of the photo behind the histogram and the navigator.
+    proxy: super::photo_proxy::ProxyFeed,
     /// Closure slots that close `Rc` cycles (a panel's sync closure reaches
     /// `sync_controls`, which reads the slot); emptied on drop.
     closure_slots: Vec<Rc<RefCell<Option<Rc<dyn Fn()>>>>>,
@@ -61,7 +61,7 @@ impl Drop for EditEditor {
         self.raw_auto_stop
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.preview_worker.borrow_mut().take();
-        self.histogram_worker.borrow_mut().take();
+        self.proxy.close();
         self.preview_base_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -925,6 +925,38 @@ pub fn build(
             });
         })
     };
+    let proxy = {
+        let session = session.clone();
+        let photo = photo.clone();
+        let rotation = active_rotation.clone();
+        let preview_ready = preview_ready.clone();
+        super::photo_proxy::ProxyFeed::new(move || {
+            let session = session.borrow();
+            preview_ready
+                .get()
+                .then(|| super::photo_proxy::ProxyRequest {
+                    path: photo.path(),
+                    rotation: rotation.get(),
+                    recipe: session.recipe.clone(),
+                    raw: session.raw_stage(),
+                    source_long_edge: photo.width().max(photo.height()).max(0) as u32,
+                })
+        })
+    };
+    let pending_scroll_h = keep_view_centre(&picture_scroll.hadjustment());
+    let pending_scroll_v = keep_view_centre(&picture_scroll.vadjustment());
+    {
+        let navigator = crate::navigator::Navigator::new(&preview_area, &picture_scroll);
+        let wanted = proxy.clone();
+        navigator.connect_wanted(move || wanted.refresh());
+        let crop = navigator.clone();
+        crop_overlay.connect_visible_notify(move |overlay| crop.set_enabled(!overlay.is_visible()));
+        let (looking, frames) = (navigator.clone(), proxy.clone());
+        proxy.add_viewer(
+            move || looking.wanted(),
+            move || navigator.set_image(frames.frame().as_ref().map(|frame| &frame.image)),
+        );
+    }
     let preview_debounce: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
     // Keep source-resolution edit bases across adjustments so slider changes
     // reuse the decoded pixels instead of rereading the original.
@@ -1365,7 +1397,7 @@ pub fn build(
     ));
     let reset_adjustments = gtk::Button::with_label("Reset adjustments");
     reset_adjustments.set_tooltip_text(Some(
-        "Reset sliders and curve",
+        "Reset sliders and curves",
     ));
     editor_action_row(&tools_box, &[&reset_adjustments]);
 
@@ -1958,6 +1990,7 @@ pub fn build(
     let refresh_curve_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let queue_preview: Rc<dyn Fn()> = {
         let refresh_curve_slot = refresh_curve_slot.clone();
+        let proxy_for_preview = proxy.clone();
         let schedule_preview = schedule_preview.clone();
         let session = session.clone();
         let photo = photo.clone();
@@ -1976,6 +2009,7 @@ pub fn build(
         let busy = busy.clone();
         let draw_layer = draw_layer.clone();
         Rc::new(move || {
+            proxy_for_preview.refresh();
             let refresh_curve = refresh_curve_slot.borrow().clone();
             if let Some(refresh_curve) = refresh_curve {
                 refresh_curve();
@@ -2633,15 +2667,13 @@ pub fn build(
         });
     }
 
-    let curve_panel = curve_panel(
+    let refresh_curve = curve_panel(
         &tools_box,
         &use_current_raw_row,
         CurvePanelHooks {
             connection: connection.clone(),
-            photo: photo.clone(),
             session: session.clone(),
-            rotation: active_rotation.clone(),
-            preview_ready: preview_ready.clone(),
+            proxy: proxy.clone(),
             changed: {
                 let update_history_buttons = update_history_buttons.clone();
                 let queue_preview = queue_preview.clone();
@@ -2653,10 +2685,10 @@ pub fn build(
             settled: update_history_buttons.clone(),
         },
     );
-    refresh_curve_slot.replace(Some(curve_panel.refresh));
+    refresh_curve_slot.replace(Some(refresh_curve));
 
     // Reset adjustments: one undo step that returns every Tools slider and
-    // the curve to neutral, leaving filters, crop and layers untouched.
+    // the curves to neutral, leaving filters, crop and layers untouched.
     {
         let session = session.clone();
         let sync_controls = sync_controls.clone();
@@ -2666,7 +2698,7 @@ pub fn build(
             session.borrow_mut().mutate(|r| {
                 r.exposure = 0.0;
                 r.contrast = 0.0;
-                r.curve = Default::default();
+                r.curves = Default::default();
                 r.fill_light = 0.0;
                 r.highlights = 0.0;
                 r.shadows = 0.0;
@@ -2777,9 +2809,8 @@ pub fn build(
         })
     };
     // Canvas zoom is stored as a multiplier relative to Fit, not as an
-    // absolute source-pixel scale. 0.0 means exactly Fit. +/- move in small
-    // 10% Fit-relative steps so only the explicit 1:1 control can jump to
-    // native pixels, even when the preview texture is close to viewport size.
+    // absolute source-pixel scale. 0.0 means exactly Fit. +/- move in
+    // proportional steps from what is on screen, 1:1 included.
     let zoom_out_action: Rc<dyn Fn()> = {
         let picture = picture.clone();
         let picture_scroll = picture_scroll.clone();
@@ -2797,17 +2828,13 @@ pub fn build(
                 }
             }
             let dimensions = preview_dimensions.get();
-            let current_multiplier = if canvas_zoom.get() <= 0.0 {
-                1.0
-            } else {
-                canvas_zoom.get()
-            };
-            let next_multiplier = (current_multiplier - 0.10).clamp(0.25, 8.0);
+            let fit = fit_zoom_for_canvas(&picture_scroll, dimensions);
+            let current = current_zoom(was_one_to_one, canvas_zoom.get(), fit);
+            let next_multiplier = stepped_zoom(current, false, fit);
             canvas_zoom.set(next_multiplier);
             apply_canvas_zoom(&picture, &picture_scroll, dimensions, next_multiplier);
             draw_layer.queue_draw();
             if let Some(handler) = zoom_sync.borrow().as_ref() {
-                let fit = fit_zoom_for_canvas(&picture_scroll, dimensions);
                 handler(fit * next_multiplier, fit);
             }
         })
@@ -2829,17 +2856,13 @@ pub fn build(
                 }
             }
             let dimensions = preview_dimensions.get();
-            let current_multiplier = if canvas_zoom.get() <= 0.0 {
-                1.0
-            } else {
-                canvas_zoom.get()
-            };
-            let next_multiplier = (current_multiplier + 0.10).clamp(0.25, 8.0);
+            let fit = fit_zoom_for_canvas(&picture_scroll, dimensions);
+            let current = current_zoom(was_one_to_one, canvas_zoom.get(), fit);
+            let next_multiplier = stepped_zoom(current, true, fit);
             canvas_zoom.set(next_multiplier);
             apply_canvas_zoom(&picture, &picture_scroll, dimensions, next_multiplier);
             draw_layer.queue_draw();
             if let Some(handler) = zoom_sync.borrow().as_ref() {
-                let fit = fit_zoom_for_canvas(&picture_scroll, dimensions);
                 handler(fit * next_multiplier, fit);
             }
         })
@@ -2952,7 +2975,8 @@ pub fn build(
                 canvas_zoom.get()
             };
             let (old_width, old_height) = if old_native {
-                (dimensions.0.max(1) as f64, dimensions.1.max(1) as f64)
+                let (width, height) = native_canvas_size(&picture_scroll, dimensions);
+                (width as f64, height as f64)
             } else {
                 canvas_size_for_zoom(&picture_scroll, dimensions, old_multiplier)
             };
@@ -2989,15 +3013,8 @@ pub fn build(
                     old_height,
                     new_height,
                 );
-                let picture_scroll = picture_scroll.clone();
-                glib::idle_add_local_once(move || {
-                    let hadj = picture_scroll.hadjustment();
-                    let vadj = picture_scroll.vadjustment();
-                    let h_max = (hadj.upper() - hadj.page_size()).max(hadj.lower());
-                    let v_max = (vadj.upper() - vadj.page_size()).max(vadj.lower());
-                    hadj.set_value(target_h.clamp(hadj.lower(), h_max));
-                    vadj.set_value(target_v.clamp(vadj.lower(), v_max));
-                });
+                pending_scroll_h.set(Some((new_width, target_h)));
+                pending_scroll_v.set(Some((new_height, target_v)));
             }
 
             glib::Propagation::Stop
@@ -3908,7 +3925,7 @@ pub fn build(
             forget_drawing_selection_slot,
             refresh_curve_slot,
         ],
-        histogram_worker: curve_panel.worker,
+        proxy,
         picture: picture.clone(),
         gpu_canvas: gpu_canvas.clone(),
         photo_id: photo.id(),

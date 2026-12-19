@@ -43,7 +43,7 @@ pub fn is_neutral(recipe: &EditRecipe) -> bool {
         && !recipe.auto_enhance
         && !recipe.black_white
         && !recipe.sepia
-        && recipe.curve.is_identity()
+        && recipe.curves.is_identity()
         && [
             recipe.exposure,
             recipe.contrast,
@@ -149,14 +149,20 @@ mod tests {
         assert!(is_neutral(&recipe));
         recipe.crop.left = 0.2;
         assert!(is_neutral(&recipe), "geometry is not tone");
-        recipe.curve.insert(0.5);
+        let curve = recipe
+            .curves
+            .get_mut(super::super::tone_curve::CurveChannel::Red);
+        curve.insert(0.5);
         assert!(
             is_neutral(&recipe),
             "a point on the diagonal is not an edit"
         );
-        recipe.curve.move_to(1, 0.5, 0.6);
+        let curve = recipe
+            .curves
+            .get_mut(super::super::tone_curve::CurveChannel::Red);
+        curve.move_to(1, 0.5, 0.6);
         assert!(!is_neutral(&recipe));
-        recipe.curve = Default::default();
+        recipe.curves = Default::default();
         recipe.vignette = 0.0001;
         assert!(!is_neutral(&recipe), "a stored four-decimal value is on");
         recipe.vignette = 0.00004;

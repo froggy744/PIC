@@ -18,6 +18,7 @@ mod library_home;
 mod lightbox;
 mod metadata_index;
 mod nav_transition_trace;
+mod navigator;
 #[cfg(target_os = "linux")]
 mod network_picker;
 #[cfg(target_os = "linux")]

@@ -95,6 +95,11 @@
   font-size: 12px;
 }
 
+.pic-editor-panel button.editor-neutral-button.editor-heading-action.editor-curve-channel {
+  min-width: 14px;
+  padding: 0 7px;
+}
+
 /* Fit Width / Fit Screen / Reset under the placement arrows. */
 .pic-editor-panel .edit-fit-row button.editor-neutral-button {
   min-height: 32px;

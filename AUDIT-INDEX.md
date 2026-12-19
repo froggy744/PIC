@@ -208,9 +208,10 @@
 | `crop.rs` | 220 | Crop overlay + aspect presets. |
 | `undo.rs` | 46 | History/undo button wiring. |
 | `continuous_edit.rs` | 348 | **Continuous edit**: a slider drag or typing burst is one Undo step (`ContinuousEdit`, pure, table tests) and `bind_scale`, its GTK adapter (press, physical release, cancel) used by every editor slider (Adjust, Text size/opacity, Overlay opacity, Draw width/opacity). |
-| `tone_curve.rs` | 330 | **Tone curve** (#307, pure): points and their rules, monotone interpolation (`CurveNodes::eval`), stored form (`curve=` in the recipe) and the same formula as GLSL for `live_gpu`. Applied after Contrast, before B&W/Sepia. |
-| `histogram.rs` | 250 | **Edit histogram** (#307): `HistogramWorker` renders a 512 px copy of the photo through `render::render_sized` on its own thread (GPU and CPU mode alike, layers left out). |
-| `curve_ui.rs` | 600 | Tools tab graph (`curve_panel`): the curve over the histogram, its pointer and keyboard gestures, and the top/bottom and histogram options (settings `editor-curve-place`, `editor-histogram`). Display test `a_curve_drag_is_one_undo_step_and_the_graph_moves_to_the_top`. |
+| `tone_curve.rs` | 330 | **Tone curves** (#307, pure): one shared and one each for red, green and blue (`ToneCurves`; a colour's curve runs before the shared one): points and their rules, monotone interpolation (`CurveNodes::eval`), stored form (`curve=`, `curver=`, `curveg=`, `curveb=` in the recipe) and the same formula as GLSL for `live_gpu`. Applied after Contrast, before B&W/Sepia. |
+| `photo_proxy.rs` | 390 | **Photo proxy** (#307): `ProxyFeed` renders a 512 px copy of the edited photo through `render::render_sized` on its own thread, only while a viewer is looking (GPU and CPU mode alike, layers left out). Feeds the histogram and Edit's navigator. |
+| `../navigator.rs` | 400 | **Navigator** (#307): the small preview with a draggable view box over a zoomed photo, shared by Edit (`editor.rs`) and the viewer (`lightbox/pane.rs::viewer_navigator`). Off in Crop and Compare. |
+| `curve_ui.rs` | 600 | Tools tab graph (`curve_panel`): the curve over the histogram, the RGB/R/G/B choice, its pointer and keyboard gestures, and the top/bottom and histogram options (settings `editor-curve-place`, `editor-histogram`). Display test `a_blue_curve_drag_is_one_undo_step_and_the_graph_moves_to_the_top`. |
 | `export.rs` | 22 | Export action hookup. |
 
 ### `src/lightbox/` - full-screen viewer (root `lightbox.rs` + `include!`)

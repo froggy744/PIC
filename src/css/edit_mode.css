@@ -130,6 +130,12 @@
   outline-offset: -2px;
 }
 
+/* Navigator over a zoomed photo, in Edit and the viewer (src/navigator.rs). */
+.photo-navigator {
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px alpha(white, 0.35), 0 2px 10px alpha(black, 0.5);
+}
+
 /* Slider titles and values read the same in Tools (edit-adjustment-row)
  * and in the panel_ui columns (Intensity, Straighten, Size, Thickness...). */
 .editor-slider-column > box > label:first-child,

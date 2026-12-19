@@ -1437,29 +1437,21 @@ fn refresh_thumbnail_cache_stats(
             return;
         }
     };
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = sender.send(crate::thumbnail::cache_stats(&valid));
-    });
-    glib::timeout_add_local(
-        std::time::Duration::from_millis(50),
-        move || match receiver.try_recv() {
-            Ok(Ok(stats)) => {
+    crate::background_job::run(
+        move || crate::thumbnail::cache_stats(&valid),
+        move |result| match result {
+            Ok(stats) => {
                 cached.set_text(&format_count(stats.cached));
                 required.set_text(&format_count(stats.required));
                 unused.set_text(&format_count(stats.unused()));
                 size.set_text(&format_bytes(stats.bytes));
-                glib::ControlFlow::Break
             }
-            Ok(Err(error)) => {
-                eprintln!("Could not measure thumbnail cache: {error:#}");
+            Err(error) => {
+                eprintln!("Could not measure thumbnail cache: {error}");
                 for label in [&cached, &required, &unused, &size] {
                     label.set_text("Unavailable");
                 }
-                glib::ControlFlow::Break
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
         },
     );
 }
@@ -1624,6 +1616,7 @@ fn schedule_availability_stats(
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                updated.set_text("Could not update");
                 finish(&update_button);
                 return glib::ControlFlow::Break;
             }

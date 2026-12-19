@@ -1,7 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
 
 use gtk4 as gtk;
 use libadwaita as adw;
@@ -84,55 +83,40 @@ pub(super) fn maintenance_page(
                 }
             };
 
-            let (sender, receiver) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let result = crate::db::open_existing(&database_path)
-                    .and_then(|database| crate::thumbnail::valid_cache_paths(&database))
-                    .and_then(|valid| {
-                        if std::env::var_os("PIC_LIBRARY_MAINTENANCE_TRACE").is_some() {
-                            eprintln!(
-                                "PIC_LIBRARY_MAINTENANCE action=clean_cache phase=keys_ready paths={}",
-                                valid.len()
-                            );
+            let status = thumbnail_status.clone();
+            let button = button.clone();
+            let running = cleanup_running.clone();
+            crate::background_job::run(
+                move || {
+                    let database = crate::db::open_existing(&database_path)?;
+                    let valid = crate::thumbnail::valid_cache_paths(&database)?;
+                    if std::env::var_os("PIC_LIBRARY_MAINTENANCE_TRACE").is_some() {
+                        eprintln!(
+                            "PIC_LIBRARY_MAINTENANCE action=clean_cache phase=keys_ready paths={}",
+                            valid.len()
+                        );
+                    }
+                    crate::thumbnail::cleanup_cache(&valid)
+                },
+                move |result| {
+                    match result {
+                        Ok(cleanup) => {
+                            maintenance_trace(&format!(
+                                "action=clean_cache phase=complete valid={} removed={} bytes_freed={}",
+                                cleanup.valid, cleanup.removed, cleanup.bytes_freed
+                            ));
+                            status.set_text(&super::cleanup_result_text(&cleanup));
                         }
-                        crate::thumbnail::cleanup_cache(&valid)
-                    });
-                let _ = sender.send(result);
-            });
-
-            let poll_status = thumbnail_status.clone();
-            let poll_button = button.clone();
-            let poll_running = cleanup_running.clone();
-            glib::timeout_add_local(Duration::from_millis(50), move || {
-                match receiver.try_recv() {
-                    Ok(Ok(cleanup)) => {
-                        maintenance_trace(&format!(
-                            "action=clean_cache phase=complete valid={} removed={} bytes_freed={}",
-                            cleanup.valid, cleanup.removed, cleanup.bytes_freed
-                        ));
-                        poll_status.set_text(&super::cleanup_result_text(&cleanup));
-                        poll_button.set_sensitive(true);
-                        poll_running.set(false);
-                        glib::ControlFlow::Break
+                        Err(error) => {
+                            maintenance_trace(&format!("action=clean_cache phase=failed error={error}"));
+                            eprintln!("Could not clean thumbnail cache: {error}");
+                            status.set_text(&format!("Could not clean the thumbnail cache: {error}"));
+                        }
                     }
-                    Ok(Err(error)) => {
-                        maintenance_trace(&format!("action=clean_cache phase=failed error={error:#}"));
-                        eprintln!("Could not clean thumbnail cache: {error:#}");
-                        poll_status.set_text(&format!("Could not clean the thumbnail cache: {error:#}"));
-                        poll_button.set_sensitive(true);
-                        poll_running.set(false);
-                        glib::ControlFlow::Break
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        maintenance_trace("action=clean_cache phase=worker_disconnected");
-                        poll_status.set_text("Could not clean the thumbnail cache: background operation stopped.");
-                        poll_button.set_sensitive(true);
-                        poll_running.set(false);
-                        glib::ControlFlow::Break
-                    }
-                }
-            });
+                    button.set_sensitive(true);
+                    running.set(false);
+                },
+            );
         });
     }
 
@@ -385,26 +369,18 @@ pub(super) fn backup_dialog(
         }
         running(true);
         status.set_text(&format!("Backing up {}…", library.name));
-        let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = sender.send(
-                crate::db::backup_library_to_path(&library, &destination)
-                    .map_err(|error| error.to_string()),
-            );
-        });
         let status = status.clone();
         let running = running.clone();
-        glib::timeout_add_local(Duration::from_millis(50), move || {
-            let text = match receiver.try_recv() {
-                Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
-                Ok(Ok(path)) => format!("Backup saved to {}", path.display()),
-                Ok(Err(error)) => format!("Backup failed: {error}"),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => "Backup failed.".to_owned(),
-            };
-            status.set_text(&text);
-            running(false);
-            glib::ControlFlow::Break
-        });
+        crate::background_job::run(
+            move || crate::db::backup_library_to_path(&library, &destination),
+            move |result| {
+                status.set_text(&match result {
+                    Ok(path) => format!("Backup saved to {}", path.display()),
+                    Err(error) => format!("Backup failed: {error}"),
+                });
+                running(false);
+            },
+        );
     });
 }
 
@@ -431,37 +407,25 @@ pub(super) fn export_metadata_dialog(
         Rc::new(move |destination, _confirmed_replace| {
             running(true);
             status.set_text(&format!("Exporting metadata from {}…", library.name));
-            let (sender, receiver) = std::sync::mpsc::channel();
             let database = library.path.clone();
             let target = destination.clone();
-            std::thread::spawn(move || {
-                let _ = sender.send(
-                    crate::db::metadata_csv::export(&database, &target)
-                        .map_err(|error| format!("{error:#}")),
-                );
-            });
             let status = status.clone();
             let running = running.clone();
-            glib::timeout_add_local(Duration::from_millis(50), move || {
-                let text = match receiver.try_recv() {
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {
-                        return glib::ControlFlow::Continue
-                    }
-                    Ok(Ok(photos)) => format!(
-                        "Exported metadata for {} {} to {}",
-                        super::format_count(photos as u64),
-                        if photos == 1 { "photo" } else { "photos" },
-                        destination.display()
-                    ),
-                    Ok(Err(error)) => format!("Metadata export failed: {error}"),
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        "Metadata export failed.".to_owned()
-                    }
-                };
-                status.set_text(&text);
-                running(false);
-                glib::ControlFlow::Break
-            });
+            crate::background_job::run(
+                move || crate::db::metadata_csv::export(&database, &target),
+                move |result| {
+                    status.set_text(&match result {
+                        Ok(photos) => format!(
+                            "Exported metadata for {} {} to {}",
+                            super::format_count(photos as u64),
+                            if photos == 1 { "photo" } else { "photos" },
+                            destination.display()
+                        ),
+                        Err(error) => format!("Metadata export failed: {error}"),
+                    });
+                    running(false);
+                },
+            );
         }),
     );
 }
@@ -677,48 +641,32 @@ pub(super) fn restore_dialog(
             if let Some(backup_path) = file.path() {
                 let restored_name = format!("Restored {}", file_stem(&backup_path));
                 status.set_text("Restoring database…");
-                let (sender, receiver) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
-                    let result = crate::db::suggested_library_path(&restored_name)
-                        .and_then(|destination| {
-                            crate::db::restore_as_library(
-                                &backup_path,
-                                &destination,
-                                &restored_name,
-                                &format!("Restored from {}", backup_path.display()),
-                            )
-                        })
-                        .map_err(|error| format!("{error:#}"));
-                    let _ = sender.send(result);
-                });
                 let status = status.clone();
                 let refresh = refresh.clone();
                 let management = management.clone();
-                glib::timeout_add_local(Duration::from_millis(50), move || {
-                    match receiver.try_recv() {
-                        Ok(Ok(library)) => {
-                            match (management.switch_library)(&library.id) {
-                                Ok(()) => {
-                                    status.set_text(&format!("Restored {}.", library.name));
-                                    refresh();
-                                }
-                                Err(error) => status.set_text(&format!(
-                                    "Restored the database, but could not open it: {error}"
-                                )),
+                crate::background_job::run(
+                    move || {
+                        let destination = crate::db::suggested_library_path(&restored_name)?;
+                        crate::db::restore_as_library(
+                            &backup_path,
+                            &destination,
+                            &restored_name,
+                            &format!("Restored from {}", backup_path.display()),
+                        )
+                    },
+                    move |result| match result {
+                        Ok(library) => match (management.switch_library)(&library.id) {
+                            Ok(()) => {
+                                status.set_text(&format!("Restored {}.", library.name));
+                                refresh();
                             }
-                            glib::ControlFlow::Break
-                        }
-                        Ok(Err(error)) => {
-                            status.set_text(&format!("Restore failed: {error}"));
-                            glib::ControlFlow::Break
-                        }
-                        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                            status.set_text("Restore failed.");
-                            glib::ControlFlow::Break
-                        }
-                    }
-                });
+                            Err(error) => status.set_text(&format!(
+                                "Restored the database, but could not open it: {error}"
+                            )),
+                        },
+                        Err(error) => status.set_text(&format!("Restore failed: {error}")),
+                    },
+                );
             }
         }
     });
@@ -774,37 +722,31 @@ fn overlay_section(content: &gtk::Box) {
         maintenance_trace("action=clean_overlays phase=start");
         button.set_sensitive(false);
         status.set_text("Removing unused overlay copies…");
-        let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = sender.send(crate::edit::overlay_store::remove_unused_copies());
-        });
         let status = status.clone();
         let button = button.clone();
-        glib::timeout_add_local(Duration::from_millis(50), move || {
-            let text = match receiver.try_recv() {
-                Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
-                Ok(Ok(cleanup)) => {
-                    maintenance_trace(&format!(
-                        "action=clean_overlays phase=complete kept={} removed={} bytes_freed={}",
-                        cleanup.kept, cleanup.removed, cleanup.bytes_freed
-                    ));
-                    overlay_cleanup_text(&cleanup)
-                }
-                Ok(Err(error)) => {
-                    maintenance_trace(&format!(
-                        "action=clean_overlays phase=failed error={error:#}"
-                    ));
-                    eprintln!("Could not remove unused overlays: {error:#}");
-                    format!("Could not remove unused overlays: {error:#}")
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    "Could not remove unused overlays: background operation stopped.".to_string()
-                }
-            };
-            status.set_text(&text);
-            button.set_sensitive(true);
-            glib::ControlFlow::Break
-        });
+        crate::background_job::run(
+            crate::edit::overlay_store::remove_unused_copies,
+            move |result| {
+                let text = match result {
+                    Ok(cleanup) => {
+                        maintenance_trace(&format!(
+                            "action=clean_overlays phase=complete kept={} removed={} bytes_freed={}",
+                            cleanup.kept, cleanup.removed, cleanup.bytes_freed
+                        ));
+                        overlay_cleanup_text(&cleanup)
+                    }
+                    Err(error) => {
+                        maintenance_trace(&format!(
+                            "action=clean_overlays phase=failed error={error}"
+                        ));
+                        eprintln!("Could not remove unused overlays: {error}");
+                        format!("Could not remove unused overlays: {error}")
+                    }
+                };
+                status.set_text(&text);
+                button.set_sensitive(true);
+            },
+        );
     });
 }
 
@@ -849,34 +791,20 @@ fn clear_thumbnail_cache_async(
     button.set_sensitive(false);
     status.set_text("Clearing thumbnail cache…");
     maintenance_trace(&format!("action={action} phase=cache_clear_start"));
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let result = crate::thumbnail::clear_cache().map_err(|error| format!("{error:#}"));
-        let _ = sender.send(result);
-    });
-    glib::timeout_add_local(Duration::from_millis(50), move || {
-        match receiver.try_recv() {
-            Ok(Ok(())) => {
+    crate::background_job::run(crate::thumbnail::clear_cache, move |result| {
+        match result {
+            Ok(()) => {
                 maintenance_trace(&format!("action={action} phase=cache_clear_complete"));
                 status.set_text(success_message);
-                button.set_sensitive(true);
-                glib::ControlFlow::Break
             }
-            Ok(Err(error)) => {
+            Err(error) => {
                 maintenance_trace(&format!(
                     "action={action} phase=cache_clear_failed error={error}"
                 ));
                 eprintln!("{failure_prefix}{error}");
                 status.set_text(&format!("{failure_prefix}{error}"));
-                button.set_sensitive(true);
-                glib::ControlFlow::Break
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                status.set_text(&format!("{failure_prefix}background operation stopped"));
-                button.set_sensitive(true);
-                glib::ControlFlow::Break
             }
         }
+        button.set_sensitive(true);
     });
 }

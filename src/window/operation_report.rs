@@ -233,41 +233,34 @@ impl View {
         self.export.set_label("Exporting…");
         let library = self.library.clone();
         let id = self.id;
-        let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let result = write_report_csv(&library, id, &destination, &selection)
-                .map_err(|error| error.to_string());
-            let _ = sender.send(result);
-        });
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local(Duration::from_millis(40), move || {
-            let Some(view) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let Ok(result) = receiver.try_recv() else {
-                return glib::ControlFlow::Continue;
-            };
-            view.export.set_sensitive(true);
-            match result {
-                Ok(_) => {
-                    view.export.set_label("Exported");
-                    let weak = Rc::downgrade(&view);
-                    glib::timeout_add_local_once(Duration::from_secs(2), move || {
-                        if let Some(view) = weak.upgrade() {
-                            view.export.set_label("Export");
-                        }
-                    });
+        crate::background_job::run(
+            move || write_report_csv(&library, id, &destination, &selection),
+            move |result| {
+                let Some(view) = weak.upgrade() else {
+                    return;
+                };
+                view.export.set_sensitive(true);
+                match result {
+                    Ok(_) => {
+                        view.export.set_label("Exported");
+                        let weak = Rc::downgrade(&view);
+                        glib::timeout_add_local_once(Duration::from_secs(2), move || {
+                            if let Some(view) = weak.upgrade() {
+                                view.export.set_label("Export");
+                            }
+                        });
+                    }
+                    Err(error) => {
+                        view.export.set_label("Export");
+                        let dialog =
+                            adw::AlertDialog::new(Some("Could not export report"), Some(&error));
+                        dialog.add_response("close", "Close");
+                        dialog.present(Some(&view.window));
+                    }
                 }
-                Err(error) => {
-                    view.export.set_label("Export");
-                    let dialog =
-                        adw::AlertDialog::new(Some("Could not export report"), Some(&error));
-                    dialog.add_response("close", "Close");
-                    dialog.present(Some(&view.window));
-                }
-            }
-            glib::ControlFlow::Break
-        });
+            },
+        );
     }
 
     fn filter(&self) -> Option<FileOutcome> {
@@ -289,38 +282,31 @@ impl View {
         let id = self.id;
         let search = self.search.text().to_string();
         let filter = self.filter();
-        let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let result = (|| -> anyhow::Result<Option<ReportPage>> {
-                let db = activity::open_reports(&library)?;
-                let Some(header) = activity::report_header(&db, id)? else {
-                    return Ok(None);
-                };
-                let mut rows = Vec::new();
-                let query = FileQuery {
-                    outcome: filter,
-                    search,
-                    page: Some((PAGE_SIZE + 1, offset)),
-                };
-                activity::for_each_file(&db, id, &query, |row| {
-                    rows.push(row);
-                    Ok(())
-                })?;
-                Ok(Some(ReportPage { header, rows }))
-            })();
-            let _ = sender.send(result);
-        });
+        let work = move || -> anyhow::Result<Option<ReportPage>> {
+            let db = activity::open_reports(&library)?;
+            let Some(header) = activity::report_header(&db, id)? else {
+                return Ok(None);
+            };
+            let mut rows = Vec::new();
+            let query = FileQuery {
+                outcome: filter,
+                search,
+                page: Some((PAGE_SIZE + 1, offset)),
+            };
+            activity::for_each_file(&db, id, &query, |row| {
+                rows.push(row);
+                Ok(())
+            })?;
+            Ok(Some(ReportPage { header, rows }))
+        };
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local(Duration::from_millis(40), move || {
+        crate::background_job::run(work, move |result| {
             let Some(view) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
+                return;
             };
             if view.generation.get() != generation {
-                return glib::ControlFlow::Break;
+                return;
             }
-            let Ok(result) = receiver.try_recv() else {
-                return glib::ControlFlow::Continue;
-            };
             match result {
                 Ok(Some(mut page)) => {
                     let header = &page.header;
@@ -364,7 +350,6 @@ impl View {
                     .summary
                     .set_text(&format!("Could not load report: {error}")),
             }
-            glib::ControlFlow::Break
         });
     }
 
@@ -445,44 +430,33 @@ impl View {
     fn copy_report(self: &Rc<Self>) {
         let library = self.library.clone();
         let id = self.id;
-        let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let result = (|| -> anyhow::Result<String> {
-                let db = activity::open_reports(&library)?;
-                let header = activity::report_header(&db, id)?
-                    .ok_or_else(|| anyhow::anyhow!("operation report is unavailable"))?;
-                let mut text = format!(
-                    "{} · {} · {} completed · {} failed\n",
-                    header.name,
-                    report_time(header.started_at),
-                    header.completed,
-                    header.failed
-                );
-                activity::for_each_file(&db, id, &FileQuery::default(), |row| {
-                    text.push_str(&format!(
-                        "{}\t{}\t{}\n",
-                        row.outcome.key(),
-                        row.path.display(),
-                        row.reason
-                    ));
-                    Ok(())
-                })?;
-                Ok(text)
-            })();
-            let _ = sender.send(result);
-        });
+        let work = move || -> anyhow::Result<String> {
+            let db = activity::open_reports(&library)?;
+            let header = activity::report_header(&db, id)?
+                .ok_or_else(|| anyhow::anyhow!("operation report is unavailable"))?;
+            let mut text = format!(
+                "{} · {} · {} completed · {} failed\n",
+                header.name,
+                report_time(header.started_at),
+                header.completed,
+                header.failed
+            );
+            activity::for_each_file(&db, id, &FileQuery::default(), |row| {
+                text.push_str(&format!(
+                    "{}\t{}\t{}\n",
+                    row.outcome.key(),
+                    row.path.display(),
+                    row.reason
+                ));
+                Ok(())
+            })?;
+            Ok(text)
+        };
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local(Duration::from_millis(40), move || {
-            let Some(view) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let Ok(result) = receiver.try_recv() else {
-                return glib::ControlFlow::Continue;
-            };
-            if let Ok(text) = result {
-                view.window.clipboard().set_text(&text);
-            }
-            glib::ControlFlow::Break
+        crate::background_job::run(work, move |result| match (weak.upgrade(), result) {
+            (Some(view), Ok(text)) => view.window.clipboard().set_text(&text),
+            (_, Err(error)) => eprintln!("Could not copy the operation report: {error}"),
+            (None, Ok(_)) => {}
         });
     }
 }

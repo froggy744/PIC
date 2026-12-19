@@ -66,8 +66,9 @@ pub fn is_neutral(recipe: &EditRecipe) -> bool {
         .all(off)
 }
 
-/// Why the GPU tone kernel cannot draw `recipe` exactly yet, or `None` when
-/// it can. The reason is the trace label of the editor's CPU fallback.
+/// Why the GPU tone kernel does not draw `recipe` exactly yet, or `None` when
+/// it does. The shader draws every setting: an inexact recipe can be shown
+/// during a drag. The reason is the trace label of the editor's CPU fallback.
 pub fn gpu_unsupported_reason(recipe: &EditRecipe) -> Option<&'static str> {
     let any_auto = recipe.auto_color || recipe.auto_contrast;
     // A filtered/cropped GPU histogram prepass exists, but does not yet match
@@ -75,32 +76,16 @@ pub fn gpu_unsupported_reason(recipe: &EditRecipe) -> Option<&'static str> {
     // CPU for creative looks and non-identity geometry until strict parity is
     // proven. Standalone/both autos on plain, uncropped photos are verified.
     let geometry_changes_pixels = !recipe.crop.is_full() || recipe.straighten.abs() >= 0.01;
-    if let Some(reason) = gpu_missing_reason(recipe) {
-        Some(reason)
-    } else if any_auto && recipe.filter != FilterPreset::None {
-        Some("auto_with_filter")
-    } else if any_auto && geometry_changes_pixels {
-        Some("auto_with_geometry")
-    } else {
-        None
-    }
-}
-
-/// What of `recipe` the shader does not draw at all. A recipe that is only
-/// inexact (see [`gpu_unsupported_reason`]) can still be shown during a drag.
-pub fn gpu_missing_reason(recipe: &EditRecipe) -> Option<&'static str> {
-    let any_auto = recipe.auto_color || recipe.auto_contrast;
     if recipe.auto_brightness {
         Some("auto_brightness")
     } else if recipe.auto_enhance {
         Some("auto_enhance")
     } else if any_auto && recipe.filter_amount < 1.0 {
-        // Shader Auto Colour/Contrast assumes 100% strength.
         Some("auto_with_partial_strength")
-    } else if recipe.smooth > 0.001 {
-        Some("smooth")
-    } else if recipe.vignette.abs() > 0.001 {
-        Some("vignette")
+    } else if any_auto && recipe.filter != FilterPreset::None {
+        Some("auto_with_filter")
+    } else if any_auto && geometry_changes_pixels {
+        Some("auto_with_geometry")
     } else {
         None
     }
@@ -146,6 +131,7 @@ pub fn with_glsl_constants(source: &str) -> String {
         super::tone_curve::MAX_POINTS
     ));
     shader.push_str(super::tone_curve::GLSL);
+    shader.push_str(super::auto_develop::GLSL);
     shader.push_str(&source[header_end..]);
     shader
 }
@@ -186,6 +172,8 @@ mod tests {
         assert_eq!(gpu_unsupported_reason(&recipe), None);
         recipe.clarity = 0.3;
         recipe.grain = 0.2;
+        recipe.smooth = 0.5;
+        recipe.vignette = -0.4;
         recipe.filter = FilterPreset::Noir;
         assert_eq!(
             gpu_unsupported_reason(&recipe),
@@ -194,8 +182,8 @@ mod tests {
         );
         recipe.auto_color = true;
         assert_eq!(gpu_unsupported_reason(&recipe), Some("auto_with_filter"));
-        recipe.smooth = 0.5;
-        assert_eq!(gpu_unsupported_reason(&recipe), Some("smooth"));
+        recipe.auto_enhance = true;
+        assert_eq!(gpu_unsupported_reason(&recipe), Some("auto_enhance"));
     }
 
     #[test]

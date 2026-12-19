@@ -390,6 +390,10 @@ impl GpuTone {
             && self.filter == FilterPreset::None
             && !self.auto_color
             && !self.auto_contrast
+            && !self.auto_brightness
+            && !self.auto_enhance
+            && self.smooth == 0.0
+            && self.vignette == 0.0
     }
 }
 
@@ -459,6 +463,28 @@ struct GpuTone {
     filter: FilterPreset,
     auto_color: bool,
     auto_contrast: bool,
+    auto_brightness: bool,
+    auto_enhance: bool,
+    legacy_auto_enhance: bool,
+    smooth: f32,
+    vignette: f32,
+}
+
+impl GpuTone {
+    /// Same threshold as the CPU kernel.
+    fn smooths(&self) -> bool {
+        self.smooth > 0.001
+    }
+}
+
+/// Auto Brightness and Auto Enhance for the photo on screen, estimated by the
+/// CPU kernel's own code from a small sample of it (`sample_before_auto`).
+#[derive(Clone, Copy, Default)]
+struct AutoPlans {
+    /// Statistics revision and the corrections it was estimated with.
+    key: Option<(u64, [bool; 5])>,
+    brightness: Option<super::render::AutoBrightness>,
+    enhance: Option<super::auto_develop::Plan>,
 }
 
 fn text_layer_content_key(layer: &super::model::TextLayerSpec, size: (i32, i32)) -> String {
@@ -654,6 +680,12 @@ struct GlObjects {
     stats_source_fbo: u32,
     stats_source_dimensions: (i32, i32),
     stats_source_revision: u64,
+    auto_plans: AutoPlans,
+    /// The photo between two effects that each read neighbouring pixels.
+    /// Photo-sized, so it exists only while Smooth is on.
+    stage_texture: u32,
+    stage_fbo: u32,
+    stage_dimensions: (i32, i32),
     overlay_program: u32,
     overlay_textures: Vec<(String, u32)>,
     overlay_revision: u64,
@@ -801,6 +833,8 @@ impl LiveGpuCanvas {
                         gl::DeleteTextures(1, &objects.histogram_texture);
                         gl::DeleteTextures(1, &objects.auto_contrast_params);
                         gl::DeleteTextures(1, &objects.stats_source_texture);
+                        gl::DeleteTextures(1, &objects.stage_texture);
+                        gl::DeleteFramebuffers(1, &objects.stage_fbo);
                         gl::DeleteFramebuffers(1, &objects.clarity_luma_fbo);
                         gl::DeleteFramebuffers(1, &objects.clarity_blur_fbo);
                         gl::DeleteFramebuffers(1, &objects.effect_luma_fbo);
@@ -959,6 +993,7 @@ impl LiveGpuCanvas {
                                 // Scratch targets may be reused across photos of the same size.
                                 objects.processed_dimensions = (0, 0);
                                 objects.stats_source_dimensions = (0, 0);
+                                objects.stage_dimensions = (0, 0);
                                 objects.clarity_dimensions = (0, 0);
                                 objects.effect_dimensions = (0, 0);
                                 objects.float_source = float_source;
@@ -1079,6 +1114,10 @@ impl LiveGpuCanvas {
                     uniform_1f(objects.program, "uSharpen", tone.sharpen);
                     uniform_1f(objects.program, "uClarity", tone.clarity);
                     uniform_1f(objects.program, "uGrain", tone.grain);
+                    uniform_1f(objects.program, "uSmooth", tone.smooth);
+                    uniform_1f(objects.program, "uVignette", tone.vignette);
+                    uniform_1i(objects.program, "uStageSource", 6);
+                    uniform_1i(objects.program, "uStagePass", 0);
                     uniform_1f(objects.program, "uBlackWhite", if tone.black_white { 1.0 } else { 0.0 });
                     uniform_1f(objects.program, "uSepia", if tone.sepia { 1.0 } else { 0.0 });
                     uniform_1f(objects.program, "uFilterAmount", tone.filter_amount);
@@ -1179,6 +1218,13 @@ impl LiveGpuCanvas {
                             gl::BindTexture(gl::TEXTURE_2D, objects.texture);
                         }
                     }
+                    if source.is_some() {
+                        apply_auto_plans(
+                            objects, &tone, output_width, output_height, stats_revision,
+                            view_width * device_scale, view_height * device_scale,
+                            physical_scale as f32,
+                        );
+                    }
                     if tone.clarity.abs() > 0.001 {
                         if source.is_some() {
                             draw_clarity_luminance(
@@ -1196,9 +1242,11 @@ impl LiveGpuCanvas {
                     uniform_1i(objects.program, "uClarityLuma", 1);
                     gl::ActiveTexture(gl::TEXTURE0);
                     gl::BindTexture(gl::TEXTURE_2D, objects.texture);
-                    let use_processed_source = gpu_uses_minification(physical_scale)
-                        && source.is_some()
-                        && !tone.is_neutral();
+                    // Smooth reads the neighbours of the finished tone, so it
+                    // needs the whole photo drawn first, at 1:1 too.
+                    let use_processed_source = source.is_some()
+                        && (tone.smooths()
+                            || (gpu_uses_minification(physical_scale) && !tone.is_neutral()));
                     if use_processed_source {
                         let output_dimensions = (output_width, output_height);
                         if objects.processed_source_revision != source_revision
@@ -1214,6 +1262,7 @@ impl LiveGpuCanvas {
                                 view_height * device_scale,
                                 view.scale,
                                 physical_scale as f32,
+                                tone.smooths(),
                             );
                             objects.processed_source_revision = source_revision;
                             objects.processed_tone_revision = tone_revision;
@@ -1684,6 +1733,11 @@ impl LiveGpuCanvas {
             filter: recipe.filter,
             auto_color: recipe.auto_color,
             auto_contrast: recipe.auto_contrast,
+            auto_brightness: recipe.auto_brightness,
+            auto_enhance: recipe.auto_enhance,
+            legacy_auto_enhance: recipe.legacy_auto_enhance,
+            smooth: recipe.smooth,
+            vignette: recipe.vignette,
         };
         let mut state = self.state.borrow_mut();
         if state.tone == next {
@@ -1866,6 +1920,10 @@ pub fn gpu_tone_supported(recipe: &EditRecipe) -> bool {
     super::tone::gpu_unsupported_reason(recipe).is_none()
 }
 
+fn has_auto(recipe: &EditRecipe) -> bool {
+    recipe.auto_color || recipe.auto_contrast || recipe.auto_brightness || recipe.auto_enhance
+}
+
 /// GPU Auto corrections are currently approved only for native 1:1 previews
 /// with identity library rotation. The statistics are computed from the full
 /// source, but the final mip filtering can differ from CPU preview rounding.
@@ -1877,8 +1935,7 @@ pub fn gpu_tone_supported_for_view(
     if !gpu_tone_supported(recipe) {
         return false;
     }
-    let has_auto = recipe.auto_color || recipe.auto_contrast;
-    !has_auto || (native_one_to_one && rotation.rem_euclid(360) == 0)
+    !has_auto(recipe) || (native_one_to_one && rotation.rem_euclid(360) == 0)
 }
 
 /// Whether the GPU draws the next preview. While a control is dragged it also
@@ -1890,13 +1947,12 @@ pub fn gpu_draws_preview(
     rotation: i32,
     dragging: bool,
 ) -> bool {
-    gpu_tone_supported_for_view(recipe, native_one_to_one, rotation)
-        || (dragging && super::tone::gpu_missing_reason(recipe).is_none())
+    gpu_tone_supported_for_view(recipe, native_one_to_one, rotation) || dragging
 }
 
 /// Whether a drag may have shown a draft, so its end must queue a preview.
 pub fn drag_shows_drafts(session: &super::model::EditSession) -> bool {
-    session.raw_stage().is_some() || session.recipe.auto_color || session.recipe.auto_contrast
+    session.raw_stage().is_some() || has_auto(&session.recipe)
 }
 
 pub fn gpu_base_recipe(recipe: &EditRecipe) -> EditRecipe {
@@ -1924,6 +1980,7 @@ pub fn gpu_base_recipe(recipe: &EditRecipe) -> EditRecipe {
     base.auto_color = false;
     base.auto_contrast = false;
     base.auto_brightness = false;
+    base.auto_enhance = false;
     // In LiveGPU mode geometry is applied directly to the RAW source texture.
     // Do not first straighten/crop it on the CPU and then reapply on the GPU.
     base.crop = CropRect::default();
@@ -2021,6 +2078,16 @@ uniform float uWhites;
 uniform float uBlacks;
 uniform float uSharpen;
 uniform float uGrain;
+uniform float uSmooth;
+uniform float uVignette;
+uniform sampler2D uStageSource;
+uniform int uStagePass;
+uniform int uAutoBrightness;
+uniform vec3 uAutoBrightnessPlan;
+uniform int uAutoSteps;
+uniform int uSampleStepX;
+uniform int uSampleStepY;
+uniform int uSampleColumns;
 uniform float uClarity;
 uniform sampler2D uClarityLuma;
 uniform int uClarityPrepass;
@@ -2084,7 +2151,29 @@ vec3 stageRgb(vec3 rgb) {
     vec3 c = clamp(rgb, 0.0, 1.0);
     return uFloatSource != 0 ? c : round(c * 255.0) / 255.0;
 }
-vec4 tonePixel(vec4 px) {
+// The pixel part of render::apply_auto_brightness; the plan is (gamma, fade
+// start, fade end), with an empty fade when it covers the whole range.
+vec3 autoBrightened(vec3 rgb) {
+    vec3 bytes = stageBytes(rgb * 255.0);
+    float y = luma(bytes) / 255.0;
+    if (y <= 0.0001) return rgb;
+    float mapped = pow(clamp(y, 0.0, 1.0), uAutoBrightnessPlan.x);
+    float weight = uAutoBrightnessPlan.z > uAutoBrightnessPlan.y
+        ? 1.0 - smoothMask(uAutoBrightnessPlan.y, uAutoBrightnessPlan.z, y) : 1.0;
+    float gain = clamp((y + (mapped - y) * weight) / y, 0.3, 3.0);
+    if (gain > 1.0) {
+        gain = 1.0 + 0.60 * (1.0 - exp(-(gain - 1.0) / 0.60));
+        float high = max(bytes.r, max(bytes.g, bytes.b));
+        float chroma = (high - min(bytes.r, min(bytes.g, bytes.b))) / high;
+        gain = 1.0 + (gain - 1.0) * (1.0 - 0.9 * smoothMask(0.45, 0.85, chroma));
+        gain = min(gain, max(253.0 / high, 1.0));
+    }
+    return stageBytes(clamp(bytes * gain, 0.0, 255.0)) / 255.0;
+}
+// The automatic corrections in CPU order: Colour, Contrast, Brightness,
+// Enhance. `steps` stops after that many, for the sample the next one is
+// estimated from.
+vec3 autoCorrected(vec4 px, int steps) {
     vec3 corrected = px.rgb;
     if (uAutoColor != 0 && px.a >= 16.0/255.0) {
         vec4 sums = texelFetch(uAutoColorStats, ivec2(0,0), 0);
@@ -2114,6 +2203,21 @@ vec4 tonePixel(vec4 px) {
                 corrected = stageBytes(clamp(correctedBytes * gain, 0.0, 255.0)) / 255.0;
             }
         }
+    }
+    if (uAutoBrightness != 0 && steps > 2 && px.a >= 16.0/255.0)
+        corrected = autoBrightened(corrected);
+    if (uAutoEnhance != 0 && steps > 3 && px.a >= 16.0/255.0)
+        corrected = autoEnhanced(corrected);
+    return corrected;
+}
+vec4 tonePixel(vec4 px) {
+    vec3 corrected = autoCorrected(px, 4);
+    // Partial strength blends all corrections together, in byte space like
+    // the CPU's blend_filter_amount.
+    if (uFilterAmount < 1.0) {
+        vec3 base = stageBytes(px.rgb * 255.0);
+        corrected = stageBytes(base + (stageBytes(corrected * 255.0) - base) *
+                               clamp(uFilterAmount, 0.0, 1.0)) / 255.0;
     }
     vec3 c = corrected * exp2(uExposure);
     if (abs(uFillLight) > 0.0001 || abs(uShadows) > 0.0001 ||
@@ -2330,8 +2434,41 @@ vec3 clarified(ivec2 coord) {
     float gain = clamp(target / max(y, 0.01), 0.25, 3.0);
     return stageRgb(base * gain);
 }
+// render::smooth_detail at full size, over the clarified photo in uStageSource.
+vec4 smoothed(ivec2 coord) {
+    vec4 px = texelFetch(uStageSource, coord, 0);
+    if (px.a < 16.0/255.0) return px;
+    ivec2 size = ivec2(uOutputSize);
+    vec3 bytes = stageBytes(px.rgb * 255.0);
+    float center = luma(bytes);
+    vec3 sum = bytes;
+    float total = 1.0;
+    for (int dy = -2; dy <= 2; ++dy) {
+        for (int dx = -2; dx <= 2; ++dx) {
+            ivec2 at = coord + ivec2(dx, dy);
+            if ((dx == 0 && dy == 0) || at.x < 0 || at.y < 0 || at.x >= size.x || at.y >= size.y)
+                continue;
+            vec4 other = texelFetch(uStageSource, at, 0);
+            if (other.a < 16.0/255.0) continue;
+            vec3 otherBytes = stageBytes(other.rgb * 255.0);
+            float range = abs(center - luma(otherBytes)) / 32.0;
+            float weight = 1.0 / (1.0 + range * range * range * range)
+                         / (1.0 + float(dx * dx + dy * dy));
+            sum += otherBytes * weight;
+            total += weight;
+        }
+    }
+    float strength = 1.0 - (1.0 - uSmooth) * (1.0 - uSmooth);
+    vec3 result = bytes + (sum / total - bytes) * strength;
+    return vec4(stageBytes(clamp(result, 0.0, 255.0)) / 255.0, px.a);
+}
+// What sharpening reads: the smoothed photo when Smooth is on.
+vec3 detailed(ivec2 coord) {
+    if (uStagePass != 3) return clarified(coord);
+    return texelFetch(uStageSource, clamp(coord, ivec2(0), ivec2(uOutputSize) - ivec2(1)), 0).rgb;
+}
 vec3 sharpened(ivec2 coord) {
-    vec3 center = clarified(coord);
+    vec3 center = detailed(coord);
     if (uSharpen <= 0.0001) return center;
     // Match render::sharpen_unsharp:
     // sigma=1.1, radius=ceil(3*sigma)=4, horizontal pass rounded to u8,
@@ -2347,7 +2484,7 @@ vec3 sharpened(ivec2 coord) {
     for (int y = -4; y <= 4; ++y) {
         precise vec3 horizontal = vec3(0.0);
         for (int x = -4; x <= 4; ++x) {
-            horizontal += clarified(coord + ivec2(x, y)) * kernel[x + 4];
+            horizontal += detailed(coord + ivec2(x, y)) * kernel[x + 4];
         }
         // CPU's horizontal scratch buffer is u8 between the two passes.
         if (uFloatSource == 0) horizontal = floor(clamp(horizontal, 0.0, 1.0) * 255.0 + 0.5) / 255.0;
@@ -2366,14 +2503,52 @@ vec3 grainPixel(ivec2 coord, vec3 rgb) {
     float noise = stableNoise(coord) * uGrain * min(uPhysicalScale, 1.0) * 0.24 * 255.0;
     return stageBytes(clamp(rgb * 255.0 + vec3(noise), 0.0, 255.0)) / 255.0;
 }
-vec3 processedPixel(ivec2 coord) {
-    return grainPixel(coord, sharpened(coord));
+// render::apply_vignette: the falloff follows the cropped photo's edges.
+vec3 vignetted(ivec2 coord, vec3 rgb) {
+    vec2 d = (vec2(coord) + vec2(0.5)) * 2.0 / uOutputSize - vec2(1.0);
+    float mask = smoothMask(0.15, 1.65, dot(d, d));
+    vec3 bytes = rgb * 255.0;
+    vec3 shaded = uVignette >= 0.0
+        ? bytes * (1.0 - uVignette * 0.7 * mask)
+        : bytes + (vec3(255.0) - bytes) * (-uVignette * 0.5 * mask);
+    return stageBytes(clamp(shaded, 0.0, 255.0)) / 255.0;
+}
+vec4 processedPixel(ivec2 coord, float alpha) {
+    vec3 rgb = grainPixel(coord, sharpened(coord));
+    if (abs(uVignette) > 0.001 && alpha >= 16.0/255.0) rgb = vignetted(coord, rgb);
+    return vec4(rgb, alpha);
+}
+bool onlyTone() {
+    return uSharpen <= 0.0001 && uGrain <= 0.001 && abs(uClarity) <= 0.001 &&
+           abs(uVignette) <= 0.001 && uNamedFilter < 0.5;
 }
 void main() {
     if (uProcessPass != 0) {
         ivec2 coord = ivec2(floor(gl_FragCoord.xy));
-        vec4 px = sampleTone(coord);
-        color = vec4(processedPixel(coord), px.a);
+        if (uStagePass == 2) {
+            color = smoothed(coord);
+            return;
+        }
+        float alpha = uStagePass == 3 ? texelFetch(uStageSource, coord, 0).a : sampleTone(coord).a;
+        color = uStagePass == 1 ? vec4(clarified(coord), alpha) : processedPixel(coord, alpha);
+        return;
+    }
+    if (uClarityPrepass == 4) {
+        // The sample an automatic correction is estimated from: a grid of
+        // photo pixels, or (no row step) every n-th pixel row after row.
+        ivec2 at = ivec2(gl_FragCoord.xy);
+        ivec2 size = ivec2(uOutputSize);
+        ivec2 coord = at * ivec2(uSampleStepX, uSampleStepY);
+        if (uSampleStepY == 0) {
+            int index = (at.y * uSampleColumns + at.x) * uSampleStepX;
+            coord = ivec2(index % size.x, index / size.x);
+        }
+        if (coord.x >= size.x || coord.y >= size.y) {
+            color = vec4(0.0);
+            return;
+        }
+        vec4 px = namedFilterPixel(geometryPixel(coord), coord);
+        color = vec4(autoCorrected(px, uAutoSteps), px.a);
         return;
     }
     if (uClarityPrepass != 0) {
@@ -2429,9 +2604,8 @@ void main() {
     if (uPhysicalScale < 1.0) {
         vec2 outputCoord = sourcePos - vec2(0.5);
         ivec2 coord = ivec2(floor(outputCoord));
-        if (uSharpen > 0.0001 || uGrain > 0.001 || abs(uClarity) > 0.001 || uNamedFilter >= 0.5) {
-            vec4 px = sampleTone(coord);
-            color = vec4(processedPixel(coord), px.a);
+        if (!onlyTone()) {
+            color = processedPixel(coord, sampleTone(coord).a);
             return;
         }
         vec4 px = geometryPixelLod(outputCoord, uMinificationLod);
@@ -2439,15 +2613,14 @@ void main() {
         color = tonePixel(px);
         return;
     }
-    if (uSharpen <= 0.0001 && uGrain <= 0.001 && abs(uClarity) <= 0.001 && uNamedFilter < 0.5) {
+    if (onlyTone()) {
         color = tonePixel(uGpuGeometryOn != 0
             ? geometryPixel(ivec2(floor(sourcePos)))
             : texture(uSource, sourcePos / uSourceSize));
         return;
     }
     ivec2 coord = ivec2(floor(sourcePos));
-    vec4 px = sampleTone(coord);
-    color = vec4(processedPixel(coord), px.a);
+    color = processedPixel(coord, sampleTone(coord).a);
 }"#,
         ),
     )?;
@@ -2812,6 +2985,10 @@ void main() {
         stats_source_fbo: 0,
         stats_source_dimensions: (0, 0),
         stats_source_revision: 0,
+        auto_plans: AutoPlans::default(),
+        stage_texture: 0,
+        stage_fbo: 0,
+        stage_dimensions: (0, 0),
         overlay_program,
         overlay_textures: Vec::new(),
         overlay_revision: 0,
@@ -2849,6 +3026,7 @@ unsafe fn render_processed_source(
     viewport_height: i32,
     view_scale: f32,
     physical_scale: f32,
+    smooth: bool,
 ) {
     let mut previous_framebuffer = 0;
     gl::GetIntegerv(gl::FRAMEBUFFER_BINDING, &mut previous_framebuffer);
@@ -2903,12 +3081,23 @@ unsafe fn render_processed_source(
     // reduces its variance at Fit rather than scaling screen-space noise.
     uniform_1f(objects.program, "uScale", 1.0);
     uniform_1f(objects.program, "uPhysicalScale", 1.0);
+    if smooth {
+        draw_smooth_stages(objects, width, height);
+    } else if objects.stage_texture != 0 {
+        gl::DeleteTextures(1, &objects.stage_texture);
+        gl::DeleteFramebuffers(1, &objects.stage_fbo);
+        objects.stage_texture = 0;
+        objects.stage_fbo = 0;
+        objects.stage_dimensions = (0, 0);
+    }
     // The source sampler remains on unit 0. Unbind the target from its regular
     // sampler unit during the FBO pass to avoid a texture feedback loop.
+    gl::ActiveTexture(gl::TEXTURE5);
     gl::BindTexture(gl::TEXTURE_2D, 0);
     gl::ActiveTexture(gl::TEXTURE0);
     gl::DrawArrays(gl::TRIANGLES, 0, 3);
     uniform_1i(objects.program, "uProcessPass", 0);
+    uniform_1i(objects.program, "uStagePass", 0);
     uniform_1f(
         objects.program,
         "uMinificationLod",
@@ -2931,6 +3120,241 @@ unsafe fn render_processed_source(
     gl::Viewport(0, 0, viewport_width, viewport_height);
     gl::ActiveTexture(gl::TEXTURE0);
     gl::BindTexture(gl::TEXTURE_2D, objects.texture);
+}
+
+/// The passes before the last one when Smooth is on: the photo up to Clarity
+/// into the processed texture, then that smoothed into the stage texture,
+/// which the last pass sharpens from. One shader pass would repeat Smooth's
+/// 25 reads for each of sharpening's 81. The processed framebuffer is bound
+/// on entry and on return.
+unsafe fn draw_smooth_stages(objects: &mut GlObjects, width: i32, height: i32) {
+    gl::ActiveTexture(gl::TEXTURE6);
+    if objects.stage_texture == 0 {
+        gl::GenTextures(1, &mut objects.stage_texture);
+        gl::GenFramebuffers(1, &mut objects.stage_fbo);
+    }
+    if objects.stage_dimensions != (width, height) {
+        gl::BindTexture(gl::TEXTURE_2D, objects.stage_texture);
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST as i32);
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST as i32);
+        gl::TexImage2D(
+            gl::TEXTURE_2D,
+            0,
+            (if objects.float_source {
+                gl::RGBA16F
+            } else {
+                gl::RGBA8
+            }) as i32,
+            width,
+            height,
+            0,
+            gl::RGBA,
+            gl::UNSIGNED_BYTE,
+            std::ptr::null(),
+        );
+        gl::BindFramebuffer(gl::FRAMEBUFFER, objects.stage_fbo);
+        gl::FramebufferTexture2D(
+            gl::FRAMEBUFFER,
+            gl::COLOR_ATTACHMENT0,
+            gl::TEXTURE_2D,
+            objects.stage_texture,
+            0,
+        );
+        gl::BindFramebuffer(gl::FRAMEBUFFER, objects.processed_fbo);
+        objects.stage_dimensions = (width, height);
+    }
+    // Neither pass may sample the texture it draws into.
+    gl::BindTexture(gl::TEXTURE_2D, 0);
+    gl::ActiveTexture(gl::TEXTURE5);
+    gl::BindTexture(gl::TEXTURE_2D, 0);
+    uniform_1i(objects.program, "uStagePass", 1);
+    gl::DrawArrays(gl::TRIANGLES, 0, 3);
+
+    gl::BindFramebuffer(gl::FRAMEBUFFER, objects.stage_fbo);
+    gl::ActiveTexture(gl::TEXTURE6);
+    gl::BindTexture(gl::TEXTURE_2D, objects.processed_texture);
+    // Its smaller levels are stale or missing until the last pass is done.
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAX_LEVEL, 0);
+    uniform_1i(objects.program, "uStagePass", 2);
+    gl::DrawArrays(gl::TRIANGLES, 0, 3);
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAX_LEVEL, 1000);
+
+    gl::BindFramebuffer(gl::FRAMEBUFFER, objects.processed_fbo);
+    gl::BindTexture(gl::TEXTURE_2D, objects.stage_texture);
+    uniform_1i(objects.program, "uStagePass", 3);
+}
+
+/// Set the shader's Auto Brightness and Auto Enhance. Each is estimated when
+/// the photo, its crop or filter, or the corrections before it change: never
+/// while only a tone slider or curve moves.
+unsafe fn apply_auto_plans(
+    objects: &mut GlObjects,
+    tone: &GpuTone,
+    width: i32,
+    height: i32,
+    stats_revision: u64,
+    viewport_width: i32,
+    viewport_height: i32,
+    physical_scale: f32,
+) {
+    uniform_1i(objects.program, "uAutoBrightness", 0);
+    uniform_1i(objects.program, "uAutoEnhance", 0);
+    if !tone.auto_brightness && !tone.auto_enhance {
+        return;
+    }
+    let key = Some((
+        stats_revision,
+        [
+            tone.auto_color,
+            tone.auto_contrast,
+            tone.auto_brightness,
+            tone.auto_enhance,
+            tone.legacy_auto_enhance,
+        ],
+    ));
+    let stale = objects.auto_plans.key != key;
+    if stale {
+        objects.auto_plans = AutoPlans {
+            key,
+            ..Default::default()
+        };
+        // Like the full-size photo, whatever the zoom.
+        uniform_1f(objects.program, "uPhysicalScale", 1.0);
+    }
+    if stale && tone.auto_brightness {
+        let step = super::render::auto_brightness_step(width as u32, height as u32);
+        let count = (width as usize * height as usize).div_ceil(step);
+        let columns = count.min(1024);
+        let pixels = sample_before_auto(
+            objects,
+            2,
+            (columns as i32, count.div_ceil(columns) as i32),
+            (step as i32, 0),
+        );
+        objects.auto_plans.brightness =
+            super::render::auto_brightness_plan(pixels.into_iter().take(count));
+    }
+    if let Some(plan) = objects.auto_plans.brightness {
+        let (start, end) = plan.shadow_range.unwrap_or_default();
+        uniform_1i(objects.program, "uAutoBrightness", 1);
+        uniform_3f(
+            objects.program,
+            "uAutoBrightnessPlan",
+            plan.gamma,
+            start,
+            end,
+        );
+    }
+    if stale && tone.auto_enhance {
+        let size = (width as usize, height as usize);
+        let (across, down) = super::auto_develop::sample_steps(size.0, size.1);
+        let columns = size.0.div_ceil(across);
+        let pixels = sample_before_auto(
+            objects,
+            3,
+            (columns as i32, size.1.div_ceil(down) as i32),
+            (across as i32, down as i32),
+        );
+        objects.auto_plans.enhance = super::auto_develop::enhance_plan(
+            size,
+            |x, y| pixels[y / down * columns + x / across],
+            tone.legacy_auto_enhance,
+        );
+    }
+    if let Some(plan) = objects.auto_plans.enhance {
+        let [r, g, b] = plan.wb;
+        uniform_1i(objects.program, "uAutoEnhance", 1);
+        gl::Uniform4f(
+            uniform_location(objects.program, "uEnhanceWb"),
+            r,
+            g,
+            b,
+            f32::from(u8::from(plan.portrait_guard)),
+        );
+        gl::Uniform4f(
+            uniform_location(objects.program, "uEnhanceTone"),
+            plan.exposure,
+            plan.shadow_lift,
+            plan.backlight,
+            plan.contrast,
+        );
+    }
+    if stale {
+        gl::Viewport(0, 0, viewport_width, viewport_height);
+        uniform_1f(objects.program, "uPhysicalScale", physical_scale);
+    }
+}
+
+/// Read back a small sample of the photo after its filter and the first
+/// `steps` automatic corrections, on the 0–255 scale. See `uClarityPrepass`
+/// 4 in the shader for `step`. Leaves the viewport at the sample's size.
+unsafe fn sample_before_auto(
+    objects: &GlObjects,
+    steps: i32,
+    (columns, rows): (i32, i32),
+    step: (i32, i32),
+) -> Vec<[f32; 4]> {
+    let started = Instant::now();
+    let mut previous_fbo = 0;
+    gl::GetIntegerv(gl::FRAMEBUFFER_BINDING, &mut previous_fbo);
+    let (mut texture, mut fbo) = (0, 0);
+    gl::GenTextures(1, &mut texture);
+    gl::GenFramebuffers(1, &mut fbo);
+    gl::ActiveTexture(gl::TEXTURE0);
+    gl::BindTexture(gl::TEXTURE_2D, texture);
+    gl::TexImage2D(
+        gl::TEXTURE_2D,
+        0,
+        gl::RGBA32F as i32,
+        columns,
+        rows,
+        0,
+        gl::RGBA,
+        gl::FLOAT,
+        std::ptr::null(),
+    );
+    gl::BindFramebuffer(gl::FRAMEBUFFER, fbo);
+    gl::FramebufferTexture2D(
+        gl::FRAMEBUFFER,
+        gl::COLOR_ATTACHMENT0,
+        gl::TEXTURE_2D,
+        texture,
+        0,
+    );
+    gl::BindTexture(gl::TEXTURE_2D, objects.texture);
+    gl::Viewport(0, 0, columns, rows);
+    uniform_1i(objects.program, "uClarityPrepass", 4);
+    uniform_1i(objects.program, "uAutoSteps", steps);
+    uniform_1i(objects.program, "uSampleColumns", columns);
+    uniform_1i(objects.program, "uSampleStepX", step.0);
+    uniform_1i(objects.program, "uSampleStepY", step.1);
+    gl::DrawArrays(gl::TRIANGLES, 0, 3);
+    let mut pixels = vec![[0.0f32; 4]; columns as usize * rows as usize];
+    gl::ReadPixels(
+        0,
+        0,
+        columns,
+        rows,
+        gl::RGBA,
+        gl::FLOAT,
+        pixels.as_mut_ptr().cast(),
+    );
+    uniform_1i(objects.program, "uClarityPrepass", 0);
+    gl::BindFramebuffer(gl::FRAMEBUFFER, previous_fbo as u32);
+    gl::DeleteFramebuffers(1, &fbo);
+    gl::DeleteTextures(1, &texture);
+    let float_source = objects.float_source;
+    for channel in pixels.iter_mut().flatten() {
+        *channel *= 255.0;
+        if !float_source {
+            *channel = channel.round();
+        }
+    }
+    trace_gpu(format_args!(
+        "auto_sample dimensions={columns}x{rows} elapsed_ms={:.3}",
+        started.elapsed().as_secs_f64() * 1000.0
+    ));
+    pixels
 }
 
 /// Draw independently textured layers over the completed tone/filter image.
@@ -4129,6 +4553,31 @@ mod tests {
                 },
             ),
             (
+                "drag draft autos",
+                EditRecipe {
+                    auto_brightness: true,
+                    auto_enhance: true,
+                    ..base.clone()
+                },
+            ),
+            (
+                "smooth+sharpen+vignette",
+                EditRecipe {
+                    smooth: 0.6,
+                    sharpen: 0.5,
+                    clarity: 0.3,
+                    vignette: 0.6,
+                    ..tone.clone()
+                },
+            ),
+            (
+                "light vignette",
+                EditRecipe {
+                    vignette: -0.6,
+                    ..base.clone()
+                },
+            ),
+            (
                 "RAW Auto",
                 crate::develop::raw_auto::suggest(&frame).unwrap().unwrap(),
             ),
@@ -4160,7 +4609,7 @@ mod tests {
         ];
         for (name, recipe) in cases {
             assert!(
-                gpu_draws_preview(&recipe, true, 0, name == "drag draft"),
+                gpu_draws_preview(&recipe, true, 0, name.starts_with("drag draft")),
                 "{name} must run on the GPU"
             );
             assert!(canvas.has_source_for("fixture.nef", 0, &recipe), "{name}");
@@ -4212,6 +4661,223 @@ mod tests {
             );
         }
         window.close();
+    }
+
+    /// Fine texture, hard edges, a colour cast, dark and bright areas.
+    fn textured_photo(width: u32, height: u32, base: f32, range: f32) -> image::RgbaImage {
+        image::RgbaImage::from_fn(width, height, |x, y| {
+            let ramp = (x as f32 / width as f32).powf(1.6) * range;
+            let texture = ((x * 7 + y * 13) % 17) as f32 - 8.0;
+            let edge = if (x / 30 + y / 20) % 5 == 0 {
+                30.0
+            } else {
+                0.0
+            };
+            let value = base + ramp + texture + edge;
+            image::Rgba([value * 1.06, value, value * 0.9, 255.0].map(|v| v as u8))
+        })
+    }
+
+    /// The largest GPU/CPU difference of every recipe at 1:1 and at half
+    /// size, where the CPU frame is reduced with the 2x2 box the shader uses.
+    /// Clarity with Sharpen may differ by 3 levels, with or without Smooth,
+    /// and so may an Auto correction on top of a filter's rounding.
+    fn check_against_cpu(photos: &[(&str, image::RgbaImage)], cases: &[(&str, EditRecipe)]) {
+        gtk::init().unwrap();
+        let (width, height) = photos[0].1.dimensions();
+        let canvas = LiveGpuCanvas::new();
+        canvas
+            .widget()
+            .set_size_request(width as i32, height as i32);
+        let window = gtk::Window::new();
+        window.set_default_size(width as i32, height as i32);
+        window.set_child(Some(&canvas.widget()));
+        window.present();
+        let mut failures = Vec::new();
+        for (photo, source) in photos {
+            canvas.set_source(
+                &format!("test://{photo}"),
+                0,
+                &EditRecipe::default(),
+                width as i32,
+                height as i32,
+                glib::Bytes::from_owned(source.clone().into_raw()),
+            );
+            for (name, recipe) in cases {
+                let cpu = super::super::render::apply_recipe(source.clone(), recipe);
+                canvas.set_recipe(recipe);
+                canvas.set_untransformed_geometry(recipe);
+                for factor in [1u32, 2] {
+                    let area = factor * factor;
+                    let expected = image::RgbaImage::from_fn(
+                        cpu.width() / factor,
+                        cpu.height() / factor,
+                        |x, y| {
+                            let mut sum = [area / 2; 4];
+                            for i in 0..area {
+                                let at = (x * factor + i % factor, y * factor + i / factor);
+                                let pixel = cpu.get_pixel(at.0, at.1);
+                                sum = [0, 1, 2, 3].map(|c| sum[c] + u32::from(pixel[c]));
+                            }
+                            image::Rgba(sum.map(|v| (v / area) as u8))
+                        },
+                    );
+                    let scale = 1.0 / f64::from(factor);
+                    canvas.set_view(0.0, 0.0, width as f64, height as f64, scale, 0.0, 0.0);
+                    canvas.request_readback();
+                    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+                    let pixels = loop {
+                        if let Some(pixels) = canvas.take_readback() {
+                            break pixels;
+                        }
+                        let failure = canvas.state.borrow().failure.clone();
+                        assert!(Instant::now() < deadline, "GL draw timed out: {failure:?}");
+                        glib::MainContext::default().iteration(false);
+                    };
+                    assert_eq!(
+                        pixels.len(),
+                        (width * height * 4) as usize,
+                        "run at device scale 1"
+                    );
+                    let (mut max, mut sum) = (0u8, 0u64);
+                    for (x, y, pixel) in expected.enumerate_pixels() {
+                        let at = (((height - 1 - y) * width + x) * 4) as usize;
+                        for c in 0..3 {
+                            let delta = pixels[at + c].abs_diff(pixel[c]);
+                            max = max.max(delta);
+                            sum += u64::from(delta);
+                        }
+                    }
+                    let mean = sum as f64 / (expected.len() as f64 * 0.75);
+                    let line = format!(
+                        "{photo} / {name} 1:{factor}: max {max}, mean {mean:.4}, edited {}",
+                        cpu != *source
+                    );
+                    eprintln!("detail/auto parity {line}");
+                    let combined = recipe.clarity != 0.0 || recipe.filter != FilterPreset::None;
+                    let (limit, mean_limit) = if combined { (3, 0.6) } else { (1, 0.5) };
+                    if max > limit || mean >= mean_limit {
+                        failures.push(line);
+                    }
+                }
+            }
+        }
+        window.close();
+        assert!(failures.is_empty(), "GPU and CPU differ: {failures:#?}");
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display and working OpenGL; run under xvfb-run"]
+    fn smooth_and_vignette_match_the_cpu() {
+        let smooth = EditRecipe {
+            smooth: 0.7,
+            ..Default::default()
+        };
+        let detail = EditRecipe {
+            sharpen: 0.6,
+            clarity: 0.4,
+            grain: 0.4,
+            ..Default::default()
+        };
+        let mut cropped = EditRecipe {
+            vignette: -0.5,
+            ..smooth.clone()
+        };
+        cropped.crop.left = 0.2;
+        cropped.crop.bottom = 0.9;
+        let cases = [
+            ("smooth", smooth.clone()),
+            (
+                "full smooth",
+                EditRecipe {
+                    smooth: 1.0,
+                    ..Default::default()
+                },
+            ),
+            (
+                "smooth+sharpen",
+                EditRecipe {
+                    sharpen: 0.6,
+                    ..smooth.clone()
+                },
+            ),
+            (
+                "vignette",
+                EditRecipe {
+                    vignette: 0.8,
+                    ..Default::default()
+                },
+            ),
+            ("light vignette, cropped, smooth", cropped),
+            ("sharpen+clarity+grain (control)", detail.clone()),
+            (
+                "all detail",
+                EditRecipe {
+                    smooth: 0.7,
+                    vignette: 0.5,
+                    ..detail
+                },
+            ),
+        ];
+        check_against_cpu(&[("detail", textured_photo(240, 160, 40.0, 210.0))], &cases);
+    }
+
+    /// On photos large enough that the estimates skip pixels. None sits on one
+    /// of Auto Enhance's on/off thresholds: there the one-level rounding
+    /// difference of a filter can switch a whole correction.
+    #[test]
+    #[ignore = "requires a GTK display and working OpenGL; run under xvfb-run"]
+    fn auto_brightness_and_enhance_match_the_cpu() {
+        let brightness = EditRecipe {
+            auto_brightness: true,
+            ..Default::default()
+        };
+        let enhance = EditRecipe {
+            auto_enhance: true,
+            ..Default::default()
+        };
+        let mut cropped = EditRecipe {
+            auto_enhance: true,
+            ..brightness.clone()
+        };
+        cropped.crop.left = 0.2;
+        cropped.crop.bottom = 0.9;
+        let cases = [
+            ("brightness", brightness.clone()),
+            (
+                "brightness 40%",
+                EditRecipe {
+                    filter_amount: 0.4,
+                    ..brightness
+                },
+            ),
+            ("enhance", enhance.clone()),
+            (
+                "enhance 50% + Valencia",
+                EditRecipe {
+                    filter: FilterPreset::Valencia,
+                    filter_amount: 0.5,
+                    ..enhance.clone()
+                },
+            ),
+            (
+                "every auto",
+                EditRecipe {
+                    auto_color: true,
+                    auto_contrast: true,
+                    auto_brightness: true,
+                    ..enhance
+                },
+            ),
+            ("cropped", cropped),
+        ];
+        let photos = [
+            ("dark", 14.0, 100.0),
+            ("backlit", 40.0, 210.0),
+            ("bright", 175.0, 50.0),
+        ]
+        .map(|(name, base, range)| (name, textured_photo(800, 640, base, range)));
+        check_against_cpu(&photos, &cases);
     }
 
     #[test]
@@ -4374,10 +5040,13 @@ mod tests {
             !gpu_draws_preview(&recipe, false, 90, false),
             "exact on release"
         );
-        recipe.vignette = 0.5;
+        recipe = EditRecipe::default();
+        recipe.auto_enhance = true;
+        assert!(gpu_draws_preview(&recipe, false, 90, true));
+        assert!(!gpu_draws_preview(&recipe, false, 90, false));
         assert!(
-            !gpu_draws_preview(&recipe, false, 90, true),
-            "the shader has no vignette"
+            drag_shows_drafts(&super::super::model::EditSession::new(recipe)),
+            "the release must queue the exact frame"
         );
     }
 
@@ -4440,6 +5109,7 @@ mod tests {
         recipe.vibrance = 0.4;
         recipe.tint = -0.2;
         recipe.vignette = -0.3;
+        recipe.auto_enhance = true;
         recipe.crop.left = 0.1;
         let base = gpu_base_recipe(&recipe);
         assert_eq!(base.exposure, 0.0);
@@ -4465,6 +5135,7 @@ mod tests {
         assert!(!base.auto_color);
         assert!(!base.auto_contrast);
         assert!(!base.auto_brightness);
+        assert!(!base.auto_enhance);
         assert_eq!(base.crop, CropRect::default());
         assert_eq!(base.straighten, 0.0);
     }
@@ -4478,13 +5149,12 @@ mod tests {
         endpoint_adjustments.blacks = -0.4;
         assert!(gpu_tone_supported(&endpoint_adjustments));
         endpoint_adjustments.smooth = 0.4;
-        assert!(!gpu_tone_supported(&endpoint_adjustments));
-        endpoint_adjustments.smooth = 0.0;
+        assert!(gpu_tone_supported(&endpoint_adjustments));
         endpoint_adjustments.vibrance = 0.3;
         endpoint_adjustments.tint = -0.2;
         assert!(gpu_tone_supported(&endpoint_adjustments));
         endpoint_adjustments.vignette = 0.4;
-        assert!(!gpu_tone_supported(&endpoint_adjustments));
+        assert!(gpu_tone_supported(&endpoint_adjustments));
         let mut sharpened = recipe.clone();
         sharpened.sharpen = 0.35;
         assert!(gpu_tone_supported(&sharpened));

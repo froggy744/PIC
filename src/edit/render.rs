@@ -1529,32 +1529,36 @@ where
     });
 }
 
-/// Lift underexposed frames, or just their shadows when the background is
-/// already bright. The lower decile finds dark detail and the median decides
-/// whether the rest of the frame needs brightening too.
-fn apply_auto_brightness<T: ToneSample>(image: &mut ToneImage<T>)
-where
-    Rgba<T>: image::Pixel<Subpixel = T>,
-{
+/// Auto Brightness for one photo: a gamma, and the luminance range over which
+/// it fades out (`None`: the whole range).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct AutoBrightness {
+    pub(super) gamma: f32,
+    pub(super) shadow_range: Option<(f32, f32)>,
+}
+
+/// Auto Brightness reads every n-th pixel of the photo, row after row.
+pub(super) fn auto_brightness_step(width: u32, height: u32) -> usize {
+    ((width as u64 * height as u64) / 250_000).max(1) as usize
+}
+
+/// `pixels` are the sampled pixels on the 0–255 scale. `None`: leave the
+/// photo as it is.
+pub(super) fn auto_brightness_plan(
+    pixels: impl Iterator<Item = [f32; 4]>,
+) -> Option<AutoBrightness> {
     let mut histogram = [0u64; 256];
-    let step = ((image.width() as u64 * image.height() as u64) / 250_000).max(1) as usize;
     let mut samples = 0u64;
-    for pixel in image.pixels().step_by(step) {
-        if pixel[3].byte_scale() < 16.0 {
+    for [r, g, b, alpha] in pixels {
+        if alpha < 16.0 {
             continue;
         }
-        let bucket = rgb_luma(
-            pixel[0].byte_scale(),
-            pixel[1].byte_scale(),
-            pixel[2].byte_scale(),
-        )
-        .round()
-        .clamp(0.0, 255.0) as usize;
+        let bucket = rgb_luma(r, g, b).round().clamp(0.0, 255.0) as usize;
         histogram[bucket] += 1;
         samples += 1;
     }
     if samples < 4 {
-        return;
+        return None;
     }
     let mut cumulative = 0u64;
     let mut shadow = 0usize;
@@ -1597,7 +1601,7 @@ where
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!("PIC_EDIT_AUTO brightness skipped=balanced shadow={shadow:.3} median={median:.3} samples={samples}");
         }
-        return;
+        return None;
     };
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
@@ -1605,6 +1609,32 @@ where
             shadow_range.is_some()
         );
     }
+    Some(AutoBrightness {
+        gamma,
+        shadow_range,
+    })
+}
+
+/// Lift underexposed frames, or just their shadows when the background is
+/// already bright. The lower decile finds dark detail and the median decides
+/// whether the rest of the frame needs brightening too.
+/// `autoBrightened` in `live_gpu` is the shader's copy of the pixel part.
+fn apply_auto_brightness<T: ToneSample>(image: &mut ToneImage<T>)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
+    let step = auto_brightness_step(image.width(), image.height());
+    let sampled = image
+        .pixels()
+        .step_by(step)
+        .map(|pixel| pixel.0.map(|channel| channel.byte_scale()));
+    let Some(AutoBrightness {
+        gamma,
+        shadow_range,
+    }) = auto_brightness_plan(sampled)
+    else {
+        return;
+    };
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
         if pixel[3].byte_scale() < 16.0 {
             return;

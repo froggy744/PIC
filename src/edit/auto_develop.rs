@@ -97,14 +97,65 @@ struct Analysis {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Plan {
-    wb: [f32; 3],
-    exposure: f32,
-    shadow_lift: f32,
-    backlight: f32,
-    contrast: f32,
-    portrait_guard: bool,
+pub(super) struct Plan {
+    pub(super) wb: [f32; 3],
+    pub(super) exposure: f32,
+    pub(super) shadow_lift: f32,
+    pub(super) backlight: f32,
+    pub(super) contrast: f32,
+    pub(super) portrait_guard: bool,
 }
+
+/// [`map_luminance`] and the per-pixel part of [`apply_version`] for the live
+/// preview's shader. The plan itself is always estimated here, in Rust.
+/// `uEnhanceWb` holds the gains and the portrait guard, `uEnhanceTone` the
+/// exposure, shadow lift, backlight and contrast.
+pub(super) const GLSL: &str = r#"
+float luma(vec3 c);
+float smoothMask(float low, float high, float value);
+vec3 stageRgb(vec3 rgb);
+uniform int uAutoEnhance;
+uniform vec4 uEnhanceWb;
+uniform vec4 uEnhanceTone;
+bool enhanceSkinTone(vec3 c) {
+    float y = (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255.0;
+    if (y < 0.18 || y > 0.70) return false;
+    float cb = 128.0 - 0.168736 * c.r - 0.331264 * c.g + 0.5 * c.b;
+    float cr = 128.0 + 0.5 * c.r - 0.418688 * c.g - 0.081312 * c.b;
+    return cb >= 77.0 && cb <= 127.0 && cr >= 133.0 && cr <= 173.0;
+}
+float enhanceLuminance(float y, vec4 plan) {
+    float mapped = y;
+    if (plan.x > 1.0)
+        mapped += y * (plan.x - 1.0) * (1.0 - smoothMask(0.55, 0.95, y));
+    if (plan.y > 0.0)
+        mapped += plan.y * smoothMask(0.01, 0.10, y) * (1.0 - smoothMask(0.22, 0.36, y));
+    if (plan.z > 0.0 && y < 0.39) {
+        float fade = 1.0 - y / 0.39;
+        mapped = max(mapped, y + plan.z * smoothMask(0.01, 0.055, y) * y * fade * fade * fade);
+    }
+    if (plan.w > 0.0)
+        mapped += plan.w * 4.0 * (mapped - 0.5) * mapped * (1.0 - mapped);
+    if (plan.y > 0.0) mapped = max(mapped, y);
+    return clamp(mapped, 0.0, 1.0);
+}
+vec3 autoEnhanced(vec3 src) {
+    float y = luma(src);
+    if (y < 0.000001) return src;
+    float wbFade = smoothMask(0.04, 0.16, y) * (1.0 - smoothMask(0.84, 0.99, y));
+    vec3 rgb = src * (vec3(1.0) + (uEnhanceWb.rgb - vec3(1.0)) * wbFade);
+    rgb *= y / max(luma(rgb), 0.000001);
+    vec4 plan = uEnhanceTone;
+    if (uEnhanceWb.a > 0.5 && enhanceSkinTone(src * 255.0)) {
+        plan.x = 1.0 + (plan.x - 1.0) * 0.25;
+        plan.y *= 0.15;
+        plan.w *= 0.25;
+    }
+    float gain = min(enhanceLuminance(y, plan) / y,
+                     1.0 / max(max(rgb.r, max(rgb.g, rgb.b)), 0.000001));
+    return stageRgb(rgb * gain);
+}
+"#;
 
 #[inline]
 fn luma(rgb: [f32; 3]) -> f32 {
@@ -144,21 +195,21 @@ fn percentile(histogram: &[u64; HIST_BINS], total: u64, fraction: f32) -> f32 {
     1.0
 }
 
+/// Pixels between two samples of the analysis grid, across and down.
+/// Sample across BOTH axes. A flat stride can repeatedly sample just
+/// one column of a tiled/cropped photograph and badly bias auto tone.
+pub(super) fn sample_steps(width: usize, height: usize) -> (usize, usize) {
+    ((width / 384).max(1), (height / 288).max(1))
+}
+
 impl Analysis {
-    fn measure<T: ToneSample>(image: &ToneImage<T>) -> Option<Self>
-    where
-        Rgba<T>: image::Pixel<Subpixel = T>,
-    {
-        let width = image.width() as usize;
-        let height = image.height() as usize;
+    /// `at(x, y)` is the photo's RGBA on the 0–255 scale; only the pixels of
+    /// the [`sample_steps`] grid are read.
+    fn measure(width: usize, height: usize, at: impl Fn(usize, usize) -> [f32; 4]) -> Option<Self> {
         if width == 0 || height == 0 {
             return None;
         }
-        // Sample across BOTH axes. A flat stride can repeatedly sample just
-        // one column of a tiled/cropped photograph and badly bias auto tone.
-        let sx = (width / 384).max(1);
-        let sy = (height / 288).max(1);
-        let data = image.as_raw();
+        let (sx, sy) = sample_steps(width, height);
         let mut hist = [0_u64; HIST_BINS];
         let mut count = 0_u64;
         let mut regions = [Region::default(); GRID_X * GRID_Y];
@@ -167,15 +218,11 @@ impl Analysis {
         let mut skin_samples = 0_u64;
         for y in (0..height).step_by(sy) {
             for x in (0..width).step_by(sx) {
-                let i = (y * width + x) * 4;
-                if data[i + 3].byte_scale() < 16.0 {
+                let [r, g, b, alpha] = at(x, y);
+                if alpha < 16.0 {
                     continue;
                 }
-                let rgb = [
-                    data[i].byte_scale(),
-                    data[i + 1].byte_scale(),
-                    data[i + 2].byte_scale(),
-                ];
+                let rgb = [r, g, b];
                 let lum = luma(rgb) / 255.0;
                 hist[(lum * 255.0).round().clamp(0.0, 255.0) as usize] += 1;
                 count += 1;
@@ -377,9 +424,45 @@ fn apply_version<T: ToneSample>(
     if !(color || contrast || brightness) {
         return;
     }
-    let Some(stats) = Analysis::measure(image) else {
+    let size = (image.width() as usize, image.height() as usize);
+    let at = pixel_reader(image);
+    let Some(plan) = plan_version(size, at, color, contrast, brightness, recover_backlight) else {
         return;
     };
+    apply_plan(image, plan);
+}
+
+/// The `at` of [`Analysis::measure`] for an image in memory.
+fn pixel_reader<T: ToneSample>(image: &ToneImage<T>) -> impl Fn(usize, usize) -> [f32; 4] + '_
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
+    let (width, data) = (image.width() as usize, image.as_raw());
+    move |x, y| {
+        let i = (y * width + x) * 4;
+        [0, 1, 2, 3].map(|c| data[i + c].byte_scale())
+    }
+}
+
+/// What [`enhance`] will do to a photo of `size`; see [`Analysis::measure`]
+/// for `at`.
+pub(super) fn enhance_plan(
+    size: (usize, usize),
+    at: impl Fn(usize, usize) -> [f32; 4],
+    legacy: bool,
+) -> Option<Plan> {
+    plan_version(size, at, true, true, true, !legacy)
+}
+
+fn plan_version(
+    (width, height): (usize, usize),
+    at: impl Fn(usize, usize) -> [f32; 4],
+    color: bool,
+    contrast: bool,
+    brightness: bool,
+    recover_backlight: bool,
+) -> Option<Plan> {
+    let stats = Analysis::measure(width, height, at)?;
     let mut plan = Plan::estimate(stats, color, contrast, brightness);
     if brightness && recover_backlight {
         // A bright sky can put the median above the ordinary shadow trigger.
@@ -424,6 +507,14 @@ fn apply_version<T: ToneSample>(
             issues.confidence
         );
     }
+    Some(plan)
+}
+
+/// [`GLSL`] is the shader's copy of this.
+fn apply_plan<T: ToneSample>(image: &mut ToneImage<T>, plan: Plan)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
         if pixel[3].byte_scale() < 16.0 {
             return;
@@ -680,7 +771,12 @@ mod tests {
                 Rgba([35, 40, 45, 255])
             }
         });
-        let stats = Analysis::measure(&image).unwrap();
+        let stats = Analysis::measure(
+            image.width() as usize,
+            image.height() as usize,
+            pixel_reader(&image),
+        )
+        .unwrap();
         let c = score_challenges(&stats);
         assert!(c.highlight_risk > 0.3);
         assert!(c.shadow_need > 0.15);

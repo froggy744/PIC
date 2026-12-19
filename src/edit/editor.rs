@@ -3983,9 +3983,9 @@ mod panel_tests {
     #[test]
     fn cpu_fallback_names_the_setting_the_gpu_cannot_draw() {
         let mut recipe = EditRecipe::default();
-        recipe.smooth = 0.1;
-        assert_eq!(cpu_fallback_reason(&recipe), "smooth");
-        recipe.smooth = 0.0;
+        recipe.auto_enhance = true;
+        assert_eq!(cpu_fallback_reason(&recipe), "auto_enhance");
+        recipe.auto_enhance = false;
         recipe.clarity = 0.1;
         assert_eq!(
             cpu_fallback_reason(&recipe),

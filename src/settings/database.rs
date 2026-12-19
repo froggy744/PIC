@@ -408,6 +408,64 @@ pub(super) fn backup_dialog(
     });
 }
 
+/// Save the metadata of `library`'s photos to a chosen CSV file on a worker
+/// thread. `running` is told when the export starts and ends.
+pub(super) fn export_metadata_dialog(
+    parent: &adw::Window,
+    library: crate::db::LibraryEntry,
+    status: gtk::Label,
+    running: Rc<dyn Fn(bool)>,
+) {
+    let name = format!(
+        "{}-metadata-{}.csv",
+        file_stem(&library.path),
+        chrono::Local::now().format("%Y-%m-%d")
+    );
+    crate::save_dialog::choose_export_save_path(
+        parent.upcast_ref(),
+        "Export metadata",
+        "Export",
+        &name,
+        Some("csv"),
+        None,
+        Rc::new(move |destination, _confirmed_replace| {
+            running(true);
+            status.set_text(&format!("Exporting metadata from {}…", library.name));
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let database = library.path.clone();
+            let target = destination.clone();
+            std::thread::spawn(move || {
+                let _ = sender.send(
+                    crate::db::metadata_csv::export(&database, &target)
+                        .map_err(|error| format!("{error:#}")),
+                );
+            });
+            let status = status.clone();
+            let running = running.clone();
+            glib::timeout_add_local(Duration::from_millis(50), move || {
+                let text = match receiver.try_recv() {
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        return glib::ControlFlow::Continue
+                    }
+                    Ok(Ok(photos)) => format!(
+                        "Exported metadata for {} {} to {}",
+                        super::format_count(photos as u64),
+                        if photos == 1 { "photo" } else { "photos" },
+                        destination.display()
+                    ),
+                    Ok(Err(error)) => format!("Metadata export failed: {error}"),
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        "Metadata export failed.".to_owned()
+                    }
+                };
+                status.set_text(&text);
+                running(false);
+                glib::ControlFlow::Break
+            });
+        }),
+    );
+}
+
 pub(super) fn show_library_error(
     parent: &adw::Window,
     status: &gtk::Label,

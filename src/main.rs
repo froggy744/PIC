@@ -4,6 +4,7 @@ mod background_compute;
 mod collage;
 mod coverflow;
 mod css;
+mod csv_file;
 mod db;
 mod develop;
 mod diagnostics;

@@ -68,6 +68,7 @@ struct Manager {
     awaiting: RefCell<HashSet<String>>,
     polling: Cell<bool>,
     backup_running: Cell<bool>,
+    export_running: Cell<bool>,
     actions: gio::SimpleActionGroup,
     /// Library properties, built once and presented on demand.
     dialog: adw::Dialog,
@@ -176,6 +177,10 @@ pub(super) fn page(
     let files_section = gio::Menu::new();
     files_section.append(Some(command_label("backup")), Some("libraries.backup"));
     files_section.append(
+        Some(command_label("export-metadata")),
+        Some("libraries.export-metadata"),
+    );
+    files_section.append(
         Some(command_label("show-in-files")),
         Some("libraries.show-in-files"),
     );
@@ -220,6 +225,7 @@ pub(super) fn page(
             awaiting: RefCell::new(HashSet::new()),
             polling: Cell::new(false),
             backup_running: Cell::new(false),
+            export_running: Cell::new(false),
             actions: gio::SimpleActionGroup::new(),
             dialog: dialog.clone(),
             properties_id: RefCell::new(None),
@@ -334,6 +340,10 @@ pub(super) fn page(
     current_menu.append_section(None, &current_marks);
     let current_files = gio::Menu::new();
     current_files.append(Some(command_label("backup")), Some("current.backup"));
+    current_files.append(
+        Some(command_label("export-metadata")),
+        Some("current.export-metadata"),
+    );
     current_files.append(
         Some(command_label("show-in-files")),
         Some("current.show-in-files"),
@@ -988,6 +998,7 @@ fn install_current_actions(manager: &Rc<Manager>) {
         "rename",
         "favorite",
         "backup",
+        "export-metadata",
         "show-in-files",
         "copy-path",
     ] {
@@ -1021,6 +1032,7 @@ fn install_actions(manager: &Rc<Manager>) {
         "archive",
         "remove",
         "backup",
+        "export-metadata",
         "restore",
         "show-in-files",
         "copy-path",
@@ -1340,6 +1352,10 @@ impl Manager {
         self.set_enabled("rename", allowed.rename);
         self.set_enabled("remove", allowed.remove);
         self.set_enabled("backup", allowed.backup && !self.backup_running.get());
+        self.set_enabled(
+            "export-metadata",
+            allowed.export_metadata && !self.export_running.get(),
+        );
         self.set_enabled("show-in-files", allowed.show_in_files);
         self.set_enabled("copy-path", row.is_some());
         self.set_enabled("favorite", allowed.favorite);
@@ -1551,6 +1567,14 @@ impl Manager {
             }
             "remove" if allowed.remove => self.confirm_remove(row.entry),
             "backup" if allowed.backup => self.backup(row.entry),
+            "export-metadata" if allowed.export_metadata => {
+                if self.export_running.get() {
+                    self.status
+                        .set_text("A metadata export is already running.");
+                } else {
+                    self.export_metadata(row.entry);
+                }
+            }
             "show-in-files" if allowed.show_in_files => {
                 let target = if row.entry.path.is_file() {
                     gio::File::for_path(&row.entry.path)
@@ -1710,6 +1734,21 @@ impl Manager {
             Rc::new(move |running| {
                 if let Some(manager) = weak.upgrade() {
                     manager.backup_running.set(running);
+                    manager.selection_changed();
+                }
+            }),
+        );
+    }
+
+    fn export_metadata(self: &Rc<Self>, entry: LibraryEntry) {
+        let weak = Rc::downgrade(self);
+        super::database::export_metadata_dialog(
+            &self.parent,
+            entry,
+            self.status.clone(),
+            Rc::new(move |running| {
+                if let Some(manager) = weak.upgrade() {
+                    manager.export_running.set(running);
                     manager.selection_changed();
                 }
             }),

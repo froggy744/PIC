@@ -395,3 +395,4 @@ pub use files_choice::FilesChoice;
 pub mod filters;
 pub mod library_stats;
 pub mod metadata;
+pub mod metadata_csv;

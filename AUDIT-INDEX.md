@@ -75,6 +75,7 @@
 | `photo_texture.rs` | 103 | Edited-thumbnail paintable helper (`edited_thumbnail`, path+rotation+recipe keyed). | `edit::render`, `thumbnail` |
 | `private_nfs.rs` | 576 | Rust side of the userspace NFS client (dlopen libnfs). (Linux-only.) | `native/private_nfs.c`, `network_shares` |
 | `private_smb.rs` | 309 | Rust side of the userspace SMB client (dlopen libsmbclient). (Linux-only.) | `native/private_smb.c`, `smb_transport` |
+| `csv_file.rs` | 104 | **CSV file**: `save(destination, header, fill)`, the one CSV writer (quoting, temporary file, rename). | `db/metadata_csv`, `window/operation_report` |
 | `save_dialog.rs` | 92 | Shared Save picker for photo/collage export. | `edit/export_batch`, `collage` |
 | `sd_import.rs` | 1199 | Camera/SD-card import (mount detect, preview, blake3 dedupe, copy). | `scanner`, `db` |
 | `smb_transport.rs` | 1639 | Runtime-dlopened libsmbclient transport (SMB URI parsing, browsing, download). (Linux-only.) | `network_shares`, `private_smb` |
@@ -277,6 +278,7 @@
 | `path_migration.rs` | 190 | Stored path rewrite after relocating application storage. |
 | `albums.rs` | 443 | Album CRUD + cover frames/photos; Smart Album rules (`create_smart_album`, `set_album_rules`, `album_rules`), the one membership predicate `album_membership`, `manual_albums` (destinations only), `albums_containing_photo` (the photo menu's In Albums). |
 | `metadata.rs` | 155 | photo_metadata store/normalize/backfill. |
+| `metadata_csv.rs` | 342 | **Metadata export**: `export(library, destination)` writes one CSV row per photo not in the trash, from a read-only snapshot of any library; older catalogues leave missing columns blank. |
 | `scrapbook.rs` | 101 | Scrapbook tags/notes. |
 | `overlay_assets.rs` | 69 | Legacy overlay asset metadata (display names of hash-only overlays). Copies live on disk: see `edit/overlay_store.rs`. |
 
@@ -400,7 +402,7 @@ After a Folder scroll settles, a 16 ms timer prefetches ahead, capped by `Galler
 | Thumbnails / decode | `src/thumbnail.rs`, `src/thumbnail/viewer.rs` | format decoders in `thumbnail/*.rs`; display workers `thumbnail_display.rs`; CI `nef-quality-harness.yml` for NEF paths |
 | Folder scanning / import | `src/scanner.rs` (`ScanEvent`, `ScanControl`), `scanner/progressive.rs` | how the window shows a scan: `window/scan_view.rs` (reducer), `window/scan_view_widgets.rs` (timer); SD import `sd_import.rs`; network `scanner/network_raw.rs` |
 | Database schema / queries | `src/db.rs` (SCHEMA, row structs) | specific `db/<area>.rs`; migrations in `db/core.rs` (schema) + `db/path_migration.rs` (storage relocation) |
-| Settings window | `src/settings.rs` (`SettingsWindow`), frame and search `src/settings/shell.rs` | `settings/database.rs`, `settings/menus.rs`; Library Manager `settings/library_manager.rs` (pure) + `settings/library_manager_widgets.rs` (GTK); stats `db/library_stats.rs`; registry marks `db/libraries.rs`; CSS `css/components/settings.css`; generic store `db/settings.rs` |
+| Settings window | `src/settings.rs` (`SettingsWindow`), frame and search `src/settings/shell.rs` | `settings/database.rs`, `settings/menus.rs`; Library Manager `settings/library_manager.rs` (pure) + `settings/library_manager_widgets.rs` (GTK); stats `db/library_stats.rs`; metadata CSV `db/metadata_csv.rs`; registry marks `db/libraries.rs`; CSS `css/components/settings.css`; generic store `db/settings.rs` |
 | Themes (new/edit theme) | `docs/THEMES.md`, `src/css/theme_discovery.rs` | `themes/<id>/` folder (CSS); application logic in `window/theme.rs` |
 | Albums views | `src/albums_view.rs`, `src/albums/view.rs` | `albums/bookshelf.rs`, `albums/card.rs`, `albums/coverflow.rs`; data in `db/albums.rs` |
 | Smart Albums (rules, dialog, membership, recounts, Time blocks condition) | `src/db/albums.rs` (`album_membership`, `plan_time_block_albums`), `src/db/filters.rs` (`AlbumRules`) | rules dialog + condition model `src/albums/rules.rs`; New Album / Save as Smart Album / Edit Rules in `window/albums.rs`; recounts and which album list each surface shows in `window/album_list_widgets.rs` (`AlbumList`); actions `win.edit-album-rules`, `win.save-filters-as-smart-album`, `win.refresh-smart-album-counts` registered in `window/build.rs`; docs `docs/metadata-filters.md` |

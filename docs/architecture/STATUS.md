@@ -105,15 +105,13 @@ Layout **B "Playground"** chosen from a 3-variant prototype: headline "Rediscove
 Local clone `/home/peet/pic-site/`: the page is `PIC/index.html` + `PIC/assets/` (~15 MB; videos are 1280px re-encodes of the `/home/peet/PIC-marketing/` MP4s). The local-only branch `prototype` keeps all 3 variants (A Cinema, B, C Download first).
 Per release: bump the `RELEASE` object (tag + 5 file names) in the page script, commit, push. No `[skip ci]` in that repo: it would skip the Pages deploy.
 
-## Next feature: export photo metadata to CSV (requested by the owner 2026-12-19)
+## Export photo metadata to CSV (candidates 98 + 99, owner request 2026-12-19)
 
-Goal: in library management (Settings › Libraries), export the metadata of a library's photos to one CSV file, one row per photo. Not started.
-- **Today:** there is no metadata export. The editor's Text › **Metadata** menu (`src/edit/text_metadata.rs`) only inserts one photo's details into a text layer, and exported photos keep their EXIF.
-- **Entry point:** a new "Export metadata…" action beside "Back up…" in the library actions (`src/settings/library_manager.rs`).
-- **Data:** the `photos` and `photo_metadata` tables (path, capture date, camera, lens, exposure, size, rating, favourite), plus tags and albums. Read only; never write to originals or the library.
-- **Reuse:** the CSV save flow of the Operation Report (`choose_csv_path` and `export_csv` in `src/window/operation_report.rs`).
-- **To decide:** the column list, whether to leave out trashed photos, whether libraries that are not open can be exported.
-- **Website:** the home page already says "export image metadata for your workflow"; this feature makes that true.
+Implemented on `main` (2026-12-19). "Export metadata…" in both library menus (Settings › Libraries).
+- **98 Metadata export:** `src/db/metadata_csv.rs`, read-only, any present and readable library, trash left out, 22 columns, unknown values blank (rating 0 is written). Catalogues from older versions leave missing columns blank.
+- **99 CSV file:** `src/csv_file.rs`, also used by the Operation Report; its output is unchanged.
+- **Limits:** GPS is yes/no only (no coordinates in the catalogue); a photo without an EXIF date shows its file date.
+- **Same review, not started:** 100 one background job for the Settings worker loops (overlaps parked 80; the Operation Report's CSV export never ends its "Exporting…" state if its worker dies), 101 one table for the Library Manager's commands.
 
 ## Known check failures (pre-existing, do not chase)
 

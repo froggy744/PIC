@@ -107,6 +107,7 @@ Open **Settings → Database** to manage catalogue databases:
 - Create a library or open an existing `.db` file.
 - Choose from known libraries and change the library name and description.
 - Back up the database or restore a database backup.
+- Export the metadata of a library's photos to a CSV file: choose **Export metadata…** in the library's menu. The file has one row per photo, without the trash: file, date, camera and exposure details, rating, favourite, tags, note and albums. A photo without an EXIF date shows its file date, and unknown values are blank.
 
 Separate libraries can represent different projects or archives. Photo files and the shared thumbnail cache are not copied by database management. A database backup protects organisation and edit recipes, not the original photographs; keep separate photo backups. Imported text/overlay assets also need to remain available for their edits.
 

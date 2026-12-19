@@ -408,6 +408,7 @@ pub const COMMAND_LABELS: &[(&str, &str)] = &[
     ("favorite", "Favourite"),
     ("archive", "Archived"),
     ("backup", "Back up…"),
+    ("export-metadata", "Export metadata…"),
     ("show-in-files", "Show in Files"),
     ("copy-path", "Copy database path"),
     ("show-db-files", "Show database files…"),
@@ -432,6 +433,7 @@ pub struct RowCommands {
     pub rename: bool,
     pub remove: bool,
     pub backup: bool,
+    pub export_metadata: bool,
     pub show_in_files: bool,
     pub favorite: bool,
     pub archive: bool,
@@ -448,6 +450,7 @@ pub fn commands(row: Option<&LibraryRow>) -> RowCommands {
         rename: true,
         remove: !row.open,
         backup: present && status != LibraryStatus::Unreadable,
+        export_metadata: present && status != LibraryStatus::Unreadable,
         show_in_files: row.availability != Some(LibraryAvailability::Offline),
         favorite: true,
         archive: !row.open,
@@ -715,12 +718,14 @@ mod tests {
 
         let other = commands(Some(&ready(entry("Other", ""), 1, 1)));
         assert!(other.open && other.remove && other.archive && other.backup);
+        assert!(open.export_metadata && other.export_metadata);
 
         let mut offline = LibraryRow::new(entry("Drive", ""), false);
         offline.availability = Some(LibraryAvailability::Offline);
         offline.stats = StatsState::Unavailable;
         let offline = commands(Some(&offline));
         assert!(!offline.open && !offline.backup && !offline.show_in_files);
+        assert!(!offline.export_metadata);
         assert!(
             offline.remove && offline.rename,
             "an offline library can still be tidied"

@@ -1,6 +1,5 @@
 //! On-demand, paged view of a library's persisted operation outcomes.
 use std::cell::{Cell, RefCell};
-use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -504,25 +503,6 @@ fn csv_timestamp(timestamp: i64) -> String {
         .unwrap_or_default()
 }
 
-fn write_csv_row(output: &mut impl Write, fields: &[&str]) -> std::io::Result<()> {
-    for (index, field) in fields.iter().enumerate() {
-        if index > 0 {
-            output.write_all(b",")?;
-        }
-        output.write_all(b"\"")?;
-        for character in field.chars() {
-            if character == '"' {
-                output.write_all(b"\"\"")?;
-            } else {
-                let mut bytes = [0; 4];
-                output.write_all(character.encode_utf8(&mut bytes).as_bytes())?;
-            }
-        }
-        output.write_all(b"\"")?;
-    }
-    output.write_all(b"\r\n")
-}
-
 fn write_report_csv(
     library: &std::path::Path,
     id: ActivityId,
@@ -533,51 +513,30 @@ fn write_report_csv(
     let db = activity::open_reports(library)?;
     let header = activity::report_header(&db, id)?.context("operation report is unavailable")?;
     let (operation, started_at, finished_at) = (header.name, header.started_at, header.finished_at);
-    let temporary = destination.with_file_name(format!(
-        ".{}.{}.{}.tmp",
-        destination
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy(),
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos()
-    ));
-    let result = (|| -> anyhow::Result<usize> {
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .with_context(|| format!("could not create {}", temporary.display()))?;
-        let mut output = BufWriter::new(file);
-        write_csv_row(
-            &mut output,
-            &[
-                "filename",
-                "full_path",
-                "status",
-                "reason",
-                "operation",
-                "library",
-                "started_at",
-                "finished_at",
-            ],
-        )?;
-        let library_text = library.to_string_lossy();
-        let started = csv_timestamp(started_at);
-        let finished = finished_at.map(csv_timestamp).unwrap_or_default();
-        let mut count = 0;
-        activity::for_each_file(&db, id, &selection.query(), |row| {
-            let path = row.path.to_string_lossy();
-            let filename = row
-                .path
-                .file_name()
-                .map(|name| name.to_string_lossy())
-                .unwrap_or_default();
-            write_csv_row(
-                &mut output,
-                &[
+    let library_text = library.to_string_lossy();
+    let started = csv_timestamp(started_at);
+    let finished = finished_at.map(csv_timestamp).unwrap_or_default();
+    crate::csv_file::save(
+        destination,
+        &[
+            "filename",
+            "full_path",
+            "status",
+            "reason",
+            "operation",
+            "library",
+            "started_at",
+            "finished_at",
+        ],
+        |output| {
+            activity::for_each_file(&db, id, &selection.query(), |row| {
+                let path = row.path.to_string_lossy();
+                let filename = row
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy())
+                    .unwrap_or_default();
+                output.push(&[
                     filename.as_ref(),
                     &path,
                     row.outcome.key(),
@@ -586,21 +545,11 @@ fn write_report_csv(
                     library_text.as_ref(),
                     &started,
                     &finished,
-                ],
-            )?;
-            count += 1;
+                ])
+            })?;
             Ok(())
-        })?;
-        output.flush()?;
-        drop(output);
-        std::fs::rename(&temporary, destination)
-            .with_context(|| format!("could not save {}", destination.display()))?;
-        Ok(count)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    result
+        },
+    )
 }
 
 #[cfg(test)]

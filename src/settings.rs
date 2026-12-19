@@ -2511,6 +2511,11 @@ fn interface_page_with_corner_style(
     scroll_page(content)
 }
 
+/// The version as released: Cargo stores 1.0.7.1 as 1.0.7+1.
+fn release_version() -> String {
+    env!("CARGO_PKG_VERSION").replace('+', ".")
+}
+
 fn package_type() -> &'static str {
     if std::env::var_os("FLATPAK_ID").is_some() {
         "Flatpak"
@@ -2626,7 +2631,7 @@ fn about_page() -> gtk::ScrolledWindow {
     )]);
     identity.append(&brand);
     identity.append(&centred("Rediscover your photography.", &["dim-label"]));
-    let version = gtk::Label::new(Some(&format!("Version {}", env!("CARGO_PKG_VERSION"))));
+    let version = gtk::Label::new(Some(&format!("Version {}", release_version())));
     version.set_halign(gtk::Align::Center);
     version.set_margin_top(4);
     version.add_css_class("about-version");
@@ -2687,8 +2692,9 @@ fn about_page() -> gtk::ScrolledWindow {
     build_title.add_css_class("settings-section-title");
     build_title.set_accessible_role(gtk::AccessibleRole::Heading);
     content.append(&build_title);
+    let version_text = release_version();
     let facts = [
-        ("Version", env!("CARGO_PKG_VERSION")),
+        ("Version", version_text.as_str()),
         ("Build", env!("PIC_BUILD_REVISION")),
         ("Build date", env!("PIC_BUILD_DATE")),
         ("Package", package_type()),

@@ -1688,6 +1688,8 @@ BIN_NAME="${BIN_NAME_OVERRIDE:-$(project_binary_name)}"
 validate_packaging_resources
 VERSION="$(project_version)"
 VERSION="${VERSION:-0.0.0}"
+# Cargo stores 1.0.7.1 as 1.0.7+1; packages show the four-part version.
+VERSION="${VERSION/+/.}"
 REVISION="$(project_revision)"
 BUILD_LABEL="${REQUESTED_VERSION_LABEL:-$VERSION}${REVISION:+-$REVISION}"
 

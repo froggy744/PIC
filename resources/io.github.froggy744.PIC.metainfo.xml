@@ -53,6 +53,12 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.0.7.1" date="2026-12-19" type="development">
+      <description>
+        <p>Export photo metadata to CSV, editable RAW Auto adjustments for one or many photos, three new themes, smoother Honeycomb and All Photos scrolling, a sharper Library Home, and fixes.</p>
+      </description>
+      <url type="details">https://github.com/froggy744/PIC/blob/main/docs/releases/v1.0.7.1.md</url>
+    </release>
     <release version="1.0.7" date="2026-12-15" type="development">
       <description>
         <p>Scene2 RAW development, a cinematic Library Home, Settings 2.0, left or right window controls, capture-time filters and Smart Album Time blocks, Activity and Operation Reports, Print 2.0, Matrix screensavers, new Draw shapes, desktop screenshots, collage borders with a gap, a History switch, and many fixes.</p>

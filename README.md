@@ -44,6 +44,8 @@ Import from folders and supported cameras or SD cards, and browse supported SMB/
 
 ## See PIC in action
 
+**New in v1.0.7.1:** export photo metadata to CSV, RAW Auto, three new themes and smoother scrolling. Read the [v1.0.7.1 release notes](docs/releases/v1.0.7.1.md).
+
 **New in v1.0.7:** Scene2 RAW development, a cinematic Library Home, Settings 2.0, Smart Album Time blocks, Activity and Operation Reports, Print 2.0, new Draw shapes, desktop screenshots and collage borders with a gap. Read the [v1.0.7 release notes](docs/releases/v1.0.7.md).
 
 <p align="center">

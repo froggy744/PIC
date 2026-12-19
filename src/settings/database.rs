@@ -357,6 +357,7 @@ pub(super) fn backup_dialog(
     if let Some(folder) = library_folder(&library) {
         chooser.set_initial_folder(Some(&gio::File::for_path(folder)));
     }
+    let weak_parent = parent.downgrade();
     chooser.save(Some(parent), None::<&gio::Cancellable>, move |result| {
         let Ok(file) = result else {
             return;
@@ -367,21 +368,77 @@ pub(super) fn backup_dialog(
         if destination.extension().is_none() {
             destination.set_extension("db");
         }
-        running(true);
-        status.set_text(&format!("Backing up {}…", library.name));
-        let status = status.clone();
-        let running = running.clone();
-        crate::background_job::run(
-            move || crate::db::backup_library_to_path(&library, &destination),
-            move |result| {
-                status.set_text(&match result {
-                    Ok(path) => format!("Backup saved to {}", path.display()),
-                    Err(error) => format!("Backup failed: {error}"),
-                });
-                running(false);
-            },
-        );
+        if let Some(parent) = weak_parent.upgrade() {
+            back_up(&parent, library, destination, &status, running);
+        }
     });
+}
+
+/// Back `library` up to `destination` on a worker thread and say how it
+/// ended.
+fn back_up(
+    parent: &adw::Window,
+    library: crate::db::LibraryEntry,
+    destination: PathBuf,
+    status: &gtk::Label,
+    running: Rc<dyn Fn(bool)>,
+) {
+    running(true);
+    status.set_text(&format!("Backing up {}…", library.name));
+    let status = status.clone();
+    let parent = parent.downgrade();
+    crate::background_job::run(
+        move || crate::db::backup_library_to_path(&library, &destination),
+        move |result| {
+            match result {
+                Ok(path) => show_saved(
+                    &parent,
+                    &status,
+                    "Backup saved",
+                    &format!("Backup saved to {}", path.display()),
+                    path,
+                ),
+                Err(error) => show_save_failed(&parent, &status, "Backup failed", &error),
+            }
+            running(false);
+        },
+    );
+}
+
+/// Say in a window, and on the page's message line, that `path` was saved.
+/// With Settings closed meanwhile there is no window to show it in.
+fn show_saved(
+    parent: &glib::WeakRef<adw::Window>,
+    status: &gtk::Label,
+    heading: &str,
+    message: &str,
+    path: PathBuf,
+) {
+    status.set_text(message);
+    let Some(parent) = parent.upgrade().filter(|parent| parent.is_visible()) else {
+        return;
+    };
+    let dialog = adw::AlertDialog::new(Some(heading), Some(message));
+    dialog.add_response("show", "_Show in Folder");
+    dialog.add_response("close", "_Close");
+    dialog.set_default_response(Some("close"));
+    dialog.set_close_response("close");
+    dialog.connect_response(Some("show"), move |_, _| {
+        crate::platform::reveal_file(&gio::File::for_path(&path));
+    });
+    dialog.present(Some(&parent));
+}
+
+fn show_save_failed(
+    parent: &glib::WeakRef<adw::Window>,
+    status: &gtk::Label,
+    heading: &str,
+    error: &str,
+) {
+    match parent.upgrade().filter(|parent| parent.is_visible()) {
+        Some(parent) => show_library_error(&parent, status, heading, error),
+        None => status.set_text(&format!("{heading}: {error}")),
+    }
 }
 
 /// Save the metadata of `library`'s photos to a chosen CSV file on a worker
@@ -397,6 +454,7 @@ pub(super) fn export_metadata_dialog(
         file_stem(&library.path),
         chrono::Local::now().format("%Y-%m-%d")
     );
+    let weak_parent = parent.downgrade();
     crate::save_dialog::choose_export_save_path(
         parent.upcast_ref(),
         "Export metadata",
@@ -405,6 +463,7 @@ pub(super) fn export_metadata_dialog(
         Some("csv"),
         None,
         Rc::new(move |destination, _confirmed_replace| {
+            let weak_parent = weak_parent.clone();
             running(true);
             status.set_text(&format!("Exporting metadata from {}…", library.name));
             let database = library.path.clone();
@@ -414,15 +473,26 @@ pub(super) fn export_metadata_dialog(
             crate::background_job::run(
                 move || crate::db::metadata_csv::export(&database, &target),
                 move |result| {
-                    status.set_text(&match result {
-                        Ok(photos) => format!(
-                            "Exported metadata for {} {} to {}",
-                            super::format_count(photos as u64),
-                            if photos == 1 { "photo" } else { "photos" },
-                            destination.display()
+                    match result {
+                        Ok(photos) => show_saved(
+                            &weak_parent,
+                            &status,
+                            "Metadata exported",
+                            &format!(
+                                "Exported metadata for {} {} to {}",
+                                super::format_count(photos as u64),
+                                if photos == 1 { "photo" } else { "photos" },
+                                destination.display()
+                            ),
+                            destination,
                         ),
-                        Err(error) => format!("Metadata export failed: {error}"),
-                    });
+                        Err(error) => show_save_failed(
+                            &weak_parent,
+                            &status,
+                            "Metadata export failed",
+                            &error,
+                        ),
+                    }
                     running(false);
                 },
             );
@@ -807,4 +877,57 @@ fn clear_thumbnail_cache_async(
         }
         button.set_sensitive(true);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A finished backup is said in a window, not only on the message line;
+    /// so is one that fails.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn a_backup_says_how_it_ended_in_a_window() {
+        adw::init().unwrap();
+        let folder = std::env::temp_dir().join(format!("pic-backup-said-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("library.db");
+        drop(crate::db::open(&path).unwrap());
+        let library = crate::db::LibraryEntry {
+            id: "library".into(),
+            name: "Library".into(),
+            description: String::new(),
+            path,
+            last_automatic_backup: None,
+            last_backup_signature: None,
+            favorite: false,
+            archived: false,
+        };
+        let window = adw::Window::new();
+        window.present();
+        let destination = folder.join("backup.db");
+        // The second backup finds the first one's file in its way.
+        for (heading, offers_folder) in [("Backup saved", true), ("Backup failed", false)] {
+            let status = gtk::Label::new(None);
+            back_up(&window, library.clone(), destination.clone(), &status, Rc::new(|_| {}));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let dialog = loop {
+                glib::MainContext::default().iteration(false);
+                let dialog = window
+                    .visible_dialog()
+                    .and_downcast::<adw::AlertDialog>()
+                    .filter(|dialog| dialog.heading().as_deref() == Some(heading));
+                if let Some(dialog) = dialog {
+                    break dialog;
+                }
+                assert!(std::time::Instant::now() < deadline, "no window: {heading}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            assert!(dialog.body().contains("backup.db"), "{}", dialog.body());
+            assert_eq!(dialog.has_response("show"), offers_folder);
+            dialog.force_close();
+        }
+        assert!(destination.is_file());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

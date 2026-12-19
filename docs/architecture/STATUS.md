@@ -25,7 +25,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-16)
 
-**In progress: 80, print slice** (branch `fix/print-failures`, see Round seventeen).
+Nothing is in progress.
 
 - **Owner request (2026-12-16): scroll FPS.** Three scroll fixes merged into `main` (Honeycomb, Honeycomb zoomed out, All Photos zoomed out); write-up in [`STATUS-completed.md`](STATUS-completed.md), report in [`benchmarks/scroll-fps-walk-2026-12-16/`](benchmarks/scroll-fps-walk-2026-12-16/README.md).
 - **Rounds fifteen and sixteen (2026-12-14/15):** 93-97 merged into `main`, archived.
@@ -61,7 +61,7 @@ Each waits for an explicit request from the owner, by number. Write-ups, where t
 | 70 | Header homes: where each header and its title buttons live per mode (#297) | Strong | **parked** (owner, 2026-12-13), not started | | `src/window/layout.rs` (`place_window_controls`), `src/window/immersive.rs`, `src/window/sidebar_presentation.rs` |
 | 71 | Library Home page state: Home, Setup, Help from one reducer | Worth exploring | **parked** (owner, 2026-12-13), not started | | `src/library_home.rs` |
 | 72 | Sidebar section open state in one value (Shared joins `SectionsOpen`) | Speculative | **parked** (owner, 2026-12-13), not started | | `src/sidebar.rs`, `src/window/layout.rs` |
-| 80 | Print, collage export and Settings stats run through Activity's `Operation` (print drops failed renders silently) | Worth exploring | **parked** (owner, 2026-12-13); accepted (owner, 2026-12-12); silent print failures first, reuse Activity's `Operation`, incremental; review the overlap with parked 34 | | `src/window/print.rs`, `src/collage/editor.rs`, `src/settings.rs`, `src/window/activity/` |
+| 80 | Collage export and Settings stats run through Activity's `Operation` (print done, 2026-12-19) | Worth exploring | **parked** (owner, 2026-12-13); accepted (owner, 2026-12-12); reuse Activity's `Operation`, incremental; review the overlap with parked 34 | | `src/collage/editor.rs`, `src/settings.rs`, `src/window/activity/` |
 | 81 | InfoBar action catalogue with named ids instead of constructor positions | Worth exploring | **parked** (owner, 2026-12-13); deferred until there is a practical need (owner, 2026-12-12); when scheduled: stable action identities, existing toolbar preferences and appearance preserved | | `src/infobar.rs` |
 | 82 | Album appearance preferences beside `albums/` instead of in Settings | Speculative | parked indefinitely (owner, 2026-12-12): insufficient architectural benefit | | `src/settings.rs`, `src/albums/` |
 | 83 | RAW compatibility: Nikon High Efficiency★ NEF (Z5 II) develops under Scene2 instead of falling back to the camera JPEG | Worth exploring | **parked** (owner, 2026-12-13); not started; found by RAW Stage 1.6 (12 owner portraits unusable for validation); outside Stage 1.6 scope | | `third-party/rawler/src/decoders/nef*`, `src/thumbnail/raw_source.rs` |
@@ -112,11 +112,11 @@ Implemented on `main` (2026-12-19). "Export metadata…" in both library menus (
 - **Limits:** GPS is yes/no only (no coordinates in the catalogue); a photo without an EXIF date shows its file date.
 - **Same review, not started:** 100 one background job for the Settings worker loops (overlaps parked 80; the Operation Report's CSV export never ends its "Exporting…" state if its worker dies), 101 one table for the Library Manager's commands.
 
-## Round seventeen (owner asked, 2026-12-19): 79 merged
+## Round seventeen (owner asked, 2026-12-19): 79 and the print slice of 80 merged
 
 Review at `main` @ `6980ffee`.
 - **79, Scan job:** merged 2026-12-19 (`46856128`), archived. Open: a real NAS import paused by a local import is not verified (no reachable share; covered with a fake source).
-- **80, print slice** (owner asked, 2026-12-19; branch `fix/print-failures`, waiting for the owner's check and merge): a photo that cannot be rendered, or whose worker died, is named in a dialog with its reason (Cancel, or Print the rest; only Close when none is left) and recorded in Activity (`OperationKind::Print`). Every print now has an Activity row for its preparation. Code: `PrintPreparation`, `present_print_failures` in `src/window/print.rs`. Tests: `every_photo_is_printed_or_named_as_failed`, `the_failure_message_names_the_photos`, display test `a_photo_that_cannot_be_printed_is_reported`. The rest of 80 (collage export, Settings stats) stays parked.
+- **80, print slice:** merged 2026-12-19 (`96f6e3b1`), archived. The rest of 80 stays parked.
 - Waiting for the owner's choice: 100.
 - **80, print slice:** `render_and_print` drops failed renders (`.ok()`, then `flatten()`); if all fail, only stderr says so.
 - **100:** eleven worker loops in Settings and the Operation Report. All three in `operation_report.rs` keep polling while the window is open if their worker dies.

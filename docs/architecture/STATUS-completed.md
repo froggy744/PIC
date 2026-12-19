@@ -2,12 +2,14 @@
 
 Archived from [`STATUS.md`](STATUS.md) on 2026-12-09: the historical record of review decisions for rounds 1-9 (candidates 1-61). It holds merged candidates with their decisions, stages and verification, and also the write-ups of parked and rejected candidates, as recorded at the time. Round nine is closed; no round ten has started. Open and parked work is tracked in [`STATUS.md`](STATUS.md). States in the table below were brought up to date on 2026-12-09; the sections keep the wording of their day (so a section may still say "not merged" for work merged later).
 
-### Round seventeen (2026-12-19): 79 Scan job (main)
+### Round seventeen (2026-12-19): 79 Scan job, 80 print slice (main)
 - **79 · Scan job owns its transitions** (merged into `main` by fast-forward, `46856128`, on the owner's request). Reproduced first: a local import during a network import cancelled it without resume and dropped the queued network folders. Decisions (owner, 2026-12-19): a local or card import goes first and the network import continues after it; a second local import waits; a local import still replaces a refresh, and Activity says so; every import has its own Activity row; Clear Database ends the row ("Stopped · database cleared") and the spinner; Stop, library switching and scan speed unchanged.
   - Owner: `src/window/scan_job.rs` (`ScanJob`, private fields, so nothing else can reset part of a job). `build()`, the scan timer and `ScanView` call its transitions.
   - Also fixed by it: a refresh's folder list replaced a network import queued while the refresh was being prepared; a network folder added right after Stop was dropped.
   - Kept as it was: a network import added during a refresh waits for the refresh and runs in its job and Activity row.
   - Not verified: a real NAS import paused by a local import (no reachable share here; covered by `an_interrupted_import_continues_to_completion` with a fake source).
+
+- **80, print slice** (owner asked, 2026-12-19; merged into `main` by fast-forward, `96f6e3b1`, on the owner's request): a photo that cannot be rendered, or whose worker died, is named in a dialog with its reason (Cancel, or Print the rest; only Close when none is left) and recorded in Activity (`OperationKind::Print`). Every print now has an Activity row for its preparation. Code: `PrintPreparation`, `present_print_failures` in `src/window/print.rs`. Tests: `every_photo_is_printed_or_named_as_failed`, `the_failure_message_names_the_photos`, display test `a_photo_that_cannot_be_printed_is_reported`. The rest of 80 (collage export, Settings stats) stays parked.
 
 ### Owner request 2026-12-16: scroll FPS on the Walk library (main)
 

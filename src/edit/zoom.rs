@@ -189,14 +189,14 @@ mod native_preview_geometry_tests {
     use super::*;
 
     #[test]
-    fn a_layout_scrolls_to_the_named_point_or_keeps_the_centre() {
+    fn a_new_size_scrolls_to_the_named_point_or_keeps_the_centre() {
         // The point Ctrl+wheel named for this content size.
-        assert_eq!(scroll_after_layout(Some((2000.0, 300.0)), 0.5, 800.0, 2000.0), 300.0);
+        assert_eq!(scroll_for_size(Some((2000.0, 300.0)), 0.5, 800.0, 2000.0), 300.0);
         // Meant for another size: keep the middle of the view.
-        assert_eq!(scroll_after_layout(Some((2500.0, 300.0)), 0.5, 800.0, 2000.0), 600.0);
-        assert_eq!(scroll_after_layout(None, 0.9, 800.0, 2000.0), 1200.0);
+        assert_eq!(scroll_for_size(Some((2500.0, 300.0)), 0.5, 800.0, 2000.0), 600.0);
+        assert_eq!(scroll_for_size(None, 0.9, 800.0, 2000.0), 1200.0);
         // A photo that fits has nothing to scroll.
-        assert_eq!(scroll_after_layout(Some((500.0, -150.0)), 0.5, 800.0, 800.0), 0.0);
+        assert_eq!(scroll_for_size(Some((500.0, -150.0)), 0.5, 800.0, 800.0), 0.0);
     }
 
     #[test]
@@ -287,8 +287,7 @@ fn view_centre(value: f64, page: f64, upper: f64) -> f64 {
 
 /// One scroll direction of the canvas. It keeps what is in the middle of the
 /// view there when the photo or the canvas changes size (zoom slider, +/-,
-/// window resize), or the point Ctrl+wheel names. This acts inside GTK's
-/// layout, so no frame shows the photo at a wrong place.
+/// window resize), or the point Ctrl+wheel names.
 #[derive(Clone)]
 struct CanvasAxis {
     adjustment: gtk::Adjustment,
@@ -311,27 +310,28 @@ impl CanvasAxis {
         let (centre, pending) = (axis.centre.clone(), axis.pending.clone());
         adjustment.connect_changed(move |adjustment| {
             let (page, upper) = (adjustment.page_size(), adjustment.upper());
-            let value = scroll_after_layout(pending.take(), centre.get(), page, upper);
+            let value = scroll_for_size(pending.take(), centre.get(), page, upper);
             adjustment.set_value(value);
             centre.set(centre_of(adjustment));
         });
         axis
     }
 
-    /// The scroll value the next frame will have. A zoom asks for a new
-    /// `content` size at once, but the adjustment follows only in the layout:
-    /// whoever draws before that must not use the old value with the new size.
-    fn upcoming_value(&self, content: i32) -> f64 {
-        let page = self.adjustment.page_size();
-        let upper = f64::from(content).max(page);
-        if (upper - self.adjustment.upper()).abs() < 0.5 {
-            return self.adjustment.value();
+    /// Scroll for a photo of `content` pixels now and return the value. GTK's
+    /// layout would change the range only after it has placed the photo at the
+    /// old value, so a zoom must settle the scroll before the layout: the
+    /// photo, the GPU canvas and the layers over it then share one value.
+    fn settle(&self, content: i32) -> f64 {
+        let upper = f64::from(content).max(self.adjustment.page_size());
+        if (upper - self.adjustment.upper()).abs() >= 0.5 {
+            // The `changed` handler above sets the value.
+            self.adjustment.set_upper(upper);
         }
-        scroll_after_layout(self.pending.get(), self.centre.get(), page, upper)
+        self.adjustment.value()
     }
 }
 
-fn scroll_after_layout(pending: Option<(f64, f64)>, centre: f64, page: f64, upper: f64) -> f64 {
+fn scroll_for_size(pending: Option<(f64, f64)>, centre: f64, page: f64, upper: f64) -> f64 {
     let target = match pending {
         Some((content, value)) if (content.max(page) - upper).abs() <= 2.0 => value,
         _ => centre * upper - page * 0.5,

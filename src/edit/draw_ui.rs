@@ -640,6 +640,7 @@ fn build_draw_panel(
             )
         }
     };
+    scroll_photo_on_wheel(layer, &picture_scroll);
     {
         let layer = layer.clone();
         picture_scroll

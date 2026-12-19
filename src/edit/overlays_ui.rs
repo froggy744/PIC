@@ -429,8 +429,6 @@ fn configure_overlay_canvas(
     picture_scroll: gtk::ScrolledWindow,
     overlays_toggle: gtk::ToggleButton,
     text_toggle: gtk::ToggleButton,
-    zoom_in_action: Rc<dyn Fn()>,
-    zoom_out_action: Rc<dyn Fn()>,
     update_history_buttons: Rc<dyn Fn()>,
     sync_overlays_panel: Rc<dyn Fn()>,
     sync_text_panel: Rc<dyn Fn()>,
@@ -1097,40 +1095,33 @@ fn configure_overlay_canvas(
     }
     layer.add_controller(drag);
 
-    // Wheel: Ctrl+wheel zooms through the same actions as the toolbar; plain
-    // wheel pans the photo (the layer eats events only while targeted).
+    scroll_photo_on_wheel(layer, &picture_scroll);
+}
+
+/// The wheel over a layer that covers the photo scrolls the photo, sideways
+/// with Shift. Ctrl+wheel never gets here: the canvas takes it to zoom.
+fn scroll_photo_on_wheel(layer: &gtk::DrawingArea, picture_scroll: &gtk::ScrolledWindow) {
     let wheel = gtk::EventControllerScroll::new(
         gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
     );
-    {
-        let zoom_in_action = zoom_in_action.clone();
-        let zoom_out_action = zoom_out_action.clone();
-        let picture_scroll = picture_scroll.clone();
-        wheel.connect_scroll(move |controller, _, dy| {
-            if dy == 0.0 {
-                return glib::Propagation::Proceed;
-            }
-            if controller
-                .current_event_state()
-                .contains(gtk::gdk::ModifierType::CONTROL_MASK)
-            {
-                if dy < 0.0 {
-                    zoom_in_action();
-                } else {
-                    zoom_out_action();
-                }
-                return glib::Propagation::Stop;
-            }
-            let hadj = picture_scroll.hadjustment();
-            let vadj = picture_scroll.vadjustment();
-            let step = vadj.step_increment().max(24.0);
-            let max_h = (hadj.upper() - hadj.page_size()).max(hadj.lower());
-            let max_v = (vadj.upper() - vadj.page_size()).max(vadj.lower());
-            hadj.set_value(hadj.value().clamp(hadj.lower(), max_h));
-            vadj.set_value((vadj.value() + dy.signum() * step * 2.0).clamp(vadj.lower(), max_v));
-            glib::Propagation::Stop
-        });
-    }
+    let picture_scroll = picture_scroll.clone();
+    wheel.connect_scroll(move |controller, _, dy| {
+        if dy == 0.0 {
+            return glib::Propagation::Proceed;
+        }
+        let sideways = controller
+            .current_event_state()
+            .contains(gtk::gdk::ModifierType::SHIFT_MASK);
+        let adjustment = if sideways {
+            picture_scroll.hadjustment()
+        } else {
+            picture_scroll.vadjustment()
+        };
+        let step = adjustment.step_increment().max(24.0);
+        // The adjustment keeps the value inside the photo.
+        adjustment.set_value(adjustment.value() + dy.signum() * step * 2.0);
+        glib::Propagation::Stop
+    });
     layer.add_controller(wheel);
 }
 

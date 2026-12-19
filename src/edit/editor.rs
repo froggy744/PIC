@@ -1015,8 +1015,8 @@ pub fn build(
             let pad_y = ((height - dimensions.1 as f64 * scale) * 0.5).max(0.0);
             // This runs before the layout of the frame it draws.
             gpu_canvas.set_view(
-                axis_h.upcoming_value(picture.width_request()),
-                axis_v.upcoming_value(picture.height_request()),
+                axis_h.settle(picture.width_request()),
+                axis_v.settle(picture.height_request()),
                 width,
                 height,
                 scale,
@@ -2961,7 +2961,9 @@ pub fn build(
         let canvas_pointer = canvas_pointer.clone();
         canvas_motion.connect_leave(move |_| canvas_pointer.set((f64::NAN, f64::NAN)));
     }
-    picture_scroll.add_controller(canvas_motion);
+    // On the whole canvas, not the photo alone: the Draw, Text and Overlays
+    // layers lie on top of the photo and take its pointer events.
+    preview_area.add_controller(canvas_motion);
 
     // Ctrl + mouse wheel uses the same incremental zoom actions as the toolbar,
     // then restores the scroll position around the pointer after GTK has laid
@@ -2979,11 +2981,13 @@ pub fn build(
         let native_one_to_one = native_one_to_one.clone();
         let canvas_pointer = canvas_pointer.clone();
         let picture = picture.clone();
+        let crop_overlay = crop_overlay.clone();
         canvas_zoom_scroll.connect_scroll(move |controller, _, dy| {
             if !controller
                 .current_event_state()
                 .contains(gtk::gdk::ModifierType::CONTROL_MASK)
                 || dy == 0.0
+                || crop_overlay.is_visible()
             {
                 return glib::Propagation::Proceed;
             }
@@ -3004,8 +3008,8 @@ pub fn build(
                 canvas_size_for_zoom(&picture_scroll, dimensions, old_multiplier)
             };
             // An earlier wheel step may still wait for its layout.
-            let old_h_value = axis_h.upcoming_value(picture.width_request());
-            let old_v_value = axis_v.upcoming_value(picture.height_request());
+            let old_h_value = axis_h.settle(picture.width_request());
+            let old_v_value = axis_v.settle(picture.height_request());
             let viewport_width = picture_scroll.width().max(1) as f64;
             let viewport_height = picture_scroll.height().max(1) as f64;
 
@@ -3044,7 +3048,7 @@ pub fn build(
             glib::Propagation::Stop
         });
     }
-    picture_scroll.add_controller(canvas_zoom_scroll);
+    preview_area.add_controller(canvas_zoom_scroll);
 
     let one_to_one_action: Rc<dyn Fn(bool)> = {
         let native_one_to_one = native_one_to_one.clone();
@@ -3751,8 +3755,6 @@ pub fn build(
         picture_scroll.clone(),
         overlays_toggle.clone(),
         text_toggle.clone(),
-        zoom_in_action.clone(),
-        zoom_out_action.clone(),
         update_history_buttons.clone(),
         sync_overlays_panel.clone(),
         sync_text_panel.clone(),

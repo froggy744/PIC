@@ -29,6 +29,8 @@ pub struct EditEditor {
     preview_worker: PreviewWorker,
     raw_auto_stop: Arc<std::sync::atomic::AtomicBool>,
     preview_base_cache: Arc<Mutex<Vec<PreviewBase>>>,
+    /// The graph's histogram thread and its small copy of the photo.
+    histogram_worker: Rc<RefCell<Option<super::histogram::HistogramWorker>>>,
     /// Closure slots that close `Rc` cycles (a panel's sync closure reaches
     /// `sync_controls`, which reads the slot); emptied on drop.
     closure_slots: Vec<Rc<RefCell<Option<Rc<dyn Fn()>>>>>,
@@ -59,6 +61,7 @@ impl Drop for EditEditor {
         self.raw_auto_stop
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.preview_worker.borrow_mut().take();
+        self.histogram_worker.borrow_mut().take();
         self.preview_base_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -182,6 +185,7 @@ include!("preview.rs");
 include!("zoom.rs");
 include!("crop.rs");
 include!("controls.rs");
+include!("curve_ui.rs");
 include!("undo.rs");
 include!("export.rs");
 include!("panel_ui.rs");
@@ -1361,7 +1365,7 @@ pub fn build(
     ));
     let reset_adjustments = gtk::Button::with_label("Reset adjustments");
     reset_adjustments.set_tooltip_text(Some(
-        "Reset sliders only",
+        "Reset sliders and curve",
     ));
     editor_action_row(&tools_box, &[&reset_adjustments]);
 
@@ -1950,7 +1954,10 @@ pub fn build(
         })
     };
 
+    // Set once the graph exists; the graph's own edits queue a preview too.
+    let refresh_curve_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let queue_preview: Rc<dyn Fn()> = {
+        let refresh_curve_slot = refresh_curve_slot.clone();
         let schedule_preview = schedule_preview.clone();
         let session = session.clone();
         let photo = photo.clone();
@@ -1969,6 +1976,10 @@ pub fn build(
         let busy = busy.clone();
         let draw_layer = draw_layer.clone();
         Rc::new(move || {
+            let refresh_curve = refresh_curve_slot.borrow().clone();
+            if let Some(refresh_curve) = refresh_curve {
+                refresh_curve();
+            }
             let recipe = session.borrow().recipe.clone();
             if let Some(gpu_canvas) = &gpu_canvas {
                 if !gpu_failed.get()
@@ -2622,8 +2633,30 @@ pub fn build(
         });
     }
 
-    // Reset adjustments: one undo step that returns every Tools slider to
-    // neutral, leaving filters, crop and layers untouched.
+    let curve_panel = curve_panel(
+        &tools_box,
+        &use_current_raw_row,
+        CurvePanelHooks {
+            connection: connection.clone(),
+            photo: photo.clone(),
+            session: session.clone(),
+            rotation: active_rotation.clone(),
+            preview_ready: preview_ready.clone(),
+            changed: {
+                let update_history_buttons = update_history_buttons.clone();
+                let queue_preview = queue_preview.clone();
+                Rc::new(move || {
+                    update_history_buttons();
+                    queue_preview();
+                })
+            },
+            settled: update_history_buttons.clone(),
+        },
+    );
+    refresh_curve_slot.replace(Some(curve_panel.refresh));
+
+    // Reset adjustments: one undo step that returns every Tools slider and
+    // the curve to neutral, leaving filters, crop and layers untouched.
     {
         let session = session.clone();
         let sync_controls = sync_controls.clone();
@@ -2633,6 +2666,7 @@ pub fn build(
             session.borrow_mut().mutate(|r| {
                 r.exposure = 0.0;
                 r.contrast = 0.0;
+                r.curve = Default::default();
                 r.fill_light = 0.0;
                 r.highlights = 0.0;
                 r.shadows = 0.0;
@@ -3872,7 +3906,9 @@ pub fn build(
             sync_overlays_slot,
             sync_text_slot,
             forget_drawing_selection_slot,
+            refresh_curve_slot,
         ],
+        histogram_worker: curve_panel.worker,
         picture: picture.clone(),
         gpu_canvas: gpu_canvas.clone(),
         photo_id: photo.id(),

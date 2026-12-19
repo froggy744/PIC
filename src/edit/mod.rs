@@ -6,6 +6,7 @@ pub mod export_batch;
 pub mod export_benchmark;
 mod export_metadata;
 pub mod filters;
+mod histogram;
 pub mod live_gpu;
 pub mod model;
 pub mod overlay_store;
@@ -18,6 +19,7 @@ pub mod rotation;
 pub(crate) mod text_metadata;
 pub mod text_render;
 pub mod tone;
+pub mod tone_curve;
 
 pub use editor::{build as build_editor, EditEditor};
 pub use model::EditRecipe;

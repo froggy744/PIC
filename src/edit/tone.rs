@@ -43,6 +43,7 @@ pub fn is_neutral(recipe: &EditRecipe) -> bool {
         && !recipe.auto_enhance
         && !recipe.black_white
         && !recipe.sepia
+        && recipe.curve.is_identity()
         && [
             recipe.exposure,
             recipe.contrast,
@@ -129,6 +130,11 @@ pub fn with_glsl_constants(source: &str) -> String {
         // `{:?}` always prints a decimal point, which GLSL needs for a float.
         shader.push_str(&format!("const float {name} = {value:?};\n"));
     }
+    shader.push_str(&format!(
+        "const int TONE_CURVE_MAX = {};\n",
+        super::tone_curve::MAX_POINTS
+    ));
+    shader.push_str(super::tone_curve::GLSL);
     shader.push_str(&source[header_end..]);
     shader
 }
@@ -143,6 +149,14 @@ mod tests {
         assert!(is_neutral(&recipe));
         recipe.crop.left = 0.2;
         assert!(is_neutral(&recipe), "geometry is not tone");
+        recipe.curve.insert(0.5);
+        assert!(
+            is_neutral(&recipe),
+            "a point on the diagonal is not an edit"
+        );
+        recipe.curve.move_to(1, 0.5, 0.6);
+        assert!(!is_neutral(&recipe));
+        recipe.curve = Default::default();
         recipe.vignette = 0.0001;
         assert!(!is_neutral(&recipe), "a stored four-decimal value is on");
         recipe.vignette = 0.00004;

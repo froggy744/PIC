@@ -372,6 +372,7 @@ impl GpuTone {
     fn is_neutral(self) -> bool {
         self.exposure == 0.0
             && self.contrast == 0.0
+            && self.curve.is_identity()
             && self.saturation == 0.0
             && self.vibrance == 0.0
             && self.temperature == 0.0
@@ -439,6 +440,7 @@ impl RawStageKey {
 struct GpuTone {
     exposure: f32,
     contrast: f32,
+    curve: super::tone_curve::ToneCurve,
     saturation: f32,
     vibrance: f32,
     temperature: f32,
@@ -1064,6 +1066,7 @@ impl LiveGpuCanvas {
                     );
                     uniform_1f(objects.program, "uExposure", tone.exposure);
                     uniform_1f(objects.program, "uContrast", tone.contrast);
+                    uniform_curve(objects.program, &tone.curve);
                     uniform_1f(objects.program, "uSaturation", tone.saturation);
                     uniform_1f(objects.program, "uVibrance", tone.vibrance);
                     uniform_1f(objects.program, "uTemperature", tone.temperature);
@@ -1662,6 +1665,7 @@ impl LiveGpuCanvas {
         let next = GpuTone {
             exposure: recipe.exposure,
             contrast: recipe.contrast,
+            curve: recipe.curve,
             saturation: recipe.saturation,
             vibrance: recipe.vibrance,
             temperature: recipe.temperature,
@@ -1876,6 +1880,7 @@ pub fn gpu_base_recipe(recipe: &EditRecipe) -> EditRecipe {
     let mut base = recipe.clone();
     base.exposure = 0.0;
     base.contrast = 0.0;
+    base.curve = Default::default();
     base.saturation = 0.0;
     base.vibrance = 0.0;
     base.temperature = 0.0;
@@ -2128,6 +2133,7 @@ vec4 tonePixel(vec4 px) {
         c.g = contrastCurve(c.g, uContrast);
         c.b = contrastCurve(c.b, uContrast);
     }
+    if (uCurveCount > 0) c = vec3(toneCurve(c.r), toneCurve(c.g), toneCurve(c.b));
     // CPU order: manual tone, then optional B&W / Sepia look, then quantization.
     vec3 preLook = c;
     if (uBlackWhite > 0.5) c = vec3(clamp(luma(c), 0.0, 1.0));
@@ -3813,9 +3819,32 @@ unsafe fn uniform_3f(program: u32, name: &str, x: f32, y: f32, z: f32) {
     gl::Uniform3f(uniform_location(program, name), x, y, z);
 }
 
+/// The tone curve's nodes, or a count of 0 when it changes nothing.
+unsafe fn uniform_curve(program: u32, curve: &super::tone_curve::ToneCurve) {
+    let nodes = curve.nodes();
+    let nodes = if curve.is_identity() {
+        &[]
+    } else {
+        nodes.as_slice()
+    };
+    uniform_1i(program, "uCurveCount", nodes.len() as i32);
+    if !nodes.is_empty() {
+        gl::Uniform3fv(
+            uniform_location(program, "uCurve"),
+            nodes.len() as i32,
+            nodes.as_ptr().cast(),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An S-curve with a raised black point and a clipped white.
+    fn test_curve() -> super::super::tone_curve::ToneCurve {
+        super::super::tone_curve::ToneCurve::decode("0,0.04;0.25,0.17;0.7,0.82;0.94,1").unwrap()
+    }
 
     fn native_view_reference(
         image: &image::RgbaImage,
@@ -4043,6 +4072,13 @@ mod tests {
             ..base.clone()
         };
         let cases = [
+            (
+                "tone+curve",
+                EditRecipe {
+                    curve: test_curve(),
+                    ..tone.clone()
+                },
+            ),
             ("tone", tone.clone()),
             (
                 "RAW Auto",
@@ -4323,6 +4359,7 @@ mod tests {
         let mut recipe = EditRecipe::default();
         recipe.exposure = 0.2;
         recipe.contrast = 0.1;
+        recipe.curve = test_curve();
         recipe.saturation = -0.3;
         recipe.temperature = 0.4;
         recipe.fill_light = 0.5;
@@ -4338,6 +4375,7 @@ mod tests {
         let base = gpu_base_recipe(&recipe);
         assert_eq!(base.exposure, 0.0);
         assert_eq!(base.contrast, 0.0);
+        assert!(base.curve.is_identity());
         assert_eq!(base.saturation, 0.0);
         assert_eq!(base.temperature, 0.0);
         assert_eq!(base.fill_light, 0.0);
@@ -5446,6 +5484,21 @@ mod tests {
         renderer.set_recipe(&reset_recipe);
         check_frame(&reset_recipe, &source);
         assert_eq!(renderer.uploaded_revision(), uploaded_revision);
+
+        for recipe in [
+            EditRecipe {
+                curve: test_curve(),
+                ..reset_recipe.clone()
+            },
+            EditRecipe {
+                curve: test_curve(),
+                ..edited.clone()
+            },
+        ] {
+            renderer.set_recipe(&recipe);
+            check_frame(&recipe, &source);
+            assert_eq!(renderer.uploaded_revision(), uploaded_revision);
+        }
 
         for (grain, black_white, sepia, amount) in [
             (0.7, false, false, 1.0),

@@ -65,7 +65,15 @@ Since v1.0.5 the sliders sit two per row:
 - **Grain** — add deterministic monochrome film texture; zero leaves the image unchanged
 - **Vignette** — darken or lighten the corners
 
-Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign. **Reset adjustments** returns every Tools slider to neutral in one undo step and leaves filters, crop and layers alone. **Straighten** is on the Crop tab.
+Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign. **Reset adjustments** returns every Tools slider and the tone curve to neutral in one undo step and leaves filters, crop and layers alone. **Straighten** is on the Crop tab.
+
+**Tone Curve and histogram:** below **Reset adjustments**, a graph shows the histogram of your photo with its edits (red, green and blue) and the tone curve over it. Shadows are on the left, highlights on the right.
+- **Drag** anywhere to bend the curve there: up is brighter, down is darker. Drag a point to move it, or an end to set the black or white point.
+- **Double-click or right-click** a point to remove it. **Reset** straightens the curve.
+- With the graph focused, the **arrow keys** nudge the selected point, **Page Up/Down** select another and **Delete** removes it.
+- The **⋮** menu moves the graph to the top of the tab or back to the bottom, and shows or hides the histogram. PIC remembers both.
+
+A curve has up to ten points and is saved, copied, exported and undone like every other edit.
 
 ### 🎨 Filters — one-tap looks with live previews
 

@@ -113,7 +113,7 @@ COMPARE_OWNER='src/window/compare_widgets.rs src/window/compare_session.rs'
 TRASH_OWNER='src/window/photo_actions.rs src/window/availability.rs src/db/settings.rs src/db/tests.rs'
 CAPABILITIES_OWNER='src/photo_capabilities.rs src/photo_object.rs src/window/open_files.rs'
 # Widgets with their own key maps (not window shortcuts).
-WIDGET_KEY_MAPS='src/window/search.rs src/albums/coverflow.rs src/edit/draw_ui.rs src/edit/editor.rs src/grid/sectioned_folder.rs src/grid/selection.rs src/lightbox/impl.rs src/screensaver.rs src/settings.rs src/sidebar.rs src/sidebar/keyboard.rs'
+WIDGET_KEY_MAPS='src/window/search.rs src/albums/coverflow.rs src/edit/curve_ui.rs src/edit/draw_ui.rs src/edit/editor.rs src/grid/sectioned_folder.rs src/grid/selection.rs src/lightbox/impl.rs src/screensaver.rs src/settings.rs src/sidebar.rs src/sidebar/keyboard.rs'
 SESSION_FIXTURES='src/window/immersive_tests.rs src/window/responsive_tests.rs src/window/theme_baseline_tests.rs'
 ID='[[:alnum:]_]'
 

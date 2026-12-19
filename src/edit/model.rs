@@ -998,6 +998,7 @@ pub struct EditRecipe {
     pub straighten: f32,
     pub exposure: f32,
     pub contrast: f32,
+    pub curve: super::tone_curve::ToneCurve,
     pub fill_light: f32,
     pub highlights: f32,
     pub shadows: f32,
@@ -1046,6 +1047,7 @@ impl Default for EditRecipe {
             straighten: 0.0,
             exposure: 0.0,
             contrast: 0.0,
+            curve: super::tone_curve::ToneCurve::default(),
             fill_light: 0.0,
             highlights: 0.0,
             shadows: 0.0,
@@ -1112,6 +1114,9 @@ impl EditRecipe {
                 "straighten" => recipe.straighten = number().unwrap_or(0.0).clamp(-10.0, 10.0),
                 "exposure" => recipe.exposure = number().unwrap_or(0.0).clamp(-2.0, 2.0),
                 "contrast" => recipe.contrast = number().unwrap_or(0.0).clamp(-1.0, 1.0),
+                "curve" => {
+                    recipe.curve = super::tone_curve::ToneCurve::decode(value).unwrap_or_default()
+                }
                 "fill" => recipe.fill_light = number().unwrap_or(0.0).clamp(-1.0, 1.0),
                 "highlights" => recipe.highlights = number().unwrap_or(0.0).clamp(-1.0, 1.0),
                 "shadows" => recipe.shadows = number().unwrap_or(0.0).clamp(-1.0, 1.0),
@@ -1198,6 +1203,10 @@ impl EditRecipe {
             self.grain,
             self.vignette,
         );
+        if !self.curve.is_identity() {
+            encoded.push_str("|curve=");
+            encoded.push_str(&self.curve.encode());
+        }
         if !self.overlays.is_empty() {
             encoded.push_str("|ov=");
             encoded.push_str(&encode_overlays(&self.overlays));
@@ -1452,6 +1461,8 @@ mod tests {
         };
         recipe.exposure = 0.7;
         recipe.contrast = 0.45;
+        recipe.curve.insert(0.4);
+        recipe.curve.move_to(1, 0.4, 0.55);
         recipe.whites = 0.35;
         recipe.blacks = -0.4;
         recipe.tint = -0.3;
@@ -1470,6 +1481,7 @@ mod tests {
         assert!((decoded.crop.left - 0.1).abs() < 0.001);
         assert!((decoded.exposure - 0.7).abs() < 0.001);
         assert!((decoded.contrast - 0.45).abs() < 0.001);
+        assert_eq!(decoded.curve, recipe.curve);
         assert!((decoded.whites - 0.35).abs() < 0.001);
         assert!((decoded.blacks + 0.4).abs() < 0.001);
         assert!((decoded.tint + 0.3).abs() < 0.001);

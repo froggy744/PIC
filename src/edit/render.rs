@@ -799,6 +799,7 @@ where
     let tint = recipe.tint;
     let saturation = 1.0 + recipe.saturation;
     let vibrance = recipe.vibrance;
+    let curve = (!recipe.curve.is_identity()).then(|| recipe.curve.nodes());
     let tone_map_started = std::time::Instant::now();
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
         let alpha = pixel[3];
@@ -866,6 +867,11 @@ where
             r = apply_contrast_curve(r, recipe.contrast);
             g = apply_contrast_curve(g, recipe.contrast);
             b = apply_contrast_curve(b, recipe.contrast);
+        }
+        if let Some(curve) = &curve {
+            r = curve.eval(r);
+            g = curve.eval(g);
+            b = curve.eval(b);
         }
 
         // B&W and Sepia tiles also respect Filter Amount; manual exposure,
@@ -3218,6 +3224,27 @@ mod tests {
         recipe.tint = -1.0;
         let green = apply_recipe(gray, &recipe).get_pixel(0, 0).0;
         assert!(green[1] > green[0] && green[1] > green[2]);
+    }
+
+    #[test]
+    fn the_tone_curve_maps_every_channel_after_contrast() {
+        let source = RgbaImage::from_pixel(1, 1, Rgba([64, 128, 200, 91]));
+        let mut recipe = EditRecipe::default();
+        recipe.curve.move_to(0, 0.0, 1.0);
+        recipe.curve.move_to(1, 1.0, 0.0);
+        assert_eq!(
+            apply_recipe(source.clone(), &recipe).get_pixel(0, 0).0,
+            [191, 127, 55, 91],
+            "a falling diagonal is a negative"
+        );
+        let mut contrast = EditRecipe::default();
+        contrast.contrast = 0.5;
+        let expected = apply_recipe(source.clone(), &contrast).get_pixel(0, 0).0;
+        contrast.curve = recipe.curve;
+        let actual = apply_recipe(source, &contrast).get_pixel(0, 0).0;
+        for channel in 0..3 {
+            assert!(actual[channel].abs_diff(255 - expected[channel]) <= 1);
+        }
     }
 
     #[test]

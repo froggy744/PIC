@@ -118,6 +118,18 @@
   margin: 2px 0;
 }
 
+/* Tone curve over the histogram (src/edit/curve_ui.rs). */
+.pic-editor-panel .editor-curve-graph {
+  color: @theme_fg_color;
+  background-color: alpha(@theme_fg_color, 0.05);
+  border-radius: 6px;
+}
+
+.pic-editor-panel .editor-curve-graph:focus-visible {
+  outline: 2px solid @accent_bg_color;
+  outline-offset: -2px;
+}
+
 /* Slider titles and values read the same in Tools (edit-adjustment-row)
  * and in the panel_ui columns (Intensity, Straighten, Size, Thickness...). */
 .editor-slider-column > box > label:first-child,

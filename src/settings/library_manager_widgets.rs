@@ -949,6 +949,9 @@ fn more_column(manager: Weak<Manager>) -> gtk::ColumnViewColumn {
             button.add_css_class("flat");
             button.add_css_class("circular");
             button.set_valign(gtk::Align::Center);
+            // The overlay scrollbar is drawn over the row's right edge and
+            // takes the clicks there.
+            button.set_margin_end(16);
             button.set_tooltip_text(Some("Library actions"));
             button.update_property(&[gtk::accessible::Property::Label("Library actions")]);
             let manager = manager.clone();
@@ -986,7 +989,7 @@ fn more_column(manager: Weak<Manager>) -> gtk::ColumnViewColumn {
         stripe(item, &cell);
     });
     let column = gtk::ColumnViewColumn::new(None, Some(factory));
-    column.set_fixed_width(48);
+    column.set_fixed_width(76);
     column
 }
 
@@ -2469,6 +2472,98 @@ mod tests {
                 None => std::env::remove_var(key),
             }
         }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn the_row_menu_button_stays_clear_of_the_scrollbar() {
+        let home = std::env::temp_dir().join(format!("pic-library-more-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        for key in ["HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"] {
+            std::env::set_var(key, &home);
+        }
+        gtk::init().unwrap();
+        adw::init().unwrap();
+        let css = gtk::CssProvider::new();
+        css.load_from_string(include_str!("../css/components/settings.css"));
+        gtk::style_context_add_provider_for_display(
+            &gtk::gdk::Display::default().unwrap(),
+            &css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+        let connection = Rc::new(RefCell::new(
+            rusqlite::Connection::open_in_memory().unwrap(),
+        ));
+        connection
+            .borrow()
+            .execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .unwrap();
+        let window = adw::Window::new();
+        window.add_css_class("settings-window");
+        window.set_default_size(1000, 600);
+        let management = DatabaseManagement {
+            switch_library: Rc::new(|_| Ok(())),
+        };
+        let page = page(&window, management, Rc::new(|| {}), connection);
+        let manager = manager_of(&page);
+        window.set_content(Some(&page));
+        window.present();
+        let settle = || {
+            let until = std::time::Instant::now() + Duration::from_millis(400);
+            while std::time::Instant::now() < until {
+                glib::MainContext::default().iteration(false);
+            }
+        };
+        settle();
+        *manager.rows.borrow_mut() = (0..40)
+            .map(|index| {
+                let entry = LibraryEntry {
+                    id: format!("library-{index}"),
+                    name: format!("Library {index}"),
+                    description: String::new(),
+                    path: home.join(format!("{index}.db")),
+                    last_automatic_backup: None,
+                    last_backup_signature: None,
+                    favorite: false,
+                    archived: false,
+                };
+                LibraryRow::new(entry, false)
+            })
+            .collect();
+        manager.redraw();
+        settle();
+
+        fn row_menu(widget: &gtk::Widget) -> Option<gtk::Button> {
+            if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+                if button.tooltip_text().as_deref() == Some("Library actions") {
+                    return Some(button.clone());
+                }
+            }
+            let mut child = widget.first_child();
+            while let Some(current) = child {
+                if let Some(found) = row_menu(&current) {
+                    return Some(found);
+                }
+                child = current.next_sibling();
+            }
+            None
+        }
+        let button = row_menu(manager.table.upcast_ref()).expect("a row's menu button");
+        let bounds = button.compute_bounds(&manager.scroller).unwrap();
+        let right_edge = bounds.x() + bounds.width();
+        // As wide as it gets: under the pointer.
+        let scrollbar = manager.scroller.vscrollbar();
+        scrollbar.add_css_class("hovering");
+        let (_, scrollbar_width, _, _) = scrollbar.measure(gtk::Orientation::Horizontal, -1);
+        let clear = manager.scroller.width() as f32 - right_edge;
+        let scroll = manager.scroller.vadjustment();
+        assert!(scroll.upper() > scroll.page_size(), "the list scrolls");
+        assert!(
+            clear >= scrollbar_width as f32,
+            "{clear} px right of the button, the scrollbar takes {scrollbar_width} px"
+        );
+        window.destroy();
         let _ = std::fs::remove_dir_all(&home);
     }
 }

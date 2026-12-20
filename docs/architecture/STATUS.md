@@ -25,7 +25,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-20)
 
-- **v1.0.8 released 2026-12-20** (tag on `61e52df2`). `main` still carries version 1.0.8; give it a development version before the next test package (see "Updates" below).
+- **v1.0.8 released 2026-12-20** (tag on `61e52df2`). `main` carries the development version 1.0.8.1 (`1.0.8+1` in Cargo), so test packages install over 1.0.8 and 1.0.9 installs over them.
 - **On `main` for the release after v1.0.8: update notice at the bell** (owner request after #309, 2026-12-20). "Update available" beside the Activity bell, a dot on the bell, and a closable card with **Get it** at the top of its popover. Closing it clears the dot on Settings too, until the next release. Code: `src/window/operation_progress.rs`, `src/update_check/notice.rs`, `src/css/components/activity_popover.css`. Display test `a_new_release_is_shown_in_the_popover_until_it_is_closed`. Not yet tried in the running app.
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
 - **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for.

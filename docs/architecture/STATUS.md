@@ -25,59 +25,58 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-20)
 
-Nothing is in progress. Write-ups of everything finished are in [`STATUS-completed.md`](STATUS-completed.md), newest first.
-
-- **Freeze (owner, 2026-12-13):** RAW engine and performance development is frozen except for confirmed bugs, image-quality defects, significant user-facing regressions and work the owner asks for.
-
-**Current phase (owner, 2026-12-09): release stability.** Real-world testing, memory stability and measurable performance improvements. Investigate confirmed problems only; no speculative abstractions, unnecessary refactoring or UI redesign. Preserve all existing architecture decisions. Start a review round or a candidate only when the owner explicitly asks (rounds ten and eleven were asked for); every other candidate stays parked until the owner names it by number.
+- **v1.0.8 released 2026-12-20** (tag on `61e52df2`). `main` still carries version 1.0.8; give it a development version before the next test package (see "Updates" below).
+- **On `main` for the release after v1.0.8: update notice at the bell** (owner request after #309, 2026-12-20). "Update available" beside the Activity bell, a dot on the bell, and a closable card with **Get it** at the top of its popover. Closing it clears the dot on Settings too, until the next release. Code: `src/window/operation_progress.rs`, `src/update_check/notice.rs`, `src/css/components/activity_popover.css`. Display test `a_new_release_is_shown_in_the_popover_until_it_is_closed`. Not yet tried in the running app.
+- **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
+- **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for.
 
 ## Parked candidates
 
-Each waits for an explicit request from the owner, by number. Write-ups, where there is one, are in [`STATUS-completed.md`](STATUS-completed.md) under the same number; for 63-66, 69-72, 79-83 and 88-92 the row is the record.
+None is started unless its row says so; each waits for the owner to ask for it by number. Write-ups, where there is one, are in [`STATUS-completed.md`](STATUS-completed.md) under the same number; for 63-66, 69-72, 79-83 and 88-91 the row is the record.
 
-| # | Candidate | Strength | State | Branch | Owning modules |
-|---|---|---|---|---|---|
-| 30 | Lightbox zoom shows the NEF sensor develop | Worth exploring | saved for later (2026-11-27), not started | | `src/thumbnail/viewer.rs` (`decode_local_raw_for_viewer`, `viewer_nef_source_cache_lookup`), `src/lightbox/render.rs` (`viewer_zoom_decode_target`) |
-| 34 | Export run returns a typed outcome | Strong | parked by the owner (2026-11-28; Friday's render pipeline export work covers most of it) | | `src/window/build.rs:4120-4560`, `src/edit/export_batch.rs` |
-| 35 | Layer placement shared by Text and Overlays (after 32) | Worth exploring | parked by the owner (2026-11-28) | | `src/edit/overlays_ui.rs`, `text_ui.rs`, `model.rs` |
-| 36 | RAW decode plan for the viewer (with 30) | Worth exploring | parked by the owner (2026-11-28) | | `src/thumbnail/viewer.rs`, `src/lightbox/render.rs` |
-| 37 | Photo file operations return a Photo change | Worth exploring | small fix merged (fast-forward of `fix/remove-from-library-photo-change`, `e03f5c50`); the operations module parked | | `src/window/photo_actions.rs`, `src/window/availability.rs` |
-| 41 | Opening Compare as one request | Worth exploring | not now (owner, 2026-12-05) | | `src/window/build.rs` (`open_compare`), `src/window/compare_widgets.rs` |
-| 42 | Compare takes the Photo change | Speculative | not now (owner, 2026-12-05) | | `src/window/photo_change_widgets.rs`, `src/window/compare_widgets.rs` |
-| 43 | Compare panes on `ViewerPane` | Speculative | not now (owner, 2026-12-05); goes against the Stage 3-6 "embedded Lightbox" decision | | `src/lightbox/impl.rs`, `src/lightbox/pane.rs` |
-| 47 | Remove the 8-bit compatibility adapter: float tone in `apply_recipe`, RGBA16F in LiveGPU | Worth exploring | steps 1–2 merged 2026-12-07 with 44; step 3 parked by the owner | | `src/edit/render.rs`, `src/edit/tone.rs`, `src/edit/live_gpu.rs` |
-| 51 | CSS layers: shared providers above the themes set geometry only; themes own surfaces and colours | Speculative | small version: quick filters 2026-12-08 and thumbnail marks 2026-12-11 (named colours below the themes), owner asked; full 51 parked | | `src/css/mod.rs`, `src/css/components/quick_filters.css`, `src/css/components/thumbnail_status_colours.css`, `themes/*/theme.css`, `docs/THEMES.md` |
-| 54 | Theme bar heights through one bar contract | Speculative | deferred (owner, 2026-12-08) | | `themes/*/theme.css` |
-| 63 | One named ladder for every CSS provider priority | Worth exploring | **parked** (owner, 2026-12-13), not started (overlaps parked 51) | | `src/css/mod.rs`, `src/window/theme.rs`, `src/library_home.rs`, `src/albums/view.rs` |
-| 64 | Theme families: one shared stylesheet, a palette per theme (Christmas, template clones) | Worth exploring | **parked** (owner, 2026-12-13), not started | | `themes/christmas-*`, template-clone themes |
-| 65 | One "theme applied" event for code that bakes theme colours | Worth exploring | **parked** (owner, 2026-12-13), not started | | `src/window/theme.rs`, `src/albums/coverflow.rs`, `src/library_home.rs`, `src/edit/draw_ui.rs`, `src/settings.rs` |
-| 66 | A neutral base instead of iDark under every theme | Speculative | **parked** (owner, 2026-12-13), not started (owner: iDark stays the base for now) | | `themes/iDark`, `src/window/theme.rs` |
-| 68 | LiveGPU frame plan: which passes run and which results are reused, decided without GL (clarity and effect luminance re-blur on every pan) | Strong | parked by the owner (2026-12-11) after a live benchmark (#302): clarity costs ~1.1 ms GPU per pan frame. Reopen conditions in the write-up; benchmark in [`benchmarks/candidate-68-editor-pan-clarity/`](benchmarks/candidate-68-editor-pan-clarity/README.md) | | `src/edit/live_gpu.rs` (render closure, `GlObjects`, pass helpers) |
-| 69 | The LiveGPU canvas takes one "show this" request: setup order, renderer choice and fallback reason inside the canvas (reopens 7) | Strong | **parked** (owner, 2026-12-13), not started | | `src/edit/live_gpu.rs`, `src/edit/editor.rs`, `src/edit/overlays_ui.rs` |
-| 70 | Header homes: where each header and its title buttons live per mode (#297) | Strong | **parked** (owner, 2026-12-13), not started | | `src/window/layout.rs` (`place_window_controls`), `src/window/immersive.rs`, `src/window/sidebar_presentation.rs` |
-| 71 | Library Home page state: Home, Setup, Help from one reducer | Worth exploring | **parked** (owner, 2026-12-13), not started | | `src/library_home.rs` |
-| 72 | Sidebar section open state in one value (Shared joins `SectionsOpen`) | Speculative | **parked** (owner, 2026-12-13), not started | | `src/sidebar.rs`, `src/window/layout.rs` |
-| 80 | Collage export and Settings stats run through Activity's `Operation` (print done, 2026-12-19) | Worth exploring | **parked** (owner, 2026-12-13); accepted (owner, 2026-12-12); reuse Activity's `Operation`, incremental; review the overlap with parked 34 | | `src/collage/editor.rs`, `src/settings.rs`, `src/window/activity/` |
-| 81 | InfoBar action catalogue with named ids instead of constructor positions | Worth exploring | **parked** (owner, 2026-12-13); deferred until there is a practical need (owner, 2026-12-12); when scheduled: stable action identities, existing toolbar preferences and appearance preserved | | `src/infobar.rs` |
-| 82 | Album appearance preferences beside `albums/` instead of in Settings | Speculative | parked indefinitely (owner, 2026-12-12): insufficient architectural benefit | | `src/settings.rs`, `src/albums/` |
-| 83 | RAW compatibility: Nikon High Efficiency★ NEF (Z5 II) develops under Scene2 instead of falling back to the camera JPEG | Worth exploring | **parked** (owner, 2026-12-13); not started; found by RAW Stage 1.6 (12 owner portraits unusable for validation); outside Stage 1.6 scope | | `third-party/rawler/src/decoders/nef*`, `src/thumbnail/raw_source.rs` |
-| 88 | Album edits go through one command (each call site repeats DB, viewer close, gallery remove, albums edited) | Worth exploring | **parked** (round fourteen, 2026-12-13), not started | | `src/window/photo_actions.rs`, `src/window/albums.rs`, `src/library_home/scrapbook*` |
-| 89 | Photo capabilities learn the read-only network original (a third photo kind; the menu checks only the clicked photo, so Delete is offered for a mixed local/network selection; since 2026-12-19 the photos that cannot be trashed are named and the rest go) | Worth exploring | **parked** (round fourteen, 2026-12-13), not started; keep it to the capability table (overlaps parked 81) | | `src/window/photo_capabilities.rs`, `src/window/photo_actions.rs` (`show_photo_context_menu`) |
-| 90 | Zoom slider input through `zoom_slider`: one pure request function and reset-click rule instead of two copies of the front-surface dispatch in `build()` | Worth exploring | **parked** (round fourteen, 2026-12-13), not started | | `src/window/zoom_slider.rs`, `src/window/zoom_slider_widgets.rs`, `src/window/build.rs` (value-changed, centre-click reset) |
-| 91 | Properties inspector content leaves `photo_actions.rs` (move only, ~1,150 lines, plus a pure EXIF formatter) | Speculative | **parked** (round fourteen, 2026-12-13), not started | | `src/window/photo_actions.rs` → `src/window/properties_content.rs` |
-| 92 | Contact sheet (owner feature request): a photographer's contact sheet of the selected photos (or the current folder/album when nothing is selected) as a grid over several pages, with a caption under each photo (filename, date, rating, shutter/aperture/ISO/focal length), a page header (title defaulting to the folder or album name, date) and "Page 1 of N"; cells reuse the collage border and gap. Built on Print's page machinery (paper, orientation, multi-page preview, rendering through `apply_recipe`), not the collage engine (one free-form canvas). PDF through GTK's "Print to File", no new dependency | Worth exploring | **saved for later** (owner, 2026-12-14), not started. Open decisions: (1) entry point: a "Contact Sheet…" Info bar button beside Print (proposed), a layout inside the Print dialog, or another menu; (2) output: Print/PDF only, or also save pages as JPEG/PNG through the collage export encoder; (3) the caption fields. About half a day to a day | | new `src/contact_sheet/`, `src/window/print.rs` (page setup, preview), `src/collage/tile_plan.rs` + `render.rs` (border and gap), `src/infobar.rs` |
+| # | Candidate | Strength | State | Owning modules |
+|---|---|---|---|---|
+| 30 | Lightbox zoom shows the NEF sensor develop | Worth exploring | saved for later (2026-11-27) | `src/thumbnail/viewer.rs` (`decode_local_raw_for_viewer`, `viewer_nef_source_cache_lookup`), `src/lightbox/render.rs` (`viewer_zoom_decode_target`) |
+| 34 | Export run returns a typed outcome | Strong | parked 2026-11-28 (Friday's render pipeline export work covers most of it) | `src/window/build.rs:4120-4560`, `src/edit/export_batch.rs` |
+| 35 | Layer placement shared by Text and Overlays (after 32) | Worth exploring | parked 2026-11-28 | `src/edit/overlays_ui.rs`, `text_ui.rs`, `model.rs` |
+| 36 | RAW decode plan for the viewer (with 30) | Worth exploring | parked 2026-11-28 | `src/thumbnail/viewer.rs`, `src/lightbox/render.rs` |
+| 37 | Photo file operations return a Photo change | Worth exploring | small fix merged (fast-forward of `fix/remove-from-library-photo-change`, `e03f5c50`); the operations module parked | `src/window/photo_actions.rs`, `src/window/availability.rs` |
+| 41 | Opening Compare as one request | Worth exploring | not now, 2026-12-05 | `src/window/build.rs` (`open_compare`), `src/window/compare_widgets.rs` |
+| 42 | Compare takes the Photo change | Speculative | not now, 2026-12-05 | `src/window/photo_change_widgets.rs`, `src/window/compare_widgets.rs` |
+| 43 | Compare panes on `ViewerPane` | Speculative | not now, 2026-12-05; goes against the Stage 3-6 "embedded Lightbox" decision | `src/lightbox/impl.rs`, `src/lightbox/pane.rs` |
+| 47 | Remove the 8-bit compatibility adapter: float tone in `apply_recipe`, RGBA16F in LiveGPU | Worth exploring | steps 1–2 merged 2026-12-07 with 44; step 3 parked by the owner | `src/edit/render.rs`, `src/edit/tone.rs`, `src/edit/live_gpu.rs` |
+| 51 | CSS layers: shared providers above the themes set geometry only; themes own surfaces and colours | Speculative | small version: quick filters 2026-12-08 and thumbnail marks 2026-12-11 (named colours below the themes), owner asked; full 51 parked | `src/css/mod.rs`, `src/css/components/quick_filters.css`, `src/css/components/thumbnail_status_colours.css`, `themes/*/theme.css`, `docs/THEMES.md` |
+| 54 | Theme bar heights through one bar contract | Speculative | deferred (owner, 2026-12-08) | `themes/*/theme.css` |
+| 63 | One named ladder for every CSS provider priority | Worth exploring | parked 2026-12-13 (overlaps parked 51) | `src/css/mod.rs`, `src/window/theme.rs`, `src/library_home.rs`, `src/albums/view.rs` |
+| 64 | Theme families: one shared stylesheet, a palette per theme (Christmas, template clones) | Worth exploring | parked 2026-12-13 | `themes/christmas-*`, template-clone themes |
+| 65 | One "theme applied" event for code that bakes theme colours | Worth exploring | parked 2026-12-13 | `src/window/theme.rs`, `src/albums/coverflow.rs`, `src/library_home.rs`, `src/edit/draw_ui.rs`, `src/settings.rs` |
+| 66 | A neutral base instead of iDark under every theme | Speculative | parked 2026-12-13 (owner: iDark stays the base for now) | `themes/iDark`, `src/window/theme.rs` |
+| 68 | LiveGPU frame plan: which passes run and which results are reused, decided without GL (clarity and effect luminance re-blur on every pan) | Strong | parked by the owner (2026-12-11) after a live benchmark (#302): clarity costs ~1.1 ms GPU per pan frame. Reopen conditions in the write-up; benchmark in [`benchmarks/candidate-68-editor-pan-clarity/`](benchmarks/candidate-68-editor-pan-clarity/README.md) | `src/edit/live_gpu.rs` (render closure, `GlObjects`, pass helpers) |
+| 69 | The LiveGPU canvas takes one "show this" request: setup order, renderer choice and fallback reason inside the canvas (reopens 7) | Strong | parked 2026-12-13 | `src/edit/live_gpu.rs`, `src/edit/editor.rs`, `src/edit/overlays_ui.rs` |
+| 70 | Header homes: where each header and its title buttons live per mode (#297) | Strong | parked 2026-12-13 | `src/window/layout.rs` (`place_window_controls`), `src/window/immersive.rs`, `src/window/sidebar_presentation.rs` |
+| 71 | Library Home page state: Home, Setup, Help from one reducer | Worth exploring | parked 2026-12-13 | `src/library_home.rs` |
+| 72 | Sidebar section open state in one value (Shared joins `SectionsOpen`) | Speculative | parked 2026-12-13 | `src/sidebar.rs`, `src/window/layout.rs` |
+| 80 | Collage export and Settings stats run through Activity's `Operation` (print done, 2026-12-19) | Worth exploring | parked 2026-12-13; accepted (owner, 2026-12-12); reuse Activity's `Operation`, incremental; review the overlap with parked 34 | `src/collage/editor.rs`, `src/settings.rs`, `src/window/activity/` |
+| 81 | InfoBar action catalogue with named ids instead of constructor positions | Worth exploring | parked 2026-12-13; deferred until there is a practical need (owner, 2026-12-12); when scheduled: stable action identities, existing toolbar preferences and appearance preserved | `src/infobar.rs` |
+| 82 | Album appearance preferences beside `albums/` instead of in Settings | Speculative | parked indefinitely (owner, 2026-12-12): insufficient architectural benefit | `src/settings.rs`, `src/albums/` |
+| 83 | RAW compatibility: Nikon High Efficiency★ NEF (Z5 II) develops under Scene2 instead of falling back to the camera JPEG | Worth exploring | parked 2026-12-13; found by RAW Stage 1.6 (12 owner portraits unusable for validation); outside Stage 1.6 scope | `third-party/rawler/src/decoders/nef*`, `src/thumbnail/raw_source.rs` |
+| 88 | Album edits go through one command (each call site repeats DB, viewer close, gallery remove, albums edited) | Worth exploring | parked 2026-12-13 | `src/window/photo_actions.rs`, `src/window/albums.rs`, `src/library_home/scrapbook*` |
+| 89 | Photo capabilities learn the read-only network original (a third photo kind; the menu checks only the clicked photo, so Delete is offered for a mixed local/network selection; since 2026-12-19 the photos that cannot be trashed are named and the rest go) | Worth exploring | parked 2026-12-13; keep it to the capability table (overlaps parked 81) | `src/window/photo_capabilities.rs`, `src/window/photo_actions.rs` (`show_photo_context_menu`) |
+| 90 | Zoom slider input through `zoom_slider`: one pure request function and reset-click rule instead of two copies of the front-surface dispatch in `build()` | Worth exploring | parked 2026-12-13 | `src/window/zoom_slider.rs`, `src/window/zoom_slider_widgets.rs`, `src/window/build.rs` (value-changed, centre-click reset) |
+| 91 | Properties inspector content leaves `photo_actions.rs` (move only, ~1,150 lines, plus a pure EXIF formatter) | Speculative | parked 2026-12-13 | `src/window/photo_actions.rs` → `src/window/properties_content.rs` |
+| 92 | Contact sheet (owner feature request): captioned grid of photos over several pages, built on Print | Worth exploring | saved for later 2026-12-14; three open decisions in the write-up | new `src/contact_sheet/`, `src/window/print.rs` (page setup, preview), `src/collage/tile_plan.rs` + `render.rs` (border and gap), `src/infobar.rs` |
 
 ## Open follow-ups (not release blockers)
 
-Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-completed.md) ("Owner-checked 2026-12-10" and "Release stability, #282 follow-ups").
-
+- **Updates (#309):** the notice is confirmed in the AppImage (test builds) and the `.rpm` (owner, 2026-12-20). Untested: AppManager, and the notice in the Flatpak, `.deb` and Arch packages. Test packages of an unreleased version must not use the coming release's number: `1.0.8-alpha` was packaged as `1.0.8-1`, so the real 1.0.8 did not count as newer.
+- **AppImage:** started from a terminal, the launcher's `grep` warns "libpcre2-8.so.0: no version information available". PIC starts normally.
 - **RAW (#282), open limitations** (debug build, 24 MP Z 5 NEF unless noted):
   - *Edited RAW at first Fit* develops (~0.8-1.1 s; 728 ms for a D800) where an unedited one shows the camera JPEG (~20 ms).
   - *Print* is still slow for large batches (53 NEFs ~37 s): the Scene2 "half" develop still demosaics the full sensor (`develop_sensor` ~970 ms). Open: a true half-size Scene2 develop (2×2 Bayer binning), or printing unedited RAWs from the camera JPEG (owner declined for now).
   - *Editor memory:* ~740 MiB RSS while open, up to ~1.1 GiB during slider drags, returned on close. Unexplained 4.5-9 MiB kept per editor session (possibly a GL context per filter tile).
   - *1:1 rotation of an edited RAW:* ~1.3-1.6 s per click; left as is (owner).
   - Deferred: 47 step 3, trait consolidation.
-  - Color and tone investigation: closed 2026-12-12 (owner), archived. Scene2 stays the production RAW process; no more tone-curve experiments for now.
+  - Scene2 stays the production RAW process; colour and tone experiments closed 2026-12-12 (owner).
   - *Parked photographic investigations* (owner, 2026-12-12; start only on request):
     - **Automatic exposure placement:** the 2.70× anchor cap (hit by 12 of 13 Stage 1.6 validation files), the p50/p85 luminance targets and composition sensitivity. Scene2's midtone error against camera JPEGs changes sign by scene, so a global tone change cannot fix it.
     - **Highlight treatment:** natural whites, colour and highlight separation without revealing sensor-clipping artifacts (the Nikon clipped-blue residual that Scene2's white blend hides; Stage 1.5/1.6).
@@ -85,7 +84,7 @@ Finished fixes and measurements are archived in [`STATUS-completed.md`](STATUS-c
 - **Scrolling (2026-12-16):** Masonry under fast flicks (36 notches/s) ~95 fps with ~25 % missed frames, twice Grid's CSS validation; re-parenting recycled tiles ruled out. Next step in the [scroll report](benchmarks/scroll-fps-walk-2026-12-16/README.md).
 - **Source availability (96/97):** live NFS/SMB recovery is not verified (no reachable share; Samba not installed, kernel NFS needs root). Per-file `cached_file_available` in thumbnail requests and the folder statistics dialog still run on the GTK thread.
 - **Scan job (79):** a real NAS import paused by a local import is not verified (no reachable share; covered with a fake source).
-- **101, proposed, not started:** one table for the Library Manager's commands.
+- **Proposed, not started:** 101, one table for the Library Manager's commands; one rule for where a gallery destination lands, and one scroll rule for the folder tree (both from #310).
 - **Packaging (93-95):** compressed AppImage/Flatpak sizes after the icon and AppImage cuts, and an installed-tree comparison in isolated installs, not measured (needs a packaging run).
 - **Settings 2.0 (48):** Settings reopen memory is flat. Undecided: whether Library Manager and Settings window preferences should be app-wide instead of per library.
 - **Activity (55-61):** library switching during a running scan has no automated test of the scan timer (checked by hand by the owner 2026-12-09); SMB/NFS/offline folder actions are unit-tested only. The scan view still emits `ShowProgress`, `StatusVisible` and `HideProgressAfter`, which the Activity button ignores.
@@ -104,10 +103,20 @@ Per release: bump the `RELEASE` object (tag + 5 file names) in the page script, 
 
 ## Known check failures (pre-existing, do not chase)
 
-- Display tests `closing_the_viewer_clears_a_half_typed_search` and `closing_the_editor_returns_a_library_photo_to_the_viewer` (`immersive_tests.rs`) fail on `main` @ `f81293b0` (checked 2026-12-13): activating a grid tile does not open the viewer in the test window ("the viewer opened", lines 1407 and 1346). Not investigated.
+Display tests that fail on `main`:
+
+| Test | Where | Last checked | Failure |
+|---|---|---|---|
+| `closing_the_viewer_clears_a_half_typed_search`, `closing_the_editor_returns_a_library_photo_to_the_viewer` | `immersive_tests.rs` | 2026-12-13, `f81293b0` | activating a grid tile does not open the viewer in the test window |
+| `normal_window_shrinks_like_immersive_by_folding_header_tools` | | 2026-12-10, `340f7c09` | the window shrinks to 360 px but no header tool moves into the More menu |
+| `context_menu_renders_and_applies_the_next_background_action` | `albums_view.rs` | 2026-12-20, `a2e5bab6` | |
+| `progressive_folder_append_keeps_existing_photo_rows`, `dietpi_uri_alias_scrolls_to_nested_photo_through_folder_relationships` | `grid.rs` | 2026-12-20, `a2e5bab6` | |
+| `photo_wall_view_toggle_keeps_selection_and_grid_scroll_context` | `photo_wall_tests.rs` | 2026-12-20, `a2e5bab6` | |
+| `print_dialog_options_drive_the_extras_and_preview` | | `cded0632` | "Page Size row missing": the dialog has no row of that title |
+| `standard_index_controls_preserve_size_and_sort_after_refresh`, `metadata_panel_theme_layout_and_close_reopen` | | before Smart Albums | |
+
+Other checks:
+
+- `PIC_GUI_SUITE=browse-navigation scripts/test-gui.sh`: 5 of 16 checks fail (2026-12-10): Browse folder Home/End and Ctrl+Up/Down, Page Up/Down across folders, Photo Wall and Masonry folder Page Up/Down, Grid folder view switch (`saved=missing`). The owner checked this browsing by hand and it works; closed.
+- `cargo fmt --all -- --check` reports differences in 14 older files (2026-12-20). Keep new code formatted; do not reformat those files in passing.
 - Runtime noise, not bugs: transient `canvas=0x0` during collage init; obsolete lightbox decodes cancelled during fast scroll; RADV "not conformant" Vulkan warning on Fedora/AMD; build warnings from deprecated GTK APIs.
-- Display tests `standard_index_controls_preserve_size_and_sort_after_refresh` and `metadata_panel_theme_layout_and_close_reopen` fail on `main` since before Smart Albums.
-- `PIC_GUI_SUITE=browse-navigation scripts/test-gui.sh`: 5 of 16 checks FAIL (run 2026-12-10): Browse folder Home/End and Ctrl+Up/Down, Page Up/Down across folders, Photo Wall and Masonry folder Page Up/Down, Grid folder view switch (`saved=missing`). The owner checked this browsing by hand on 2026-12-10 and it works; closed, do not chase.
-- Display test `normal_window_shrinks_like_immersive_by_folding_header_tools` fails on `main` @ `340f7c09` (checked 2026-12-10): the window shrinks to 360 px but no header tool moves into the More menu (line 878).
-- Display tests `context_menu_renders_and_applies_the_next_background_action` (`albums_view.rs`), `progressive_folder_append_keeps_existing_photo_rows`, `dietpi_uri_alias_scrolls_to_nested_photo_through_folder_relationships` (`grid.rs`) and `photo_wall_view_toggle_keeps_selection_and_grid_scroll_context` (`photo_wall_tests.rs`) fail on `main` @ `a2e5bab6` (checked 2026-12-20).
-- Display test `print_dialog_options_drive_the_extras_and_preview` fails on `main` @ `cded0632`: "Page Size row missing" (the dialog has no row of that title).

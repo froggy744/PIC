@@ -1088,8 +1088,12 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     });
 
     let present_settings_from_more = present_settings.clone();
+    info.mark_updates();
+    crate::update_check::notice::start();
     info.more.connect_clicked(move |_| {
-        present_settings_from_more(None);
+        // The mark on the button is about an update: show it.
+        let update = crate::update_check::notice::shared().unseen();
+        present_settings_from_more(update.then_some("about"));
     });
 
     let action_context_for_lightbox = action_context.clone();

@@ -14,7 +14,9 @@ pub(crate) mod library_manager;
 mod library_manager_widgets;
 mod shell;
 pub(crate) mod tooltips;
+mod updates;
 pub(crate) use honeycomb::saved_width as honeycomb_border_width;
+pub(crate) use updates::update_rows;
 pub(crate) mod menus;
 
 /* A single corner style across photo surfaces and UI chrome. The legacy
@@ -2504,21 +2506,6 @@ fn interface_page_with_corner_style(
     scroll_page(content)
 }
 
-/// The version as released: Cargo stores 1.0.7.1 as 1.0.7+1.
-fn release_version() -> String {
-    env!("CARGO_PKG_VERSION").replace('+', ".")
-}
-
-fn package_type() -> &'static str {
-    if std::env::var_os("FLATPAK_ID").is_some() {
-        "Flatpak"
-    } else if std::env::var_os("APPIMAGE").is_some() {
-        "AppImage"
-    } else {
-        "Native / Cargo"
-    }
-}
-
 /// The project's public pages (verified 2026-12-07: repository, releases,
 /// issue tracker with issues enabled, MIT licence file, contributors).
 const PROJECT_URL: &str = "https://github.com/froggy744/PIC";
@@ -2624,7 +2611,10 @@ fn about_page() -> gtk::ScrolledWindow {
     )]);
     identity.append(&brand);
     identity.append(&centred("Rediscover your photography.", &["dim-label"]));
-    let version = gtk::Label::new(Some(&format!("Version {}", release_version())));
+    let version = gtk::Label::new(Some(&format!(
+        "Version {}",
+        crate::update_check::current_version()
+    )));
     version.set_halign(gtk::Align::Center);
     version.set_margin_top(4);
     version.add_css_class("about-version");
@@ -2677,6 +2667,7 @@ fn about_page() -> gtk::ScrolledWindow {
         actions.append(&button);
     }
     content.append(&actions);
+    content.append(&update_rows());
     content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
     // Build information: aligned label/value rows and one copy action.
@@ -2685,12 +2676,12 @@ fn about_page() -> gtk::ScrolledWindow {
     build_title.add_css_class("settings-section-title");
     build_title.set_accessible_role(gtk::AccessibleRole::Heading);
     content.append(&build_title);
-    let version_text = release_version();
+    let version_text = crate::update_check::current_version();
     let facts = [
         ("Version", version_text.as_str()),
         ("Build", env!("PIC_BUILD_REVISION")),
         ("Build date", env!("PIC_BUILD_DATE")),
-        ("Package", package_type()),
+        ("Package", crate::update_check::Package::current().label()),
         ("Architecture", std::env::consts::ARCH),
         ("Framework", "Rust · GTK4 · libadwaita"),
     ];

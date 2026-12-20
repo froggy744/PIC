@@ -91,6 +91,11 @@ pub struct InfoBar {
 }
 
 impl InfoBar {
+    /// Show on Settings, or on the menu holding it, that PIC has an update.
+    pub fn mark_updates(&self) {
+        crate::update_check::notice::mark_settings_button(&self.more, &self.overflow);
+    }
+
     /// Keep the screensaver independent of photo selection.
     /// Toggle the docked photo properties inspector by right-clicking the
     /// metadata region. Left clicks and action buttons remain unaffected.

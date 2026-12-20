@@ -76,6 +76,7 @@
 | `private_nfs.rs` | 576 | Rust side of the userspace NFS client (dlopen libnfs). (Linux-only.) | `native/private_nfs.c`, `network_shares` |
 | `private_smb.rs` | 309 | Rust side of the userspace SMB client (dlopen libsmbclient). (Linux-only.) | `native/private_smb.c`, `smb_transport` |
 | `background_job.rs` | 76 | **Background job**: `run(work, done)`, work off the GTK thread with its result or failure (a panic included) handed back on it. No progress or Stop: that is `window/activity`. | `settings`, `window/operation_report` |
+| `update_check.rs` | 438 | **Update check** (#309): version order, files each package waits for, once a day, remembered in `~/.local/share/pic-rs/updates.json`; GitHub through `ureq`. `update_check/notice.rs`: the running app's one check, its listeners and the dot on Settings; About page rows in `settings/updates.rs`. | `settings`, `infobar`, `background_job` |
 | `csv_file.rs` | 104 | **CSV file**: `save(destination, header, fill)`, the one CSV writer (quoting, temporary file, rename). | `db/metadata_csv`, `window/operation_report` |
 | `save_dialog.rs` | 92 | Shared Save picker for photo/collage export. | `edit/export_batch`, `collage` |
 | `sd_import.rs` | 1199 | Camera/SD-card import (mount detect, preview, blake3 dedupe, copy). | `scanner`, `db` |

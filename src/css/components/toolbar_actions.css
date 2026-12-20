@@ -64,6 +64,12 @@ menubutton.pic-toolbar-action > button:checked:hover {
     border-color: @pic_toolbar_checked_border;
     background: @pic_toolbar_checked_bg;
 }
+/* A dot on Settings, or on the menu holding it, while a new PIC release has
+ * not been looked at. */
+button.pic-toolbar-action.update-available,
+menubutton.pic-toolbar-action.update-available > button {
+    background-image: radial-gradient(circle at 26px 7px, @accent_color 3px, transparent 4px);
+}
 button.pic-toolbar-action:focus-visible,
 menubutton.pic-toolbar-action > button:focus-visible {
     outline: 2px solid @pic_toolbar_focus;

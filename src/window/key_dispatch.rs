@@ -47,6 +47,8 @@ pub(super) struct KeyContext {
     pub(super) focus_in_sidebar: bool,
     /// Help (the Library home's getting-started guide) is showing.
     pub(super) help_open: bool,
+    /// The gallery shows an album, with no dialog over it.
+    pub(super) album_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +80,8 @@ pub(super) enum KeyCommand {
     LeaveImmersive,
     /// Close Help, back to the view it was opened from.
     CloseHelp,
+    /// Mouse Back in an open album: up to the Albums page.
+    AlbumsHome,
     /// Ctrl+Z over the collage.
     CollageUndo,
     /// Ctrl+Shift+Z or Ctrl+Y over the collage.
@@ -135,11 +139,21 @@ pub(super) const MOUSE_FORWARD: u32 = 9;
 /// What a mouse button press means to the window (issue #275). Back is
 /// Escape everywhere: one press closes one layer (editor, context menu,
 /// viewer, search, Immersive Mode, then the date browser's levels), so the
-/// two can never disagree. Forward retraces the date browser's Back over
+/// two can never disagree. Only when none is left does Back go further: from
+/// an open album to the Albums page, where Escape stays. Forward retraces the date browser's Back over
 /// the gallery or the date overview; nothing else has a forward step.
 pub(super) fn mouse_command(button: u32, context: &KeyContext) -> KeyCommand {
     match button {
-        MOUSE_BACK => key_command(Key::Escape, ModifierType::empty(), context),
+        MOUSE_BACK => match key_command(Key::Escape, ModifierType::empty(), context) {
+            KeyCommand::DateBrowserBack
+                if context.album_open
+                    && context.front == Front::Gallery
+                    && !context.search_active =>
+            {
+                KeyCommand::AlbumsHome
+            }
+            command => command,
+        },
         MOUSE_FORWARD
             if !context.editor_open
                 && !context.context_menu_open
@@ -346,6 +360,7 @@ mod tests {
             focus_in_gallery: false,
             focus_in_sidebar: false,
             help_open: false,
+            album_open: false,
         }
     }
 
@@ -397,6 +412,36 @@ mod tests {
             KeyCommand::Pass,
             "Backspace in a text field stays text editing"
         );
+    }
+
+    #[test]
+    fn mouse_back_leaves_an_album_for_the_albums_page_after_every_layer() {
+        let album = |front| KeyContext {
+            album_open: true,
+            ..on(front)
+        };
+        let back = |context: &KeyContext| mouse_command(MOUSE_BACK, context);
+        assert_eq!(back(&album(Front::Gallery)), AlbumsHome);
+        // Open layers close first.
+        assert_eq!(back(&album(Front::Lightbox)), CloseViewer);
+        let mut layer = album(Front::Gallery);
+        layer.context_menu_open = true;
+        assert_eq!(back(&layer), DismissContextMenu);
+        let mut layer = album(Front::Gallery);
+        layer.search_active = true;
+        assert_eq!(back(&layer), ClearSearch);
+        layer.typing = Typing::Text;
+        assert_ne!(back(&layer), AlbumsHome);
+        let mut layer = album(Front::Gallery);
+        layer.immersive = true;
+        assert_eq!(back(&layer), LeaveImmersive);
+        // Escape never leaves the album, nor does Back leave other pages.
+        assert_ne!(
+            key_command(Key::Escape, NONE, &album(Front::Gallery)),
+            AlbumsHome
+        );
+        assert_ne!(back(&album(Front::Collage)), AlbumsHome);
+        assert_ne!(back(&on(Front::Gallery)), AlbumsHome);
     }
 
     #[test]

@@ -227,6 +227,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // The collage's Undo and Redo, filled once the collage page exists.
     let collage_keys_slot: Rc<RefCell<Option<Rc<dyn Fn(key_dispatch::KeyCommand) -> bool>>>> =
         Rc::new(RefCell::new(None));
+    // The open destination, and the sidebar click that changes it (filled by
+    // layout.rs): mouse Back goes from an album to the Albums page.
+    let filter = NavigationFilter::new(initial_filter);
+    let library_navigation_slot: Rc<RefCell<Option<Rc<dyn Fn(sidebar::SidebarFilter)>>>> =
+        Rc::new(RefCell::new(None));
     // Help's Escape: whether it is open, and how to close it. Filled once the
     // Library home exists.
     #[allow(clippy::type_complexity)]
@@ -240,7 +245,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let lightbox_for_grid = lightbox.clone();
     let front_for_grid_selection = front.clone();
     let properties_for_grid_selection = properties.clone();
-    let filter = NavigationFilter::new(initial_filter);
     let search_text = Rc::new(RefCell::new(String::new()));
     let search_suppressed = Rc::new(Cell::new(false));
     let cleared_search_query = Rc::new(RefCell::new(None::<String>));
@@ -396,8 +400,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let album_list = AlbumList::new(connection.clone(), filter.clone());
     album_list.attach_sidebar(sidebar_for_unavailable.clone(), delete_album.clone());
     let album_home_click_slot: Rc<RefCell<Option<Rc<dyn Fn(i64)>>>> =
-        Rc::new(RefCell::new(None));
-    let library_navigation_slot: Rc<RefCell<Option<Rc<dyn Fn(sidebar::SidebarFilter)>>>> =
         Rc::new(RefCell::new(None));
     // Set by the toolbar: shows the current destination's rating filter
     // scope and saved sort. Called wherever the destination changes.

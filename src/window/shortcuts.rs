@@ -26,6 +26,8 @@
     let compare_keys_for_keys = compare_keys_slot.clone();
     let collage_keys_for_keys = collage_keys_slot.clone();
     let help_keys_for_keys = help_keys_slot.clone();
+    let filter_for_keys = filter.clone();
+    let navigate_for_keys = library_navigation_slot.clone();
     // Keys and the mouse's Back/Forward buttons (issue #275) share this one
     // dispatcher, so mouse Back closes exactly what Escape closes. `button`
     // is 0 for a key press.
@@ -78,6 +80,8 @@
                 .borrow()
                 .as_ref()
                 .is_some_and(|(open, _)| open()),
+            album_open: matches!(filter_for_keys.get(), sidebar::SidebarFilter::Album(_))
+                && window_for_keys.visible_dialog().is_none(),
         };
         let handled = |done: bool| {
             if done {
@@ -147,6 +151,19 @@
             Command::CloseHelp => {
                 let close = help_keys_for_keys.borrow().as_ref().map(|(_, close)| close.clone());
                 handled(close.map(|close| close()).is_some())
+            }
+            Command::AlbumsHome => {
+                let navigate = navigate_for_keys.borrow().clone();
+                // After the press, like leaving Immersive Mode above.
+                handled(
+                    navigate
+                        .map(|navigate| {
+                            glib::idle_add_local_once(move || {
+                                navigate(sidebar::SidebarFilter::Albums)
+                            })
+                        })
+                        .is_some(),
+                )
             }
             Command::DateBrowserBack => handled(
                 date_browser_back_for_keys

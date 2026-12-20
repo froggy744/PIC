@@ -16,7 +16,7 @@ Welcome to the PIC user guides. Start with **[Getting started](guides/getting-st
 | Linux downloads, builds and troubleshooting | [Linux installation](build/linux.md) |
 | Screenshots from Linux OS testing | [OS testing gallery](../screenshots/testingOS/README.md) |
 | Creator/reviewer information and demo flow | [Creator & press kit](creator-kit.md) |
-| Latest release notes | [v1.0.7.1](releases/v1.0.7.1.md), [v1.0.7](releases/v1.0.7.md) |
+| Latest release notes | [v1.0.8](releases/v1.0.8.md), [v1.0.7.1](releases/v1.0.7.1.md) |
 | V1 release draft | [V1.0.0 draft](releases/v1.0.0.md) |
 | Metadata filtering | [Metadata filters](metadata-filters.md) |
 | Earlier release history | [RC5 notes](releases/rc5.md) |

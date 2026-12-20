@@ -44,6 +44,8 @@ Import from folders and supported cameras or SD cards, and browse supported SMB/
 
 ## See PIC in action
 
+**New in v1.0.8:** tone curves with a live histogram, a navigator for zoomed photos, drag and drop onto albums, and a notice when a new version is ready. Read the [v1.0.8 release notes](docs/releases/v1.0.8.md).
+
 **New in v1.0.7.1:** export photo metadata to CSV, RAW Auto, three new themes and smoother scrolling. Read the [v1.0.7.1 release notes](docs/releases/v1.0.7.1.md).
 
 The new themes, **Darkroom**, **Gallery White** and **WhiteSur Duo**:

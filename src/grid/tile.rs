@@ -1597,6 +1597,9 @@ impl SquareTile {
         let Some(bound) = self.imp().photo.borrow().as_ref().cloned() else {
             return;
         };
+        // From the photo being bound: a photo edited again keeps its id, so
+        // the tile may still hold the object with the earlier edit date.
+        self.update_history_label(photo.history_caption());
         if let Some(label) = self.imp().filename_label.borrow().as_ref() {
             update_filename_label(label, &bound.filename());
             if label.is_visible() != self.imp().filename_visible.get() {

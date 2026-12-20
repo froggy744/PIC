@@ -298,6 +298,20 @@ fn grouped_grid_gives_every_group_its_own_heading_and_rows() {
         // Only History rows carry the edit caption under the filename.
         let plain = folder_line_height(gallery.tile_height.get(), gallery.show_file_names.get());
         assert_eq!(view.line_height() > plain, mode == GroupMode::History);
+        // Each tile shows its own photo's caption; the Library's show none,
+        // also on tiles that held a History photo before.
+        let tiles = view.live_tiles.borrow();
+        assert_eq!(tiles.len(), photos.len(), "{mode:?}");
+        for (index, tile) in tiles.iter() {
+            let label = tile.tile.imp().history_label.borrow();
+            let shown = label.as_ref().filter(|label| label.is_visible());
+            assert_eq!(
+                shown.map(|label| label.text().to_string()),
+                photos[*index as usize].history_caption,
+                "{mode:?}"
+            );
+        }
+        drop(tiles);
         let row = f64::from(view.line_height());
         for (range, section) in ranges.iter().zip(&geometry) {
             // Each group's first photo starts its own row under its heading,

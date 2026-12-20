@@ -1065,6 +1065,23 @@ MimeType=image/jpeg;image/png;image/webp;image/gif;image/tiff;image/bmp;image/av
 EOF_DESKTOP
 }
 
+# The AppImage's desktop entry. Update details only with PIC_APPIMAGE_UPDATES=1
+# (the GitHub release build): a local build must not be offered the public
+# release as an update. The Flatpak uses the plain entry, and
+# build-native-packages.sh removes these keys from the .deb, .rpm and Arch one.
+write_appimage_desktop_file() {
+    local path="$1"
+    write_desktop_file "$path"
+    [[ "${PIC_APPIMAGE_UPDATES:-0}" == 1 ]] || return 0
+    cat >> "$path" <<EOF_UPDATES
+X-AppImage-Name=PIC
+X-AppImage-Version=$VERSION
+X-AppImage-Arch=$APPIMAGE_ARCH
+X-AppImage-Homepage=https://github.com/froggy744/PIC
+X-AppImage-UpdateURL=https://github.com/froggy744/PIC
+EOF_UPDATES
+}
+
 write_metainfo_file() {
     local path="$1"
     python3 - "$SOURCE_DIR/resources/io.github.froggy744.PIC.metainfo.xml" "$path" "$APP_ID" "$VERSION" <<'EOF_METAINFO'
@@ -1154,9 +1171,10 @@ build_appimage() {
     [[ -s "$bundle_rules" && -x "$check_appimage" ]] || \
         die "AppImage bundle rules or their checker are missing: $bundle_rules, $check_appimage"
     local -a host_only_libraries=()
-    local rule when value
+    local rule when value update_information=""
     while read -r rule when value _; do
         [[ "$rule" == host ]] && host_only_libraries+=(--exclude-library "$value")
+        [[ "$rule" == updates && "${PIC_APPIMAGE_UPDATES:-0}" == 1 ]] && update_information="$value"
     done < "$bundle_rules"
     if ! linuxdeploy="$(linuxdeploy_path)"; then
         return 1
@@ -1189,11 +1207,11 @@ build_appimage() {
     mkdir -p "$app_work" "$appdir"
 
     desktop="$app_work/$APP_ID.desktop"
-    write_desktop_file "$desktop"
+    write_appimage_desktop_file "$desktop"
     find_or_make_icon "$app_work" || return 1
     staging_icon="$ICON_FILE"
     output_name="PIC-${BUILD_LABEL}-${ARCH_NAME}.AppImage"
-    rm -f "$DIST_DIR/$output_name"
+    rm -f "$DIST_DIR/$output_name" "$DIST_DIR/$output_name.zsync"
 
     log "Creating AppDir with linuxdeploy"
     linuxdeploy_args=(
@@ -1314,6 +1332,8 @@ build_appimage() {
     log "Writing AppImage: $DIST_DIR/$output_name"
     (
         cd "$DIST_DIR"
+        # Also writes $output_name.zsync beside the AppImage.
+        [[ -z "$update_information" ]] || export LDAI_UPDATE_INFORMATION="$update_information"
         ARCH="$APPIMAGE_ARCH" \
         LDAI_OUTPUT="$output_name" \
         LDAI_NO_APPSTREAM=1 \
@@ -1324,7 +1344,7 @@ build_appimage() {
     chmod +x "$DIST_DIR/$output_name"
     # The final linuxdeploy pass can deploy libraries again: check the file.
     if ! "$check_appimage" "$DIST_DIR/$output_name"; then
-        rm -f "$DIST_DIR/$output_name"
+        rm -f "$DIST_DIR/$output_name" "$DIST_DIR/$output_name.zsync"
         die "AppImage breaks the AppImage bundle rules; removed $output_name"
     fi
     APPIMAGE_OUTPUT="$DIST_DIR/$output_name"

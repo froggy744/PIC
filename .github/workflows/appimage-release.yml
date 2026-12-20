@@ -108,6 +108,10 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PIC_GNOME_INTEGRATE: "0"
+      # Embed update information and write the .zsync file (#309).
+      PIC_APPIMAGE_UPDATES: "1"
+      # Empty on a push to main.
+      RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
     steps:
       - name: Check out PIC
         uses: actions/checkout@v4
@@ -142,12 +146,13 @@ jobs:
         # scripts/appimage-bundle-rules: bundled SVG loader and its cache
         # helper, libselinux, libnfs, libsmbclient, the dconf backend;
         # libmount/libblkid left to the host; no exported jpeg_* symbols;
-        # GLIBC <= 2.39.
+        # GLIBC <= 2.39; update information with its .zsync file. On a
+        # release, the AppImage's version must be the release tag's.
         run: |
           set -euo pipefail
           appimage="$(find dist -maxdepth 1 -type f -name '*.AppImage' -print -quit)"
           test -n "$appimage"
-          scripts/check-appimage.sh --release "$appimage"
+          scripts/check-appimage.sh --release ${RELEASE_TAG:+--tag "$RELEASE_TAG"} "$appimage"
 
       - name: Verify bundled SVG icon runtime
         run: |
@@ -201,21 +206,27 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: PIC-AppImage-ubuntu-24.04
-          path: dist/*.AppImage
+          path: |
+            dist/*.AppImage
+            dist/*.AppImage.zsync
           if-no-files-found: error
 
       - name: Attach manually built AppImage to GitHub release
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           gh release view "$RELEASE_TAG" >/dev/null
+          # The .zsync goes last: managers look for it, then fetch the AppImage.
           gh release upload "$RELEASE_TAG" dist/*.AppImage --clobber
+          gh release upload "$RELEASE_TAG" dist/*.AppImage.zsync --clobber
 
       - name: Attach AppImage to GitHub release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" dist/*.AppImage --clobber
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" dist/*.AppImage --clobber
+          gh release upload "$RELEASE_TAG" dist/*.AppImage.zsync --clobber

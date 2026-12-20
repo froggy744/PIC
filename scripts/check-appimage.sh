@@ -1,30 +1,34 @@
 #!/usr/bin/env bash
 # Verify an AppImage (or an AppDir) against scripts/appimage-bundle-rules.
 #
-#   scripts/check-appimage.sh [--release] [--rules FILE] <file.AppImage | AppDir>
+#   scripts/check-appimage.sh [--release] [--tag TAG] [--rules FILE] <file.AppImage | AppDir>
 #
 # --release also applies the `release` rules (the Ubuntu 24.04 release build).
+# --tag requires the AppImage's version to be that release tag's (v1.0.8 is 1.0.8).
 # Prints one line per rule and exits 1 if any rule fails, 2 on a usage error.
 set -Eeuo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 rules="$script_dir/appimage-bundle-rules"
 release=0
+tag=""
 target=""
 while (($#)); do
     case "$1" in
         --release) release=1 ;;
         --rules) rules="$2"; shift ;;
-        -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+        --tag) tag="$2"; shift ;;
+        -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
         *) [[ -z "$target" ]] || { echo "check-appimage: one target only" >&2; exit 2; }
            target="$1" ;;
     esac
     shift
 done
-[[ -n "$target" && -e "$target" ]] || { echo "usage: check-appimage.sh [--release] [--rules FILE] <AppImage|AppDir>" >&2; exit 2; }
+[[ -n "$target" && -e "$target" ]] || { echo "usage: check-appimage.sh [--release] [--tag TAG] [--rules FILE] <AppImage|AppDir>" >&2; exit 2; }
 [[ -s "$rules" ]] || { echo "check-appimage: rules file missing: $rules" >&2; exit 2; }
 
 work=""
+image=""
 cleanup() { [[ -z "$work" ]] || rm -rf "$work"; }
 trap cleanup EXIT
 if [[ -d "$target" ]]; then
@@ -65,6 +69,19 @@ highest_glibc() {
     find "$appdir" -type f -print0 | xargs -0 -r strings 2>/dev/null |
         grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/GLIBC_//' | sort -uV | tail -n1
 }
+update_problem() { # update information: why managers cannot follow this AppImage
+    local expected="$1" embedded zsync="$image.zsync" header
+    embedded="$("$image" --appimage-updateinformation 2>/dev/null || true)"
+    [[ "$embedded" == "$expected" ]] || { echo "update information is '${embedded:-missing}'"; return; }
+    # shellcheck disable=SC2053
+    [[ "$(basename -- "$zsync")" == ${expected##*|} ]] || { echo "$(basename -- "$zsync") does not match ${expected##*|}"; return; }
+    [[ -s "$zsync" ]] || { echo "$(basename -- "$zsync") is missing"; return; }
+    # The text header ends at the first empty line; checksums follow.
+    header="$(LC_ALL=C sed '/^$/q' "$zsync" | tr -d '\0')"
+    grep -Fxq "URL: $(basename -- "$image")" <<<"$header" &&
+        grep -Fxiq "SHA-1: $(sha1sum < "$image" | cut -d' ' -f1)" <<<"$header" ||
+        echo "$(basename -- "$zsync") describes another file"
+}
 
 while read -r rule when value _; do
     [[ -z "${rule:-}" || "$rule" == \#* ]] && continue
@@ -97,9 +114,21 @@ while read -r rule when value _; do
             else
                 report FAIL "$rule" "references GLIBC $max, newer than $value"
             fi ;;
+        updates)
+            [[ -n "$image" ]] || { report skip "$rule" "AppImage file only"; continue; }
+            problem="$(update_problem "$value")"
+            if [[ -z "$problem" ]]; then report ok "$rule" "$value"
+            else report FAIL "$rule" "$problem"; fi ;;
         *) echo "check-appimage: unknown rule: $rule" >&2; exit 2 ;;
     esac
 done < "$rules"
+
+if [[ -n "$tag" ]]; then
+    # Managers compare the two; a difference looks like an update for ever.
+    version="$(sed -n 's/^X-AppImage-Version=//p' "$appdir"/usr/share/applications/*.desktop 2>/dev/null | head -n1)"
+    if [[ "$version" == "${tag#[vV]}" ]]; then report ok version "$version is release $tag"
+    else report FAIL version "AppImage version '${version:-missing}' is not release $tag"; fi
+fi
 
 if ((failed)); then
     echo "check-appimage: FAILED ($target)"

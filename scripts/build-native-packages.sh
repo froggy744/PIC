@@ -78,6 +78,8 @@ for required in usr/bin/pic-rs usr/libexec/pic-rs usr/share/pic-rs/themes \
 done
 # AppImage extraction follows the caller's umask and leaves private folders.
 chmod -R u+rwX,go+rX,go-w "$APPDIR"
+# These packages are not AppImages: no manager may update them as one.
+sed -i '/^X-AppImage-/d' "$APPDIR/usr/share/applications/$APP_ID.desktop"
 
 cat > "$WORK/launcher" <<'LAUNCHER'
 #!/bin/sh

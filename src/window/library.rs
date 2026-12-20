@@ -280,9 +280,18 @@ fn refresh_grid_inner(
                     let restore_photo_anchor = viewport_anchor.as_ref().and_then(|anchor| {
                         surviving_viewport_anchor(&anchor.photos, &visible_photo_ids)
                     });
+                    // Another destination's photos start at the first one. The
+                    // same photos again (Help closed) keep their place.
+                    let from_top = retain_folder_cache
+                        && folder_target.is_none()
+                        && viewport_anchor.is_none()
+                        && !gallery.shows_photos(&visible_photo_ids);
                     gallery.replace_owned_while_current(photos, Rc::new(move || {
                         REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed) == generation
                     }));
+                    if from_top {
+                        gallery.show_from_top();
+                    }
                     APPLIED_REFRESH_GENERATION.store(
                         generation,
                         std::sync::atomic::Ordering::Relaxed,
@@ -826,6 +835,108 @@ mod photo_action_tests {
             Some((43, 116.0))
         );
         assert_eq!(super::surviving_viewport_anchor(&anchors, &[10, 90]), None);
+    }
+
+    /// An album opens at its first photo in every layout, however far down the
+    /// previous one was scrolled.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn an_opened_album_starts_at_the_top_in_every_layout() {
+        use super::*;
+        gtk::init().unwrap();
+        let test_dir = std::env::temp_dir().join(format!("pic-album-top-{}", std::process::id()));
+        std::fs::create_dir_all(&test_dir).unwrap();
+        let connection = db::open(&test_dir.join("test.db")).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO folders(id,path,name,parent_id,imported_root) VALUES (1,'/albums','albums',NULL,1);
+                 WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<2300)
+                 INSERT INTO photos(id,path,folder_id) SELECT x,printf('/albums/%04d.jpg',x),1 FROM n;
+                 INSERT INTO albums(id,name) VALUES (71,'First'),(72,'Second'),(73,'Large');
+                 INSERT INTO album_photos SELECT 71,id FROM photos WHERE id<=400;
+                 INSERT INTO album_photos SELECT 72,id FROM photos WHERE id BETWEEN 401 AND 900;
+                 INSERT INTO album_photos SELECT 73,id FROM photos WHERE id>900;",
+            )
+            .unwrap();
+        let connection = Rc::new(RefCell::new(connection));
+        let gallery = Rc::new(grid::Gallery::new(
+            &[], 180, |_| {}, |_, _, _| {}, |_, _, _, _| {}, |_, _| {}, |_| {},
+        ));
+        gallery.set_grouping(grid::GroupMode::None, grid::GroupDate::Taken);
+        let grid_scroll = gtk::ScrolledWindow::builder().child(&gallery.root).build();
+        let wall_scroll = gtk::ScrolledWindow::builder()
+            .child(&gallery.folder_sectioned_root)
+            .build();
+        gallery.attach_sectioned_folder_scroll(&wall_scroll);
+        let stack = gtk::Stack::new();
+        stack.add_child(&grid_scroll);
+        stack.add_child(&wall_scroll);
+        let window = gtk::Window::builder()
+            .default_width(900)
+            .default_height(600)
+            .child(&stack)
+            .build();
+        window.present();
+        let settle = |milliseconds: u64| {
+            let until = Instant::now() + Duration::from_millis(milliseconds);
+            let context = glib::MainContext::default();
+            while Instant::now() < until || gallery.stream_building() {
+                while context.pending() {
+                    context.iteration(false);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let sort = PhotoSort {
+            field: SortField::Name,
+            direction: SortDirection::Ascending,
+        };
+        let mut failures = Vec::new();
+        for layout in [
+            grid::PhotoLayout::Grid,
+            grid::PhotoLayout::PhotoWall,
+            grid::PhotoLayout::Masonry,
+            grid::PhotoLayout::Honeycomb,
+        ] {
+            gallery.set_layout(layout);
+            let scroll = if layout == grid::PhotoLayout::Grid {
+                &grid_scroll
+            } else {
+                &wall_scroll
+            };
+            stack.set_visible_child(scroll);
+            for album in [72, 73, 71] {
+                refresh_grid_for_navigation(
+                    &connection,
+                    sidebar::SidebarFilter::Album(album),
+                    sort,
+                    &gallery,
+                );
+                settle(500);
+                let value = gallery.scroll_position();
+                if value != 0.0 {
+                    failures.push(format!("{layout:?} album {album}: {value:.0}"));
+                }
+                let adjustment = scroll.vadjustment();
+                adjustment.set_value(2_000.0);
+                settle(150);
+                let place = gallery.scroll_position();
+                assert!(place > 1_500.0, "{layout:?}: scrolled down");
+                // Coming back to the same photos keeps the place.
+                refresh_grid_for_navigation(
+                    &connection,
+                    sidebar::SidebarFilter::Album(album),
+                    sort,
+                    &gallery,
+                );
+                settle(250);
+                assert!((gallery.scroll_position() - place).abs() < 1.0, "{layout:?}: place kept");
+            }
+        }
+        assert!(failures.is_empty(), "opened part way down: {failures:#?}");
+        window.close();
+        drop(connection);
+        std::fs::remove_dir_all(test_dir).unwrap();
     }
 
     fn check_folder_navigation_presentation(legacy: bool, layout: grid::PhotoLayout, rapid: bool) {

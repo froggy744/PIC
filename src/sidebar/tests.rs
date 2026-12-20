@@ -641,6 +641,51 @@ fn left_and_right_keep_focus_in_the_folder_tree() {
 /// its nearest shown parent, and never takes focus from elsewhere.
 #[test]
 #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn an_opened_album_scrolls_into_view_in_the_sidebar() {
+    gtk::init().unwrap();
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    connection.execute_batch(crate::db::SCHEMA).unwrap();
+    for album in 1..=40 {
+        crate::db::create_album(&connection, &format!("Album {album:02}")).unwrap();
+    }
+    let albums = crate::db::albums(&connection).unwrap();
+    let sidebar = expansion_test_sidebar(false);
+    refresh_album_rows(&sidebar, &albums, &(Rc::new(|_| {}) as Rc<dyn Fn(i64)>));
+    let window = gtk::Window::builder()
+        .default_width(280)
+        .default_height(800)
+        .child(&sidebar)
+        .build();
+    window.present();
+    settle_sidebar_layout(&sidebar);
+    let list = stored_widget::<gtk::ListBox>(&sidebar, ALBUM_LIST_KEY).unwrap();
+    let scroll = list
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .and_downcast::<gtk::ScrolledWindow>()
+        .unwrap();
+    let place = |album: &crate::db::Album| {
+        let row = row_for_filter(&list, SidebarFilter::Album(album.id)).unwrap();
+        let bounds = row.compute_bounds(&scroll).unwrap();
+        (bounds.y(), bounds.y() + bounds.height())
+    };
+    let in_view = |album| place(album).0 >= -0.5 && place(album).1 <= scroll.height() as f32 + 0.5;
+
+    for album in [&albums[35], &albums[2], &albums[39]] {
+        assert!(!in_view(album), "{} starts out of view", album.name);
+        set_active_filter(&sidebar, SidebarFilter::Album(album.id));
+        pump_sidebar_frames(300);
+        assert!(in_view(album), "{}: {:?}", album.name, place(album));
+    }
+    // A row already in view is not moved away from the pointer.
+    let before = scroll.vadjustment().value();
+    set_active_filter(&sidebar, SidebarFilter::Album(albums[38].id));
+    pump_sidebar_frames(300);
+    assert_eq!(scroll.vadjustment().value(), before);
+    window.close();
+}
+
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
 fn rebuilding_folder_rows_keeps_focus_in_the_tree() {
     gtk::init().unwrap();
     let sidebar = expansion_test_sidebar(false);

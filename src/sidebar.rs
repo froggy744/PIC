@@ -1375,6 +1375,44 @@ pub fn set_active_filter(scrolled: &gtk::ScrolledWindow, filter: SidebarFilter) 
         .flatten();
     sync_filter_selection(scrolled, filter);
     restore_folder_scroll(scrolled, folder_scroll_value);
+    if matches!(filter, SidebarFilter::Album(_)) {
+        scroll_album_into_view(scrolled, filter);
+    }
+}
+
+/// Bring the opened album's row into view when it was opened elsewhere (the
+/// Albums page, search, the last session). A row in view does not move.
+fn scroll_album_into_view(sidebar: &gtk::ScrolledWindow, filter: SidebarFilter) {
+    let Some(list) = stored_widget::<gtk::ListBox>(sidebar, ALBUM_LIST_KEY) else {
+        return;
+    };
+    let sidebar = sidebar.downgrade();
+    let frames = Cell::new(0);
+    list.add_tick_callback(move |list, _| {
+        let opened = sidebar
+            .upgrade()
+            .and_then(|sidebar| current_filter(&sidebar));
+        if opened != Some(filter) {
+            return glib::ControlFlow::Break;
+        }
+        // New rows have no place until they are laid out.
+        frames.set(frames.get() + 1);
+        if frames.get() < 3 {
+            return glib::ControlFlow::Continue;
+        }
+        let row = row_for_filter(list, filter).filter(|row| row.is_mapped());
+        let scroll = list
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_downcast::<gtk::ScrolledWindow>();
+        if let (Some(row), Some(scroll)) = (row, scroll) {
+            if let Some(bounds) = row.compute_bounds(&scroll) {
+                let adjustment = scroll.vadjustment();
+                let top = adjustment.value() + f64::from(bounds.y());
+                adjustment.clamp_page(top, top + f64::from(bounds.height()));
+            }
+        }
+        glib::ControlFlow::Break
+    });
 }
 
 /// Rebuilding a tree restores selection without activating a destination or

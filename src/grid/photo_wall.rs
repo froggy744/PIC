@@ -789,6 +789,76 @@ impl Gallery {
     }
 }
 
+impl Gallery {
+    /// Whether the gallery holds exactly these photos, in this order.
+    pub(crate) fn shows_photos(&self, ids: &[i64]) -> bool {
+        let photos = self.current_photos.borrow();
+        photos.len() == ids.len() && photos.iter().zip(ids).all(|(photo, id)| photo.id() == *id)
+    }
+
+    /// Show the first photos of a destination whose photos were just handed
+    /// to `replace_owned_while_current`: the scroll position still belongs to
+    /// the photos before them.
+    pub(crate) fn show_from_top(self: &Rc<Self>) {
+        // A large set arrives in later turns, and a destination with another
+        // layout first puts the old view's position back. Give up after that.
+        const MOST_FRAMES: u32 = 120;
+        let arrived = Rc::new(Cell::new(!self.stream_building()));
+        let waiting = (!arrived.get()).then(|| {
+            let arrived = arrived.clone();
+            self.store
+                .connect_items_changed(move |_, _, _, _| arrived.set(true))
+        });
+        self.scroll_to_top();
+        let layout_generation = self.layout_presentation_generation();
+        let model_generation = self.navigation_model_generation();
+        let ready = move |gallery: &Self| {
+            arrived.get()
+                && gallery.layout_presentation_settled_generation.get() >= layout_generation
+        };
+        if ready(self) {
+            return;
+        }
+        let waiting = Cell::new(waiting);
+        let frames = Cell::new(0);
+        let weak = Rc::downgrade(self);
+        self.visible_root().add_tick_callback(move |_, _| {
+            let Some(gallery) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            frames.set(frames.get() + 1);
+            let current = gallery.layout_presentation_generation() == layout_generation
+                && gallery.navigation_model_generation() == model_generation;
+            if current && !ready(&gallery) && frames.get() < MOST_FRAMES {
+                return glib::ControlFlow::Continue;
+            }
+            if let Some(waiting) = waiting.take() {
+                gallery.store.disconnect(waiting);
+            }
+            if current && ready(&gallery) {
+                gallery.scroll_to_top();
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn scroll_to_top(&self) {
+        if !self.using_virtual_photo_surface() {
+            // GtkGridView keeps its own place; moving only the adjustment
+            // right after the photos changed lands somewhere else.
+            if self.store.n_items() > 0 {
+                self.root.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+            }
+            return;
+        }
+        self.sectioned_folder.cancel_scroll_animation();
+        if let Some(scroll) = self.sectioned_folder.scroll.borrow().as_ref() {
+            let adjustment = scroll.vadjustment();
+            adjustment.set_value(adjustment.lower());
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct ViewAnchor {
     photo_id: i64,

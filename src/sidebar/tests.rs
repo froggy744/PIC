@@ -636,6 +636,149 @@ fn left_and_right_keep_focus_in_the_folder_tree() {
     settle_sidebar_layout(&sidebar);
 }
 
+/// Rebuilding the folder rows (a scan or watched folder refresh, the tree
+/// button, a disclosure click) keeps keyboard focus on the same folder, or on
+/// its nearest shown parent, and never takes focus from elsewhere.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn rebuilding_folder_rows_keeps_focus_in_the_tree() {
+    gtk::init().unwrap();
+    let sidebar = expansion_test_sidebar(false);
+    let grid = gtk::Button::with_label("grid");
+    let layout = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    layout.append(&sidebar);
+    layout.append(&grid);
+    let window = gtk::Window::new();
+    window.set_default_size(700, 1000);
+    window.set_child(Some(&layout));
+    window.present();
+    settle_sidebar_layout(&sidebar);
+
+    let list = stored_widget::<gtk::ListBox>(&sidebar, FOLDER_LIST_KEY).unwrap();
+    let folders = unsafe {
+        list.data::<Vec<Folder>>("picasa-folder-cache")
+            .unwrap()
+            .as_ref()
+    }
+    .clone();
+    let row = |id| row_for_filter(&list, SidebarFilter::Folder(id));
+    let noop: Rc<dyn Fn()> = Rc::new(|| {});
+    set_active_filter(&sidebar, SidebarFilter::Folder(1));
+    disclosure_click_folder(&list, 1);
+    settle_sidebar_layout(&sidebar);
+    row(3).unwrap().grab_focus();
+
+    refresh_folder_rows(&sidebar, &folders, &noop);
+    assert_eq!(focused_navigation_row(&sidebar), row(3), "folder refresh");
+    assert_eq!(
+        list.selected_row(),
+        row(1),
+        "the browsed folder stays marked"
+    );
+
+    // A full refresh (folder removed, drive back online) keeps it as well,
+    // and the marker of the folder being scrolled through.
+    set_scroll_location(&sidebar, Some(4));
+    pump_sidebar_frames(50);
+    refresh(&sidebar, &folders, SidebarCounts::default(), noop.clone());
+    assert_eq!(focused_navigation_row(&sidebar), row(3), "full refresh");
+    assert!(row(4).unwrap().has_css_class("sidebar-scroll-location"));
+    assert_eq!(list.selected_row(), row(1));
+
+    // The focused subfolder is no longer shown: its parent takes the focus.
+    set_folder_display_mode(&sidebar, FolderDisplayMode::ImportedOnly);
+    assert!(row(3).is_none());
+    assert_eq!(focused_navigation_row(&sidebar), row(1), "imported folders");
+
+    grid.grab_focus();
+    set_folder_display_mode(&sidebar, FolderDisplayMode::Tree);
+    refresh_folder_rows(&sidebar, &folders, &noop);
+    assert!(
+        grid.has_focus(),
+        "a rebuild never takes focus from the photos"
+    );
+
+    window.close();
+    settle_sidebar_layout(&sidebar);
+}
+
+/// Menu and Shift+F10 open the focused row's menu, F2 renames its album, and
+/// an open menu keeps its own keys until it gives focus back to the row.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_focused_row_opens_its_menu_and_renames_from_the_keyboard() {
+    gtk::init().unwrap();
+    let sidebar = expansion_test_sidebar(false);
+    let window = gtk::ApplicationWindow::builder()
+        .default_width(400)
+        .default_height(1000)
+        .child(&sidebar)
+        .build();
+    let renamed = Rc::new(Cell::new(0_i64));
+    let rename = gtk::gio::SimpleAction::new(
+        RENAME_ALBUM_ACTION.trim_start_matches("win."),
+        Some(glib::VariantTy::INT64),
+    );
+    rename.connect_activate({
+        let renamed = renamed.clone();
+        move |_, id| renamed.set(id.and_then(|id| id.get()).unwrap())
+    });
+    window.add_action(&rename);
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    connection.execute_batch(crate::db::SCHEMA).unwrap();
+    let id = crate::db::create_album(&connection, "Trips").unwrap().id;
+    let albums = crate::db::albums(&connection).unwrap();
+    let on_delete: Rc<dyn Fn(i64)> = Rc::new(|_| {});
+    refresh_album_rows(&sidebar, &albums, &on_delete);
+    window.present();
+    settle_sidebar_layout(&sidebar);
+
+    let none = gtk::gdk::ModifierType::empty();
+    let shift = gtk::gdk::ModifierType::SHIFT_MASK;
+    let list = stored_widget::<gtk::ListBox>(&sidebar, ALBUM_LIST_KEY).unwrap();
+    let folders = stored_widget::<gtk::ListBox>(&sidebar, FOLDER_LIST_KEY).unwrap();
+    let press = |key, held| handle_keyboard_navigation(&sidebar, key, held);
+    let focus = || gtk::prelude::RootExt::focus(&window);
+    let popover = |row: &gtk::ListBoxRow| {
+        std::iter::successors(row.first_child(), |child| child.next_sibling())
+            .find_map(|child| child.downcast::<gtk::Popover>().ok())
+    };
+
+    let row = |id| row_for_filter(&list, SidebarFilter::Album(id)).unwrap();
+    row(id).grab_focus();
+    // Album edits rebuild the rows: focus stays on the album.
+    refresh_album_rows(&sidebar, &albums, &on_delete);
+    assert_eq!(focused_navigation_row(&sidebar), Some(row(id)));
+
+    assert_eq!(press(gtk::gdk::Key::F2, none), glib::Propagation::Stop);
+    assert_eq!(renamed.get(), id);
+
+    let folder = row_for_filter(&folders, SidebarFilter::Folder(1)).unwrap();
+    for (row, key, held) in [
+        (row(id), gtk::gdk::Key::Menu, none),
+        (folder, gtk::gdk::Key::F10, shift),
+    ] {
+        row.grab_focus();
+        assert_eq!(press(key, held), glib::Propagation::Stop);
+        pump_sidebar_frames(200);
+        let menu = popover(&row).expect("the row's menu is open");
+        assert!(menu.is_mapped());
+        assert!(focus_in_row_menu(focus()), "focus is in the menu");
+        assert_eq!(
+            press(gtk::gdk::Key::Down, none),
+            glib::Propagation::Proceed,
+            "Down moves in the menu, not between rows"
+        );
+        menu.popdown();
+        pump_sidebar_frames(300);
+        assert_eq!(focused_navigation_row(&sidebar), Some(row.clone()));
+        assert!(!focus_in_row_menu(focus()));
+        assert!(popover(&row).is_none(), "a closed menu leaves the row");
+    }
+    window.close();
+    settle_sidebar_layout(&sidebar);
+}
+
 /// Collapsed sections come back collapsed at startup without being
 /// saved again, and expanding them returns their saved heights.
 #[test]

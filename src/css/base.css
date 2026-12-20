@@ -436,3 +436,21 @@ button.properties-action {
     min-width: 0;
     min-height: 0;
 }
+
+/* Photos dragged from the gallery: the icon under the pointer, and the album
+ * (or the ALBUMS heading, for a new album) that takes them. */
+.photo-drag-icon { border-radius: 8px; background-color: alpha(black, 0.35); }
+.photo-drag-count {
+    margin: 4px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
+    font-weight: bold;
+}
+.navigation-sidebar row.sidebar-navigation-row.sidebar-photo-drop,
+.sidebar-section-heading.sidebar-photo-drop {
+    outline: 2px solid @accent_bg_color;
+    outline-offset: -2px;
+    border-radius: 6px;
+}

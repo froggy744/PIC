@@ -142,6 +142,9 @@ pub(super) fn append_album_filter(list: &gtk::ListBox, album: &Album, on_delete:
         false,
         &no_unavailable_action,
     );
+    if !album.is_smart() {
+        unsafe { row.set_data(super::photo_drop::TAKES_PHOTOS_KEY, true) };
+    }
     if album.is_smart() {
         row.add_css_class("smart-album-row");
         row.set_tooltip_text(Some("Smart Album"));
@@ -154,13 +157,7 @@ pub(super) fn append_album_filter(list: &gtk::ListBox, album: &Album, on_delete:
     let album_id = album.id;
     let smart = album.is_smart();
     let on_delete = on_delete.clone();
-    let row_for_menu = row.clone();
-    let right_click = gtk::GestureClick::new();
-    right_click.set_button(3);
-    right_click.connect_pressed(move |gesture, _, _, _| {
-        let popover = gtk::Popover::new();
-        popover.set_has_arrow(true);
-        popover.set_parent(&row_for_menu);
+    attach_row_menu(&row, move |popover| {
         let delete = gtk::Button::with_label("Delete Album");
         delete.add_css_class("flat");
         delete.add_css_class("destructive-action");
@@ -171,6 +168,16 @@ pub(super) fn append_album_filter(list: &gtk::ListBox, album: &Album, on_delete:
             on_delete(album_id);
         });
         let menu = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let rename = gtk::Button::with_label("Rename Album…");
+        rename.add_css_class("flat");
+        rename.add_css_class("rename-album-action");
+        let popover_for_rename = popover.clone();
+        rename.connect_clicked(move |button| {
+            // Activate before closing: a closed menu leaves the window.
+            let _ = button.activate_action(RENAME_ALBUM_ACTION, Some(&album_id.to_variant()));
+            popover_for_rename.popdown();
+        });
+        menu.append(&rename);
         if smart {
             let edit = gtk::Button::with_label("Edit Rules…");
             edit.add_css_class("flat");
@@ -192,10 +199,55 @@ pub(super) fn append_album_filter(list: &gtk::ListBox, album: &Album, on_delete:
         menu.append(&export);
         menu.append(&delete);
         popover.set_child(Some(&menu));
+    });
+}
+
+/// Opens a row's menu: at a point of the row, or under it for the keyboard.
+pub(super) type RowMenu = Rc<dyn Fn(Option<(f64, f64)>)>;
+pub(super) const ROW_MENU_KEY: &str = "picasa-row-menu";
+
+/// Give a sidebar row its menu, built by `fill` each time it opens: right
+/// click opens it at the pointer, Menu or Shift+F10 on the focused row.
+pub(super) fn attach_row_menu(row: &gtk::ListBoxRow, fill: impl Fn(&gtk::Popover) + 'static) {
+    let weak = row.downgrade();
+    let open: RowMenu = Rc::new(move |point| {
+        let Some(row) = weak.upgrade() else {
+            return;
+        };
+        let popover = gtk::Popover::new();
+        popover.set_has_arrow(false);
+        fill(&popover);
+        popover.set_parent(&row);
+        if let Some((x, y)) = point {
+            popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        }
+        let row = row.downgrade();
+        popover.connect_closed(move |popover| {
+            // Back to the row a keyboard user opened it from, before any
+            // dialog the chosen item opens takes the focus.
+            if let Some(row) = row
+                .upgrade()
+                .filter(|row| point.is_none() && row.is_mapped())
+            {
+                row.grab_focus();
+            }
+            // The chosen item may still be running its action.
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent());
+        });
         popover.popup();
-        gesture.set_state(gtk::EventSequenceState::Claimed);
+    });
+    let right_click = gtk::GestureClick::new();
+    right_click.set_button(3);
+    right_click.connect_pressed({
+        let open = open.clone();
+        move |gesture, _, x, y| {
+            open(Some((x, y)));
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+        }
     });
     row.add_controller(right_click);
+    unsafe { row.set_data(ROW_MENU_KEY, open) };
 }
 
 pub(super) fn set_folder_mode_toggle_presentation(button: &gtk::Button, mode: FolderDisplayMode) {
@@ -272,6 +324,9 @@ pub(super) fn collapsible_heading(
         },
         Some(if expanded { "Collapse" } else { "Expand" }),
     );
+    // Screen readers: "ALBUMS, expanded" instead of an unnamed button.
+    indicator.update_property(&[gtk::accessible::Property::Label(text)]);
+    set_expanded_state(&indicator, expanded);
     content.append(&indicator);
 
     (content, indicator)
@@ -291,7 +346,18 @@ pub(crate) fn sidebar_action_button(icon_name: &str, tooltip: Option<&str>) -> g
     button
 }
 
+/// Tell screen readers whether a section, or a folder's branch, is open.
+pub(super) fn set_expanded_state(widget: &impl IsA<gtk::Accessible>, expanded: bool) {
+    widget.update_state(&[gtk::accessible::State::Expanded(Some(expanded))]);
+}
+
+/// The disclosure arrows also carry the open or closed state.
 pub(super) fn set_sidebar_action_icon(button: &gtk::Button, icon_name: &str) {
+    match icon_name {
+        "pan-down-symbolic" => set_expanded_state(button, true),
+        "pan-end-symbolic" => set_expanded_state(button, false),
+        _ => {}
+    }
     if let Some(image) = button
         .child()
         .and_then(|child| child.downcast::<gtk::Image>().ok())

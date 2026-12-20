@@ -4216,3 +4216,90 @@ fn a_wall_first_laid_out_at_a_wider_width_refits_its_columns_once_settled() {
     );
     window.close();
 }
+
+/// Issue #310: a folder chosen in the sidebar lands with its heading at the
+/// top of the photos in every layout. The wall layouts used to scroll just
+/// far enough to show the heading, at the bottom edge with no photos under it.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_chosen_folder_lands_at_the_top_in_every_layout() {
+    gtk::init().unwrap();
+    let gallery = Rc::new(Gallery::new(
+        &[],
+        148,
+        |_| {},
+        |_, _, _| {},
+        |_, _, _, _| {},
+        |_, _| {},
+        |_| {},
+    ));
+    gallery.group_mode.set(GroupMode::Folder);
+    gallery.current_photos.replace(
+        (0..360_i64)
+            .map(|id| {
+                let folder_id = 1 + id / 120;
+                glib::Object::builder::<PhotoObject>()
+                    .property("id", id + 1)
+                    .property("path", format!("/three/{folder_id}/photo-{id}.jpg"))
+                    .property("filename", format!("photo-{id}.jpg"))
+                    .property("folder-id", folder_id)
+                    .property("folder-path", format!("/three/{folder_id}"))
+                    .property("original-available", true)
+                    .build()
+            })
+            .collect(),
+    );
+    let folders = (1..=3_i64)
+        .map(|id| crate::db::Folder {
+            id,
+            path: format!("/three/{id}"),
+            name: id.to_string(),
+            parent_id: None,
+            imported_root: true,
+            watched: false,
+            photo_count: 120,
+            subfolder_count: 0,
+            available: true,
+        })
+        .collect::<Vec<_>>();
+    gallery.set_folder_catalog(&folders, &[1, 2, 3]);
+    gallery.rebuild_group_ranges();
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&gallery.folder_sectioned_root)
+        .build();
+    gallery.attach_sectioned_folder_scroll(&scroll);
+    let window = gtk::Window::builder()
+        .default_width(1000)
+        .default_height(600)
+        .child(&scroll)
+        .build();
+    window.present();
+
+    for layout in [
+        PhotoLayout::Grid,
+        PhotoLayout::PhotoWall,
+        PhotoLayout::Masonry,
+        PhotoLayout::Honeycomb,
+    ] {
+        gallery.set_layout(layout);
+        gallery.sectioned_folder.refresh_model();
+        settle();
+        let adjustment = scroll.vadjustment();
+        let end = adjustment.upper() - adjustment.page_size();
+        // From above and from below the middle folder.
+        for start in [0.0, end] {
+            adjustment.set_value(start);
+            settle();
+            assert!(gallery.scroll_to_folder(2, "/three/2"));
+            settle();
+            let header_y = gallery.sectioned_folder.geometry.borrow()[1].header_y;
+            assert!(header_y > adjustment.page_size() && header_y < end);
+            assert!(
+                (adjustment.value() - header_y).abs() <= 1.0,
+                "{layout:?} from {start}: heading at {header_y}, viewport at {}",
+                adjustment.value()
+            );
+        }
+    }
+    window.close();
+}

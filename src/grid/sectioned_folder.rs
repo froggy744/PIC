@@ -400,6 +400,29 @@ impl SectionedFolderView {
         });
         view.root.add_controller(keyboard);
 
+        // Before the selection box: GTK runs the gesture added last first, and
+        // a held photo's claim only cancels gestures that already began.
+        let weak = Rc::downgrade(&view);
+        let weak_for_open = weak.clone();
+        install_photo_drag(
+            view.root.upcast_ref(),
+            &view.selection,
+            &view.collage_mode,
+            Rc::new(move |position, tile| {
+                if let Some(view) = weak.upgrade() {
+                    view.click_photo(position);
+                    if view.search_single_click.get() {
+                        view.open_photo(position, tile);
+                    }
+                }
+            }),
+            Rc::new(move |position, tile| {
+                if let Some(view) = weak_for_open.upgrade() {
+                    view.open_photo(position, tile);
+                }
+            }),
+        );
+
         let drag = gtk::GestureDrag::new();
         drag.set_button(1);
         drag.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -513,6 +536,34 @@ impl SectionedFolderView {
         }
         view.root.add_controller(drag);
         view
+    }
+
+    /// A plain click: select the photo alone.
+    fn click_photo(&self, position: u32) {
+        self.selection.select_item(position, true);
+        self.selection_anchor.set(Some(position));
+        // A direct click establishes the visual column that Up/Down should
+        // keep while crossing short rows and folder headers.
+        let columns = self.current_columns.get().max(1);
+        let ranges = self.group_ranges.borrow();
+        if let Some(range) = section_index_for_photo(&ranges, position as usize)
+            .and_then(|section| ranges.get(section))
+        {
+            let local = position as usize - range.start;
+            self.keyboard_preferred_column
+                .set(Some((local as u32) % columns));
+        }
+    }
+
+    /// A double click, or a click on a search result: open the photo.
+    fn open_photo(&self, position: u32, tile: &SquareTile) {
+        let index = position as usize;
+        let photos = self.current_photos.borrow().clone();
+        let source = tile.lightbox_transition_source(|| {
+            let key = photo_presentation_key(photos.get(index)?)?;
+            folder_thumbnail_cache_get(&key)
+        });
+        (self.activate)(photos, index, source);
     }
 
     fn root(&self) -> &gtk::Fixed {
@@ -750,14 +801,11 @@ impl SectionedFolderView {
         let selection = self.selection.clone();
         let selection_anchor = self.selection_anchor.clone();
         let photos = self.current_photos.clone();
-        let activate = self.activate.clone();
+        let view = Rc::downgrade(self);
         let tile_for_click = tile.clone();
         let self_for_click_collage_mode = self.collage_mode.clone();
         let self_for_click_collage_ids = self.collage_ids.clone();
         let view_search_single_click = self.search_single_click.clone();
-        let self_for_click_columns = self.current_columns.clone();
-        let self_for_click_ranges = self.group_ranges.clone();
-        let self_for_click_preferred = self.keyboard_preferred_column.clone();
         click.connect_pressed(move |gesture, presses, x, y| {
             if !tile_for_click.accepts_point(x, y) {
                 return;
@@ -804,36 +852,16 @@ impl SectionedFolderView {
                     selection.select_item(position, false);
                 }
                 selection_anchor.set(Some(position));
-            } else {
-                selection.select_item(position, true);
-                selection_anchor.set(Some(position));
-            }
-
-            if !shift && !control {
-                // A direct click establishes the visual column that Up/Down
-                // should keep while crossing short rows and folder headers.
-                let columns = self_for_click_columns.get().max(1);
-                let ranges = self_for_click_ranges.borrow();
-                if let Some(section) = section_index_for_photo(&ranges, position as usize) {
-                    if let Some(range) = ranges.get(section) {
-                        let local = position as usize - range.start;
-                        self_for_click_preferred.set(Some((local as u32) % columns));
-                    }
-                }
+            } else if let Some(view) = view.upgrade() {
+                view.click_photo(position);
             }
 
             if presses == 2
                 || (presses == 1 && view_search_single_click.get() && !shift && !control)
             {
-                let index = position as usize;
-                let source = tile_for_click.lightbox_transition_source(|| {
-                    let photos_ref = photos.borrow();
-                    let photo = photos_ref.get(index)?;
-                    let key = photo_presentation_key(photo)?;
-                    folder_thumbnail_cache_get(&key)
-                });
-                let photos = photos.borrow().clone();
-                activate(photos, index, source);
+                if let Some(view) = view.upgrade() {
+                    view.open_photo(position, &tile_for_click);
+                }
             }
         });
         tile.add_controller(click);

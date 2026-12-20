@@ -967,6 +967,15 @@ mod tests {
         check(&[
             ("Up inside the sidebar", Key::Up, NONE, in_sidebar, Pass),
             ("Down inside the sidebar", Key::Down, NONE, in_sidebar, Pass),
+            ("Menu inside the sidebar", Key::Menu, NONE, in_sidebar, Pass),
+            (
+                "Shift+F10 inside the sidebar",
+                Key::F10,
+                ModifierType::SHIFT_MASK,
+                in_sidebar,
+                Pass,
+            ),
+            ("F2 inside the sidebar", Key::F2, NONE, in_sidebar, Pass),
             (
                 "Right inside the sidebar",
                 Key::Right,

@@ -9,23 +9,27 @@ use crate::db::{Album, Folder, SidebarCounts};
 
 mod folders;
 mod keyboard;
+mod photo_drop;
+mod rebuild;
 mod rows;
 mod section_heights;
 mod section_layout;
 pub use folders::{append_folder, scroll_to_folder, set_scroll_location};
 use folders::{
-    apply_scroll_location, folder_ids_with_children, folder_scroll_value, populate_folders,
-    rebuild_folder_list_from_rows, refresh_network_shares, restore_folder_scroll,
-    schedule_folder_expansion,
+    folder_ids_with_children, folder_scroll_value, populate_folders, rebuild_folder_list_from_rows,
+    refresh_network_shares, restore_folder_scroll, schedule_folder_expansion,
 };
-pub(crate) use keyboard::is_sidebar;
 pub use keyboard::set_keyboard_grid_target;
+pub(crate) use keyboard::{focus_in_row_menu, is_sidebar};
 use keyboard::{folder_rows, handle_keyboard_navigation, remember_row};
+pub use photo_drop::connect_photo_drop;
+use rebuild::replace_rows;
 pub(crate) use rows::sidebar_action_button;
 use rows::{
-    append_album_filter, append_filter, attach_section_context_menu, collapsible_heading,
-    format_count, set_folder_mode_toggle_presentation, set_share_mode_toggle_presentation,
-    set_sidebar_action_icon, sidebar_count_column, sidebar_icon_slot, sidebar_leading_slot,
+    append_album_filter, append_filter, attach_row_menu, attach_section_context_menu,
+    collapsible_heading, format_count, set_expanded_state, set_folder_mode_toggle_presentation,
+    set_share_mode_toggle_presentation, set_sidebar_action_icon, sidebar_count_column,
+    sidebar_icon_slot, sidebar_leading_slot,
 };
 pub(crate) use section_heights::SectionHeights;
 pub(crate) use section_heights::SectionsOpen;
@@ -1069,21 +1073,24 @@ pub fn refresh(
     let Some(folder_list) = stored_widget::<gtk::ListBox>(scrolled, FOLDER_LIST_KEY) else {
         return;
     };
-    let folder_scroll_value = folder_scroll_value(scrolled);
+    replace_rows(scrolled, || {
+        clear_list(&library_list);
+        populate_library(
+            &library_list,
+            counts,
+            &on_unavailable,
+            &stored_history_clear_callback(scrolled),
+            scrolled,
+        );
 
-    clear_list(&library_list);
-    populate_library(
-        &library_list,
-        counts,
-        &on_unavailable,
-        &stored_history_clear_callback(scrolled),
-        scrolled,
-    );
-
-    clear_list(&folder_list);
-    populate_folders(&folder_list, folders, &state, &on_unavailable);
-    refresh_network_shares(scrolled, folders, &state, &on_unavailable);
-    apply_visibility(scrolled, sidebar_visibility(scrolled));
+        clear_list(&folder_list);
+        populate_folders(&folder_list, folders, &state, &on_unavailable);
+        refresh_network_shares(scrolled, folders, &state, &on_unavailable);
+        apply_visibility(scrolled, sidebar_visibility(scrolled));
+        if let Some(SidebarFilter::Rating(_)) = current_filter(scrolled) {
+            set_rating_expanded(scrolled, true);
+        }
+    });
 
     if let Some(revealer) = stored_widget::<gtk::Revealer>(scrolled, LIBRARY_REVEALER_KEY) {
         revealer.set_reveal_child(state.borrow().library_expanded);
@@ -1129,13 +1136,6 @@ pub fn refresh(
             },
         );
     }
-
-    if let Some(filter) = current_filter(scrolled) {
-        set_active_filter(scrolled, filter);
-    }
-    restore_folder_scroll(scrolled, folder_scroll_value);
-    let scrolled_for_location = scrolled.clone();
-    glib::idle_add_local_once(move || apply_scroll_location(&scrolled_for_location));
 }
 
 pub fn refresh_library_counts(
@@ -1147,19 +1147,20 @@ pub fn refresh_library_counts(
         return;
     };
 
-    clear_list(&library_list);
-    populate_library(
-        &library_list,
-        counts,
-        on_unavailable,
-        &stored_history_clear_callback(scrolled),
-        scrolled,
-    );
-    apply_library_visibility(scrolled, sidebar_visibility(scrolled));
-
-    if let Some(filter) = current_filter(scrolled) {
-        set_active_filter(scrolled, filter);
-    }
+    replace_rows(scrolled, || {
+        clear_list(&library_list);
+        populate_library(
+            &library_list,
+            counts,
+            on_unavailable,
+            &stored_history_clear_callback(scrolled),
+            scrolled,
+        );
+        apply_library_visibility(scrolled, sidebar_visibility(scrolled));
+        if let Some(SidebarFilter::Rating(_)) = current_filter(scrolled) {
+            set_rating_expanded(scrolled, true);
+        }
+    });
 }
 
 /// Update library counters without replacing sidebar rows. Scan
@@ -1251,16 +1252,9 @@ pub fn refresh_album_rows(
     let Some(album_list) = stored_widget::<gtk::ListBox>(scrolled, ALBUM_LIST_KEY) else {
         return;
     };
-    let scroll = scrolled.vadjustment();
-    let scroll_value = scroll.value();
-    clear_list(&album_list);
-    populate_albums(&album_list, albums, on_delete_album);
-    if let Some(filter) = current_filter(scrolled) {
-        set_active_filter(scrolled, filter);
-    }
-    glib::idle_add_local_once(move || {
-        let upper = (scroll.upper() - scroll.page_size()).max(scroll.lower());
-        scroll.set_value(scroll_value.clamp(scroll.lower(), upper));
+    replace_rows(scrolled, || {
+        clear_list(&album_list);
+        populate_albums(&album_list, albums, on_delete_album);
     });
 }
 
@@ -1277,11 +1271,11 @@ pub fn refresh_folder_rows(
     let Some(folder_list) = stored_widget::<gtk::ListBox>(scrolled, FOLDER_LIST_KEY) else {
         return;
     };
-    let folder_scroll_value = folder_scroll_value(scrolled);
-    clear_list(&folder_list);
-    populate_folders(&folder_list, folders, &state, on_unavailable);
-    refresh_network_shares(scrolled, folders, &state, on_unavailable);
-    restore_folder_scroll(scrolled, folder_scroll_value);
+    replace_rows(scrolled, || {
+        clear_list(&folder_list);
+        populate_folders(&folder_list, folders, &state, on_unavailable);
+        refresh_network_shares(scrolled, folders, &state, on_unavailable);
+    });
 }
 
 fn row_for_filter(list: &gtk::ListBox, filter: SidebarFilter) -> Option<gtk::ListBoxRow> {
@@ -1852,14 +1846,8 @@ fn rating_row(list: &gtk::ListBox, rating: u8) -> Option<gtk::ListBoxRow> {
 }
 
 fn attach_history_context_menu(row: &gtk::ListBoxRow, on_clear_history: Rc<dyn Fn()>) {
-    let row_for_menu = row.clone();
-    let right_click = gtk::GestureClick::new();
-    right_click.set_button(3);
-    right_click.connect_pressed(move |gesture, _, x, y| {
-        let popover = gtk::Popover::new();
-        popover.set_has_arrow(false);
+    attach_row_menu(row, move |popover| {
         popover.add_css_class("sidebar-section-tooltip-menu");
-        popover.set_parent(&row_for_menu);
         let clear = gtk::Button::with_label("Clear History");
         clear.add_css_class("flat");
         clear.add_css_class("destructive-action");
@@ -1871,11 +1859,7 @@ fn attach_history_context_menu(row: &gtk::ListBoxRow, on_clear_history: Rc<dyn F
             clear_history();
         });
         popover.set_child(Some(&clear));
-        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        popover.popup();
-        gesture.set_state(gtk::EventSequenceState::Claimed);
     });
-    row.add_controller(right_click);
 }
 
 fn list_natural_height_for_rows(list: &gtk::ListBox, max_rows: usize) -> i32 {
@@ -1918,6 +1902,9 @@ pub(crate) fn smart_album_icon_name() -> &'static str {
 
 /// Window action that opens a Smart Album's rules (target: the album id).
 pub(crate) const EDIT_ALBUM_RULES_ACTION: &str = "win.edit-album-rules";
+
+/// Window action that renames an album (target: the album id).
+pub(crate) const RENAME_ALBUM_ACTION: &str = "win.rename-album";
 
 /// Window action that exports an album's photos through the normal Export
 /// dialog (target: the album id).

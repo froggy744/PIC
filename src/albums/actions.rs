@@ -267,8 +267,8 @@ fn show_album_context_menu(
     popover.popup();
 }
 
-fn show_rename_album_dialog(
-    parent: &gtk::Button,
+pub(crate) fn show_rename_album_dialog(
+    parent: &impl IsA<gtk::Widget>,
     connection: Rc<RefCell<Connection>>,
     album: Album,
     on_changed: Rc<dyn Fn()>,

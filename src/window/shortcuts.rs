@@ -37,6 +37,11 @@
         // TextView (not Editable) count as typing. An empty search field
         // can keep focus after gallery navigation; Space still opens there.
         let focused = gtk::prelude::RootExt::focus(&window_for_keys);
+        // An open sidebar row menu keeps its own keys (arrows, Space,
+        // Escape), and a digit there must not rate photos.
+        if button == 0 && sidebar::focus_in_row_menu(focused.clone()) {
+            return glib::Propagation::Proceed;
+        }
         let chain = || std::iter::successors(focused.clone(), |widget| widget.parent());
         let typing = if !chain().any(|widget| widget.is::<gtk::Editable>() || widget.is::<gtk::TextView>()) {
             key_dispatch::Typing::No

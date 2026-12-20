@@ -376,6 +376,10 @@ impl SectionedFolderView {
         }
         let target = if center {
             y + height * 0.5 - page * 0.5
+        } else if header {
+            // A folder destination: its heading at the top with its photos
+            // below, as in the Grid layout (#310).
+            y
         } else if y < adjustment.value() {
             y
         } else if y + height > adjustment.value() + page {

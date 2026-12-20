@@ -566,6 +566,35 @@ impl Gallery {
             (activate_for_grid)(photos, index, source);
         });
 
+        // A held press on a selected photo is carried out as the GridView's
+        // own click and double click.
+        install_photo_drag(
+            root.upcast_ref(),
+            &selection,
+            &collage_selection_mode,
+            Rc::new({
+                let root = root.downgrade();
+                move |position, tile| {
+                    if let Some(root) = root.upgrade() {
+                        let target = (position, false, false).to_variant();
+                        let _ = root.activate_action("list.select-item", Some(&target));
+                        if let Some(item) = tile.parent() {
+                            item.grab_focus();
+                        }
+                    }
+                }
+            }),
+            Rc::new({
+                let root = root.downgrade();
+                move |position, _| {
+                    if let Some(root) = root.upgrade() {
+                        let target = position.to_variant();
+                        let _ = root.activate_action("list.activate-item", Some(&target));
+                    }
+                }
+            }),
+        );
+
         // Folder mode is a flat virtualized ListView. Each Photos model item
         // represents exactly one visual line (at most `current_columns`
         // photos). There is no nested FlowBox and no second viewport/prefetch

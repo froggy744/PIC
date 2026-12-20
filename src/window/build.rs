@@ -729,6 +729,21 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         show_edit_album_rules(parent.upcast_ref(), album_id, rules_context.clone());
     });
     window.add_action(&edit_rules);
+    let rename_context = action_context.clone();
+    let rename_parent = window.downgrade();
+    let rename_album = gio::SimpleAction::new(
+        sidebar::RENAME_ALBUM_ACTION.trim_start_matches("win."),
+        Some(glib::VariantTy::INT64),
+    );
+    rename_album.connect_activate(move |_, target| {
+        let (Some(album_id), Some(parent)) =
+            (target.and_then(|value| value.get::<i64>()), rename_parent.upgrade())
+        else {
+            return;
+        };
+        show_rename_album(parent.upcast_ref(), album_id, rename_context.clone());
+    });
+    window.add_action(&rename_album);
     let save_context = action_context.clone();
     let save_parent = window.downgrade();
     let save_smart_album = gio::SimpleAction::new(

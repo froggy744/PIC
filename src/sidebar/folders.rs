@@ -113,10 +113,16 @@ pub fn set_scroll_location(scrolled: &gtk::ScrolledWindow, folder_id: Option<i64
     });
 }
 
+/// Mark the tracked folder's row and scroll the tree to it.
 pub(super) fn apply_scroll_location(scrolled: &gtk::ScrolledWindow) {
-    let Some(list) = stored_widget::<gtk::ListBox>(scrolled, FOLDER_LIST_KEY) else {
-        return;
-    };
+    if let Some(row) = mark_scroll_location(scrolled) {
+        scroll_folder_row_into_view(scrolled, &row);
+    }
+}
+
+/// Mark the tracked folder's row, or its nearest shown parent.
+pub(super) fn mark_scroll_location(scrolled: &gtk::ScrolledWindow) -> Option<gtk::ListBoxRow> {
+    let list = stored_widget::<gtk::ListBox>(scrolled, FOLDER_LIST_KEY)?;
 
     clear_scroll_location_rows(&list);
 
@@ -127,7 +133,7 @@ pub(super) fn apply_scroll_location(scrolled: &gtk::ScrolledWindow) {
             .unwrap_or_default()
     };
     if folder_id <= 0 {
-        return;
+        return None;
     }
 
     let folders = unsafe {
@@ -136,12 +142,10 @@ pub(super) fn apply_scroll_location(scrolled: &gtk::ScrolledWindow) {
             .unwrap_or_default()
     };
     if folders.is_empty() {
-        return;
+        return None;
     }
 
-    let Some(state) = sidebar_state(scrolled) else {
-        return;
-    };
+    let state = sidebar_state(scrolled)?;
     let mode = state.borrow().folder_display_mode;
     let display_id = match mode {
         FolderDisplayMode::Tree => {
@@ -163,14 +167,9 @@ pub(super) fn apply_scroll_location(scrolled: &gtk::ScrolledWindow) {
         }
     };
 
-    let Some(display_id) = display_id else {
-        return;
-    };
-    let Some(row) = row_for_filter(&list, SidebarFilter::Folder(display_id)) else {
-        return;
-    };
+    let row = row_for_filter(&list, SidebarFilter::Folder(display_id?))?;
     row.add_css_class("sidebar-scroll-location");
-    scroll_folder_row_into_view(scrolled, &row);
+    Some(row)
 }
 
 fn clear_scroll_location_rows(list: &gtk::ListBox) {
@@ -201,7 +200,7 @@ fn imported_root_for_folder(folders: &[Folder], folder_id: i64) -> Option<i64> {
     None
 }
 
-fn folder_ancestor_ids(folders: &[Folder], folder_id: i64) -> Vec<i64> {
+pub(super) fn folder_ancestor_ids(folders: &[Folder], folder_id: i64) -> Vec<i64> {
     let by_id: HashMap<i64, &Folder> = folders.iter().map(|folder| (folder.id, folder)).collect();
     let mut result = Vec::new();
     let mut current = by_id.get(&folder_id).and_then(|folder| folder.parent_id);
@@ -716,7 +715,9 @@ fn append_folder_row(
     content.append(&trailing);
 
     row.set_child(Some(&content));
+    row.update_property(&[gtk::accessible::Property::Level(depth as i32 + 1)]);
     if has_children {
+        set_expanded_state(&row, state.borrow().expanded_folders.contains(&folder.id));
         let folder_id = folder.id;
         let list_for_double_click = list.clone();
         let state_for_double_click = state.clone();
@@ -784,14 +785,8 @@ fn add_folder_context_menu(list: &gtk::ListBox, row: &gtk::ListBoxRow, folder: &
     };
 
     let folder_for_menu = folder.clone();
-    let row_for_menu = row.clone();
     let list_for_refresh_gate = list.downgrade();
-    let right_click = gtk::GestureClick::new();
-    right_click.set_button(3);
-    right_click.connect_pressed(move |gesture, _, _, _| {
-        let popover = gtk::Popover::new();
-        popover.set_has_arrow(false);
-        popover.set_parent(&row_for_menu);
+    attach_row_menu(row, move |popover| {
         popover.add_css_class("album-context-menu");
         popover.add_css_class("pic-folder-context-menu");
         // Compact native menu, matching the photo context menu rather than
@@ -851,8 +846,7 @@ fn add_folder_context_menu(list: &gtk::ListBox, row: &gtk::ListBoxRow, folder: &
             }
         }
         if !folder_for_menu.imported_root {
-            refresh_item
-                .set_tooltip_text(Some("Refresh requires an imported folder"));
+            refresh_item.set_tooltip_text(Some("Refresh requires an imported folder"));
         }
         let path = folder_for_menu.path.clone();
         let popover_for_refresh = popover.clone();
@@ -929,10 +923,7 @@ fn add_folder_context_menu(list: &gtk::ListBox, row: &gtk::ListBoxRow, folder: &
         menu.append(&remove_favorites);
 
         popover.set_child(Some(&menu));
-        popover.popup();
-        gesture.set_state(gtk::EventSequenceState::Claimed);
     });
-    row.add_controller(right_click);
 }
 
 fn cancel_folder_expansion(sidebar: &gtk::ScrolledWindow) -> Option<(Rc<Cell<u64>>, u64)> {
@@ -1077,22 +1068,6 @@ pub(super) fn rebuild_folder_list_from_rows(
         list.data::<bool>("picasa-network-share-tree")
             .is_some_and(|data| *data.as_ref())
     };
-    let folder_scroll = list
-        .ancestor(gtk::ScrolledWindow::static_type())
-        .and_then(|widget| widget.downcast::<gtk::ScrolledWindow>().ok());
-    let outer = folder_scroll.as_ref().and_then(|folder_scroll| {
-        folder_scroll
-            .parent()
-            .and_then(|parent| parent.ancestor(gtk::ScrolledWindow::static_type()))
-            .and_then(|widget| widget.downcast::<gtk::ScrolledWindow>().ok())
-    });
-    let previous_rows = folder_rows(list).len();
-    let list_scroll_value = folder_scroll
-        .as_ref()
-        .map(|scroll| scroll.vadjustment().value());
-    let folder_scroll_value = (!is_network_tree)
-        .then(|| outer.as_ref().and_then(|outer| folder_scroll_value(outer)))
-        .flatten();
     let folders = unsafe {
         list.data::<Vec<Folder>>("picasa-folder-cache")
             .map(|data| data.as_ref().clone())
@@ -1106,37 +1081,32 @@ pub(super) fn rebuild_folder_list_from_rows(
     if folders.is_empty() {
         return;
     }
-    clear_list(list);
-    if is_network_tree {
-        populate_network_folder_tree(list, &folders, state, &callback);
-    } else {
-        populate_folders(list, &folders, state, &callback);
-    }
-    if let Some(outer) = outer {
-        if !is_network_tree {
-            cancel_folder_expansion(&outer);
-            if folder_rows(list).len() > previous_rows {
-                schedule_folder_expansion(&outer, None);
-            }
-        }
-        if let Some(filter) = current_filter(&outer) {
-            sync_filter_selection(&outer, filter);
-        }
+    let previous_rows = folder_rows(list).len();
+    let rebuild = || {
+        clear_list(list);
         if is_network_tree {
-            if let (Some(scroll), Some(value)) = (folder_scroll, list_scroll_value) {
-                let adjustment = scroll.vadjustment();
-                glib::idle_add_local_once(move || {
-                    let upper =
-                        (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
-                    adjustment.set_value(value.clamp(adjustment.lower(), upper));
-                });
-            }
+            populate_network_folder_tree(list, &folders, state, &callback);
         } else {
-            restore_folder_scroll(&outer, folder_scroll_value);
+            populate_folders(list, &folders, state, &callback);
         }
-        let outer_for_location = outer.clone();
-        glib::idle_add_local_once(move || apply_scroll_location(&outer_for_location));
+    };
+    let sidebar = list
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .and_then(|scroll| scroll.parent())
+        .and_then(|parent| parent.ancestor(gtk::ScrolledWindow::static_type()))
+        .and_downcast::<gtk::ScrolledWindow>();
+    let Some(sidebar) = sidebar else {
+        rebuild();
+        return;
+    };
+    replace_rows(&sidebar, rebuild);
+    if !is_network_tree {
+        cancel_folder_expansion(&sidebar);
+        if folder_rows(list).len() > previous_rows {
+            schedule_folder_expansion(&sidebar, None);
+        }
     }
+    glib::idle_add_local_once(move || apply_scroll_location(&sidebar));
 }
 
 /// Folder ids that have at least one child, computed from the cached folder

@@ -49,6 +49,9 @@ mod masonry_layout;
 mod metadata_index;
 mod photo_wall_layout;
 #[cfg(test)]
+#[path = "grid/photo_drag_tests.rs"]
+mod photo_drag_tests;
+#[cfg(test)]
 #[path = "grid/photo_wall_tests.rs"]
 mod photo_wall_tests;
 
@@ -229,6 +232,7 @@ pub(crate) fn gallery_scrolling() -> bool {
 // implementation is split into focused source files for maintenance.
 include!("grid/tile.rs");
 include!("grid/focus_mode.rs");
+include!("grid/photo_drag.rs");
 include!("grid/grouping.rs");
 include!("grid/sectioned_folder.rs");
 include!("grid/photo_wall.rs");

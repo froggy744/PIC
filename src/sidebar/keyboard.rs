@@ -1,7 +1,8 @@
 //! Sidebar keyboard navigation: Up/Down between rows, Left/Right to collapse
 //! and expand folder branches, Tab to the grid, Shift+Tab through the
-//! sections, and Tab from the grid back again.
+//! sections, Tab from the grid back again, and the focused row's menu and rename.
 
+use super::rows::{RowMenu, ROW_MENU_KEY};
 use super::*;
 
 /// Set the widget that receives focus when Tab leaves the sidebar.
@@ -36,11 +37,62 @@ pub(crate) fn is_sidebar(widget: &gtk::Widget) -> bool {
         .is_some_and(|scrolled| sidebar_state(scrolled).is_some())
 }
 
+/// Whether `focus` is inside a menu opened from a sidebar row. The menu is a
+/// child of the row, so the sidebar's and the window's keys would otherwise
+/// act on its arrows, Space, Escape and digits.
+pub(crate) fn focus_in_row_menu(focus: Option<gtk::Widget>) -> bool {
+    let mut in_popover = false;
+    std::iter::successors(focus, |widget| widget.parent()).any(|widget| {
+        in_popover |= widget.is::<gtk::Popover>();
+        in_popover && is_sidebar(&widget)
+    })
+}
+
+/// Menu or Shift+F10 opens the focused row's menu, F2 renames its album.
+fn handle_row_command(
+    scrolled: &gtk::ScrolledWindow,
+    key: gtk::gdk::Key,
+    modifiers: gtk::gdk::ModifierType,
+) -> Option<glib::Propagation> {
+    let held = modifiers
+        & (gtk::gdk::ModifierType::SHIFT_MASK
+            | gtk::gdk::ModifierType::CONTROL_MASK
+            | gtk::gdk::ModifierType::ALT_MASK
+            | gtk::gdk::ModifierType::SUPER_MASK);
+    let menu = (key == gtk::gdk::Key::Menu && held.is_empty())
+        || (key == gtk::gdk::Key::F10 && held == gtk::gdk::ModifierType::SHIFT_MASK);
+    let rename = key == gtk::gdk::Key::F2 && held.is_empty();
+    if !menu && !rename {
+        return None;
+    }
+    let row = focused_navigation_row(scrolled).filter(|row| row.is_ancestor(scrolled))?;
+    // Rows without a menu (PIC's own albums) have no commands at all.
+    let open = unsafe { row.data::<RowMenu>(ROW_MENU_KEY) }
+        .map(|open| unsafe { open.as_ref() }.clone())?;
+    if menu {
+        open(None);
+        return Some(glib::Propagation::Stop);
+    }
+    let filter = unsafe { row.data::<SidebarFilter>("picasa-filter") }
+        .map(|filter| unsafe { *filter.as_ref() });
+    let Some(SidebarFilter::Album(id)) = filter else {
+        return None;
+    };
+    let _ = row.activate_action(RENAME_ALBUM_ACTION, Some(&id.to_variant()));
+    Some(glib::Propagation::Stop)
+}
+
 pub(super) fn handle_keyboard_navigation(
     scrolled: &gtk::ScrolledWindow,
     key: gtk::gdk::Key,
     modifiers: gtk::gdk::ModifierType,
 ) -> glib::Propagation {
+    if focus_in_row_menu(scrolled.root().and_then(|root| root.focus())) {
+        return glib::Propagation::Proceed;
+    }
+    if let Some(propagation) = handle_row_command(scrolled, key, modifiers) {
+        return propagation;
+    }
     let sections = navigation_sections(scrolled);
     let focused = focused_navigation_row(scrolled);
     let selected = selected_navigation_row(&sections);
@@ -279,7 +331,7 @@ fn focus_section_row(list: &gtk::ListBox, rows: &[gtk::ListBoxRow]) -> bool {
     row.is_some_and(|row| focus_row(list, &row))
 }
 
-fn focus_row(list: &gtk::ListBox, row: &gtk::ListBoxRow) -> bool {
+pub(super) fn focus_row(list: &gtk::ListBox, row: &gtk::ListBoxRow) -> bool {
     remember_row(list, row);
     row.grab_focus()
 }

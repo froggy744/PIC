@@ -367,6 +367,41 @@ fn show_save_filters_as_smart_album(parent: &gtk::Widget, context: PhotoActionCo
     show_new_smart_album_rules(parent, String::new(), Some(&rules), notice, context);
 }
 
+/// Photos dragged onto the sidebar: add them to the album, or ask for the
+/// name of a new one to put them in.
+fn photos_dropped(context: &PhotoActionContext, album: Option<i64>, ids: Vec<i64>) {
+    let parent: gtk::Widget = context.info.root.clone().upcast();
+    let Some(album) = album else {
+        let context = context.clone();
+        // After the drop has finished and released the pointer.
+        glib::idle_add_local_once(move || show_create_album_dialog(parent, ids, context));
+        return;
+    };
+    if let Err(error) = db::add_photos_to_album(&context.connection.borrow(), album, &ids) {
+        show_error(&parent, "Could not add to album", &error.to_string());
+        return;
+    }
+    albums_edited(context);
+}
+
+/// Rename an album from the sidebar (`sidebar::RENAME_ALBUM_ACTION`). PIC's
+/// own albums keep their name.
+fn show_rename_album(parent: &gtk::Widget, album_id: i64, context: PhotoActionContext) {
+    let Some(album) = db::albums(&context.connection.borrow())
+        .unwrap_or_default()
+        .into_iter()
+        .find(|album| album.id == album_id && !album.is_system())
+    else {
+        return;
+    };
+    crate::albums_view::show_rename_album_dialog(
+        parent,
+        context.connection.clone(),
+        album,
+        Rc::new(move || albums_edited(&context)),
+    );
+}
+
 /// Open a Smart Album's rules from the sidebar or album card menu
 /// (`sidebar::EDIT_ALBUM_RULES_ACTION`). Saving refreshes album counts and,
 /// when that album is open, its photos.

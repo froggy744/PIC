@@ -91,6 +91,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 G
 
 - Keep the screen size: Xvfb defaults to 640×480, below the 1050 px sidebar breakpoint, so window tests start with a collapsed sidebar and fail misleadingly.
 - Keep `-u WAYLAND_DISPLAY GDK_BACKEND=x11`: on a Wayland session GTK otherwise ignores Xvfb and opens the test windows on the real desktop.
+- `selected_photos_drag_onto_an_album_and_clicks_still_work` moves the pointer with `xdotool`: add `PIC_PRIVATE_DISPLAY=1` to the `env` above, and never set it outside Xvfb.
 - Real-photo tests need `PIC_TEST_EDIT_REFERENCE=/path/to/original`.
 - `tests/compact_sidebar_x11_drag.py` is a standalone Python X11 drag repro; run it under Xvfb only.
 

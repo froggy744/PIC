@@ -212,10 +212,14 @@ pub(super) fn install(
     );
     {
         let front = Rc::downgrade(front);
-        drop.connect_accept(move |_, _| {
-            front
-                .upgrade()
-                .is_some_and(|front| accepts_drop(front.current()))
+        drop.connect_accept(move |_, drop| {
+            // Photos dragged from PIC's own gallery are not files to open.
+            !drop
+                .formats()
+                .contains_type(crate::grid::PhotoDrag::static_type())
+                && front
+                    .upgrade()
+                    .is_some_and(|front| accepts_drop(front.current()))
         });
     }
     drop.connect_drop(move |_, value, _, _| {

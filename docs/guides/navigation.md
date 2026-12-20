@@ -75,6 +75,10 @@ Sorting includes date taken, name, file size, dimensions, date added and rating.
 
 Use the sidebar toggle to hide or reveal the sidebar. Hover behavior and other interface preferences are available in Settings.
 
+In the sidebar, **Up / Down** move between rows and **Left / Right** close and open folders. **Menu** or **Shift+F10** opens the menu of the focused row, and **F2** renames the focused album. **Tab** goes to the photos and back.
+
+To add photos to an album, select them and drag any of the selected photos onto the album in the sidebar. Drop them on the **Albums** heading to make a new album with them. Smart Albums choose their own photos, so they do not take drops. Dragging from a photo that is not selected still draws the selection box.
+
 ![PIC V1 — sidebar hidden](../../screenshots/screenshots-V1/sidebar%20hidden.jpg)
 
 ## Open photos from outside the library

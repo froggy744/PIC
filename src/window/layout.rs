@@ -732,6 +732,13 @@
             ],
         );
     }
+    {
+        let context = action_context.clone();
+        sidebar::connect_photo_drop(
+            &sidebar,
+            Rc::new(move |album, ids| photos_dropped(&context, album, ids)),
+        );
+    }
     sidebar_for_unavailable.replace(Some(sidebar.clone()));
     sidebar_selection_slot.replace(Some(sidebar.clone()));
     sidebar::set_active_filter(&sidebar, filter.get());

@@ -9,3 +9,40 @@
 .activity-popover > contents button:hover {
   background: alpha(currentColor, 0.08);
 }
+
+/* A new PIC release: a dot on the bell and a card above the activity. */
+.activity-update-dot {
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 999px;
+  background-color: @accent_color;
+}
+.activity-popover .activity-update {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: alpha(currentColor, 0.07);
+}
+/* The same notice in words beside the bell, and the card's Get it button, in
+   the accent's own text colour: many themes draw plain buttons as bare text. */
+.search-status-area button.activity-update-text,
+.activity-popover .activity-update button.activity-update-get {
+  border: none;
+  box-shadow: none;
+  background: @accent_bg_color;
+  color: @accent_fg_color;
+}
+.search-status-area button.activity-update-text:hover,
+.activity-popover .activity-update button.activity-update-get:hover {
+  background: alpha(@accent_bg_color, 0.85);
+}
+.search-status-area button.activity-update-text {
+  min-height: 22px;
+  margin: 0 2px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+.search-status-area button.activity-update-text label,
+.activity-popover .activity-update button.activity-update-get label {
+  color: inherit;
+}

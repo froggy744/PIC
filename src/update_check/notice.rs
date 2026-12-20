@@ -98,6 +98,25 @@ impl Updates {
         self.check.borrow().unseen()
     }
 
+    /// The version and advice to show until the notice is seen or closed.
+    pub(crate) fn notice(&self) -> Option<(String, &'static str)> {
+        match self.status() {
+            Status::Available { version, advice } if self.unseen() => Some((version, advice)),
+            _ => None,
+        }
+    }
+
+    /// As if GitHub had just answered with this release.
+    #[cfg(test)]
+    pub(crate) fn pretend_released(&self, tag: &str) {
+        let release = super::Release {
+            tag: tag.into(),
+            files: Vec::new(),
+        };
+        self.check.borrow_mut().record(now(), release);
+        self.changed();
+    }
+
     pub(crate) fn mark_seen(&self) {
         if self.unseen() {
             self.check.borrow_mut().mark_seen();
@@ -205,7 +224,6 @@ pub(crate) fn mark_settings_button(button: &gtk::Button, menu: &gtk::MenuButton)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::update_check::Release;
 
     #[test]
     #[ignore = "requires a graphical display"]
@@ -222,12 +240,7 @@ mod tests {
         mark_settings_button(&button, &menu);
         assert!(!button.has_css_class(UNSEEN_CLASS));
 
-        let release = Release {
-            tag: "v999.0".into(),
-            files: Vec::new(),
-        };
-        updates.check.borrow_mut().record(now(), release);
-        updates.changed();
+        updates.pretend_released("v999.0");
         assert!(button.has_css_class(UNSEEN_CLASS));
         assert_eq!(
             button.tooltip_text().unwrap(),

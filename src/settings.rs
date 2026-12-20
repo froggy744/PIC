@@ -2511,7 +2511,7 @@ fn interface_page_with_corner_style(
 const PROJECT_URL: &str = "https://github.com/froggy744/PIC";
 const WEBSITE_URL: &str = "https://froggy744.github.io/PIC/";
 
-fn open_link(widget: &impl IsA<gtk::Widget>, url: &str) {
+pub(crate) fn open_link(widget: &impl IsA<gtk::Widget>, url: &str) {
     let parent = widget.root().and_downcast::<gtk::Window>();
     gtk::UriLauncher::new(url).launch(parent.as_ref(), None::<&gio::Cancellable>, |result| {
         if let Err(error) = result {

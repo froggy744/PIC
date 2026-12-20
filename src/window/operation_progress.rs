@@ -16,6 +16,10 @@ pub struct OperationProgressUi {
     icon: gtk::Image,
     spinner: gtk::Spinner,
     unread_badge: gtk::Label,
+    /// A new PIC release whose notice has not been seen or closed.
+    update_dot: gtk::Box,
+    /// The same notice in words, beside the bell; opens the popover.
+    update_text: gtk::Button,
     activity: Rc<activity::ActivityState>,
     activity_popover: gtk::Popover,
     activity_list: gtk::Box,
@@ -60,11 +64,34 @@ impl OperationProgressUi {
         unread_badge.set_margin_top(1);
         unread_badge.set_margin_end(1);
         unread_badge.set_visible(false);
+        let update_dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        update_dot.add_css_class("activity-update-dot");
+        update_dot.set_halign(gtk::Align::End);
+        update_dot.set_valign(gtk::Align::Start);
+        update_dot.set_can_target(false);
+        update_dot.set_visible(false);
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&icon));
+        overlay.add_overlay(&update_dot);
         overlay.add_overlay(&spinner);
         overlay.add_overlay(&unread_badge);
         button.set_child(Some(&overlay));
+        let update_label = gtk::Label::new(Some("Update available"));
+        // Gives way before Search does when the header is tight.
+        update_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        update_label.set_width_chars(6);
+        let update_text = gtk::Button::new();
+        update_text.set_child(Some(&update_label));
+        update_text.add_css_class("activity-update-text");
+        update_text.set_valign(gtk::Align::Center);
+        update_text.set_visible(false);
+        let bell = button.downgrade();
+        update_text.connect_clicked(move |_| {
+            if let Some(bell) = bell.upgrade() {
+                bell.popup();
+            }
+        });
+        root.append(&update_text);
         root.append(&button);
 
         let activity_popover = gtk::Popover::new();
@@ -119,6 +146,8 @@ impl OperationProgressUi {
             icon,
             spinner,
             unread_badge,
+            update_dot,
+            update_text,
             activity,
             activity_popover,
             activity_list,
@@ -173,8 +202,26 @@ impl OperationProgressUi {
                 this.rebuild_activity_popover();
             }
         });
-        this.update_indicator();
         this.rebuild_activity_popover();
+        // The header marks its Search pill when the window is narrow.
+        let weak = Rc::downgrade(&this);
+        this.slot.connect_parent_notify(move |slot| {
+            let Some(pill) = slot.parent() else { return };
+            let weak = weak.clone();
+            pill.connect_css_classes_notify(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.update_indicator();
+                }
+            });
+        });
+        // Calls back now, which draws the first indicator.
+        let weak = Rc::downgrade(&this);
+        crate::update_check::notice::shared().follow(&this.button, move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.update_indicator();
+                this.rebuild_activity_popover_soon();
+            }
+        });
         this
     }
 
@@ -280,7 +327,19 @@ impl OperationProgressUi {
         self.icon.set_visible(!indicator.busy);
         self.unread_badge.set_text(indicator.badge.as_deref().unwrap_or("0"));
         self.unread_badge.set_visible(indicator.badge.is_some());
-        self.button.set_tooltip_text(Some(&indicator.tooltip));
+        let update = crate::update_check::notice::shared().notice();
+        // Failures already mark the corner with their number.
+        self.update_dot.set_visible(update.is_some() && indicator.badge.is_none());
+        let narrow = self.slot.parent().is_some_and(|pill| pill.has_css_class("search-narrow"));
+        self.update_text.set_visible(update.is_some() && !narrow);
+        let tooltip = match update {
+            Some((version, _)) => {
+                self.update_text.set_tooltip_text(Some(&format!("PIC {version} is available")));
+                format!("{} · PIC {version} is available", indicator.tooltip)
+            }
+            None => indicator.tooltip,
+        };
+        self.button.set_tooltip_text(Some(&tooltip));
         self.slot.set_reveal_child(true);
         self.root.set_visible(true);
     }
@@ -358,6 +417,11 @@ impl OperationProgressUi {
             activity::ActivityMode::Recent
         };
         let view = activity::ActivityView::of(&self.activity, mode);
+
+        // About PIC itself, so it stands above the open library's activity.
+        if let Some((version, advice)) = crate::update_check::notice::shared().notice() {
+            self.append_update_notice(&version, advice);
+        }
 
         if view.mark_read {
             let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -528,6 +592,52 @@ impl OperationProgressUi {
             }
         });
         self.activity_list.append(&button);
+    }
+
+    /// Stays until it is closed, its download page is opened, or the About
+    /// page showed it; the next release brings a new one.
+    fn append_update_notice(self: &Rc<Self>, version: &str, advice: &str) {
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        card.add_css_class("activity-update");
+        let heading = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let title = gtk::Label::new(Some(&format!("PIC {version} is available")));
+        title.add_css_class("heading");
+        title.set_xalign(0.0);
+        title.set_wrap(true);
+        title.set_hexpand(true);
+        heading.append(&title);
+        let close = gtk::Button::from_icon_name("window-close-symbolic");
+        close.set_tooltip_text(Some("Close"));
+        close.add_css_class("flat");
+        close.set_valign(gtk::Align::Start);
+        let weak = Rc::downgrade(self);
+        close.connect_clicked(move |_| {
+            crate::update_check::notice::shared().mark_seen();
+            // The pointer is over the popover, which holds back other redraws.
+            if let Some(this) = weak.upgrade() {
+                this.rebuild_activity_popover_later();
+            }
+        });
+        heading.append(&close);
+        card.append(&heading);
+        let advice = gtk::Label::new(Some(advice));
+        advice.add_css_class("dim-label");
+        advice.set_xalign(0.0);
+        advice.set_wrap(true);
+        card.append(&advice);
+        let get = gtk::Button::with_label("Get it");
+        get.set_tooltip_text(Some("Open the download page"));
+        get.add_css_class("activity-update-get");
+        get.set_halign(gtk::Align::Start);
+        let weak = Rc::downgrade(self);
+        get.connect_clicked(move |_| {
+            let Some(this) = weak.upgrade() else { return };
+            crate::settings::open_link(&this.button, crate::update_check::RELEASE_PAGE);
+            this.activity_popover.popdown();
+            crate::update_check::notice::shared().mark_seen();
+        });
+        card.append(&get);
+        self.activity_list.append(&card);
     }
 
     fn append_section_heading(&self, text: &str) {
@@ -706,6 +816,68 @@ mod progress_timer_regression_tests {
         assert!(!progress.activity_refresh_deferred.get());
         assert_ne!(progress.activity_list.first_child().unwrap(), initial);
         operation.finish("Previews created");
+        window.close();
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run under Xvfb"]
+    fn a_new_release_is_shown_in_the_popover_until_it_is_closed() {
+        gtk::init().unwrap();
+        let progress = OperationProgressUi::new();
+        let window = gtk::Window::new();
+        let pill = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        pill.append(progress.slot());
+        window.set_child(Some(&pill));
+        window.present();
+        let settle = || {
+            let context = glib::MainContext::default();
+            while context.pending() {
+                context.iteration(false);
+            }
+        };
+        let card = || {
+            progress
+                .activity_list
+                .first_child()
+                .filter(|row| row.has_css_class("activity-update"))
+        };
+        settle();
+        assert!(!progress.update_dot.is_visible() && card().is_none());
+        assert!(!progress.update_text.is_visible());
+
+        let updates = crate::update_check::notice::shared();
+        updates.pretend_released("v999.0");
+        assert!(progress.update_text.is_visible());
+        // A narrow header keeps its room for Search; the dot stays.
+        pill.add_css_class("search-narrow");
+        assert!(!progress.update_text.is_visible() && progress.update_dot.is_visible());
+        pill.remove_css_class("search-narrow");
+        assert!(progress.update_text.is_visible());
+        // The words open the popover, which alone does not dismiss the notice.
+        progress.update_text.emit_clicked();
+        settle();
+        assert!(progress.activity_popover.is_visible());
+        assert!(progress.update_dot.is_visible());
+        assert_eq!(
+            progress.button.tooltip_text().unwrap(),
+            "Activity · PIC 999.0 is available"
+        );
+        let heading = card().expect("the notice").first_child().unwrap();
+        let close = heading.last_child().and_downcast::<gtk::Button>().unwrap();
+
+        // Closed with the pointer over the popover, as a user does.
+        progress.set_activity_hovered(true);
+        close.emit_clicked();
+        settle();
+        assert!(!progress.update_dot.is_visible() && card().is_none());
+        assert!(!progress.update_text.is_visible());
+        assert_eq!(progress.button.tooltip_text().unwrap(), "Activity");
+        assert!(!updates.unseen(), "the dot on Settings goes too");
+
+        updates.pretend_released("v999.1");
+        progress.set_activity_hovered(false);
+        settle();
+        assert!(card().is_some(), "the next release has its own notice");
         window.close();
     }
 
@@ -966,19 +1138,46 @@ mod progress_timer_regression_tests {
                 }
             }
             "idle" => {}
+            // "update-bar" leaves the popover closed, to see the bar itself.
+            "update" | "update-bar" => {
+                crate::css::install_foundation(&gtk::gdk::Display::default().expect("display"));
+                crate::update_check::notice::shared().pretend_released("v999.0");
+            }
             other => panic!("unsupported visual state: {other}"),
         }
 
         let window = gtk::Window::new();
         window.set_default_size(900, 600);
-        let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        if let Ok(path) = std::env::var("PIC_ACTIVITY_THEME") {
+            let theme = gtk::CssProvider::new();
+            theme.load_from_path(path);
+            gtk::style_context_add_provider_for_display(
+                &gtk::gdk::Display::default().expect("display"),
+                &theme,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
+            );
+        }
+        let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        toolbar.add_css_class("search-status-area");
+        toolbar.add_css_class("search-field");
+        toolbar.set_halign(gtk::Align::Center);
+        toolbar.set_valign(gtk::Align::Start);
         let search = gtk::SearchEntry::new();
+        search.add_css_class("unified-search-entry");
+        search.set_placeholder_text(Some("Search photos"));
+        search.set_max_width_chars(40);
         search.set_hexpand(true);
         toolbar.append(&search);
         toolbar.append(progress.slot());
-        window.set_child(Some(&toolbar));
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        header.add_css_class("layout-right-header");
+        toolbar.set_hexpand(true);
+        header.append(&toolbar);
+        window.set_child(Some(&header));
         window.present();
-        progress.activity_popover.popup();
+        if state != "update-bar" {
+            progress.activity_popover.popup();
+        }
 
         let context = glib::MainContext::default();
         let until = std::time::Instant::now() + Duration::from_millis(400);

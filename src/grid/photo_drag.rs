@@ -109,6 +109,17 @@ fn install_photo_drag(
             }
         }
     });
+    // On Wayland the desktop keeps the button's release during a drag. Seeing
+    // it here means the button came up before the drag began, which GTK is not
+    // told (GTK issue #8143): end it, or later drops would be taken for it.
+    press.connect_unpaired_release({
+        let source = source.downgrade();
+        move |_, _, _, button, _| {
+            if let Some(source) = source.upgrade().filter(|_| button == 1) {
+                source.drag_cancel();
+            }
+        }
+    });
     surface.add_controller(press.clone());
     surface.add_controller(source.clone());
     // Claiming the press must not take the sequence from the drag.

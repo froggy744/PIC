@@ -39,7 +39,12 @@ pub fn connect_photo_drop(sidebar: &gtk::ScrolledWindow, on_drop: PhotoDrop) {
                 }
             }
         });
+        let dropped_on = heading.downgrade();
         target.connect_drop(move |_, value, _, _| {
+            // Some desktops send no leave after a drop.
+            if let Some(heading) = dropped_on.upgrade() {
+                heading.remove_css_class(DROP_TARGET_CLASS);
+            }
             let Ok(PhotoDrag(ids)) = value.get::<PhotoDrag>() else {
                 return false;
             };
@@ -61,12 +66,12 @@ fn install_on_list(list: &gtk::ListBox, on_drop: PhotoDrop) {
     target.connect_enter({
         let list = list.downgrade();
         let pointer = pointer.clone();
-        move |_, _, y| {
+        move |target, _, y| {
             let Some(list) = list.upgrade() else {
                 return gtk::gdk::DragAction::empty();
             };
             pointer.set(Some(y));
-            scroll_while_dragging(&list, &pointer);
+            scroll_while_dragging(&list, target, &pointer);
             offer(&list, y)
         }
     });
@@ -145,7 +150,11 @@ fn highlight(list: &gtk::ListBox, target: Option<&gtk::ListBoxRow>) {
 
 /// Scroll a long album list while photos are held near its edge, so every
 /// album can be reached. Runs until the drag leaves the list.
-fn scroll_while_dragging(list: &gtk::ListBox, pointer: &Rc<Cell<Option<f64>>>) {
+fn scroll_while_dragging(
+    list: &gtk::ListBox,
+    target: &gtk::DropTarget,
+    pointer: &Rc<Cell<Option<f64>>>,
+) {
     let Some(scroll) = list
         .ancestor(gtk::ScrolledWindow::static_type())
         .and_downcast::<gtk::ScrolledWindow>()
@@ -153,6 +162,7 @@ fn scroll_while_dragging(list: &gtk::ListBox, pointer: &Rc<Cell<Option<f64>>>) {
         return;
     };
     let pointer = pointer.clone();
+    let target = target.downgrade();
     list.add_tick_callback(move |list, _| {
         let Some(y) = pointer.get() else {
             return glib::ControlFlow::Break;
@@ -171,9 +181,13 @@ fn scroll_while_dragging(list: &gtk::ListBox, pointer: &Rc<Cell<Option<f64>>>) {
         adjustment.set_value((before + step).clamp(adjustment.lower(), end));
         let moved = adjustment.value() - before;
         if moved != 0.0 {
-            // The list moved under a still pointer.
+            // The list moved under a still pointer, so no motion asks again:
+            // the drag must be told the new answer.
             pointer.set(Some(y + moved));
-            offer(list, y + moved);
+            let action = offer(list, y + moved);
+            if let Some(drop) = target.upgrade().and_then(|target| target.current_drop()) {
+                drop.status(action, action);
+            }
         }
         glib::ControlFlow::Continue
     });

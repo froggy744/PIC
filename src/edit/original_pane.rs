@@ -42,7 +42,7 @@ struct State {
     /// A look at whether the picture is still sharp enough is due.
     checking: Cell<bool>,
     canvas: PaneCanvas,
-    spinner: gtk::Spinner,
+    spinner: gtk::Grid,
     failed: gtk::Label,
 }
 
@@ -69,11 +69,7 @@ impl OriginalPane {
         root.set_child(Some(&canvas));
         let label = canvas_label("Original");
         root.add_overlay(&label);
-        let spinner = gtk::Spinner::new();
-        spinner.add_css_class("photo-loading");
-        spinner.set_halign(gtk::Align::Center);
-        spinner.set_valign(gtk::Align::Center);
-        spinner.set_visible(false);
+        let spinner = crate::photo_loading::build();
         root.add_overlay(&spinner);
         let failed = gtk::Label::new(Some("Original not available"));
         failed.add_css_class("dim-label");
@@ -178,8 +174,7 @@ impl OriginalPane {
 
 impl State {
     fn set_busy(&self, busy: bool) {
-        self.spinner.set_visible(busy);
-        self.spinner.set_spinning(busy);
+        crate::photo_loading::set_active(&self.spinner, busy);
     }
 
     /// Start the render the pane needs now, if it is not there or under way.

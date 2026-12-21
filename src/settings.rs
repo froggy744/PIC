@@ -2489,6 +2489,24 @@ fn interface_page_with_corner_style(
         Some("Show hints when you hover over controls and photos."),
         Some(show_tooltips.upcast_ref()),
     );
+    let photo_loading = gtk::Switch::new();
+    photo_loading.set_valign(gtk::Align::Center);
+    photo_loading.set_active(crate::photo_loading::saved(&connection.borrow()));
+    {
+        let connection = connection.clone();
+        photo_loading.connect_active_notify(move |toggle| {
+            if let Err(error) = crate::photo_loading::save(&connection.borrow(), toggle.is_active())
+            {
+                eprintln!("Could not save the loading animation setting: {error}");
+            }
+        });
+    }
+    append_row(
+        &effects_list,
+        "Photo loading animation",
+        Some("Show moving dots while a photo loads."),
+        Some(photo_loading.upcast_ref()),
+    );
     content.append(&effects_list);
 
     let views_list = settings_list();

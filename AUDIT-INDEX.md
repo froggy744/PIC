@@ -74,6 +74,7 @@
 | `network_picker.rs` | 378 | Direct-share import picker UI (Linux-only, `#[cfg(target_os = "linux")]`). | `network_shares` |
 | `network_shares.rs` | 517 | Userspace SMB+NFS facade (`visit_scan`, `Entry`); no kernel/GIO mounts. (Linux-only.) | `smb_transport`, `private_smb`, `private_nfs` |
 | `photo_object.rs` | 399 | `PhotoObject` (glib subclass; NOT Send/Sync) - the runtime photo row used by grid/lightbox. | `db::Photo`; used by `grid`, `lightbox`, `collage` |
+| `photo_loading.rs` | 160 | **Photo loading dots**: the four dots over a loading photo (`build`, `set_active`) and their Settings > Effects switch (`saved`, `save`, `apply`). Look and motion: `.photo-loading` in `css/base.css`. | `lightbox`, `edit/editor.rs`, `edit/original_pane.rs`, `settings`, `window/library_settings.rs` |
 | `photo_texture.rs` | 103 | Edited-thumbnail paintable helper (`edited_thumbnail`, path+rotation+recipe keyed). | `edit::render`, `thumbnail` |
 | `private_nfs.rs` | 576 | Rust side of the userspace NFS client (dlopen libnfs). (Linux-only.) | `native/private_nfs.c`, `network_shares` |
 | `private_smb.rs` | 309 | Rust side of the userspace SMB client (dlopen libsmbclient). (Linux-only.) | `native/private_smb.c`, `smb_transport` |

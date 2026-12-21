@@ -25,6 +25,7 @@ mod network_picker;
 mod network_shares;
 mod operation_outcome;
 mod photo_capabilities;
+mod photo_loading;
 mod photo_object;
 mod photo_texture;
 mod platform;

@@ -499,14 +499,11 @@ fn set_raw_loading_spinner(root: &gtk::Overlay, spinning: bool) {
     while let Some(widget) = child {
         child = widget.next_sibling();
         if widget.widget_name() == "lightbox-raw-loading-spinner" {
-            if let Ok(spinner) = widget.downcast::<gtk::Spinner>() {
-                spinner.set_spinning(spinning);
-                spinner.set_visible(spinning);
-                if spinning {
-                    // Above the opening animation's picture, added after it.
-                    spinner.insert_before(root, None::<&gtk::Widget>);
-                }
+            if spinning {
+                // Above the opening animation's picture, added after it.
+                widget.insert_before(root, None::<&gtk::Widget>);
             }
+            crate::photo_loading::set_active(&widget, spinning);
             return;
         }
     }

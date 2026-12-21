@@ -873,11 +873,7 @@ pub fn build(
         });
     }
 
-    let busy = gtk::Spinner::new();
-    busy.add_css_class("photo-loading");
-    busy.set_halign(gtk::Align::Center);
-    busy.set_valign(gtk::Align::Center);
-    busy.set_visible(false);
+    let busy = crate::photo_loading::build();
     preview_area.add_overlay(&busy);
 
     // Only problems are reported over the canvas; routine progress and the
@@ -1892,8 +1888,7 @@ pub fn build(
                     }
 
                     if !interactive {
-                        busy.set_visible(true);
-                        busy.start();
+                        crate::photo_loading::set_active(&busy, true);
                         status.set_visible(false);
                     }
 
@@ -1915,8 +1910,7 @@ pub fn build(
                         .as_ref()
                         .is_some_and(|worker| worker.send(job).is_ok());
                     if !sent {
-                        busy.stop();
-                        busy.set_visible(false);
+                        crate::photo_loading::set_active(&busy, false);
                         status.set_text("Preview worker stopped");
                         status.set_visible(true);
                         return;
@@ -1973,8 +1967,7 @@ pub fn build(
                                     return glib::ControlFlow::Break;
                                 }
                                 if !interactive {
-                                    busy.stop();
-                                    busy.set_visible(false);
+                                    crate::photo_loading::set_active(&busy, false);
                                 }
                                 match result {
                                     Ok((
@@ -2178,8 +2171,7 @@ pub fn build(
                                 // the worker coalesced this stale request into a newer
                                 // one. Only change UI state if it was still current.
                                 if generation.get() == current_generation {
-                                    busy.stop();
-                                    busy.set_visible(false);
+                                    crate::photo_loading::set_active(&busy, false);
                                     status.set_text("Preview worker stopped");
                                     status.set_visible(true);
                                     // No preview will come: end the opening
@@ -2245,8 +2237,7 @@ pub fn build(
                     source.remove();
                 }
                 generation.set(generation.get().wrapping_add(1));
-                busy.stop();
-                busy.set_visible(false);
+                crate::photo_loading::set_active(&busy, false);
             };
             let lay_out = |display_dimensions: (i32, i32)| {
                 let old_dimensions = preview_dimensions.replace(display_dimensions);

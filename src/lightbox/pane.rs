@@ -18,7 +18,7 @@ struct ViewerPane {
     picture: gtk::Picture,
     picture_viewport: gtk::ScrolledWindow,
     navigator: crate::navigator::Navigator,
-    raw_loading_spinner: gtk::Spinner,
+    raw_loading_spinner: gtk::Grid,
     zoom_pointer: Rc<Cell<Option<(f64, f64)>>>,
     pending_one_to_one_anchor: Rc<Cell<Option<ViewportZoomAnchor>>>,
     zoom: Rc<Cell<f64>>,
@@ -84,13 +84,8 @@ impl ViewerPane {
         root.add_overlay(&picture_viewport);
         let navigator = viewer_navigator(root, &picture, &picture_viewport, &photos, &index);
 
-        let raw_loading_spinner = gtk::Spinner::new();
-        raw_loading_spinner.add_css_class("photo-loading");
+        let raw_loading_spinner = crate::photo_loading::build();
         raw_loading_spinner.set_widget_name("lightbox-raw-loading-spinner");
-        raw_loading_spinner.set_halign(gtk::Align::Center);
-        raw_loading_spinner.set_valign(gtk::Align::Center);
-        raw_loading_spinner.set_can_target(false);
-        raw_loading_spinner.set_visible(false);
         root.add_overlay(&raw_loading_spinner);
 
         // Keep the last point inside the image viewport. The 1:1 control is

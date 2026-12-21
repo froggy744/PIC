@@ -40,6 +40,7 @@ pub(super) struct LibrarySettings {
     pub(super) group_mode: grid::GroupMode,
     pub(super) thumbnails: ThumbnailPreferences,
     pub(super) show_tooltips: bool,
+    pub(super) show_photo_loading: bool,
 }
 
 impl LibrarySettings {
@@ -84,6 +85,7 @@ impl LibrarySettings {
         Self {
             group_mode,
             show_tooltips: crate::settings::tooltips::saved(connection),
+            show_photo_loading: crate::photo_loading::saved(connection),
             thumbnails: ThumbnailPreferences {
                 fit_whole_photo: saved_bool(db::THUMBNAIL_FIT_WHOLE_PHOTO_SETTING_KEY),
                 show_file_names: saved_bool(db::THUMBNAIL_FILE_NAMES_SETTING_KEY),
@@ -107,6 +109,7 @@ pub(super) fn apply_process_wide(preferences: &ThumbnailPreferences) {
 /// Apply the active library's display preferences without saving them again.
 pub(super) fn apply_to_gallery(gallery: &Rc<grid::Gallery>, settings: &LibrarySettings) {
     crate::settings::tooltips::apply(settings.show_tooltips);
+    crate::photo_loading::apply(settings.show_photo_loading);
     let preferences = &settings.thumbnails;
     apply_process_wide(preferences);
     gallery.set_fit_whole_photo(preferences.fit_whole_photo);
@@ -141,6 +144,7 @@ mod tests {
         assert_eq!(sort.field, SortField::DateTaken);
         assert_eq!(sort.direction, SortDirection::Descending);
         assert!(settings.show_tooltips);
+        assert!(settings.show_photo_loading);
         assert_eq!(settings.group_mode, grid::GroupMode::None);
         assert_eq!(
             settings.thumbnails,
@@ -166,6 +170,7 @@ mod tests {
             (db::THUMBNAIL_HIGH_QUALITY_SETTING_KEY, "true"),
             (db::ZOOM_ANIMATIONS_ENABLED_SETTING_KEY, "false"),
             ("show-tooltips", "false"),
+            ("show-photo-loading", "false"),
             ("honeycomb.gap", "borderless"),
             (super::super::GRID_THUMBNAIL_SIZE_SETTING_KEY, "256"),
         ]);
@@ -174,6 +179,7 @@ mod tests {
         assert_eq!(sort.field, SortField::DateAdded);
         assert_eq!(sort.direction, SortDirection::Ascending);
         assert!(!settings.show_tooltips);
+        assert!(!settings.show_photo_loading);
         assert_eq!(settings.group_mode, grid::GroupMode::Year);
         assert_eq!(
             settings.thumbnails,

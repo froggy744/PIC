@@ -455,12 +455,31 @@ button.properties-action {
     border-radius: 6px;
 }
 
-/* A photo is loading: readable over any photo, light or dark. */
-spinner.photo-loading {
-  min-width: 32px;
-  min-height: 32px;
-  padding: 10px;
+/* A photo is loading: four dots, a glow travelling round them. The shadow
+   keeps them readable over any photo, light or dark. */
+.photo-loading.active {
+  animation: photo-loading-in 150ms ease-out;
+}
+.photo-loading-dot {
+  min-width: 16px;
+  min-height: 16px;
   border-radius: 999px;
-  background-color: rgba(0, 0, 0, 0.6);
-  color: #ffffff;
+  background-color: #ffffff;
+  box-shadow: 0 0 5px rgba(0, 0, 0, 0.55), 0 0 1px rgba(0, 0, 0, 0.6);
+}
+.photo-loading.active > .photo-loading-dot {
+  animation: photo-loading-glow 1.2s ease-in-out infinite backwards;
+}
+.photo-loading.active > .photo-loading-dot.step-1 { animation-delay: 0.3s; }
+.photo-loading.active > .photo-loading-dot.step-2 { animation-delay: 0.6s; }
+.photo-loading.active > .photo-loading-dot.step-3 { animation-delay: 0.9s; }
+@keyframes photo-loading-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes photo-loading-glow {
+  0% { opacity: 0.3; transform: scale(0.88); }
+  25% { opacity: 1; transform: scale(1.08); }
+  70% { opacity: 0.3; transform: scale(0.88); }
+  100% { opacity: 0.3; transform: scale(0.88); }
 }

@@ -1473,8 +1473,7 @@ impl Lightbox {
             return;
         }
         if !enabled {
-            self.pane.raw_loading_spinner.set_spinning(false);
-            self.pane.raw_loading_spinner.set_visible(false);
+            crate::photo_loading::set_active(&self.pane.raw_loading_spinner, false);
         }
         if enabled {
             let photo_fits = self
@@ -1549,8 +1548,7 @@ impl Lightbox {
                     && cache.rotation == rotation
                     && cache.edit_recipe == edit_recipe
                 {
-                    self.pane.raw_loading_spinner.set_spinning(false);
-                    self.pane.raw_loading_spinner.set_visible(false);
+                    crate::photo_loading::set_active(&self.pane.raw_loading_spinner, false);
                     self.pane.picture.set_can_shrink(true);
                     self.pane.picture.set_paintable(Some(&cache.texture));
                     fit_centered_picture(

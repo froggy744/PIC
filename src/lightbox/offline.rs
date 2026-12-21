@@ -356,7 +356,11 @@ fn apply_offline_preview_result(
     }
     match result {
         Some(preview) => {
-            crate::lightbox::record_unreadable_original(&photo);
+            // A photo already known to be offline was not looked for: its
+            // source may be back by now, which does not make it Missing.
+            if !known_offline {
+                crate::lightbox::record_unreadable_original(&photo);
+            }
             offline.retry_requested.set(false);
             if let Some(preview) = preview {
                 let texture = gtk::gdk::MemoryTexture::new(

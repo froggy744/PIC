@@ -296,15 +296,17 @@ fn offline_preview_handles_disconnect_during_open_but_not_corrupt_originals() {
     lightbox.open(vec![selected.clone()], 0);
     settle();
     assert_eq!(texture(&lightbox).width(), 80);
-    assert!(lightbox.pane.offline.badge.is_visible());
-    assert!(!selected.original_available());
+    // Its folder is reachable, so the file itself is gone.
+    assert!(lightbox.pane.offline.missing_badge.is_visible());
+    assert!(!lightbox.pane.offline.badge.is_visible());
+    assert!(selected.original_missing());
     // Existing, readable files with invalid image data are not offline.
     std::fs::write(&absent, b"not an image").unwrap();
-    selected.set_original_available(true);
+    selected.set_original_missing(false);
     settle();
     assert!(lightbox.pane.picture.paintable().is_none());
-    assert!(!lightbox.pane.offline.badge.is_visible());
-    assert!(selected.original_available());
+    assert!(!lightbox.pane.offline.unavailable_shown());
+    assert!(selected.original_readable());
     lightbox.close();
     window.close();
     let _ = std::fs::remove_file(cache);

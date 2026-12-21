@@ -265,6 +265,12 @@
   padding: 0 11px;
 }
 
+.edit-original-label {
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
 .edit-mode-toolbar .edit-toolbar-actions separator.edit-toolbar-divider {
   min-width: 1px;
   min-height: 20px;

@@ -55,12 +55,24 @@ impl Side {
     }
 }
 
+/// Which version of its photo a side shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Version {
+    /// As the library shows it: two photos side by side.
+    Saved,
+    /// Original beside edited: the photo without its look, on the left.
+    Original,
+    /// Original beside edited: the photo with its edit, on the right.
+    Edited,
+}
+
 /// What one side of Compare shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SideLayout {
     pub(super) pane: Pane,
     pub(super) photo: PhotoId,
-    /// "Reference" or "Candidate" while a side is pinned; empty for pairs.
+    /// "Reference" or "Candidate" while a side is pinned, "Original" or
+    /// "Edited" while one photo is shown both ways; empty for pairs.
     pub(super) role: &'static str,
     /// This side's pin is on (it shows the pinned reference).
     pub(super) pinned: bool,
@@ -81,6 +93,8 @@ pub(super) struct CompareLayout {
     pub(super) position: String,
     /// A side is pinned (the Compare toggle is on).
     pub(super) pinned: bool,
+    /// Both sides show one photo, original beside edited.
+    pub(super) original: bool,
 }
 
 /// One open of Compare; never reused.
@@ -253,6 +267,17 @@ pub(super) enum OpenRefused {
     AlreadyOpen,
 }
 
+/// One photo on both sides, original beside edited, and the pair's own state
+/// to come back to. The pair's photos, pin and sides stay as they are in
+/// [`Open`].
+#[derive(Clone, Debug)]
+struct BesideOriginal {
+    photo: PhotoId,
+    active: Pane,
+    views: [PaneView; 2],
+    solo: Option<Pane>,
+}
+
 #[derive(Debug)]
 struct Open {
     id: CompareSessionId,
@@ -290,6 +315,8 @@ struct Open {
     /// The reference is on the right side: the right side was pinned. The
     /// photos stay where they are; a new pair starts on the left again.
     flipped: bool,
+    /// The active photo is shown original beside edited, not the pair.
+    original: Option<BesideOriginal>,
 }
 
 impl Open {
@@ -310,10 +337,74 @@ impl Open {
     }
 
     fn photo(&self, pane: Pane) -> PhotoId {
-        match pane {
-            Pane::Reference => self.reference,
-            Pane::Candidate => self.candidate(),
+        match (&self.original, pane) {
+            (Some(original), _) => original.photo,
+            (None, Pane::Reference) => self.reference,
+            (None, Pane::Candidate) => self.candidate(),
         }
+    }
+
+    fn version(&self, pane: Pane) -> Version {
+        match (&self.original, self.side_of(pane)) {
+            (None, _) => Version::Saved,
+            (Some(_), Side::Left) => Version::Original,
+            (Some(_), Side::Right) => Version::Edited,
+        }
+    }
+
+    /// Show the active photo original beside edited, at the active pane's
+    /// place in the photo.
+    fn show_original(&mut self) -> Reload {
+        self.original = Some(BesideOriginal {
+            photo: self.photo(self.active),
+            active: self.active,
+            views: self.views,
+            solo: self.solo.take(),
+        });
+        self.views = [self.views[self.active.slot()]; 2];
+        self.bump(Reload::BOTH)
+    }
+
+    /// Back to the pair as it was. The caller loads the panes.
+    fn restore_pair(&mut self) {
+        if let Some(original) = self.original.take() {
+            self.active = original.active;
+            self.views = original.views;
+            self.solo = original.solo;
+        }
+    }
+
+    fn hide_original(&mut self) -> Reload {
+        self.restore_pair();
+        self.bump(Reload::BOTH);
+        match self.solo {
+            Some(solo) => {
+                self.hidden_stale = true;
+                Reload::pane(solo)
+            }
+            None => Reload::BOTH,
+        }
+    }
+
+    /// Original beside edited: the previous or next photo, both ways.
+    fn step_original(&mut self, direction: i32) -> Reload {
+        let Some(shown) = self.original.as_ref().map(|original| original.photo) else {
+            return Reload::NONE;
+        };
+        let last = self.photos.len() - 1;
+        let index = self.index(shown);
+        let target = index
+            .saturating_add_signed(direction.signum() as isize)
+            .min(last);
+        if target == index {
+            return Reload::NONE;
+        }
+        let photo = self.photos[target];
+        if let Some(original) = self.original.as_mut() {
+            original.photo = photo;
+        }
+        self.views = [PaneView::FIT; 2];
+        self.bump(Reload::BOTH)
     }
 
     /// Browsing pairs side by side, a pair always starts on the left: when
@@ -332,7 +423,7 @@ impl Open {
     }
 
     fn synced(&self) -> bool {
-        !self.paired || self.sync_unpinned
+        !self.paired || self.sync_unpinned || self.original.is_some()
     }
 
     fn candidate(&self) -> PhotoId {
@@ -530,6 +621,7 @@ impl CompareSession {
             paired: true,
             resume_from: None,
             flipped: false,
+            original: None,
         });
         if let Some(open) = self.open.as_mut() {
             let mut photos = open.candidates.clone();
@@ -568,17 +660,23 @@ impl CompareSession {
             SideLayout {
                 pane,
                 photo: open.photo(pane),
-                role: match pane {
-                    _ if open.paired => "",
-                    Pane::Reference => "Reference",
-                    Pane::Candidate => "Candidate",
+                role: match (open.version(pane), pane) {
+                    (Version::Original, _) => "Original",
+                    (Version::Edited, _) => "Edited",
+                    (Version::Saved, _) if open.paired => "",
+                    (Version::Saved, Pane::Reference) => "Reference",
+                    (Version::Saved, Pane::Candidate) => "Candidate",
                 },
-                pinned: !open.paired && pane == Pane::Reference,
+                pinned: !open.paired && open.original.is_none() && pane == Pane::Reference,
                 visible: open.solo.is_none_or(|solo| solo == pane),
             }
         };
         let count = open.photos.len();
-        let position = match open.solo {
+        let alone = match &open.original {
+            Some(_) => Some(open.active),
+            None => open.solo,
+        };
+        let position = match alone {
             Some(solo) => format!("Photo {} of {}", open.index(open.photo(solo)) + 1, count),
             None if open.paired => {
                 let (reference, candidate) =
@@ -600,8 +698,35 @@ impl CompareSession {
             sides: [side(Side::Left), side(Side::Right)],
             active: open.side_of(open.active),
             position,
-            pinned: !open.paired,
+            pinned: !open.paired && open.original.is_none(),
+            original: open.original.is_some(),
         })
+    }
+
+    /// Which version of its photo `pane` shows.
+    pub(super) fn version(&self, pane: Pane) -> Version {
+        self.open
+            .as_ref()
+            .map_or(Version::Saved, |open| open.version(pane))
+    }
+
+    /// True while both sides show one photo, original beside edited.
+    pub(super) fn shows_original(&self) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|open| open.original.is_some())
+    }
+
+    /// The Original button: the active photo on both sides, its original on
+    /// the left and its edit on the right with zoom and pan synced; again,
+    /// back to the pair as it was. Pin, promote and one photo alone wait
+    /// meanwhile.
+    pub(super) fn toggle_original(&mut self) -> Reload {
+        match self.open.as_mut() {
+            Some(open) if open.original.is_some() => open.hide_original(),
+            Some(open) => open.show_original(),
+            None => Reload::NONE,
+        }
     }
 
     /// The pane `side` shows (the reference on the left while closed).
@@ -653,11 +778,7 @@ impl CompareSession {
 
     /// The photo `pane` shows.
     pub(super) fn photo(&self, pane: Pane) -> Option<PhotoId> {
-        let open = self.open.as_ref()?;
-        Some(match pane {
-            Pane::Reference => open.reference,
-            Pane::Candidate => open.candidate(),
-        })
+        Some(self.open.as_ref()?.photo(pane))
     }
 
     /// The current candidate's place among the candidates and their count,
@@ -782,6 +903,9 @@ impl CompareSession {
         let Some(open) = self.open.as_mut() else {
             return Reload::NONE;
         };
+        if open.original.is_some() {
+            return open.step_original(direction);
+        }
         if let Some(pane) = open.solo {
             return open.step_solo(pane, direction);
         }
@@ -807,7 +931,11 @@ impl CompareSession {
     /// takes its place among the candidates. Views and the active pane stay
     /// with the panes.
     pub(super) fn promote(&mut self) -> Reload {
-        let Some(open) = self.open.as_mut().filter(|open| !open.paired) else {
+        let Some(open) = self
+            .open
+            .as_mut()
+            .filter(|open| !open.paired && open.original.is_none())
+        else {
             return Reload::NONE;
         };
         let position = open.position;
@@ -845,7 +973,7 @@ impl CompareSession {
     /// pan sync: both panes take the active pane's view. Pinning the
     /// candidate swaps the roles ([`CompareSession::swap_roles`]); true then.
     pub(super) fn pin(&mut self, pane: Pane) -> bool {
-        let Some(open) = self.open.as_mut() else {
+        let Some(open) = self.open.as_mut().filter(|open| open.original.is_none()) else {
             return false;
         };
         open.paired = false;
@@ -888,7 +1016,11 @@ impl CompareSession {
     /// from the browsed (candidate) photo, and sync ends: each pane keeps
     /// the view it shows and zooms alone. Nothing reloads.
     pub(super) fn unpin(&mut self) {
-        if let Some(open) = self.open.as_mut().filter(|open| !open.paired) {
+        if let Some(open) = self
+            .open
+            .as_mut()
+            .filter(|open| !open.paired && open.original.is_none())
+        {
             open.paired = true;
             open.resume_from = Some(open.candidate());
         }
@@ -933,7 +1065,7 @@ impl CompareSession {
     /// one pane is shown alone, go back to side by side. Returns the hidden
     /// pane to load when its photo changed meanwhile.
     pub(super) fn toggle_solo(&mut self, pane: Pane) -> Reload {
-        let Some(open) = self.open.as_mut() else {
+        let Some(open) = self.open.as_mut().filter(|open| open.original.is_none()) else {
             return Reload::NONE;
         };
         match open.solo.take() {
@@ -969,8 +1101,8 @@ impl CompareSession {
     }
 
     /// Escape or mouse Back: step back one layer. A zoomed pane goes back to
-    /// Fit first (with a view waiting for a load), then one photo shown
-    /// alone goes back to the pair, and only then Compare closes (the
+    /// Fit first (with a view waiting for a load), then original beside
+    /// edited or one photo shown alone goes back to the pair, and only then Compare closes (the
     /// adapter calls [`CompareSession::close`]).
     pub(super) fn back(&mut self) -> Back {
         let Some(open) = self.open.as_mut() else {
@@ -987,6 +1119,9 @@ impl CompareSession {
             }
             return Back::Fit(zoomed);
         }
+        if open.original.is_some() {
+            return Back::Pair(open.hide_original());
+        }
         match open.solo {
             Some(solo) => Back::Pair(self.toggle_solo(solo)),
             None => Back::Close,
@@ -994,10 +1129,13 @@ impl CompareSession {
     }
 
     /// A double-click on a photo zooms it (and the other photo follows)
-    /// while the Sync toggle is on, pinned or not; otherwise it shows that
-    /// photo alone ([`CompareSession::toggle_solo`]).
+    /// while the Sync toggle is on, pinned or not, and always original beside
+    /// edited; otherwise it shows that photo alone
+    /// ([`CompareSession::toggle_solo`]).
     pub(super) fn double_click_zooms(&self) -> bool {
-        self.open.as_ref().is_some_and(|open| open.sync_unpinned)
+        self.open
+            .as_ref()
+            .is_some_and(|open| open.sync_unpinned || open.original.is_some())
     }
 
     /// The Sync toggle, for browsing pairs (a pin syncs anyway). Turning it
@@ -1046,8 +1184,8 @@ impl CompareSession {
             return Reload::NONE;
         };
         let reload = Reload {
-            reference: open.reference == photo,
-            candidate: open.candidate() == photo,
+            reference: open.photo(Pane::Reference) == photo,
+            candidate: open.photo(Pane::Candidate) == photo,
         };
         open.bump(reload)
     }
@@ -1056,8 +1194,47 @@ impl CompareSession {
     /// dropped (the next one takes its place, or the previous at the end); a
     /// removed reference is replaced by the current candidate. Fewer than
     /// two photos left closes Compare. Browsing pairs, the new pair starts
-    /// on the left.
+    /// on the left. Original beside edited ends when its photo is the one
+    /// removed; else it stays and only the pair behind it changes.
     pub(super) fn photo_removed(&mut self, photo: PhotoId) -> Removal {
+        let Some(open) = self.open.as_mut().filter(|open| open.original.is_some()) else {
+            return self.remove_from_pair(photo);
+        };
+        let shown = (
+            open.original.clone(),
+            open.active,
+            open.views,
+            open.generations,
+            open.loading,
+        );
+        let ends = open.photo(open.active) == photo;
+        open.restore_pair();
+        let removal = self.remove_from_pair(photo);
+        let Some(open) = self.open.as_mut() else {
+            return removal;
+        };
+        if ends {
+            return Removal::Reload(open.hide_original());
+        }
+        let pair_views = open.views;
+        (
+            open.original,
+            open.active,
+            open.views,
+            open.generations,
+            open.loading,
+        ) = shown;
+        open.solo = None;
+        if let Some(original) = open.original.as_mut() {
+            original.views = pair_views;
+        }
+        match removal {
+            Removal::Reload(_) => Removal::Reload(Reload::NONE),
+            removal => removal,
+        }
+    }
+
+    fn remove_from_pair(&mut self, photo: PhotoId) -> Removal {
         match self.remove_photo(photo) {
             Removal::Reload(reload) => match self.open.as_mut() {
                 Some(open) => Removal::Reload(open.pair_on_the_left(reload)),
@@ -1155,16 +1332,14 @@ impl CompareSession {
     /// the current photo.
     pub(super) fn close(&mut self) -> Option<GalleryReturn> {
         let open = self.open.as_ref()?;
-        self.last_pair = Some((
-            open.photo(open.pane_at(Side::Left)),
-            open.photo(open.pane_at(Side::Right)),
-        ));
+        self.last_pair = Some(if open.flipped {
+            (open.candidate(), open.reference)
+        } else {
+            (open.reference, open.candidate())
+        });
         self.open.take().map(|open| {
             let mut return_to = open.return_to.clone();
-            let active = match open.active {
-                Pane::Reference => open.reference,
-                Pane::Candidate => open.candidate(),
-            };
+            let active = open.photo(open.active);
             return_to.anchor = Some(active);
             if open.from_viewer || return_to.selection.len() <= 1 {
                 return_to.selection = vec![active];
@@ -2039,5 +2214,97 @@ mod tests {
         );
         assert!(!session.is_loading(Pane::Candidate));
         assert_eq!(session.pane_ready(Pane::Candidate), None);
+    }
+
+    /// The Original button shows the active photo both ways, synced, and
+    /// comes back to the same pair, its views and its pin.
+    #[test]
+    fn original_beside_edited_shows_one_photo_and_returns_to_the_pair() {
+        let mut session = opened(&[1, 2, 3], Some(1));
+        session.unpin();
+        session.set_active(Pane::Candidate);
+        let zoomed = PaneView {
+            zoom: Zoom::Scale(2.0),
+            center: (0.3, 0.6),
+        };
+        session.set_view(Pane::Candidate, zoomed);
+        let pair = session.layout().unwrap();
+        let stale = session.ticket(Pane::Reference).unwrap();
+
+        assert_eq!(session.toggle_original(), Reload::BOTH);
+        assert!(!session.is_current(stale));
+        let layout = session.layout().unwrap();
+        assert!(layout.original && !layout.pinned);
+        assert_eq!(layout.sides.map(|side| side.photo), [2, 2]);
+        assert_eq!(layout.sides.map(|side| side.role), ["Original", "Edited"]);
+        assert_eq!(layout.position, "Photo 2 of 3");
+        assert_eq!(
+            layout.sides.map(|side| session.version(side.pane)),
+            [Version::Original, Version::Edited]
+        );
+        assert_eq!(session.view(Pane::Reference), Some(zoomed), "same place");
+        assert_eq!(session.sync(), Some(true));
+        assert!(session.double_click_zooms());
+        assert_eq!(session.toggle_solo(Pane::Reference), Reload::NONE);
+        assert!(!session.pin(Pane::Candidate));
+
+        assert_eq!(session.toggle_original(), Reload::BOTH);
+        assert_eq!(session.layout().unwrap(), pair);
+        assert_eq!(session.view(Pane::Reference), Some(PaneView::FIT));
+        assert_eq!(session.view(Pane::Candidate), Some(zoomed));
+    }
+
+    #[test]
+    fn original_beside_edited_steps_one_photo_and_escape_leaves_it() {
+        // Pinned on the right side, one photo alone: the left stays original.
+        let mut session = opened(&[1, 2, 3], Some(1));
+        session.pin(Pane::Candidate);
+        session.toggle_solo(Pane::Reference);
+        let alone = session.layout().unwrap();
+        session.toggle_original();
+        assert_eq!(
+            session.layout().unwrap().sides.map(|side| side.role),
+            ["Original", "Edited"]
+        );
+        assert_eq!(session.promote(), Reload::NONE);
+
+        assert_eq!(session.step_candidate(1), Reload::BOTH);
+        assert_eq!(session.photo(Pane::Reference), Some(3));
+        assert_eq!(session.step_candidate(1), Reload::NONE, "the last photo");
+        assert_eq!(session.photo_changed(3), Reload::BOTH);
+        assert_eq!(session.photo_changed(1), Reload::NONE);
+
+        session.set_view(
+            Pane::Reference,
+            PaneView {
+                zoom: Zoom::OneToOne,
+                center: (0.5, 0.5),
+            },
+        );
+        assert!(matches!(session.back(), Back::Fit(_)), "zoom first");
+        assert_eq!(
+            session.back(),
+            Back::Pair(Reload::pane(Pane::Reference)),
+            "only the photo shown alone loads"
+        );
+        assert_eq!(session.layout().unwrap(), alone);
+        assert_eq!(session.toggle_solo(Pane::Reference), Reload::CANDIDATE);
+    }
+
+    #[test]
+    fn removals_keep_original_beside_edited_unless_it_is_its_photo() {
+        let mut session = opened(&[1, 2, 3, 4], Some(1));
+        session.toggle_original();
+        session.load_started(Pane::Reference);
+        assert_eq!(session.photo_removed(2), Removal::Reload(Reload::NONE));
+        assert!(session.shows_original() && session.is_loading(Pane::Reference));
+        assert_eq!(session.photo(Pane::Candidate), Some(1));
+
+        assert_eq!(session.photo_removed(1), Removal::Reload(Reload::BOTH));
+        assert!(!session.shows_original());
+        assert_eq!(shown(&session), (3, 4));
+
+        session.toggle_original();
+        assert!(matches!(session.photo_removed(4), Removal::Closed(_)));
     }
 }

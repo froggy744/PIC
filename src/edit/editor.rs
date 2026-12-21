@@ -17,6 +17,8 @@ use super::live_gpu::{
 use super::model::{
     CropRect, EditRecipe, EditSession, OverlayAnchor, OverlaySpec, TextAlign, TextLayerSpec,
 };
+use super::original_pane::{canvas_label, OriginalPane};
+use super::original_view::OriginalView;
 
 const APPLY_CROP_HINT: &str = "Apply crop";
 
@@ -37,6 +39,7 @@ pub struct EditEditor {
     closure_slots: Vec<Rc<RefCell<Option<Rc<dyn Fn()>>>>>,
     picture: gtk::Picture,
     gpu_canvas: Option<LiveGpuCanvas>,
+    original_pane: OriginalPane,
     photo_id: i64,
     back_button: gtk::Button,
     fit_action: Rc<dyn Fn()>,
@@ -74,6 +77,7 @@ impl Drop for EditEditor {
         // handlers) must not keep its pixels: release the displayed frame
         // and the GPU source.
         self.picture.set_paintable(None::<&gtk::gdk::Paintable>);
+        self.original_pane.release();
         if let Some(gpu_canvas) = &self.gpu_canvas {
             gpu_canvas.release_source();
         }
@@ -273,6 +277,84 @@ fn selection_keys(
     keys
 }
 
+/// A finished CPU frame of the edit and what it was rendered for.
+struct EditedFrame {
+    recipe: EditRecipe,
+    rotation: i32,
+    native: bool,
+    dimensions: (i32, i32),
+    texture: gtk::gdk::MemoryTexture,
+}
+
+/// The Original button: hold it to look at the original, click it to stay
+/// there and again to come back; the keyboard and assistive tools toggle it.
+/// `strip` is the box holding the button. `ready` is false while the editor is
+/// still opening.
+fn connect_original_button(
+    strip: &gtk::Box,
+    button: &gtk::ToggleButton,
+    syncing: Rc<Cell<bool>>,
+    view: Rc<RefCell<OriginalView>>,
+    session: Rc<RefCell<EditSession>>,
+    ready: impl Fn() -> bool + 'static,
+    sync: Rc<dyn Fn()>,
+    show: Rc<dyn Fn()>,
+) {
+    let ready = Rc::new(ready);
+    // On the strip, not the button: a press claimed there never reaches the
+    // button, whose own click would toggle it back. The end comes after every
+    // press, wherever the pointer went.
+    let press = gtk::GestureDrag::new();
+    press.set_button(1);
+    press.set_propagation_phase(gtk::PropagationPhase::Capture);
+    press.connect_drag_begin({
+        let (view, session, show) = (view.clone(), session.clone(), show.clone());
+        let ready = ready.clone();
+        let button = button.downgrade();
+        move |gesture, x, y| {
+            let on_button = button.upgrade().is_some_and(|button| {
+                gesture
+                    .widget()
+                    .and_then(|strip| strip.pick(x, y, gtk::PickFlags::DEFAULT))
+                    .is_some_and(|hit| hit == button || hit.is_ancestor(&button))
+            });
+            if !on_button {
+                gesture.set_state(gtk::EventSequenceState::Denied);
+                return;
+            }
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if ready() {
+                view.borrow_mut()
+                    .press(&session.borrow().recipe, gesture.current_event_time());
+                show();
+            }
+        }
+    });
+    press.connect_end({
+        let (view, show) = (view.clone(), show.clone());
+        move |gesture, _| {
+            let was_on = view.borrow().is_on();
+            view.borrow_mut().release(gesture.current_event_time());
+            if was_on && !view.borrow().is_on() {
+                show();
+            }
+        }
+    });
+    strip.add_controller(press);
+    button.connect_toggled(move |button| {
+        if syncing.get() {
+            return;
+        }
+        if ready() {
+            view.borrow_mut()
+                .set(button.is_active(), &session.borrow().recipe);
+            show();
+        } else {
+            sync();
+        }
+    });
+}
+
 fn pan_drag_should_claim(can_scroll: bool, canvas_tool_active: bool) -> bool {
     can_scroll && !canvas_tool_active
 }
@@ -430,6 +512,20 @@ pub fn build(
     };
     let undo = action_tab("edit-undo-symbolic", "Undo");
     let redo = action_tab("edit-redo-symbolic", "Redo");
+    let original_button = gtk::ToggleButton::new();
+    original_button.set_icon_name(crate::toolbar_action::icons::ORIGINAL);
+    original_button.add_css_class("flat");
+    original_button.add_css_class("edit-action-tab");
+    original_button.set_tooltip_text(Some("Hold or click to show original"));
+    original_button.update_property(&[gtk::accessible::Property::Label("Original")]);
+    action_tabs.append(&original_button);
+    let beside_button = gtk::ToggleButton::new();
+    beside_button.set_icon_name(crate::toolbar_action::icons::COMPARE);
+    beside_button.add_css_class("flat");
+    beside_button.add_css_class("edit-action-tab");
+    beside_button.set_tooltip_text(Some("Original and edit side by side"));
+    beside_button.update_property(&[gtk::accessible::Property::Label("Side by side")]);
+    action_tabs.append(&beside_button);
     let separator = gtk::Separator::new(gtk::Orientation::Vertical);
     separator.set_valign(gtk::Align::Center);
     separator.add_css_class("edit-toolbar-divider");
@@ -698,7 +794,11 @@ pub fn build(
     preview_area.set_margin_start(12);
     preview_area.set_margin_end(12);
     preview_area.add_css_class("edit-preview");
-    body.set_end_child(Some(&preview_area));
+    // The original pane (side by side) and the canvas, always equally large.
+    let canvas_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    canvas_row.set_homogeneous(true);
+    canvas_row.append(&preview_area);
+    body.set_end_child(Some(&canvas_row));
 
     let picture = gtk::Picture::new();
     picture.set_content_fit(gtk::ContentFit::Contain);
@@ -728,6 +828,20 @@ pub fn build(
     picture_scroll.add_css_class("edit-canvas-stage");
     picture_scroll.set_child(Some(&canvas_layer));
     preview_area.set_child(Some(&picture_scroll));
+    let original_pane = OriginalPane::new(photo.path(), &picture, &picture_scroll);
+    {
+        // The same margins as the canvas, sharing the gap between them.
+        let root = original_pane.root();
+        root.set_margin_top(12);
+        root.set_margin_bottom(12);
+        root.set_margin_start(12);
+        root.set_margin_end(6);
+        canvas_row.prepend(root);
+        let preview_area = preview_area.clone();
+        root.connect_visible_notify(move |root| {
+            preview_area.set_margin_start(if root.is_visible() { 6 } else { 12 });
+        });
+    }
 
     let crop_overlay = gtk::DrawingArea::new();
     crop_overlay.set_hexpand(true);
@@ -775,6 +889,15 @@ pub fn build(
     status.set_margin_bottom(10);
     status.add_css_class("dim-label");
     preview_area.add_overlay(&status);
+
+    // Names the canvas while it holds the original (`OriginalView`) or stands
+    // beside it.
+    let original_label = canvas_label("Original");
+    original_label.set_visible(false);
+    preview_area.add_overlay(&original_label);
+    let original_view = Rc::new(RefCell::new(OriginalView::default()));
+    let photo_is_raw =
+        crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw);
 
     let mut session = EditSession::for_photo(
         &photo.edit_recipe(),
@@ -1035,7 +1158,24 @@ pub fn build(
         let preview_dimensions = preview_dimensions.clone();
         let canvas_zoom = canvas_zoom.clone();
         let native_one_to_one = native_one_to_one.clone();
+        let zoom_sync = zoom_sync.clone();
+        let last_viewport = Cell::new((0, 0));
         picture_scroll.add_tick_callback(move |scroll, _| {
+            // The zoom is a multiple of Fit, and Fit follows the canvas size
+            // (side by side, the window, the tool panel): keep the photo's
+            // magnification, not the multiple.
+            let viewport = (scroll.width(), scroll.height());
+            let before = last_viewport.replace(viewport);
+            if before != viewport && before.0 > 0 && canvas_zoom.get() > 0.0 {
+                let dimensions = preview_dimensions.get();
+                let device_scale = widget_device_scale(scroll.upcast_ref());
+                let old_fit = fit_zoom_for_viewport(before, device_scale, dimensions);
+                let fit = fit_zoom_for_canvas(scroll, dimensions);
+                canvas_zoom.set(canvas_zoom.get() * old_fit / fit);
+                if let Some(handler) = zoom_sync.borrow().as_ref() {
+                    handler(fit * canvas_zoom.get(), fit);
+                }
+            }
             let current_scale = widget_device_scale(scroll.upcast_ref());
             let previous_scale = last_canvas_scale.replace(current_scale);
             if (current_scale - previous_scale).abs() > f64::EPSILON {
@@ -1589,7 +1729,40 @@ pub fn build(
     configure_scale_scroll(&controls.auto_strength, &filters_scroll);
 
     let active_rotation_for_queue = active_rotation.clone();
+    // The last finished CPU frame of the edit, so leaving the original does
+    // not render it again.
+    let edited_frame: Rc<RefCell<Option<EditedFrame>>> = Rc::new(RefCell::new(None));
+    let original_syncing = Rc::new(Cell::new(false));
+    // Make the button, the label and the layers above the photo follow
+    // `original_view`. The layers keep their own visibility (Crop, tools).
+    let sync_original: Rc<dyn Fn()> = {
+        let original_view = original_view.clone();
+        let button = original_button.downgrade();
+        let label = original_label.clone();
+        let original_pane = original_pane.clone();
+        let layers = [overlay_layer.clone(), draw_layer.clone()];
+        let placeholder_active = placeholder_active.clone();
+        let syncing = original_syncing.clone();
+        Rc::new(move || {
+            let on = original_view.borrow().is_on();
+            if let Some(button) = button.upgrade() {
+                syncing.set(true);
+                button.set_active(on);
+                syncing.set(false);
+            }
+            label.set_text(if on { "Original" } else { "Edited" });
+            label.set_visible(on || original_pane.is_shown());
+            for layer in &layers {
+                layer.set_sensitive(!on);
+                if !placeholder_active.get() {
+                    layer.set_opacity(if on { 0.0 } else { 1.0 });
+                }
+            }
+        })
+    };
     let schedule_preview: Rc<dyn Fn()> = {
+        let original_view = original_view.clone();
+        let edited_frame = edited_frame.clone();
         let session = session.clone();
         let picture = picture.clone();
         let status = status.clone();
@@ -1623,6 +1796,8 @@ pub fn build(
             if preview_debounce.borrow().is_some() {
                 return;
             }
+            let original_view = original_view.clone();
+            let edited_frame = edited_frame.clone();
             let session = session.clone();
             let picture = picture.clone();
             let status = status.clone();
@@ -1660,13 +1835,14 @@ pub fn build(
                     preview_debounce_for_fire.borrow_mut().take();
                     let current_generation = generation.get().wrapping_add(1);
                     generation.set(current_generation);
-                    let recipe = session.borrow().recipe.clone();
+                    let recipe = original_view.borrow_mut().shown(&session.borrow().recipe);
+                    let shows_original = original_view.borrow().is_on();
                     let gpu_recipe = recipe.clone();
                     let interactive = session.borrow().action_active();
                     // Scene2 RAW: the RAW sliders choose the base. While one
                     // is dragged the base is a draft on a coarse grid (owner
                     // decision, 45.5); the native frame follows on release.
-                    let raw = session.borrow().raw_stage();
+                    let raw = recipe.scene2_settings(photo_is_raw);
                     let draft_step = match (interactive, raw.is_some(), native_one_to_one.get()) {
                         (true, true, true) => 2,
                         (true, true, false) => 4,
@@ -1745,6 +1921,7 @@ pub fn build(
                     let cpu_preview_started = std::time::Instant::now();
                     let cpu_fallback = gpu_canvas.is_some() && !gpu_base_requested;
 
+                    let edited_frame = edited_frame.clone();
                     let photo = photo.clone();
                     let picture = picture.clone();
                     let status = status.clone();
@@ -1880,6 +2057,18 @@ pub fn build(
                                                     );
                                                 }
                                             }
+                                        }
+                                        if !shows_original {
+                                            *edited_frame.borrow_mut() = texture
+                                                .clone()
+                                                .filter(|_| !gpu_base_requested && !interactive)
+                                                .map(|texture| EditedFrame {
+                                                    recipe: gpu_recipe.clone(),
+                                                    rotation,
+                                                    native,
+                                                    dimensions: (width as i32, height as i32),
+                                                    texture,
+                                                });
                                         }
                                         let old_dimensions = preview_dimensions.get();
                                         // The GL framebuffer still uses the full decoded source;
@@ -2029,13 +2218,59 @@ pub fn build(
         let generation = generation.clone();
         let busy = busy.clone();
         let draw_layer = draw_layer.clone();
+        let overlay_layer = overlay_layer.clone();
+        let original_view = original_view.clone();
+        let sync_original = sync_original.clone();
+        let original_pane = original_pane.clone();
+        let edited_frame = edited_frame.clone();
+        let original_drawn = Cell::new(false);
         Rc::new(move || {
             proxy_for_preview.refresh();
             let refresh_curve = refresh_curve_slot.borrow().clone();
             if let Some(refresh_curve) = refresh_curve {
                 refresh_curve();
             }
-            let recipe = session.borrow().recipe.clone();
+            // An edit that changed since ends the original.
+            let recipe = original_view.borrow_mut().shown(&session.borrow().recipe);
+            let shows_original = original_view.borrow().is_on();
+            let left_original = original_drawn.replace(shows_original) && !shows_original;
+            sync_original();
+            original_pane.update(&session.borrow().recipe, active_rotation.get());
+            // A new frame of the canvas replaces a render still under way.
+            let cancel_render = || {
+                if let Some(source) = preview_debounce.borrow_mut().take() {
+                    source.remove();
+                }
+                generation.set(generation.get().wrapping_add(1));
+                busy.stop();
+                busy.set_visible(false);
+            };
+            let lay_out = |display_dimensions: (i32, i32)| {
+                let old_dimensions = preview_dimensions.replace(display_dimensions);
+                if native_one_to_one.get() {
+                    let anchor = pending_one_to_one_anchor.borrow_mut().take();
+                    if native_preview_needs_reanchor(
+                        old_dimensions,
+                        display_dimensions,
+                        anchor.is_some(),
+                    ) {
+                        apply_native_preview_layout(
+                            &picture,
+                            &picture_scroll,
+                            display_dimensions,
+                            anchor,
+                            native_one_to_one.clone(),
+                        );
+                    }
+                } else if old_dimensions != display_dimensions {
+                    apply_canvas_zoom(
+                        &picture,
+                        &picture_scroll,
+                        display_dimensions,
+                        canvas_zoom.get(),
+                    );
+                }
+            };
             if let Some(gpu_canvas) = &gpu_canvas {
                 if !gpu_failed.get()
                     && gpu_draws_preview(
@@ -2046,40 +2281,18 @@ pub fn build(
                     )
                 {
                     if gpu_canvas.has_source_for(&photo.path(), active_rotation.get(), &recipe) {
-                        if let Some(source) = preview_debounce.borrow_mut().take() {
-                            source.remove();
+                        cancel_render();
+                        if !shows_original {
+                            edited_frame.borrow_mut().take();
                         }
-                        generation.set(generation.get().wrapping_add(1));
-                        busy.stop();
-                        busy.set_visible(false);
-                        let old_dimensions = preview_dimensions.get();
-                        let display_dimensions = gpu_canvas
-                            .set_untransformed_geometry_for_rotation(active_rotation.get(), &recipe)
-                            .unwrap_or(old_dimensions);
-                        preview_dimensions.set(display_dimensions);
-                        if native_one_to_one.get() {
-                            let anchor = pending_one_to_one_anchor.borrow_mut().take();
-                            if native_preview_needs_reanchor(
-                                old_dimensions,
-                                display_dimensions,
-                                anchor.is_some(),
-                            ) {
-                                apply_native_preview_layout(
-                                    &picture,
-                                    &picture_scroll,
-                                    display_dimensions,
-                                    anchor,
-                                    native_one_to_one.clone(),
-                                );
-                            }
-                        } else if old_dimensions != display_dimensions {
-                            apply_canvas_zoom(
-                                &picture,
-                                &picture_scroll,
-                                display_dimensions,
-                                canvas_zoom.get(),
-                            );
-                        }
+                        lay_out(
+                            gpu_canvas
+                                .set_untransformed_geometry_for_rotation(
+                                    active_rotation.get(),
+                                    &recipe,
+                                )
+                                .unwrap_or(preview_dimensions.get()),
+                        );
                         // A new source still waits for its first frame.
                         if gpu_canvas.has_presented_frame() {
                             picture.set_opacity(0.0);
@@ -2091,6 +2304,25 @@ pub fn build(
                     }
                 }
                 // Keep the last sharp GPU frame until CPU fallback is ready.
+            }
+            let kept = edited_frame.borrow().as_ref().and_then(|frame| {
+                (left_original
+                    && frame.recipe == recipe
+                    && frame.rotation == active_rotation.get()
+                    && frame.native == native_one_to_one.get())
+                .then(|| (frame.texture.clone(), frame.dimensions))
+            });
+            if let Some((texture, dimensions)) = kept {
+                cancel_render();
+                if let Some(gpu_canvas) = &gpu_canvas {
+                    gpu_canvas.hide();
+                }
+                picture.set_paintable(Some(&texture));
+                picture.set_opacity(1.0);
+                lay_out(dimensions);
+                overlay_layer.queue_draw();
+                draw_layer.queue_draw();
+                return;
             }
             schedule_preview();
         })
@@ -2110,6 +2342,68 @@ pub fn build(
             gpu_failed.set(true);
             let schedule_preview = schedule_preview.clone();
             glib::idle_add_local_once(move || schedule_preview());
+        });
+    }
+
+    connect_original_button(
+        &action_tabs,
+        &original_button,
+        original_syncing,
+        original_view.clone(),
+        session.clone(),
+        {
+            let preview_ready = preview_ready.clone();
+            let placeholder_active = placeholder_active.clone();
+            move || preview_ready.get() && !placeholder_active.get()
+        },
+        sync_original.clone(),
+        queue_preview.clone(),
+    );
+    // Side by side. Crop needs the whole canvas, so the pane steps aside
+    // while its tab is open and comes back after.
+    let sync_beside: Rc<dyn Fn()> = {
+        let beside_button = beside_button.downgrade();
+        let crop_toggle = crop_toggle.downgrade();
+        let original_pane = original_pane.clone();
+        let session = session.clone();
+        let active_rotation = active_rotation.clone();
+        Rc::new(move || {
+            let (Some(beside), Some(crop)) = (beside_button.upgrade(), crop_toggle.upgrade())
+            else {
+                return;
+            };
+            beside.set_sensitive(!crop.is_active());
+            original_pane.show(
+                beside.is_active() && !crop.is_active(),
+                &session.borrow().recipe,
+                active_rotation.get(),
+            );
+            sync_original();
+        })
+    };
+    beside_button.connect_toggled({
+        let sync_beside = sync_beside.clone();
+        move |_| sync_beside()
+    });
+    // Another tool works on the edit: show it.
+    for tab in [
+        &tools_toggle,
+        &filters_toggle,
+        &crop_toggle,
+        &overlays_toggle,
+        &text_toggle,
+        &draw_toggle,
+    ] {
+        let original_view = original_view.clone();
+        let session = session.clone();
+        let queue_preview = queue_preview.clone();
+        tab.connect_toggled(move |tab| {
+            if tab.is_active() && original_view.borrow().is_on() {
+                original_view
+                    .borrow_mut()
+                    .set(false, &session.borrow().recipe);
+                queue_preview();
+            }
         });
     }
 
@@ -2991,15 +3285,28 @@ pub fn build(
     // On the whole canvas, not the photo alone: the Draw, Text and Overlays
     // layers lie on top of the photo and take its pointer events.
     preview_area.add_controller(canvas_motion);
+    // The original pane is as large as the canvas and shows the same place,
+    // so a point on it means the same there.
+    let pane_motion = gtk::EventControllerMotion::new();
+    pane_motion.connect_motion({
+        let canvas_pointer = canvas_pointer.clone();
+        move |_, x, y| canvas_pointer.set((x, y))
+    });
+    pane_motion.connect_leave({
+        let canvas_pointer = canvas_pointer.clone();
+        move |_| canvas_pointer.set((f64::NAN, f64::NAN))
+    });
+    original_pane.root().add_controller(pane_motion);
 
     // Ctrl + mouse wheel uses the same incremental zoom actions as the toolbar,
     // then restores the scroll position around the pointer after GTK has laid
     // out the resized GtkPicture. Ordinary wheel input remains native scrolling.
-    let canvas_zoom_scroll = gtk::EventControllerScroll::new(
-        gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
-    );
-    canvas_zoom_scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
-    {
+    for canvas in [&preview_area, original_pane.root()] {
+        let canvas_zoom_scroll = gtk::EventControllerScroll::new(
+            gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
+        );
+        canvas_zoom_scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let (axis_h, axis_v) = (axis_h.clone(), axis_v.clone());
         let zoom_in_action = zoom_in_action.clone();
         let zoom_out_action = zoom_out_action.clone();
         let picture_scroll = picture_scroll.clone();
@@ -3074,8 +3381,8 @@ pub fn build(
 
             glib::Propagation::Stop
         });
+        canvas.add_controller(canvas_zoom_scroll);
     }
-    preview_area.add_controller(canvas_zoom_scroll);
 
     let one_to_one_action: Rc<dyn Fn(bool)> = {
         let native_one_to_one = native_one_to_one.clone();
@@ -3203,6 +3510,7 @@ pub fn build(
     let set_library_rotation_action: Rc<dyn Fn(i32)> = {
         let active_rotation = active_rotation.clone();
         let session = session.clone();
+        let original_view = original_view.clone();
         let update_history_buttons = update_history_buttons.clone();
         let native_one_to_one = native_one_to_one.clone();
         let pending_one_to_one_anchor = pending_one_to_one_anchor.clone();
@@ -3221,6 +3529,11 @@ pub fn build(
                 session
                     .borrow_mut()
                     .reframe(|recipe| super::rotation::rotate_recipe(recipe, delta));
+                // The same edit in a new frame: the original stays on.
+                let shows_original = original_view.borrow().is_on();
+                original_view
+                    .borrow_mut()
+                    .set(shows_original, &session.borrow().recipe);
                 update_history_buttons();
             }
             active_rotation.set(rotation);
@@ -3383,6 +3696,9 @@ pub fn build(
             }
         });
     }
+
+    // After the handler above: leaving the tab has applied the crop.
+    crop_toggle.connect_toggled(move |_| sync_beside());
 
     // Aspect presets immediately reshape the crop rectangle and constrain new
     // drag selections to the chosen ratio.
@@ -3547,11 +3863,19 @@ pub fn build(
         let overlay_layer = overlay_layer.clone();
         let gpu_canvas = gpu_canvas.clone();
         let session = session.clone();
+        let original_view = original_view.clone();
+        let queue_preview = queue_preview.clone();
         Rc::new(move || {
+            let was_original = original_view.borrow().is_on();
+            let shown = original_view.borrow_mut().shown(&session.borrow().recipe);
+            if was_original && !original_view.borrow().is_on() {
+                // A layer changed: the whole edit comes back with it.
+                queue_preview();
+            }
             if let Some(gpu) = &gpu_canvas {
                 // Layer movement/opacity changes update only overlay textures
                 // and uniforms; the decoded photo remains in GPU memory.
-                gpu.set_overlay_layers(&session.borrow().recipe);
+                gpu.set_overlay_layers(&shown);
             }
             overlay_layer.queue_draw();
         })
@@ -3981,6 +4305,7 @@ pub fn build(
         proxy,
         picture: picture.clone(),
         gpu_canvas: gpu_canvas.clone(),
+        original_pane,
         photo_id: photo.id(),
         back_button: back,
         fit_action,
@@ -4026,6 +4351,294 @@ mod panel_tests {
             "auto_needs_native_view",
             "clarity is drawn by the shader"
         );
+    }
+
+    /// The Original button with a real pointer: hold and release, click and
+    /// click again. The picture and the layers follow, the saved edit, Undo
+    /// and the library do not. Run with `PIC_EDIT_RENDERER` cpu and gpu.
+    #[test]
+    #[ignore = "moves the pointer: needs xdotool, a private Xvfb display and PIC_PRIVATE_DISPLAY=1"]
+    fn original_button_holds_and_clicks_without_touching_the_edit() {
+        assert!(std::env::var("PIC_PRIVATE_DISPLAY").is_ok_and(|value| value == "1"));
+        gtk::init().unwrap();
+        let pump = |milliseconds: u64| {
+            let until = std::time::Instant::now() + Duration::from_millis(milliseconds);
+            while std::time::Instant::now() < until {
+                settle_gtk();
+                std::thread::sleep(Duration::from_millis(4));
+            }
+        };
+        let file = std::env::temp_dir().join(format!("pic-original-{}.png", std::process::id()));
+        image::RgbImage::from_fn(600, 400, |x, _| image::Rgb([200, (x / 4) as u8, 40]))
+            .save(&file)
+            .unwrap();
+        let recipe = EditRecipe {
+            black_white: true,
+            text_layers: vec![TextLayerSpec::new_default()],
+            ..EditRecipe::default()
+        };
+        let photo: crate::photo_object::PhotoObject = glib::Object::new();
+        photo.set_path(file.to_string_lossy().into_owned());
+        photo.set_width(600_i64);
+        photo.set_height(400_i64);
+        photo.set_edit_recipe(recipe.encode());
+        let window = gtk::Window::new();
+        window.set_decorated(false);
+        window.set_default_size(1500, 900);
+        let editor = build(
+            &window,
+            Rc::new(RefCell::new(Connection::open_in_memory().unwrap())),
+            photo.clone(),
+            Rc::new(|| {}),
+            Rc::new(|_| panic!("viewing saves nothing")),
+            Rc::new(|_| {}),
+        );
+        window.set_child(Some(&editor.root));
+        window.present();
+        pump(2500);
+        assert!(editor.preview_ready());
+
+        let widgets = descendants(&editor.root);
+        let button = widgets
+            .iter()
+            .filter_map(|widget| widget.clone().downcast::<gtk::ToggleButton>().ok())
+            .find(|button| {
+                button.icon_name().as_deref() == Some(crate::toolbar_action::icons::ORIGINAL)
+            })
+            .unwrap();
+        let label = widgets
+            .iter()
+            .filter(|widget| widget.has_css_class("edit-original-label"))
+            .find(|widget| !widget.is_ancestor(editor.original_pane.root()))
+            .unwrap()
+            .clone();
+        let undo = widgets
+            .iter()
+            .filter_map(|widget| widget.clone().downcast::<gtk::Button>().ok())
+            .find(|button| button.icon_name().as_deref() == Some("edit-undo-symbolic"))
+            .unwrap();
+        let on_gpu = || {
+            editor
+                .gpu_canvas
+                .as_ref()
+                .is_some_and(|gpu| gpu.widget().is_visible() && gpu.has_presented_frame())
+        };
+        eprintln!("original button: gpu={}", on_gpu());
+        // The CPU picture's centre: grey is the edit, colour the original.
+        let grey = || {
+            let texture = editor.picture.paintable().unwrap();
+            let texture = texture.downcast::<gtk::gdk::Texture>().unwrap();
+            let stride = texture.width() as usize * 4;
+            let mut pixels = vec![0; stride * texture.height() as usize];
+            texture.download(&mut pixels, stride);
+            let at = stride * (texture.height() as usize / 2) + stride / 8 * 4;
+            pixels[at] == pixels[at + 2]
+        };
+        let check = |original: bool, when: &str| {
+            assert_eq!(label.is_visible(), original, "label {when}");
+            assert_eq!(button.is_active(), original, "button {when}");
+            if !on_gpu() {
+                assert_eq!(grey(), !original, "picture {when}");
+            }
+            assert!(!undo.is_sensitive(), "no undo step {when}");
+            assert_eq!(photo.edit_recipe(), recipe.encode(), "saved edit {when}");
+        };
+        let at = button
+            .compute_point(
+                &window,
+                &gtk::graphene::Point::new(button.width() as f32 / 2.0, 15.0),
+            )
+            .unwrap();
+        let pointer = |arguments: &str| {
+            let status = std::process::Command::new("xdotool")
+                .args(arguments.split_whitespace())
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        check(false, "at first");
+        pointer(&format!("mousemove {} {}", at.x() as i32, at.y() as i32));
+        pump(200);
+        pointer("mousedown 1");
+        pump(900);
+        check(true, "while held");
+        pointer("mousemove 700 500");
+        pump(100);
+        pointer("mouseup 1");
+        pump(100);
+        check(false, "after a hold released elsewhere");
+        pointer(&format!("mousemove {} {}", at.x() as i32, at.y() as i32));
+        pump(200);
+        pointer("mousedown 1 mouseup 1");
+        pump(900);
+        check(true, "after a click");
+        pointer("mousedown 1 mouseup 1");
+        pump(100);
+        check(false, "after the second click");
+        // The keyboard's way, then another tool.
+        button.emit_clicked();
+        pump(900);
+        check(true, "after activation");
+        editor.text_toggle_handle().set_active(true);
+        pump(100);
+        check(false, "in another tool");
+        // The strip's other buttons still get their clicks.
+        let reset = widgets
+            .iter()
+            .filter_map(|widget| widget.clone().downcast::<gtk::Button>().ok())
+            .find(|button| button.icon_name().as_deref() == Some("document-revert-symbolic"))
+            .unwrap();
+        let clicked = Rc::new(Cell::new(false));
+        reset.connect_clicked({
+            let clicked = clicked.clone();
+            move |_| clicked.set(true)
+        });
+        let at = reset
+            .compute_point(
+                &window,
+                &gtk::graphene::Point::new(reset.width() as f32 / 2.0, 15.0),
+            )
+            .unwrap();
+        pointer(&format!("mousemove {} {}", at.x() as i32, at.y() as i32));
+        pump(200);
+        pointer("mousedown 1 mouseup 1");
+        pump(200);
+        assert!(clicked.get(), "Reset beside Original is clickable");
+        window.close();
+        let _ = std::fs::remove_file(file);
+    }
+
+    /// Side by side: the original left of the live edit, in the same place at
+    /// Fit, at a zoom, at 1:1 and after a pan. Run with `PIC_EDIT_RENDERER` cpu
+    /// and gpu.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn side_by_side_keeps_both_pictures_in_the_same_place() {
+        gtk::init().unwrap();
+        let pump = |milliseconds: u64| {
+            let until = std::time::Instant::now() + Duration::from_millis(milliseconds);
+            while std::time::Instant::now() < until {
+                settle_gtk();
+                std::thread::sleep(Duration::from_millis(4));
+            }
+        };
+        let file = std::env::temp_dir().join(format!("pic-beside-{}.png", std::process::id()));
+        image::RgbImage::from_fn(3000, 2000, |x, _| image::Rgb([200, (x / 16) as u8, 40]))
+            .save(&file)
+            .unwrap();
+        let recipe = EditRecipe {
+            black_white: true,
+            crop: CropRect {
+                left: 0.1,
+                top: 0.0,
+                right: 0.9,
+                bottom: 1.0,
+            },
+            ..EditRecipe::default()
+        };
+        let photo: crate::photo_object::PhotoObject = glib::Object::new();
+        photo.set_path(file.to_string_lossy().into_owned());
+        photo.set_width(3000_i64);
+        photo.set_height(2000_i64);
+        photo.set_edit_recipe(recipe.encode());
+        let window = gtk::Window::new();
+        window.set_default_size(1500, 900);
+        let editor = build(
+            &window,
+            Rc::new(RefCell::new(Connection::open_in_memory().unwrap())),
+            photo.clone(),
+            Rc::new(|| {}),
+            Rc::new(|_| panic!("viewing saves nothing")),
+            Rc::new(|_| {}),
+        );
+        window.set_child(Some(&editor.root));
+        window.present();
+        pump(2500);
+        assert!(editor.preview_ready());
+        let widgets = descendants(&editor.root);
+        let toggle = |matches: &dyn Fn(&gtk::ToggleButton) -> bool| {
+            widgets
+                .iter()
+                .filter_map(|widget| widget.clone().downcast::<gtk::ToggleButton>().ok())
+                .find(|button| matches(button))
+                .unwrap()
+        };
+        let beside = toggle(&|button| {
+            button.icon_name().as_deref() == Some(crate::toolbar_action::icons::COMPARE)
+        });
+        let crop = toggle(&|button| button.label().as_deref() == Some("Crop"));
+        let scroll = editor
+            .picture
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_downcast::<gtk::ScrolledWindow>()
+            .unwrap();
+        let pane = editor.original_pane.clone();
+        // The photo's width on the left, which lies where the right one does.
+        let same_place = |when: &str| {
+            // An odd width leaves one pixel over.
+            let halves = (pane.root().width(), scroll.width());
+            assert!((halves.0 - halves.1).abs() <= 1, "halves {halves:?} {when}");
+            let bounds = editor.picture.compute_bounds(&scroll).unwrap();
+            let left = pane.shown_rect().unwrap();
+            let (a, b) = (bounds.center(), left.center());
+            assert!(
+                (a.x() - b.x()).abs() < 1.0 && (a.y() - b.y()).abs() < 1.0,
+                "{when}"
+            );
+            left.width()
+        };
+
+        let full_width = scroll.width();
+        beside.set_active(true);
+        pump(1500);
+        assert!(scroll.width() <= full_width / 2);
+        assert!(same_place("at Fit") <= scroll.width() as f32);
+        let small = pane.texture().unwrap();
+        assert!(small.width() < 2400, "screen size first: {}", small.width());
+        let mut pixels = vec![0; (small.width() * small.height() * 4) as usize];
+        small.download(&mut pixels, small.width() as usize * 4);
+        assert_ne!(pixels[0], pixels[2], "in colour");
+        let aspect = f64::from(small.width()) / f64::from(small.height());
+        assert!((aspect - 1.2).abs() < 0.01, "cropped like the edit");
+
+        editor.set_manual_zoom_scale(0.4);
+        pump(300);
+        let zoomed = same_place("zoomed");
+        assert!((zoomed - 2400.0 * 0.4).abs() < 3.0, "{zoomed}");
+
+        editor.set_one_to_one(true);
+        for _ in 0..40 {
+            pump(500);
+            if pane.texture().unwrap().width() == 2400 {
+                break;
+            }
+        }
+        assert!((same_place("at 1:1") - 2400.0).abs() < 1.0);
+        assert_eq!(pane.texture().unwrap().width(), 2400, "full size at 1:1");
+        scroll.hadjustment().set_value(700.0);
+        pump(200);
+        same_place("after a pan");
+        assert_eq!(pane.shown_rect().unwrap().x(), -700.0);
+
+        editor.set_manual_zoom_scale(0.4);
+        pump(300);
+        crop.set_active(true);
+        pump(300);
+        assert!(!pane.root().is_visible() && !beside.is_sensitive(), "Crop");
+        editor.text_toggle_handle().set_active(true);
+        pump(1500);
+        assert!(pane.root().is_visible() && beside.is_sensitive());
+        // The canvas keeps its magnification when the pane goes.
+        editor.set_manual_zoom_scale(0.4);
+        pump(300);
+        beside.set_active(false);
+        pump(300);
+        assert_eq!(scroll.width(), full_width);
+        assert!((editor.current_manual_zoom_scale() - 0.4).abs() < 0.001);
+        assert!(pane.texture().is_none(), "its picture is released");
+        assert_eq!(photo.edit_recipe(), recipe.encode());
+        window.close();
+        let _ = std::fs::remove_file(file);
     }
 
     fn descendants(root: &impl IsA<gtk::Widget>) -> Vec<gtk::Widget> {

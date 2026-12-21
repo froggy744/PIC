@@ -191,6 +191,8 @@
 | File | Lines | What it does |
 |---|---|---|
 | `model.rs` | 2202 | `EditRecipe` - the recipe data model (crop, straighten, overlays, text, drawings, filters). The non-destructive unit of truth, stored in `photos.edit_recipe`. |
+| `original_pane.rs` | 447 | **Original pane**: Edit's side by side. Draws the original where the canvas's photo lies, so zoom, 1:1 and pan cannot differ; rendered off the GTK thread at screen size, full size only when zoomed past it, again only when the geometry changes. Wired in `editor.rs` (`sync_beside`); test `side_by_side_keeps_both_pictures_in_the_same_place`. |
+| `original_view.rs` | 200 | **Original view** (pure): `original_of` (geometry only, Scene2), `OriginalView` (Edit's hold/click button; a changed edit ends it), `viewer_recipes` / `always_develops` (Compare's view-only recipe texts, with a marker `EditRecipe` never reads or writes). Wired in `editor.rs` (`connect_original_button`, `sync_original`) and `window/compare_widgets.rs` (`version_of`). |
 | `render.rs` | 2363 | **The rendering chokepoint.** `apply_recipe` / `apply_geometry` / `render_thumbnail` / `render_for_viewer` / `render_for_export` - every CPU surface (thumb, lightbox, export, print, collage) renders through here. Add rendering here. |
 | `editor.rs` | 3560 | `EditEditor` - the editor window UI: canvas, pan/zoom, tool wiring, live preview. |
 | `live_gpu.rs` | 5960 | GPU live-preview renderer: `EditRendererMode` (env `PIC_EDIT_RENDERER` = auto/gpu/cpu), auto GPU decision with retry, shaders on a `gtk::GLArea` (`LiveGpuCanvas`), CPU `Picture` kept behind the GLArea as fallback. Largest editor file. Doc: `docs/experimental-live-gpu.md`. |

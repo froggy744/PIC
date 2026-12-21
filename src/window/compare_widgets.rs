@@ -29,7 +29,7 @@ use gtk4 as gtk;
 
 use super::compare_session::{
     Back, CompareLayout, CompareSession, GalleryReturn, OpenRefused, Pane, PaneTicket, PaneView,
-    PhotoId, Reload, Removal, Side, ViewCommand, ViewReport, Zoom,
+    PhotoId, Reload, Removal, Side, Version, ViewCommand, ViewReport, Zoom,
 };
 use super::key_dispatch::KeyCommand;
 use crate::lightbox::Lightbox;
@@ -97,6 +97,8 @@ pub(super) struct CompareWidgets {
     /// Pins the current (active) side, or unpins; shows whether a side is
     /// pinned.
     compare_button: gtk::ToggleButton,
+    /// Shows the active photo on both sides, original beside edited.
+    original_button: gtk::ToggleButton,
     panes: [PaneWidgets; 2],
     main_viewer: Weak<Lightbox>,
     session: RefCell<CompareSession>,
@@ -154,6 +156,10 @@ impl CompareWidgets {
                 "Sync zoom and pan (L)",
             )
             .build();
+        let original_button = gtk::ToggleButton::builder()
+            .child(&content(icons::ORIGINAL, "Original"))
+            .tooltip_text("Show original beside edit")
+            .build();
         let done = gtk::Button::builder()
             .label("Done")
             .tooltip_text("Back to gallery (Esc)")
@@ -162,6 +168,7 @@ impl CompareWidgets {
             (promote.upcast_ref::<gtk::Widget>(), "Promote"),
             (compare_button.upcast_ref(), "Compare"),
             (sync_button.upcast_ref(), "Sync"),
+            (original_button.upcast_ref(), "Original"),
             (done.upcast_ref(), "Done"),
         ] {
             toolbar_action::adopt(button, label);
@@ -170,6 +177,7 @@ impl CompareWidgets {
         actions.append(&promote);
         actions.append(&compare_button);
         actions.append(&sync_button);
+        actions.append(&original_button);
         bar.set_center_widget(Some(&actions));
         bar.set_end_widget(Some(&done));
         root.append(&bar);
@@ -223,6 +231,7 @@ impl CompareWidgets {
             promote: promote.clone(),
             sync_button,
             compare_button,
+            original_button,
             panes,
             main_viewer: Rc::downgrade(main_viewer),
             session: RefCell::new(CompareSession::default()),
@@ -286,6 +295,14 @@ impl CompareWidgets {
                         .borrow_mut()
                         .set_sync_unpinned(button.is_active());
                     compare.show_session_views();
+                }
+            }
+        });
+        self.original_button.connect_toggled({
+            let weak = weak.clone();
+            move |_| {
+                if let Some(compare) = weak.upgrade() {
+                    compare.original_toggled();
                 }
             }
         });
@@ -461,6 +478,18 @@ impl CompareWidgets {
         self.write_headers();
     }
 
+    /// The Original button: the active photo original beside edited, or back
+    /// to the pair.
+    fn original_toggled(&self) {
+        if self.pin_syncing.get() || !self.is_open() {
+            return;
+        }
+        let reload = self.session.borrow_mut().toggle_original();
+        self.reload(reload);
+        self.write_headers();
+        self.show_active();
+    }
+
     /// Move each pane that is not loading to the view the session holds
     /// for it (a loading pane takes it when it is ready).
     fn show_session_views(&self) {
@@ -506,7 +535,11 @@ impl CompareWidgets {
         // and pinned only the browsed side steps.
         let steps = match self.session.borrow().solo() {
             Some(solo) => solo == self.pane_at(index),
-            None => paired || self.pane_at(index) == Pane::Candidate,
+            None => {
+                paired
+                    || self.session.borrow().shows_original()
+                    || self.pane_at(index) == Pane::Candidate
+            }
         };
         if !self.is_open() || !steps {
             if trace {
@@ -728,8 +761,11 @@ impl CompareWidgets {
             KeyCommand::CompareCandidate(direction) => self.step(direction),
             KeyCommand::ComparePromote => self.promote(),
             KeyCommand::CompareToggleSync => {
-                // The button's toggled handler does the rest.
-                self.sync_button.set_active(!self.sync_button.is_active());
+                // The button's toggled handler does the rest. Original
+                // beside edited is always synced.
+                if self.sync_button.is_sensitive() {
+                    self.sync_button.set_active(!self.sync_button.is_active());
+                }
             }
             KeyCommand::CompareSwitchPane => {
                 let active = self.session.borrow().active();
@@ -751,6 +787,7 @@ impl CompareWidgets {
     fn set_active(&self, pane: Pane) {
         let changed = self.session.borrow_mut().set_active(pane);
         if changed {
+            self.write_headers();
             self.show_active();
         }
     }
@@ -821,11 +858,29 @@ impl CompareWidgets {
         let Some(photo) = self.photo(pane) else {
             return;
         };
+        let photo = self.version_of(photo, pane);
         // A new photo opens at Fit; its view is applied once it is ready.
         self.session.borrow_mut().load_started(pane);
         self.syncing.set(true);
         self.widgets(pane).viewer.open(vec![photo], 0);
         self.syncing.set(false);
+    }
+
+    /// `photo` as `pane` shows it. Original beside edited, both sides get a
+    /// detached copy, so the photo itself never carries a view-only recipe.
+    fn version_of(&self, photo: PhotoObject, pane: Pane) -> PhotoObject {
+        let version = self.session.borrow().version(pane);
+        if version == Version::Saved {
+            return photo;
+        }
+        let is_raw = crate::image_format::uses(photo.path(), crate::image_format::DecoderKind::Raw);
+        let (original, edited) =
+            crate::edit::original_view::viewer_recipes(&photo.edit_recipe(), is_raw);
+        photo.view_copy(if version == Version::Original {
+            original
+        } else {
+            edited
+        })
     }
 
     /// The pane's first decode is on screen: give it the session's view
@@ -858,9 +913,22 @@ impl CompareWidgets {
         self.position.set_text(&layout.position);
         self.pin_syncing.set(true);
         self.compare_button.set_active(layout.pinned);
+        self.compare_button.set_sensitive(!layout.original);
+        self.sync_button.set_sensitive(!layout.original);
+        self.original_button.set_active(layout.original);
+        // The original of an offline photo cannot be drawn.
+        let active = &layout.sides[layout.active.index()];
+        let readable = self
+            .photos
+            .borrow()
+            .get(&active.photo)
+            .is_some_and(PhotoObject::original_readable);
+        self.original_button
+            .set_sensitive(layout.original || readable);
         for (widgets, side) in self.panes.iter().zip(&layout.sides) {
             widgets.column.set_visible(side.visible);
             widgets.pin.set_active(side.pinned);
+            widgets.pin.set_sensitive(!layout.original);
             let photo = self.photos.borrow().get(&side.photo).cloned();
             let text = photo
                 .as_ref()
@@ -1582,5 +1650,83 @@ mod tests {
         assert_eq!(header_text("a.jpg", 3, false), "a.jpg   ★★★");
         assert_eq!(header_text("a.jpg", 0, true), "a.jpg   ♥");
         assert_eq!(header_text("a.jpg", 9, true), "a.jpg   ★★★★★   ♥");
+    }
+
+    /// The Original button on real files: an edited JPEG differs left and
+    /// right, and an unedited RAW shows the develop on both sides, not its
+    /// camera JPEG. The photos keep their own recipes.
+    #[test]
+    #[ignore = "requires a GTK display and PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
+    fn original_beside_edited_draws_the_look_and_develops_a_raw() {
+        gtk::init().unwrap();
+        let raw = std::path::PathBuf::from(std::env::var("PIC_RAW_FIXTURES").unwrap())
+            .join("Nikon_D850.NEF");
+        let file = std::env::temp_dir().join(format!("pic-original-{}.png", std::process::id()));
+        image::RgbImage::from_fn(600, 400, |x, _| image::Rgb([200, (x / 4) as u8, 40]))
+            .save(&file)
+            .unwrap();
+        let photo = |id, path: &std::path::Path, recipe: &str| {
+            PhotoObject::from_photo(&db::Photo {
+                id,
+                path: path.to_string_lossy().into_owned(),
+                edit_recipe: recipe.to_string(),
+                ..db::Photo::default()
+            })
+        };
+        let grey = crate::edit::EditRecipe {
+            black_white: true,
+            ..Default::default()
+        }
+        .encode();
+        let photos = [photo(1, &file, &grey), photo(2, &raw, "")];
+        let compare = CompareWidgets::new(&Rc::new(Lightbox::new()));
+        let window = gtk::Window::new();
+        window.set_default_size(1200, 700);
+        window.set_child(Some(compare.root()));
+        window.present();
+        compare.open(&photos, Some(1), 0.0).unwrap();
+        let ready = || {
+            let main = glib::MainContext::default();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while PANES
+                .iter()
+                .any(|&pane| compare.session.borrow().is_loading(pane))
+            {
+                assert!(std::time::Instant::now() < deadline, "the panes load");
+                main.iteration(false);
+            }
+        };
+        let pixels = |index: usize| {
+            let shown = compare.session.borrow().photo(compare.pane_at(index));
+            let viewer = &compare.panes[index].viewer;
+            let texture = viewer.displayed_paintable(shown.unwrap()).unwrap();
+            let texture = texture.downcast::<gtk::gdk::Texture>().unwrap();
+            let stride = texture.width() as usize * 4;
+            let mut pixels = vec![0; stride * texture.height() as usize];
+            texture.download(&mut pixels, stride);
+            pixels
+        };
+        ready();
+        let (edited, camera_jpeg) = (pixels(0), pixels(1));
+
+        compare.original_button.set_active(true);
+        ready();
+        assert_eq!(compare.panes[0].role.text(), "Original");
+        assert_eq!(pixels(1), edited);
+        assert_ne!(pixels(0), edited);
+
+        compare.step(1);
+        ready();
+        let developed = pixels(0);
+        assert!(developed == pixels(1), "an unedited RAW is its original");
+        assert!(developed != camera_jpeg, "the develop, not the camera JPEG");
+
+        compare.original_button.set_active(false);
+        ready();
+        assert!(pixels(0) == edited && pixels(1) == camera_jpeg);
+        assert_eq!(photos[0].edit_recipe(), grey);
+        assert_eq!(photos[1].edit_recipe(), "");
+        window.close();
+        let _ = std::fs::remove_file(file);
     }
 }

@@ -8,6 +8,8 @@ mod export_metadata;
 pub mod filters;
 pub mod live_gpu;
 pub mod model;
+mod original_pane;
+pub mod original_view;
 pub mod overlay_store;
 pub mod overlays;
 mod photo_proxy;

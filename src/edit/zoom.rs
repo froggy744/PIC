@@ -42,13 +42,17 @@ fn rounded_canvas_size(size: (f64, f64)) -> (i32, i32) {
 }
 
 fn fit_zoom_for_canvas(scroll: &gtk::ScrolledWindow, dimensions: (i32, i32)) -> f64 {
+    let device_scale = widget_device_scale(scroll.upcast_ref());
+    fit_zoom_for_viewport((scroll.width(), scroll.height()), device_scale, dimensions)
+}
+
+fn fit_zoom_for_viewport(viewport: (i32, i32), device_scale: f64, dimensions: (i32, i32)) -> f64 {
     let source_w = dimensions.0.max(1) as f64;
     let source_h = dimensions.1.max(1) as f64;
-    let device_scale = widget_device_scale(scroll.upcast_ref());
     // Leave a small breathing margin so the first + click visibly enlarges
     // the photo instead of jumping straight from Fit to native 100%.
-    let viewport_w = (scroll.width() - 24).max(1) as f64;
-    let viewport_h = (scroll.height() - 24).max(1) as f64;
+    let viewport_w = (viewport.0 - 24).max(1) as f64;
+    let viewport_h = (viewport.1 - 24).max(1) as f64;
     ((viewport_w * device_scale) / source_w)
         .min((viewport_h * device_scale) / source_h)
         .min(1.0)

@@ -4816,6 +4816,29 @@ mod tests {
         assert!(failures.is_empty(), "GPU and CPU differ: {failures:#?}");
     }
 
+    /// Edit's Original button on the GPU: an edit whose look is all dropped
+    /// draws the CPU's original, and the edit comes back unchanged.
+    #[test]
+    #[ignore = "requires a GTK display and working OpenGL; run under xvfb-run"]
+    fn the_original_and_the_edit_after_it_match_the_cpu() {
+        let edit = EditRecipe {
+            exposure: 0.4,
+            saturation: -0.3,
+            vignette: 0.5,
+            smooth: 0.5,
+            ..EditRecipe::default()
+        };
+        let original = super::super::original_view::original_of(&edit);
+        check_against_cpu(
+            &[("textured", textured_photo(320, 200, 60.0, 120.0))],
+            &[
+                ("edit", edit.clone()),
+                ("original", original),
+                ("edit again", edit),
+            ],
+        );
+    }
+
     #[test]
     #[ignore = "requires a GTK display and working OpenGL; run under xvfb-run"]
     fn smooth_and_vignette_match_the_cpu() {

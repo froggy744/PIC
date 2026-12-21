@@ -281,6 +281,30 @@ impl PhotoObject {
         object
     }
 
+    /// A detached copy of this photo that shows with `recipe` instead of its
+    /// own edit. View only: nothing saves it or sees its recipe.
+    pub fn view_copy(&self, recipe: String) -> Self {
+        let imp = self.imp();
+        let copy = Self::from_photo(&Photo {
+            id: self.id(),
+            path: self.path(),
+            width: Some(self.width()).filter(|&width| width > 0),
+            height: Some(self.height()).filter(|&height| height > 0),
+            size_bytes: Some(self.size_bytes()),
+            mtime: Some(self.mtime()),
+            rotation: self.rotation(),
+            edit_recipe: recipe,
+            folder_id: Some(self.folder_id()).filter(|&id| id != 0),
+            folder_path: imp.folder_path.borrow().clone(),
+            ..Photo::default()
+        });
+        copy.imp()
+            .original_available
+            .set(imp.original_available.get());
+        copy.imp().original_missing.set(imp.original_missing.get());
+        copy
+    }
+
     /// Populate a fresh object directly rather than through the GObject property
     /// system. Constructing a library-sized model sets ~15 properties for each
     /// of tens of thousands of photos; going through `set_property` (ParamSpec

@@ -1729,4 +1729,130 @@ mod tests {
         window.close();
         let _ = std::fs::remove_file(file);
     }
+
+    /// Real Ctrl+wheel steps away from the middle: the photo keeps its place
+    /// under the pointer and the other side shows the same place, also once
+    /// the sharper pictures have arrived. Only on a private display.
+    #[test]
+    #[ignore = "requires a private GTK display and xdotool (PIC_PRIVATE_DISPLAY=1)"]
+    fn ctrl_wheel_keeps_both_sides_on_the_same_place() {
+        assert_eq!(std::env::var("PIC_PRIVATE_DISPLAY").as_deref(), Ok("1"));
+        gtk::init().unwrap();
+        let file = std::env::temp_dir().join(format!("pic-wheel-{}.jpg", std::process::id()));
+        image::RgbImage::from_fn(3000, 4000, |x, y| {
+            image::Rgb([(x / 12) as u8, (y / 16) as u8, 40])
+        })
+        .save(&file)
+        .unwrap();
+        let photo = |id| {
+            PhotoObject::from_photo(&db::Photo {
+                id,
+                path: file.to_string_lossy().into_owned(),
+                width: Some(3000),
+                height: Some(4000),
+                edit_recipe: crate::edit::EditRecipe {
+                    black_white: true,
+                    ..Default::default()
+                }
+                .encode(),
+                ..db::Photo::default()
+            })
+        };
+        let compare = CompareWidgets::new(&Rc::new(Lightbox::new()));
+        let window = gtk::Window::new();
+        window.set_decorated(false);
+        window.set_default_size(1200, 700);
+        window.set_child(Some(compare.root()));
+        window.present();
+        let pump = |milliseconds: u64| {
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(milliseconds);
+            while std::time::Instant::now() < until {
+                while glib::MainContext::default().iteration(false) {}
+                std::thread::sleep(std::time::Duration::from_millis(3));
+            }
+        };
+        compare.open(&[photo(1), photo(2)], Some(1), 0.0).unwrap();
+        pump(1500);
+        compare.original_button.set_active(true);
+        pump(1500);
+        let xdotool = |args: &[&str]| {
+            assert!(std::process::Command::new("xdotool")
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        };
+        for side in [1usize, 0] {
+            let viewer = &compare.panes[side].viewer;
+            let at = viewer
+                .root
+                .compute_point(&window, &gtk::graphene::Point::new(0.0, 0.0))
+                .unwrap();
+            let size = (viewer.root.width() as f64, viewer.root.height() as f64);
+            // Right of the middle and near the top, over the photo.
+            let pointer = (size.0 * 0.6, size.1 * 0.25);
+            let (x, y) = (at.x() as f64 + pointer.0, at.y() as f64 + pointer.1);
+            xdotool(&["mousemove", &x.to_string(), &y.to_string()]);
+            pump(200);
+            // The point of the photo (0..1) under the pointer.
+            let place = |index: usize| {
+                let viewer = &compare.panes[index].viewer;
+                let fit = viewer.current_fit_scale();
+                let zoom = if viewer.is_one_to_one() {
+                    1.0
+                } else {
+                    viewer.current_manual_zoom_scale().max(fit)
+                };
+                let center = viewer.viewport_center();
+                (
+                    center.0 + (pointer.0 - size.0 / 2.0) / (3000.0 * zoom),
+                    center.1 + (pointer.1 - size.1 / 2.0) / (4000.0 * zoom),
+                )
+            };
+            let near = |a: (f64, f64), b: (f64, f64)| {
+                (a.0 - b.0).abs() < 0.006 && (a.1 - b.1).abs() < 0.006
+            };
+            let mut failures = Vec::new();
+            let mut check = |when: &str, wanted: (f64, f64)| {
+                let (left, right) = (place(0), place(1));
+                if !near(left, wanted) || !near(right, wanted) {
+                    failures.push(format!("{when}: {wanted:?} left {left:?} right {right:?}"));
+                }
+            };
+            let mut start = place(side);
+            for step in 0..12 {
+                xdotool(&["keydown", "ctrl", "click", "4", "keyup", "ctrl"]);
+                pump(40);
+                // Until the photo is wider than the pane it stays in the middle.
+                if step == 7 {
+                    start = place(side);
+                }
+                if step >= 7 {
+                    check(&format!("side {side} step {step}"), start);
+                }
+            }
+            pump(1500);
+            check(&format!("side {side} sharp"), start);
+            compare.set_one_to_one(true);
+            pump(1500);
+            check(&format!("side {side} at 1:1"), start);
+            viewer.set_viewport_center((0.7, 0.6));
+            pump(300);
+            let panned = place(side);
+            check(&format!("side {side} panned"), panned);
+            for _ in 0..2 {
+                xdotool(&["keydown", "ctrl", "click", "5", "keyup", "ctrl"]);
+                pump(40);
+            }
+            check(&format!("side {side} out of 1:1"), panned);
+            pump(1500);
+            check(&format!("side {side} out of 1:1, sharp"), panned);
+            assert!(failures.is_empty(), "{}", failures.join("\n"));
+            compare.apply_view(Pane::Reference, PaneView::FIT);
+            compare.apply_view(Pane::Candidate, PaneView::FIT);
+            pump(500);
+        }
+        window.close();
+        let _ = std::fs::remove_file(file);
+    }
 }

@@ -1371,19 +1371,18 @@ impl Lightbox {
             source,
         );
 
-        // A slider can issue a new picture size every frame. Publish the
-        // matching scroll ranges now, before GTK's queued layout, so the
-        // rendered frame never mixes the old adjustment range with the new
-        // picture allocation. Ctrl+wheel primes ranges through
-        // fit_centered_picture in its controller callback.
-        if source == "slider" {
-            let (picture_width, picture_height) = self.pane.picture.size_request();
-            prime_viewport_for_picture_size(
-                &self.pane.picture_viewport,
-                picture_width,
-                picture_height,
-            );
-        }
+        // Publish the matching scroll ranges now, before GTK's queued layout:
+        // the anchor below is clamped to the range, and a range that changes
+        // later re-centres the photo. A slider can also issue a new picture
+        // size every frame, and no frame may mix the old range with the new
+        // allocation. Ctrl+wheel primes ranges through fit_centered_picture in
+        // its controller callback.
+        let (picture_width, picture_height) = self.pane.picture.size_request();
+        prime_viewport_for_picture_size(
+            &self.pane.picture_viewport,
+            picture_width,
+            picture_height,
+        );
         apply_viewport_zoom_anchor(&self.pane.picture, &self.pane.picture_viewport, anchor);
 
         self.ensure_zoom_texture(&photo);

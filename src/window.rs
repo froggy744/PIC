@@ -101,6 +101,7 @@ use properties_presentation::PropertiesSurface;
 use properties_widgets::PropertiesWidgets;
 mod sidebar_presentation;
 mod sidebar_widgets;
+mod viewer_photostrip;
 use sidebar_presentation::{
     clamp_compact_rail_width, compact_rail_shows_labels, SidebarEvent, SidebarMode,
     SIDEBAR_MODE_SETTING_KEY,

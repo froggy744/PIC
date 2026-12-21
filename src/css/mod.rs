@@ -163,6 +163,16 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
     );
 
+    // The photostrip's geometry over the InfoBar surface it borrows from
+    // every theme layer (scrapbook sits at +7).
+    let photostrip = gtk::CssProvider::new();
+    photostrip.load_from_string(include_str!("components/photostrip.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &photostrip,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
+    );
+
     // Settings 2.0 (#284): window frame and Library Manager. Geometry over
     // theme layers; colours are named colours the themes set.
     let settings = gtk::CssProvider::new();

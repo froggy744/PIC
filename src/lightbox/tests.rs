@@ -288,6 +288,18 @@ mod viewer_presentation_tests {
     }
 
     #[test]
+    fn a_new_list_keeps_the_photo_or_moves_to_the_nearest_one() {
+        let old = [1, 2, 3, 4, 5];
+        assert_eq!(surviving_position(&old, 2, &[5, 4, 3, 2, 1]), Some(2));
+        assert_eq!(surviving_position(&old, 1, &[5, 4, 3, 2, 1]), Some(3));
+        // Photo 3 is gone: the next one still there, else the one before.
+        assert_eq!(surviving_position(&old, 2, &[1, 2, 5]), Some(2));
+        assert_eq!(surviving_position(&old, 2, &[1, 2]), Some(1));
+        assert_eq!(surviving_position(&old, 2, &[8, 9]), Some(0));
+        assert_eq!(surviving_position(&old, 2, &[]), None);
+    }
+
+    #[test]
     fn wheel_steps_accumulate_without_dispatching_intermediate_targets() {
         let mut wheel = WheelNavigationState::default();
         wheel.begin(1);

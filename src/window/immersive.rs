@@ -551,9 +551,11 @@ fn immersive_install_chrome_edge(
         );
         let (top_revealer, bottom_revealer) = (top_revealer.clone(), bottom_revealer.clone());
         let right_was_collapsed = right_was_collapsed.clone();
+        let sync_photostrip = sync_photostrip.clone();
         Rc::new(move || {
             let entering = !active.get();
             active.set(entering);
+            sync_photostrip();
             if entering {
                 right_was_collapsed.set(properties.is_collapsed());
 

@@ -28,6 +28,7 @@ mod photo_capabilities;
 mod photo_loading;
 mod photo_object;
 mod photo_texture;
+mod photostrip;
 mod platform;
 #[cfg(target_os = "linux")]
 mod private_nfs;

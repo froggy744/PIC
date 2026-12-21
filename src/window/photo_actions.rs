@@ -451,6 +451,24 @@ fn show_photo_context_menu(
     let selection_for_provider = selection_ids.clone();
     let selection_provider: Rc<dyn Fn() -> Vec<i64>> =
         Rc::new(move || selection_for_provider.clone());
+    // Over the viewer only: the strip belongs to it.
+    if host != gallery_host {
+        let photostrip = add_action(if crate::photostrip::enabled() {
+            "Hide Photostrip"
+        } else {
+            "Show Photostrip"
+        });
+        photostrip.set_tooltip_text(Some("Shift+T"));
+        let connection = context.connection.clone();
+        let dismiss = dismiss_menu.clone();
+        photostrip.connect_clicked(move |_| {
+            dismiss();
+            crate::photostrip::toggle(&connection.borrow());
+        });
+        let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        separator.add_css_class("photo-context-separator");
+        menu.append(&separator);
+    }
     let add_to_album = add_action("Add to Album");
     let album_scroll_y = context
         .gallery

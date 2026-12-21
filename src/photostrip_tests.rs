@@ -1,0 +1,60 @@
+use super::*;
+
+fn layout(ratios: &[f64]) -> StripLayout {
+    StripLayout::new(ratios.iter().copied())
+}
+
+#[test]
+fn thumbnails_keep_their_shape_and_never_overlap() {
+    let strip = layout(&[1.5, 0.75, 20.0]);
+    assert_eq!(
+        strip.cells,
+        [(8.0, 96.0), (110.0, 48.0), (164.0, MAX_WIDTH)]
+    );
+    assert_eq!(strip.total, 164.0 + MAX_WIDTH + PADDING);
+
+    // A photo wider than its cell is shown whole, not cropped.
+    let cell = graphene::Rect::new(0.0, 8.0, 256.0, 64.0);
+    let shown = contain(cell, 2000.0, 100.0);
+    assert_eq!((shown.width(), shown.height()), (256.0, 12.8));
+}
+
+#[test]
+fn a_click_finds_the_thumbnail_under_it() {
+    let strip = layout(&[1.5, 0.75]);
+    for (x, expected) in [
+        (0.0, None),
+        (8.0, Some(0)),
+        (103.9, Some(0)),
+        (105.0, None),
+        (110.0, Some(1)),
+        (157.9, Some(1)),
+        (160.0, None),
+    ] {
+        assert_eq!(strip.at(x), expected, "x={x}");
+    }
+    assert_eq!(layout(&[]).at(10.0), None);
+}
+
+#[test]
+fn only_the_thumbnails_on_screen_are_drawn() {
+    let strip = layout(&vec![1.0; 5000]);
+    let on_screen = strip.between(70_000.0, 71_000.0);
+    // Photo 999 still shows its last 2 px.
+    assert_eq!(on_screen, 999..1015);
+    assert_eq!(strip.between(0.0, 1_000_000.0), 0..5000);
+    assert!(layout(&[]).between(0.0, 1000.0).is_empty());
+}
+
+#[test]
+fn the_current_photo_lands_in_the_middle_within_the_ends() {
+    let strip = layout(&vec![1.0; 100]);
+    let page = 900.0;
+    assert_eq!(strip.scroll_to(0, page), 0.0);
+    assert_eq!(strip.cells[50].0 + 32.0 - strip.scroll_to(50, page), 450.0);
+    assert_eq!(strip.scroll_to(99, page), strip.total - page);
+    // Fewer photos than fit, one photo and none do not scroll.
+    assert_eq!(layout(&[1.0; 3]).scroll_to(2, page), 0.0);
+    assert_eq!(layout(&[1.0]).scroll_to(0, page), 0.0);
+    assert_eq!(layout(&[]).scroll_to(0, page), 0.0);
+}

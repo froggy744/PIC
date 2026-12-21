@@ -192,6 +192,10 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
         }
     }
 
+    if let Some(lightbox) = &lightbox {
+        lightbox.photos_updated();
+    }
+
     // Compare keeps its own photos: they stay when a rebuild drops them
     // from the gallery, and go only when they leave the library.
     if let Some(compare) = context.compare.upgrade() {

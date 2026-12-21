@@ -2507,6 +2507,23 @@ fn interface_page_with_corner_style(
         Some("Show moving dots while a photo loads."),
         Some(photo_loading.upcast_ref()),
     );
+    let photostrip = gtk::Switch::new();
+    photostrip.set_valign(gtk::Align::Center);
+    photostrip.set_active(crate::photostrip::saved(&connection.borrow()));
+    {
+        let connection = connection.clone();
+        photostrip.connect_active_notify(move |toggle| {
+            if let Err(error) = crate::photostrip::save(&connection.borrow(), toggle.is_active()) {
+                eprintln!("Could not save the photostrip setting: {error}");
+            }
+        });
+    }
+    append_row(
+        &effects_list,
+        "Photostrip",
+        Some("Show a row of thumbnails under the open photo (Shift+T)."),
+        Some(photostrip.upcast_ref()),
+    );
     content.append(&effects_list);
 
     let views_list = settings_list();

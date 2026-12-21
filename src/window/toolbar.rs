@@ -140,6 +140,7 @@
         let browser = date_browser_slot.clone();
         let sort_direction = sort.clone();
         let syncing = syncing_sort.clone();
+        let viewer_follows = viewer_follows_gallery.clone();
         button.connect_toggled(move |button| {
             if !button.is_active() || syncing.get() {
                 return;
@@ -150,6 +151,7 @@
                     sort_direction.set(value);
                     photo_sort::save_sort(&connection.borrow(), filter.get(), value);
                     browser.set_photo_sort(field, value.direction == SortDirection::Descending);
+                    viewer_follows();
                 }
                 return;
             }
@@ -168,6 +170,7 @@
             );
             photo_sort::save_sort(&connection.borrow(), filter.get(), value);
             refresh_grid(&connection, filter.get(), &search.borrow(), value, &gallery);
+            viewer_follows();
         });
     };
     connect_sort_field(&date_edited_sort, SortField::DateEdited);
@@ -189,6 +192,7 @@
         let front = front.clone();
         let browser = date_browser_slot.clone();
         let syncing = syncing_sort.clone();
+        let viewer_follows = viewer_follows_gallery.clone();
         button.connect_toggled(move |button| {
             if !button.is_active() || syncing.get() {
                 return;
@@ -210,12 +214,14 @@
                         browser.set_descending(direction == SortDirection::Descending);
                     } else {
                         browser.set_photo_sort(value.field, direction == SortDirection::Descending);
+                        viewer_follows();
                     }
                 }
                 return;
             }
             exit_browser();
             refresh_grid(&connection, filter.get(), &search.borrow(), value, &gallery);
+            viewer_follows();
         });
     };
     connect_sort_direction(&ascending_sort, SortDirection::Ascending);
@@ -431,6 +437,7 @@
         let search = search_text.clone();
         let sort = sort.clone();
         let gallery = gallery.clone();
+        let viewer_follows = viewer_follows_gallery.clone();
         button.connect_toggled(move |button| {
             if !button.is_active() {
                 return;
@@ -451,6 +458,7 @@
                 sort.get(),
                 &gallery,
             );
+            viewer_follows();
         });
     };
     for (value, button) in rating_checks.iter() {

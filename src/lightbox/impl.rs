@@ -1113,6 +1113,7 @@ impl Lightbox {
             key_navigation_ready,
             wheel_navigation,
             photo_changed,
+            photos_changed: RefCell::new(None),
             one_to_one_sync,
             zoom_sync,
             context_menu,
@@ -1152,6 +1153,21 @@ impl Lightbox {
 
     pub fn set_photo_changed_handler(&self, handler: impl Fn(PhotoObject) + 'static) {
         self.photo_changed.replace(Some(Box::new(handler)));
+    }
+
+    /// Called when the photos being browsed changed: a photo left them, or
+    /// [`Lightbox::photos_updated`] reported new facts. Opening and moving
+    /// to a photo call the photo changed handler instead.
+    pub fn set_photos_changed_handler(&self, handler: impl Fn() + 'static) {
+        self.photos_changed.replace(Some(Rc::new(handler)));
+    }
+
+    /// The photos' marks, edits or files changed.
+    pub fn photos_updated(&self) {
+        let handler = self.photos_changed.borrow().clone();
+        if let Some(handler) = handler {
+            handler();
+        }
     }
 
     pub fn set_one_to_one_sync_handler(&self, handler: impl Fn(bool) + 'static) {
@@ -1668,6 +1684,11 @@ impl Lightbox {
     /// The photos the viewer is browsing, in order.
     pub fn photos(&self) -> Vec<PhotoObject> {
         self.photos.borrow().clone()
+    }
+
+    /// The shown photo's place in [`Lightbox::photos`].
+    pub fn position(&self) -> usize {
+        self.index.get()
     }
 
     pub fn current_photo(&self) -> Option<PhotoObject> {
@@ -2300,12 +2321,22 @@ impl Lightbox {
             return;
         }
 
+        self.go_to(navigation_step(self.index.get(), direction, len));
+    }
+
+    /// Show the photo at `next`, as a step to it would. Replaces a photo
+    /// still loading.
+    pub fn go_to(&self, next: usize) {
         let current = self.index.get();
-        let next = navigation_step(current, direction, len);
-        if next == current {
+        if !self.root.is_visible()
+            || self.is_handing_off()
+            || next == current
+            || next >= self.photos.borrow().len()
+        {
             return;
         }
-
+        let direction = if next < current { -1 } else { 1 };
+        self.wheel_navigation.borrow_mut().cancel();
         self.key_navigation_ready.set(false);
         self.index.set(next);
         if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
@@ -2397,9 +2428,57 @@ impl Lightbox {
         // Removing a photo after the current one does not change what is on
         // screen. Only re-present when the displayed photo was removed.
         if removed_position != current || !self.root.is_visible() {
+            self.photos_updated();
             return;
         }
+        self.present_replacement(next);
+    }
 
+    /// The collection was sorted or filtered anew. The shown photo stays as
+    /// it is, zoom included, while it is still in `photos`; otherwise the
+    /// nearest remaining one is shown. Closes when nothing is left.
+    pub fn replace_photos(&self, mut photos: Vec<PhotoObject>) {
+        if !self.root.is_visible() || self.close_in_progress.get() || self.is_handing_off() {
+            return;
+        }
+        let ids = |photos: &[PhotoObject]| photos.iter().map(PhotoObject::id).collect::<Vec<_>>();
+        let next = surviving_position(
+            &ids(&self.photos.borrow()),
+            self.index.get(),
+            &ids(&photos),
+        );
+        let Some(next) = next else {
+            self.close();
+            return;
+        };
+        // The InfoBar and Properties hold the shown photo's object: keep it.
+        let shown = self.current_photo().filter(|shown| shown.id() == photos[next].id());
+        let stays = shown.is_some();
+        if let Some(shown) = shown {
+            photos[next] = shown;
+        }
+        self.photos.replace(photos);
+        self.index.set(next);
+        self.wheel_navigation.borrow_mut().cancel();
+        if stays {
+            self.photos_updated();
+        } else {
+            self.present_replacement(next);
+        }
+        // Its neighbours are other photos now.
+        schedule_lightbox_prefetch(
+            self.photos.clone(),
+            next,
+            1,
+            self.root.clone(),
+            self.pane.zoom.clone(),
+            self.pane.display_texture_cache.clone(),
+            self.pane.load_generation.clone(),
+        );
+    }
+
+    /// Show the photo at `next` in place of one that left the collection.
+    fn present_replacement(&self, next: usize) {
         self.set_zoom(0.0);
         self.pane.zoom_before_one_to_one.set(0.0);
         self.pane.one_to_one_active.set(false);

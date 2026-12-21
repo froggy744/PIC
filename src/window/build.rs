@@ -170,7 +170,10 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         connection.clone(),
         lightbox.clone(),
     );
+    let photostrip = viewer_photostrip::build(&lightbox, &connection);
+    let show_in_photostrip = viewer_photostrip::follow(&lightbox, &photostrip);
     lightbox.set_photo_changed_handler(move |photo| {
+        show_in_photostrip();
         // A photo opened from outside the library is not a gallery position
         // to return to, so it never becomes the session's activated photo.
         if !photo.is_outside_library() {
@@ -637,12 +640,30 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         gallery.enable_auto_default_zoom();
     }
 
+    // Called after a new sort or filter refreshed the gallery: an open
+    // viewer and its photostrip take over the gallery's new list.
+    let viewer_follows_gallery = {
+        let front = front.clone();
+        let photos = gallery.clone();
+        let building = gallery.clone();
+        viewer_photostrip::follow_gallery(
+            &lightbox,
+            move || front.current() == Front::Lightbox,
+            move || photos.photo_objects(),
+            move || {
+                PENDING_REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed) != 0
+                    || building.stream_building()
+            },
+        )
+    };
+
     {
         let connection = connection.clone();
         let filter = filter.clone();
         let search_text = search_text.clone();
         let sort = sort.clone();
         let gallery_for_pairs = gallery.clone();
+        let viewer_follows = viewer_follows_gallery.clone();
         gallery.set_raw_jpeg_mode_changed_handler(move |mode| {
             if let Err(error) =
                 crate::image_format::set_raw_jpeg_pair_mode(&connection.borrow(), mode)
@@ -658,6 +679,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 sort.get(),
                 &gallery_for_pairs,
             );
+            viewer_follows();
         });
     }
 
@@ -4949,6 +4971,16 @@ fn start_photo_export_single(
     // Keep the viewer's Properties panel above the lightbox itself. The
     // shared InfoBar routes toggles here while the lightbox is active.
     gallery_surface.add_overlay(&lightbox_properties_panel);
+    // The photostrip lies along the bottom of the viewer, which makes room
+    // for it; the gallery underneath keeps its size and scroll position.
+    gallery_surface.add_overlay(&photostrip.root);
+    let sync_photostrip = viewer_photostrip::present(
+        &window,
+        &lightbox,
+        &photostrip,
+        &lightbox_properties_panel,
+        &immersive_active,
+    );
     right_column.append(&right_header);
     right_column.append(&gallery_surface);
     // Allocate the toolbar outside the viewer. An overlay here made Fit

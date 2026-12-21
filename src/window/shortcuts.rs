@@ -27,6 +27,7 @@
     let collage_keys_for_keys = collage_keys_slot.clone();
     let help_keys_for_keys = help_keys_slot.clone();
     let filter_for_keys = filter.clone();
+    let connection_for_keys = connection.clone();
     let navigate_for_keys = library_navigation_slot.clone();
     // Keys and the mouse's Back/Forward buttons (issue #275) share this one
     // dispatcher, so mouse Back closes exactly what Escape closes. `button`
@@ -142,6 +143,10 @@
                 // Switch widget parenting after key dispatch; GTK may still
                 // be snapshotting the gallery during a capture-phase handler.
                 handled(toggle.map(|toggle| glib::idle_add_local_once(move || toggle())).is_some())
+            }
+            Command::TogglePhotostrip => {
+                crate::photostrip::toggle(&connection_for_keys.borrow());
+                glib::Propagation::Stop
             }
             Command::CollageUndo | Command::CollageRedo => {
                 // The collage editor carries these out; it fills the slot.

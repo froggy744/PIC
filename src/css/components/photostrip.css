@@ -1,0 +1,37 @@
+/* Photostrip: the row of thumbnails above the InfoBar while a photo is open.
+ * Its surface is the InfoBar's own (.photo-info-bar), so every theme's bar
+ * colour carries over; only the geometry is set here. */
+.photo-info-bar.photostrip {
+  min-height: 80px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-top: 1px solid alpha(currentColor, 0.18);
+  border-radius: 0;
+  box-shadow: none;
+}
+.photostrip scrolledwindow,
+.photostrip viewport { background: none; border: none; box-shadow: none; }
+/* The outline of the current photo. */
+.photostrip-track { color: @accent_bg_color; }
+/* A slim pill that fits the 8px under the thumbnails; the colours stay with
+ * the theme. The transparent border makes it easier to grab. */
+.photostrip scrollbar,
+.photostrip scrollbar > range > trough {
+  min-height: 8px;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+.photostrip scrollbar > range > trough > slider {
+  min-width: 40px;
+  min-height: 4px;
+  margin: 0;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  box-shadow: none;
+  outline: none;
+}

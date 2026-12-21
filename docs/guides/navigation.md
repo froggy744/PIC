@@ -36,6 +36,7 @@ The shared slider adapts to the viewer and editor when they are active. It is di
 - **Zoom slider, + / − or Ctrl + wheel:** zoom in or out.
 - **Click and drag:** pan when the photo is zoomed in.
 - **Esc or double-click:** close the viewer and return to the selection.
+- **Photostrip:** the row of thumbnails above the bottom bar shows the photos you are browsing. Click one to open it; the wheel over the strip, or its scrollbar, scrolls it without changing the photo. Changing the sort or a filter while a photo is open updates the strip and the arrow keys too; if the open photo no longer matches, the nearest one that does opens. **Shift+T**, the right-click menu or **Settings > Effects** hides it or brings it back. It is hidden in full screen and Immersive Mode.
 - **F11:** toggle full-screen window mode.
 
 A cached preview can appear first, followed by a higher-quality decode. Native image data is loaded when close inspection needs it. The window can show a viewer without being in full-screen mode.

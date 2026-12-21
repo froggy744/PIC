@@ -434,6 +434,19 @@ fn navigation_step(current: usize, direction: i32, len: usize) -> usize {
     }
 }
 
+/// Where the viewer stands after its photos changed from `old` to `new`:
+/// on the shown photo, or when that is gone on the nearest one still there
+/// (the following ones first). `None` when `new` is empty.
+fn surviving_position(old: &[i64], current: usize, new: &[i64]) -> Option<usize> {
+    let places: std::collections::HashMap<i64, usize> =
+        new.iter().enumerate().map(|(at, id)| (*id, at)).collect();
+    let (before, from) = old.split_at(current.min(old.len()));
+    from.iter()
+        .chain(before.iter().rev())
+        .find_map(|id| places.get(id).copied())
+        .or((!new.is_empty()).then_some(0))
+}
+
 pub struct Lightbox {
     pub root: gtk::Overlay,
     pane: ViewerPane,
@@ -446,6 +459,8 @@ pub struct Lightbox {
     key_navigation_ready: Rc<Cell<bool>>,
     wheel_navigation: Rc<RefCell<WheelNavigationState>>,
     photo_changed: PhotoChangedHandler,
+    // The photos being browsed, or facts about them, changed.
+    photos_changed: RefCell<Option<Rc<dyn Fn()>>>,
     // Keeps the toolbar 1:1 toggle in sync when the lightbox changes the mode
     // itself (for example Ctrl+wheel leaves 1:1 for a manual zoom).
     one_to_one_sync: OneToOneSyncHandler,

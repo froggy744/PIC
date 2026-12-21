@@ -455,8 +455,9 @@ button.properties-action {
     border-radius: 6px;
 }
 
-/* A photo is loading: four dots, a glow travelling round them. The shadow
-   keeps them readable over any photo, light or dark. */
+/* A photo is loading: four dots, a glow travelling round them, in the
+   theme's accent colour. The light rim and the shadow keep them readable over
+   any photo, whether the accent is light or dark. */
 .photo-loading.active {
   animation: photo-loading-in 150ms ease-out;
 }
@@ -464,8 +465,8 @@ button.properties-action {
   min-width: 16px;
   min-height: 16px;
   border-radius: 999px;
-  background-color: #ffffff;
-  box-shadow: 0 0 5px rgba(0, 0, 0, 0.55), 0 0 1px rgba(0, 0, 0, 0.6);
+  background-color: @accent_bg_color;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6), 0 0 6px 1px rgba(0, 0, 0, 0.6);
 }
 .photo-loading.active > .photo-loading-dot {
   animation: photo-loading-glow 1.2s ease-in-out infinite backwards;

@@ -77,8 +77,8 @@ mod tests {
         }
     }
 
-    /// The rendered dots, as the summed alpha of each in clockwise order.
-    fn dot_alphas(dots: &gtk::Grid, save_as: &str) -> [u64; 4] {
+    /// The dots as drawn, 36x36 premultiplied BGRA.
+    fn render(dots: &gtk::Grid, save_as: &str) -> Vec<u8> {
         let paintable = gtk::WidgetPaintable::new(Some(dots));
         let snapshot = gtk::Snapshot::new();
         paintable.snapshot(&snapshot, 36.0, 36.0);
@@ -94,6 +94,12 @@ mod tests {
         }
         let mut pixels = vec![0u8; 36 * 36 * 4];
         texture.download(&mut pixels, 36 * 4);
+        pixels
+    }
+
+    /// The summed alpha of each dot, in clockwise order.
+    fn dot_alphas(dots: &gtk::Grid, save_as: &str) -> [u64; 4] {
+        let pixels = render(dots, save_as);
         let mut sums = [0u64; 4];
         for (index, pixel) in pixels.chunks_exact(4).enumerate() {
             let dot = match (index % 36 >= 18, index / 36 >= 18) {
@@ -118,6 +124,13 @@ mod tests {
             &provider,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
+        let theme = gtk::CssProvider::new();
+        gtk::style_context_add_provider_for_display(
+            &gtk::gdk::Display::default().unwrap(),
+            &theme,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        );
+        theme.load_from_path("themes/Terminal/theme.css");
         gtk::Settings::default()
             .unwrap()
             .set_gtk_enable_animations(true);
@@ -138,6 +151,21 @@ mod tests {
             brightest.insert((0..4).max_by_key(|&dot| alphas[dot]).unwrap());
         }
         assert_eq!(brightest.len(), 4, "every dot takes its turn");
+
+        // At rest, a dot is the theme's accent colour.
+        dots.remove_css_class("active");
+        for (id, [red, green, blue]) in [
+            ("Terminal", [0x72, 0xe4, 0x98]),
+            ("darkroom", [0xe3, 0x9a, 0x3b]),
+            ("gallery-white", [0x1a, 0x1a, 0x1a]),
+            ("neomorphism", [0xc9, 0xd0, 0xd8]),
+        ] {
+            theme.load_from_path(format!("themes/{id}/theme.css"));
+            wait(100);
+            let pixels = render(&dots, &format!("theme-{id}.png"));
+            let centre = (8 * 36 + 8) * 4;
+            assert_eq!(pixels[centre..centre + 4], [blue, green, red, 255], "{id}");
+        }
 
         set_active(&dots, false);
         assert!(!dots.is_visible() && !dots.has_css_class("active"));

@@ -1749,6 +1749,8 @@ pub fn build(
                 syncing.set(true);
                 button.set_active(on);
                 syncing.set(false);
+                // Side by side already shows it.
+                button.set_sensitive(!original_pane.is_shown());
             }
             label.set_text(if on { "Original" } else { "Edited" });
             label.set_visible(on || original_pane.is_shown());
@@ -2367,6 +2369,8 @@ pub fn build(
         let original_pane = original_pane.clone();
         let session = session.clone();
         let active_rotation = active_rotation.clone();
+        let original_view = original_view.clone();
+        let queue_preview = queue_preview.clone();
         Rc::new(move || {
             let (Some(beside), Some(crop)) = (beside_button.upgrade(), crop_toggle.upgrade())
             else {
@@ -2378,6 +2382,13 @@ pub fn build(
                 &session.borrow().recipe,
                 active_rotation.get(),
             );
+            // The canvas beside the original is the edit.
+            if original_pane.is_shown() && original_view.borrow().is_on() {
+                original_view
+                    .borrow_mut()
+                    .set(false, &session.borrow().recipe);
+                queue_preview();
+            }
             sync_original();
         })
     };
@@ -4589,8 +4600,16 @@ mod panel_tests {
         };
 
         let full_width = scroll.width();
+        // Opened from the original, the right side is still the edit.
+        let original = toggle(&|button| {
+            button.icon_name().as_deref() == Some(crate::toolbar_action::icons::ORIGINAL)
+        });
+        original.set_active(true);
+        pump(500);
+        assert!(original.is_active());
         beside.set_active(true);
         pump(1500);
+        assert!(!original.is_active() && !original.is_sensitive());
         assert!(scroll.width() <= full_width / 2);
         assert!(same_place("at Fit") <= scroll.width() as f32);
         let small = pane.texture().unwrap();
@@ -4636,6 +4655,7 @@ mod panel_tests {
         assert_eq!(scroll.width(), full_width);
         assert!((editor.current_manual_zoom_scale() - 0.4).abs() < 0.001);
         assert!(pane.texture().is_none(), "its picture is released");
+        assert!(original.is_sensitive());
         assert_eq!(photo.edit_recipe(), recipe.encode());
         window.close();
         let _ = std::fs::remove_file(file);

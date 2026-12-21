@@ -502,6 +502,10 @@ fn set_raw_loading_spinner(root: &gtk::Overlay, spinning: bool) {
             if let Ok(spinner) = widget.downcast::<gtk::Spinner>() {
                 spinner.set_spinning(spinning);
                 spinner.set_visible(spinning);
+                if spinning {
+                    // Above the opening animation's picture, added after it.
+                    spinner.insert_before(root, None::<&gtk::Widget>);
+                }
             }
             return;
         }

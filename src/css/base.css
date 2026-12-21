@@ -454,3 +454,13 @@ button.properties-action {
     outline-offset: -2px;
     border-radius: 6px;
 }
+
+/* A photo is loading: readable over any photo, light or dark. */
+spinner.photo-loading {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 10px;
+  border-radius: 999px;
+  background-color: rgba(0, 0, 0, 0.6);
+  color: #ffffff;
+}

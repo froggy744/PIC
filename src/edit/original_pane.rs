@@ -70,6 +70,7 @@ impl OriginalPane {
         let label = canvas_label("Original");
         root.add_overlay(&label);
         let spinner = gtk::Spinner::new();
+        spinner.add_css_class("photo-loading");
         spinner.set_halign(gtk::Align::Center);
         spinner.set_valign(gtk::Align::Center);
         spinner.set_visible(false);

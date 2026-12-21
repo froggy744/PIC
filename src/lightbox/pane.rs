@@ -85,6 +85,7 @@ impl ViewerPane {
         let navigator = viewer_navigator(root, &picture, &picture_viewport, &photos, &index);
 
         let raw_loading_spinner = gtk::Spinner::new();
+        raw_loading_spinner.add_css_class("photo-loading");
         raw_loading_spinner.set_widget_name("lightbox-raw-loading-spinner");
         raw_loading_spinner.set_halign(gtk::Align::Center);
         raw_loading_spinner.set_valign(gtk::Align::Center);

@@ -874,6 +874,7 @@ pub fn build(
     }
 
     let busy = gtk::Spinner::new();
+    busy.add_css_class("photo-loading");
     busy.set_halign(gtk::Align::Center);
     busy.set_valign(gtk::Align::Center);
     busy.set_visible(false);

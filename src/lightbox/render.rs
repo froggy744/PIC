@@ -565,10 +565,17 @@ fn show_photo(
     if matches!(claim, ViewerRequestClaim::New) {
         start_viewer_request(key, request.clone());
     }
-    let waiting_for_raw_native = zoom.get() < 0.0
-        && crate::image_format::uses(path.as_str(), crate::image_format::DecoderKind::Raw);
-    if waiting_for_raw_native {
-        set_raw_loading_spinner(root, true);
+    let loading_raw =
+        crate::image_format::uses(path.as_str(), crate::image_format::DecoderKind::Raw);
+    // Not at once: a quick load must not flash a spinner while stepping.
+    let loaded = Rc::new(Cell::new(false));
+    if loading_raw {
+        let (root, generation, loaded) = (root.clone(), generation.clone(), loaded.clone());
+        glib::timeout_add_local_once(std::time::Duration::from_millis(200), move || {
+            if !loaded.get() && generation.get() == expected_generation && root.is_visible() {
+                set_raw_loading_spinner(&root, true);
+            }
+        });
     }
     *decode_cancel.borrow_mut() = Some(lease.clone());
 
@@ -585,6 +592,7 @@ fn show_photo(
     glib::MainContext::default().spawn_local(async move {
         let wait_started = std::time::Instant::now();
         let result = ViewerResultSlot::wait(request.result.clone()).await;
+        loaded.set(true);
         viewer_trace(format!(
             "result_wait lane=foreground elapsed_ms={:.3} uri={}",
             wait_started.elapsed().as_secs_f64() * 1000.0,
@@ -619,7 +627,7 @@ fn show_photo(
 
         match result {
             Ok(result) => {
-                if waiting_for_raw_native {
+                if loading_raw {
                     set_raw_loading_spinner(&root, false);
                 }
                 let display_started = std::time::Instant::now();
@@ -736,7 +744,7 @@ fn show_photo(
                 }
             }
             Err(_) => {
-                if waiting_for_raw_native {
+                if loading_raw {
                     set_raw_loading_spinner(&root, false);
                 }
                 show_offline_preview(

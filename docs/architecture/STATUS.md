@@ -26,7 +26,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 ## State (2026-12-21)
 
 - **v1.0.8 released 2026-12-20** (tag on `61e52df2`). `main` carries the development version 1.0.8.1 (`1.0.8+1` in Cargo), so test packages install over 1.0.8 and 1.0.9 installs over them.
-- **On `main` for the release after v1.0.8** (write-ups in [`STATUS-completed.md`](STATUS-completed.md), "On `main` after v1.0.8"): the update notice at the bell (2026-12-20; not yet tried in the running app) and the new RAW Auto with **Auto strength** (2026-12-21, `3791bece`; waiting for the owner's trial).
+- **On `main` for the release after v1.0.8** (write-ups in [`STATUS-completed.md`](STATUS-completed.md), "On `main` after v1.0.8"): the update notice at the bell (2026-12-20), the new RAW Auto with **Auto strength** (2026-12-21, `3791bece`; owner tried it: good), and Original view with side by side in Edit, the Compare zoom fix and the RAW loading circle (2026-12-21, `f2528769`..`b99527b8`; owner tried the first three).
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
 - **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for. Lifted once for the new RAW Auto; back in force since its merge.
 
@@ -69,15 +69,13 @@ None is started unless its row says so; each waits for the owner to ask for it b
 ## Open follow-ups (not release blockers)
 
 - **Updates (#309):** the notice is confirmed in the AppImage (test builds) and the `.rpm` (owner, 2026-12-20). Untested: AppManager, and the notice in the Flatpak, `.deb` and Arch packages. Test packages of an unreleased version must not use the coming release's number: `1.0.8-alpha` was packaged as `1.0.8-1`, so the real 1.0.8 did not count as newer.
-- **AppImage:** started from a terminal, the launcher's `grep` warns "libpcre2-8.so.0: no version information available". PIC starts normally.
-- **RAW Auto:** not measured: drag smoothness on the owner's screen, a 50-photo batch, night photos. Known: some indoor faces slightly too bright, noise in lifted very dark photos. Later, on request: richer skin, brighter greens. Details in [`RAW-AUTO.md`](../../scripts/raw-fixtures/RAW-AUTO.md).
+- **Original view and side by side (2026-12-21):** not checked: a RAW still on the old Legacy1 process. A click on Original while a large RAW is still loading does nothing.
+- **Offline photos (2026-12-21):** the reconnect fix (`b99527b8`) is covered by display tests, not by unplugging a real drive or share.
+- **RAW Auto:** only fix reported problems. Not measured: drag smoothness on the owner's screen, a 50-photo batch, night photos. Known: some indoor faces slightly too bright, noise in lifted very dark photos. Later, on request: richer skin, brighter greens. Details in [`RAW-AUTO.md`](../../scripts/raw-fixtures/RAW-AUTO.md).
 - **RAW (#282), open limitations** (debug build, 24 MP Z 5 NEF unless noted):
   - *Edited RAW at first Fit* develops (~0.8-1.1 s; 728 ms for a D800) where an unedited one shows the camera JPEG (~20 ms).
   - *Print* is still slow for large batches (53 NEFs ~37 s): the Scene2 "half" develop still demosaics the full sensor (`develop_sensor` ~970 ms). Open: a true half-size Scene2 develop (2×2 Bayer binning), or printing unedited RAWs from the camera JPEG (owner declined for now).
   - *Editor memory:* ~740 MiB RSS while open, up to ~1.1 GiB during slider drags, returned on close. Unexplained 4.5-9 MiB kept per editor session (possibly a GL context per filter tile).
-  - *1:1 rotation of an edited RAW:* ~1.3-1.6 s per click; left as is (owner).
-  - Deferred: trait consolidation (47 step 3 is in the table above).
-  - Scene2 stays the production RAW process; colour and tone experiments closed 2026-12-12 (owner).
   - *Parked photographic investigations* (owner, 2026-12-12; start only on request):
     - **Automatic exposure placement:** the 2.70× anchor cap (hit by 12 of 13 Stage 1.6 validation files), the p50/p85 luminance targets and composition sensitivity. Scene2's midtone error against camera JPEGs changes sign by scene, so a global tone change cannot fix it.
     - **Highlight treatment:** natural whites, colour and highlight separation without revealing sensor-clipping artifacts (the Nikon clipped-blue residual that Scene2's white blend hides; Stage 1.5/1.6).
@@ -87,9 +85,8 @@ None is started unless its row says so; each waits for the owner to ask for it b
 - **Scan job (79):** a real NAS import paused by a local import is not verified (no reachable share; covered with a fake source).
 - **Proposed, not started:** 101, one table for the Library Manager's commands; one rule for where a gallery destination lands, and one scroll rule for the folder tree (both from #310).
 - **Packaging (93-95):** compressed AppImage/Flatpak sizes after the icon and AppImage cuts, and an installed-tree comparison in isolated installs, not measured (needs a packaging run).
-- **Settings 2.0 (48):** Settings reopen memory is flat. Undecided: whether Library Manager and Settings window preferences should be app-wide instead of per library.
+- **Settings 2.0 (48):** undecided: whether Library Manager and Settings window preferences should be app-wide instead of per library.
 - **Activity (55-61):** library switching during a running scan has no automated test of the scan timer (checked by hand by the owner 2026-12-09); SMB/NFS/offline folder actions are unit-tested only. The scan view still emits `ShowProgress`, `StatusVisible` and `HideProgressAfter`, which the Activity button ignores.
-- **Albums (2026-12-13):** the album card menu has no Delete Album (Delete Albums… in the header covers it; the sidebar row menu has one).
 
 ## Marketing videos
 
@@ -120,4 +117,4 @@ Other checks:
 
 - `PIC_GUI_SUITE=browse-navigation scripts/test-gui.sh`: 5 of 16 checks fail (2026-12-10): Browse folder Home/End and Ctrl+Up/Down, Page Up/Down across folders, Photo Wall and Masonry folder Page Up/Down, Grid folder view switch (`saved=missing`). The owner checked this browsing by hand and it works; closed.
 - `cargo fmt --all -- --check` reports differences in 14 older files (2026-12-20). Keep new code formatted; do not reformat those files in passing.
-- Runtime noise, not bugs: transient `canvas=0x0` during collage init; obsolete lightbox decodes cancelled during fast scroll; RADV "not conformant" Vulkan warning on Fedora/AMD; build warnings from deprecated GTK APIs.
+- Runtime noise, not bugs: transient `canvas=0x0` during collage init; obsolete lightbox decodes cancelled during fast scroll; RADV "not conformant" Vulkan warning on Fedora/AMD; build warnings from deprecated GTK APIs; `grep: libpcre2-8.so.0: no version information available` when the AppImage is started from a terminal.

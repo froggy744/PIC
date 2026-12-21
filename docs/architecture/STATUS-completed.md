@@ -8,6 +8,24 @@ Contact sheet (owner feature request): a photographer's contact sheet of the sel
 
 State: saved for later (owner, 2026-12-14), not started. Open decisions: (1) entry point: a "Contact Sheet…" Info bar button beside Print (proposed), a layout inside the Print dialog, or another menu; (2) output: Print/PDF only, or also save pages as JPEG/PNG through the collage export encoder; (3) the caption fields. About half a day to a day.
 
+### On `main` after v1.0.8: Original view, side by side, Compare zoom, RAW loading circle, offline fix (2026-12-21)
+
+Owner requests, built on `feature/original-view`, merged into `main` by fast-forward (`f2528769`..`f6c26a08`, branch deleted), plus `b99527b8` on `main`.
+
+- **Original view** (`f2528769`): an Original button in Edit (hold, or click to keep) and in Compare (original left, edit right). Hides light, colour, filter, effects, text, overlays and drawings; crop, straighten and rotation stay; a RAW is the plain Scene2 develop. View only. Owner: `src/edit/original_view.rs`.
+- **Side by side in Edit** (`f2528769`, `db42dd58`): the pane has no zoom of its own; it draws where the canvas's photo lies, so Fit, zoom, 1:1 and pan cannot differ. Steps aside for Crop, turns Original off and disables its button. Owner: `src/edit/original_pane.rs`. The editor's zoom now keeps the photo's magnification when the canvas changes size.
+- **Compare zoom** (`4f682693`): the pane that follows a zoom drifted to the middle, because its position was set before its scroll range had grown. `apply_manual_zoom_scale` now publishes the range first for every zoom. Test `ctrl_wheel_keeps_both_sides_on_the_same_place` (real Ctrl+wheel).
+- **RAW loading circle** (`f6c26a08`): the viewer and Compare showed it for 1:1 loads only, under the opening animation. Now for any RAW load over 200 ms, larger, white on a dark disc (`spinner.photo-loading`), in Edit too.
+- **Offline photos** (`b99527b8`): a photo known to be offline was marked Missing without a look at the file when its folder was reachable again. The two offline display tests that failed since candidate 50 pass (one needed its expectation updated).
+- **Checked:** 1,545 regular tests before the loading circle, related modules after it; display tests on CPU and software OpenGL; the running app with a D850 NEF.
+
+### Settled notes moved from STATUS.md (2026-12-21)
+
+- **Albums (2026-12-13):** the album card menu has no Delete Album (Delete Albums… in the header covers it; the sidebar row menu has one).
+- *1:1 rotation of an edited RAW:* ~1.3-1.6 s per click; left as is (owner).
+- Scene2 stays the production RAW process; colour and tone experiments closed 2026-12-12 (owner).
+- RAW (#282), deferred: trait consolidation (47 step 3 is in the parked table of `STATUS.md`).
+
 ### On `main` after v1.0.8: new RAW Auto (2026-12-21) and update notice at the bell (2026-12-20)
 
 - **RAW Auto looks like the owner's Lightroom look** (owner request, 2026-12-21; the RAW freeze was lifted for this work only). Prototyped outside PIC in three rounds, then built on `feature/raw-auto-area-tone` and merged into `main` by fast-forward (`3791bece`, branch deleted). RAW Auto stores an area tone (recipe key `area`, written only when used) in place of global Fill, Shadows, Highlights and Whites; one **Auto strength** slider fades it. One area map per photo serves every output size; CPU and GPU compile the same formulas. Owner modules: `src/develop/area_tone.rs`, `src/develop/raw_auto.rs`. Lasting decisions: normal sliders stay at zero; no face detection and no new dependency; the pink-highlight fix uses real sensor clipping, not a brightness guess. Checks and limits: `scripts/raw-fixtures/RAW-AUTO.md`.

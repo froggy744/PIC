@@ -15,32 +15,49 @@
   font-weight: 600;
 }
 
-.compare-pane-header {
-  padding: 4px 10px;
-  min-height: 24px;
-  /* Room for the active underline without moving the header's content. */
+/* The caption is a tab: the active side's name is full strength over a
+ * short accent underline, the other is muted. */
+.compare-pane-caption {
+  padding: 4px 2px;
   box-shadow: inset 0 -2px transparent;
 }
 
-.compare-pane-role {
-  font-weight: 600;
-  opacity: 0.75;
-}
-
-/* File name and marks: smaller and muted, so the photos lead. */
 .compare-pane-title {
+  font-weight: 600;
+  opacity: 0.65;
+}
+
+.compare-pane-role {
   font-size: 0.9em;
-  font-weight: normal;
-  opacity: 0.7;
+  opacity: 0.6;
 }
 
-/* The active (current) pane: a light accent tint and underline on its
- * header only, never a frame around the photo. */
-.compare-pane.compare-pane-active .compare-pane-header {
-  background-color: alpha(@accent_bg_color, 0.10);
-  box-shadow: inset 0 -2px alpha(@accent_bg_color, 0.85);
+.compare-pane-active .compare-pane-caption {
+  box-shadow: inset 0 -2px @accent_bg_color;
 }
 
-.compare-pane.compare-pane-active .compare-pane-title {
-  opacity: 0.9;
+.compare-pane-active .compare-pane-title {
+  opacity: 1;
+}
+
+/* The pin that is not lit waits until the pointer or the keyboard is on it. */
+.compare-pin:not(:checked):not(:hover):not(:focus-visible) {
+  opacity: 0.4;
+}
+
+.compare-marks {
+  padding: 4px 0;
+}
+
+.compare-favourite {
+  margin-left: 8px;
+}
+
+.compare-mark:not(.marked):not(:hover):not(:focus-visible) {
+  opacity: 0.4;
+}
+
+/* The heart has no outline glyph: fainter, so it does not look set. */
+.compare-favourite:not(.marked):not(:hover):not(:focus-visible) {
+  opacity: 0.22;
 }

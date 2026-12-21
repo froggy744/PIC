@@ -3833,7 +3833,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let properties = properties.clone();
         let zoom_slider = zoom_slider.clone();
         let gallery = Rc::downgrade(&gallery);
+        let marks_for_compare = action_context.clone();
         compare.connect(CompareHooks {
+            mark: Box::new(move |photo, intent| {
+                photo_mark_commands::run(&marks_for_compare, intent, photo);
+            }),
             show_photo: Box::new(move |photo| {
                 info.show_lightbox_photo(photo);
                 properties.show_photo(PropertiesSurface::Lightbox, Some(photo));

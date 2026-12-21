@@ -1645,11 +1645,18 @@ impl Lightbox {
     /// Take `other`'s backdrop style (the theme engine styles the main
     /// viewer; Compare's panes follow it when they open).
     pub fn use_backdrop_of(&self, other: &Lightbox) {
+        other.style_as_backdrop(&self.backdrop);
+    }
+
+    /// Give `surface` this viewer's backdrop style, so a margin around the
+    /// viewer looks like part of it.
+    pub fn style_as_backdrop(&self, surface: &gtk::Box) {
+        surface.add_css_class("lightbox-backdrop");
         for class in ["standard-light", "standard-dark"] {
-            if other.backdrop.has_css_class(class) {
-                self.backdrop.add_css_class(class);
+            if self.backdrop.has_css_class(class) {
+                surface.add_css_class(class);
             } else {
-                self.backdrop.remove_css_class(class);
+                surface.remove_css_class(class);
             }
         }
     }

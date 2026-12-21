@@ -1390,7 +1390,6 @@ fn toolbar_actions_share_one_geometry() {
             .unwrap()
     };
     let promote = compare_control("Swap reference photo");
-    let compare = compare_control("Lock reference photo");
     let sync = compare_control("Sync zoom and pan");
     let done = compare_control("Back to gallery");
     shot("compare-header", &compare_bar);
@@ -1400,18 +1399,13 @@ fn toolbar_actions_share_one_geometry() {
             .find_map(|child| child.downcast::<gtk::Image>().ok())
             .unwrap()
     };
-    assert_eq!(
-        glyph(&compare).icon_name(),
-        info_compare.icon_name(),
-        "{theme}: Compare glyph should match the InfoBar"
-    );
     let pane_header = bar("compare-pane-header");
     let pin = descendants(&pane_header)
         .into_iter()
         .find_map(|widget| widget.downcast::<gtk::ToggleButton>().ok())
         .unwrap();
     let pin_widget = pin.upcast_ref::<gtk::Widget>();
-    for button in [&promote, &compare, &sync, &done, pin_widget] {
+    for button in [&promote, &sync, &done, pin_widget] {
         assert!(button.has_css_class(crate::toolbar_action::CLASS));
         let bounds = button.compute_bounds(&window).unwrap();
         assert_eq!(bounds.height(), 34.0, "{theme}: Compare control height");
@@ -1422,31 +1416,34 @@ fn toolbar_actions_share_one_geometry() {
         34.0,
         "{theme}: Pin width"
     );
-    for button in [&promote, &compare, &sync, pin_widget] {
+    for button in [&promote, &sync, pin_widget] {
         let icon = glyph(button);
         assert_symbolic(&icon.icon_name().unwrap());
         let glyph_width = icon.measure(gtk::Orientation::Horizontal, -1).1;
         assert_eq!(glyph_width, 16, "{theme}: Compare glyph width");
     }
-    for (left, right) in [(&promote, &compare), (&compare, &sync)] {
-        let a = left.compute_bounds(&compare_bar).unwrap();
-        let b = right.compute_bounds(&compare_bar).unwrap();
+    {
+        let a = promote.compute_bounds(&compare_bar).unwrap();
+        let b = sync.compute_bounds(&compare_bar).unwrap();
         assert_eq!(b.x() - a.x() - a.width(), 4.0, "{theme}: Compare gap");
         assert_eq!(a.y(), b.y(), "{theme}: Compare alignment");
+        let pin = pin_widget.compute_bounds(&compare_bar).unwrap();
+        assert_eq!(a.y(), pin.y(), "{theme}: Compare is one row");
     }
     assert!(!promote.is_sensitive(), "{theme}: Promote starts disabled");
-    compare
-        .downcast::<gtk::ToggleButton>()
-        .unwrap()
-        .set_active(true);
+    pin.set_active(true);
     sync.downcast::<gtk::ToggleButton>()
         .unwrap()
         .set_active(true);
     settle();
     assert!(promote.is_sensitive(), "{theme}: pin enables Promote");
-    assert!(pin.is_active(), "{theme}: Compare pins the active pane");
     shot("compare-header-active", &compare_bar);
     shot("compare-pin", &pane_header);
+    shot("compare-view", &bar("compare-view"));
+    eprintln!(
+        "{theme}: Compare bar minimum {} px",
+        compare_bar.measure(gtk::Orientation::Horizontal, -1).0
+    );
     done.downcast::<gtk::Button>().unwrap().emit_clicked();
     settle();
     assert!(!compare_bar.is_mapped(), "{theme}: Done closes Compare");

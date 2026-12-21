@@ -41,9 +41,6 @@ button.pic-toolbar-action.compare-action {
     padding: 0 8px;
     font-weight: 600;
 }
-button.pic-toolbar-action.compare-action:checked {
-    color: @accent_color;
-}
 button.pic-toolbar-action image,
 menubutton.pic-toolbar-action > button image {
     -gtk-icon-size: 16px;
@@ -63,6 +60,25 @@ menubutton.pic-toolbar-action > button:checked,
 menubutton.pic-toolbar-action > button:checked:hover {
     border-color: @pic_toolbar_checked_border;
     background: @pic_toolbar_checked_bg;
+}
+/* Compare Mode: a pressed action is neutral, and the lit pin is a glyph in
+ * the accent colour with no box, so blue only ever means "pinned" or
+ * "active". */
+button.pic-toolbar-action.compare-action:checked,
+button.pic-toolbar-action.compare-action:checked:hover {
+    border-color: transparent;
+    background: alpha(currentColor, 0.12);
+}
+button.pic-toolbar-action.compare-pin:checked,
+button.pic-toolbar-action.compare-pin:checked:hover {
+    border-color: transparent;
+    background: transparent;
+    color: @accent_color;
+}
+/* The stars and heart under a photo sit closer together than tools. */
+button.pic-toolbar-action.compare-mark {
+    min-width: 26px;
+    min-height: 28px;
 }
 /* A dot on Settings, or on the menu holding it, while a new PIC release has
  * not been looked at. */

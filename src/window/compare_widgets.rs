@@ -32,11 +32,15 @@ use super::compare_session::{
     PhotoId, Reload, Removal, Side, Version, ViewCommand, ViewReport, Zoom,
 };
 use super::key_dispatch::KeyCommand;
+use super::photo_marks::MarkIntent;
 use crate::lightbox::Lightbox;
 use crate::photo_object::PhotoObject;
 use crate::toolbar_action::{self, icons};
 
 const PANES: [Pane; 2] = [Pane::Reference, Pane::Candidate];
+
+/// The space around each photo, in the viewer's backdrop colour.
+const PHOTO_MARGIN: i32 = 12;
 
 /// Put `viewer` at `zoom` (callers guard against its own reports). A
 /// manual zoom is a multiple of this viewer's own Fit, so a synced photo of
@@ -72,19 +76,87 @@ pub(super) struct CompareHooks {
     pub(super) zoom_changed: Box<dyn Fn(f64, f64)>,
     /// The active pane entered or left 1:1.
     pub(super) one_to_one_changed: Box<dyn Fn(bool)>,
+    /// A star or the heart under `photo` was clicked.
+    pub(super) mark: Box<dyn Fn(&PhotoObject, MarkIntent)>,
     /// Compare closed: put the gallery back as it was.
     pub(super) restore: Box<dyn Fn(&GalleryReturn)>,
+}
+
+/// The stars and heart under one photo. They only show marks and report
+/// clicks; the mark command decides and writes.
+struct PaneMarks {
+    root: gtk::Box,
+    stars: [gtk::Button; 5],
+    favorite: gtk::Button,
+}
+
+impl PaneMarks {
+    fn new() -> Self {
+        let root = toolbar_action::row();
+        root.set_spacing(0);
+        root.set_halign(gtk::Align::Center);
+        root.add_css_class("compare-marks");
+        let button = |icon: &str, name: &str| {
+            let button = toolbar_action::icon(icon, name, name);
+            button.add_css_class("compare-mark");
+            // Keys stay with Compare after a click.
+            button.set_focus_on_click(false);
+            root.append(&button);
+            button
+        };
+        let stars = [1, 2, 3, 4, 5].map(|stars| {
+            let name = if stars == 1 {
+                "1 star".to_string()
+            } else {
+                format!("{stars} stars")
+            };
+            button(icons::UNRATED, &name)
+        });
+        let favorite = button(icons::FAVOURITE, "Favourite");
+        favorite.add_css_class("compare-favourite");
+        Self {
+            root,
+            stars,
+            favorite,
+        }
+    }
+
+    fn show(&self, rating: i32, favorite: bool) {
+        let mark = |button: &gtk::Button, on: bool| {
+            if on {
+                button.add_css_class("marked");
+            } else {
+                button.remove_css_class("marked");
+            }
+        };
+        for (star, value) in self.stars.iter().zip(1..) {
+            let on = rating >= value;
+            star.set_icon_name(if on { icons::RATED } else { icons::UNRATED });
+            mark(star, on);
+        }
+        mark(&self.favorite, favorite);
+        self.favorite.set_tooltip_text(Some(if favorite {
+            "Remove from Favourites"
+        } else {
+            "Add to Favourites"
+        }));
+    }
 }
 
 /// One side of Compare. The left side is index 0. Which pane (reference or
 /// candidate) a side shows depends on which side is pinned.
 struct PaneWidgets {
     column: gtk::Box,
+    /// This side's name, role and pin, in the bar.
+    header: gtk::Box,
     role: gtk::Label,
     title: gtk::Label,
     /// Pinned: this side keeps its photo while the other side is browsed.
     pin: gtk::ToggleButton,
+    /// The surface around the photo, styled as the viewer's backdrop.
+    mat: gtk::Box,
     viewer: Rc<Lightbox>,
+    marks: PaneMarks,
 }
 
 pub(super) struct CompareWidgets {
@@ -94,9 +166,6 @@ pub(super) struct CompareWidgets {
     promote: gtk::Button,
     /// Sync while browsing pairs; greyed out while pinned (a pin syncs).
     sync_button: gtk::ToggleButton,
-    /// Pins the current (active) side, or unpins; shows whether a side is
-    /// pinned.
-    compare_button: gtk::ToggleButton,
     /// Shows the active photo on both sides, original beside edited.
     original_button: gtk::ToggleButton,
     panes: [PaneWidgets; 2],
@@ -130,7 +199,6 @@ impl CompareWidgets {
         bar.add_css_class("toolbar");
         let position = gtk::Label::new(None);
         position.add_css_class("compare-position");
-        bar.set_start_widget(Some(&position));
         let actions = toolbar_action::row();
         let content = |icon: &str, label: &str| {
             let row = toolbar_action::row();
@@ -139,15 +207,9 @@ impl CompareWidgets {
             row
         };
         let promote = gtk::Button::builder()
-            .child(&content(icons::PROMOTE, "Promote"))
+            .child(&content(icons::PROMOTE, "Swap"))
             .tooltip_text(
                 "Swap reference photo (P)",
-            )
-            .build();
-        let compare_button = gtk::ToggleButton::builder()
-            .child(&content(icons::COMPARE, "Compare"))
-            .tooltip_text(
-                "Lock reference photo",
             )
             .build();
         let sync_button = gtk::ToggleButton::builder()
@@ -165,8 +227,7 @@ impl CompareWidgets {
             .tooltip_text("Back to gallery (Esc)")
             .build();
         for (button, label) in [
-            (promote.upcast_ref::<gtk::Widget>(), "Promote"),
-            (compare_button.upcast_ref(), "Compare"),
+            (promote.upcast_ref::<gtk::Widget>(), "Swap"),
             (sync_button.upcast_ref(), "Sync"),
             (original_button.upcast_ref(), "Original"),
             (done.upcast_ref(), "Done"),
@@ -175,11 +236,9 @@ impl CompareWidgets {
             button.add_css_class("compare-action");
         }
         actions.append(&promote);
-        actions.append(&compare_button);
         actions.append(&sync_button);
         actions.append(&original_button);
         bar.set_center_widget(Some(&actions));
-        bar.set_end_widget(Some(&done));
         root.append(&bar);
 
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -193,44 +252,71 @@ impl CompareWidgets {
             column.add_css_class("compare-pane");
             column.set_hexpand(true);
             column.set_vexpand(true);
+            // The side's place in the one bar: its name, role and pin.
             let header = toolbar_action::row();
             header.add_css_class("compare-pane-header");
+            header.set_hexpand(true);
+            header.set_halign(gtk::Align::Center);
+            let caption = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            caption.add_css_class("compare-pane-caption");
             let role = gtk::Label::new(Some(role_text));
             role.add_css_class("compare-pane-role");
+            role.set_ellipsize(gtk::pango::EllipsizeMode::End);
             let title = gtk::Label::new(None);
             title.add_css_class("compare-pane-title");
             title.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-            title.set_hexpand(true);
-            title.set_xalign(0.0);
             let pin = toolbar_action::toggle(
                 icons::PIN,
                 "Pin",
                 "Pin this photo",
             );
-            header.append(&role);
-            header.append(&title);
+            pin.add_css_class("compare-pin");
+            caption.append(&title);
+            caption.append(&role);
+            header.append(&caption);
             header.append(&pin);
-            column.append(&header);
+            let mat = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            mat.set_vexpand(true);
             let viewer = Rc::new(Lightbox::new());
             viewer.root.set_vexpand(true);
-            column.append(&viewer.root);
+            viewer.root.set_margin_top(PHOTO_MARGIN);
+            viewer.root.set_margin_bottom(PHOTO_MARGIN);
+            viewer.root.set_margin_start(PHOTO_MARGIN);
+            viewer.root.set_margin_end(PHOTO_MARGIN);
+            mat.append(&viewer.root);
+            column.append(&mat);
+            let marks = PaneMarks::new();
+            column.append(&marks.root);
             row.append(&column);
             PaneWidgets {
                 column,
+                header,
                 role,
                 title,
                 pin,
+                mat,
                 viewer,
+                marks,
             }
         };
         let panes = [make_pane("Reference"), make_pane("Candidate")];
+        // One row: position, left name, actions, right name, Done.
+        let start = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        start.set_hexpand(true);
+        start.append(&position);
+        start.append(&panes[0].header);
+        bar.set_start_widget(Some(&start));
+        let end = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        end.set_hexpand(true);
+        end.append(&panes[1].header);
+        end.append(&done);
+        bar.set_end_widget(Some(&end));
 
         let compare = Rc::new(Self {
             root,
             position,
             promote: promote.clone(),
             sync_button,
-            compare_button,
             original_button,
             panes,
             main_viewer: Rc::downgrade(main_viewer),
@@ -263,26 +349,6 @@ impl CompareWidgets {
             move |_| {
                 if let Some(compare) = weak.upgrade() {
                     compare.close();
-                }
-            }
-        });
-        self.compare_button.connect_toggled({
-            let weak = weak.clone();
-            move |button| {
-                let Some(compare) = weak.upgrade() else {
-                    return;
-                };
-                if compare.pin_syncing.get() {
-                    return;
-                }
-                // Through the side's pin, so the pin's own rules apply.
-                let pane = if button.is_active() {
-                    compare.session.borrow().active()
-                } else {
-                    Some(Pane::Reference)
-                };
-                if let Some(pane) = pane {
-                    compare.widgets(pane).pin.set_active(button.is_active());
                 }
             }
         });
@@ -389,6 +455,35 @@ impl CompareWidgets {
                 }
             });
             widgets.column.add_controller(press);
+            // So does a press on its name or pin, before the pin toggles.
+            let press = gtk::GestureClick::new();
+            press.set_button(0);
+            press.set_propagation_phase(gtk::PropagationPhase::Capture);
+            press.connect_pressed({
+                let weak = weak.clone();
+                move |_, _, _, _| {
+                    if let Some(compare) = weak.upgrade() {
+                        compare.set_active(compare.pane_at(index));
+                    }
+                }
+            });
+            widgets.header.add_controller(press);
+            for (star, value) in widgets.marks.stars.iter().zip(1..) {
+                let weak = weak.clone();
+                star.connect_clicked(move |_| {
+                    if let Some(compare) = weak.upgrade() {
+                        compare.mark(index, MarkIntent::ToggleRating(value));
+                    }
+                });
+            }
+            widgets.marks.favorite.connect_clicked({
+                let weak = weak.clone();
+                move |_| {
+                    if let Some(compare) = weak.upgrade() {
+                        compare.mark(index, MarkIntent::ToggleFavorite);
+                    }
+                }
+            });
             // Pinning the other side swaps the roles; a pinned side stays
             // pinned (one side is always pinned).
             widgets.pin.connect_toggled({
@@ -476,6 +571,16 @@ impl CompareWidgets {
             self.show_session_views();
         }
         self.write_headers();
+    }
+
+    /// A star or the heart under side `index`: that side becomes active and
+    /// its photo alone is marked.
+    fn mark(&self, index: usize, intent: MarkIntent) {
+        let pane = self.pane_at(index);
+        self.set_active(pane);
+        if let (Some(hooks), Some(photo)) = (self.hooks(), self.photo(pane)) {
+            (hooks.mark)(&photo, intent);
+        }
     }
 
     /// The Original button: the active photo original beside edited, or back
@@ -673,6 +778,7 @@ impl CompareWidgets {
         if let Some(main) = self.main_viewer.upgrade() {
             for pane in &self.panes {
                 pane.viewer.use_backdrop_of(&main);
+                main.style_as_backdrop(&pane.mat);
             }
         }
         // Each open starts with Sync off.
@@ -798,11 +904,13 @@ impl CompareWidgets {
             return;
         };
         for pane in PANES {
-            let column = &self.widgets(pane).column;
-            if pane == active {
-                column.add_css_class("compare-pane-active");
-            } else {
-                column.remove_css_class("compare-pane-active");
+            let widgets = self.widgets(pane);
+            for side in [&widgets.column, &widgets.header] {
+                if pane == active {
+                    side.add_css_class("compare-pane-active");
+                } else {
+                    side.remove_css_class("compare-pane-active");
+                }
             }
         }
         let Some(hooks) = self.hooks() else {
@@ -912,8 +1020,6 @@ impl CompareWidgets {
         self.promote.set_sensitive(layout.pinned);
         self.position.set_text(&layout.position);
         self.pin_syncing.set(true);
-        self.compare_button.set_active(layout.pinned);
-        self.compare_button.set_sensitive(!layout.original);
         self.sync_button.set_sensitive(!layout.original);
         self.original_button.set_active(layout.original);
         // The original of an offline photo cannot be drawn.
@@ -927,18 +1033,20 @@ impl CompareWidgets {
             .set_sensitive(layout.original || readable);
         for (widgets, side) in self.panes.iter().zip(&layout.sides) {
             widgets.column.set_visible(side.visible);
+            widgets.header.set_visible(side.visible);
             widgets.pin.set_active(side.pinned);
             widgets.pin.set_sensitive(!layout.original);
             let photo = self.photos.borrow().get(&side.photo).cloned();
-            let text = photo
-                .as_ref()
-                .map(|photo| header_text(&photo.filename(), photo.rating(), photo.favorite()))
-                .unwrap_or_default();
-            widgets.title.set_text(&text);
-            // The full name, for when the header ellipsises it.
+            if let Some(photo) = &photo {
+                widgets.marks.show(photo.rating(), photo.favorite());
+            }
             let name = photo.map(|photo| photo.filename());
+            widgets.title.set_text(name.as_deref().unwrap_or_default());
+            // The full name, for when the header ellipsises it.
             widgets.title.set_tooltip_text(name.as_deref());
             widgets.role.set_text(side.role);
+            // An empty role would push the name off centre.
+            widgets.role.set_visible(!side.role.is_empty());
         }
         self.pin_syncing.set(false);
     }
@@ -1248,20 +1356,6 @@ impl CompareWidgets {
     }
 }
 
-/// A pane header: the file name, then its stars and favourite heart.
-fn header_text(filename: &str, rating: i32, favorite: bool) -> String {
-    let stars = rating.clamp(0, 5) as usize;
-    let mut text = filename.to_string();
-    if stars > 0 {
-        text.push_str("   ");
-        text.push_str(&"★".repeat(stars));
-    }
-    if favorite {
-        text.push_str("   ♥");
-    }
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1319,6 +1413,7 @@ mod tests {
         window.set_child(Some(&surface));
         window.present();
 
+        let marked: Rc<RefCell<Vec<(i64, MarkIntent)>>> = Rc::default();
         let shown: Rc<RefCell<Vec<i64>>> = Rc::default();
         let restored: Rc<RefCell<Vec<GalleryReturn>>> = Rc::default();
         compare.connect(CompareHooks {
@@ -1328,6 +1423,10 @@ mod tests {
             }),
             zoom_changed: Box::new(|_, _| {}),
             one_to_one_changed: Box::new(|_| {}),
+            mark: Box::new({
+                let marked = marked.clone();
+                move |photo, intent| marked.borrow_mut().push((photo.id(), intent))
+            }),
             restore: Box::new({
                 let restored = restored.clone();
                 move |gallery| restored.borrow_mut().push(gallery.clone())
@@ -1352,7 +1451,7 @@ mod tests {
         assert!(front.gallery_covered());
         assert_eq!(last_shown(), 2, "the left photo is active and in front");
         assert_eq!(titles(), ["b.jpg".to_string(), "c.jpg".to_string()]);
-        assert_eq!(compare.position.text(), "Photos 2 and 3 of 4");
+        assert_eq!(compare.position.text(), "2 and 3 of 4");
         let roles = || [0, 1].map(|index| compare.panes[index].role.text().to_string());
         let pins = || [0, 1].map(|index| compare.panes[index].pin.is_active());
         assert_eq!(pins(), [false, false], "nothing starts pinned");
@@ -1371,11 +1470,34 @@ mod tests {
             "each pane holds its one photo",
         );
 
+        // A star or the heart acts on the photo above it, which becomes the
+        // active one; the row then shows the photo's own marks.
+        compare.panes[1].marks.stars[3].emit_clicked();
+        assert_eq!(last_shown(), 3);
+        compare.panes[0].marks.favorite.emit_clicked();
+        assert_eq!(last_shown(), 2);
+        assert_eq!(
+            *marked.borrow(),
+            [
+                (3, MarkIntent::ToggleRating(4)),
+                (2, MarkIntent::ToggleFavorite)
+            ]
+        );
+        let lit = |index: usize| {
+            let marks = &compare.panes[index].marks;
+            let stars = marks.stars.iter().filter(|star| star.has_css_class("marked"));
+            (stars.count(), marks.favorite.has_css_class("marked"))
+        };
+        photos[1].set_rating(3);
+        photos[1].set_favorite(true);
+        compare.marks_changed();
+        assert_eq!((lit(0), lit(1)), ((3, true), (0, false)));
+
         // Unpinned, Right and the wheel over either side move both photos
         // to the next pair; an odd end shows the last two.
         assert!(compare.run_key(KeyCommand::CompareCandidate(1)));
         assert_eq!(titles(), ["c.jpg".to_string(), "d.jpg".to_string()]);
-        assert_eq!(compare.position.text(), "Photos 3 and 4 of 4");
+        assert_eq!(compare.position.text(), "3 and 4 of 4");
         assert_eq!(
             compare.wheel_scrolled(1, -1.0, false, 1000),
             glib::Propagation::Stop
@@ -1397,12 +1519,12 @@ mod tests {
         compare.panes[0].pin.set_active(true);
         assert_eq!(pins(), [true, false]);
         assert_eq!(roles(), ["Reference".to_string(), "Candidate".to_string()]);
-        assert_eq!(compare.position.text(), "Candidate 1 of 3");
+        assert_eq!(compare.position.text(), "1 of 3");
         assert!(compare.run_key(KeyCommand::CompareCandidate(1)));
         assert_eq!(titles(), ["a.jpg".to_string(), "c.jpg".to_string()]);
         assert!(compare.run_key(KeyCommand::CompareCandidate(1)));
         assert_eq!(titles()[1], "d.jpg");
-        assert_eq!(compare.position.text(), "Candidate 3 of 3");
+        assert_eq!(compare.position.text(), "3 of 3");
         assert!(
             compare.run_key(KeyCommand::CompareCandidate(1)),
             "the end is still handled"
@@ -1474,9 +1596,8 @@ mod tests {
         assert_eq!(one_to_one(), [true, true], "pinned panes zoom together");
         zoom(1, false);
         assert_eq!(one_to_one(), [false, false], "both back to Fit");
-        // Unpinned, each pane zooms alone; the Compare toggle shows the pin.
+        // Unpinned, each pane zooms alone.
         compare.panes[0].pin.set_active(false);
-        assert!(!compare.compare_button.is_active());
         zoom(1, true);
         assert_eq!(one_to_one(), [false, true], "unpinned panes zoom alone");
         zoom(1, false);
@@ -1524,9 +1645,9 @@ mod tests {
         assert_eq!(one_to_one(), [false, false], "Sync off: no zoom");
         compare.double_clicked(1);
         assert_eq!(visible(), [true, true]);
-        // The Compare toggle pins the current side.
+        // Pin the left side again.
         compare.set_active(compare.pane_at(0));
-        compare.compare_button.set_active(true);
+        compare.panes[0].pin.set_active(true);
         assert_eq!(pins(), [true, false]);
         assert!(
             compare.sync_button.is_sensitive(),
@@ -1642,14 +1763,6 @@ mod tests {
         assert!(!compare.is_open());
         assert_eq!(restored.borrow().len(), restores);
         window.close();
-    }
-
-    #[test]
-    fn pane_headers_name_the_photo_and_its_marks() {
-        assert_eq!(header_text("a.jpg", 0, false), "a.jpg");
-        assert_eq!(header_text("a.jpg", 3, false), "a.jpg   ★★★");
-        assert_eq!(header_text("a.jpg", 0, true), "a.jpg   ♥");
-        assert_eq!(header_text("a.jpg", 9, true), "a.jpg   ★★★★★   ♥");
     }
 
     /// The Original button on real files: an edited JPEG differs left and

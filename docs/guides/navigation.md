@@ -55,8 +55,9 @@ Press **Shift+C** or click **Compare** in the bottom bar, in the gallery or in t
 Compare opens on two photos side by side, with nothing pinned.
 
 - **Mouse wheel or touchpad scroll over either photo, or Left / Right, while nothing is pinned:** both photos move together to the next pair (photos 1 and 2, then 3 and 4, and so on).
-- **Pin (top right of each photo):** keep that photo. Scrolling over the other photo, or Left / Right, then changes only the other side. Pin the other side to keep that photo instead; click the lit pin again to unpin and move in pairs again, carrying on from the photo you were browsing. **Ctrl + wheel** still zooms.
-- **P or Promote (while a photo is pinned):** the two photos swap places; the pinned photo moves to the browsing side.
+- **Pin (beside each file name):** keep that photo. Scrolling over the other photo, or Left / Right, then changes only the other side. Pin the other side to keep that photo instead; click the lit pin again to unpin and move in pairs again, carrying on from the photo you were browsing. **Ctrl + wheel** still zooms.
+- **P or Swap (while a photo is pinned):** the two photos swap places; the pinned photo moves to the browsing side.
+- **Stars and heart under each photo:** rate that photo or make it a favourite. Clicking the same star again clears the rating.
 - **Click a photo, or A:** make that side active. The bottom bar, Properties, ratings and favourites act on the active photo only.
 - **Space, the 1:1 control, the zoom slider or Ctrl + wheel:** zoom the active side. With **Sync** on (the default, **L** toggles it) both photos zoom and pan together, to the same place in each photo.
 - **Esc, Shift+C, Backspace or double-click:** close Compare and go back where it started, on the current photo (the side you last scrolled or clicked): to the photo viewer if Compare opened there, else to the gallery. With several photos selected, the gallery keeps that selection.

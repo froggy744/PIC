@@ -88,8 +88,8 @@ pub(super) struct CompareLayout {
     pub(super) sides: [SideLayout; 2],
     /// The side showing the active (current) pane.
     pub(super) active: Side,
-    /// "Photos 1 and 2 of 5", "Candidate 2 of 4" or, one pane alone,
-    /// "Photo 3 of 5".
+    /// "1 and 2 of 5", "2 of 4" or, one pane alone,
+    /// "3 of 5".
     pub(super) position: String,
     /// A side is pinned (the Compare toggle is on).
     pub(super) pinned: bool,
@@ -677,19 +677,19 @@ impl CompareSession {
             None => open.solo,
         };
         let position = match alone {
-            Some(solo) => format!("Photo {} of {}", open.index(open.photo(solo)) + 1, count),
+            Some(solo) => format!("{} of {}", open.index(open.photo(solo)) + 1, count),
             None if open.paired => {
                 let (reference, candidate) =
                     (open.index(open.reference), open.index(open.candidate()));
                 format!(
-                    "Photos {} and {} of {}",
+                    "{} and {} of {}",
                     reference.min(candidate) + 1,
                     reference.max(candidate) + 1,
                     count
                 )
             }
             None => format!(
-                "Candidate {} of {}",
+                "{} of {}",
                 open.position + 1,
                 open.candidates.len()
             ),
@@ -1895,7 +1895,7 @@ mod tests {
         assert!(session.layout().is_none(), "closed: nothing to show");
         session.open(&[1, 2, 3], Some(1), 0.0).unwrap();
         let layout = session.layout().unwrap();
-        assert_eq!(layout.position, "Photos 1 and 2 of 3");
+        assert_eq!(layout.position, "1 and 2 of 3");
         assert!(!layout.pinned);
         assert_eq!(layout.active, Side::Left);
         let [left, right] = layout.sides;
@@ -1921,7 +1921,7 @@ mod tests {
         );
         assert!(layout.sides[0].pinned && !layout.sides[1].pinned);
         assert!(layout.pinned);
-        assert_eq!(layout.position, "Candidate 1 of 2");
+        assert_eq!(layout.position, "1 of 2");
         session.unpin();
         // Pinning the right side: its photo becomes the reference on the right.
         session.show_pair(1, 2);
@@ -1985,7 +1985,7 @@ mod tests {
         session.open(&[1, 2, 3], Some(1), 0.0).unwrap();
         session.toggle_solo(Pane::Candidate);
         let layout = session.layout().unwrap();
-        assert_eq!(layout.position, "Photo 2 of 3");
+        assert_eq!(layout.position, "2 of 3");
         assert!(!layout.sides[0].visible && layout.sides[1].visible);
         assert_eq!(layout.active, Side::Right);
     }
@@ -2237,7 +2237,7 @@ mod tests {
         assert!(layout.original && !layout.pinned);
         assert_eq!(layout.sides.map(|side| side.photo), [2, 2]);
         assert_eq!(layout.sides.map(|side| side.role), ["Original", "Edited"]);
-        assert_eq!(layout.position, "Photo 2 of 3");
+        assert_eq!(layout.position, "2 of 3");
         assert_eq!(
             layout.sides.map(|side| session.version(side.pane)),
             [Version::Original, Version::Edited]

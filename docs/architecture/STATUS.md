@@ -23,13 +23,12 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 - **Merged:** set the state to `merged` and give the merge commit (or the commit range if it went straight to `main`), the owning modules, and any follow-up work that is still open.
 - **Owner rule added:** a merged candidate whose adapter must be the only writer of some widgets gets a rule in `scripts/check-presentation-owners.sh` in the same change.
 
-## State (2026-12-20)
+## State (2026-12-21)
 
 - **v1.0.8 released 2026-12-20** (tag on `61e52df2`). `main` carries the development version 1.0.8.1 (`1.0.8+1` in Cargo), so test packages install over 1.0.8 and 1.0.9 installs over them.
-- **On `main` for the release after v1.0.8: update notice at the bell** (owner request after #309, 2026-12-20). "Update available" beside the Activity bell, a dot on the bell, and a closable card with **Get it** at the top of its popover. Closing it clears the dot on Settings too, until the next release. Code: `src/window/operation_progress.rs`, `src/update_check/notice.rs`, `src/css/components/activity_popover.css`. Display test `a_new_release_is_shown_in_the_popover_until_it_is_closed`. Not yet tried in the running app.
-- **On `main` for the release after v1.0.8 (merged 2026-12-21, `3791bece`; owner request, the freeze was lifted for this work only): RAW Auto looks like the owner's Lightroom look.** RAW Auto stores an area tone (recipe key `area`) in place of global Fill, Shadows, Highlights and Whites, with one **Auto strength** slider. CPU and GPU share the formulas; one area map per photo serves every output size. Code: `src/develop/area_tone.rs`, `src/develop/raw_auto.rs`, `src/develop/scene2.frag`. The recorded RAW baseline is unchanged. Older PIC versions ignore the `area` key and show such a photo without it. Not measured: a 50-photo batch before and after. Left for later: richer skin, brighter greens.
+- **On `main` for the release after v1.0.8** (write-ups in [`STATUS-completed.md`](STATUS-completed.md), "On `main` after v1.0.8"): the update notice at the bell (2026-12-20; not yet tried in the running app) and the new RAW Auto with **Auto strength** (2026-12-21, `3791bece`; waiting for the owner's trial).
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
-- **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for.
+- **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for. Lifted once for the new RAW Auto; back in force since its merge.
 
 ## Parked candidates
 
@@ -71,12 +70,13 @@ None is started unless its row says so; each waits for the owner to ask for it b
 
 - **Updates (#309):** the notice is confirmed in the AppImage (test builds) and the `.rpm` (owner, 2026-12-20). Untested: AppManager, and the notice in the Flatpak, `.deb` and Arch packages. Test packages of an unreleased version must not use the coming release's number: `1.0.8-alpha` was packaged as `1.0.8-1`, so the real 1.0.8 did not count as newer.
 - **AppImage:** started from a terminal, the launcher's `grep` warns "libpcre2-8.so.0: no version information available". PIC starts normally.
+- **RAW Auto:** not measured: drag smoothness on the owner's screen, a 50-photo batch, night photos. Known: some indoor faces slightly too bright, noise in lifted very dark photos. Later, on request: richer skin, brighter greens. Details in [`RAW-AUTO.md`](../../scripts/raw-fixtures/RAW-AUTO.md).
 - **RAW (#282), open limitations** (debug build, 24 MP Z 5 NEF unless noted):
   - *Edited RAW at first Fit* develops (~0.8-1.1 s; 728 ms for a D800) where an unedited one shows the camera JPEG (~20 ms).
   - *Print* is still slow for large batches (53 NEFs ~37 s): the Scene2 "half" develop still demosaics the full sensor (`develop_sensor` ~970 ms). Open: a true half-size Scene2 develop (2×2 Bayer binning), or printing unedited RAWs from the camera JPEG (owner declined for now).
   - *Editor memory:* ~740 MiB RSS while open, up to ~1.1 GiB during slider drags, returned on close. Unexplained 4.5-9 MiB kept per editor session (possibly a GL context per filter tile).
   - *1:1 rotation of an edited RAW:* ~1.3-1.6 s per click; left as is (owner).
-  - Deferred: 47 step 3, trait consolidation.
+  - Deferred: trait consolidation (47 step 3 is in the table above).
   - Scene2 stays the production RAW process; colour and tone experiments closed 2026-12-12 (owner).
   - *Parked photographic investigations* (owner, 2026-12-12; start only on request):
     - **Automatic exposure placement:** the 2.70× anchor cap (hit by 12 of 13 Stage 1.6 validation files), the p50/p85 luminance targets and composition sensitivity. Scene2's midtone error against camera JPEGs changes sign by scene, so a global tone change cannot fix it.

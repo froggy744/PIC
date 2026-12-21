@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
-VERSIONS = ("scene2", "auto", "ev", "tone", "candidate", "finished")
+VERSIONS = ("scene2", "auto", "candidate", "finished")
 
 
 def measure(path, height_fraction):

@@ -8,6 +8,11 @@ Contact sheet (owner feature request): a photographer's contact sheet of the sel
 
 State: saved for later (owner, 2026-12-14), not started. Open decisions: (1) entry point: a "Contact Sheet…" Info bar button beside Print (proposed), a layout inside the Print dialog, or another menu; (2) output: Print/PDF only, or also save pages as JPEG/PNG through the collage export encoder; (3) the caption fields. About half a day to a day.
 
+### On `main` after v1.0.8: new RAW Auto (2026-12-21) and update notice at the bell (2026-12-20)
+
+- **RAW Auto looks like the owner's Lightroom look** (owner request, 2026-12-21; the RAW freeze was lifted for this work only). Prototyped outside PIC in three rounds, then built on `feature/raw-auto-area-tone` and merged into `main` by fast-forward (`3791bece`, branch deleted). RAW Auto stores an area tone (recipe key `area`, written only when used) in place of global Fill, Shadows, Highlights and Whites; one **Auto strength** slider fades it. One area map per photo serves every output size; CPU and GPU compile the same formulas. Owner modules: `src/develop/area_tone.rs`, `src/develop/raw_auto.rs`. Lasting decisions: normal sliders stay at zero; no face detection and no new dependency; the pink-highlight fix uses real sensor clipping, not a brightness guess. Checks and limits: `scripts/raw-fixtures/RAW-AUTO.md`.
+- **Update notice at the bell** (owner request after #309). "Update available" beside the Activity bell, a dot on the bell, and a closable card with **Get it** at the top of its popover. Closing it clears the dot on Settings too, until the next release. Code: `src/window/operation_progress.rs`, `src/update_check/notice.rs`, `src/css/components/activity_popover.css`. Display test `a_new_release_is_shown_in_the_popover_until_it_is_closed`. Not yet tried in the running app.
+
 ### Merged 2026-12-20 for 1.0.8: #310 folder focus and sidebar, #309 updates, #307 tone curves (main)
 
 Built on the development branch `v1.08` and merged into `main` by fast-forward on 2026-12-20; branch deleted. Released in v1.0.8 on 2026-12-20; the GitHub-built AppImage passed `check-appimage.sh --release --tag v1.0.8`, update information included.

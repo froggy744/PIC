@@ -1,40 +1,95 @@
-# RAW Auto diagnostic baseline (#282)
+# RAW Auto (#282, area tone since 2026-12-21)
 
-This ignored test measures source availability and captures the current CPU
-render for comparison. It makes no change to a library or to production defaults.
-Run from the repository root with a private UTF-8 file containing one absolute
-NEF path per line, in sample order. Use a fresh output directory beneath an
-existing private directory. Keep the paths, photos and reports out of Git.
+## What it does now
+
+In the editor, Quick Fixes → **RAW Auto** on an unedited RAW. It stores one
+**area tone** in the recipe and leaves every slider at zero, as one undo step.
+**Auto strength** (0–100 %, shown only with such an edit) fades all of it.
+For a selection, right-click → **RAW Auto**: edited photos, JPEGs, unsupported
+sensor data and missing originals are skipped; Activity shows progress and
+Stop; **Undo Last RAW Auto Batch** restores photos not changed since (kept in
+memory until the window closes). Auto Enhance is a separate control.
+
+Target: the owner's Lightroom look, which is not the Lightroom Auto button but
+the Adaptive Color profile with the same fixed sliders on every photo.
+
+- **Recipe:** `|area=1,strength,exposure,shadows,highlights,black,detail`,
+  written only when used. The leading 1 is the version; another version is
+  ignored. PIC 1.0.8 and older ignore the key and drop it when they save.
+- **Edits from the first RAW Auto** (v1.0.7.1 to v1.0.8) are ordinary slider
+  values and keep their look.
+- **Area map** (`AreaMap`, 752 cells on the long edge, one per developed
+  frame): log2 brightness smoothed by an edge-keeping guided filter, and where
+  the sensor's green clipped. Every output size samples the same map. It uses
+  the as-shot white and automatic anchor, so no slider rebuilds it.
+- **Choice** (`AreaTone::suggest`): exposure from the median area, Shadows
+  from the 8th percentile, Highlights from the 96th, black point from the
+  darkest 0.5 %. High ISO (640 to 8000) lowers the lift and removes the detail
+  gain. A frame without tonal range is skipped, as before.
+- **Render** (`shade_area`, before the Scene2 look): clipped pink highlights
+  to neutral, lift and pull by area, look, black point, vibrance that spares
+  warm colours, then colour in OKLCh: vivid warm hues get the camera's hue
+  back (the look bends orange towards red) and a small table shifts hue,
+  chroma and lightness. Skin tones are changed least.
+- **CPU and GPU** compile the same functions (`look::shared_with_glsl!`).
+
+Code: `src/develop/area_tone.rs`, `raw_auto.rs`, `scene2.frag`; upload in
+`src/edit/live_gpu.rs` (`render_raw`).
+
+### Checks, 2026-12-21
+
+| Check | Result |
+|---|---|
+| Recorded RAW baseline | unchanged |
+| Against the prototype, 21 Walk photos | mean 0.0–0.3 of 255 levels, p99 1 level |
+| GPU against CPU (synthetic frame) | max 1 level, all cases |
+| Editor against export | identical on one Z 5 NEF |
+| Batch: Stop, skip, guarded undo, same as editor | passed on two Z 5 NEFs |
+| Colour error to Lightroom, 8 fresh photos (prototype) | 0.97; first RAW Auto 1.44 |
+| Full-size CPU render, 24 MP, debug build | about 1–2 s; without area tone 0.3–0.8 s |
+| Choosing the values, once developed | about 0.05–0.3 s |
+
+Not measured: a 50-photo batch before and after, drag smoothness on the
+owner's screen, true night photos. Known: some indoor faces come out slightly
+too bright; lifting very dark photos shows noise. Later, if asked: richer
+skin, brighter greens.
+
+## Reproduce the comparison
+
+Use a local CSV with columns `id,split,raw,finished` in capture order. IDs
+start at 1. Supply absolute paths; keep photos, paths and reports out of Git.
+Make the newline-delimited input from the raw column and use a new output
+path. `--height-fraction` leaves out a printed banner (0.84 for one event).
 
 ```sh
-export PIC_RAW_BASELINE_INPUT="$PWD/reports/raw-auto/stage1/inputs.txt"
-export PIC_RAW_BASELINE_OUTPUT="$PWD/reports/raw-auto/stage1/render"
-xvfb-run -a -s "-screen 0 1920x1080x24" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 GSK_RENDERER=cairo cargo test --locked raw_auto_event_baseline -- --ignored --test-threads=1
+export PIC_RAW_BASELINE_INPUT="$PWD/reports/raw-auto/inputs.txt"
+export PIC_RAW_BASELINE_OUTPUT="$PWD/reports/raw-auto/new-capture"
+export PIC_TEST_EDIT_REFERENCE="$(head -1 "$PIC_RAW_BASELINE_INPUT")"
+cargo test --locked develop:: -- --test-threads=1
+for t in raw_auto_editor_and_batch_agree raw_auto_native_export_matches_editor \
+  raw_display_stages_match_the_cpu_float_pipeline raw_auto_comparison; do
+  xvfb-run -a -s "-screen 0 1920x1080x24" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 GSK_RENDERER=cairo cargo test --locked $t -- --ignored --test-threads=1
+done
+python3 scripts/raw-fixtures/raw-auto.py reports/raw-auto/pairs.csv "$PIC_RAW_BASELINE_OUTPUT" reports/raw-auto/new-scores.csv
 ```
 
-- The one-based input line number identifies each capture. The headerless
-  `sources.csv` records the ID and either `sensor` or `fallback`. Check its
-  length against the manifest and require a passing test. Errors stop capture.
-- For sensor input, PIC develops a half-size oriented Scene2 float frame and
-  applies the default and Auto Enhance display recipes to the same pixels.
-  Compare `N-scene2.png` and `N-auto.png`. This isolates the display correction.
-- If Scene2 is unavailable, the test requires the actual Auto Enhance export
-  to report camera JPEG fallback. Only `N-auto.png` is written. Do not count
-  this as a Scene2 result. Missing sensor output is a coverage gap.
-- Extract each embedded JPEG separately with ExifTool (`-b -JpgFromRaw`).
-  Compare capture times, orientation and framing with the finished JPG.
-  Record the compression, editor and any available processing metadata.
-  Export software alone cannot identify the use of Lightroom Auto.
-- Reserve a complete event before comparisons. Keep validation sheets and
-  scores separate from development. Compare sRGB previews at a common size.
-  Record display luma p05/p50/p95, p95−p05 contrast, channel clipping, channel
-  differences and saturation. Treat these as screening measurements. Review
-  faces, fabric and highlights visually before changing any rendering policy.
+`raw_auto_comparison` writes, per photo, the recipe and the pictures `scene2`
+(unedited), `auto` (Auto Enhance) and `candidate` (RAW Auto) from 4×4 block
+means, and prints the timings. The score compares global brightness and
+saturation at 900 px. It cannot see area tone or hue: on unseen photos the
+prototype scored 13.3 against 12.0 for the first RAW Auto, with visibly better
+skies. Judge by the pictures.
 
-This protocol does not measure native-resolution detail, GPU parity, batch
-performance or the percentage of photographs a photographer would accept.
+## History: the first RAW Auto (2026-12-16 to 2026-12-21, replaced)
 
-## 2026-12-16 pilot on e7347984
+It set the ordinary global sliders. Kept as the record of its validation.
+
+### 2026-12-16 pilot on e7347984
+
+Captured with the ignored test `raw_auto_event_baseline` (same input and output
+variables). It writes `sources.csv` (`sensor` or `fallback` per photo) and the
+Scene2 and Auto Enhance pictures. A photo without sensor support exports its
+camera JPEG: a coverage gap, not a Scene2 result.
 
 Forty local pairs across three events matched by capture timestamp and image
 features. All JPGs identify Lightroom Classic 16.0. The editing sequence is
@@ -71,21 +126,7 @@ cannot diagnose sensor clipping. Camera models and compression are confounded.
   if the codec remains unavailable. No slider tuning or parity claim follows
   from this diagnostic.
 
-## Stages 2–5 · RAW Auto
-
-In the editor open Quick Fixes and choose **RAW Auto** on an unedited RAW.
-The command sets ordinary sliders in one undo step. Adjust them before Done.
-The button is disabled while analysis runs and after making edits. Reset or
-undo to the original to enable it again. Auto Enhance remains a separate
-control. New Auto Enhance edits can recover backlit shadows. Saved edits
-without the new process marker keep their previous appearance.
-
-For a selection, right-click and choose **RAW Auto**. Existing edits, JPEGs,
-unsupported sensor data and unavailable originals are skipped. Check Activity
-for progress and per-file outcomes. Stop leaves committed changes intact.
-**Undo Last RAW Auto Batch** is available in the photo menu for the last
-successful batch in this window, while using the same library. It skips
-later edits. The undo list is in memory and is lost on closing the window.
+### How it worked
 
 - Stage 2 measures an evenly spaced grid of up to 128 × 96 camera samples
   under the as-shot profile and the existing exposure anchor. It estimates
@@ -103,39 +144,6 @@ later edits. The undo list is in memory and is lost on closing the window.
   one file at a time. Measuring fewer pixels does not avoid full sensor
   decode. Recheck file identity after analysis and guard database writes
   against concurrent edits, rescans, renamed and trashed files.
-
-## Stage 6 · Reproduce the comparison
-
-Use a local CSV with columns `id,split,raw,finished` in capture order.
-IDs start at 1. Supply absolute paths and keep paired exports outside Git.
-Create the newline-delimited input from the raw column. Use a new output
-path. The sample-specific 0.84 fraction excludes a printed event banner.
-Use 1.0 for images without a banner. The scoring script uses the existing
-diagnostic Python environment with NumPy and Pillow.
-
-```sh
-export PIC_RAW_BASELINE_INPUT="$PWD/reports/raw-auto/z5/protected.txt"
-export PIC_RAW_BASELINE_OUTPUT="$PWD/reports/raw-auto/z5/new-capture"
-export PIC_TEST_EDIT_REFERENCE="$(head -1 "$PIC_RAW_BASELINE_INPUT")"
-cargo test --locked raw_auto -- --test-threads=1
-xvfb-run -a -s "-screen 0 1920x1080x24" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 GSK_RENDERER=cairo cargo test --locked raw_auto_editor_and_batch_agree -- --ignored --test-threads=1
-xvfb-run -a -s "-screen 0 1920x1080x24" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 GSK_RENDERER=cairo cargo test --locked raw_auto_native_export_matches_editor -- --ignored --test-threads=1
-xvfb-run -a -s "-screen 0 1920x1080x24" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 GSK_RENDERER=cairo cargo test --locked raw_display_stages_match_the_cpu_float_pipeline -- --ignored --test-threads=1
-xvfb-run -a -s "-screen 0 1920x1080x24" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 GSK_RENDERER=cairo cargo test --locked raw_auto_comparison -- --ignored --test-threads=1
-python3 scripts/raw-fixtures/raw-auto.py reports/raw-auto/z5/protected.csv "$PIC_RAW_BASELINE_OUTPUT" reports/raw-auto/z5/new-scores.csv --height-fraction 0.84
-```
-
-The comparison develops each sensor frame once and renders four-pixel-wide
-block averages, then applies the display stages through `apply_recipe`. It
-writes the proposed Recipe plus Scene2, Auto Enhance, exposure-only, tone
-without vibrance and full RAW Auto images. Score on 900 px long-edge previews.
-This is separate from the native-size editor/export pixel test.
-
-For each photo, compare absolute errors to the finished JPG. Give p05,
-p50 and p95 display luma weights of 0.2, 0.4 and 0.2. Give mean HSV saturation
-on a 0–255 scale weight 0.2. Lower scores mean closer global distributions.
-Report near-clipping and channel differences separately. Neither the score
-nor visual inspection of previews can determine acceptance by the photographer.
 
 ### Validation design · 2026-12-16
 
@@ -189,9 +197,9 @@ Stop, guarded undo and matching editor/selection recipes. These scores
 predate the Stage 6.1 refinements. Scene2 defaults, automatic import and
 Nikon HE★ compatibility remain unchanged.
 
-## Stages 6.1–6.3 · Follow-up checks on 40100b63
+### Stages 6.1–6.3 · Follow-up checks on 40100b63
 
-### Photographic refinement
+#### Photographic refinement
 
 Compared 13 D300S and D800 NEFs with e4e6a5e5 at quarter resolution.
 The set included backlight, flash, indoor groups and ISO 3200 portraits.
@@ -207,7 +215,7 @@ On six Z5 development pairs, RAW Auto scored closer to the finished JPEG
 than Scene2 and Auto Enhance on all six. These examples informed development.
 Photographer acceptance and equivalence to Lightroom Auto remain open.
 
-### Batch reliability
+#### Batch reliability
 
 A temporary GTK test used a fresh SQLite catalogue under Xvfb. The 50 local
 Z5 files took 34.3 seconds including Stop and catalogue reopen. The 50 D800
@@ -221,7 +229,7 @@ the result. Source file sizes and modification times were unchanged.
 Peak process RSS was 1,167 MiB. The longest main-loop iteration was 22.3 ms
 with a 16 ms timer. The test omitted a populated gallery and crash recovery.
 
-### Live preview
+#### Live preview
 
 PIC reported hardware OpenGL 4.6 through Mesa 26.2.8 Zink over RADV on a
 Radeon RX 9070 XT under Xvfb. A temporary probe used one full camera frame

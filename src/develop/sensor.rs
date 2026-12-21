@@ -13,6 +13,7 @@ use rawler::imgop::sensor::SensorType;
 use rawler::rawimage::{RawImageData, RawPhotometricInterpretation};
 use rayon::prelude::*;
 
+use super::area_tone::AreaMap;
 use super::highlights;
 use super::profile::{neutral_from_wb, CameraProfile};
 
@@ -34,8 +35,13 @@ pub(crate) struct CameraImage {
     /// rows in proportion: the same picture at any develop size, so the
     /// automatic exposure does not depend on the size developed.
     pub(super) summary: Vec<[f32; 3]>,
+    /// ISO the photo was taken at; [`BASE_ISO`] when the file has none.
+    pub(super) iso: f32,
+    /// Built on first use ([`CameraImage::area_map`]).
+    pub(super) area: std::sync::OnceLock<AreaMap>,
 }
 
+pub(super) const BASE_ISO: f32 = 100.0;
 pub(super) const SUMMARY_COLUMNS: usize = 96;
 
 /// Block means over a [`SUMMARY_COLUMNS`]-wide grid.
@@ -68,6 +74,16 @@ fn summarise(pixels: &[[f32; 3]], width: usize, height: usize) -> Vec<[f32; 3]> 
 }
 
 impl CameraImage {
+    /// The photo's area brightness, built once per frame. Built outside the
+    /// lock: a Rayon worker waiting for it could deadlock the build, so two
+    /// first users may both build the same map.
+    pub(crate) fn area_map(&self) -> Result<&AreaMap> {
+        if self.area.get().is_none() {
+            let _ = self.area.set(AreaMap::build(self)?);
+        }
+        self.area.get().context("area map")
+    }
+
     pub(super) fn bytes(&self) -> usize {
         (self.pixels.len() + self.summary.len()) * std::mem::size_of::<[f32; 3]>()
     }
@@ -205,6 +221,8 @@ pub(super) fn develop_camera(
         as_shot_neutral,
         profile,
         reconstructed,
+        iso: BASE_ISO,
+        area: Default::default(),
     })
 }
 

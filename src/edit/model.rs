@@ -983,6 +983,10 @@ pub fn paste_all(destination: &str, clipboard: &str, destination_is_raw: bool) -
     } else {
         crate::develop::RawProcess::FOR_NEW_EDITS
     };
+    if !destination_is_raw {
+        // Only a RAW photo has the stage that draws it.
+        pasted.area_tone = None;
+    }
     pasted.encode()
 }
 
@@ -1040,6 +1044,9 @@ pub struct EditRecipe {
     /// are RAW-stage settings, never also applied to the developed pixels
     /// (see [`EditRecipe::display_stage`]). Meaningless for other formats.
     pub raw_process: crate::develop::RawProcess,
+    /// Area tone chosen by RAW Auto; `None` for every other edit. A RAW-stage
+    /// setting of Scene2, stored only when present.
+    pub area_tone: Option<crate::develop::AreaTone>,
 }
 
 impl Default for EditRecipe {
@@ -1077,6 +1084,7 @@ impl Default for EditRecipe {
             text_layers: Vec::new(),
             drawings: Vec::new(),
             raw_process: crate::develop::RawProcess::FOR_NEW_EDITS,
+            area_tone: None,
         }
     }
 }
@@ -1142,6 +1150,7 @@ impl EditRecipe {
                 "ov" => recipe.overlays = decode_overlays(value),
                 "tl" => recipe.text_layers = decode_text_layers(value),
                 "dr" => recipe.drawings = decode_draw(value),
+                "area" => recipe.area_tone = crate::develop::AreaTone::decode(value),
                 "rawproc" => {
                     if let Some(process) = crate::develop::RawProcess::from_key(value) {
                         recipe.raw_process = process;
@@ -1233,6 +1242,10 @@ impl EditRecipe {
             encoded.push_str("|rawproc=");
             encoded.push_str(key);
         }
+        if let Some(area) = &self.area_tone {
+            encoded.push_str("|area=");
+            encoded.push_str(&area.encode());
+        }
         encoded
     }
 
@@ -1247,6 +1260,7 @@ impl EditRecipe {
             recipe.temperature = 0.0;
             recipe.tint = 0.0;
             recipe.highlights = recipe.highlights.max(0.0);
+            recipe.area_tone = None;
         }
         recipe
     }
@@ -1263,6 +1277,7 @@ impl EditRecipe {
                 temperature: self.temperature,
                 tint: self.tint,
                 recovery: (-self.highlights).max(0.0),
+                area: self.area_tone,
             }
         })
     }
@@ -2086,6 +2101,35 @@ mod tests {
             EditRecipe::decode(&bare.encode()).raw_process,
             RawProcess::Scene2
         );
+    }
+
+    #[test]
+    fn an_area_tone_is_stored_only_when_used_and_stays_in_the_raw_stage() {
+        let plain = EditRecipe {
+            exposure: 0.5,
+            ..EditRecipe::default()
+        };
+        assert!(!plain.encode().contains("area="));
+        let recipe = EditRecipe {
+            area_tone: crate::develop::AreaTone::decode("1,0.8,0.25,1.1,0.9,0.03,0.12"),
+            ..EditRecipe::default()
+        };
+        assert!(recipe.area_tone.is_some() && !recipe.is_default());
+        assert_eq!(EditRecipe::decode(&recipe.encode()), recipe);
+        assert_eq!(recipe.scene2_settings(true).unwrap().area, recipe.area_tone);
+        assert_eq!(recipe.display_stage().area_tone, None);
+        // A JPEG has no RAW stage to draw it: pasting leaves it unedited.
+        assert_eq!(paste_all("", &recipe.encode(), false), "");
+        assert_eq!(paste_all("", &recipe.encode(), true), recipe.encode());
+        // Damaged values and a later version are ignored, not guessed.
+        for value in [
+            "",
+            "1,0.8",
+            "1,0.8,nan,1,1,0,0",
+            "2,0.8,0.25,1.1,0.9,0.03,0.12",
+        ] {
+            assert_eq!(crate::develop::AreaTone::decode(value), None, "{value}");
+        }
     }
 
     #[test]

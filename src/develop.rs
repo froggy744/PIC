@@ -4,6 +4,7 @@
 //! Legacy1 preserves the historical Nikon renderer and its integer output.
 //! Scene2 develops cached camera RGB into sRGB-encoded float pixels.
 
+mod area_tone;
 mod cache;
 mod frame;
 mod highlights;
@@ -14,6 +15,7 @@ mod profile;
 pub(crate) mod raw_auto;
 mod sensor;
 
+pub use area_tone::AreaTone;
 pub use sensor::UnsupportedLayout;
 
 /// How a RAW photo's sensor data becomes pixels; stored in its recipe
@@ -92,6 +94,8 @@ pub struct Scene2Settings {
     pub tint: f32,
     /// Highlight recovery, 0..=1.
     pub recovery: f32,
+    /// Area tone chosen for this photo; `None` renders without that stage.
+    pub area: Option<AreaTone>,
 }
 
 impl Scene2Settings {
@@ -103,6 +107,7 @@ impl Scene2Settings {
                 tint: self.tint,
             },
             recovery: self.recovery,
+            area: self.area,
         }
     }
 }
@@ -142,16 +147,24 @@ fn camera_frame(
         intent,
         || {
             let source = raw_source(path)?;
-            let raw =
+            let (raw, iso) =
                 crate::thumbnail::rawler_decode(&path.to_string_lossy(), "scene2_sensor", || {
                     let decoder = rawler::get_decoder(&source)?;
-                    Ok(decoder.raw_image(
-                        &source,
-                        &rawler::decoders::RawDecodeParams::default(),
-                        false,
-                    )?)
+                    let params = rawler::decoders::RawDecodeParams::default();
+                    let raw = decoder.raw_image(&source, &params, false)?;
+                    // Missing or damaged metadata must not lose the photo.
+                    let iso = decoder.raw_metadata(&source, &params).ok().and_then(|m| {
+                        let short = m.exif.iso_speed_ratings.map(u32::from);
+                        // 65535 means "see the 32-bit value".
+                        short.filter(|v| *v < 65535).or(m.exif.iso_speed).or(short)
+                    });
+                    Ok((raw, iso))
                 })?;
-            sensor::develop_camera(raw, cancelled)
+            let mut camera = sensor::develop_camera(raw, cancelled)?;
+            if let Some(iso) = iso.filter(|iso| *iso > 0) {
+                camera.iso = iso as f32;
+            }
+            Ok(camera)
         },
         cancelled,
     )
@@ -172,13 +185,37 @@ pub(crate) fn test_camera_render_float(
 pub(crate) use look::raw_fragment_shader;
 pub(crate) use sensor::CameraImage;
 
+/// What the GPU's RAW pass needs besides the camera pixels.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RawUniforms {
+    pub(crate) matrix: [[f32; 3]; 3],
+    pub(crate) recovery: f32,
+    pub(crate) area: Option<AreaUniforms>,
+}
+
+/// The shader's `area_*` uniforms; the map is [`CameraImage::area_map`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AreaUniforms {
+    pub(crate) user_ev: f32,
+    pub(crate) gains: [f32; 3],
+    pub(crate) finish: [f32; 3],
+}
+
 impl CameraImage {
-    pub(crate) fn uniforms(
-        &self,
-        settings: Scene2Settings,
-    ) -> anyhow::Result<([[f32; 3]; 3], f32)> {
+    pub(crate) fn uniforms(&self, settings: Scene2Settings) -> anyhow::Result<RawUniforms> {
         let params = pixel::PixelParams::new(self, &settings.raw_params())?;
-        Ok((params.matrix, params.look.recovery))
+        Ok(RawUniforms {
+            matrix: params.matrix,
+            recovery: params.look.recovery,
+            area: params
+                .area
+                .filter(|(tone, _)| tone.strength > 0.0)
+                .map(|(tone, user_ev)| AreaUniforms {
+                    user_ev,
+                    gains: tone.gains(),
+                    finish: tone.finish(),
+                }),
+        })
     }
 }
 

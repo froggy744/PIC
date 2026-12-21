@@ -11,6 +11,7 @@
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 
+use super::area_tone::{self, AreaTone};
 use super::look::{self, LookParams};
 use super::profile::{kelvin_tint, white_xy, CameraMatrix};
 use super::sensor::CameraImage;
@@ -43,6 +44,7 @@ pub(super) struct RawParams {
     pub(super) white_balance: WhiteBalance,
     /// Highlight recovery, 0..=1.
     pub(super) recovery: f32,
+    pub(super) area: Option<AreaTone>,
 }
 
 impl Default for RawParams {
@@ -51,6 +53,7 @@ impl Default for RawParams {
             exposure_ev: 0.0,
             white_balance: WhiteBalance::AsShot,
             recovery: 0.0,
+            area: None,
         }
     }
 }
@@ -62,6 +65,8 @@ pub(super) struct PixelParams {
     /// exposure folded together).
     pub(super) matrix: CameraMatrix,
     pub(super) look: LookParams,
+    /// The area tone and the user exposure already in `matrix`.
+    pub(super) area: Option<(AreaTone, f32)>,
 }
 
 /// Exposure targets (Legacy1's, so both processes land at similar
@@ -79,7 +84,7 @@ fn camera_matrix(image: &CameraImage, neutral: [f32; 3]) -> Result<CameraMatrix>
     }))
 }
 
-fn apply(m: &CameraMatrix, v: [f32; 3]) -> [f32; 3] {
+pub(super) fn apply(m: &CameraMatrix, v: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
 }
 
@@ -130,19 +135,40 @@ impl PixelParams {
                 image.profile.neutral_for_white(white)?
             }
         };
-        let gain = exposure_anchor(image)? * params.exposure_ev.clamp(-10.0, 10.0).exp2();
+        let user_ev = params.exposure_ev.clamp(-10.0, 10.0);
+        let gain = exposure_anchor(image)? * user_ev.exp2();
         let matrix = camera_matrix(image, neutral)?.map(|row| row.map(|v| v * gain));
         Ok(Self {
             matrix,
             look: LookParams {
                 recovery: params.recovery.clamp(0.0, 1.0),
             },
+            area: params.area.map(|tone| (tone, user_ev)),
         })
     }
 
-    /// One camera pixel → sRGB-encoded display value (0..=1, f32).
+    /// One camera pixel → sRGB-encoded display value (0..=1, f32), without
+    /// the area tone (it needs the pixel's place: [`Self::on`]).
     pub(super) fn render_pixel(&self, camera: [f32; 3]) -> [f32; 3] {
         look::render(apply(&self.matrix, camera), &self.look)
+    }
+
+    /// The pixel stages for `image`: a camera pixel and its centre in
+    /// full-size pixels → sRGB-encoded display value.
+    fn on<'a>(
+        &'a self,
+        image: &'a CameraImage,
+    ) -> Result<impl Fn([f32; 3], f32, f32) -> [f32; 3] + Sync + 'a> {
+        let area = match &self.area {
+            Some((tone, user_ev)) => Some((tone, *user_ev, image.area_map()?)),
+            None => None,
+        };
+        Ok(move |camera, x, y| match area {
+            Some((tone, user_ev, map)) => {
+                area_tone::shade(camera, self, user_ev, map.at(x, y), tone)
+            }
+            None => self.render_pixel(camera),
+        })
     }
 }
 
@@ -186,8 +212,9 @@ pub(super) fn render_float(
 ) -> Result<image::Rgba32FImage> {
     let started = std::time::Instant::now();
     let width = image.width as usize;
+    let shade = params.on(image)?;
     let rendered = display_frame(image.width, image.height, cancelled, |x, y| {
-        params.render_pixel(image.pixels[y * width + x])
+        shade(image.pixels[y * width + x], x as f32 + 0.5, y as f32 + 0.5)
     })?;
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
@@ -212,12 +239,13 @@ pub(super) fn render_float_half(
 ) -> Result<image::Rgba32FImage> {
     let started = std::time::Instant::now();
     let width = image.width as usize;
+    let shade = params.on(image)?;
     let (half_width, half_height) = (image.width / 2, image.height / 2);
     let rendered = display_frame(half_width, half_height, cancelled, |x, y| {
         let mut sum = [0.0; 3];
         for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            let camera = image.pixels[(2 * y + dy) * width + 2 * x + dx];
-            let shown = params.render_pixel(camera);
+            let (x, y) = (2 * x + dx, 2 * y + dy);
+            let shown = shade(image.pixels[y * width + x], x as f32 + 0.5, y as f32 + 0.5);
             for c in 0..3 {
                 sum[c] += super::look::decode_srgb(shown[c]);
             }
@@ -246,6 +274,7 @@ pub(super) fn render_float_draft(
     let started = std::time::Instant::now();
     let step = step as usize;
     let (width, height) = (image.width as usize, image.height as usize);
+    let shade = params.on(image)?;
     let (blocks_x, blocks_y) = (width.div_ceil(step), height.div_ceil(step));
     let rendered = display_frame(blocks_x as u32, blocks_y as u32, cancelled, |bx, by| {
         let (left, right) = (bx * step, ((bx + 1) * step).min(width));
@@ -259,7 +288,11 @@ pub(super) fn render_float_draft(
             }
         }
         let count = ((bottom - top) * (right - left)) as f32;
-        params.render_pixel(sum.map(|v| v / count))
+        shade(
+            sum.map(|v| v / count),
+            (left + right) as f32 * 0.5,
+            (top + bottom) as f32 * 0.5,
+        )
     })?;
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
@@ -303,6 +336,8 @@ pub(crate) mod tests {
             profile,
             reconstructed: 0,
             summary: Vec::new(),
+            iso: 100.0,
+            area: Default::default(),
         }
     }
 

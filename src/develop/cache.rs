@@ -367,6 +367,8 @@ mod tests {
             profile: CameraProfile::new(Vec::new()),
             reconstructed: 0,
             summary: Vec::new(),
+            iso: 100.0,
+            area: Default::default(),
         }
     }
 

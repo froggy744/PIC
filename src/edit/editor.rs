@@ -1215,6 +1215,16 @@ pub fn build(
     ));
     editor_neutral_button(&raw_auto);
     auto_row.attach(&raw_auto, 0, 2, 2, 1);
+    let auto_strength_row = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let (auto_strength, _) = editor_slider_column(
+        &auto_strength_row,
+        "Auto strength",
+        (0.0, 100.0, 1.0),
+        100.0,
+        |n| format!("{n:.0}%"),
+    );
+    auto_strength.set_digits(0);
+    filters_box.append(&auto_strength_row);
     let analyzing = Rc::new(Cell::new(false));
     let raw_auto_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
@@ -1428,6 +1438,8 @@ pub fn build(
         auto_brightness,
         auto_enhance,
         filter_amount,
+        auto_strength,
+        auto_strength_row,
         black_white,
         sepia,
         filters: filter_buttons,
@@ -1574,6 +1586,7 @@ pub fn build(
         configure_scale_scroll(scale, &tools_scroll);
     }
     configure_scale_scroll(&controls.filter_amount, &filters_scroll);
+    configure_scale_scroll(&controls.auto_strength, &filters_scroll);
 
     let active_rotation_for_queue = active_rotation.clone();
     let schedule_preview: Rc<dyn Fn()> = {
@@ -2310,6 +2323,19 @@ pub fn build(
         100.0,
         |recipe, percentage| recipe.filter_amount = (percentage / 100.0).clamp(0.0, 1.0),
     );
+    connect_scale(
+        &controls.auto_strength,
+        session.clone(),
+        syncing.clone(),
+        queue_preview.clone(),
+        update_history_buttons.clone(),
+        100.0,
+        |recipe, percentage| {
+            if let Some(area) = recipe.area_tone.as_mut() {
+                area.strength = (percentage / 100.0).clamp(0.0, 1.0);
+            }
+        },
+    );
 
     connect_toggle(
         &controls.auto_contrast,
@@ -2735,6 +2761,7 @@ pub fn build(
                 r.smooth = 0.0;
                 r.grain = 0.0;
                 r.vignette = 0.0;
+                r.area_tone = None;
             });
             sync_controls();
             update_history_buttons();
@@ -4842,6 +4869,62 @@ mod panel_tests {
         );
         assert!(apply_crop_button.unwrap().has_css_class("suggested-action"));
         settle_gtk();
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn auto_strength_shows_only_while_the_edit_has_a_raw_auto() {
+        gtk::init().unwrap();
+        let parent = gtk::Window::new();
+        let photo: crate::photo_object::PhotoObject = glib::Object::new();
+        photo.set_path(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/screenshots/rc/photo wall sidebar hidden.jpg"
+            )
+            .to_string(),
+        );
+        photo.set_edit_recipe("v=1|rawproc=2|area=1,0.6,0.4,1.2,1.3,0.03,0.12".to_string());
+        let editor = build(
+            &parent,
+            Rc::new(RefCell::new(Connection::open_in_memory().unwrap())),
+            photo,
+            Rc::new(|| {}),
+            Rc::new(|_| {}),
+            Rc::new(|_| {}),
+        );
+        parent.set_child(Some(&editor.root));
+        parent.present();
+        settle_gtk();
+        let widgets = descendants(&editor.root);
+        let label = widgets
+            .iter()
+            .filter_map(|widget| widget.clone().downcast::<gtk::Label>().ok())
+            .find(|label| label.text() == "Auto strength")
+            .unwrap();
+        let row = std::iter::successors(label.parent(), |widget| widget.parent())
+            .find(|widget| {
+                descendants(widget)
+                    .iter()
+                    .any(|child| child.is::<gtk::Scale>())
+            })
+            .unwrap();
+        let strength = descendants(&row)
+            .into_iter()
+            .find_map(|widget| widget.downcast::<gtk::Scale>().ok())
+            .unwrap();
+        // The row around the slider is what hides.
+        let shown = || row.get_visible() && row.parent().unwrap().get_visible();
+        assert!(shown());
+        assert_eq!(strength.value().round(), 60.0);
+        widgets
+            .iter()
+            .filter_map(|widget| widget.clone().downcast::<gtk::Button>().ok())
+            .find(|button| button.label().as_deref() == Some("Reset adjustments"))
+            .unwrap()
+            .emit_clicked();
+        settle_gtk();
+        assert!(!shown());
     }
 
     #[test]

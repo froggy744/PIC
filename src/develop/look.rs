@@ -11,7 +11,7 @@
 //!
 //! One source of truth for CPU and GPU (candidate 47): the look is written
 //! once, inside [`shared_with_glsl!`], in a small subset of Rust that reads
-//! as GLSL too (typed `let`, `return`, `pick` instead of `if`, free
+//! as GLSL too (typed `let`, `return`, `pick` or `if (…) { return … }`, free
 //! functions instead of methods). The macro compiles it as Rust and keeps
 //! its text, which [`raw_fragment_shader`] turns into the GPU's shader. Only
 //! the language glue below (`pick`, `max`, …) exists twice.
@@ -45,33 +45,33 @@ const SHARED_CONSTANTS: [(&str, f32); 8] = [
     ("GAMUT_POWER", GAMUT_POWER),
 ];
 
-type Rgb = [f32; 3];
+pub(super) type Rgb = [f32; 3];
 
 // Language glue: the Rust side of what GLSL has built in (or gets from
 // `GLSL_GLUE`). Plain f32 operations, so the CPU look keeps its exact bits.
-fn pick(condition: bool, then: f32, otherwise: f32) -> f32 {
+pub(super) fn pick(condition: bool, then: f32, otherwise: f32) -> f32 {
     if condition {
         then
     } else {
         otherwise
     }
 }
-fn max(a: f32, b: f32) -> f32 {
+pub(super) fn max(a: f32, b: f32) -> f32 {
     a.max(b)
 }
-fn clamp(v: f32, low: f32, high: f32) -> f32 {
+pub(super) fn clamp(v: f32, low: f32, high: f32) -> f32 {
     v.clamp(low, high)
 }
-fn pow(base: f32, exponent: f32) -> f32 {
+pub(super) fn pow(base: f32, exponent: f32) -> f32 {
     base.powf(exponent)
 }
-fn exp(v: f32) -> f32 {
+pub(super) fn exp(v: f32) -> f32 {
     v.exp()
 }
-fn finite(v: f32) -> bool {
+pub(super) fn finite(v: f32) -> bool {
     v.is_finite()
 }
-fn rgb(r: f32, g: f32, b: f32) -> Rgb {
+pub(super) fn rgb(r: f32, g: f32, b: f32) -> Rgb {
     [r, g, b]
 }
 
@@ -90,12 +90,13 @@ macro_rules! shared_with_glsl {
     )*) => {
         $(
             $(#[$meta])*
-            #[allow(clippy::needless_return)]
+            // GLSL wants the brackets of `if (…)`.
+            #[allow(clippy::needless_return, unused_parens)]
             $vis fn $name($($arg: $ty),*) -> $ret $body
         )*
 
         /// `(return type, name, parameters, body)` of each shared function.
-        const SHARED_FUNCTIONS: &[(&str, &str, &[(&str, &str)], &str)] = &[$(
+        const SHARED_FUNCTIONS: super::look::SharedFunctions = &[$(
             (
                 stringify!($ret),
                 stringify!($name),
@@ -105,6 +106,15 @@ macro_rules! shared_with_glsl {
         ),*];
     };
 }
+
+pub(super) use shared_with_glsl;
+
+pub(super) type SharedFunctions = &'static [(
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    &'static str,
+)];
 
 shared_with_glsl! {
     /// Rec.709/sRGB luminance weights (IEC 61966-2-1).
@@ -146,10 +156,15 @@ shared_with_glsl! {
         return pick(v <= 0.0031308, v * 12.92, 1.055 * pow(v, 1.0 / 2.4) - 0.055);
     }
 
+    /// Inverse of [`encode_srgb`].
+    pub(super) fn decode_srgb(encoded: f32) -> f32 {
+        return pick(encoded <= 0.04045, encoded / 12.92, pow((encoded + 0.055) / 1.055, 2.4));
+    }
+
     /// Scene-linear sRGB (after white balance, profile and exposure; may be
     /// negative or above 1.0) → sRGB-encoded display value in 0..=1. Black
     /// for non-finite input or no light.
-    fn look(scene: Rgb, recovery: f32) -> Rgb {
+    pub(super) fn look(scene: Rgb, recovery: f32) -> Rgb {
         let lit: bool = finite(scene[0]) && finite(scene[1]) && finite(scene[2]);
         let y: f32 = luminance(scene);
         let vivid: Rgb = rgb(
@@ -191,33 +206,25 @@ pub(super) struct LookParams {
     pub(super) recovery: f32,
 }
 
-/// Inverse of [`encode_srgb`].
-pub(super) fn decode_srgb(encoded: f32) -> f32 {
-    if encoded <= 0.040_45 {
-        encoded / 12.92
-    } else {
-        ((encoded + 0.055) / 1.055).powf(2.4)
-    }
-}
-
 pub(super) fn render(scene: [f32; 3], params: &LookParams) -> [f32; 3] {
     look(scene, params.recovery)
 }
 
-/// The shared functions as GLSL: `let x: T = e;` becomes `T' x = e;` with
+/// Shared functions as GLSL: `let x: T = e;` becomes `T' x = e;` with
 /// `f32` → `float`, `Rgb` → `vec3`; everything else is already valid GLSL.
-fn shared_glsl() -> String {
+/// GLSL wants a function written before its first use.
+pub(super) fn to_glsl(glue: &str, constants: &[(&str, f32)], functions: SharedFunctions) -> String {
     let glsl_type = |rust: &str| match rust {
         "f32" => "float",
         "Rgb" => "vec3",
         "bool" => "bool",
         other => panic!("shared look type {other} has no GLSL spelling"),
     };
-    let mut source = String::from(GLSL_GLUE);
-    for (name, value) in SHARED_CONSTANTS {
+    let mut source = String::from(glue);
+    for (name, value) in constants {
         source += &format!("const float {name} = {value:?};\n");
     }
-    for (ret, name, args, body) in SHARED_FUNCTIONS {
+    for (ret, name, args, body) in functions {
         let args: Vec<String> = args
             .iter()
             .map(|(arg, ty)| format!("{} {arg}", glsl_type(ty)))
@@ -263,8 +270,9 @@ fn find_let(text: &str) -> Option<usize> {
 
 pub(crate) fn raw_fragment_shader() -> String {
     format!(
-        "#version 150\n{}{}",
-        shared_glsl(),
+        "#version 150\n{}{}{}",
+        to_glsl(GLSL_GLUE, &SHARED_CONSTANTS, SHARED_FUNCTIONS),
+        super::area_tone::glsl(),
         include_str!("scene2.frag")
     )
 }

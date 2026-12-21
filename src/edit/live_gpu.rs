@@ -627,8 +627,7 @@ struct RawSource {
     frame: std::sync::Arc<crate::develop::CameraImage>,
     orientation: u16,
     settings: Option<crate::develop::Scene2Settings>,
-    matrix: [[f32; 3]; 3],
-    recovery: f32,
+    uniforms: crate::develop::RawUniforms,
     revision: u64,
 }
 
@@ -637,6 +636,8 @@ struct GlObjects {
     camera_uploads: usize,
     raw_program: u32,
     raw_camera: u32,
+    raw_area: u32,
+    raw_area_revision: u64,
     raw_fbo: u32,
     raw_revision: u64,
     float_source: bool,
@@ -847,6 +848,7 @@ impl LiveGpuCanvas {
                         gl::DeleteFramebuffers(1, &objects.processed_fbo);
                         gl::DeleteVertexArrays(1, &objects.vao);
                         gl::DeleteTextures(1, &objects.raw_camera);
+                        gl::DeleteTextures(1, &objects.raw_area);
                         gl::DeleteFramebuffers(1, &objects.raw_fbo);
                         if objects.raw_program != 0 {
                             gl::DeleteProgram(objects.raw_program);
@@ -1448,8 +1450,11 @@ impl LiveGpuCanvas {
             frame,
             orientation,
             settings: None,
-            matrix: [[0.0; 3]; 3],
-            recovery: 0.0,
+            uniforms: crate::develop::RawUniforms {
+                matrix: [[0.0; 3]; 3],
+                recovery: 0.0,
+                area: None,
+            },
             revision,
         };
         self.install_source(
@@ -1674,10 +1679,7 @@ impl LiveGpuCanvas {
                 if let Some(settings) = recipe.scene2_settings(true) {
                     if raw.settings != Some(settings) {
                         match raw.frame.uniforms(settings) {
-                            Ok((matrix, recovery)) => {
-                                raw.matrix = matrix;
-                                raw.recovery = recovery;
-                            }
+                            Ok(uniforms) => raw.uniforms = uniforms,
                             Err(error) => {
                                 drop(state);
                                 fail(&self.area, &self.state, error.to_string());
@@ -1985,6 +1987,7 @@ pub fn gpu_base_recipe(recipe: &EditRecipe) -> EditRecipe {
     // Do not first straighten/crop it on the CPU and then reapply on the GPU.
     base.crop = CropRect::default();
     base.straighten = 0.0;
+    base.area_tone = None;
     base
 }
 
@@ -2942,6 +2945,8 @@ void main() {
         camera_uploads: 0,
         raw_program: 0,
         raw_camera: 0,
+        raw_area: 0,
+        raw_area_revision: 0,
         raw_fbo: 0,
         raw_revision: 0,
         float_source: false,
@@ -4114,6 +4119,7 @@ unsafe fn render_raw(
         }
         objects.raw_program = program;
         gl::GenTextures(1, &mut objects.raw_camera);
+        gl::GenTextures(1, &mut objects.raw_area);
         gl::GenFramebuffers(1, &mut objects.raw_fbo);
     }
     gl::ActiveTexture(gl::TEXTURE0);
@@ -4153,6 +4159,25 @@ unsafe fn render_raw(
             "raw_camera_upload dimensions={width}x{height}"
         ));
     }
+    // One small map per photo; slider changes only change uniforms.
+    if raw.uniforms.area.is_some() && objects.raw_area_revision != raw.revision {
+        let map = raw.frame.area_map().map_err(|error| error.to_string())?;
+        gl::BindTexture(gl::TEXTURE_2D, objects.raw_area);
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST as i32);
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST as i32);
+        gl::TexImage2D(
+            gl::TEXTURE_2D,
+            0,
+            gl::RG32F as i32,
+            map.width as i32,
+            map.height as i32,
+            0,
+            gl::RG,
+            gl::FLOAT,
+            map.cells.as_ptr().cast(),
+        );
+        objects.raw_area_revision = raw.revision;
+    }
     let mut prior = 0;
     let mut viewport = [0; 4];
     gl::GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut prior);
@@ -4177,9 +4202,27 @@ unsafe fn render_raw(
         uniform_location(program, "transform"),
         1,
         gl::TRUE,
-        raw.matrix.as_ptr().cast(),
+        raw.uniforms.matrix.as_ptr().cast(),
     );
-    gl::Uniform1f(uniform_location(program, "recovery"), raw.recovery);
+    gl::Uniform1f(uniform_location(program, "recovery"), raw.uniforms.recovery);
+    gl::Uniform1i(
+        uniform_location(program, "area"),
+        i32::from(raw.uniforms.area.is_some()),
+    );
+    if let Some(area) = &raw.uniforms.area {
+        let (x, y) = raw.frame.area_map().map_err(|e| e.to_string())?.scale;
+        let vec3 = |name, v: &[f32; 3]| {
+            gl::Uniform3f(uniform_location(program, name), v[0], v[1], v[2]);
+        };
+        vec3("area_gains", &area.gains);
+        vec3("area_finish", &area.finish);
+        gl::Uniform1f(uniform_location(program, "area_user_ev"), area.user_ev);
+        gl::Uniform2f(uniform_location(program, "area_scale"), x, y);
+        gl::Uniform1i(uniform_location(program, "area_map"), 1);
+        gl::ActiveTexture(gl::TEXTURE1);
+        gl::BindTexture(gl::TEXTURE_2D, objects.raw_area);
+        gl::ActiveTexture(gl::TEXTURE0);
+    }
     gl::Uniform1i(
         uniform_location(program, "orientation"),
         i32::from(raw.orientation),
@@ -4580,6 +4623,13 @@ mod tests {
             (
                 "RAW Auto",
                 crate::develop::raw_auto::suggest(&frame).unwrap().unwrap(),
+            ),
+            (
+                "area tone",
+                EditRecipe {
+                    area_tone: crate::develop::AreaTone::decode("1,0.8,0.4,1.2,1.3,0.03,0.12"),
+                    ..base.clone()
+                },
             ),
             (
                 "tone+sharpen",

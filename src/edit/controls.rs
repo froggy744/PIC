@@ -171,6 +171,9 @@ struct Controls {
     auto_brightness: gtk::ToggleButton,
     auto_enhance: gtk::ToggleButton,
     filter_amount: gtk::Scale,
+    /// RAW Auto's strength; its row shows only while the edit has one.
+    auto_strength: gtk::Scale,
+    auto_strength_row: gtk::Box,
     black_white: gtk::ToggleButton,
     sepia: gtk::ToggleButton,
     filters: Vec<(FilterPreset, gtk::ToggleButton)>,
@@ -203,6 +206,12 @@ impl Controls {
             .set_value((recipe.filter_amount * 100.0) as f64);
         self.filter_amount
             .set_sensitive(recipe.has_adjustable_effect());
+        self.auto_strength_row
+            .set_visible(recipe.area_tone.is_some());
+        if let Some(area) = &recipe.area_tone {
+            self.auto_strength
+                .set_value(f64::from(area.strength) * 100.0);
+        }
         self.black_white.set_active(recipe.black_white);
         self.sepia.set_active(recipe.sepia);
         for (preset, button) in &self.filters {

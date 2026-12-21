@@ -44,6 +44,7 @@ pub fn is_neutral(recipe: &EditRecipe) -> bool {
         && !recipe.black_white
         && !recipe.sepia
         && recipe.curves.is_identity()
+        && recipe.area_tone.is_none()
         && [
             recipe.exposure,
             recipe.contrast,

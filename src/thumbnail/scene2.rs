@@ -61,6 +61,10 @@ pub fn scene2_cache_file_name(
     ] {
         hasher.update(&value.to_bits().to_le_bytes());
     }
+    // Only when used, so other photos keep their stored thumbnails.
+    for value in settings.area.iter().flat_map(|area| area.values()) {
+        hasher.update(&value.to_bits().to_le_bytes());
+    }
     hasher.update(&max_edge.to_le_bytes());
     hasher.update(crate::develop::scene2_thumbnail_version().as_bytes());
     // Lossless: on detailed photos even a quality-98 JPEG moved p99 ΔE00
@@ -313,8 +317,7 @@ mod scene2_thumbnail_tests {
         crate::develop::Scene2Settings {
             exposure,
             temperature: 0.0,
-            tint: 0.0,
-            recovery: 0.0,
+            ..Default::default()
         }
     }
 
@@ -332,6 +335,15 @@ mod scene2_thumbnail_tests {
             base,
             name("/p/a.nef", 1, 0.5, 640),
             "thumbnail quality changed"
+        );
+        let area = crate::develop::Scene2Settings {
+            area: crate::develop::AreaTone::decode("1,1,0,0.5,0,0,0"),
+            ..settings(0.5)
+        };
+        assert_ne!(
+            base,
+            scene2_cache_file_name("/p/a.nef", Some(1), Some(10), &area, 320),
+            "an area tone was added"
         );
         assert_ne!(
             base,

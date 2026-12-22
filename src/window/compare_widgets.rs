@@ -26,6 +26,8 @@ use std::rc::{Rc, Weak};
 use gtk::glib;
 use gtk::prelude::*;
 use gtk4 as gtk;
+use libadwaita as adw;
+use libadwaita::prelude::BreakpointBinExt as _;
 
 use super::compare_session::{
     Back, CompareLayout, CompareSession, GalleryReturn, OpenRefused, Pane, PaneTicket, PaneView,
@@ -35,6 +37,7 @@ use super::key_dispatch::KeyCommand;
 use super::photo_marks::MarkIntent;
 use crate::lightbox::Lightbox;
 use crate::photo_object::PhotoObject;
+use crate::photostrip::Photostrip;
 use crate::toolbar_action::{self, icons};
 
 const PANES: [Pane; 2] = [Pane::Reference, Pane::Candidate];
@@ -54,6 +57,10 @@ fn apply_zoom(viewer: &Lightbox, zoom: Zoom) {
         }
     }
 }
+
+/// Below this width the stars and hearts leave the bar, which would keep the
+/// window from getting narrower; the InfoBar has them for the active photo.
+const MARKS_MIN_WIDTH: f64 = 900.0;
 
 /// Wheel steps closer together than this are one flick: the later ones are
 /// swallowed.
@@ -76,13 +83,13 @@ pub(super) struct CompareHooks {
     pub(super) zoom_changed: Box<dyn Fn(f64, f64)>,
     /// The active pane entered or left 1:1.
     pub(super) one_to_one_changed: Box<dyn Fn(bool)>,
-    /// A star or the heart under `photo` was clicked.
+    /// A star or the heart beside `photo`'s name was clicked.
     pub(super) mark: Box<dyn Fn(&PhotoObject, MarkIntent)>,
     /// Compare closed: put the gallery back as it was.
     pub(super) restore: Box<dyn Fn(&GalleryReturn)>,
 }
 
-/// The stars and heart under one photo. They only show marks and report
+/// The stars and heart beside one photo's name. They only show marks and report
 /// clicks; the mark command decides and writes.
 struct PaneMarks {
     root: gtk::Box,
@@ -94,7 +101,6 @@ impl PaneMarks {
     fn new() -> Self {
         let root = toolbar_action::row();
         root.set_spacing(0);
-        root.set_halign(gtk::Align::Center);
         root.add_css_class("compare-marks");
         let button = |icon: &str, name: &str| {
             let button = toolbar_action::icon(icon, name, name);
@@ -147,7 +153,7 @@ impl PaneMarks {
 /// candidate) a side shows depends on which side is pinned.
 struct PaneWidgets {
     column: gtk::Box,
-    /// This side's name, role and pin, in the bar.
+    /// This side's name, role, pin, stars and heart, in the bar.
     header: gtk::Box,
     role: gtk::Label,
     title: gtk::Label,
@@ -170,6 +176,8 @@ pub(super) struct CompareWidgets {
     original_button: gtk::ToggleButton,
     panes: [PaneWidgets; 2],
     main_viewer: Weak<Lightbox>,
+    /// The photos Compare browses, along the bottom.
+    strip: RefCell<Option<Rc<Photostrip>>>,
     session: RefCell<CompareSession>,
     photos: RefCell<HashMap<PhotoId, PhotoObject>>,
     /// Set while the adapter writes the pin buttons.
@@ -239,20 +247,27 @@ impl CompareWidgets {
         actions.append(&sync_button);
         actions.append(&original_button);
         bar.set_center_widget(Some(&actions));
-        root.append(&bar);
+        // Everything but the photostrip: the bar's contents follow its width.
+        let fitted = adw::BreakpointBin::new();
+        fitted.set_size_request(360, 200);
+        fitted.set_vexpand(true);
+        let content_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content_box.append(&bar);
+        fitted.set_child(Some(&content_box));
+        root.append(&fitted);
 
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.set_homogeneous(true);
         row.set_vexpand(true);
         row.add_css_class("compare-panes");
-        root.append(&row);
+        content_box.append(&row);
 
         let make_pane = |role_text: &str| {
             let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
             column.add_css_class("compare-pane");
             column.set_hexpand(true);
             column.set_vexpand(true);
-            // The side's place in the one bar: its name, role and pin.
+            // The side's place in the one bar.
             let header = toolbar_action::row();
             header.add_css_class("compare-pane-header");
             header.set_hexpand(true);
@@ -286,7 +301,7 @@ impl CompareWidgets {
             mat.append(&viewer.root);
             column.append(&mat);
             let marks = PaneMarks::new();
-            column.append(&marks.root);
+            header.append(&marks.root);
             row.append(&column);
             PaneWidgets {
                 column,
@@ -311,6 +326,15 @@ impl CompareWidgets {
         end.append(&panes[1].header);
         end.append(&done);
         bar.set_end_widget(Some(&end));
+        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            MARKS_MIN_WIDTH,
+            adw::LengthUnit::Px,
+        ));
+        for pane in &panes {
+            narrow.add_setter(&pane.marks.root, "visible", Some(&false.to_value()));
+        }
+        fitted.add_breakpoint(narrow);
 
         let compare = Rc::new(Self {
             root,
@@ -320,6 +344,7 @@ impl CompareWidgets {
             original_button,
             panes,
             main_viewer: Rc::downgrade(main_viewer),
+            strip: RefCell::new(None),
             session: RefCell::new(CompareSession::default()),
             photos: RefCell::new(HashMap::new()),
             pin_syncing: Cell::new(false),
@@ -573,7 +598,60 @@ impl CompareWidgets {
         self.write_headers();
     }
 
-    /// A star or the heart under side `index`: that side becomes active and
+    /// Put `strip` along the bottom. Its clicks come to
+    /// [`CompareWidgets::show_photo_at`].
+    pub(super) fn attach_strip(&self, strip: &Rc<Photostrip>) {
+        self.root.append(&strip.root);
+        self.strip.replace(Some(strip.clone()));
+    }
+
+    /// Show the photo at `position` in the strip.
+    pub(super) fn show_photo_at(&self, position: usize) {
+        let photo = self.session.borrow().photos().get(position).copied();
+        let Some(photo) = photo else {
+            return;
+        };
+        let reload = self.session.borrow_mut().show_photo(photo);
+        self.reload(reload);
+        // Synced, the side that kept its photo goes to Fit too.
+        self.show_session_views();
+        self.show_active();
+        self.root.grab_focus();
+    }
+
+    /// Give the strip the browsed photos: they, their marks or their edits
+    /// changed.
+    fn fill_strip(&self) {
+        let Some(strip) = self.strip.borrow().clone() else {
+            return;
+        };
+        let photos: Vec<PhotoObject> = {
+            let objects = self.photos.borrow();
+            let session = self.session.borrow();
+            let ids = session.photos().iter();
+            ids.filter_map(|id| objects.get(id).cloned()).collect()
+        };
+        let (active, beside) = self.strip_marks();
+        strip.show(photos, active);
+        strip.show_position(active, beside);
+    }
+
+    /// The strip positions of the active photo and of the one beside it.
+    fn strip_marks(&self) -> (usize, Option<usize>) {
+        let session = self.session.borrow();
+        let Some(layout) = session.layout() else {
+            return (0, None);
+        };
+        let position = |photo| session.photos().iter().position(|&id| id == photo);
+        let active = &layout.sides[layout.active.index()];
+        let beside = &layout.sides[1 - layout.active.index()];
+        (
+            position(active.photo).unwrap_or(0),
+            position(beside.photo).filter(|_| beside.visible && beside.photo != active.photo),
+        )
+    }
+
+    /// A star or the heart beside the name of side `index`: that side becomes active and
     /// its photo alone is marked.
     fn mark(&self, index: usize, intent: MarkIntent) {
         let pane = self.pane_at(index);
@@ -781,6 +859,7 @@ impl CompareWidgets {
                 main.style_as_backdrop(&pane.mat);
             }
         }
+        self.fill_strip();
         // Each open starts with Sync off.
         self.sync_button.set_active(false);
         self.root.set_visible(true);
@@ -853,6 +932,7 @@ impl CompareWidgets {
         }
         self.root.set_visible(false);
         self.photos.borrow_mut().clear();
+        self.fill_strip();
     }
 
     /// Carry out one of Compare's key commands (and `OpenCompare`, which the
@@ -1013,6 +1093,10 @@ impl CompareWidgets {
             return;
         };
         self.render(&layout);
+        let (active, beside) = self.strip_marks();
+        if let Some(strip) = self.strip.borrow().as_ref() {
+            strip.show_position(active, beside);
+        }
     }
 
     fn render(&self, layout: &CompareLayout) {
@@ -1315,12 +1399,16 @@ impl CompareWidgets {
         if reload != Reload::default() {
             self.reload(reload);
         }
+        if self.is_open() {
+            self.fill_strip();
+        }
     }
 
     /// Marks or a name changed: rewrite the pane headers.
     pub(super) fn marks_changed(&self) {
         if self.is_open() {
             self.write_headers();
+            self.fill_strip();
         }
     }
 
@@ -1352,6 +1440,7 @@ impl CompareWidgets {
         // pane's photo there again, whichever pane changed.
         if self.is_open() {
             self.show_active();
+            self.fill_strip();
         }
     }
 }
@@ -1406,6 +1495,13 @@ mod tests {
             Rc::new(RefCell::new(None)),
         );
         let compare = CompareWidgets::new(&lightbox);
+        let settings = rusqlite::Connection::open_in_memory().unwrap();
+        settings.execute_batch(db::SCHEMA).unwrap();
+        let strip = crate::window::viewer_photostrip::build_for_compare(
+            &compare,
+            &Rc::new(RefCell::new(settings)),
+        );
+        strip.root.set_visible(true);
         surface.add_overlay(compare.root());
         front.attach_compare(compare.root());
         let window = gtk::Window::new();
@@ -1492,6 +1588,33 @@ mod tests {
         photos[1].set_favorite(true);
         compare.marks_changed();
         assert_eq!((lit(0), lit(1)), ((3, true), (0, false)));
+
+        // A narrow window drops the stars from the bar, not its own width.
+        let starred = || compare.panes[0].marks.root.is_visible();
+        assert!(starred());
+        window.set_default_size(640, 700);
+        settle(|| !starred() && window.width() <= 640);
+        assert!(!starred());
+        assert!(window.width() <= 640, "{} px", window.width());
+        window.set_default_size(1200, 700);
+        settle(|| starred() && window.width() > 1000);
+        assert!(starred());
+
+        // The photostrip marks both photos; a click in it replaces the
+        // active one, and one on a photo already shown makes it active.
+        assert_eq!(strip.track().photo_count(), 4);
+        assert_eq!(strip.track().shown(), (1, Some(2)));
+        compare.show_photo_at(3);
+        assert_eq!(titles(), ["d.jpg".to_string(), "c.jpg".to_string()]);
+        assert_eq!(strip.track().shown(), (3, Some(2)));
+        assert_eq!(last_shown(), 4);
+        compare.show_photo_at(2);
+        assert_eq!(titles(), ["d.jpg".to_string(), "c.jpg".to_string()]);
+        assert_eq!(strip.track().shown(), (2, Some(3)));
+        assert_eq!(last_shown(), 3);
+        compare.set_active(Pane::Reference);
+        compare.show_photo_at(1);
+        assert_eq!(titles(), ["b.jpg".to_string(), "c.jpg".to_string()]);
 
         // Unpinned, Right and the wheel over either side move both photos
         // to the next pair; an odd end shows the last two.

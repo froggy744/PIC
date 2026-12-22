@@ -111,6 +111,7 @@ Display tests that fail on `main`:
 | `progressive_folder_append_keeps_existing_photo_rows`, `dietpi_uri_alias_scrolls_to_nested_photo_through_folder_relationships` | `grid.rs` | 2026-12-20, `a2e5bab6` | |
 | `photo_wall_view_toggle_keeps_selection_and_grid_scroll_context` | `photo_wall_tests.rs` | 2026-12-20, `a2e5bab6` | |
 | `print_dialog_options_drive_the_extras_and_preview` | | `cded0632` | "Page Size row missing": the dialog has no row of that title |
+| `full_window_can_resize_narrow_and_restore_sidebar` | `responsive_tests.rs` | 2026-12-22, `7a78bcf7` | varies per run: the window stops at about 1060 px when 960 is asked for, or at about 835 px for 600 |
 | `standard_index_controls_preserve_size_and_sort_after_refresh`, `metadata_panel_theme_layout_and_close_reopen` | | before Smart Albums | |
 
 Other checks:

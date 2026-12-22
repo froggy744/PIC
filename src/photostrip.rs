@@ -309,6 +309,8 @@ mod imp {
         pub corner: gtk::Box,
         pub photos: RefCell<Vec<PhotoObject>>,
         pub current: Cell<usize>,
+        /// The photo shown beside the current one (Compare's other side).
+        pub beside: Cell<Option<usize>>,
         /// The photos picked with Ctrl or Shift.
         pub picked: RefCell<HashSet<i64>>,
         /// The thumbnail height the layout was made for.
@@ -429,7 +431,8 @@ mod imp {
                     });
                 }
                 track.draw_badges(snapshot, photo, &frame);
-                if picked || current {
+                let beside = self.beside.get() == Some(index);
+                if picked || current || beside {
                     let outline = graphene::Rect::new(
                         frame.x() - 2.0,
                         frame.y() - 2.0,
@@ -441,10 +444,27 @@ mod imp {
                         radius if radius > 0.0 => radius + 2.0,
                         _ => 0.0,
                     };
+                    // White, with a dark edge that shows it on a white bar.
+                    let color = if beside {
+                        let edge = gsk::RoundedRect::from_rect(
+                            graphene::Rect::new(
+                                outline.x() - 1.0,
+                                outline.y() - 1.0,
+                                outline.width() + 2.0,
+                                outline.height() + 2.0,
+                            ),
+                            if radius > 0.0 { radius + 1.0 } else { 0.0 },
+                        );
+                        let dark = gdk::RGBA::new(0.0, 0.0, 0.0, 0.45);
+                        snapshot.append_border(&edge, &[1.0; 4], &[dark; 4]);
+                        gdk::RGBA::WHITE
+                    } else {
+                        track.color()
+                    };
                     snapshot.append_border(
                         &gsk::RoundedRect::from_rect(outline, radius),
                         &[2.0; 4],
-                        &[track.color(); 4],
+                        &[color; 4],
                     );
                 }
             }
@@ -704,6 +724,11 @@ impl Track {
         ids
     }
 
+    /// The current position and the one beside it.
+    pub fn shown(&self) -> (usize, Option<usize>) {
+        (self.imp().current.get(), self.imp().beside.get())
+    }
+
     /// The height the thumbnail of `index` was loaded for.
     pub fn loaded_for(&self, index: usize) -> Option<i32> {
         let key = self.imp().photos.borrow()[index].presentation_key()?;
@@ -956,6 +981,23 @@ impl Photostrip {
         }
         self.track.queue_draw();
         self.track.pump();
+    }
+
+    /// Move to the photo at `current`, with the one at `beside` marked as
+    /// shown next to it. Cheap: the photos stay those of the last `show`.
+    pub fn show_position(&self, current: usize, beside: Option<usize>) {
+        let imp = self.track.imp();
+        imp.beside.set(beside);
+        if imp.current.replace(current) != current {
+            self.scroll_to_current(true);
+        }
+        self.track.queue_draw();
+        self.track.pump();
+    }
+
+    #[cfg(test)]
+    pub fn track(&self) -> &Track {
+        &self.track
     }
 
     /// Mark these photos as picked.

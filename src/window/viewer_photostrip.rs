@@ -13,6 +13,7 @@ use gtk4 as gtk;
 use libadwaita as adw;
 use rusqlite::Connection;
 
+use super::compare_widgets::CompareWidgets;
 use crate::grid::{self, Gallery};
 use crate::infobar::InfoBar;
 use crate::lightbox::Lightbox;
@@ -28,18 +29,40 @@ pub(super) fn build(
 ) -> Rc<Photostrip> {
     let viewer = Rc::downgrade(lightbox);
     let picks = picks.clone();
+    new_strip(connection, move |position, held| {
+        let Some(viewer) = viewer.upgrade() else {
+            return;
+        };
+        if !picks.click(position, held) {
+            picks.end();
+            viewer.go_to(position);
+        }
+        viewer.root.grab_focus();
+    })
+}
+
+/// Compare's strip, put in place in `compare`; a click shows that photo.
+pub(super) fn build_for_compare(
+    compare: &Rc<CompareWidgets>,
+    connection: &Rc<RefCell<Connection>>,
+) -> Rc<Photostrip> {
+    let weak = Rc::downgrade(compare);
+    let strip = new_strip(connection, move |position, _| {
+        if let Some(compare) = weak.upgrade() {
+            compare.show_photo_at(position);
+        }
+    });
+    compare.attach_strip(&strip);
+    strip
+}
+
+fn new_strip(
+    connection: &Rc<RefCell<Connection>>,
+    click: impl Fn(usize, gdk::ModifierType) + 'static,
+) -> Rc<Photostrip> {
     let (for_menu, for_size) = (connection.clone(), connection.clone());
     Photostrip::new(
-        move |position, held| {
-            let Some(viewer) = viewer.upgrade() else {
-                return;
-            };
-            if !picks.click(position, held) {
-                picks.end();
-                viewer.go_to(position);
-            }
-            viewer.root.grab_focus();
-        },
+        click,
         move |widget, x, y| show_menu(widget, x, y, &for_menu),
         move || {
             if let Err(error) = photostrip::save_size(&for_size.borrow()) {
@@ -249,13 +272,14 @@ pub(super) fn follow_gallery(
     })
 }
 
-/// Show the strip with the viewer while it is turned on, except in full
-/// screen and Immersive Mode. The returned call applies a change of
+/// Show the strip with the viewer, and Compare's with Compare, while it is
+/// turned on, except in full screen and Immersive Mode. The returned call applies a change of
 /// `immersive`.
 pub(super) fn present(
     window: &adw::ApplicationWindow,
     lightbox: &Rc<Lightbox>,
     strip: &Rc<Photostrip>,
+    compare_strip: Option<&Rc<Photostrip>>,
     properties_panel: &gtk::Box,
     immersive: &Rc<Cell<bool>>,
 ) -> Rc<dyn Fn()> {
@@ -263,6 +287,7 @@ pub(super) fn present(
         let window = window.downgrade();
         let viewer = lightbox.root.downgrade();
         let strip = Rc::downgrade(strip);
+        let compare_strip = compare_strip.map(Rc::downgrade);
         let panel = properties_panel.downgrade();
         let immersive = immersive.clone();
         Rc::new(move || {
@@ -281,6 +306,11 @@ pub(super) fn present(
             panel.set_margin_bottom(room);
             strip.fit_height();
             strip.root.set_visible(wanted && viewer.is_visible());
+            // In Compare's own layout, which makes the room.
+            if let Some(strip) = compare_strip.as_ref().and_then(Weak::upgrade) {
+                strip.fit_height();
+                strip.root.set_visible(wanted);
+            }
         })
     };
     sync();
@@ -484,7 +514,7 @@ mod tests {
             .content(&surface)
             .build();
         let immersive = Rc::new(Cell::new(false));
-        let sync = present(&window, &lightbox, &strip, &panel, &immersive);
+        let sync = present(&window, &lightbox, &strip, None, &panel, &immersive);
         window.present();
         settle();
         assert!(!strip.root.is_visible(), "no strip over the gallery");
@@ -842,6 +872,7 @@ mod tests {
             &window,
             &lightbox,
             &strip,
+            None,
             &panel,
             &Rc::new(Cell::new(false)),
         );

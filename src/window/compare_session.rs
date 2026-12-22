@@ -399,12 +399,46 @@ impl Open {
         if target == index {
             return Reload::NONE;
         }
-        let photo = self.photos[target];
+        self.show_original_of(self.photos[target])
+    }
+
+    fn show_original_of(&mut self, photo: PhotoId) -> Reload {
         if let Some(original) = self.original.as_mut() {
             original.photo = photo;
         }
         self.views = [PaneView::FIT; 2];
         self.bump(Reload::BOTH)
+    }
+
+    /// Side by side: show `photo` on the unpinned side, or on the active one
+    /// while nothing is pinned, and make it active. The other side keeps its
+    /// photo and both stay where they are. A photo already shown only
+    /// becomes active.
+    fn show_beside(&mut self, photo: PhotoId) -> Reload {
+        if photo == self.reference || photo == self.candidate() {
+            self.active = if photo == self.reference {
+                Pane::Reference
+            } else {
+                Pane::Candidate
+            };
+            return Reload::NONE;
+        }
+        if self.paired {
+            // A photo from elsewhere opens at Fit; synced, both do.
+            if self.sync_unpinned {
+                self.views = [PaneView::FIT; 2];
+            } else {
+                self.views[self.active.slot()] = PaneView::FIT;
+            }
+            self.resume_from = None;
+        } else {
+            self.active = Pane::Candidate;
+        }
+        match self.active {
+            Pane::Reference => self.show(photo, self.candidate()),
+            Pane::Candidate => self.show(self.reference, photo),
+        }
+        self.bump(Reload::pane(self.active))
     }
 
     /// Browsing pairs side by side, a pair always starts on the left: when
@@ -511,6 +545,17 @@ impl Open {
                 break;
             }
         }
+        self.show_solo(pane, target)
+    }
+
+    /// One pane shown alone: show the browsed photo at `target` in it (never
+    /// the locked one). The hidden pane as in [`Open::step_solo`].
+    fn show_solo(&mut self, pane: Pane, target: usize) -> Reload {
+        let locked = (!self.paired).then(|| match pane {
+            Pane::Reference => self.candidate(),
+            Pane::Candidate => self.reference,
+        });
+        let count = self.photos.len();
         let photo = self.photos[target];
         let (reference, candidate) = match (pane, locked) {
             (Pane::Reference, Some(other)) => (photo, other),
@@ -925,6 +970,43 @@ impl CompareSession {
         }
         open.position = target;
         open.bump(Reload::CANDIDATE)
+    }
+
+    /// Every photo Compare browses, in gallery order.
+    pub(super) fn photos(&self) -> &[PhotoId] {
+        self.open.as_ref().map_or(&[], |open| &open.photos)
+    }
+
+    /// Show the browsed `photo` (a click in the photostrip): side by side on
+    /// the unpinned or active side ([`Open::show_beside`]), else in the one
+    /// photo shown alone or original beside edited.
+    pub(super) fn show_photo(&mut self, photo: PhotoId) -> Reload {
+        let Some(open) = self
+            .open
+            .as_mut()
+            .filter(|open| open.photos.contains(&photo))
+        else {
+            return Reload::NONE;
+        };
+        if open.original.is_some() {
+            return if open.photo(open.active) == photo {
+                Reload::NONE
+            } else {
+                open.show_original_of(photo)
+            };
+        }
+        let Some(solo) = open.solo else {
+            return open.show_beside(photo);
+        };
+        let hidden = match solo {
+            Pane::Reference => open.candidate(),
+            Pane::Candidate => open.reference,
+        };
+        // The pinned photo keeps its own, hidden side.
+        if open.photo(solo) == photo || (!open.paired && photo == hidden) {
+            return Reload::NONE;
+        }
+        open.show_solo(solo, open.index(photo))
     }
 
     /// Promote the candidate: it becomes the reference and the old reference
@@ -1440,6 +1522,49 @@ mod tests {
             (shown(&session), session.candidate_position()),
             ((1, 4), Some((2, 3)))
         );
+    }
+
+    #[test]
+    fn a_photo_from_the_strip_replaces_the_unpinned_or_active_side() {
+        let photos: Vec<PhotoId> = (1..=8).collect();
+        let sides = |session: &CompareSession| {
+            let layout = session.layout().unwrap();
+            (layout.sides.map(|side| side.photo), layout.active)
+        };
+        // Nothing pinned: the active side, again and again.
+        let mut session = opened(&photos, Some(1));
+        session.unpin();
+        assert_eq!(session.show_photo(5), Reload::pane(Pane::Reference));
+        assert_eq!(sides(&session), ([5, 2], Side::Left));
+        assert_eq!(session.show_photo(7), Reload::pane(Pane::Reference));
+        assert_eq!(sides(&session), ([7, 2], Side::Left));
+        // A photo already shown only becomes active; its side is next.
+        assert_eq!(session.show_photo(2), Reload::NONE);
+        assert_eq!(sides(&session), ([7, 2], Side::Right));
+        assert_eq!(session.show_photo(3), Reload::pane(Pane::Candidate));
+        assert_eq!(sides(&session), ([7, 3], Side::Right));
+        assert_eq!(session.layout().unwrap().position, "3 and 7 of 8");
+        // Pinned on the right: the left side, whichever is active.
+        session.pin(Pane::Candidate);
+        assert_eq!(sides(&session), ([7, 3], Side::Right));
+        assert_eq!(session.show_photo(1), Reload::pane(Pane::Candidate));
+        assert_eq!(sides(&session), ([1, 3], Side::Left));
+        assert_eq!(session.show_photo(3), Reload::NONE, "the pinned photo");
+        assert_eq!(sides(&session), ([1, 3], Side::Right));
+        // One photo alone keeps the pinned one out.
+        session.toggle_solo(Pane::Candidate);
+        assert_eq!(session.show_photo(3), Reload::NONE);
+        assert_eq!(session.show_photo(6), Reload::pane(Pane::Candidate));
+        assert_eq!(session.photo(Pane::Candidate), Some(6));
+        session.toggle_solo(Pane::Candidate);
+        assert_eq!(sides(&session), ([6, 3], Side::Left));
+        // Original beside edited shows it on both sides; the pair waits.
+        session.toggle_original();
+        assert_eq!(session.show_photo(8), Reload::BOTH);
+        assert_eq!(sides(&session).0, [8, 8]);
+        session.toggle_original();
+        assert_eq!(sides(&session).0, [6, 3]);
+        assert_eq!(session.show_photo(99), Reload::NONE, "not browsed");
     }
 
     #[test]

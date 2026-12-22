@@ -58,7 +58,8 @@ Compare opens on two photos side by side, with nothing pinned.
 - **Mouse wheel or touchpad scroll over either photo, or Left / Right, while nothing is pinned:** both photos move together to the next pair (photos 1 and 2, then 3 and 4, and so on).
 - **Pin (beside each file name):** keep that photo. Scrolling over the other photo, or Left / Right, then changes only the other side. Pin the other side to keep that photo instead; click the lit pin again to unpin and move in pairs again, carrying on from the photo you were browsing. **Ctrl + wheel** still zooms.
 - **P or Swap (while a photo is pinned):** the two photos swap places; the pinned photo moves to the browsing side.
-- **Stars and heart under each photo:** rate that photo or make it a favourite. Clicking the same star again clears the rating.
+- **Stars and heart beside each file name:** rate that photo or make it a favourite. Clicking the same star again clears the rating. In a narrow window use the ones in the bottom bar.
+- **Photostrip:** the photos Compare browses, along the bottom. The active photo has an outline in the accent colour, the other a white one. Click a photo to show it on the unpinned side, or on the active side while nothing is pinned. **Shift+T** hides it, as in the viewer.
 - **Click a photo, or A:** make that side active. The bottom bar, Properties, ratings and favourites act on the active photo only.
 - **Space, the 1:1 control, the zoom slider or Ctrl + wheel:** zoom the active side. With **Sync** on (the default, **L** toggles it) both photos zoom and pan together, to the same place in each photo.
 - **Esc, Shift+C, Backspace or double-click:** close Compare and go back where it started, on the current photo (the side you last scrolled or clicked): to the photo viewer if Compare opened there, else to the gallery. With several photos selected, the gallery keeps that selection.

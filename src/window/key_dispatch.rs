@@ -92,7 +92,7 @@ pub(super) enum KeyCommand {
     /// passes the button on when there is none.
     DateBrowserForward,
     ToggleImmersive,
-    /// Show or hide the viewer's photostrip.
+    /// Show or hide the photostrip of the viewer and Compare.
     TogglePhotostrip,
     ToggleFullscreen,
     /// -1 previous photo, +1 next.
@@ -318,7 +318,7 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
     }
 
     // Shift, like Compare: plain T is left for typing a search.
-    if viewer && plain && shift && matches!(key, Key::t | Key::T) {
+    if (viewer || compare) && plain && shift && matches!(key, Key::t | Key::T) {
         return TogglePhotostrip;
     }
 
@@ -1013,6 +1013,13 @@ mod tests {
                 NONE,
                 on(Front::Lightbox),
                 Pass,
+            ),
+            (
+                "Shift+T in Compare",
+                Key::T,
+                SHIFT,
+                on(Front::Compare),
+                TogglePhotostrip,
             ),
             ("no strip here", Key::T, SHIFT, on(Front::Gallery), Pass),
             ("Ctrl+I", Key::i, CTRL, on(Front::Gallery), Pass),

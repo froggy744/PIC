@@ -75,7 +75,7 @@ button.pic-toolbar-action.compare-pin:checked:hover {
     background: transparent;
     color: @accent_color;
 }
-/* The stars and heart under a photo sit closer together than tools. */
+/* The stars and heart beside a photo's name sit closer together than tools. */
 button.pic-toolbar-action.compare-mark {
     min-width: 26px;
     min-height: 28px;

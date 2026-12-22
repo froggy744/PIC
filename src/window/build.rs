@@ -4996,10 +4996,12 @@ fn start_photo_export_single(
     // The photostrip lies along the bottom of the viewer, which makes room
     // for it; the gallery underneath keeps its size and scroll position.
     gallery_surface.add_overlay(&photostrip.root);
+    let compare_photostrip = viewer_photostrip::build_for_compare(&compare, &connection);
     let sync_photostrip = viewer_photostrip::present(
         &window,
         &lightbox,
         &photostrip,
+        Some(&compare_photostrip),
         &lightbox_properties_panel,
         &immersive_active,
     );

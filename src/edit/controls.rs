@@ -150,22 +150,8 @@ fn cover_crop_to_tile_size(image: image::RgbaImage) -> image::RgbaImage {
 #[derive(Clone)]
 struct Controls {
     straighten: gtk::Scale,
-    exposure: gtk::Scale,
-    contrast: gtk::Scale,
-    fill_light: gtk::Scale,
-    highlights: gtk::Scale,
-    shadows: gtk::Scale,
-    whites: gtk::Scale,
-    blacks: gtk::Scale,
-    temperature: gtk::Scale,
-    tint: gtk::Scale,
-    saturation: gtk::Scale,
-    vibrance: gtk::Scale,
-    sharpen: gtk::Scale,
-    clarity: gtk::Scale,
-    smooth: gtk::Scale,
-    grain: gtk::Scale,
-    vignette: gtk::Scale,
+    /// The Tools tab's sliders, in panel order.
+    adjustments: Vec<(&'static Adjustment, gtk::Scale)>,
     auto_contrast: gtk::ToggleButton,
     auto_color: gtk::ToggleButton,
     auto_brightness: gtk::ToggleButton,
@@ -182,22 +168,9 @@ struct Controls {
 impl Controls {
     fn sync(&self, recipe: &EditRecipe) {
         self.straighten.set_value(recipe.straighten as f64);
-        self.exposure.set_value(recipe.exposure as f64);
-        self.contrast.set_value(recipe.contrast as f64);
-        self.fill_light.set_value(recipe.fill_light as f64);
-        self.highlights.set_value(recipe.highlights as f64);
-        self.shadows.set_value(recipe.shadows as f64);
-        self.whites.set_value(recipe.whites as f64);
-        self.blacks.set_value(recipe.blacks as f64);
-        self.temperature.set_value(recipe.temperature as f64);
-        self.tint.set_value(recipe.tint as f64);
-        self.saturation.set_value(recipe.saturation as f64);
-        self.vibrance.set_value(recipe.vibrance as f64);
-        self.sharpen.set_value(recipe.sharpen as f64);
-        self.clarity.set_value(recipe.clarity as f64);
-        self.smooth.set_value(recipe.smooth as f64);
-        self.grain.set_value(recipe.grain as f64);
-        self.vignette.set_value(recipe.vignette as f64);
+        for (adjustment, scale) in &self.adjustments {
+            scale.set_value((adjustment.get)(recipe) as f64);
+        }
         self.auto_contrast.set_active(recipe.auto_contrast);
         self.auto_color.set_active(recipe.auto_color);
         self.auto_brightness.set_active(recipe.auto_brightness);

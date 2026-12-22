@@ -8,6 +8,7 @@ use gtk4 as gtk;
 use libadwaita as adw;
 use rusqlite::Connection;
 
+use super::adjustments::{Adjustment, Section};
 use super::filters::FilterPreset;
 use super::live_gpu::{
     drag_shows_drafts, gpu_base_recipe, gpu_draws_preview, gpu_tone_supported,
@@ -1573,54 +1574,34 @@ pub fn build(
     use_current_raw_row.set_visible(false);
     tools_box.append(&use_current_raw_row);
 
-    let light_box =
-        editor_collapsible_section(&tools_box, &connection, "editor-section-light", "LIGHT");
-
-    let row = slider_pair(&light_box);
-    let exposure = add_slider(&row, "Exposure", -2.0, 2.0, 0.05, 2);
-    let contrast = add_slider(&row, "Contrast", -1.0, 1.0, 0.02, 2);
-    let row = slider_pair(&light_box);
-    let highlights = add_slider(&row, "Highlights", -1.0, 1.0, 0.02, 2);
-    let shadows = add_slider(&row, "Shadows", -1.0, 1.0, 0.02, 2);
-    let row = slider_pair(&light_box);
-    let whites = add_slider(&row, "Whites", -1.0, 1.0, 0.02, 2);
-    whites.set_tooltip_text(Some("Set white point"));
-    let blacks = add_slider(&row, "Blacks", -1.0, 1.0, 0.02, 2);
-    blacks.set_tooltip_text(Some("Set black point"));
-    let fill_light = add_slider(&light_box, "Fill Light", -1.0, 1.0, 0.02, 2);
-    editor_section_divider(&tools_box);
-
-    let colour_box =
-        editor_collapsible_section(&tools_box, &connection, "editor-section-colour", "COLOUR");
-
-    let row = slider_pair(&colour_box);
-    let saturation = add_slider(&row, "Saturation", -1.0, 1.0, 0.02, 2);
-    let vibrance = add_slider(&row, "Vibrance", -1.0, 1.0, 0.02, 2);
-    vibrance.set_tooltip_text(Some("Emphasise muted colours"));
-    let row = slider_pair(&colour_box);
-    let temperature = add_slider(&row, "Warmth", -1.0, 1.0, 0.02, 2);
-    let tint = add_slider(&row, "Tint", -1.0, 1.0, 0.02, 2);
-    tint.set_tooltip_text(Some("Green–magenta balance"));
-    editor_section_divider(&tools_box);
-
-    let detail_box = editor_collapsible_section(
-        &tools_box,
-        &connection,
-        "editor-section-detail",
-        "DETAIL & EFFECTS",
-    );
-
-    let row = slider_pair(&detail_box);
-    let sharpen = add_slider(&row, "Sharpen", 0.0, 1.0, 0.02, 2);
-    let clarity = add_slider(&row, "Clarity", -1.0, 1.0, 0.02, 2);
-    let row = slider_pair(&detail_box);
-    let smooth = add_slider(&row, "Smooth", 0.0, 1.0, 0.02, 2);
-    smooth.set_tooltip_text(Some("Smooth texture, preserve edges"));
-    let grain = add_slider(&row, "Grain", 0.0, 1.0, 0.02, 2);
-    let vignette = add_slider(&detail_box, "Vignette", -1.0, 1.0, 0.02, 2);
-    vignette.set_tooltip_text(Some(
-        "Left lightens, right darkens",
-    ));
+    let mut adjustments = Vec::with_capacity(super::adjustments::ALL.len());
+    let mut below_light = None;
+    for section in Section::ALL {
+        if section != Section::ALL[0] {
+            editor_section_divider(&tools_box);
+        }
+        if section == Section::Colour {
+            below_light = tools_box.last_child();
+        }
+        let content = editor_collapsible_section(
+            &tools_box,
+            &connection,
+            section.setting(),
+            section.heading(),
+        );
+        for row in section.adjustments().chunks(2) {
+            let parent = if row.len() == 2 {
+                slider_pair(&content)
+            } else {
+                content.clone()
+            };
+            for &adjustment in row {
+                let Adjustment { label, min, max, step, .. } = *adjustment;
+                adjustments.push((adjustment, add_slider(&parent, label, min, max, step, 2)));
+            }
+        }
+    }
+    let below_light = below_light.expect("the divider under LIGHT");
     tools_page.add_breakpoint(narrow_tools);
     let reset_adjustments = gtk::Button::with_label("Reset adjustments");
     reset_adjustments.set_tooltip_text(Some(
@@ -1630,22 +1611,7 @@ pub fn build(
 
     let controls = Controls {
         straighten,
-        exposure,
-        contrast,
-        fill_light,
-        highlights,
-        shadows,
-        whites,
-        blacks,
-        temperature,
-        tint,
-        saturation,
-        vibrance,
-        sharpen,
-        clarity,
-        smooth,
-        grain,
-        vignette,
+        adjustments,
         auto_contrast,
         auto_color,
         auto_brightness,
@@ -1778,24 +1744,7 @@ pub fn build(
     // Ordinary wheel scrolling over a slider should continue scrolling the
     // tools panel. Only the narrow track area in the middle of the scale keeps
     // the normal GTK wheel-to-adjust behavior.
-    for scale in [
-        &controls.exposure,
-        &controls.contrast,
-        &controls.fill_light,
-        &controls.highlights,
-        &controls.shadows,
-        &controls.whites,
-        &controls.blacks,
-        &controls.temperature,
-        &controls.tint,
-        &controls.saturation,
-        &controls.vibrance,
-        &controls.sharpen,
-        &controls.clarity,
-        &controls.smooth,
-        &controls.grain,
-        &controls.vignette,
-    ] {
+    for (_, scale) in &controls.adjustments {
         configure_scale_scroll(scale, &tools_scroll);
     }
     configure_scale_scroll(&controls.filter_amount, &filters_scroll);
@@ -2542,151 +2491,17 @@ pub fn build(
             },
         );
     }
-    connect_scale(
-        &controls.exposure,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.exposure = v,
-    );
-    connect_scale(
-        &controls.contrast,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.contrast = v,
-    );
-    connect_scale(
-        &controls.fill_light,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.fill_light = v,
-    );
-    connect_scale(
-        &controls.highlights,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.highlights = v,
-    );
-    connect_scale(
-        &controls.shadows,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.shadows = v,
-    );
-    connect_scale(
-        &controls.whites,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.whites = v,
-    );
-    connect_scale(
-        &controls.blacks,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.blacks = v,
-    );
-    connect_scale(
-        &controls.temperature,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.temperature = v,
-    );
-    connect_scale(
-        &controls.tint,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.tint = v,
-    );
-    connect_scale(
-        &controls.saturation,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.saturation = v,
-    );
-    connect_scale(
-        &controls.vibrance,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.vibrance = v,
-    );
-    connect_scale(
-        &controls.sharpen,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.sharpen = v,
-    );
-    connect_scale(
-        &controls.clarity,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.clarity = v,
-    );
-    connect_scale(
-        &controls.smooth,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.smooth = v,
-    );
-    connect_scale(
-        &controls.grain,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.grain = v,
-    );
-    connect_scale(
-        &controls.vignette,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        0.0,
-        |r, v| r.vignette = v,
-    );
-
+    for (adjustment, scale) in &controls.adjustments {
+        connect_scale(
+            scale,
+            session.clone(),
+            syncing.clone(),
+            queue_preview.clone(),
+            update_history_buttons.clone(),
+            0.0,
+            adjustment.set,
+        );
+    }
     connect_scale(
         &controls.filter_amount,
         session.clone(),
@@ -3081,6 +2896,7 @@ pub fn build(
     let refresh_curve = curve_panel(
         &tools_box,
         &use_current_raw_row,
+        &below_light,
         CurvePanelHooks {
             connection: connection.clone(),
             session: session.clone(),
@@ -3117,23 +2933,8 @@ pub fn build(
         let update_history_buttons = update_history_buttons.clone();
         reset_adjustments.connect_clicked(move |_| {
             session.borrow_mut().mutate(|r| {
-                r.exposure = 0.0;
-                r.contrast = 0.0;
+                super::adjustments::reset(r);
                 r.curves = Default::default();
-                r.fill_light = 0.0;
-                r.highlights = 0.0;
-                r.shadows = 0.0;
-                r.whites = 0.0;
-                r.blacks = 0.0;
-                r.saturation = 0.0;
-                r.vibrance = 0.0;
-                r.temperature = 0.0;
-                r.tint = 0.0;
-                r.sharpen = 0.0;
-                r.clarity = 0.0;
-                r.smooth = 0.0;
-                r.grain = 0.0;
-                r.vignette = 0.0;
                 r.area_tone = None;
             });
             sync_controls();
@@ -4860,6 +4661,21 @@ mod panel_tests {
             }
         }
 
+        // No slider is cut off at any width, just before the switch either.
+        for width in (310..=370).step_by(10) {
+            settle_at(&editor, width);
+            let panel_width = editor.panes.position() as f32;
+            for scale in descendants(&editor.root).into_iter().filter(|widget| {
+                widget.has_css_class("edit-adjustment-row") && widget.is_mapped()
+            }) {
+                let bounds = scale.compute_bounds(&editor.panes).unwrap();
+                assert!(
+                    bounds.x() >= 15.0 && bounds.x() + bounds.width() <= panel_width - 15.0,
+                    "a slider does not fit {panel_width}: {bounds:?}"
+                );
+            }
+        }
+
         settle_at(&editor, 360);
         assert_eq!(place(&editor, "Exposure").1, place(&editor, "Contrast").1);
 
@@ -5698,6 +5514,104 @@ mod panel_tests {
         );
         assert!(apply_crop_button.unwrap().has_css_class("suggested-action"));
         settle_gtk();
+    }
+
+    #[test]
+    #[ignore = "requires a display"]
+    fn tools_sections_show_the_saved_edit_and_reset_clears_it() {
+        adw::init().unwrap();
+        crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
+        let window = gtk::Window::new();
+        window.set_default_size(1300, 1400);
+        let photo: crate::photo_object::PhotoObject = glib::Object::new();
+        photo.set_edit_recipe(
+            "v=1|exposure=1|contrast=0.02|highlights=0.04|shadows=0.06|whites=0.08|blacks=0.1\
+             |fill=0.12|sat=0.14|vibrance=0.16|temp=0.18|tint=0.2|sharpen=0.22|smooth=0.24\
+             |clarity=0.26|grain=0.28|vignette=0.3"
+                .to_string(),
+        );
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(crate::db::SCHEMA).unwrap();
+        let editor = build(
+            &window,
+            Rc::new(RefCell::new(connection)),
+            photo,
+            Rc::new(|| {}),
+            Rc::new(|_| {}),
+            Rc::new(|_| {}),
+        );
+        window.set_child(Some(&editor.root));
+        window.present();
+        for _ in 0..10 {
+            settle_gtk();
+        }
+        // Headings and slider rows, read from the top of the panel down.
+        let shown = || {
+            let mut rows: Vec<(f32, f32, String)> = descendants(&editor.root)
+                .into_iter()
+                .filter(|widget| widget.is_mapped())
+                .filter_map(|widget| {
+                    let parts = descendants(&widget);
+                    let label = parts
+                        .iter()
+                        .find_map(|part| part.downcast_ref::<gtk::Label>())
+                        .map(|label| label.text().to_string());
+                    let text = if widget.has_css_class("editor-section-toggle") {
+                        label?
+                    } else if widget.has_css_class("edit-adjustment-row") {
+                        let scale = parts
+                            .iter()
+                            .find_map(|part| part.downcast_ref::<gtk::Scale>())?;
+                        format!("{} {:.2}", label?, scale.value())
+                    } else {
+                        return None;
+                    };
+                    let at =
+                        widget.compute_point(&editor.root, &gtk::graphene::Point::new(0.0, 0.0))?;
+                    Some((at.y(), at.x(), text))
+                })
+                .collect();
+            rows.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            rows.into_iter().map(|row| row.2).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shown(),
+            [
+                "LIGHT",
+                "Exposure 1.00",
+                "Contrast 0.02",
+                "Highlights 0.04",
+                "Shadows 0.06",
+                "Whites 0.08",
+                "Blacks 0.10",
+                "Fill Light 0.12",
+                "CURVE",
+                "COLOUR",
+                "Saturation 0.14",
+                "Vibrance 0.16",
+                "Warmth 0.18",
+                "Tint 0.20",
+                "DETAIL",
+                "Sharpen 0.22",
+                "Noise Reduction 0.24",
+                "PRESENCE",
+                "Clarity 0.26",
+                "EFFECTS",
+                "Grain 0.28",
+                "Vignette 0.30",
+            ]
+        );
+        descendants(&editor.root)
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+            .find(|button| button.label().as_deref() == Some("Reset adjustments"))
+            .unwrap()
+            .emit_clicked();
+        settle_gtk();
+        let rows = shown();
+        let sliders: Vec<_> = rows.iter().filter(|row| row.contains('.')).collect();
+        assert_eq!(sliders.len(), 16);
+        assert!(sliders.iter().all(|row| row.ends_with(" 0.00")), "{rows:?}");
     }
 
     #[test]

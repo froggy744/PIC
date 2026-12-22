@@ -1,10 +1,11 @@
 // Editor fragment included by editor.rs: the Tools tab's graph (#307). The
 // tone curve is drawn over the photo's histogram. The section sits below
-// Reset adjustments, or above Light when the user moves it there.
+// Light, or above it or below Reset adjustments when the user moves it there.
 
 use super::tone_curve::CurveChannel;
 
-/// Library settings: "top" puts the graph above Light (default: bottom);
+/// Library settings: "top" puts the graph above Light, "bottom" under Reset
+/// adjustments (default: right under Light);
 /// "false" hides the histogram behind the curve.
 const CURVE_PLACE_SETTING: &str = "editor-curve-place";
 const HISTOGRAM_SETTING: &str = "editor-histogram";
@@ -92,11 +93,13 @@ impl CurveFocus {
     }
 }
 
-/// Build the section in `parent`: at the end, or right after `top_anchor`.
+/// Build the section in `parent`: right after `light_anchor`, right after
+/// `top_anchor`, or at the end.
 /// Returns its refresh: redraw from the recipe.
 fn curve_panel(
     parent: &gtk::Box,
     top_anchor: &impl IsA<gtk::Widget>,
+    light_anchor: &impl IsA<gtk::Widget>,
     hooks: CurvePanelHooks,
 ) -> Rc<dyn Fn()> {
     let CurvePanelHooks {
@@ -107,7 +110,9 @@ fn curve_panel(
         settled,
     } = hooks;
     let setting = |key| crate::db::setting(&connection.borrow(), key).ok().flatten();
-    let at_top = setting(CURVE_PLACE_SETTING).as_deref() == Some("top");
+    let saved_place = setting(CURVE_PLACE_SETTING)
+        .filter(|place| matches!(place.as_str(), "top" | "bottom"))
+        .unwrap_or_else(|| "light".to_string());
     let show_histogram = Rc::new(Cell::new(
         setting(HISTOGRAM_SETTING).as_deref() != Some("false"),
     ));
@@ -167,25 +172,27 @@ fn curve_panel(
     let divider_below = section.last_child().expect("divider below the graph");
     parent.append(&section);
 
-    let place: Rc<dyn Fn(bool)> = {
+    let place: Rc<dyn Fn(&str)> = {
         let parent = parent.downgrade();
         let section = section.downgrade();
         let top_anchor = top_anchor.as_ref().downgrade();
-        Rc::new(move |top| {
-            let (Some(parent), Some(section), Some(anchor)) =
-                (parent.upgrade(), section.upgrade(), top_anchor.upgrade())
-            else {
+        let light_anchor = light_anchor.as_ref().downgrade();
+        Rc::new(move |place| {
+            let (Some(parent), Some(section)) = (parent.upgrade(), section.upgrade()) else {
                 return;
             };
-            if top {
+            let anchor = match place {
+                "top" => top_anchor.upgrade(),
+                "bottom" => parent.last_child(),
+                _ => light_anchor.upgrade(),
+            };
+            if let Some(anchor) = anchor.filter(|anchor| *anchor != section) {
                 parent.reorder_child_after(&section, Some(&anchor));
-            } else if let Some(last) = parent.last_child().filter(|last| *last != section) {
-                parent.reorder_child_after(&section, Some(&last));
             }
-            divider_below.set_visible(top);
+            divider_below.set_visible(place != "bottom");
         })
     };
-    place(at_top);
+    place(&saved_place);
 
     {
         let session = session.clone();
@@ -253,7 +260,7 @@ fn curve_panel(
     let place_action = gtk::gio::SimpleAction::new_stateful(
         "place",
         Some(glib::VariantTy::STRING),
-        &(if at_top { "top" } else { "bottom" }).to_variant(),
+        &saved_place.to_variant(),
     );
     {
         let connection = connection.clone();
@@ -261,7 +268,7 @@ fn curve_panel(
             let Some(value) = value.and_then(|value| value.get::<String>()) else {
                 return;
             };
-            place(value == "top");
+            place(&value);
             action.set_state(&value.to_variant());
             save_curve_setting(&connection, CURVE_PLACE_SETTING, &value);
         });
@@ -285,6 +292,7 @@ fn curve_panel(
     let menu = gtk::gio::Menu::new();
     let places = gtk::gio::Menu::new();
     places.append(Some("Show at top"), Some("curve.place::top"));
+    places.append(Some("Show below Light"), Some("curve.place::light"));
     places.append(Some("Show at bottom"), Some("curve.place::bottom"));
     menu.append_section(None, &places);
     let shown = gtk::gio::Menu::new();
@@ -621,10 +629,12 @@ mod curve_panel_tests {
         let sliders = gtk::Label::new(Some("sliders"));
         parent.append(&anchor);
         parent.append(&sliders);
+        parent.append(&gtk::Label::new(Some("more sliders")));
         let build = |parent: &gtk::Box, anchor: &gtk::Label| {
             curve_panel(
                 parent,
                 anchor,
+                &anchor.next_sibling().expect("the sliders"),
                 CurvePanelHooks {
                     connection: connection.clone(),
                     session: session.clone(),
@@ -647,8 +657,8 @@ mod curve_panel_tests {
             std::thread::sleep(Duration::from_millis(5));
         }
 
-        let section = parent.last_child().unwrap();
-        assert_ne!(section, *sliders.upcast_ref::<gtk::Widget>());
+        let section = sliders.next_sibling().expect("the graph, below Light");
+        assert!(section.is::<gtk::Box>());
         let content = section
             .first_child()
             .and_then(|heading| heading.next_sibling())

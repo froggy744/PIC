@@ -1,3 +1,4 @@
+pub mod adjustments;
 pub mod auto_develop;
 mod continuous_edit;
 mod editor;

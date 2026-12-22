@@ -45,26 +45,9 @@ pub fn is_neutral(recipe: &EditRecipe) -> bool {
         && !recipe.sepia
         && recipe.curves.is_identity()
         && recipe.area_tone.is_none()
-        && [
-            recipe.exposure,
-            recipe.contrast,
-            recipe.fill_light,
-            recipe.highlights,
-            recipe.shadows,
-            recipe.whites,
-            recipe.blacks,
-            recipe.temperature,
-            recipe.tint,
-            recipe.saturation,
-            recipe.vibrance,
-            recipe.sharpen,
-            recipe.clarity,
-            recipe.smooth,
-            recipe.grain,
-            recipe.vignette,
-        ]
-        .into_iter()
-        .all(off)
+        && super::adjustments::ALL
+            .iter()
+            .all(|adjustment| off((adjustment.get)(recipe)))
 }
 
 /// Why the GPU tone kernel does not draw `recipe` exactly yet, or `None` when
@@ -93,7 +76,8 @@ pub fn gpu_unsupported_reason(recipe: &EditRecipe) -> Option<&'static str> {
 }
 
 /// `source` (a GLSL shader starting with `#version` and optional
-/// `#extension` lines) with the tone constants declared after those lines.
+/// `#extension` lines) with the tone constants and the sliders' uniforms
+/// declared after those lines.
 pub fn with_glsl_constants(source: &str) -> String {
     let constants = [
         ("TONE_FILL_GAIN", FILL_GAIN),
@@ -131,6 +115,9 @@ pub fn with_glsl_constants(source: &str) -> String {
         "const int TONE_CURVE_MAX = {};\n",
         super::tone_curve::MAX_POINTS
     ));
+    for uniform in super::adjustments::UNIFORMS {
+        shader.push_str(&format!("uniform float {uniform};\n"));
+    }
     shader.push_str(super::tone_curve::GLSL);
     shader.push_str(super::auto_develop::GLSL);
     shader.push_str(&source[header_end..]);

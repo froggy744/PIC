@@ -15,6 +15,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 use libloading::Library;
 
+use super::adjustments::Values;
 use super::filters::{self, FilterPreset};
 use super::model::{CropRect, EditRecipe};
 
@@ -370,21 +371,8 @@ fn validate_render_target() -> Result<(), String> {
 
 impl GpuTone {
     fn is_neutral(self) -> bool {
-        self.exposure == 0.0
-            && self.contrast == 0.0
+        self.sliders == Values::default()
             && self.curves.is_identity()
-            && self.saturation == 0.0
-            && self.vibrance == 0.0
-            && self.temperature == 0.0
-            && self.tint == 0.0
-            && self.fill_light == 0.0
-            && self.shadows == 0.0
-            && self.highlights == 0.0
-            && self.whites == 0.0
-            && self.blacks == 0.0
-            && self.sharpen == 0.0
-            && self.grain == 0.0
-            && self.clarity == 0.0
             && !self.black_white
             && !self.sepia
             && self.filter == FilterPreset::None
@@ -392,8 +380,6 @@ impl GpuTone {
             && !self.auto_contrast
             && !self.auto_brightness
             && !self.auto_enhance
-            && self.smooth == 0.0
-            && self.vignette == 0.0
     }
 }
 
@@ -442,21 +428,8 @@ impl RawStageKey {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct GpuTone {
-    exposure: f32,
-    contrast: f32,
+    sliders: Values,
     curves: super::tone_curve::ToneCurves,
-    saturation: f32,
-    vibrance: f32,
-    temperature: f32,
-    tint: f32,
-    fill_light: f32,
-    shadows: f32,
-    highlights: f32,
-    whites: f32,
-    blacks: f32,
-    sharpen: f32,
-    grain: f32,
-    clarity: f32,
     black_white: bool,
     sepia: bool,
     filter_amount: f32,
@@ -466,14 +439,12 @@ struct GpuTone {
     auto_brightness: bool,
     auto_enhance: bool,
     legacy_auto_enhance: bool,
-    smooth: f32,
-    vignette: f32,
 }
 
 impl GpuTone {
     /// Same threshold as the CPU kernel.
     fn smooths(&self) -> bool {
-        self.smooth > 0.001
+        self.sliders.smooth > 0.001
     }
 }
 
@@ -1101,23 +1072,10 @@ impl LiveGpuCanvas {
                         "uMinificationLod",
                         gpu_minification_lod(physical_scale),
                     );
-                    uniform_1f(objects.program, "uExposure", tone.exposure);
-                    uniform_1f(objects.program, "uContrast", tone.contrast);
+                    for (uniform, value) in tone.sliders.uniforms() {
+                        uniform_1f(objects.program, uniform, value);
+                    }
                     uniform_curves(objects.program, &tone.curves);
-                    uniform_1f(objects.program, "uSaturation", tone.saturation);
-                    uniform_1f(objects.program, "uVibrance", tone.vibrance);
-                    uniform_1f(objects.program, "uTemperature", tone.temperature);
-                    uniform_1f(objects.program, "uTint", tone.tint);
-                    uniform_1f(objects.program, "uFillLight", tone.fill_light);
-                    uniform_1f(objects.program, "uShadows", tone.shadows);
-                    uniform_1f(objects.program, "uHighlights", tone.highlights);
-                    uniform_1f(objects.program, "uWhites", tone.whites);
-                    uniform_1f(objects.program, "uBlacks", tone.blacks);
-                    uniform_1f(objects.program, "uSharpen", tone.sharpen);
-                    uniform_1f(objects.program, "uClarity", tone.clarity);
-                    uniform_1f(objects.program, "uGrain", tone.grain);
-                    uniform_1f(objects.program, "uSmooth", tone.smooth);
-                    uniform_1f(objects.program, "uVignette", tone.vignette);
                     uniform_1i(objects.program, "uStageSource", 6);
                     uniform_1i(objects.program, "uStagePass", 0);
                     uniform_1f(objects.program, "uBlackWhite", if tone.black_white { 1.0 } else { 0.0 });
@@ -1227,7 +1185,7 @@ impl LiveGpuCanvas {
                             physical_scale as f32,
                         );
                     }
-                    if tone.clarity.abs() > 0.001 {
+                    if tone.sliders.clarity.abs() > 0.001 {
                         if source.is_some() {
                             draw_clarity_luminance(
                                 objects,
@@ -1325,7 +1283,7 @@ impl LiveGpuCanvas {
                     state.readback_pixels = Some(pixels);
                 }
                 let gl_error = unsafe { gl::GetError() };
-                (upload_trace, queue_ms, queued_at, gl_error, tone.sharpen)
+                (upload_trace, queue_ms, queued_at, gl_error, tone.sliders.sharpen)
             };
             if gl_error != gl::NO_ERROR {
                 fail(
@@ -1714,21 +1672,8 @@ impl LiveGpuCanvas {
         // Restore the layer even when no uniform update is needed.
         self.area.set_visible(true);
         let next = GpuTone {
-            exposure: recipe.exposure,
-            contrast: recipe.contrast,
+            sliders: Values::of(recipe),
             curves: recipe.curves,
-            saturation: recipe.saturation,
-            vibrance: recipe.vibrance,
-            temperature: recipe.temperature,
-            tint: recipe.tint,
-            fill_light: recipe.fill_light,
-            shadows: recipe.shadows,
-            highlights: recipe.highlights,
-            whites: recipe.whites,
-            blacks: recipe.blacks,
-            sharpen: recipe.sharpen,
-            grain: recipe.grain,
-            clarity: recipe.clarity,
             black_white: recipe.black_white,
             sepia: recipe.sepia,
             filter_amount: recipe.filter_amount,
@@ -1738,8 +1683,6 @@ impl LiveGpuCanvas {
             auto_brightness: recipe.auto_brightness,
             auto_enhance: recipe.auto_enhance,
             legacy_auto_enhance: recipe.legacy_auto_enhance,
-            smooth: recipe.smooth,
-            vignette: recipe.vignette,
         };
         let mut state = self.state.borrow_mut();
         if state.tone == next {
@@ -1959,23 +1902,8 @@ pub fn drag_shows_drafts(session: &super::model::EditSession) -> bool {
 
 pub fn gpu_base_recipe(recipe: &EditRecipe) -> EditRecipe {
     let mut base = recipe.clone();
-    base.exposure = 0.0;
-    base.contrast = 0.0;
+    super::adjustments::reset(&mut base);
     base.curves = Default::default();
-    base.saturation = 0.0;
-    base.vibrance = 0.0;
-    base.temperature = 0.0;
-    base.tint = 0.0;
-    base.fill_light = 0.0;
-    base.shadows = 0.0;
-    base.highlights = 0.0;
-    base.whites = 0.0;
-    base.blacks = 0.0;
-    base.sharpen = 0.0;
-    base.grain = 0.0;
-    base.clarity = 0.0;
-    base.smooth = 0.0;
-    base.vignette = 0.0;
     base.filter = FilterPreset::None;
     base.black_white = false;
     base.sepia = false;
@@ -2068,21 +1996,6 @@ uniform float uScale;
 uniform float uPhysicalScale;
 uniform float uMinificationLod;
 uniform float uDeviceScale;
-uniform float uExposure;
-uniform float uContrast;
-uniform float uSaturation;
-uniform float uVibrance;
-uniform float uTemperature;
-uniform float uTint;
-uniform float uFillLight;
-uniform float uShadows;
-uniform float uHighlights;
-uniform float uWhites;
-uniform float uBlacks;
-uniform float uSharpen;
-uniform float uGrain;
-uniform float uSmooth;
-uniform float uVignette;
 uniform sampler2D uStageSource;
 uniform int uStagePass;
 uniform int uAutoBrightness;
@@ -2091,7 +2004,6 @@ uniform int uAutoSteps;
 uniform int uSampleStepX;
 uniform int uSampleStepY;
 uniform int uSampleColumns;
-uniform float uClarity;
 uniform sampler2D uClarityLuma;
 uniform int uClarityPrepass;
 uniform vec2 uClarityPassSize;

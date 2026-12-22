@@ -32,7 +32,7 @@ The left panel has six tabs:
 
 ### 🛠 Tools — sliders and one-click fixes
 
-This is where the everyday corrections live, in three friendly groups:
+This is where the everyday corrections live, in friendly groups:
 
 **Quick fixes** are on the Filters tab in a two-column grid: Auto Enhance, Auto Contrast, Auto Colour, and Auto Brightness. Auto Enhance combines conservative colour, contrast, and brightness analysis, with low-light and shadow recovery that protects detected portrait skin and bright sunset/high-key detail. It is stored separately from the three individual automatic controls. All four are non-destructive and can be undone, redone, or reset with the rest of the recipe.
 
@@ -58,23 +58,27 @@ Since v1.0.5 the sliders sit two per row:
 - **Warmth** — cooler blues or golden warmth
 - **Tint** — shift between green and magenta
 
-**Detail & Effects:**
+**Detail:**
 - **Sharpen** — enhance small-scale image edges
+- **Noise Reduction** — soften noise and fine texture while keeping edges (called Smooth up to v1.0.8)
+
+**Presence:**
 - **Clarity** — increase or soften midtone local contrast without pushing all colours
-- **Smooth** — soften fine texture
+
+**Effects:**
 - **Grain** — add deterministic monochrome film texture; zero leaves the image unchanged
 - **Vignette** — darken or lighten the corners
 
 Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign. **Reset adjustments** returns every Tools slider and the tone curves to neutral in one undo step and leaves filters, crop and layers alone. **Straighten** is on the Crop tab.
 
-Drag the divider beside the panel to make it narrower: the sliders then go under each other. Click a section heading (**Light**, **Colour**, **Detail & Effects**, **Curve**) to hide or show that section; PIC remembers your choice.
+Drag the divider beside the panel to make it narrower: the sliders then go under each other. Click a section heading (**Light**, **Curve**, **Colour**, **Detail**, **Presence**, **Effects**) to hide or show that section; PIC remembers your choice.
 
-**Tone Curve and histogram:** below **Reset adjustments**, a graph shows the histogram of your photo with its edits (red, green and blue) and the tone curve over it. Shadows are on the left, highlights on the right.
+**Tone Curve and histogram:** below **Light**, a graph shows the histogram of your photo with its edits (red, green and blue) and the tone curve over it. Shadows are on the left, highlights on the right.
 - **Drag** anywhere to bend the curve there: up is brighter, down is darker. Drag a point to move it, or an end to set the black or white point.
 - **RGB, R, G, B** choose what the curve changes: all colours together, or only red, green or blue. A colour shows only its own histogram.
 - **Double-click or right-click** a point to remove it. **Reset** straightens the curve you are looking at.
 - With the graph focused, the **arrow keys** nudge the selected point, **Page Up/Down** select another and **Delete** removes it.
-- The **⋮** menu moves the graph to the top of the tab or back to the bottom, and shows or hides the histogram. PIC remembers both.
+- The **⋮** menu moves the graph to the top of the tab, below Light or to the bottom, and shows or hides the histogram. PIC remembers both.
 
 A curve has up to ten points and is saved, copied, exported and undone like every other edit.
 

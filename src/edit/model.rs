@@ -1,3 +1,4 @@
+use super::adjustments;
 use super::tone_curve::CurveChannel;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1089,6 +1090,25 @@ impl Default for EditRecipe {
     }
 }
 
+/// The sliders every stored recipe names, in the order it has always named
+/// them, before and after the automatic corrections and looks. Photos and
+/// thumbnails are recognised by that text, so these two lists never change:
+/// a newer slider is written behind them, and only while it is on.
+const TEXT_BEFORE_LOOKS: [&str; 11] = [
+    "exposure",
+    "contrast",
+    "fill",
+    "highlights",
+    "shadows",
+    "whites",
+    "blacks",
+    "temp",
+    "tint",
+    "sat",
+    "vibrance",
+];
+const TEXT_AFTER_LOOKS: [&str; 5] = ["sharpen", "clarity", "smooth", "grain", "vignette"];
+
 impl EditRecipe {
     pub fn decode(value: &str) -> Self {
         if value.trim().is_empty() {
@@ -1122,17 +1142,6 @@ impl EditRecipe {
                     }
                 }
                 "straighten" => recipe.straighten = number().unwrap_or(0.0).clamp(-10.0, 10.0),
-                "exposure" => recipe.exposure = number().unwrap_or(0.0).clamp(-2.0, 2.0),
-                "contrast" => recipe.contrast = number().unwrap_or(0.0).clamp(-1.0, 1.0),
-                "fill" => recipe.fill_light = number().unwrap_or(0.0).clamp(-1.0, 1.0),
-                "highlights" => recipe.highlights = number().unwrap_or(0.0).clamp(-1.0, 1.0),
-                "shadows" => recipe.shadows = number().unwrap_or(0.0).clamp(-1.0, 1.0),
-                "whites" => recipe.whites = number().unwrap_or(0.0).clamp(-1.0, 1.0),
-                "blacks" => recipe.blacks = number().unwrap_or(0.0).clamp(-1.0, 1.0),
-                "temp" => recipe.temperature = number().unwrap_or(0.0).clamp(-1.0, 1.0),
-                "tint" => recipe.tint = number().unwrap_or(0.0).clamp(-1.0, 1.0),
-                "sat" => recipe.saturation = number().unwrap_or(0.0).clamp(-1.0, 1.0),
-                "vibrance" => recipe.vibrance = number().unwrap_or(0.0).clamp(-1.0, 1.0),
                 "autocontrast" => recipe.auto_contrast = flag(),
                 "autocolor" => recipe.auto_color = flag(),
                 "autobrightness" => recipe.auto_brightness = flag(),
@@ -1142,11 +1151,6 @@ impl EditRecipe {
                 "sepia" => recipe.sepia = flag(),
                 "filter" => recipe.filter = super::filters::FilterPreset::decode(value),
                 "filteramount" => recipe.filter_amount = number().unwrap_or(1.0).clamp(0.0, 1.0),
-                "sharpen" => recipe.sharpen = number().unwrap_or(0.0).clamp(0.0, 1.0),
-                "clarity" => recipe.clarity = number().unwrap_or(0.0).clamp(-1.0, 1.0),
-                "smooth" => recipe.smooth = number().unwrap_or(0.0).clamp(0.0, 1.0),
-                "grain" => recipe.grain = number().unwrap_or(0.0).clamp(0.0, 1.0),
-                "vignette" => recipe.vignette = number().unwrap_or(0.0).clamp(-1.0, 1.0),
                 "ov" => recipe.overlays = decode_overlays(value),
                 "tl" => recipe.text_layers = decode_text_layers(value),
                 "dr" => recipe.drawings = decode_draw(value),
@@ -1158,7 +1162,10 @@ impl EditRecipe {
                 }
                 _ => {
                     let channel = CurveChannel::EACH.into_iter().find(|c| c.key() == key);
-                    if let Some(channel) = channel {
+                    if let Some(adjustment) = adjustments::by_key(key) {
+                        let (min, max) = (adjustment.min as f32, adjustment.max as f32);
+                        (adjustment.set)(&mut recipe, number().unwrap_or(0.0).clamp(min, max));
+                    } else if let Some(channel) = channel {
                         *recipe.curves.get_mut(channel) =
                             super::tone_curve::ToneCurve::decode(value).unwrap_or_default();
                     }
@@ -1186,23 +1193,21 @@ impl EditRecipe {
             return String::new();
         }
         let mut encoded = format!(
-            "v=1|crop={:.5},{:.5},{:.5},{:.5}|straighten={:.4}|exposure={:.4}|contrast={:.4}|fill={:.4}|highlights={:.4}|shadows={:.4}|whites={:.4}|blacks={:.4}|temp={:.4}|tint={:.4}|sat={:.4}|vibrance={:.4}|autocontrast={}|autocolor={}|autobrightness={}|autoenhance={}|bw={}|sepia={}|filter={}|filteramount={:.4}|sharpen={:.4}|clarity={:.4}|smooth={:.4}|grain={:.4}|vignette={:.4}",
-            self.crop.left,
-            self.crop.top,
-            self.crop.right,
-            self.crop.bottom,
-            self.straighten,
-            self.exposure,
-            self.contrast,
-            self.fill_light,
-            self.highlights,
-            self.shadows,
-            self.whites,
-            self.blacks,
-            self.temperature,
-            self.tint,
-            self.saturation,
-            self.vibrance,
+            "v=1|crop={:.5},{:.5},{:.5},{:.5}|straighten={:.4}",
+            self.crop.left, self.crop.top, self.crop.right, self.crop.bottom, self.straighten,
+        );
+        let push = |encoded: &mut String, adjustment: &adjustments::Adjustment| {
+            let value = (adjustment.get)(self);
+            encoded.push_str(&format!("|{}={value:.4}", adjustment.key));
+        };
+        for adjustment in TEXT_BEFORE_LOOKS
+            .iter()
+            .filter_map(|key| adjustments::by_key(key))
+        {
+            push(&mut encoded, adjustment);
+        }
+        encoded.push_str(&format!(
+            "|autocontrast={}|autocolor={}|autobrightness={}|autoenhance={}|bw={}|sepia={}|filter={}|filteramount={:.4}",
             self.auto_contrast as u8,
             self.auto_color as u8,
             self.auto_brightness as u8,
@@ -1211,12 +1216,22 @@ impl EditRecipe {
             self.sepia as u8,
             self.filter.key(),
             self.filter_amount,
-            self.sharpen,
-            self.clarity,
-            self.smooth,
-            self.grain,
-            self.vignette,
-        );
+        ));
+        for adjustment in TEXT_AFTER_LOOKS
+            .iter()
+            .filter_map(|key| adjustments::by_key(key))
+        {
+            push(&mut encoded, adjustment);
+        }
+        for adjustment in &adjustments::ALL {
+            let always = TEXT_BEFORE_LOOKS
+                .iter()
+                .chain(&TEXT_AFTER_LOOKS)
+                .any(|key| *key == adjustment.key);
+            if !always && (adjustment.get)(self) != 0.0 {
+                push(&mut encoded, adjustment);
+            }
+        }
         for channel in CurveChannel::EACH {
             let curve = self.curves.get(channel);
             if !curve.is_identity() {

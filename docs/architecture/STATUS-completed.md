@@ -12,12 +12,14 @@ State: saved for later (owner, 2026-12-14), not started. Open decisions: (1) ent
 
 ### On `main` after v1.0.8: sidebar switch, search field (2026-12-22)
 
-Owner requests, `db25292d`..`ab2fd393`, straight to `main`.
+Owner requests, `db25292d`..`d6fe936f`, straight to `main`.
 
 - **Full and compact trade places** (`db25292d`): the photos' left edge was the sum of two widths with two owners. The rail switched at once while AdwOverlaySplitView animated the full sidebar, so the photos jumped and a grey gap showed. `SidebarRow` (`src/window/sidebar_row.rs`) now holds both: the rail takes its width from the same spring, started in the same call, and the two pages cross-fade in place. Turning around half-way continues from where the edge is; a hidden sidebar lets the rail slide in alone. The headers keep serving the full sidebar until the rail has arrived (`SidebarWidgets::header_scene`), so nothing moves up or down with window buttons on the left. Also: the header's sidebar button fades in, the compact PIC title is level (an iDark section-heading margin), and the rail says "Favourites".
+- **Window buttons on the left** (`66ce41e1`): the rail's own PIC title faded in where the buttons belong and was swapped for them in one frame, with a jump of the search field. The title now stays away, `SidebarRow::hold_corner` paints the buttons and the switch beside them still at full strength, and the search field glides through the header change.
+- **Compact titles** (`d6fe936f`): below 90 px they were switched off in one frame. `RailLabels` (`src/window/rail_labels.rs`) fades them while their line folds away (200 ms). The buttons have a minimum height, so each row's height is driven along, or the lower icons would go up and then down again.
 - **Search field and the keyboard** (`8a3e6277`): a clicked sidebar button took the keyboard and left with its panel, and GTK focused the next field, Search. The buttons no longer take focus on click, and `release_leaving_focus` lets go before a page or button leaves.
 - **Search rests in Edit and Collage** (`ab2fd393`): a query there filtered the hidden gallery, and from the Library it would switch pages under the open editor. One Escape now leaves the field even with suggestions shown.
-- Tests: `compact_and_full_sidebar_share_one_moving_edge` (set `PIC_SIDEBAR_FRAMES=<folder>` to save the frames), `the_editor_and_the_sidebar_leave_the_search_field_alone`, `the_search_field_rests_in_the_editor_and_escape_leaves_it`. Collage uses the same check as Edit but has no test of its own.
+- Tests: `the_rail_titles_fold_away_and_back_while_it_is_dragged`, `compact_and_full_sidebar_share_one_moving_edge` (both: set `PIC_SIDEBAR_FRAMES=<folder>` to save the frames), `the_editor_and_the_sidebar_leave_the_search_field_alone`, `the_search_field_rests_in_the_editor_and_escape_leaves_it`. Collage uses the same check as Edit but has no test of its own.
 
 ### On `main` after v1.0.8: photostrip slide and glide, navigator (2026-12-22)
 

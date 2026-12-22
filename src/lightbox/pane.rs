@@ -82,7 +82,10 @@ impl ViewerPane {
         picture_viewport.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
         picture_viewport.set_child(Some(&picture));
         root.add_overlay(&picture_viewport);
+        let zoom = Rc::new(Cell::new(0.0)); // 0 means fit-to-window
         let navigator = viewer_navigator(root, &picture, &picture_viewport, &photos, &index);
+        let zoom_for_navigator = zoom.clone();
+        navigator.set_at_fit(move || zoom_for_navigator.get() == 0.0);
 
         let raw_loading_spinner = crate::photo_loading::build();
         raw_loading_spinner.set_widget_name("lightbox-raw-loading-spinner");
@@ -276,11 +279,14 @@ impl ViewerPane {
         // Ctrl+wheel and 1:1 both show the grab cursor, fit shows none.
         {
             let viewport_for_cursor = picture_viewport.clone();
+            let zoom_for_cursor = zoom.clone();
             let update_cursor: Rc<dyn Fn()> = Rc::new(move || {
                 let hadj = viewport_for_cursor.hadjustment();
                 let vadj = viewport_for_cursor.vadjustment();
-                let scrollable =
-                    hadj.upper() - hadj.page_size() > 1.0 || vadj.upper() - vadj.page_size() > 1.0;
+                // At Fit the photo can follow its canvas a frame late.
+                let scrollable = zoom_for_cursor.get() != 0.0
+                    && (hadj.upper() - hadj.page_size() > 1.0
+                        || vadj.upper() - vadj.page_size() > 1.0);
                 viewport_for_cursor.set_cursor_from_name(if scrollable {
                     Some("grab")
                 } else {
@@ -304,7 +310,6 @@ impl ViewerPane {
         // as viewport resizes.
         install_viewport_anchor(&picture_viewport.hadjustment());
         install_viewport_anchor(&picture_viewport.vadjustment());
-        let zoom = Rc::new(Cell::new(0.0)); // 0 means fit-to-window
         let zoom_before_one_to_one = Rc::new(Cell::new(0.0));
         let applied_native_scale = Rc::new(Cell::new(APPLIED_SCALE_UNKNOWN));
         let load_generation = Rc::new(Cell::new(0u64));

@@ -79,6 +79,7 @@ struct Inner {
     dragging: Cell<bool>,
     queued: Cell<bool>,
     on_wanted: RefCell<Option<Rc<dyn Fn()>>>,
+    at_fit: RefCell<Option<Box<dyn Fn() -> bool>>>,
 }
 
 impl Navigator {
@@ -116,6 +117,7 @@ impl Navigator {
             dragging: Cell::new(false),
             queued: Cell::new(false),
             on_wanted: RefCell::new(None),
+            at_fit: RefCell::new(None),
         }));
         navigator.connect_draw();
         navigator.connect_drag();
@@ -135,6 +137,12 @@ impl Navigator {
     /// Whether some of the photo is off screen and the navigator may show it.
     pub fn wanted(&self) -> bool {
         self.0.enabled.get()
+            && !self
+                .0
+                .at_fit
+                .borrow()
+                .as_ref()
+                .is_some_and(|at_fit| at_fit())
             && self.0.scroll.upgrade().is_some_and(|scroll| {
                 let (_, _, width, height) = view_of(&scroll);
                 width < 1.0 || height < 1.0
@@ -145,6 +153,12 @@ impl Navigator {
     /// time the view moved: the moment to provide or refresh the image.
     pub fn connect_wanted(&self, handler: impl Fn() + 'static) {
         self.0.on_wanted.replace(Some(Rc::new(handler)));
+    }
+
+    /// `at_fit` says the photo is shown whole. A photo that follows its canvas
+    /// a frame late is larger than it for that moment, which is no zoom.
+    pub fn set_at_fit(&self, at_fit: impl Fn() -> bool + 'static) {
+        self.0.at_fit.replace(Some(Box::new(at_fit)));
     }
 
     /// A disabled navigator stays hidden (Crop, Compare Mode).

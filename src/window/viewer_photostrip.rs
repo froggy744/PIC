@@ -345,37 +345,64 @@ pub(super) fn present(
     immersive: &Rc<Cell<bool>>,
     button: Option<StripButton>,
 ) -> Rc<dyn Fn()> {
+    // The viewer and its Properties panel keep clear of the strip, also while
+    // it slides.
+    let wanted = Rc::new(Cell::new(false));
+    let make_room: Rc<dyn Fn()> = {
+        let viewer = lightbox.root.downgrade();
+        let panel = properties_panel.downgrade();
+        let strip = Rc::downgrade(strip);
+        let wanted = wanted.clone();
+        Rc::new(move || {
+            let (Some(viewer), Some(panel), Some(strip)) =
+                (viewer.upgrade(), panel.upgrade(), strip.upgrade())
+            else {
+                return;
+            };
+            // Also while the viewer is closed, so it opens at its final size.
+            let full = if wanted.get() {
+                photostrip::height()
+            } else {
+                0
+            };
+            let room = strip.sliding_height().unwrap_or(full);
+            viewer.set_margin_bottom(room);
+            panel.set_margin_bottom(room);
+        })
+    };
+    strip.set_slid_handler({
+        let make_room = make_room.clone();
+        move || make_room()
+    });
+    let was_enabled = Cell::new(photostrip::enabled());
     let sync: Rc<dyn Fn()> = {
         let window = window.downgrade();
         let viewer = lightbox.root.downgrade();
         let strip = Rc::downgrade(strip);
         let compare_strip = compare_strip.map(Rc::downgrade);
         let edit_strip = edit_strip.map(Rc::downgrade);
-        let panel = properties_panel.downgrade();
         let immersive = immersive.clone();
         Rc::new(move || {
-            let (Some(window), Some(viewer), Some(strip), Some(panel)) = (
-                window.upgrade(),
-                viewer.upgrade(),
-                strip.upgrade(),
-                panel.upgrade(),
-            ) else {
+            let (Some(window), Some(viewer), Some(strip)) =
+                (window.upgrade(), viewer.upgrade(), strip.upgrade())
+            else {
                 return;
             };
-            let wanted = photostrip::enabled() && !window.is_fullscreen() && !immersive.get();
-            // Also while the viewer is closed, so it opens at its final size.
-            let room = if wanted { photostrip::height() } else { 0 };
-            viewer.set_margin_bottom(room);
-            panel.set_margin_bottom(room);
+            let on = photostrip::enabled() && !window.is_fullscreen() && !immersive.get();
+            wanted.set(on);
+            // Only the switch slides the strip: opening a photo, full screen
+            // and Immersive Mode change the whole view at once.
+            let animated = was_enabled.replace(photostrip::enabled()) != photostrip::enabled();
             strip.fit_height();
-            strip.root.set_visible(wanted && viewer.is_visible());
+            strip.reveal(on && viewer.is_visible(), animated);
+            make_room();
             // In Compare's own layout, which makes the room.
             if let Some(strip) = compare_strip.as_ref().and_then(Weak::upgrade) {
                 strip.fit_height();
-                strip.root.set_visible(wanted);
+                strip.reveal(on, animated);
             }
             if let Some(strip) = edit_strip.as_ref().and_then(Weak::upgrade) {
-                strip.sync(wanted);
+                strip.sync(on, animated);
             }
             if let Some(button) = &button {
                 button.sync(!window.is_fullscreen() && !immersive.get());
@@ -472,6 +499,20 @@ mod tests {
         None
     }
 
+    fn find_class(root: &gtk::Widget, class: &str) -> Option<gtk::Widget> {
+        if root.has_css_class(class) {
+            return Some(root.clone());
+        }
+        let mut child = root.first_child();
+        while let Some(widget) = child {
+            if let Some(found) = find_class(&widget, class) {
+                return Some(found);
+            }
+            child = widget.next_sibling();
+        }
+        None
+    }
+
     /// The first of `widget`'s own controllers of this type that matches.
     fn controller<T: IsA<gtk::EventController> + IsA<glib::Object>>(
         widget: &impl IsA<gtk::Widget>,
@@ -532,9 +573,9 @@ mod tests {
         let photos: Vec<PhotoObject> = (0..60u8)
             .map(|index| {
                 let (width, height) = if index % 3 == 1 {
-                    (400, 600)
+                    (800, 1200)
                 } else {
-                    (600, 400)
+                    (1200, 800)
                 };
                 let path = directory.join(format!("{index}.jpg"));
                 image::RgbImage::from_pixel(width, height, image::Rgb([200, index * 4, 60]))
@@ -694,7 +735,10 @@ mod tests {
                     && wheel.flags() == gtk::EventControllerScrollFlags::BOTH_AXES
             });
         assert!(wheel.emit_by_name::<bool>("scroll", &[&0.0f64, &1.0f64]));
-        assert!(adjustment.value() > before);
+        assert!(wheel.emit_by_name::<bool>("scroll", &[&0.0f64, &1.0f64]));
+        settle();
+        let notches = adjustment.value() - before;
+        assert!((notches - 256.0).abs() < 1.0, "both notches: {notches}");
         assert_eq!(lightbox.position(), 30);
         // So does a new rating, which does not move the strip either.
         adjustment.set_value(0.0);
@@ -706,23 +750,34 @@ mod tests {
         assert_eq!(adjustment.value(), 0.0, "a new rating does not scroll");
 
         // A step and a click both move the strip with the photo.
+        let from = strip.outline_at();
         lightbox.navigate_photo(1);
+        assert!(
+            spin(
+                || strip.outline_at() > from + 1.0 && strip.outline_at() < from + 90.0,
+                Duration::from_secs(2)
+            ),
+            "the outline glides to the next photo"
+        );
         settle();
         assert_eq!(lightbox.position(), 31);
-        assert!((adjustment.value() - (start + 102.0 + 21.5 - half)).abs() < 1.0);
+        assert!((f64::from(strip.outline_at()) - (start + 102.0)).abs() < 1.0);
+        let middle = start + 102.0 + 21.5 - half;
+        assert!(spin(
+            || (adjustment.value() - middle).abs() < 0.5,
+            Duration::from_secs(2)
+        ));
         let click: gtk::GestureClick = controller(&track, |_| true);
         let last = adjustment.upper() - 20.0;
         click.emit_by_name::<()>("released", &[&1i32, &last, &40.0f64]);
+        let arrives = |end: f64| spin(|| adjustment.value() == end, Duration::from_secs(2));
+        assert!(arrives(adjustment.upper() - adjustment.page_size()));
         settle();
         assert_eq!(lightbox.position(), 59, "a click opens its photo");
-        assert_eq!(
-            adjustment.value(),
-            adjustment.upper() - adjustment.page_size()
-        );
         screenshot(&window, "strip-last");
         lightbox.go_to(0);
+        assert!(arrives(0.0));
         settle();
-        assert_eq!(adjustment.value(), 0.0);
 
         // The current photo is deleted: the next one takes its place.
         lightbox.remove_photo(1);
@@ -752,10 +807,70 @@ mod tests {
         } else {
             println!("full screen NOT checked: no window manager");
         }
-        photostrip::toggle(&connection.borrow());
-        assert!(!strip.root.is_visible());
+        // The switch slides it, and the photo's room goes with it.
+        settle();
+        let full = photostrip::height();
+        let shown = || {
+            let bounds = strip.root.compute_bounds(&surface);
+            bounds.map_or(0, |bounds| bounds.height() as i32)
+        };
+        let slides_to = |end: i32| {
+            photostrip::toggle(&connection.borrow());
+            let between = Cell::new(0);
+            let done = spin(
+                || {
+                    let (room, shown) = (lightbox.root.margin_bottom(), shown());
+                    // The strip's height follows in the frame's layout.
+                    let step = room > 1 && room < full && shown < full;
+                    between.set(between.get() + i32::from(step));
+                    room == end && strip.root.is_visible() == (end > 0)
+                },
+                Duration::from_secs(3),
+            );
+            assert!(done, "the slide ends at {end}");
+            assert!(between.get() > 2, "in steps: {}", between.get());
+        };
+        // Making room at Fit is no zoom: the navigator and the panning hand
+        // stay away.
+        let popped = Rc::new(Cell::new(0));
+        let navigator = find_class(lightbox.root.upcast_ref(), crate::navigator::CSS_CLASS);
+        let navigator = navigator.unwrap();
+        navigator.connect_visible_notify({
+            let popped = popped.clone();
+            move |_| popped.set(popped.get() + 1)
+        });
+        let canvas: gtk::ScrolledWindow = find(lightbox.root.upcast_ref()).unwrap();
+        canvas.connect_cursor_notify({
+            let popped = popped.clone();
+            move |canvas| popped.set(popped.get() + i32::from(canvas.cursor().is_some()))
+        });
+        slides_to(0);
         assert!(!photostrip::saved(&connection.borrow()), "remembered");
+        slides_to(full);
+        settle();
+        assert_eq!(popped.get(), 0, "nothing pops up over the photo");
+        // At 1:1 both are there.
+        lightbox.set_one_to_one(true);
+        assert!(spin(
+            || navigator.is_visible() && canvas.cursor().is_some(),
+            Duration::from_secs(5)
+        ));
+        lightbox.set_one_to_one(false);
+        assert!(spin(
+            || !navigator.is_visible() && canvas.cursor().is_none(),
+            Duration::from_secs(5)
+        ));
+        assert_eq!(shown(), full);
+        // Turned back on halfway: it returns from there.
         photostrip::toggle(&connection.borrow());
+        spin(
+            || lightbox.root.margin_bottom() < full * 3 / 4,
+            Duration::from_secs(3),
+        );
+        photostrip::toggle(&connection.borrow());
+        assert!(lightbox.root.margin_bottom() < full, "no jump");
+        settle();
+        assert_eq!(lightbox.root.margin_bottom(), full);
         assert!(strip.root.is_visible());
 
         // A new sort: the open photo stays, the strip has the new order, but

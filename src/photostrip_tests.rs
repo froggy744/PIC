@@ -67,3 +67,29 @@ fn a_thin_photo_gets_smaller_corners_not_a_pill() {
     assert_eq!(radius(15.0, 64.0), 3.0);
     assert_eq!(radius(256.0, 15.0), 3.0, "a flat panorama too");
 }
+
+#[test]
+fn quick_steps_make_one_movement() {
+    let frame = 1.0 / 60.0;
+    let mut strip = Spring::at(0.0);
+    // A key held down: another photo, 100 px on, every third frame.
+    let mut moved = Vec::new();
+    for index in 0..60 {
+        let before = strip.value;
+        strip.step(100.0 * f64::from(index / 3 + 1), frame);
+        moved.push(strip.value - before);
+    }
+    // Up to speed, each frame moves about as far as the one before it.
+    for pair in moved[30..].windows(2) {
+        assert!((pair[1] / pair[0] - 1.0).abs() < 0.35, "{moved:?}");
+    }
+    // Released, it arrives without going past.
+    let frames = (0..60)
+        .take_while(|_| {
+            assert!(strip.value <= 2000.0);
+            !strip.step(2000.0, frame)
+        })
+        .count();
+    assert!(frames < 45, "{frames} frames");
+    assert_eq!(strip.value, 2000.0);
+}

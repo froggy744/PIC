@@ -15,7 +15,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use gtk4 as gtk;
@@ -47,6 +47,10 @@ const MIN_WIDTH: f64 = 24.0;
 const MAX_ASPECT: f64 = 4.0;
 /// The grip along the top edge; it ends above the thumbnails.
 const GRIP: i32 = 6;
+
+/// How fast the strip and the outline follow their target, per second:
+/// most of the way in a fifth of a second. Higher is quicker.
+const FOLLOW: f64 = 20.0;
 
 const MAX_LOADS: usize = 3;
 /// Loaded thumbnails kept before those away from the viewport are dropped.
@@ -323,6 +327,9 @@ mod imp {
         /// The current photo still has to be scrolled into view: the strip
         /// was not laid out yet for its photos. Nothing is drawn until then.
         pub scroll_pending: Cell<bool>,
+        /// Where the current photo's outline was last drawn.
+        pub outline: Cell<Option<graphene::Rect>>,
+        pub(super) motion: RefCell<Motion>,
         /// The pending scroll is for a new height only: draw meanwhile as if
         /// already scrolled, or the strip would blink during the drag.
         pub resizing: Cell<bool>,
@@ -373,7 +380,6 @@ mod imp {
             let track = self.obj();
             let photos = self.photos.borrow();
             let layout = self.layout.borrow();
-            let thumbnails = self.thumbnails.borrow();
             let (mut from, mut to) = track.viewport();
             if self.scroll_pending.get() {
                 let target = layout.scroll_to(self.current.get(), to - from);
@@ -382,45 +388,60 @@ mod imp {
             }
             let picked = self.picked.borrow();
             let radius = track.corner_radius();
-            for index in layout.between(from, to) {
-                let (x, width) = layout.cells[index];
-                let photo = &photos[index];
-                let cell = graphene::Rect::new(
-                    x as f32,
-                    PADDING as f32,
-                    width as f32,
-                    self.size.get() as f32,
+            let outline = |frame: &graphene::Rect, beside: bool| {
+                let outline = graphene::Rect::new(
+                    frame.x() - 2.0,
+                    frame.y() - 2.0,
+                    frame.width() + 4.0,
+                    frame.height() + 4.0,
                 );
-                let thumbnail = photo.presentation_key();
-                let texture = match thumbnail.and_then(|key| thumbnails.get(&key)) {
-                    Some(Thumbnail::Ready(texture, _) | Thumbnail::Loading(Some(texture))) => {
-                        Some(texture)
-                    }
-                    _ => None,
+                // Its inner edge is the photo's own corner.
+                let radius = match fitting_radius(frame, radius) {
+                    radius if radius > 0.0 => radius + 2.0,
+                    _ => 0.0,
                 };
-                let frame = match texture {
+                // White, with a dark edge that shows it on a white bar.
+                let color = if beside {
+                    let edge = gsk::RoundedRect::from_rect(
+                        graphene::Rect::new(
+                            outline.x() - 1.0,
+                            outline.y() - 1.0,
+                            outline.width() + 2.0,
+                            outline.height() + 2.0,
+                        ),
+                        if radius > 0.0 { radius + 1.0 } else { 0.0 },
+                    );
+                    let dark = gdk::RGBA::new(0.0, 0.0, 0.0, 0.45);
+                    snapshot.append_border(&edge, &[1.0; 4], &[dark; 4]);
+                    gdk::RGBA::WHITE
+                } else {
+                    track.color()
+                };
+                snapshot.append_border(
+                    &gsk::RoundedRect::from_rect(outline, radius),
+                    &[2.0; 4],
+                    &[color; 4],
+                );
+            };
+            for index in layout.between(from, to) {
+                let photo = &photos[index];
+                let (texture, frame) = track.place(index);
+                match texture {
                     Some(texture) => {
-                        let frame = contain(
-                            cell,
-                            f64::from(texture.width()),
-                            f64::from(texture.height()),
-                        );
                         with_corners(snapshot, &frame, radius, || {
                             snapshot.append_scaled_texture(
-                                texture,
+                                &texture,
                                 gsk::ScalingFilter::Trilinear,
                                 &frame,
                             );
                         });
-                        frame
                     }
                     None => {
-                        with_corners(snapshot, &cell, radius, || {
-                            snapshot.append_color(&gdk::RGBA::new(0.5, 0.5, 0.5, 0.25), &cell);
+                        with_corners(snapshot, &frame, radius, || {
+                            snapshot.append_color(&gdk::RGBA::new(0.5, 0.5, 0.5, 0.25), &frame);
                         });
-                        cell
                     }
-                };
+                }
                 let current = index == self.current.get();
                 let picked = picked.contains(&photo.id());
                 // The open photo is one of the picked ones; it stays clear.
@@ -432,44 +453,91 @@ mod imp {
                 }
                 track.draw_badges(snapshot, photo, &frame);
                 let beside = self.beside.get() == Some(index);
-                if picked || current || beside {
-                    let outline = graphene::Rect::new(
-                        frame.x() - 2.0,
-                        frame.y() - 2.0,
-                        frame.width() + 4.0,
-                        frame.height() + 4.0,
-                    );
-                    // Its inner edge is the photo's own corner.
-                    let radius = match fitting_radius(&frame, radius) {
-                        radius if radius > 0.0 => radius + 2.0,
-                        _ => 0.0,
-                    };
-                    // White, with a dark edge that shows it on a white bar.
-                    let color = if beside {
-                        let edge = gsk::RoundedRect::from_rect(
-                            graphene::Rect::new(
-                                outline.x() - 1.0,
-                                outline.y() - 1.0,
-                                outline.width() + 2.0,
-                                outline.height() + 2.0,
-                            ),
-                            if radius > 0.0 { radius + 1.0 } else { 0.0 },
-                        );
-                        let dark = gdk::RGBA::new(0.0, 0.0, 0.0, 0.45);
-                        snapshot.append_border(&edge, &[1.0; 4], &[dark; 4]);
-                        gdk::RGBA::WHITE
-                    } else {
-                        track.color()
-                    };
-                    snapshot.append_border(
-                        &gsk::RoundedRect::from_rect(outline, radius),
-                        &[2.0; 4],
-                        &[color; 4],
-                    );
+                if (picked || beside) && !current {
+                    outline(&frame, beside);
                 }
+            }
+            // The current photo's, over the others: it glides across them.
+            let current = self.current.get();
+            if current < layout.cells.len() {
+                let gliding = self.motion.borrow().outline;
+                let frame = match gliding {
+                    Some([x, y, width, height]) => graphene::Rect::new(
+                        x.value as f32,
+                        y.value as f32,
+                        width.value as f32,
+                        height.value as f32,
+                    ),
+                    None => track.place(current).1,
+                };
+                self.outline.set(Some(frame));
+                outline(&frame, self.beside.get() == Some(current));
             }
         }
     }
+}
+
+mod slide_layout {
+    use super::*;
+
+    /// The strip's own layout: its one child at full height, of which only
+    /// the top `progress` has room. The strip clips the rest, so it slides
+    /// up from the bottom edge without its content being laid out anew.
+    pub struct SlideLayout {
+        pub progress: Cell<f64>,
+    }
+
+    impl Default for SlideLayout {
+        fn default() -> Self {
+            Self {
+                progress: Cell::new(1.0),
+            }
+        }
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for SlideLayout {
+        const NAME: &'static str = "PicPhotostripSlideLayout";
+        type Type = super::SlideLayout;
+        type ParentType = gtk::LayoutManager;
+    }
+
+    impl ObjectImpl for SlideLayout {}
+
+    impl LayoutManagerImpl for SlideLayout {
+        fn measure(
+            &self,
+            root: &gtk::Widget,
+            orientation: gtk::Orientation,
+            _for_size: i32,
+        ) -> (i32, i32, i32, i32) {
+            let Some(child) = root.first_child() else {
+                return (0, 0, -1, -1);
+            };
+            let (minimum, natural, _, _) = child.measure(orientation, -1);
+            if orientation == gtk::Orientation::Horizontal {
+                return (minimum, natural, -1, -1);
+            }
+            let height = slid(natural, self.progress.get());
+            (height, height, -1, -1)
+        }
+
+        fn allocate(&self, root: &gtk::Widget, width: i32, height: i32, _baseline: i32) {
+            if let Some(child) = root.first_child() {
+                let (_, natural, _, _) = child.measure(gtk::Orientation::Vertical, -1);
+                child.allocate(width, natural.max(height), -1, None);
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct SlideLayout(ObjectSubclass<slide_layout::SlideLayout>) @extends gtk::LayoutManager;
+}
+
+/// How much of `height` shows at `progress`.
+fn slid(height: i32, progress: f64) -> i32 {
+    (f64::from(height) * progress.clamp(0.0, 1.0)).round() as i32
 }
 
 glib::wrapper! {
@@ -477,7 +545,206 @@ glib::wrapper! {
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+/// A value on its way to a target, slowing down as it nears. The target may
+/// change at any moment: the speed carries over, so quick steps make one
+/// movement.
+#[derive(Clone, Copy, Default)]
+struct Spring {
+    value: f64,
+    speed: f64,
+}
+
+impl Spring {
+    fn at(value: f64) -> Self {
+        Self { value, speed: 0.0 }
+    }
+
+    /// `seconds` later (a critically damped spring, exact for any step).
+    /// True once it has arrived.
+    fn step(&mut self, target: f64, seconds: f64) -> bool {
+        let away = self.value - target;
+        let push = self.speed + FOLLOW * away;
+        let decay = (-FOLLOW * seconds).exp();
+        self.value = target + (away + push * seconds) * decay;
+        self.speed = (self.speed - FOLLOW * push * seconds) * decay;
+        let arrived = (self.value - target).abs() < 0.25 && self.speed.abs() < 10.0;
+        if arrived {
+            *self = Self::at(target);
+        }
+        arrived
+    }
+}
+
+/// What moves in the strip, all on one clock.
+#[derive(Default)]
+struct Motion {
+    scroll: Option<Scroll>,
+    /// The outline's x, y, width and height, on their way to the current
+    /// photo's.
+    outline: Option<[Spring; 4]>,
+    /// The time of the last step, while steps are being made.
+    stepped: Option<i64>,
+}
+
+#[derive(Clone, Copy)]
+struct Scroll {
+    spring: Spring,
+    target: f64,
+    /// Where the last step left the strip. Anywhere else, the user has
+    /// scrolled it since.
+    left_at: f64,
+}
+
 impl Track {
+    /// The thumbnail of the photo at `index`, once loaded, and where it goes.
+    fn place(&self, index: usize) -> (Option<gdk::Texture>, graphene::Rect) {
+        let imp = self.imp();
+        let (x, width) = imp.layout.borrow().cells[index];
+        let cell = graphene::Rect::new(
+            x as f32,
+            PADDING as f32,
+            width as f32,
+            imp.size.get() as f32,
+        );
+        let key = imp.photos.borrow()[index].presentation_key();
+        let thumbnails = imp.thumbnails.borrow();
+        match key.and_then(|key| thumbnails.get(&key)) {
+            Some(Thumbnail::Ready(texture, _) | Thumbnail::Loading(Some(texture))) => {
+                let (width, height) = (texture.width(), texture.height());
+                let frame = contain(cell, f64::from(width), f64::from(height));
+                (Some(texture.clone()), frame)
+            }
+            _ => (None, cell),
+        }
+    }
+
+    /// Scroll to `target`, or as far as the strip goes.
+    fn glide_to(&self, target: f64) {
+        let Some(adjustment) = self.imp().adjustment.borrow().clone() else {
+            return;
+        };
+        let end = adjustment.upper() - adjustment.page_size();
+        let target = target.clamp(0.0, end.max(0.0));
+        if !self.animates() {
+            self.stop_scroll();
+            adjustment.set_value(target);
+            return;
+        }
+        let now = adjustment.value();
+        {
+            let mut motion = self.imp().motion.borrow_mut();
+            let spring = motion.scroll.map_or(Spring::at(now), |it| it.spring);
+            motion.scroll = Some(Scroll {
+                spring,
+                target,
+                left_at: now,
+            });
+        }
+        self.start_steps();
+    }
+
+    /// Scroll `distance` on from where the strip is going.
+    fn glide_by(&self, distance: f64) {
+        let going = self.imp().motion.borrow().scroll.map(|it| it.target);
+        self.glide_to(going.unwrap_or(self.viewport().0) + distance);
+    }
+
+    /// The outline goes to the current photo, from where it is now.
+    fn glide_outline(&self) {
+        let Some(from) = self.imp().outline.get().filter(|_| self.animates()) else {
+            self.stop_outline();
+            return;
+        };
+        self.imp()
+            .motion
+            .borrow_mut()
+            .outline
+            .get_or_insert_with(|| {
+                [from.x(), from.y(), from.width(), from.height()]
+                    .map(|it| Spring::at(f64::from(it)))
+            });
+        self.start_steps();
+    }
+
+    fn stop_scroll(&self) {
+        self.imp().motion.borrow_mut().scroll = None;
+    }
+
+    /// The photos' places changed: the outline is on the current one.
+    fn stop_outline(&self) {
+        self.imp().motion.borrow_mut().outline = None;
+    }
+
+    fn animates(&self) -> bool {
+        self.is_mapped() && self.settings().is_gtk_enable_animations()
+    }
+
+    fn start_steps(&self) {
+        let Some(clock) = self.frame_clock() else {
+            return;
+        };
+        let stepped = &mut self.imp().motion.borrow_mut().stepped;
+        if stepped.is_none() {
+            *stepped = Some(clock.frame_time());
+            self.add_tick_callback(|track, clock| track.step(clock.frame_time()));
+        }
+    }
+
+    fn step(&self, now: i64) -> glib::ControlFlow {
+        let imp = self.imp();
+        let Some(adjustment) = imp.adjustment.borrow().clone() else {
+            return glib::ControlFlow::Break;
+        };
+        if !self.is_mapped() {
+            imp.motion.take();
+            return glib::ControlFlow::Break;
+        }
+        let current = imp.current.get();
+        let goal = (current < imp.photos.borrow().len()).then(|| self.place(current).1);
+        let mut motion = imp.motion.borrow_mut();
+        // After a stall it goes on from where it was, without a leap.
+        let since = now - motion.stepped.replace(now).unwrap_or(now);
+        let seconds = (since as f64 / 1e6).clamp(0.0, 0.05);
+        if let (Some(springs), Some(goal)) = (&mut motion.outline, goal) {
+            let goal = [goal.x(), goal.y(), goal.width(), goal.height()];
+            let mut arrived = true;
+            for (spring, goal) in springs.iter_mut().zip(goal) {
+                arrived &= spring.step(f64::from(goal), seconds);
+            }
+            if arrived {
+                motion.outline = None;
+            }
+        } else {
+            motion.outline = None;
+        }
+        let at = adjustment.value();
+        let mut scroll = motion.scroll.filter(|it| (it.left_at - at).abs() < 0.5);
+        let mut scrolled = None;
+        if let Some(moving) = &mut scroll {
+            let arrived = moving.spring.step(moving.target, seconds);
+            scrolled = Some((moving.spring.value, arrived));
+        }
+        motion.scroll = scroll;
+        drop(motion);
+        // This redraws and loads, which must find the motion free.
+        if let Some((value, arrived)) = scrolled {
+            adjustment.set_value(value);
+            let mut motion = imp.motion.borrow_mut();
+            match &mut motion.scroll {
+                Some(_) if arrived => motion.scroll = None,
+                Some(scroll) => scroll.left_at = adjustment.value(),
+                None => {}
+            }
+        }
+        self.queue_draw();
+        let mut motion = imp.motion.borrow_mut();
+        if motion.scroll.is_none() && motion.outline.is_none() {
+            motion.stepped = None;
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    }
+
     /// The part of the track on screen.
     fn viewport(&self) -> (f64, f64) {
         match self.imp().adjustment.borrow().as_ref() {
@@ -799,7 +1066,11 @@ pub struct Photostrip {
     pub root: gtk::Box,
     track: Track,
     adjustment: gtk::Adjustment,
-    animation: adw::TimedAnimation,
+    slide_layout: SlideLayout,
+    slide: adw::SpringAnimation,
+    /// The strip shows, or is sliding in.
+    revealed: Cell<bool>,
+    slid: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl Photostrip {
@@ -816,6 +1087,9 @@ impl Photostrip {
         root.add_css_class("photostrip");
         root.set_valign(gtk::Align::End);
         root.set_visible(false);
+        root.set_overflow(gtk::Overflow::Hidden);
+        let slide_layout: SlideLayout = glib::Object::new();
+        root.set_layout_manager(Some(slide_layout.clone()));
 
         let track: Track = glib::Object::new();
         track.add_css_class("photostrip-track");
@@ -838,14 +1112,6 @@ impl Photostrip {
         content.add_overlay(&scrollbar);
         root.append(&content);
         track.imp().adjustment.replace(Some(adjustment.clone()));
-        let animation = adw::TimedAnimation::new(
-            &track,
-            0.0,
-            0.0,
-            200,
-            adw::PropertyAnimationTarget::new(&adjustment, "value"),
-        );
-        animation.set_easing(adw::Easing::EaseOutCubic);
 
         let primary = gtk::GestureClick::new();
         primary.connect_released({
@@ -883,36 +1149,67 @@ impl Photostrip {
         let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
         wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
         wheel.connect_scroll({
-            let (adjustment, animation) = (adjustment.clone(), animation.downgrade());
+            let adjustment = adjustment.clone();
+            let track = track.downgrade();
             move |controller, dx, dy| {
-                if let Some(animation) = animation.upgrade() {
-                    animation.pause();
-                }
+                let Some(track) = track.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
                 if dx.abs() >= dy.abs() {
+                    track.stop_scroll();
                     return glib::Propagation::Proceed;
                 }
-                let step = if controller.unit() == gdk::ScrollUnit::Wheel {
-                    2.0 * f64::from(SIZE.get())
+                if controller.unit() == gdk::ScrollUnit::Wheel {
+                    track.glide_by(dy * 2.0 * f64::from(SIZE.get()));
                 } else {
-                    1.0
-                };
-                adjustment.set_value(adjustment.value() + dy * step);
+                    // A touchpad has its own glide: follow the fingers.
+                    track.stop_scroll();
+                    adjustment.set_value(adjustment.value() + dy);
+                }
                 glib::Propagation::Stop
             }
         });
         root.add_controller(wheel);
 
-        let strip = Rc::new(Self {
-            root,
-            track,
-            adjustment,
-            animation,
+        let strip = Rc::new_cyclic(|strip: &Weak<Self>| {
+            let strip = strip.clone();
+            // The sidebar's spring (libadwaita's AdwOverlaySplitView).
+            let slide = adw::SpringAnimation::new(
+                &root,
+                0.0,
+                1.0,
+                adw::SpringParams::new(1.0, 0.5, 500.0),
+                adw::CallbackAnimationTarget::new({
+                    let strip = strip.clone();
+                    move |progress| {
+                        if let Some(strip) = strip.upgrade() {
+                            strip.set_progress(progress);
+                        }
+                    }
+                }),
+            );
+            slide.connect_done(move |_| {
+                if let Some(strip) = strip.upgrade() {
+                    strip.root.set_visible(strip.revealed.get());
+                    strip.notify_slid();
+                }
+            });
+            Self {
+                root,
+                track,
+                adjustment,
+                slide_layout,
+                slide,
+                revealed: Cell::new(false),
+                slid: RefCell::new(None),
+            }
         });
         // Shown again: start at the current photo, wherever it was scrolled.
         strip.track.connect_map({
             let strip = Rc::downgrade(&strip);
             move |track| {
                 if let Some(strip) = strip.upgrade() {
+                    strip.track.stop_outline();
                     strip.scroll_to_current(false);
                 }
                 track.pump();
@@ -959,6 +1256,57 @@ impl Photostrip {
         strip
     }
 
+    /// Show or hide the strip; `animated` slides it, as the sidebar does.
+    /// Without, a slide that is already bringing it in goes on.
+    pub fn reveal(&self, revealed: bool, animated: bool) {
+        let changed = self.revealed.replace(revealed) != revealed;
+        let sliding = self.slide.state() == adw::AnimationState::Playing;
+        if !changed && (!sliding || animated || revealed) {
+            return;
+        }
+        let from = if sliding {
+            self.slide_layout.imp().progress.get()
+        } else {
+            f64::from(u8::from(!revealed))
+        };
+        self.slide.pause();
+        if !animated {
+            self.set_progress(1.0);
+            self.root.set_visible(revealed);
+            return;
+        }
+        self.set_progress(from);
+        self.root.set_visible(true);
+        self.slide.set_value_from(from);
+        self.slide.set_value_to(f64::from(u8::from(revealed)));
+        // Straight to the end when animations are off or nothing is on
+        // screen.
+        self.slide.play();
+    }
+
+    /// The height of the strip on screen while it slides.
+    pub fn sliding_height(&self) -> Option<i32> {
+        (self.slide.state() == adw::AnimationState::Playing)
+            .then(|| 1 + slid(height() - 1, self.slide_layout.imp().progress.get()))
+    }
+
+    /// Called for every step of a slide and at its end.
+    pub fn set_slid_handler(&self, handler: impl Fn() + 'static) {
+        self.slid.replace(Some(Box::new(handler)));
+    }
+
+    fn set_progress(&self, progress: f64) {
+        self.slide_layout.imp().progress.set(progress);
+        self.root.queue_resize();
+        self.notify_slid();
+    }
+
+    fn notify_slid(&self) {
+        if let Some(handler) = self.slid.borrow().as_ref() {
+            handler();
+        }
+    }
+
     /// Show `photos` with the one at `current` highlighted. Call it after
     /// anything about them changed (order, marks, edits, position): a new
     /// current photo is scrolled into view, otherwise the strip stays where
@@ -973,6 +1321,11 @@ impl Photostrip {
         imp.layout.replace(layout);
         if resized {
             self.track.queue_resize();
+        }
+        if resized || !same_photos {
+            self.track.stop_outline();
+        } else if moved {
+            self.track.glide_outline();
         }
         if !same_photos {
             self.scroll_to_current(false);
@@ -989,10 +1342,17 @@ impl Photostrip {
         let imp = self.track.imp();
         imp.beside.set(beside);
         if imp.current.replace(current) != current {
+            self.track.glide_outline();
             self.scroll_to_current(true);
         }
         self.track.queue_draw();
         self.track.pump();
+    }
+
+    /// Where the current photo's outline was last drawn along the strip.
+    #[cfg(test)]
+    pub fn outline_at(&self) -> f32 {
+        self.track.imp().outline.get().map_or(0.0, |it| it.x())
     }
 
     #[cfg(test)]
@@ -1029,6 +1389,7 @@ impl Photostrip {
         let layout = layout_of(SIZE.get(), &imp.photos.borrow());
         imp.layout.replace(layout);
         imp.resizing.set(true);
+        self.track.stop_outline();
         self.track.queue_resize();
         self.scroll_to_current(false);
         self.track.queue_draw();
@@ -1036,7 +1397,6 @@ impl Photostrip {
     }
 
     fn scroll_to_current(&self, animated: bool) {
-        self.animation.pause();
         let imp = self.track.imp();
         let layout = imp.layout.borrow();
         let page = self.adjustment.page_size();
@@ -1045,16 +1405,16 @@ impl Photostrip {
             && (self.adjustment.upper() - layout.total.ceil().max(page)).abs() < 1.0;
         imp.scroll_pending.set(!laid_out);
         if !laid_out {
+            self.track.stop_scroll();
             return;
         }
         imp.resizing.set(false);
         let target = layout.scroll_to(imp.current.get(), page);
         drop(layout);
         if animated {
-            self.animation.set_value_from(self.adjustment.value());
-            self.animation.set_value_to(target);
-            self.animation.play();
+            self.track.glide_to(target);
         } else {
+            self.track.stop_scroll();
             self.adjustment.set_value(target);
         }
     }

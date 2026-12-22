@@ -1702,12 +1702,14 @@ fn the_editor_moves_through_the_strip(edited: bool, from_viewer: bool) {
         .expect("strip button missing");
     assert!(strip_button.is_mapped() && strip_button.is_active());
     strip_button.emit_clicked();
+    settle(); // It slides away.
     assert!(!track.is_mapped() && !strip_button.is_active());
     strip_button.emit_clicked();
     settle();
     assert!(track.is_mapped() && strip_button.is_active());
     // Shift+T is the shared switch; closing goes back on the last photo.
     crate::photostrip::apply(false);
+    settle();
     assert!(!track.is_mapped());
     crate::photostrip::apply(true);
     button("Photo editor (Shift+E)").emit_clicked();
@@ -1737,6 +1739,7 @@ fn the_editor_moves_through_the_strip(edited: bool, from_viewer: bool) {
             .expect("Compare's strip");
         assert!(compare != track && strip_button.is_mapped());
         strip_button.emit_clicked();
+        settle();
         assert!(!compare.is_mapped());
         strip_button.emit_clicked();
         assert!(compare.is_mapped());

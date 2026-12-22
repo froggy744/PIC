@@ -64,7 +64,7 @@ impl EditPhotostrip {
         self.photos.replace(photos);
         self.current.set(id);
         self.update();
-        self.sync(self.wanted.get());
+        self.sync(self.wanted.get(), false);
     }
 
     /// Photos changed (marks, edits). A rebuilt gallery has new objects for
@@ -93,11 +93,11 @@ impl EditPhotostrip {
         self.photos.borrow().len() > 1
     }
 
-    /// The strip is `wanted`, at the current height.
-    pub(super) fn sync(&self, wanted: bool) {
+    /// The strip is `wanted`, at the current height; `animated` slides it.
+    pub(super) fn sync(&self, wanted: bool, animated: bool) {
         self.wanted.set(wanted);
         self.strip.fit_height();
-        self.strip.root.set_visible(wanted && self.has_list());
+        self.strip.reveal(wanted && self.has_list(), animated);
     }
 
     /// The strip's thumbnail of `id`, with its edits.

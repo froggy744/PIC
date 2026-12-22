@@ -66,6 +66,7 @@ Since v1.0.5 the sliders sit two per row:
 **Detail:**
 - **Sharpen** — enhance small-scale image edges
 - **Noise Reduction** — soften noise and fine texture while keeping edges (called Smooth up to v1.0.8)
+- **Colour Noise Reduction** — even out coloured speckles in dark or high-ISO photos, without softening detail
 
 **Presence:**
 - **Clarity** — increase or soften midtone local contrast without pushing all colours

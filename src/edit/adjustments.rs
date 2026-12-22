@@ -142,6 +142,7 @@ adjustments! {
     Detail {
         sharpen: "sharpen", "Sharpen", "uSharpen", 0.0..1.0, step 0.02;
         smooth: "smooth", "Noise Reduction", "uSmooth", 0.0..1.0, step 0.02;
+        colour_noise: "colournoise", "Colour Noise Reduction", "uColourNoise", 0.0..1.0, step 0.02;
     }
     Presence {
         clarity: "clarity", "Clarity", "uClarity", -1.0..1.0, step 0.02;

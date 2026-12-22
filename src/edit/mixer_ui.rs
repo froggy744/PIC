@@ -15,6 +15,8 @@ struct MixerControls {
     // Weak: the widgets' own handlers hold these controls.
     buttons: Vec<glib::WeakRef<gtk::Button>>,
     scales: Vec<glib::WeakRef<gtk::Scale>>,
+    /// Names the chosen colour: the sliders do nothing to a photo without it.
+    hint: glib::WeakRef<gtk::Label>,
 }
 
 impl MixerControls {
@@ -34,6 +36,11 @@ impl MixerControls {
                 button.downgrade()
             })
             .to_vec();
+        let hint = gtk::Label::new(None);
+        hint.set_xalign(0.0);
+        hint.set_wrap(true);
+        hint.add_css_class("editor-clipping");
+        content.append(&hint);
         let pair = slider_pair(content);
         let scales = MIXER_SLIDERS
             .iter()
@@ -48,6 +55,7 @@ impl MixerControls {
             colour: Rc::default(),
             buttons,
             scales,
+            hint: hint.downgrade(),
         }
     }
 
@@ -64,6 +72,10 @@ impl MixerControls {
     }
 
     fn mark(&self, recipe: &EditRecipe) {
+        if let Some(hint) = self.hint.upgrade() {
+            let colour = self.colour.get().label().to_lowercase();
+            hint.set_text(&format!("Changes only the {colour}s in the photo"));
+        }
         for (button, colour) in self.buttons.iter().zip(MixerColour::EACH) {
             let Some(button) = button.upgrade() else {
                 return;

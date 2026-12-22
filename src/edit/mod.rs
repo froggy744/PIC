@@ -2,6 +2,7 @@ pub mod adjustments;
 pub mod auto_develop;
 pub mod colour_mixer;
 mod continuous_edit;
+pub mod detail;
 mod editor;
 pub mod export_batch;
 #[cfg(debug_assertions)]

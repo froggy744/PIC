@@ -122,7 +122,9 @@ pub fn with_glsl_constants(source: &str) -> String {
     shader.push_str(super::tone_curve::GLSL);
     shader.push_str(&super::colour_mixer::glsl());
     shader.push_str(super::auto_develop::GLSL);
-    shader.push_str(&source[header_end..]);
+    // Among the shader's own functions, some of which it calls.
+    let body = source[header_end..].replace("//DETAIL_STAGES\n", &super::detail::glsl());
+    shader.push_str(&body);
     shader
 }
 

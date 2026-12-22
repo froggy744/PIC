@@ -8,6 +8,7 @@ use rayon::prelude::*;
 mod float_tone;
 pub(crate) use float_tone::{apply_float_tone_scaled, ToneImage, ToneSample};
 
+use super::detail::DetailStage;
 use super::filters;
 use super::model::{CropRect, EditRecipe};
 use super::tone::{AUTO_COLOR_GAIN, AUTO_CONTRAST_RANGE};
@@ -931,21 +932,28 @@ where
         return None;
     }
 
-    if recipe.smooth > 0.001 && image.width() > 2 && image.height() > 2 {
-        let smooth_started = std::time::Instant::now();
-        smooth_detail(&mut image, recipe.smooth, scale);
+    for stage in super::detail::stages(&super::adjustments::Values::of(recipe)) {
+        if image.width() <= 2 || image.height() <= 2 {
+            break;
+        }
+        let stage_started = std::time::Instant::now();
+        match stage {
+            DetailStage::ColourNoise => {
+                super::detail::reduce_colour_noise(&mut image, recipe.colour_noise, scale);
+            }
+            DetailStage::Smooth => smooth_detail(&mut image, recipe.smooth, scale),
+        }
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!(
-                "PIC_EDIT_EFFECT op=smooth dimensions={}x{} elapsed_ms={:.3} amount={:.3}",
+                "PIC_EDIT_EFFECT op={stage:?} dimensions={}x{} elapsed_ms={:.3}",
                 image.width(),
                 image.height(),
-                smooth_started.elapsed().as_secs_f64() * 1000.0,
-                recipe.smooth,
+                stage_started.elapsed().as_secs_f64() * 1000.0,
             );
         }
-    }
-    if cancelled() {
-        return None;
+        if cancelled() {
+            return None;
+        }
     }
 
     if recipe.sharpen > 0.001 && image.width() > 2 && image.height() > 2 {

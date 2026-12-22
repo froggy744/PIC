@@ -16,6 +16,7 @@ use gtk4 as gtk;
 use libloading::Library;
 
 use super::adjustments::Values;
+use super::detail::DetailStage;
 use super::filters::{self, FilterPreset};
 use super::model::{CropRect, EditRecipe};
 
@@ -441,13 +442,6 @@ struct GpuTone {
     auto_brightness: bool,
     auto_enhance: bool,
     legacy_auto_enhance: bool,
-}
-
-impl GpuTone {
-    /// Same threshold as the CPU kernel.
-    fn smooths(&self) -> bool {
-        self.sliders.smooth > 0.001
-    }
 }
 
 /// Auto Brightness and Auto Enhance for the photo on screen, estimated by the
@@ -1205,10 +1199,11 @@ impl LiveGpuCanvas {
                     uniform_1i(objects.program, "uClarityLuma", 1);
                     gl::ActiveTexture(gl::TEXTURE0);
                     gl::BindTexture(gl::TEXTURE_2D, objects.texture);
-                    // Smooth reads the neighbours of the finished tone, so it
-                    // needs the whole photo drawn first, at 1:1 too.
+                    // The detail stages read the neighbours of the finished
+                    // tone, so they need the whole photo first, at 1:1 too.
+                    let detail_stages = super::detail::stages(&tone.sliders);
                     let use_processed_source = source.is_some()
-                        && (tone.smooths()
+                        && (!detail_stages.is_empty()
                             || (gpu_uses_minification(physical_scale) && !tone.is_neutral()));
                     if use_processed_source {
                         let output_dimensions = (output_width, output_height);
@@ -1225,7 +1220,7 @@ impl LiveGpuCanvas {
                                 view_height * device_scale,
                                 view.scale,
                                 physical_scale as f32,
-                                tone.smooths(),
+                                &detail_stages,
                             );
                             objects.processed_source_revision = source_revision;
                             objects.processed_tone_revision = tone_revision;
@@ -1812,13 +1807,13 @@ impl LiveGpuCanvas {
     }
 
     #[cfg(test)]
-    fn request_readback(&self) {
+    pub(super) fn request_readback(&self) {
         self.state.borrow_mut().readback_requested = true;
         self.area.queue_render();
     }
 
     #[cfg(test)]
-    fn take_readback(&self) -> Option<Vec<u8>> {
+    pub(super) fn take_readback(&self) -> Option<Vec<u8>> {
         self.state.borrow_mut().readback_pixels.take()
     }
 
@@ -2383,7 +2378,8 @@ vec4 smoothed(ivec2 coord) {
     vec3 result = bytes + (sum / total - bytes) * strength;
     return vec4(stageBytes(clamp(result, 0.0, 255.0)) / 255.0, px.a);
 }
-// What sharpening reads: the smoothed photo when Smooth is on.
+//DETAIL_STAGES
+// What sharpening reads: the last detail stage when one is on.
 vec3 detailed(ivec2 coord) {
     if (uStagePass != 3) return clarified(coord);
     return texelFetch(uStageSource, clamp(coord, ivec2(0), ivec2(uOutputSize) - ivec2(1)), 0).rgb;
@@ -2448,6 +2444,10 @@ void main() {
         ivec2 coord = ivec2(floor(gl_FragCoord.xy));
         if (uStagePass == 2) {
             color = smoothed(coord);
+            return;
+        }
+        if (uStagePass == 4) {
+            color = colourNoiseReduced(coord);
             return;
         }
         float alpha = uStagePass == 3 ? texelFetch(uStageSource, coord, 0).a : sampleTone(coord).a;
@@ -2949,7 +2949,7 @@ unsafe fn render_processed_source(
     viewport_height: i32,
     view_scale: f32,
     physical_scale: f32,
-    smooth: bool,
+    detail_stages: &[DetailStage],
 ) {
     let mut previous_framebuffer = 0;
     gl::GetIntegerv(gl::FRAMEBUFFER_BINDING, &mut previous_framebuffer);
@@ -3004,8 +3004,8 @@ unsafe fn render_processed_source(
     // reduces its variance at Fit rather than scaling screen-space noise.
     uniform_1f(objects.program, "uScale", 1.0);
     uniform_1f(objects.program, "uPhysicalScale", 1.0);
-    if smooth {
-        draw_smooth_stages(objects, width, height);
+    if !detail_stages.is_empty() {
+        draw_detail_stages(objects, width, height, detail_stages);
     } else if objects.stage_texture != 0 {
         gl::DeleteTextures(1, &objects.stage_texture);
         gl::DeleteFramebuffers(1, &objects.stage_fbo);
@@ -3045,12 +3045,18 @@ unsafe fn render_processed_source(
     gl::BindTexture(gl::TEXTURE_2D, objects.texture);
 }
 
-/// The passes before the last one when Smooth is on: the photo up to Clarity
-/// into the processed texture, then that smoothed into the stage texture,
-/// which the last pass sharpens from. One shader pass would repeat Smooth's
-/// 25 reads for each of sharpening's 81. The processed framebuffer is bound
-/// on entry and on return.
-unsafe fn draw_smooth_stages(objects: &mut GlObjects, width: i32, height: i32) {
+/// The passes before the last one when a detail stage is on: the photo up to
+/// Clarity, then one pass per stage, each reading the one before. They take
+/// turns in the processed and the stage texture so that the last one lands in
+/// the stage texture, which the final pass sharpens from. One shader pass
+/// would repeat Smooth's 25 reads for each of sharpening's 81. The processed
+/// framebuffer is bound on entry and on return.
+unsafe fn draw_detail_stages(
+    objects: &mut GlObjects,
+    width: i32,
+    height: i32,
+    stages: &[DetailStage],
+) {
     gl::ActiveTexture(gl::TEXTURE6);
     if objects.stage_texture == 0 {
         gl::GenTextures(1, &mut objects.stage_texture);
@@ -3086,20 +3092,29 @@ unsafe fn draw_smooth_stages(objects: &mut GlObjects, width: i32, height: i32) {
         gl::BindFramebuffer(gl::FRAMEBUFFER, objects.processed_fbo);
         objects.stage_dimensions = (width, height);
     }
-    // Neither pass may sample the texture it draws into.
-    gl::BindTexture(gl::TEXTURE_2D, 0);
+    // No pass may sample the texture it draws into.
     gl::ActiveTexture(gl::TEXTURE5);
     gl::BindTexture(gl::TEXTURE_2D, 0);
-    uniform_1i(objects.program, "uStagePass", 1);
-    gl::DrawArrays(gl::TRIANGLES, 0, 3);
-
-    gl::BindFramebuffer(gl::FRAMEBUFFER, objects.stage_fbo);
     gl::ActiveTexture(gl::TEXTURE6);
+    // The processed texture's smaller levels are stale or missing until the
+    // last pass is done.
     gl::BindTexture(gl::TEXTURE_2D, objects.processed_texture);
-    // Its smaller levels are stale or missing until the last pass is done.
     gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAX_LEVEL, 0);
-    uniform_1i(objects.program, "uStagePass", 2);
-    gl::DrawArrays(gl::TRIANGLES, 0, 3);
+    gl::BindTexture(gl::TEXTURE_2D, 0);
+    let passes = std::iter::once(1).chain(stages.iter().map(|stage| stage.shader_pass()));
+    for (index, pass) in passes.enumerate() {
+        let into_stage = (stages.len() - index) % 2 == 0;
+        let (target, source) = if into_stage {
+            (objects.stage_fbo, objects.processed_texture)
+        } else {
+            (objects.processed_fbo, objects.stage_texture)
+        };
+        gl::BindTexture(gl::TEXTURE_2D, if index == 0 { 0 } else { source });
+        gl::BindFramebuffer(gl::FRAMEBUFFER, target);
+        uniform_1i(objects.program, "uStagePass", pass);
+        gl::DrawArrays(gl::TRIANGLES, 0, 3);
+    }
+    gl::BindTexture(gl::TEXTURE_2D, objects.processed_texture);
     gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAX_LEVEL, 1000);
 
     gl::BindFramebuffer(gl::FRAMEBUFFER, objects.processed_fbo);
@@ -4814,6 +4829,21 @@ mod tests {
                 },
             ),
             ("light vignette, cropped, smooth", cropped),
+            (
+                "colour noise",
+                EditRecipe {
+                    colour_noise: 1.0,
+                    ..Default::default()
+                },
+            ),
+            (
+                "colour noise, smooth, sharpen",
+                EditRecipe {
+                    colour_noise: 0.6,
+                    sharpen: 0.6,
+                    ..smooth.clone()
+                },
+            ),
             ("sharpen+clarity+grain (control)", detail.clone()),
             (
                 "all detail",

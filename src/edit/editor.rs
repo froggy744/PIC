@@ -5553,7 +5553,7 @@ mod panel_tests {
         photo.set_edit_recipe(
             "v=1|exposure=1|contrast=0.02|highlights=0.04|shadows=0.06|whites=0.08|blacks=0.1\
              |fill=0.12|sat=0.14|vibrance=0.16|temp=0.18|tint=0.2|sharpen=0.22|smooth=0.24\
-             |clarity=0.26|grain=0.28|vignette=0.3\
+             |clarity=0.26|grain=0.28|vignette=0.3|colournoise=0.32\
              |mixer=0.1,-0.2,0.3;0,0,0;0,0,0;0,0,0;0,0,0;0,0.4,0;0,0,0;0,0,0"
                 .to_string(),
         );
@@ -5626,6 +5626,7 @@ mod panel_tests {
                 "DETAIL",
                 "Sharpen 0.22",
                 "Noise Reduction 0.24",
+                "Colour Noise Reduction 0.32",
                 "PRESENCE",
                 "Clarity 0.26",
                 "EFFECTS",
@@ -5642,6 +5643,10 @@ mod panel_tests {
         let mixer: Vec<_> = shown().into_iter().skip(16).take(3).collect();
         assert_eq!(mixer, ["Hue 0.00", "Saturation 0.40", "Luminance 0.00"]);
         assert_eq!(blue.label().as_deref(), Some("•"), "marked as changed");
+        assert!(descendants(&editor.root)
+            .iter()
+            .filter_map(|widget| widget.downcast_ref::<gtk::Label>())
+            .any(|label| label.text() == "Changes only the blues in the photo"));
         descendants(&editor.root)
             .into_iter()
             .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
@@ -5651,8 +5656,113 @@ mod panel_tests {
         settle_gtk();
         let rows = shown();
         let sliders: Vec<_> = rows.iter().filter(|row| row.contains('.')).collect();
-        assert_eq!(sliders.len(), 19);
+        assert_eq!(sliders.len(), 20);
         assert!(sliders.iter().all(|row| row.ends_with(" 0.00")), "{rows:?}");
+    }
+
+    /// Click a colour and move its sliders in a real editor: the photo on
+    /// screen changes, in one Undo step each, and other colours stay.
+    /// `PIC_EDIT_RENDERER=gpu` runs it on the GPU canvas.
+    #[test]
+    #[ignore = "requires a display"]
+    fn the_colour_mixer_changes_the_photo_on_screen() {
+        adw::init().unwrap();
+        crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
+        let file = std::env::temp_dir().join(format!("pic-mixer-{}.png", std::process::id()));
+        // Sky above, leaves below.
+        image::RgbImage::from_fn(600, 400, |_, y| {
+            image::Rgb(if y < 200 { [90, 130, 210] } else { [80, 140, 60] })
+        })
+        .save(&file)
+        .unwrap();
+        let photo: crate::photo_object::PhotoObject = glib::Object::new();
+        photo.set_path(file.to_string_lossy().into_owned());
+        photo.set_width(600_i64);
+        photo.set_height(400_i64);
+        let window = gtk::Window::new();
+        window.set_default_size(1500, 1000);
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(crate::db::SCHEMA).unwrap();
+        let editor = build(
+            &window,
+            Rc::new(RefCell::new(connection)),
+            photo,
+            Rc::new(|| {}),
+            Rc::new(|_| {}),
+            Rc::new(|_| {}),
+        );
+        window.set_child(Some(&editor.root));
+        window.present();
+        let wait = || {
+            let until = std::time::Instant::now() + Duration::from_millis(1500);
+            while std::time::Instant::now() < until {
+                settle_gtk();
+            }
+        };
+        wait();
+        assert!(editor.preview_ready());
+        // The colours at a quarter and three quarters of the photo's height.
+        let shown = || -> [[u8; 3]; 2] {
+            let gpu = editor.gpu_canvas.as_ref().filter(|gpu| {
+                gpu.widget().is_visible() && gpu.has_presented_frame()
+            });
+            let (pixels, width, height, up) = if let Some(gpu) = gpu {
+                gpu.request_readback();
+                let pixels = loop {
+                    settle_gtk();
+                    if let Some(pixels) = gpu.take_readback() {
+                        break pixels;
+                    }
+                };
+                let area = gpu.widget();
+                (pixels, area.width() as usize, area.height() as usize, true)
+            } else {
+                let texture = editor.picture.paintable().unwrap();
+                let texture = texture.downcast::<gtk::gdk::Texture>().unwrap();
+                let (width, height) = (texture.width() as usize, texture.height() as usize);
+                let mut pixels = vec![0; width * height * 4];
+                texture.download(&mut pixels, width * 4);
+                (pixels, width, height, false)
+            };
+            let at = |row: usize| {
+                let at = (row * width + width / 2) * 4;
+                // A download is BGRA, a readback RGBA from the bottom up.
+                let p = &pixels[at..at + 3];
+                if up { [p[0], p[1], p[2]] } else { [p[2], p[1], p[0]] }
+            };
+            let (above, below) = (height * 2 / 5, height * 3 / 5);
+            if up { [at(below), at(above)] } else { [at(above), at(below)] }
+        };
+        let [sky, leaf] = shown();
+        eprintln!("mixer: sky {sky:?} leaf {leaf:?} gpu={}", editor.gpu_canvas.is_some());
+        let widgets = descendants(&editor.root);
+        let swatch = |class: &str| {
+            widgets
+                .iter()
+                .find(|widget| widget.has_css_class(class))
+                .and_then(|widget| widget.clone().downcast::<gtk::Button>().ok())
+                .unwrap()
+        };
+        let section = swatch("mixer-blue").parent().unwrap().parent().unwrap();
+        let scales: Vec<gtk::Scale> = descendants(&section)
+            .into_iter()
+            .filter_map(|widget| widget.downcast().ok())
+            .collect();
+        assert_eq!(scales.len(), 3);
+        swatch("mixer-blue").emit_clicked();
+        for scale in &scales {
+            scale.set_value(-1.0);
+            wait();
+            let [new_sky, new_leaf] = shown();
+            eprintln!("mixer: sky {new_sky:?} leaf {new_leaf:?}");
+            let moved = (0..3).map(|i| new_sky[i].abs_diff(sky[i])).max().unwrap();
+            assert!(moved >= 15, "the sky changes: {sky:?} {new_sky:?}");
+            assert_eq!(new_leaf, leaf, "the leaves stay");
+            scale.set_value(0.0);
+            wait();
+            assert_eq!(shown()[0], sky);
+        }
+        std::fs::remove_file(file).unwrap();
     }
 
     #[test]

@@ -26,6 +26,8 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 ## State (2026-12-22)
 
 - **v1.0.8 released 2026-12-20** (tag on `61e52df2`). `main` carries the development version 1.0.8.1 (`1.0.8+1` in Cargo), so test packages install over 1.0.8 and 1.0.9 installs over them.
+- **v1.0.9: prepared, not released.** Draft notes [`v1.0.9.md`](../releases/v1.0.9.md) and `screenshots/v1.09/` are on `main` (`be8b9fc1`). The owner plans the release for the week of 2026-12-28: no version change, tag, packages or GitHub release before the owner asks. Add anything merged after 2026-12-22 to the notes, and the "New in v1.0.9" line to the README, first.
+- **GitHub issues (2026-12-22):** #309 to #316 are closed; #313 (slider colours) by decision, the sliders keep their thin strokes, no code change. Open: #240 (video and plugins, a request for later).
 - **On `main` for the release after v1.0.8** (write-ups in [`STATUS-completed.md`](STATUS-completed.md) under "On `main` after v1.0.8"):
   - Update notice at the bell (2026-12-20).
   - New RAW Auto with **Auto strength** (`3791bece`; owner tried it: good).
@@ -36,6 +38,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
   - Navigator stays at the bottom right (`c4770545`), always solid, with no tooltip over it.
   - Full and compact sidebar trade places in one smooth movement (`db25292d`; owner tried it: smooth).
   - Search field: sidebar buttons no longer hand it the keyboard (`8a3e6277`; owner: fixed), it rests in Edit and Collage, and one Escape leaves it (`ab2fd393`).
+  - Window buttons on the left stand still during the sidebar switch (`66ce41e1`), and the compact titles fold away when dragged narrow (`d6fe936f`).
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
 - **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for. Lifted once for the new RAW Auto; back in force since its merge.
 

@@ -5024,7 +5024,37 @@ mod tests {
             };
             image::Rgba([channel(0.0), channel(4.0), channel(2.0), 255])
         });
+        // Each neutral range alone and with the colours, over a grey ramp whose
+        // rows add a little colour.
+        let mut neutrals = mixer;
+        for (i, colour) in MixerColour::NEUTRALS.into_iter().enumerate() {
+            *neutrals.get_mut(colour) = Mix {
+                hue: 0.7 * i as f32 - 0.6,
+                saturation: 1.0 - 0.2 * i as f32,
+                luminance: 0.5 - 0.5 * i as f32,
+            };
+        }
+        let mut navy = ColourMixer::default();
+        navy.get_mut(MixerColour::Black).saturation = 1.0;
+        let ramp = image::RgbaImage::from_fn(240, 160, |x, y| {
+            let (grey, warm) = (x * 255 / 239, x * 255 / 239 + y / 5);
+            image::Rgba([warm.min(255) as u8, grey as u8, grey as u8, 255])
+        });
         let cases = [
+            (
+                "neutrals and colours",
+                EditRecipe {
+                    mixer: neutrals,
+                    ..Default::default()
+                },
+            ),
+            (
+                "navy blacks",
+                EditRecipe {
+                    mixer: navy,
+                    ..Default::default()
+                },
+            ),
             (
                 "all colours",
                 EditRecipe {
@@ -5045,6 +5075,7 @@ mod tests {
         check_against_cpu(
             &[
                 ("wheel", wheel),
+                ("ramp", ramp),
                 ("texture", textured_photo(240, 160, 40.0, 210.0)),
             ],
             &cases,

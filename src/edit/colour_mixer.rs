@@ -1,8 +1,10 @@
-//! Colour mixer: hue, saturation and luminance for eight ranges of colour.
+//! Colour mixer: hue, saturation and luminance for eight ranges of colour, and
+//! a tint and luminance for blacks, greys and whites.
 //!
 //! Each range has a centre on the colour wheel. A pixel between two centres
 //! takes a smooth blend of both ranges' values, so neighbouring colours never
-//! split. Greys have no hue and stay as they are.
+//! split. Greys have no hue: only the three neutral ranges change them, less
+//! and less as a pixel has more colour of its own.
 //!
 //! The formula exists twice, as [`ColourMixer::apply`] for the CPU kernel and
 //! as [`glsl`] for the GPU one; keep them the same.
@@ -19,32 +21,34 @@ pub enum MixerColour {
     Blue,
     Purple,
     Magenta,
+    Black,
+    Grey,
+    White,
 }
 
 impl MixerColour {
-    /// The range that changes `rgb` the most, `None` for a grey.
-    pub fn of(rgb: [f32; 3]) -> Option<Self> {
+    /// The range that changes `rgb` the most.
+    pub fn of(rgb: [f32; 3]) -> Self {
         let c = rgb.map(|value| value.clamp(0.0, 1.0));
         let (low, high) = ends(c);
         let chroma = high - low;
-        let grey = (high * GREY_SHARE).clamp(GREY_FLOOR, GREY_CHROMA);
-        if chroma < grey {
-            return None;
+        if greyness(high, chroma) > 0.5 {
+            let [black, grey, white] = neutral_parts(super::render::rgb_luma(c[0], c[1], c[2]));
+            return if black > grey {
+                Self::Black
+            } else if white > grey {
+                Self::White
+            } else {
+                Self::Grey
+            };
         }
         let (range, t) = range_of(hue_of(c, high, chroma));
-        Some(Self::EACH[(range + usize::from(t >= 0.5)) % 8])
+        Self::EACH[(range + usize::from(t >= 0.5)) % 8]
     }
 
-    /// What to call a colour that has no range.
-    pub fn grey_name(rgb: [f32; 3]) -> &'static str {
-        let (low, high) = ends(rgb);
-        if high < 0.15 {
-            "Black"
-        } else if low > 0.9 {
-            "White"
-        } else {
-            "Grey"
-        }
+    /// Black, grey or white: it has a tint instead of a hue and saturation.
+    pub fn is_neutral(self) -> bool {
+        matches!(self, Self::Black | Self::Grey | Self::White)
     }
 
     /// Slider tracks for a picked colour, left to right: Hue, Saturation and
@@ -62,7 +66,9 @@ impl MixerColour {
                 saturation,
                 luminance: 0.0,
             };
-            ColourMixer([mix; 8]).apply(c)
+            let mut mixer = ColourMixer::default();
+            mixer.0[..8].fill(mix);
+            mixer.apply(c)
         };
         [
             [changed(-1.0, 0.0), c, changed(1.0, 0.0)],
@@ -71,7 +77,10 @@ impl MixerColour {
         ]
     }
 
-    /// In storage and uniform order.
+    /// In storage and uniform order, after [`Self::EACH`].
+    pub const NEUTRALS: [Self; 3] = [Self::Black, Self::Grey, Self::White];
+
+    /// The colours round the wheel, in storage and uniform order.
     pub const EACH: [Self; 8] = [
         Self::Red,
         Self::Orange,
@@ -93,6 +102,9 @@ impl MixerColour {
             Self::Blue => "Blue",
             Self::Purple => "Purple",
             Self::Magenta => "Magenta",
+            Self::Black => "Black",
+            Self::Grey => "Grey",
+            Self::White => "White",
         }
     }
 }
@@ -113,13 +125,34 @@ const TRACK_LEVEL: (f32, f32) = (0.65, 0.85);
 /// How far that colour is from grey, at least, as a share of its level.
 const TRACK_SATURATION: f32 = 0.45;
 
-/// [`MixerColour::of`] calls anything closer to grey than this grey: its hue
-/// is mostly noise.
-const GREY_CHROMA: f32 = 0.04;
-/// In the dark all differences are small, so there it is this share of the
-/// strongest channel, down to three levels of 255.
-const GREY_SHARE: f32 = 0.15;
-const GREY_FLOOR: f32 = 0.0118;
+/// A pixel is fully neutral up to the first and not at all from the second:
+/// the difference between its channels, as a share of the strongest one plus
+/// `GREY_FLOOR`, which keeps noise in the dark neutral.
+const GREY_EDGES: (f32, f32) = (0.03, 0.12);
+const GREY_FLOOR: f32 = 0.2;
+/// Luma over which black passes into grey, and grey into white.
+const BLACK_EDGES: (f32, f32) = (0.12, 0.40);
+const WHITE_EDGES: (f32, f32) = (0.75, 0.95);
+/// A tint's distance from grey at full strength, and in the dark at most this
+/// many times the luma, so noise stays small.
+const TINT_CHROMA: f32 = 0.35;
+const TINT_DARK_GAIN: f32 = 4.0;
+
+fn smooth((from, to): (f32, f32), value: f32) -> f32 {
+    let t = ((value - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How neutral a pixel is, `0..=1`.
+fn greyness(high: f32, chroma: f32) -> f32 {
+    1.0 - smooth(GREY_EDGES, chroma / (high + GREY_FLOOR))
+}
+
+/// How much a luma belongs to black, grey and white; together 1.
+fn neutral_parts(y: f32) -> [f32; 3] {
+    let (dark, white) = (smooth(BLACK_EDGES, y), smooth(WHITE_EDGES, y));
+    [1.0 - dark, dark - white, white]
+}
 
 /// The weakest and the strongest channel.
 fn ends([r, g, b]: [f32; 3]) -> (f32, f32) {
@@ -152,7 +185,9 @@ fn range_of(hue: f32) -> (usize, f32) {
     (range, t.clamp(0.0, 1.0))
 }
 
-/// Hue, saturation and luminance of one range, each `-1..=1`.
+/// Hue, saturation and luminance of one range, each `-1..=1`. In a neutral
+/// range, the hue is that of the tint (0 is blue, ±1 the yellow opposite) and
+/// the saturation its strength, from 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Mix {
     pub hue: f32,
@@ -173,7 +208,7 @@ impl Mix {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ColourMixer([Mix; 8]);
+pub struct ColourMixer([Mix; 11]);
 
 impl ColourMixer {
     pub fn get(&self, colour: MixerColour) -> Mix {
@@ -188,19 +223,43 @@ impl ColourMixer {
         self.0.iter().all(|mix| mix.is_neutral())
     }
 
-    /// `hue,saturation,luminance` of each colour, separated by `;`.
-    pub fn encode(&self) -> String {
-        let colours = self.0.map(|mix| {
-            let [hue, saturation, luminance] = mix.values();
-            format!("{hue:.4},{saturation:.4},{luminance:.4}")
-        });
-        colours.join(";")
+    fn is_off(mixes: &[Mix]) -> bool {
+        mixes.iter().all(|mix| mix.is_neutral())
     }
 
-    pub fn decode(value: &str) -> Option<Self> {
+    /// `hue,saturation,luminance` of each colour, separated by `;`: the eight
+    /// colours and the three neutrals, each `None` when it changes nothing.
+    /// Two values, so that versions without neutrals still read the colours.
+    pub fn encode(&self) -> [Option<String>; 2] {
+        let (colours, neutrals) = self.0.split_at(8);
+        [colours, neutrals].map(|mixes| {
+            let text = mixes.iter().map(|mix| {
+                let [hue, saturation, luminance] = mix.values();
+                format!("{hue:.4},{saturation:.4},{luminance:.4}")
+            });
+            (!Self::is_off(mixes)).then(|| text.collect::<Vec<_>>().join(";"))
+        })
+    }
+
+    /// Read the first text of [`Self::encode`]. Bad text turns them off.
+    pub fn decode_colours(&mut self, value: &str) {
+        let mixes: [Mix; 8] = Self::decode(value).unwrap_or_default();
+        self.0[..8].copy_from_slice(&mixes);
+    }
+
+    /// Read the second text of [`Self::encode`].
+    pub fn decode_neutrals(&mut self, value: &str) {
+        let mixes: [Mix; 3] = Self::decode(value).unwrap_or_default();
+        self.0[8..].copy_from_slice(&mixes);
+    }
+
+    fn decode<const N: usize>(value: &str) -> Option<[Mix; N]>
+    where
+        [Mix; N]: Default,
+    {
         let mut colours = value.split(';');
-        let mut mixer = Self::default();
-        for mix in &mut mixer.0 {
+        let mut mixes: [Mix; N] = Default::default();
+        for mix in &mut mixes {
             let mut values = colours.next()?.split(',').map(|text| {
                 let value: f32 = text.parse().ok()?;
                 value.is_finite().then(|| value.clamp(-1.0, 1.0))
@@ -214,13 +273,21 @@ impl ColourMixer {
                 return None;
             }
         }
-        colours.next().is_none().then_some(mixer)
+        colours.next().is_none().then_some(mixes)
     }
 
     /// One pixel, `0..=1` per channel (values outside are clipped first).
     pub fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
         let c = rgb.map(|value| value.clamp(0.0, 1.0));
         let (low, high) = ends(c);
+        let mixed = self.mix_colours(c, low, high);
+        if Self::is_off(&self.0[8..]) {
+            return mixed;
+        }
+        self.mix_neutrals(mixed, greyness(high, high - low))
+    }
+
+    fn mix_colours(&self, c: [f32; 3], low: f32, high: f32) -> [f32; 3] {
         let chroma = high - low;
         if chroma < 0.0001 {
             return c;
@@ -234,11 +301,7 @@ impl ColourMixer {
 
         // Hue: turn the wheel, keeping the strongest and weakest value.
         hue += turn * HUE_RANGE;
-        let part = |offset: f32| {
-            let at = (hue + offset + 6.0) % 6.0;
-            low + chroma * ((at - 3.0).abs() - 1.0).clamp(0.0, 1.0)
-        };
-        let mut c = [part(0.0), part(4.0), part(2.0)];
+        let mut c = wheel(hue).map(|part| low + chroma * part);
 
         // Saturation: away from grey, only as far as no colour clips, which
         // would change the hue again.
@@ -249,26 +312,61 @@ impl ColourMixer {
             factor = factor.min(room.max(1.0));
         }
         c = c.map(|value| y + (value - y) * factor);
+        relit(c, y, luminance * (chroma / FULL_CHROMA).min(1.0))
+    }
 
-        // Luminance: a shared gain, then towards white where that would clip.
-        let weight = (chroma / FULL_CHROMA).min(1.0);
-        let target = y
-            .max(0.0001)
-            .powf(2.0_f32.powf(-luminance * weight * LUMINANCE_GAIN));
-        let high = c[0].max(c[1]).max(c[2]).max(0.0001);
-        let gain = (target / y.max(0.0001)).min((1.0 / high).max(1.0));
-        let lit = y * gain;
-        let white = ((target - lit) / (1.0 - lit).max(0.0001)).clamp(0.0, 1.0);
-        c.map(|value| {
-            let value = value * gain;
-            value + (1.0 - value) * white
-        })
+    /// `grey` is how neutral the pixel was before the colours changed.
+    fn mix_neutrals(&self, c: [f32; 3], grey: f32) -> [f32; 3] {
+        let y = super::render::rgb_luma(c[0], c[1], c[2]);
+        let parts = neutral_parts(y).map(|part| part * grey);
+        let ranges = || parts.into_iter().zip(&self.0[8..]);
+        let luminance = ranges().map(|(part, mix)| part * mix.luminance).sum();
+        let mut c = relit(c, y, luminance);
+        // The tint keeps the luma and stops where a channel would clip.
+        let y = super::render::rgb_luma(c[0], c[1], c[2]);
+        for (part, mix) in ranges() {
+            let tint = wheel(4.0 + 3.0 * mix.hue);
+            let luma = super::render::rgb_luma(tint[0], tint[1], tint[2]);
+            let room = (y / luma)
+                .min(y * TINT_DARK_GAIN)
+                .min((1.0 - y) / (1.0 - luma))
+                .clamp(0.0, TINT_CHROMA);
+            let amount = part * mix.saturation.max(0.0) * room;
+            for (value, tint) in c.iter_mut().zip(tint) {
+                *value += (tint - luma) * amount;
+            }
+        }
+        c.map(|value| value.clamp(0.0, 1.0))
     }
 
     /// The values of `uMixer`, one vector per colour.
-    pub fn uniforms(&self) -> [[f32; 3]; 8] {
+    pub fn uniforms(&self) -> [[f32; 3]; 11] {
         self.0.map(Mix::values)
     }
+}
+
+/// The full colour at `hue` sixths of the wheel (below 12, from -6).
+fn wheel(hue: f32) -> [f32; 3] {
+    [0.0, 4.0, 2.0].map(|offset: f32| {
+        let at = (hue + offset + 6.0) % 6.0;
+        ((at - 3.0).abs() - 1.0).clamp(0.0, 1.0)
+    })
+}
+
+/// Luminance of a colour with luma `y`: a shared gain, then towards white
+/// where that would clip.
+fn relit(c: [f32; 3], y: f32, luminance: f32) -> [f32; 3] {
+    let target = y
+        .max(0.0001)
+        .powf(2.0_f32.powf(-luminance * LUMINANCE_GAIN));
+    let high = c[0].max(c[1]).max(c[2]).max(0.0001);
+    let gain = (target / y.max(0.0001)).min((1.0 / high).max(1.0));
+    let lit = y * gain;
+    let white = ((target - lit) / (1.0 - lit).max(0.0001)).clamp(0.0, 1.0);
+    c.map(|value| {
+        let value = value * gain;
+        value + (1.0 - value) * white
+    })
 }
 
 /// [`ColourMixer::apply`] for the GPU tone kernel. Needs `luma`.
@@ -278,22 +376,35 @@ pub fn glsl() -> String {
         "const float MIXER_CENTRES[9] = float[9]({centres});\n\
          const float MIXER_HUE_RANGE = {HUE_RANGE:?};\n\
          const float MIXER_LUMINANCE_GAIN = {LUMINANCE_GAIN:?};\n\
-         const float MIXER_FULL_CHROMA = {FULL_CHROMA:?};\n{GLSL}"
+         const float MIXER_FULL_CHROMA = {FULL_CHROMA:?};\n\
+         const vec2 MIXER_GREY = vec2({:?}, {:?});\n\
+         const float MIXER_GREY_FLOOR = {GREY_FLOOR:?};\n\
+         const vec2 MIXER_BLACK = vec2({:?}, {:?});\n\
+         const vec2 MIXER_WHITE = vec2({:?}, {:?});\n\
+         const float MIXER_TINT_CHROMA = {TINT_CHROMA:?};\n\
+         const float MIXER_TINT_DARK_GAIN = {TINT_DARK_GAIN:?};\n{GLSL}",
+        GREY_EDGES.0, GREY_EDGES.1, BLACK_EDGES.0, BLACK_EDGES.1, WHITE_EDGES.0, WHITE_EDGES.1
     )
 }
 
 const GLSL: &str = r#"
 uniform int uMixerOn;
-uniform vec3 uMixer[8];
+uniform vec3 uMixer[11];
 float luma(vec3 c);
-float mixerPart(float hue, float low, float chroma) {
-    return low + chroma * clamp(abs(mod(hue + 6.0, 6.0) - 3.0) - 1.0, 0.0, 1.0);
+vec3 mixerWheel(float hue) {
+    vec3 at = mod(vec3(hue) + vec3(6.0, 10.0, 8.0), 6.0);
+    return clamp(abs(at - 3.0) - 1.0, 0.0, 1.0);
 }
-vec3 colourMixed(vec3 rgb) {
-    if (uMixerOn == 0) return rgb;
-    vec3 c = clamp(rgb, 0.0, 1.0);
-    float high = max(c.r, max(c.g, c.b));
-    float low = min(c.r, min(c.g, c.b));
+vec3 mixerRelit(vec3 c, float y, float luminance) {
+    float target = pow(max(y, 0.0001), pow(2.0, -luminance * MIXER_LUMINANCE_GAIN));
+    float high = max(max(c.r, max(c.g, c.b)), 0.0001);
+    float gain = min(target / max(y, 0.0001), max(1.0 / high, 1.0));
+    float lit = y * gain;
+    float white = clamp((target - lit) / max(1.0 - lit, 0.0001), 0.0, 1.0);
+    c *= gain;
+    return c + (vec3(1.0) - c) * white;
+}
+vec3 mixerColours(vec3 c, float low, float high) {
     float chroma = high - low;
     if (chroma < 0.0001) return c;
     float hue = high == c.r ? (c.g - c.b) / chroma
@@ -307,10 +418,7 @@ vec3 colourMixed(vec3 rgb) {
     t = t * t * (3.0 - 2.0 * t);
     vec3 from = uMixer[range];
     vec3 change = from + (uMixer[(range + 1) % 8] - from) * t;
-    hue += change.x * MIXER_HUE_RANGE;
-    c = vec3(mixerPart(hue, low, chroma),
-             mixerPart(hue + 4.0, low, chroma),
-             mixerPart(hue + 2.0, low, chroma));
+    c = vec3(low) + chroma * mixerWheel(hue + change.x * MIXER_HUE_RANGE);
     float y = luma(c);
     float factor = 1.0 + change.y;
     if (factor > 1.0) {
@@ -318,14 +426,35 @@ vec3 colourMixed(vec3 rgb) {
         factor = min(factor, max(room, 1.0));
     }
     c = vec3(y) + (c - vec3(y)) * factor;
-    float weight = min(chroma / MIXER_FULL_CHROMA, 1.0);
-    float target = pow(max(y, 0.0001), pow(2.0, -change.z * weight * MIXER_LUMINANCE_GAIN));
-    high = max(max(c.r, max(c.g, c.b)), 0.0001);
-    float gain = min(target / max(y, 0.0001), max(1.0 / high, 1.0));
-    float lit = y * gain;
-    float white = clamp((target - lit) / max(1.0 - lit, 0.0001), 0.0, 1.0);
-    c *= gain;
-    return c + (vec3(1.0) - c) * white;
+    return mixerRelit(c, y, change.z * min(chroma / MIXER_FULL_CHROMA, 1.0));
+}
+vec3 mixerNeutrals(vec3 c, float grey) {
+    float y = luma(c);
+    float dark = smoothstep(MIXER_BLACK.x, MIXER_BLACK.y, y);
+    float white = smoothstep(MIXER_WHITE.x, MIXER_WHITE.y, y);
+    vec3 parts = vec3(1.0 - dark, dark - white, white) * grey;
+    c = mixerRelit(c, y, dot(parts, vec3(uMixer[8].z, uMixer[9].z, uMixer[10].z)));
+    y = luma(c);
+    for (int i = 0; i < 3; i++) {
+        vec3 tint = mixerWheel(4.0 + 3.0 * uMixer[8 + i].x);
+        float level = luma(tint);
+        float room = clamp(min(min(y / level, y * MIXER_TINT_DARK_GAIN),
+                               (1.0 - y) / (1.0 - level)), 0.0, MIXER_TINT_CHROMA);
+        c += (tint - vec3(level)) * parts[i] * max(uMixer[8 + i].y, 0.0) * room;
+    }
+    return clamp(c, 0.0, 1.0);
+}
+vec3 colourMixed(vec3 rgb) {
+    if (uMixerOn == 0) return rgb;
+    vec3 c = clamp(rgb, 0.0, 1.0);
+    float high = max(c.r, max(c.g, c.b));
+    float low = min(c.r, min(c.g, c.b));
+    vec3 mixed = mixerColours(c, low, high);
+    vec3 off = vec3(0.0);
+    if (uMixer[8] == off && uMixer[9] == off && uMixer[10] == off) return mixed;
+    float grey = 1.0 - smoothstep(MIXER_GREY.x, MIXER_GREY.y,
+                                  (high - low) / (high + MIXER_GREY_FLOOR));
+    return mixerNeutrals(mixed, grey);
 }
 "#;
 
@@ -366,19 +495,20 @@ mod tests {
 
     #[test]
     fn a_picked_colour_names_the_range_that_changes_it() {
-        assert_eq!(MixerColour::of(SKY), Some(MixerColour::Blue));
-        assert_eq!(MixerColour::of(LEAF), Some(MixerColour::Green));
+        assert_eq!(MixerColour::of(SKY), MixerColour::Blue);
+        assert_eq!(MixerColour::of(LEAF), MixerColour::Green);
         // Skin, and a red on the magenta side of the wheel's start.
-        assert_eq!(MixerColour::of([0.8, 0.6, 0.45]), Some(MixerColour::Orange));
-        assert_eq!(MixerColour::of([0.8, 0.1, 0.15]), Some(MixerColour::Red));
-        assert_eq!(MixerColour::of([0.5, 0.51, 0.52]), None, "grey");
+        assert_eq!(MixerColour::of([0.8, 0.6, 0.45]), MixerColour::Orange);
+        assert_eq!(MixerColour::of([0.8, 0.1, 0.15]), MixerColour::Red);
+        assert_eq!(MixerColour::of([0.5, 0.51, 0.52]), MixerColour::Grey);
+        assert_eq!(MixerColour::of([0.97, 0.96, 0.94]), MixerColour::White);
         // Dark navy, brown and green are colours; dark grey and black are not.
         let dark = |levels: [u8; 3]| MixerColour::of(levels.map(|level| f32::from(level) / 255.0));
-        assert_eq!(dark([8, 10, 17]), Some(MixerColour::Blue));
-        assert_eq!(dark([20, 14, 11]), Some(MixerColour::Orange));
-        assert_eq!(dark([10, 16, 10]), Some(MixerColour::Green));
-        assert_eq!(dark([30, 31, 33]), None);
-        assert_eq!(dark([2, 3, 4]), None);
+        assert_eq!(dark([8, 10, 17]), MixerColour::Blue);
+        assert_eq!(dark([20, 14, 11]), MixerColour::Orange);
+        assert_eq!(dark([10, 16, 10]), MixerColour::Green);
+        assert_eq!(dark([30, 31, 33]), MixerColour::Black);
+        assert_eq!(dark([2, 3, 4]), MixerColour::Black);
         // Its tracks can be seen, in the same hue, and start from grey.
         let navy = [8.0, 10.0, 17.0].map(|level: f32| level / 255.0);
         let [_, [grey, shown, _], _] = MixerColour::tracks(navy);
@@ -406,6 +536,35 @@ mod tests {
         assert!(light[2] > light[0] && dark[2] > dark[0], "still blue");
     }
 
+    #[test]
+    fn neutral_ranges_tint_and_light_their_own_tones_only() {
+        let luma = |c: [f32; 3]| rgb_luma(c[0], c[1], c[2]);
+        let (jacket, wall, shirt) = ([0.08; 3], [0.6; 3], [0.97; 3]);
+        // Hue 0 is blue: a black jacket turns navy, as dark as it was.
+        let navy = only(MixerColour::Black, 0.0, 1.0, 0.0);
+        let dyed = navy.apply(jacket);
+        assert!(dyed[2] > dyed[0] + 0.2, "{dyed:?}");
+        assert!((luma(dyed) - 0.08).abs() < 0.001, "{dyed:?}");
+        let yellow = only(MixerColour::Grey, 1.0, 1.0, 0.0).apply(wall);
+        assert!(yellow[0] > yellow[2] + 0.2 && (yellow[0] - yellow[1]).abs() < 0.001);
+        for (colour, own) in [
+            (MixerColour::Black, jacket),
+            (MixerColour::Grey, wall),
+            (MixerColour::White, shirt),
+        ] {
+            assert_eq!(MixerColour::of(own), colour);
+            let (light, dark) = (only(colour, 0.0, 0.0, 1.0), only(colour, 0.0, 0.0, -1.0));
+            assert!(luma(light.apply(own)) > own[0] + 0.01);
+            assert!(luma(dark.apply(own)) < own[0] - 0.01);
+            for other in [jacket, wall, shirt, SKY, LEAF, [0.8, 0.6, 0.45]] {
+                if other != own {
+                    let all = only(colour, 0.5, 1.0, 1.0);
+                    assert!(close(all.apply(other), other), "{colour:?} {other:?}");
+                }
+            }
+        }
+    }
+
     /// Walking round the wheel, and from grey to full colour, no two
     /// neighbouring pixels move apart: a gradient stays a gradient.
     #[test]
@@ -417,6 +576,13 @@ mod tests {
                 hue: sign * 0.5,
                 saturation: sign,
                 luminance: -sign,
+            };
+        }
+        for (colour, hue) in MixerColour::NEUTRALS.into_iter().zip([0.0, 0.6, -0.7]) {
+            *mixer.get_mut(colour) = Mix {
+                hue,
+                saturation: 1.0,
+                luminance: 0.4,
             };
         }
         let wheel = |hue: f32, chroma: f32| {
@@ -432,6 +598,8 @@ mod tests {
             ),
             (1000, Box::new(|i: i32| wheel(1.5, i as f32 / 1000.0))),
             (1000, Box::new(|i: i32| wheel(4.0, i as f32 / 1000.0))),
+            // From near black to white.
+            (980, Box::new(|i: i32| [(i + 20) as f32 / 1000.0; 3])),
         ] {
             let mut last = mixer.apply(pixel(0));
             for i in 1..=steps {
@@ -447,17 +615,30 @@ mod tests {
 
     #[test]
     fn the_stored_form_round_trips_and_bad_text_is_refused() {
-        let mixer = only(MixerColour::Aqua, 0.12, -0.5, 1.0);
-        assert_eq!(ColourMixer::decode(&mixer.encode()), Some(mixer));
+        let read = |[colours, neutrals]: [Option<String>; 2]| {
+            let mut mixer = ColourMixer::default();
+            colours.inspect(|text| mixer.decode_colours(text));
+            neutrals.inspect(|text| mixer.decode_neutrals(text));
+            mixer
+        };
+        let aqua = only(MixerColour::Aqua, 0.12, -0.5, 1.0);
+        assert!(aqua.encode()[1].is_none(), "as before the neutrals");
+        assert_eq!(read(aqua.encode()), aqua);
+        let mut both = aqua;
+        both.get_mut(MixerColour::White).saturation = 0.3;
+        assert_eq!(read(both.encode()), both);
+        assert_eq!(ColourMixer::default().encode(), [None, None]);
         let zero = ["0,0,0"; 8].join(";");
-        assert_eq!(ColourMixer::decode(&zero), Some(ColourMixer::default()));
         for bad in [
             "",
             "0,0,0",
             &zero.replacen("0,0", "NaN,0", 1),
             &format!("{zero};0,0,0"),
         ] {
-            assert_eq!(ColourMixer::decode(bad), None, "{bad}");
+            let mut mixer = both;
+            mixer.decode_colours(bad);
+            assert!(mixer.get(MixerColour::Aqua).is_neutral(), "{bad}");
+            assert!(!mixer.get(MixerColour::White).is_neutral(), "{bad}");
         }
     }
 }

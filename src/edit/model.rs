@@ -1162,10 +1162,8 @@ impl EditRecipe {
                 "ov" => recipe.overlays = decode_overlays(value),
                 "tl" => recipe.text_layers = decode_text_layers(value),
                 "dr" => recipe.drawings = decode_draw(value),
-                "mixer" => {
-                    recipe.mixer =
-                        super::colour_mixer::ColourMixer::decode(value).unwrap_or_default();
-                }
+                "mixer" => recipe.mixer.decode_colours(value),
+                "neutrals" => recipe.mixer.decode_neutrals(value),
                 "area" => recipe.area_tone = crate::develop::AreaTone::decode(value),
                 "rawproc" => {
                     if let Some(process) = crate::develop::RawProcess::from_key(value) {
@@ -1250,8 +1248,10 @@ impl EditRecipe {
                 encoded.push_str(&format!("|{}={}", channel.key(), curve.encode()));
             }
         }
-        if !self.mixer.is_neutral() {
-            encoded.push_str(&format!("|mixer={}", self.mixer.encode()));
+        for (key, value) in ["mixer", "neutrals"].into_iter().zip(self.mixer.encode()) {
+            if let Some(value) = value {
+                encoded.push_str(&format!("|{key}={value}"));
+            }
         }
         if !self.overlays.is_empty() {
             encoded.push_str("|ov=");
@@ -1522,6 +1522,10 @@ mod tests {
             .mixer
             .get_mut(super::super::colour_mixer::MixerColour::Green)
             .hue = -0.3;
+        recipe
+            .mixer
+            .get_mut(super::super::colour_mixer::MixerColour::Black)
+            .saturation = 0.6;
         recipe.whites = 0.35;
         recipe.blacks = -0.4;
         recipe.tint = -0.3;

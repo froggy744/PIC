@@ -4494,8 +4494,7 @@ mod panel_tests {
         mouse(&["key", "Escape"]);
         assert_eq!(loupe.shown(), None);
 
-        // The mixer after a pale colour and then black: black has no colour,
-        // so the pale one does not stay on show.
+        // The mixer after a pale colour and then black, which gets a tint.
         warmth.set_value(0.0);
         tint.set_value(0.0);
         pump(700);
@@ -4521,11 +4520,30 @@ mod panel_tests {
         assert!(hue.is_sensitive());
         pump(1200);
         point_at(&photo, 0.75, 0.9);
-        assert_eq!(loupe.shown().as_deref(), Some("Black"));
+        assert_eq!(loupe.shown().as_deref(), Some("Blacks"));
         mouse(&["click", "1"]);
-        assert_eq!(title.text(), "Black: no colour to change");
-        assert!(!hue.is_sensitive());
-        pump(1200);
+        assert_eq!(title.text(), "Blacks");
+        assert!(!hue.is_mapped());
+        // Its Colour slider, dragged from blue: Amount starts by itself, in
+        // the same Undo step.
+        let [tint, amount] = ["mixer-tint", "mixer-amount"].map(|class| {
+            widgets
+                .iter()
+                .find(|widget| widget.has_css_class(class))
+                .and_then(|widget| widget.downcast_ref::<gtk::Scale>())
+                .unwrap()
+        });
+        point_at(tint.upcast_ref(), 0.5, 0.4);
+        mouse(&["mousedown", "1"]);
+        point_at(tint.upcast_ref(), 0.56, 0.4);
+        mouse(&["mouseup", "1"]);
+        eprintln!("black: colour {} amount {}", tint.value(), amount.value());
+        assert!(tint.value() > 0.0 && (amount.value() - 0.4).abs() < 0.001);
+        amount.set_value(1.0);
+        pump(1500);
+        editor.undo_button().emit_clicked();
+        editor.undo_button().emit_clicked();
+        assert_eq!((tint.value(), amount.value()), (0.0, 0.0));
         mixer_pick.set_active(false);
 
         // A right-click on the photo stops either picker and keeps the edit.
@@ -6092,8 +6110,8 @@ mod panel_tests {
         let scales: Vec<gtk::Scale> = descendants(&section)
             .into_iter()
             .filter_map(|widget| widget.downcast().ok())
+            .take(3) // Below them are those of the neutrals.
             .collect();
-        assert_eq!(scales.len(), 3);
 
         // Pick from the photo: a click chooses its colour, a drag does not.
         let pick = widgets

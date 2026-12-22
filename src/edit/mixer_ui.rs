@@ -4,12 +4,28 @@
 
 use super::colour_mixer::{Mix, MixerColour};
 
-/// Label, CSS class of the coloured track, and value.
-const MIXER_SLIDERS: [(&str, &str, fn(&mut Mix) -> &mut f32); 3] = [
-    ("Hue", "mixer-hue", |mix| &mut mix.hue),
-    ("Saturation", "mixer-saturation", |mix| &mut mix.saturation),
-    ("Luminance", "mixer-luminance", |mix| &mut mix.luminance),
+/// A slider: its label, the CSS class of its track, its lowest value, and what
+/// it changes.
+type MixerSlider = (&'static str, &'static str, f64, fn(&mut Mix) -> &mut f32);
+
+const COLOUR_SLIDERS: [MixerSlider; 3] = [
+    ("Hue", "mixer-hue", -1.0, |mix| &mut mix.hue),
+    ("Saturation", "mixer-saturation", -1.0, |mix| {
+        &mut mix.saturation
+    }),
+    ("Luminance", "mixer-luminance", -1.0, |mix| {
+        &mut mix.luminance
+    }),
 ];
+/// For blacks, greys and whites: they have no colour, so one is added.
+const NEUTRAL_SLIDERS: [MixerSlider; 3] = [
+    ("Colour", "mixer-tint", -1.0, |mix| &mut mix.hue),
+    ("Amount", "mixer-amount", 0.0, |mix| &mut mix.saturation),
+    ("Luminance", "mixer-light", -1.0, |mix| &mut mix.luminance),
+];
+/// Choosing a tint while its amount is 0 gives it this much, or nothing would
+/// be seen to happen.
+const FIRST_AMOUNT: f32 = 0.4;
 
 const PICK: &str = "Pick from photo";
 
@@ -32,7 +48,7 @@ fn paint_picked(rgb: [f32; 3]) {
         ".pic-editor-panel .mixer-picked {{ background-color: {}; }}\n",
         colour(rgb)
     );
-    for ((_, class, _), track) in MIXER_SLIDERS.iter().zip(MixerColour::tracks(rgb)) {
+    for ((_, class, ..), track) in COLOUR_SLIDERS.iter().zip(MixerColour::tracks(rgb)) {
         css += &format!(
             ".pic-editor-panel .mixer-of-picked scale.{class} > trough {{ \
              background-image: linear-gradient(to right, {}); }}\n",
@@ -42,26 +58,20 @@ fn paint_picked(rgb: [f32; 3]) {
     PAINT.with(|paint| paint.load_from_string(&css));
 }
 
-/// Where the colour on show comes from.
-#[derive(Clone, Copy, Default, PartialEq)]
-enum MixerChoice {
-    #[default]
-    Row,
-    Photo,
-    /// A black, grey or white from the photo, by name: no slider changes it.
-    Grey(&'static str),
-}
-
 #[derive(Clone)]
 struct MixerControls {
     colour: Rc<Cell<MixerColour>>,
-    choice: Rc<Cell<MixerChoice>>,
+    /// The colour came from the photo, not from the row.
+    picked: Rc<Cell<bool>>,
     // Weak: the widgets' own handlers hold these controls.
     /// Each colour's button, and the dot under it.
     swatches: Vec<(glib::WeakRef<gtk::Button>, glib::WeakRef<gtk::Label>)>,
+    /// [`COLOUR_SLIDERS`], then [`NEUTRAL_SLIDERS`].
     scales: Vec<glib::WeakRef<gtk::Scale>>,
-    /// Holds the sliders; its class paints their tracks in the chosen colour.
-    sliders: glib::WeakRef<gtk::Box>,
+    /// Holds the colour sliders; its class paints their tracks in the chosen
+    /// colour.
+    colour_sliders: glib::WeakRef<gtk::Box>,
+    neutral_sliders: glib::WeakRef<gtk::Box>,
     title: glib::WeakRef<gtk::Label>,
     /// Before the title, in exactly the picked colour.
     picked_dot: glib::WeakRef<gtk::Box>,
@@ -71,11 +81,7 @@ struct MixerControls {
 
 impl MixerControls {
     /// Build the section at the end of `parent`, with `reset` in its heading.
-    fn new(
-        parent: &gtk::Box,
-        connection: &Rc<RefCell<Connection>>,
-        reset: &SectionReset,
-    ) -> Self {
+    fn new(parent: &gtk::Box, connection: &Rc<RefCell<Connection>>, reset: &SectionReset) -> Self {
         let content = editor_collapsible_section_with(
             parent,
             connection,
@@ -92,12 +98,14 @@ impl MixerControls {
         row.set_homogeneous(true);
         content.append(&row);
         let swatches = MixerColour::EACH
+            .iter()
+            .chain(&MixerColour::NEUTRALS)
             .map(|colour| {
                 let button = gtk::Button::new();
                 button.set_halign(gtk::Align::Center);
                 button.add_css_class("mixer-swatch");
                 button.add_css_class(&format!("mixer-{}", colour.label().to_lowercase()));
-                button.set_tooltip_text(Some(colour.label()));
+                button.set_tooltip_text(Some(&format!("{}s", colour.label())));
                 let dot = editor_change_dot();
                 let cell = gtk::Box::new(gtk::Orientation::Vertical, 2);
                 cell.append(&button);
@@ -105,7 +113,7 @@ impl MixerControls {
                 row.append(&cell);
                 (button.downgrade(), dot.downgrade())
             })
-            .to_vec();
+            .collect();
 
         let picked_dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         picked_dot.set_valign(gtk::Align::Center);
@@ -114,7 +122,6 @@ impl MixerControls {
         let title = gtk::Label::new(None);
         title.set_xalign(0.0);
         title.set_hexpand(true);
-        title.set_wrap(true);
         title.add_css_class("mixer-title");
         let reset_colour = editor_reset_button("");
         let heading = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -123,22 +130,29 @@ impl MixerControls {
         heading.append(&reset_colour);
         content.append(&heading);
 
-        let sliders = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        content.append(&sliders);
-        let scales = MIXER_SLIDERS
-            .iter()
-            .map(|(label, class, _)| {
-                let scale = add_slider(&sliders, label, -1.0, 1.0, 0.02, 2);
-                scale.add_css_class(class);
-                scale.downgrade()
-            })
-            .collect();
+        let build = |table: &[MixerSlider]| {
+            let sliders = gtk::Box::new(gtk::Orientation::Vertical, 8);
+            content.append(&sliders);
+            let scales: Vec<_> = table
+                .iter()
+                .map(|(label, class, min, _)| {
+                    let scale = add_slider(&sliders, label, *min, 1.0, 0.02, 2);
+                    scale.add_css_class(class);
+                    scale.downgrade()
+                })
+                .collect();
+            (sliders.downgrade(), scales)
+        };
+        let (colour_sliders, mut scales) = build(&COLOUR_SLIDERS);
+        let (neutral_sliders, neutral_scales) = build(&NEUTRAL_SLIDERS);
+        scales.extend(neutral_scales);
         Self {
             colour: Rc::default(),
-            choice: Rc::default(),
+            picked: Rc::default(),
             swatches,
             scales,
-            sliders: sliders.downgrade(),
+            colour_sliders,
+            neutral_sliders,
             title: title.downgrade(),
             picked_dot: picked_dot.downgrade(),
             reset_colour: reset_colour.downgrade(),
@@ -146,15 +160,19 @@ impl MixerControls {
         }
     }
 
+    fn sliders(&self) -> impl Iterator<Item = (Option<gtk::Scale>, MixerSlider, bool)> + '_ {
+        let tables = COLOUR_SLIDERS.into_iter().chain(NEUTRAL_SLIDERS);
+        let scales = self.scales.iter().zip(tables).enumerate();
+        scales.map(|(i, (scale, slider))| (scale.upgrade(), slider, i >= COLOUR_SLIDERS.len()))
+    }
+
     /// Show the chosen colour's values, and a dot on every changed colour.
     /// Call with the editor's `syncing` set.
     fn sync(&self, recipe: &EditRecipe) {
-        let mut mix = match self.choice.get() {
-            MixerChoice::Grey(_) => Mix::default(),
-            _ => recipe.mixer.get(self.colour.get()),
-        };
-        for (scale, (_, _, value)) in self.scales.iter().zip(MIXER_SLIDERS) {
-            if let Some(scale) = scale.upgrade() {
+        let chosen = self.colour.get();
+        let mut mix = recipe.mixer.get(chosen);
+        for (scale, (.., value), neutral) in self.sliders() {
+            if let Some(scale) = scale.filter(|_| neutral == chosen.is_neutral()) {
                 scale.set_value(f64::from(*value(&mut mix)));
             }
         }
@@ -165,36 +183,31 @@ impl MixerControls {
     fn mark(&self, recipe: &EditRecipe) {
         let chosen = self.colour.get();
         let name = chosen.label().to_lowercase();
-        let choice = self.choice.get();
-        let grey = matches!(choice, MixerChoice::Grey(_));
-        if let Some(sliders) = self.sliders.upgrade() {
-            let of = match choice {
-                MixerChoice::Row => &name,
-                MixerChoice::Photo => "picked",
-                MixerChoice::Grey(_) => "grey",
-            };
+        let picked = self.picked.get();
+        if let Some(sliders) = self.colour_sliders.upgrade() {
+            let of = if picked { "picked" } else { &name };
             sliders.set_css_classes(&[&format!("mixer-of-{of}")]);
-            sliders.set_sensitive(!grey);
+            sliders.set_visible(!chosen.is_neutral());
+        }
+        if let Some(sliders) = self.neutral_sliders.upgrade() {
+            sliders.set_visible(chosen.is_neutral());
         }
         if let Some(dot) = self.picked_dot.upgrade() {
-            dot.set_visible(choice != MixerChoice::Row);
+            dot.set_visible(picked);
         }
         if let Some(title) = self.title.upgrade() {
-            title.set_text(&match choice {
-                MixerChoice::Grey(name) => format!("{name}: no colour to change"),
-                _ => format!("{}s", chosen.label()),
-            });
+            title.set_text(&format!("{}s", chosen.label()));
         }
         if let Some(reset) = self.reset_colour.upgrade() {
-            reset.set_visible(!grey);
             reset.set_label(&format!("Reset {name}s"));
             reset.set_sensitive(!recipe.mixer.get(chosen).is_neutral());
         }
-        for ((button, dot), colour) in self.swatches.iter().zip(MixerColour::EACH) {
+        let colours = MixerColour::EACH.into_iter().chain(MixerColour::NEUTRALS);
+        for ((button, dot), colour) in self.swatches.iter().zip(colours) {
             let (Some(button), Some(dot)) = (button.upgrade(), dot.upgrade()) else {
                 return;
             };
-            set_swatch_selected(&button, colour == chosen && !grey);
+            set_swatch_selected(&button, colour == chosen);
             let changed = !recipe.mixer.get(colour).is_neutral();
             // Not hidden: the row keeps its height.
             dot.set_opacity(if changed { 1.0 } else { 0.0 });
@@ -213,14 +226,22 @@ impl MixerControls {
         canvas: &CanvasPick,
         proxy: &ProxyFeed,
     ) {
-        for (scale, (_, _, value)) in self.scales.iter().zip(MIXER_SLIDERS) {
-            let scale = scale.upgrade().expect("built with the section");
+        for (scale, (_, class, _, value), _) in self.sliders() {
+            let scale = scale.expect("built with the section");
             let colour = self.colour.clone();
+            let is_tint = class == "mixer-tint";
             let changed: Rc<dyn Fn()> = {
                 let (controls, session) = (self.clone(), session.clone());
-                let update_history = update_history.clone();
+                let (update_history, syncing) = (update_history.clone(), syncing.clone());
                 Rc::new(move || {
-                    controls.mark(&session.borrow().recipe);
+                    if is_tint {
+                        // Its first move also moved Amount.
+                        syncing.set(true);
+                        controls.sync(&session.borrow().recipe);
+                        syncing.set(false);
+                    } else {
+                        controls.mark(&session.borrow().recipe);
+                    }
                     update_history();
                 })
             };
@@ -231,7 +252,13 @@ impl MixerControls {
                 queue_preview.clone(),
                 changed,
                 0.0,
-                move |recipe, amount| *value(recipe.mixer.get_mut(colour.get())) = amount,
+                move |recipe, amount| {
+                    let mix = recipe.mixer.get_mut(colour.get());
+                    *value(mix) = amount;
+                    if is_tint && mix.saturation <= 0.0 {
+                        mix.saturation = FIRST_AMOUNT;
+                    }
+                },
             );
         }
 
@@ -244,28 +271,23 @@ impl MixerControls {
             })
         };
         // From the row, or as the colour picked from the photo.
-        let choose: Rc<dyn Fn(Option<MixerColour>, Option<[f32; 3]>)> = {
-            let (chosen, choice) = (self.colour.clone(), self.choice.clone());
+        let choose: Rc<dyn Fn(MixerColour, Option<[f32; 3]>)> = {
+            let (chosen, picked) = (self.colour.clone(), self.picked.clone());
             let show = show.clone();
             Rc::new(move |colour, from_photo| {
-                if let Some(colour) = colour {
-                    chosen.set(colour);
-                }
-                choice.set(match (colour, from_photo) {
-                    (_, None) => MixerChoice::Row,
-                    (Some(_), Some(_)) => MixerChoice::Photo,
-                    (None, Some(rgb)) => MixerChoice::Grey(MixerColour::grey_name(rgb)),
-                });
+                chosen.set(colour);
+                picked.set(from_photo.is_some());
                 if let Some(rgb) = from_photo {
                     paint_picked(rgb);
                 }
                 show();
             })
         };
-        for ((button, _), colour) in self.swatches.iter().zip(MixerColour::EACH) {
+        let colours = MixerColour::EACH.into_iter().chain(MixerColour::NEUTRALS);
+        for ((button, _), colour) in self.swatches.iter().zip(colours) {
             let choose = choose.clone();
             let button = button.upgrade().expect("built with the section");
-            button.connect_clicked(move |_| choose(Some(colour), None));
+            button.connect_clicked(move |_| choose(colour, None));
         }
 
         let reset_colour = self.reset_colour.upgrade().expect("built with the section");
@@ -287,9 +309,7 @@ impl MixerControls {
             let (loupe, choose) = (loupe.clone(), choose.clone());
             proxy.colour_at(PickStage::Mixer, point.at, move |rgb| {
                 let colour = MixerColour::of(rgb);
-                let name = colour.map(|colour| format!("{}s", colour.label()));
-                let name = name.as_deref().unwrap_or(MixerColour::grey_name(rgb));
-                loupe.show_colour(rgb, name);
+                loupe.show_colour(rgb, &format!("{}s", colour.label()));
                 if point.clicked {
                     choose(colour, Some(rgb));
                 }

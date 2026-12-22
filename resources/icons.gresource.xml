@@ -97,6 +97,7 @@
     <file alias="icons/scalable/actions/pic-photo-missing-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/pic-photo-missing-symbolic.svg</file>
     <file alias="icons/scalable/actions/pic-photo-original-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/pic-photo-original-symbolic.svg</file>
     <file alias="icons/scalable/actions/pic-photo-wall-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/pic-photo-wall-symbolic.svg</file>
+    <file alias="icons/scalable/actions/pic-photostrip-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/pic-photostrip-symbolic.svg</file>
     <file alias="icons/scalable/actions/pic-smart-album-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/pic-smart-album-symbolic.svg</file>
     <file alias="icons/scalable/actions/preferences-desktop-appearance-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-appearance-symbolic.svg</file>
     <file alias="icons/scalable/actions/preferences-desktop-display-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/preferences-desktop-display-symbolic.svg</file>

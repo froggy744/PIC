@@ -37,6 +37,8 @@ The shared slider adapts to the viewer and editor when they are active. It is di
 - **Click and drag:** pan when the photo is zoomed in.
 - **Esc or double-click:** close the viewer and return to the selection.
 - **Photostrip:** the row of thumbnails above the bottom bar shows the photos you are browsing. Click one to open it; the wheel over the strip, or its scrollbar, scrolls it without changing the photo. Changing the sort or a filter while a photo is open updates the strip and the arrow keys too; if the open photo no longer matches, the nearest one that does opens. **Ctrl+click** picks more photos and **Shift+click** a range: the bottom bar then shows how many, and its stars, heart, album, export, print and Compare act on all of them until you open another photo. Drag the strip's top edge to make it higher or lower. Its corners follow **Settings > Interface > Corner style**. **Shift+T**, the right-click menu or **Settings > Effects** hides it or brings it back. It is hidden in full screen and Immersive Mode.
+- **Show or hide the photostrip:** the **Photostrip** button in the bottom bar or **Shift+T**, in the viewer, Compare and the editor alike. Move or hide the button under **⋮ > Customise…**.
+- **Filters:** with the filter panel open and pinned, it also shows above the photo, and the viewer browses what matches. Not pinned, a photo opens with the whole space; the **Filters** button in the header opens the panel for that visit.
 - **F11:** toggle full-screen window mode.
 
 A cached preview can appear first, followed by a higher-quality decode. Native image data is loaded when close inspection needs it. The window can show a viewer without being in full-screen mode.

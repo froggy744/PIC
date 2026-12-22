@@ -105,7 +105,9 @@ Display tests that fail on `main`:
 
 | Test | Where | Last checked | Failure |
 |---|---|---|---|
-| `closing_the_viewer_clears_a_half_typed_search`, `closing_the_editor_returns_a_library_photo_to_the_viewer` | `immersive_tests.rs` | 2026-12-13, `f81293b0` | activating a grid tile does not open the viewer in the test window |
+| `metadata_panel_navigation_auto_closes_and_allows_manual_reopen` | `metadata_panel.rs` | 2026-12-22, `25f0d949` | expects the filter panel on the Library home, which hides it since `05d8a16d` |
+| `compact_toolbar_keeps_actions_usable_and_restores_wide_layout` | `infobar_responsive_tests.rs` | 2026-12-22, `25f0d949` + photostrip button (not in the bar this test builds) | which buttons sit in the bar at one width differs from the expected count |
+| `leaving_immersive_shows_the_metadata_panel_only_when_toggled` | `immersive_tests.rs` | 2026-12-22, `25f0d949` | the Filters toggle does not open the panel in the test window |
 | `normal_window_shrinks_like_immersive_by_folding_header_tools` | | 2026-12-10, `340f7c09` | the window shrinks to 360 px but no header tool moves into the More menu |
 | `context_menu_renders_and_applies_the_next_background_action` | `albums_view.rs` | 2026-12-20, `a2e5bab6` | |
 | `progressive_folder_append_keeps_existing_photo_rows`, `dietpi_uri_alias_scrolls_to_nested_photo_through_folder_relationships` | `grid.rs` | 2026-12-20, `a2e5bab6` | |

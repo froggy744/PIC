@@ -14,11 +14,14 @@ use libadwaita as adw;
 use rusqlite::Connection;
 
 use super::compare_widgets::CompareWidgets;
+use super::edit_photostrip::EditPhotostrip;
+use super::front_surface::{Front, FrontSurface};
 use crate::grid::{self, Gallery};
 use crate::infobar::InfoBar;
 use crate::lightbox::Lightbox;
 use crate::photo_object::PhotoObject;
 use crate::photostrip::{self, Photostrip};
+use crate::toolbar_action;
 
 /// The strip; a click opens that photo in `lightbox`, with Ctrl or Shift it
 /// picks photos.
@@ -56,7 +59,7 @@ pub(super) fn build_for_compare(
     strip
 }
 
-fn new_strip(
+pub(super) fn new_strip(
     connection: &Rc<RefCell<Connection>>,
     click: impl Fn(usize, gdk::ModifierType) + 'static,
 ) -> Rc<Photostrip> {
@@ -224,7 +227,12 @@ impl Picks {
 
 /// Keep `strip` on the viewer's photos. The returned call brings it up to
 /// date; the viewer's photo changed handler makes it.
-pub(super) fn follow(lightbox: &Rc<Lightbox>, strip: &Rc<Photostrip>) -> Rc<dyn Fn()> {
+/// A change of the photos also reaches the editor's strip.
+pub(super) fn follow(
+    lightbox: &Rc<Lightbox>,
+    strip: &Rc<Photostrip>,
+    edit_strip: Option<&Rc<EditPhotostrip>>,
+) -> Rc<dyn Fn()> {
     let update: Rc<dyn Fn()> = {
         let (viewer, strip) = (Rc::downgrade(lightbox), strip.clone());
         Rc::new(move || {
@@ -234,7 +242,13 @@ pub(super) fn follow(lightbox: &Rc<Lightbox>, strip: &Rc<Photostrip>) -> Rc<dyn 
         })
     };
     let changed = update.clone();
-    lightbox.set_photos_changed_handler(move || changed());
+    let edit_strip = edit_strip.cloned();
+    lightbox.set_photos_changed_handler(move || {
+        changed();
+        if let Some(strip) = &edit_strip {
+            strip.refresh();
+        }
+    });
     update
 }
 
@@ -272,22 +286,72 @@ pub(super) fn follow_gallery(
     })
 }
 
-/// Show the strip with the viewer, and Compare's with Compare, while it is
-/// turned on, except in full screen and Immersive Mode. The returned call applies a change of
+/// The InfoBar's Photostrip button: the shared switch, where there is a
+/// strip to show.
+pub(super) struct StripButton {
+    button: gtk::ToggleButton,
+    front: Weak<FrontSurface>,
+    edit_strip: Weak<EditPhotostrip>,
+}
+
+impl StripButton {
+    pub(super) fn new(
+        info: &InfoBar,
+        front: &Rc<FrontSurface>,
+        edit_strip: &Rc<EditPhotostrip>,
+        connection: &Rc<RefCell<Connection>>,
+    ) -> Self {
+        let button = toolbar_action::toggle(
+            toolbar_action::icons::PHOTOSTRIP,
+            "Photostrip",
+            "Photostrip (Shift+T)",
+        );
+        info.append_bar_action(button.upcast_ref(), "Photostrip");
+        let connection = connection.clone();
+        button.connect_clicked(move |button| {
+            if button.is_active() != photostrip::enabled() {
+                photostrip::toggle(&connection.borrow());
+            }
+        });
+        Self {
+            button,
+            front: Rc::downgrade(front),
+            edit_strip: Rc::downgrade(edit_strip),
+        }
+    }
+
+    /// `room`: not in full screen or Immersive Mode, which have no strip.
+    fn sync(&self, room: bool) {
+        let front = self.front.upgrade().map(|front| front.current());
+        let editing = front == Some(Front::Editor);
+        self.button.set_visible(
+            editing || matches!(front, Some(Front::Lightbox | Front::Compare)),
+        );
+        let has_list = || self.edit_strip.upgrade().is_some_and(|it| it.has_list());
+        self.button.set_sensitive(room && (!editing || has_list()));
+        self.button.set_active(photostrip::enabled());
+    }
+}
+
+/// Show the strip with the viewer, Compare's with Compare and the editor's
+/// with the editor, while it is turned on, except in full screen and Immersive Mode. The returned call applies a change of
 /// `immersive`.
 pub(super) fn present(
     window: &adw::ApplicationWindow,
     lightbox: &Rc<Lightbox>,
     strip: &Rc<Photostrip>,
     compare_strip: Option<&Rc<Photostrip>>,
+    edit_strip: Option<&Rc<EditPhotostrip>>,
     properties_panel: &gtk::Box,
     immersive: &Rc<Cell<bool>>,
+    button: Option<StripButton>,
 ) -> Rc<dyn Fn()> {
     let sync: Rc<dyn Fn()> = {
         let window = window.downgrade();
         let viewer = lightbox.root.downgrade();
         let strip = Rc::downgrade(strip);
         let compare_strip = compare_strip.map(Rc::downgrade);
+        let edit_strip = edit_strip.map(Rc::downgrade);
         let panel = properties_panel.downgrade();
         let immersive = immersive.clone();
         Rc::new(move || {
@@ -310,6 +374,12 @@ pub(super) fn present(
             if let Some(strip) = compare_strip.as_ref().and_then(Weak::upgrade) {
                 strip.fit_height();
                 strip.root.set_visible(wanted);
+            }
+            if let Some(strip) = edit_strip.as_ref().and_then(Weak::upgrade) {
+                strip.sync(wanted);
+            }
+            if let Some(button) = &button {
+                button.sync(!window.is_fullscreen() && !immersive.get());
             }
         })
     };
@@ -498,7 +568,7 @@ mod tests {
         let info = Rc::new(InfoBar::new());
         let picks = Picks::new(&lightbox, &info);
         let strip = build(&lightbox, &connection, &picks);
-        let update = follow(&lightbox, &strip);
+        let update = follow(&lightbox, &strip, None);
         lightbox.set_photo_changed_handler(move |_| update());
         let surface = gtk::Overlay::new();
         let gallery = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -514,7 +584,7 @@ mod tests {
             .content(&surface)
             .build();
         let immersive = Rc::new(Cell::new(false));
-        let sync = present(&window, &lightbox, &strip, None, &panel, &immersive);
+        let sync = present(&window, &lightbox, &strip, None, None, &panel, &immersive, None);
         window.present();
         settle();
         assert!(!strip.root.is_visible(), "no strip over the gallery");
@@ -838,7 +908,7 @@ mod tests {
                 picks.show();
             }
         });
-        let update = follow(&lightbox, &strip);
+        let update = follow(&lightbox, &strip, None);
         lightbox.set_photo_changed_handler({
             let (info, picks) = (info.clone(), picks.clone());
             move |photo| {
@@ -873,8 +943,10 @@ mod tests {
             &lightbox,
             &strip,
             None,
+            None,
             &panel,
             &Rc::new(Cell::new(false)),
+            None,
         );
         window.present();
         lightbox.open(gallery.photo_objects(), 4);

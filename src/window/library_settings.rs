@@ -386,6 +386,20 @@ mod switch_tests {
         .unwrap();
     }
 
+    fn find_class(widget: &gtk4::Widget, class: &str) -> Option<gtk4::Widget> {
+        if widget.has_css_class(class) {
+            return Some(widget.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(widget) = child {
+            if let Some(found) = find_class(&widget, class) {
+                return Some(found);
+            }
+            child = widget.next_sibling();
+        }
+        None
+    }
+
     fn saved_size(path: &std::path::Path) -> Option<String> {
         db::setting(
             &db::open_existing(path).unwrap(),
@@ -444,8 +458,19 @@ mod switch_tests {
         );
         assert_eq!(gallery_width(), 256, "startup: A's size");
 
+        // The filter panel's pin is the user's: it goes along (issue #314).
+        let pin = find_class(window.upcast_ref(), "metadata-filter-pin");
+        let pin = pin.and_downcast::<gtk4::ToggleButton>().unwrap();
+        let saved_pin = |path: &std::path::Path| {
+            db::setting(&db::open_existing(path).unwrap(), "metadata_filter_pinned").unwrap()
+        };
+        pin.set_active(true);
+
         (probe.switch)(&b.id).unwrap();
         settle();
+        assert!(pin.is_active());
+        assert_eq!(saved_pin(&b.path).as_deref(), Some("1"), "B starts pinned");
+        pin.set_active(false);
         // Collect every drift so one run shows each bug red or green.
         let mut drift = Vec::new();
         if crate::thumbnail::high_quality_thumbnails_enabled() {
@@ -469,6 +494,8 @@ mod switch_tests {
 
         (probe.switch)(&a.id).unwrap();
         settle();
+        assert!(!pin.is_active());
+        assert_eq!(saved_pin(&a.path).as_deref(), Some("0"), "unpinned in B");
         assert!(
             crate::thumbnail::high_quality_thumbnails_enabled(),
             "back to A's quality"

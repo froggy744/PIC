@@ -1000,6 +1000,18 @@ impl Photostrip {
         &self.track
     }
 
+    /// What the strip has loaded of the photo at `index`, with its edits.
+    pub fn thumbnail(&self, index: usize) -> Option<gdk::Texture> {
+        let imp = self.track.imp();
+        let key = imp.photos.borrow().get(index)?.presentation_key()?;
+        match imp.thumbnails.borrow().get(&key)? {
+            Thumbnail::Ready(texture, _) | Thumbnail::Loading(Some(texture)) => {
+                Some(texture.clone())
+            }
+            _ => None,
+        }
+    }
+
     /// Mark these photos as picked.
     pub fn show_picked(&self, ids: HashSet<i64>) {
         if *self.track.imp().picked.borrow() != ids {

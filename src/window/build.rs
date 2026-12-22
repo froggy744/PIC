@@ -171,8 +171,12 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         lightbox.clone(),
     );
     let photostrip_picks = viewer_photostrip::Picks::new(&lightbox, &info);
+    let edit_photostrip = edit_photostrip::EditPhotostrip::new(&connection);
     let photostrip = viewer_photostrip::build(&lightbox, &connection, &photostrip_picks);
-    let show_in_photostrip = viewer_photostrip::follow(&lightbox, &photostrip);
+    let show_in_photostrip = {
+        let edit_strip = Some(&edit_photostrip);
+        viewer_photostrip::follow(&lightbox, &photostrip, edit_strip)
+    };
     let picks_for_lightbox = photostrip_picks.clone();
     lightbox.set_photo_changed_handler(move |photo| {
         show_in_photostrip();
@@ -2306,7 +2310,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let edit_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     edit_page.set_hexpand(true);
     edit_page.set_vexpand(true);
-    main_stack.add_named(&edit_page, Some("edit"));
+    // The strip lies beside the page the editors come and go on.
+    let edit_surface = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    edit_surface.append(&edit_page);
+    edit_surface.append(edit_photostrip.root());
+    main_stack.add_named(&edit_surface, Some("edit"));
     let library_home = crate::library_home::LibraryHome::new(
         db::active_database_path().expect("The library database is already open"),
         {
@@ -3354,6 +3362,36 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         // Bumped by every editor open and close, so a page switch still
         // waiting for an earlier editor's preview gives up.
         let edit_open_serial = Rc::new(Cell::new(0_u64));
+        // Where the editor was opened from: the page under the viewer when
+        // it was the viewer, the gallery's scroll position, and the photo.
+        // Moving to another photo in the strip keeps it.
+        let edit_visit: Rc<RefCell<(Option<String>, f64, i64)>> = Rc::default();
+        // Set while the strip opens another photo: what its editor keeps.
+        let edit_moving: Rc<Cell<Option<crate::edit::EditorView>>> = Rc::default();
+        edit_photostrip.attach(&gallery, {
+            let edit_editor = edit_editor.clone();
+            let edit_moving = edit_moving.clone();
+            let open_edit = open_edit.clone();
+            let front = front.clone();
+            move |id| {
+                // Not while the page fades out after Done or Back.
+                if front.current() != Front::Editor {
+                    return;
+                }
+                let Some((save, view)) = edit_editor
+                    .borrow()
+                    .as_ref()
+                    .map(|editor| (editor.save_changes_handle(), editor.view()))
+                else {
+                    return;
+                };
+                if save() {
+                    edit_moving.set(Some(view));
+                    open_edit(id);
+                }
+            }
+        });
+        let edit_photostrip = edit_photostrip.clone();
         // Keep the shared slider synchronization handle available to the rest
         // of build.rs. The editor-open move closure owns only this cheap clone.
         // Edit-mode Export uses the exact same dialog → destination → progress
@@ -3369,6 +3407,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             })
         };
         edit_open_slot.replace(Some(Rc::new(move |id| {
+            let moving = edit_moving.take();
             // A photo outside the library has no row: it is the viewer's
             // photo, and closing the editor returns to that viewer.
             let outside_viewer = (id < 0).then(|| lightbox.photos());
@@ -3396,7 +3435,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             // A library photo opened from the viewer returns to that viewer:
             // its photos (the same objects, so saved edits reach them) and
             // the page it was over.
-            let library_viewer = (outside_viewer.is_none()
+            let library_viewer: Option<(Vec<crate::photo_object::PhotoObject>, String)> = if moving.is_some() {
+                let page = edit_visit.borrow().0.clone();
+                page.map(|page| (edit_photostrip.photos(), page))
+            } else {
+                (outside_viewer.is_none()
                 && lightbox.root.is_visible()
                 && lightbox.current_photo().is_some_and(|photo| photo.id() == id))
             .then(|| {
@@ -3405,16 +3448,40 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     .map(|name| name.to_string())
                     .unwrap_or_else(|| "photos".to_string());
                 (lightbox.photos(), page)
-            });
-            workspace.open_editor(
-                outside_viewer.is_some(),
-                library_viewer.is_some(),
-                opened_from_library,
-            );
+            })
+            };
+            if moving.is_some() {
+                // The same visit to the editor, on another photo: the strip
+                // has the list, and the InfoBar's marks follow the photo.
+                edit_photostrip.show(edit_photostrip.photos(), id);
+                if gallery.contains_photo(id) {
+                    gallery.set_selected_photo_ids(&[id]);
+                }
+                info.show_gallery_focus(Some(&photo));
+            } else {
+                let origin = workspace.open_editor(
+                    outside_viewer.is_some(),
+                    library_viewer.is_some(),
+                    opened_from_library,
+                );
+                let photos = match (&library_viewer, origin) {
+                    (_, EditOrigin::Collage | EditOrigin::OutsideViewer) => Vec::new(),
+                    (Some((photos, _)), _) => photos.clone(),
+                    _ if gallery.contains_photo(id) => gallery.photo_objects(),
+                    _ => Vec::new(),
+                };
+                edit_photostrip.show(photos, id);
+                edit_visit.replace((
+                    library_viewer.as_ref().map(|(_, page)| page.clone()),
+                    gallery.scroll_position(),
+                    id,
+                ));
+            }
             // The edited image already on screen (the viewer's frame, else the
             // gallery tile) stands in on the editor canvas until the editor's
             // own first frame is ready, so both fades can start at once.
-            let placeholder = lightbox.displayed_paintable(id).or_else(|| {
+            let placeholder = moving.and_then(|_| edit_photostrip.thumbnail(id));
+            let placeholder = placeholder.or_else(|| lightbox.displayed_paintable(id)).or_else(|| {
                 gallery
                     .transition_source_for_photo(id)
                     .map(|(_, paintable)| paintable)
@@ -3423,7 +3490,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             // Opened from the viewer: its last frame stays over the editor
             // until the editor shows the photo, then fades out, instead of
             // cutting to an empty canvas. Elsewhere this closes at once.
-            {
+            if moving.is_none() {
                 let edit_editor = edit_editor.clone();
                 lightbox.fade_out_to(
                     &[lightbox_properties_panel.clone().upcast()],
@@ -3439,7 +3506,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     },
                 );
             }
-            let library_scroll_y = gallery.scroll_position();
+            let (_, library_scroll_y, first_id) = edit_visit.borrow().clone();
             while let Some(child) = edit_page.first_child() {
                 edit_page.remove(&child);
             }
@@ -3510,7 +3577,9 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                         leave_photo_editor(&main_stack, "library");
                     } else {
                         leave_photo_editor(&main_stack, "photos");
-                        gallery.restore_view(id, library_scroll_y);
+                        if id == first_id || !gallery.restore_activated_photo(id) {
+                            gallery.restore_view(id, library_scroll_y);
+                        }
                     }
                     // Detach the editor so it stops contributing to the
                     // stack's size request and its preview memory is
@@ -3542,6 +3611,9 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             );
             if let Some(placeholder) = &placeholder {
                 editor.show_placeholder(placeholder);
+            }
+            if let Some(view) = moving {
+                editor.restore_view(view);
             }
             {
                 let one_to_one = info.one_to_one.clone();
@@ -4993,6 +5065,23 @@ fn start_photo_export_single(
     // Keep the viewer's Properties panel above the lightbox itself. The
     // shared InfoBar routes toggles here while the lightbox is active.
     gallery_surface.add_overlay(&lightbox_properties_panel);
+    // Both start under the filter panel when it is open in the viewer. The
+    // gallery, with the panel at its top, is laid out before its overlays.
+    gallery_surface.connect_get_child_position({
+        let panel = Rc::downgrade(&metadata_panel);
+        let below: [gtk::Widget; 2] = [
+            lightbox.root.clone().upcast(),
+            lightbox_properties_panel.clone().upcast(),
+        ];
+        move |surface, child| {
+            if !below.contains(child) {
+                return None;
+            }
+            let (width, height) = (surface.width(), surface.height());
+            let top = panel.upgrade()?.height_over_viewer().min(height);
+            Some(gtk::gdk::Rectangle::new(0, top, width, height - top))
+        }
+    });
     // The photostrip lies along the bottom of the viewer, which makes room
     // for it; the gallery underneath keeps its size and scroll position.
     gallery_surface.add_overlay(&photostrip.root);
@@ -5002,9 +5091,20 @@ fn start_photo_export_single(
         &lightbox,
         &photostrip,
         Some(&compare_photostrip),
+        Some(&edit_photostrip),
         &lightbox_properties_panel,
         &immersive_active,
+        Some(viewer_photostrip::StripButton::new(
+            &info,
+            &front,
+            &edit_photostrip,
+            &connection,
+        )),
     );
+    front.connect_changed({
+        let sync = sync_photostrip.clone();
+        move |_| sync()
+    });
     right_column.append(&right_header);
     right_column.append(&gallery_surface);
     // Allocate the toolbar outside the viewer. An overlay here made Fit
@@ -5741,6 +5841,7 @@ fn start_photo_export_single(
             // fires when another choice was active).
             if let Some(panel) = metadata_panel_for_switch.upgrade() {
                 panel.clear_rating_filter();
+                panel.library_opened();
             }
             if let Some(sync) = toolbar_destination_for_switch.borrow().as_ref() {
                 sync();

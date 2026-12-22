@@ -170,6 +170,8 @@ Editing happens inside PIC's library, so to get the edited version out as a real
 
 When you're happy, click **Done**. You return to where you opened the editor (the viewer, or the grid exactly where you left off), and edited photos wear a small **pencil badge** so you can spot them. The saved recipe is used for edited previews and exported results.
 
+To edit several photos in a row, click the next one in the **photostrip** under the editor. PIC saves the open photo's edits first (a photo you only looked at is left as it was) and keeps the same tab open. **Close** then drops only the changes to the photo that is open now. The **Photostrip** button in the bottom bar, or **Shift+T**, hides and shows the strip. It is not shown for a photo outside the library or one opened from a collage.
+
 ---
 
 **Previous guide:** [← Library](library.md) · **Next guide:** [Crop Mode →](crop-mode.md)

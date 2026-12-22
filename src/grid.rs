@@ -50,7 +50,7 @@ mod metadata_index;
 mod photo_wall_layout;
 #[cfg(test)]
 #[path = "grid/photo_drag_tests.rs"]
-mod photo_drag_tests;
+pub(crate) mod photo_drag_tests;
 #[cfg(test)]
 #[path = "grid/photo_wall_tests.rs"]
 mod photo_wall_tests;

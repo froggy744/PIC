@@ -485,6 +485,7 @@
             let gallery = gallery.clone();
             let navigate = library_navigation_slot.clone();
             let album_list = album_list.clone();
+            let viewer_follows = viewer_follows_gallery.clone();
             Rc::new(move || {
                 gallery.invalidate_folder_cache();
                 if filter.get() == sidebar::SidebarFilter::Library {
@@ -503,6 +504,7 @@
                         sort.get(),
                         &gallery,
                     );
+                    viewer_follows();
                 }
             })
         },

@@ -29,6 +29,7 @@ pub(crate) mod icons {
     pub(crate) const PROMOTE: &str = "object-flip-horizontal-symbolic";
     pub(crate) const COMPARE_SYNC: &str = "compare-sync-symbolic";
     pub(crate) const ORIGINAL: &str = "pic-photo-original-symbolic";
+    pub(crate) const PHOTOSTRIP: &str = "pic-photostrip-symbolic";
     pub(crate) const PIN: &str = "view-pin-symbolic";
     pub(crate) const ADD_TO_ALBUM: &str = "folder-new-symbolic";
     pub(crate) const ROTATE: &str = "object-rotate-right-symbolic";

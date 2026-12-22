@@ -23,5 +23,5 @@ pub mod text_render;
 pub mod tone;
 pub mod tone_curve;
 
-pub use editor::{build as build_editor, EditEditor};
+pub use editor::{build as build_editor, EditEditor, EditorView};
 pub use model::EditRecipe;

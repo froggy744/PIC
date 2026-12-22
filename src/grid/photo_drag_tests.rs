@@ -87,14 +87,14 @@ fn mutter_pointer(session: &(gio::DBusConnection, String), arguments: &str) {
 static MUTTER_POINTER: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
 
 /// The pointer of the private display this test runs on.
-enum Pointer {
+pub(crate) enum Pointer {
     Xdotool,
     Mutter(gio::DBusConnection, String),
 }
 
 impl Pointer {
     /// Refuses the real desktop: the test moves the pointer.
-    fn private() -> Self {
+    pub(crate) fn private() -> Self {
         assert!(
             std::env::var("PIC_PRIVATE_DISPLAY").is_ok_and(|value| value == "1"),
             "never on the real desktop: this test moves the pointer"
@@ -149,7 +149,7 @@ impl Pointer {
     }
 
     /// Run the commands while the window keeps handling its events.
-    fn run(&self, arguments: &str) {
+    pub(crate) fn run(&self, arguments: &str) {
         match self {
             Self::Xdotool => {
                 let mut child = std::process::Command::new("xdotool")

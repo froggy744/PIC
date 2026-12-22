@@ -3,7 +3,7 @@
 //!
 //! The GTK adapter is [`super::metadata_panel::MetadataPanel`]; its
 //! `sync_view` is the only writer of the panel's `root` visibility. Immersive
-//! Mode, the viewer and navigation are inputs here, so nobody keeps a copy of
+//! Mode, Compare and navigation are inputs here, so nobody keeps a copy of
 //! what the panel showed before and restores it later.
 
 use crate::sidebar::SidebarFilter;
@@ -13,11 +13,12 @@ use crate::sidebar::SidebarFilter;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PanelInputs<'a> {
     pub(super) page: &'a str,
-    /// The header Filters toggle: the user's intent to see the panel.
+    /// The header Filters toggle: the user's intent to see the panel. The
+    /// viewer opens with it off unless the panel is pinned.
     pub(super) toggled: bool,
     /// The panel's pin: it stays toggled across navigation.
     pub(super) pinned: bool,
-    pub(super) lightbox_open: bool,
+    pub(super) compare_open: bool,
     pub(super) immersive: bool,
 }
 
@@ -27,14 +28,14 @@ pub(super) fn toggle_shown(page: &str) -> bool {
     !matches!(page, "library" | "edit" | "collage")
 }
 
-/// Whether the filter panel takes space above the gallery.
+/// Whether the filter panel takes space above the gallery or the viewer.
 pub(super) fn panel_shown(inputs: &PanelInputs) -> bool {
     // A pinned panel keeps its toggle in the Albums home, which has no photo
     // grid to filter. Library home hides filter controls for all users.
     let pinned_home = inputs.pinned && inputs.page == "albums";
     toggle_shown(inputs.page)
         && inputs.toggled
-        && !inputs.lightbox_open
+        && !inputs.compare_open
         && !inputs.immersive
         && !pinned_home
 }
@@ -55,7 +56,7 @@ mod tests {
             page,
             toggled: true,
             pinned: false,
-            lightbox_open: false,
+            compare_open: false,
             immersive: false,
         }
     }
@@ -77,9 +78,9 @@ mod tests {
             ("editor", inputs("edit"), false),
             ("collage", inputs("collage"), false),
             (
-                "viewer open",
+                "compare open",
                 PanelInputs {
-                    lightbox_open: true,
+                    compare_open: true,
                     ..inputs("photos")
                 },
                 false,
@@ -93,10 +94,10 @@ mod tests {
                 false,
             ),
             (
-                "immersive and viewer",
+                "immersive and compare",
                 PanelInputs {
                     immersive: true,
-                    lightbox_open: true,
+                    compare_open: true,
                     ..inputs("photos")
                 },
                 false,

@@ -173,7 +173,13 @@ pub(super) struct MetadataPanel {
     all_button: gtk::ToggleButton,
     filter_controls: gtk::Box,
     individual_controls: gtk::ScrolledWindow,
+    /// The viewer is in front: the toggle and the panel are the viewer's.
     lightbox_open: Cell<bool>,
+    /// The gallery's toggle while the viewer is in front.
+    gallery_toggled: Cell<bool>,
+    swapping: Cell<bool>,
+    viewer_top: Cell<i32>,
+    compare_open: Cell<bool>,
     immersive: Cell<bool>,
     navigation_view: RefCell<Option<(String, sidebar::SidebarFilter)>>,
     connection: Rc<RefCell<Connection>>,
@@ -403,6 +409,10 @@ impl MetadataPanel {
             // Clear all never jump left next to ALL.
             individual_controls: controls_scroll,
             lightbox_open: Cell::new(false),
+            gallery_toggled: Cell::new(false),
+            swapping: Cell::new(false),
+            viewer_top: Cell::new(0),
+            compare_open: Cell::new(false),
             immersive: Cell::new(false),
             navigation_view: RefCell::new(None),
             connection,
@@ -590,8 +600,11 @@ impl MetadataPanel {
         panel.button.connect_toggled(move |button| {
             if let Some(panel) = weak.upgrade() {
                 // Every new opening starts with the individual filter buttons.
-                // Hiding for the lightbox does not toggle this button, so it
-                // preserves the current ALL/individual mode on return.
+                // Moving between the gallery and the viewer is no opening:
+                // the current ALL/individual mode stays.
+                if panel.swapping.get() {
+                    return;
+                }
                 if !button.is_active() {
                     panel.all_button.set_active(false);
                 }
@@ -619,13 +632,13 @@ impl MetadataPanel {
             }
         });
         let weak = Rc::downgrade(&panel);
-        panel.pin_button.connect_toggled(move |button| {
+        panel.pin_button.connect_toggled(move |pin| {
             if let Some(panel) = weak.upgrade() {
-                let _ = db::set_setting(
-                    &panel.connection.borrow(),
-                    "metadata_filter_pinned",
-                    if button.is_active() { "1" } else { "0" },
-                );
+                panel.save_pin();
+                // Only the pin keeps the panel in the viewer.
+                if panel.lightbox_open.get() && !pin.is_active() {
+                    panel.button.set_active(false);
+                }
             }
         });
         let weak = Rc::downgrade(&panel);
@@ -699,15 +712,56 @@ impl MetadataPanel {
             cancel.store(true, AtomicOrdering::Relaxed);
         }
     }
-    /// Temporarily hide the filter interface behind the fullscreen viewer.
-    /// The header toggle and ALL choice stay unchanged and restore on return.
     /// Select Clear in the shared rating filter picker.
     pub fn clear_rating_filter(&self) {
         (self.rating)(RatingFilter::All);
     }
+    /// The viewer opened or closed. A pinned panel is one panel for both: it
+    /// stays as it is. Without the pin the viewer opens without it, so the
+    /// photo has the whole space, and the gallery gets its own back.
     pub fn set_lightbox_open(&self, open: bool) {
-        self.lightbox_open.set(open);
+        if self.lightbox_open.replace(open) == open {
+            return;
+        }
+        let (shown, pinned) = (self.button.is_active(), self.pin_button.is_active());
+        let next = if open {
+            self.gallery_toggled.set(shown);
+            pinned && shown
+        } else if pinned {
+            shown
+        } else {
+            self.gallery_toggled.get()
+        };
+        self.swapping.set(true);
+        self.button.set_active(next);
+        self.swapping.set(false);
         self.sync_view();
+    }
+    pub fn set_compare_open(&self, open: bool) {
+        self.compare_open.set(open);
+        self.sync_view();
+    }
+    /// The height the open panel takes above the viewer. It stays while the
+    /// viewer fades out over the gallery's own layout.
+    pub fn height_over_viewer(&self) -> i32 {
+        if self.lightbox_open.get() {
+            let shown = self.root.is_visible();
+            self.viewer_top.set(if shown { self.root.height() } else { 0 });
+        }
+        self.viewer_top.get()
+    }
+    /// The library was switched: the pin is the user's, not the library's,
+    /// so the opened library starts with it too (issue #314).
+    pub fn library_opened(&self) {
+        self.save_pin();
+    }
+    fn save_pin(&self) {
+        let pinned = if self.pin_button.is_active() { "1" } else { "0" };
+        if let Err(error) =
+            db::set_setting(&self.connection.borrow(), "metadata_filter_pinned", pinned)
+        {
+            eprintln!("Could not save the filter panel's pin: {error}");
+        }
     }
     /// Immersive Mode suspends the panel; leaving it shows the panel again
     /// only if its toggle is still on for the current view.
@@ -731,7 +785,12 @@ impl MetadataPanel {
         // Close on entry, rather than forbidding the panel in these views:
         // the user can still explicitly open it after navigating.
         if presentation::closes_on_entry(page, filter, self.pin_button.is_active()) {
-            self.button.set_active(false);
+            if self.lightbox_open.get() {
+                // The gallery behind the viewer moved; the viewer stays.
+                self.gallery_toggled.set(false);
+            } else {
+                self.button.set_active(false);
+            }
         }
         self.sync_view();
     }
@@ -747,7 +806,7 @@ impl MetadataPanel {
             page,
             toggled: self.button.is_active(),
             pinned: self.pin_button.is_active(),
-            lightbox_open: self.lightbox_open.get(),
+            compare_open: self.compare_open.get(),
             immersive: self.immersive.get(),
         });
         drop(navigation_view);

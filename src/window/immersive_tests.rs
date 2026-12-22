@@ -821,6 +821,15 @@ fn compact_start_keeps_the_pin_when_switching_to_normal() {
 // inspector: it must stay hidden for the whole session without any
 // transient show/hide, and come back afterwards on the current selection.
 fn properties_window(photo_count: i64) -> adw::ApplicationWindow {
+    properties_window_on(false, photo_count).0
+}
+
+/// The window with its library's database. `edited`: every photo has an
+/// edit and the gallery is filtered on that.
+fn properties_window_on(
+    edited: bool,
+    photo_count: i64,
+) -> (adw::ApplicationWindow, std::path::PathBuf) {
     let (window, path) = {
         static INIT: std::sync::Once = std::sync::Once::new();
         INIT.call_once(|| {
@@ -866,14 +875,21 @@ fn properties_window(photo_count: i64) -> adw::ApplicationWindow {
                 )
                 .unwrap();
         }
+        if edited {
+            let mut filters = db::filters::Filters::default();
+            filters.toggle(db::filters::Field::Edited, "1".into(), true);
+            filters.save(&transaction).unwrap();
+            transaction
+                .execute("UPDATE photos SET edit_recipe='v=1|exposure=0.1'", [])
+                .unwrap();
+        }
         transaction.commit().unwrap();
         let window = build(&app, connection);
         window.present();
         settle();
         (window, path)
     };
-    let _ = path;
-    window
+    (window, path)
 }
 
 fn properties_split(root: &gtk::Widget) -> adw::OverlaySplitView {
@@ -945,7 +961,9 @@ fn shows_file_name(panel: &gtk::Widget, name: &str) -> bool {
 fn lightbox_root(root: &gtk::Widget) -> gtk::Widget {
     let backdrop = descendants(root)
         .into_iter()
-        .find(|widget| widget.has_css_class("lightbox-backdrop"))
+        // Compare's hidden panes come first: it lies under the viewer.
+        .filter(|widget| widget.has_css_class("lightbox-backdrop"))
+        .last()
         .expect("lightbox missing");
     let mut ancestor = backdrop.parent();
     while let Some(widget) = ancestor {
@@ -1418,5 +1436,428 @@ fn closing_the_viewer_clears_a_half_typed_search() {
         "",
         "closing the viewer clears the half-typed search"
     );
+    window.close();
+}
+
+/// The editor's photostrip: a click saves the open photo's edit, only when
+/// it changed, and edits the clicked photo on the same tab.
+fn the_editor_moves_through_the_strip(edited: bool, from_viewer: bool) {
+    let (window, database) = properties_window_on(edited, 6);
+    let root = window.clone().upcast::<gtk::Widget>();
+    let grid = photo_grid(&root);
+    let stack = main_stack(&root);
+    let name = select_grid_photo(&grid, 2);
+    let library = db::open(&database).unwrap();
+    let recipes = || -> Vec<(String, String)> {
+        let mut rows = library
+            .prepare("SELECT path, edit_recipe FROM photos ORDER BY id")
+            .unwrap();
+        let rows = rows
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    let recipe = |name: &str| {
+        let suffix = format!("/{name}");
+        let rows = recipes();
+        rows.into_iter()
+            .find(|(path, _)| path.ends_with(&suffix))
+            .unwrap()
+            .1
+    };
+    if from_viewer {
+        grid.emit_by_name::<()>("activate", &[&2_u32]);
+        settle();
+        settle();
+        assert!(lightbox_root(&root).is_visible());
+    }
+    let button = |tooltip: &str| {
+        let found = descendants(&root).into_iter().find(|widget| {
+            widget.is_drawable() && widget.tooltip_text().as_deref() == Some(tooltip)
+        });
+        found.and_downcast::<gtk::Button>().expect("button missing")
+    };
+    button("Photo editor").emit_clicked();
+    settle();
+    settle();
+    assert_eq!(stack.visible_child_name().as_deref(), Some("edit"));
+    let page = stack.visible_child().unwrap();
+    let track = descendants(&page)
+        .into_iter()
+        .find_map(|widget| widget.downcast::<crate::photostrip::Track>().ok())
+        .expect("the editor has a strip");
+    assert!(track.is_mapped());
+    assert_eq!((track.photo_count(), track.shown().0), (6, 2));
+    let click = |index: usize| {
+        let controllers = track.observe_controllers();
+        let gesture = (0..controllers.n_items())
+            .find_map(|at| controllers.item(at).and_downcast::<gtk::GestureClick>())
+            .unwrap();
+        let (left, width) = track.cell(index);
+        let x = left + width / 2.0;
+        gesture.emit_by_name::<()>("released", &[&1_i32, &x, &20.0_f64]);
+        settle();
+        settle();
+    };
+    let tab = |label: &str| {
+        let found = descendants(&page).into_iter().find(|widget| {
+            widget
+                .downcast_ref::<gtk::ToggleButton>()
+                .is_some_and(|tab| tab.label().as_deref() == Some(label))
+        });
+        found.and_downcast::<gtk::ToggleButton>().unwrap()
+    };
+    let slider = || {
+        let found = descendants(&page)
+            .into_iter()
+            .find(|widget| widget.is::<gtk::Scale>() && widget.is_drawable());
+        found.and_downcast::<gtk::Scale>().expect("a tool slider")
+    };
+    let model = grid.model().unwrap();
+    let names: Vec<String> = (0..model.n_items())
+        .map(|at| {
+            let photo = model
+                .item(at)
+                .and_downcast::<crate::photo_object::PhotoObject>();
+            photo.unwrap().filename()
+        })
+        .collect();
+    assert_eq!(names[2], name);
+    let before = recipes();
+    let shows = |name: &str| shows_file_name(&root, name);
+
+    // Only looking: nothing is written.
+    tab("Filters").set_active(true);
+    click(3);
+    assert_eq!(track.shown().0, 3, "the strip is on the clicked photo");
+    assert!(tab("Filters").is_active(), "the tab stays");
+    assert_eq!(recipes(), before, "browsing saves nothing");
+    assert!(shows(&names[3]), "the InfoBar follows the photo");
+
+    // An edit is saved by moving on, on its own photo.
+    tab("Tools").set_active(true);
+    settle();
+    slider().set_value(slider().adjustment().upper() / 2.0);
+    settle();
+    click(4);
+    assert_ne!(recipe(&names[3]), before[0].1, "the edit was saved");
+    assert_eq!(track.shown().0, 4);
+    let changed = recipes()
+        .iter()
+        .zip(&before)
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(changed, 1, "and nothing else");
+    if !edited {
+        assert_eq!(slider().value(), 0.0, "the next photo has its own edit");
+    }
+    assert!(shows(&names[4]), "the InfoBar still follows after a save");
+
+    // Stars go to the photo being edited.
+    // In the InfoBar's closed popover; the last, after Compare's own stars.
+    let star = descendants(&root)
+        .into_iter()
+        .filter(|widget| widget.tooltip_text().as_deref() == Some("Rate 4 of 5"))
+        .last();
+    let star = star.and_downcast::<gtk::Button>().expect("star missing");
+    star.emit_clicked();
+    settle();
+    let rated: String = library
+        .query_row("SELECT path FROM photos WHERE rating=4", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(rated.ends_with(&format!("/{}", names[4])), "{rated}");
+
+    // Crop: the tab stays, and a photo that cannot be saved stays open.
+    tab("Crop").set_active(true);
+    click(1);
+    assert!(tab("Crop").is_active());
+    assert_eq!(track.shown().0, 1);
+    if let Ok(folder) = std::env::var("PIC_TEST_ARTIFACTS") {
+        let paintable = gtk::WidgetPaintable::new(Some(&window));
+        let snapshot = gtk::Snapshot::new();
+        let (width, height) = (f64::from(window.width()), f64::from(window.height()));
+        paintable.snapshot(&snapshot, width, height);
+        let renderer = window.renderer().unwrap();
+        let picture = renderer.render_texture(snapshot.to_node().unwrap(), None);
+        let _ = picture.save_to_png(format!("{folder}/edit-strip-{edited}.png"));
+    }
+    tab("Tools").set_active(true);
+    settle();
+    slider().set_value(slider().adjustment().upper() / 2.0);
+    settle();
+    library
+        .execute_batch(
+            "CREATE TRIGGER full BEFORE UPDATE OF edit_recipe ON photos
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        )
+        .unwrap();
+    let kept = slider().value();
+    click(5);
+    assert_eq!(track.shown().0, 1, "not saved: the photo stays open");
+    assert_eq!(slider().value(), kept, "with its edit");
+    library.execute_batch("DROP TRIGGER full").unwrap();
+    click(5);
+    assert_eq!(track.shown().0, 5);
+    assert_ne!(recipe(&names[1]), before[0].1);
+
+    // The InfoBar's button shows and hides the strip.
+    let strip_button = descendants(&root)
+        .into_iter()
+        .find(|widget| widget.tooltip_text().as_deref() == Some("Photostrip (Shift+T)"))
+        .and_downcast::<gtk::ToggleButton>()
+        .expect("strip button missing");
+    assert!(strip_button.is_mapped() && strip_button.is_active());
+    strip_button.emit_clicked();
+    assert!(!track.is_mapped() && !strip_button.is_active());
+    strip_button.emit_clicked();
+    settle();
+    assert!(track.is_mapped() && strip_button.is_active());
+    // Shift+T is the shared switch; closing goes back on the last photo.
+    crate::photostrip::apply(false);
+    assert!(!track.is_mapped());
+    crate::photostrip::apply(true);
+    button("Photo editor").emit_clicked();
+    settle();
+    settle();
+    assert_eq!(stack.visible_child_name().as_deref(), Some("photos"));
+    assert_eq!(lightbox_root(&root).is_visible(), from_viewer);
+    assert!(shows(&names[5]), "back on the photo edited last");
+    assert_eq!(
+        strip_button.get_visible(),
+        from_viewer,
+        "the gallery has no strip"
+    );
+    if from_viewer {
+        press_key(
+            &window,
+            &lightbox_root(&root),
+            gtk::gdk::Key::C,
+            gtk::gdk::ModifierType::SHIFT_MASK,
+        );
+        settle();
+        settle();
+        let compare = descendants(&root)
+            .into_iter()
+            .filter(|widget| widget.is_mapped())
+            .find_map(|widget| widget.downcast::<crate::photostrip::Track>().ok())
+            .expect("Compare's strip");
+        assert!(compare != track && strip_button.is_mapped());
+        strip_button.emit_clicked();
+        assert!(!compare.is_mapped());
+        strip_button.emit_clicked();
+        assert!(compare.is_mapped());
+        if let Ok(folder) = std::env::var("PIC_TEST_ARTIFACTS") {
+            settle();
+            let paintable = gtk::WidgetPaintable::new(Some(&window));
+            let snapshot = gtk::Snapshot::new();
+            let (width, height) = (f64::from(window.width()), f64::from(window.height()));
+            paintable.snapshot(&snapshot, width, height);
+            let renderer = window.renderer().unwrap();
+            let picture = renderer.render_texture(snapshot.to_node().unwrap(), None);
+            let _ = picture.save_to_png(format!("{folder}/strip-button.png"));
+        }
+    }
+    window.close();
+    settle();
+}
+
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn the_edit_strip_saves_and_keeps_the_tab_from_the_viewer() {
+    the_editor_moves_through_the_strip(false, true);
+}
+
+/// Every save rebuilds the filtered gallery behind the editor.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn the_edit_strip_saves_and_keeps_the_tab_from_a_filtered_gallery() {
+    the_editor_moves_through_the_strip(true, false);
+}
+
+/// Issue #315: the header's Filters button opens the panel above the photo,
+/// and what is filtered there is what the viewer browses.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn the_filter_panel_opens_in_the_viewer_and_filters_it() {
+    let (window, database) = properties_window_on(false, 6);
+    db::open(&database)
+        .unwrap()
+        .execute("UPDATE photos SET camera='Nikon' WHERE id>=4", [])
+        .unwrap();
+    let root = window.clone().upcast::<gtk::Widget>();
+    let grid = photo_grid(&root);
+    let toggle = widget_with_class(&root, "metadata-filter-toggle");
+    let toggle = toggle.downcast::<gtk::ToggleButton>().unwrap();
+    let panel = widget_with_class(&root, "metadata-filter-panel");
+    // Open in the gallery: the viewer still opens on the whole space.
+    toggle.emit_clicked();
+    settle();
+    assert!(panel.is_mapped());
+    grid.emit_by_name::<()>("activate", &[&2_u32]);
+    settle();
+    settle();
+    let viewer = lightbox_root(&root);
+    let surface = viewer.parent().unwrap();
+    let top = || viewer.compute_bounds(&surface).unwrap().y();
+    assert!(viewer.is_visible());
+    assert!(toggle.is_drawable() && !toggle.is_active());
+    assert!(!panel.is_visible());
+    assert_eq!(top(), 0.0, "the photo has the whole space");
+
+    toggle.emit_clicked();
+    settle();
+    assert!(panel.is_mapped() && viewer.is_visible());
+    assert!(panel.height() > 0);
+    assert_eq!(top(), panel.height() as f32, "the viewer starts under it");
+    let all = descendants(&panel)
+        .into_iter()
+        .find(|widget| widget.tooltip_text().as_deref() == Some("Show all metadata columns"));
+    all.and_downcast::<gtk::ToggleButton>()
+        .unwrap()
+        .set_active(true);
+    pump_for(Duration::from_millis(1500));
+    assert_eq!(top(), panel.height() as f32, "also when the panel grows");
+
+    let track = descendants(&surface)
+        .into_iter()
+        .filter(|widget| widget.is_mapped())
+        .find_map(|widget| widget.downcast::<crate::photostrip::Track>().ok())
+        .expect("the viewer's strip");
+    assert_eq!(track.photo_count(), 6);
+    let nikon = descendants(&panel).into_iter().find(|widget| {
+        widget
+            .downcast_ref::<gtk::CheckButton>()
+            .and_then(|check| check.label())
+            .is_some_and(|label| label.starts_with("nikon"))
+    });
+    let nikon = nikon.and_downcast::<gtk::CheckButton>().unwrap_or_else(|| {
+        let labels = descendants(&panel).into_iter();
+        let labels = labels.filter_map(|it| it.downcast::<gtk::CheckButton>().ok()?.label());
+        panic!("no camera to pick in {:?}", labels.collect::<Vec<_>>())
+    });
+    nikon.set_active(true);
+    pump_for(Duration::from_millis(1500));
+    assert!(viewer.is_visible());
+    assert_eq!(
+        track.photo_count(),
+        3,
+        "the viewer browses what is filtered"
+    );
+    if let Ok(folder) = std::env::var("PIC_TEST_ARTIFACTS") {
+        let paintable = gtk::WidgetPaintable::new(Some(&window));
+        let snapshot = gtk::Snapshot::new();
+        let (width, height) = (f64::from(window.width()), f64::from(window.height()));
+        paintable.snapshot(&snapshot, width, height);
+        let renderer = window.renderer().unwrap();
+        let picture = renderer.render_texture(snapshot.to_node().unwrap(), None);
+        let _ = picture.save_to_png(format!("{folder}/viewer-filters.png"));
+    }
+
+    // Not pinned: gone when a photo opens again, though it was left open.
+    let reopen = || {
+        close_lightbox(&viewer);
+        settle();
+        assert!(!viewer.is_visible());
+        assert!(
+            toggle.is_active() && panel.is_mapped(),
+            "open in the gallery"
+        );
+        grid.emit_by_name::<()>("activate", &[&0_u32]);
+        settle();
+        settle();
+        assert!(viewer.is_visible());
+    };
+    reopen();
+    assert!(!toggle.is_active() && !panel.is_visible());
+    assert_eq!(top(), 0.0);
+    // Pinned, in the viewer or in the gallery: it shows in both.
+    let pin = widget_with_class(&root, "metadata-filter-pin");
+    let pin = pin.downcast::<gtk::ToggleButton>().unwrap();
+    toggle.emit_clicked();
+    pin.set_active(true);
+    settle();
+    reopen();
+    assert!(toggle.is_active() && panel.is_mapped());
+    assert_eq!(top(), panel.height() as f32);
+    // Unpinned in the viewer: it goes at once and stays away.
+    pin.set_active(false);
+    settle();
+    assert!(!panel.is_visible());
+    assert_eq!(top(), 0.0);
+    reopen();
+    assert!(!panel.is_visible());
+    window.close();
+    settle();
+}
+
+/// The window's file drop area took a dragged toolbar row for files and kept
+/// that drag after the row was dropped, so GTK warned about the next one.
+#[test]
+#[ignore = "moves the pointer: needs xdotool, a private Xvfb display and PIC_PRIVATE_DISPLAY=1"]
+fn dragging_customise_rows_leaves_the_file_drop_area_alone() {
+    let mouse = crate::grid::photo_drag_tests::Pointer::private();
+    let window = properties_window(3);
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        // A Wayland window does not know where it is: make that the corner.
+        window.maximize();
+    }
+    settle();
+    let drop_area = window
+        .observe_controllers()
+        .iter::<gtk::glib::Object>()
+        .find_map(|controller| controller.unwrap().downcast::<gtk::DropTarget>().ok())
+        .expect("the window takes files");
+    let labelled = |text: &str| {
+        descendants(window.upcast_ref())
+            .into_iter()
+            .find(|widget| {
+                widget
+                    .downcast_ref::<gtk::Label>()
+                    .is_some_and(|label| label.text() == text)
+            })
+            .unwrap_or_else(|| panic!("{text} is there"))
+    };
+    labelled("Customise…")
+        .ancestor(gtk::Button::static_type())
+        .and_downcast::<gtk::Button>()
+        .unwrap()
+        .emit_clicked();
+    settle();
+    settle();
+    let rows = || -> Vec<gtk::Widget> {
+        descendants(window.upcast_ref())
+            .into_iter()
+            .filter(|widget| widget.has_css_class("toolbar-customise-row"))
+            .collect()
+    };
+    // The middle of the handle of the row at `place`, `down` px lower.
+    let point = |place: usize, down: f64| {
+        let handle = rows()[place].first_child().unwrap();
+        let bounds = handle.compute_bounds(&window).unwrap();
+        let (left, top) = window.surface_transform();
+        (
+            (f64::from(bounds.x() + bounds.width() / 2.0) + left) as i32,
+            (f64::from(bounds.y() + bounds.height() / 2.0) + down + top) as i32,
+        )
+    };
+    // Mutter's virtual mouse only exists from its first event on.
+    mouse.run("mousemove 5 5");
+    let mut held = false;
+    for (from, to, down) in [(1, 5, 8.0), (5, 2, -8.0)] {
+        let moved = rows()[from].clone();
+        let ((x, y), (to_x, to_y)) = (point(from, 0.0), point(to, down));
+        let mut path = format!("mousemove {x} {y} sleep 0.1 mousedown 1 sleep 0.1");
+        for step in 1..=12 {
+            let part = |a: i32, b: i32| a + (b - a) * step / 12;
+            path += &format!(" mousemove {} {} sleep 0.03", part(x, to_x), part(y, to_y));
+        }
+        mouse.run(&(path + " sleep 0.1 mouseup 1"));
+        settle();
+        assert!(rows()[to] == moved, "the row from {from} is at {to}");
+        held |= drop_area.current_drop().is_some();
+    }
+    assert!(!held, "the file drop area kept the toolbar row");
     window.close();
 }

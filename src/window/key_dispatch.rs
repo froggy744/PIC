@@ -318,7 +318,8 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
     }
 
     // Shift, like Compare: plain T is left for typing a search.
-    if (viewer || compare) && plain && shift && matches!(key, Key::t | Key::T) {
+    let editor = context.front == Front::Editor;
+    if (viewer || compare || editor) && plain && shift && matches!(key, Key::t | Key::T) {
         return TogglePhotostrip;
     }
 
@@ -1019,6 +1020,13 @@ mod tests {
                 Key::T,
                 SHIFT,
                 on(Front::Compare),
+                TogglePhotostrip,
+            ),
+            (
+                "Shift+T in the editor",
+                Key::T,
+                SHIFT,
+                on(Front::Editor),
                 TogglePhotostrip,
             ),
             ("no strip here", Key::T, SHIFT, on(Front::Gallery), Pass),

@@ -23,7 +23,7 @@ mod compare_widgets;
 use compare_widgets::{CompareHooks, CompareWidgets};
 mod workspace_session;
 mod workspace_session_widgets;
-use workspace_session::ReturnRoute;
+use workspace_session::{EditOrigin, ReturnRoute};
 use workspace_session_widgets::{Workspace, WorkspaceParts};
 mod date_browser;
 mod local_import;
@@ -101,6 +101,7 @@ use properties_presentation::PropertiesSurface;
 use properties_widgets::PropertiesWidgets;
 mod sidebar_presentation;
 mod sidebar_widgets;
+mod edit_photostrip;
 mod viewer_photostrip;
 use sidebar_presentation::{
     clamp_compact_rail_width, compact_rail_shows_labels, SidebarEvent, SidebarMode,

@@ -86,7 +86,7 @@ impl FrontMirrors {
         let after = change.after;
         // The viewer and Compare are one photo view to the mirrors: the
         // InfoBar and the viewer's Properties panel show the one photo in
-        // front (Compare's active pane), and the metadata panel steps aside.
+        // front (Compare's active pane).
         if change.photo_view_changed() {
             let shown = after.photo_view_shown();
             self.properties.set_lightbox_shown(shown);
@@ -95,7 +95,12 @@ impl FrontMirrors {
                 self.refresh_selection();
             }
             self.info.set_lightbox_shown(shown);
-            self.metadata_panel.set_lightbox_open(shown);
+        }
+        if change.before.lightbox_shown != after.lightbox_shown {
+            self.metadata_panel.set_lightbox_open(after.lightbox_shown);
+        }
+        if change.before.compare_shown != after.compare_shown {
+            self.metadata_panel.set_compare_open(after.compare_shown);
         }
         if change.page_changed() {
             self.page_changed(after);

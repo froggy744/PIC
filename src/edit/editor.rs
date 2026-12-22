@@ -22,8 +22,19 @@ use super::original_view::OriginalView;
 
 const APPLY_CROP_HINT: &str = "Apply crop";
 
+/// What stays the same when the editor moves on to another photo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditorView {
+    tool: usize,
+    panel_width: i32,
+}
+
 pub struct EditEditor {
     pub root: gtk::Box,
+    /// The tool tabs, in order, and the pane beside the canvas.
+    tools: [gtk::ToggleButton; 6],
+    panes: gtk::Paned,
+    save_changes: Rc<dyn Fn() -> bool>,
     /// Keeps the developed RAW frame while the editor is open; dropped with
     /// the editor (`crate::full_resolution`).
     _full_resolution: crate::full_resolution::FullResolutionUse,
@@ -87,6 +98,29 @@ impl Drop for EditEditor {
 impl EditEditor {
     pub fn photo_id(&self) -> i64 {
         self.photo_id
+    }
+
+    /// Saves the edit when it changed since the editor opened, a pending crop
+    /// and a half typed number included. The call is false when the edit is
+    /// not saved (the user is told why) and the photo must stay open.
+    pub fn save_changes_handle(&self) -> Rc<dyn Fn() -> bool> {
+        self.save_changes.clone()
+    }
+
+    pub fn view(&self) -> EditorView {
+        EditorView {
+            tool: self
+                .tools
+                .iter()
+                .position(|tool| tool.is_active())
+                .unwrap_or_default(),
+            panel_width: self.panes.position(),
+        }
+    }
+
+    pub fn restore_view(&self, view: EditorView) {
+        self.panes.set_position(view.panel_width);
+        self.tools[view.tool].set_active(true);
     }
 
     /// Updates the icon-only Back button's tooltip for its return context.
@@ -4141,7 +4175,10 @@ pub fn build(
     );
     let copy_saved: Rc<RefCell<Option<Box<dyn Fn(std::path::PathBuf)>>>> =
         Rc::new(RefCell::new(None));
+    let save_changes: Rc<dyn Fn() -> bool>;
     if outside_library {
+        // Its edits have no row to go to; only Save Copy keeps them.
+        save_changes = Rc::new(|| false);
         connect_save_copy_action(
             &done,
             photo.clone(),
@@ -4160,12 +4197,18 @@ pub fn build(
         let on_close = on_close.clone();
         let parent = parent.clone();
         let apply_crop = apply_crop.clone();
-        done.connect_clicked(move |_| {
+        // As opened, not as stored: opening may already have rewritten it.
+        let opened = session.borrow().recipe.encode();
+        // False when the edit could not be saved.
+        let save = Rc::new(move |only_changes: bool| {
             apply_crop();
             // Overlay copies follow originals edited while the editor was open.
             let mut recipe = session.borrow().recipe.clone();
             super::overlay_store::CopyPass::default().refresh(&mut recipe);
             let encoded = recipe.encode();
+            if only_changes && encoded == opened {
+                return true;
+            }
             if let Err(error) =
                 crate::db::set_edit_recipe(&connection.borrow(), photo.id(), &encoded)
             {
@@ -4176,11 +4219,28 @@ pub fn build(
                     .build();
                 dialog.add_response("close", "Close");
                 dialog.present(Some(&parent));
-                return;
+                return false;
             }
             photo.set_edit_recipe(encoded);
             on_saved(photo.clone());
-            on_close();
+            true
+        });
+        save_changes = {
+            let save = save.clone();
+            let root = root.downgrade();
+            Rc::new(move || {
+                // A number still being typed counts once its field loses
+                // the focus, as a click on Done makes it do.
+                if let Some(window) = root.upgrade().and_then(|root| root.root()) {
+                    window.set_focus(None::<&gtk::Widget>);
+                }
+                save(true)
+            })
+        };
+        done.connect_clicked(move |_| {
+            if save(false) {
+                on_close();
+            }
         });
     }
 
@@ -4296,6 +4356,16 @@ pub fn build(
     EditEditor {
         raw_auto_stop,
         root,
+        tools: [
+            tools_toggle,
+            filters_toggle,
+            crop_toggle,
+            overlays_toggle,
+            text_toggle.clone(),
+            draw_toggle.clone(),
+        ],
+        panes: body,
+        save_changes,
         _full_resolution: crate::full_resolution::FullResolutionUse::acquire(),
         preview_worker,
         preview_base_cache,

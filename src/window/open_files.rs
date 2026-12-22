@@ -213,10 +213,10 @@ pub(super) fn install(
     {
         let front = Rc::downgrade(front);
         drop.connect_accept(move |_, drop| {
-            // Photos dragged from PIC's own gallery are not files to open.
-            !drop
-                .formats()
-                .contains_type(crate::grid::PhotoDrag::static_type())
+            // PIC's own drags (gallery photos, toolbar rows) are not files
+            // to open. Accepting one keeps it here after its row takes the
+            // drop, and GTK then warns about the next drag.
+            drop.drag().is_none()
                 && front
                     .upgrade()
                     .is_some_and(|front| accepts_drop(front.current()))

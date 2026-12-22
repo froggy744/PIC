@@ -23,10 +23,10 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 - **Merged:** set the state to `merged` and give the merge commit (or the commit range if it went straight to `main`), the owning modules, and any follow-up work that is still open.
 - **Owner rule added:** a merged candidate whose adapter must be the only writer of some widgets gets a rule in `scripts/check-presentation-owners.sh` in the same change.
 
-## State (2026-12-21)
+## State (2026-12-22)
 
 - **v1.0.8 released 2026-12-20** (tag on `61e52df2`). `main` carries the development version 1.0.8.1 (`1.0.8+1` in Cargo), so test packages install over 1.0.8 and 1.0.9 installs over them.
-- **On `main` for the release after v1.0.8** (write-ups in [`STATUS-completed.md`](STATUS-completed.md), "On `main` after v1.0.8"): the update notice at the bell (2026-12-20), the new RAW Auto with **Auto strength** (2026-12-21, `3791bece`; owner tried it: good), and Original view with side by side in Edit, the Compare zoom fix and the RAW loading circle (2026-12-21, `f2528769`..`b99527b8`; owner tried the first three).
+- **On `main` for the release after v1.0.8** (write-ups in [`STATUS-completed.md`](STATUS-completed.md), "On `main` after v1.0.8"): the update notice at the bell (2026-12-20), the new RAW Auto with **Auto strength** (2026-12-21, `3791bece`; owner tried it: good), and Original view with side by side in Edit, the Compare zoom fix and the RAW loading circle (2026-12-21, `f2528769`..`b99527b8`; owner tried the first three), the loading dots and the calmer Compare bar (2026-12-21, `c37ffcdd`..`6501eadb`), the photostrip in the viewer, Compare and Edit with the filter panel fixes (#312, #314, #315; 2026-12-21 to 22, `674198a3`..`441c58b1`), and the new keyboard shortcuts (#316; 2026-12-22, `27466042`).
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
 - **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for. Lifted once for the new RAW Auto; back in force since its merge.
 

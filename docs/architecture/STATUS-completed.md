@@ -8,6 +8,30 @@ Contact sheet (owner feature request): a photographer's contact sheet of the sel
 
 State: saved for later (owner, 2026-12-14), not started. Open decisions: (1) entry point: a "Contact Sheet…" Info bar button beside Print (proposed), a layout inside the Print dialog, or another menu; (2) output: Print/PDF only, or also save pages as JPEG/PNG through the collage export encoder; (3) the caption fields. About half a day to a day.
 
+### On `main` after v1.0.8: keyboard shortcuts (#316, 2026-12-22)
+
+Owner request, committed straight to `main` (`27466042`).
+
+- **Rule:** PIC's own shortcuts are Shift with one key, so plain letters stay with search and plain digits with ratings. No shortcut needs Ctrl+Shift. The full list is in the issue and in Settings.
+- **New:** Shift+E/X/P/F/S (Edit, Export, Print, Favourite, Settings), Ctrl+Z and Ctrl+Y in the editor, and Ctrl+C / Ctrl+V to copy and paste a photo's edits in the gallery, the viewer and Compare. Immersive Mode, viewer zoom and Compare's swap, sync and side moved to Shift.
+- **Search field:** Escape or a click elsewhere leaves it; it used to keep focus and take the rating digits as typing. Digits also rate in the editor.
+- **Settings > Keyboard shortcuts** lists every key; a test compares its Shift letters with the ones the window answers.
+- **Owners:** `src/window/key_dispatch.rs` (which command a key means), `src/window/shortcuts.rs` (carries it out), `src/settings/shortcuts.rs` (the page).
+
+### On `main` after v1.0.8: photostrip, filter panel, Compare bar, loading dots (2026-12-21 to 22)
+
+Owner requests (#312, #314, #315), `c37ffcdd`..`441c58b1`; branch `feature/photostrip` deleted.
+
+- **Photostrip** (#312; `674198a3`, `44b9f4ad`, `25f0d949`, `782edb60`): a row of thumbnails under the open photo in the viewer, Compare and Edit, with one shared switch (Shift+T, the InfoBar's Photostrip button, Settings > Effects) and one height, 48-160 px, saved per library. It loads only what is on screen, from the thumbnail cache; a RAW is never developed for it. Hidden in full screen and Immersive Mode.
+  - *Viewer:* Ctrl/Shift+click picks several photos, which are the gallery selection. A new sort or filter updates the open viewer's list.
+  - *Compare:* a click replaces the unpinned side, or the active side while nothing is pinned.
+  - *Edit:* a click saves a changed edit and opens the clicked photo on the same tab.
+  - Owners: `src/photostrip.rs`, `src/window/viewer_photostrip.rs`, `src/window/edit_photostrip.rs`.
+- **Filter panel** (`782edb60`, `2bf89b93`): its pin is kept on a library switch (#314). It opens in the viewer and follows the same pin (#315); unpinning it there keeps it away in the gallery too. Owner: `src/window/metadata_panel_presentation.rs`.
+- **Compare bar** (`6501eadb`, `25f0d949`): position, names with pins, stars and heart, Swap, Sync, Original and Done in one bar. The Lock button is gone (the pins do it). Stars and heart leave the bar below 900 px.
+- **Loading dots** (`c37ffcdd`, `21856bc2`): four moving dots in the theme's accent colour replace the loading circle; switch in Settings > Effects. Owner: `src/photo_loading.rs`.
+- **Dragging in Customise toolbar** (`782edb60`): the window's file drop area refuses PIC's own drags, which ended a GTK warning about the next drag.
+
 ### On `main` after v1.0.8: Original view, side by side, Compare zoom, RAW loading circle, offline fix (2026-12-21)
 
 Owner requests, built on `feature/original-view`, merged into `main` by fast-forward (`f2528769`..`f6c26a08`, branch deleted), plus `b99527b8` on `main`.

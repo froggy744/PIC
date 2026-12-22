@@ -1,5 +1,5 @@
-//! **Original pane**: Edit mode's side by side. The original on the left of
-//! the canvas, the live edit on the right.
+//! **Original pane**: Edit mode's side by side. The live edit on the canvas,
+//! next to the tools, and the original on its right.
 //!
 //! The pane has no zoom or scroll of its own. It is as large as the canvas
 //! and draws its picture where the canvas's photo lies, so Fit, zoom, 1:1 and

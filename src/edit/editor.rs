@@ -868,7 +868,8 @@ pub fn build(
     preview_area.set_margin_start(12);
     preview_area.set_margin_end(12);
     preview_area.add_css_class("edit-preview");
-    // The original pane (side by side) and the canvas, always equally large.
+    // The canvas, next to the tools, and the original pane (side by side),
+    // always equally large.
     let canvas_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     canvas_row.set_homogeneous(true);
     canvas_row.append(&preview_area);
@@ -908,12 +909,12 @@ pub fn build(
         let root = original_pane.root();
         root.set_margin_top(12);
         root.set_margin_bottom(12);
-        root.set_margin_start(12);
-        root.set_margin_end(6);
-        canvas_row.prepend(root);
+        root.set_margin_start(6);
+        root.set_margin_end(12);
+        canvas_row.append(root);
         let preview_area = preview_area.clone();
         root.connect_visible_notify(move |root| {
-            preview_area.set_margin_start(if root.is_visible() { 6 } else { 12 });
+            preview_area.set_margin_end(if root.is_visible() { 6 } else { 12 });
         });
     }
 
@@ -4749,7 +4750,7 @@ mod panel_tests {
         let _ = std::fs::remove_file(file);
     }
 
-    /// Side by side: the original left of the live edit, in the same place at
+    /// Side by side: the original right of the live edit, in the same place at
     /// Fit, at a zoom, at 1:1 and after a pan. Run with `PIC_EDIT_RENDERER` cpu
     /// and gpu.
     #[test]
@@ -4814,23 +4815,23 @@ mod panel_tests {
             .and_downcast::<gtk::ScrolledWindow>()
             .unwrap();
         let pane = editor.original_pane.clone();
-        // The photo's width on the left, which lies where the right one does.
+        // The original's width, which lies in its half where the edit does.
         let same_place = |when: &str| {
             // An odd width leaves one pixel over.
             let halves = (pane.root().width(), scroll.width());
             assert!((halves.0 - halves.1).abs() <= 1, "halves {halves:?} {when}");
             let bounds = editor.picture.compute_bounds(&scroll).unwrap();
-            let left = pane.shown_rect().unwrap();
-            let (a, b) = (bounds.center(), left.center());
+            let original = pane.shown_rect().unwrap();
+            let (a, b) = (bounds.center(), original.center());
             assert!(
                 (a.x() - b.x()).abs() < 1.0 && (a.y() - b.y()).abs() < 1.0,
                 "{when}"
             );
-            left.width()
+            original.width()
         };
 
         let full_width = scroll.width();
-        // Opened from the original, the right side is still the edit.
+        // Opened from the original, the canvas is still the edit.
         let original = toggle(&|button| {
             button.icon_name().as_deref() == Some(crate::toolbar_action::icons::ORIGINAL)
         });
@@ -4841,6 +4842,8 @@ mod panel_tests {
         pump(1500);
         assert!(!original.is_active() && !original.is_sensitive());
         assert!(scroll.width() <= full_width / 2);
+        let from_edit = pane.root().compute_bounds(&scroll).unwrap();
+        assert!(from_edit.x() >= scroll.width() as f32, "the edit is by the tools");
         assert!(same_place("at Fit") <= scroll.width() as f32);
         let small = pane.texture().unwrap();
         assert!(small.width() < 2400, "screen size first: {}", small.width());

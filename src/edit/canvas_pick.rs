@@ -30,6 +30,17 @@ struct ActivePicker {
     picked: Rc<dyn Fn(PickPoint)>,
 }
 
+impl ActivePicker {
+    /// Turn the active picker off. Returns whether one was on.
+    fn stop(picker: &RefCell<Option<Self>>) -> bool {
+        let active = picker.borrow().clone();
+        if let Some(active) = &active {
+            active.button.set_active(false);
+        }
+        active.is_some()
+    }
+}
+
 /// A button that starts picking; see [`CanvasPick::connect`].
 fn pick_button(label: &str, tooltip: &str) -> gtk::ToggleButton {
     let button = gtk::ToggleButton::new();
@@ -100,6 +111,17 @@ impl CanvasPick {
             }
         });
         scroll.add_controller(motion);
+
+        let right_click = gtk::GestureClick::new();
+        right_click.set_button(3);
+        right_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let picker = pick.picker.clone();
+        right_click.connect_pressed(move |click, _, _, _| {
+            if ActivePicker::stop(&picker) {
+                click.set_state(gtk::EventSequenceState::Claimed);
+            }
+        });
+        scroll.add_controller(right_click);
         pick
     }
 
@@ -109,7 +131,7 @@ impl CanvasPick {
 
     /// While `button` (from [`pick_button`]) is on, `picked` gets the pointer
     /// over the photo. Turning one button on turns the last one off, and so do
-    /// another tab, a closed section and a closed editor. The button says
+    /// a right-click on the photo, another tab, a closed section and a closed editor. The button says
     /// `idle` or `picking`.
     fn connect(
         &self,
@@ -148,11 +170,7 @@ impl CanvasPick {
 
     /// Stop picking. Returns whether something was.
     fn stop(&self) -> bool {
-        let active = self.picker.borrow().clone();
-        if let Some(active) = &active {
-            active.button.set_active(false);
-        }
-        active.is_some()
+        ActivePicker::stop(&self.picker)
     }
 
     /// The pointer is at `x`, `y` in the canvas's viewport.

@@ -1795,6 +1795,7 @@ pub fn build(
         }
     }
 
+    fill_from_middle(&controls.straighten);
     let tools_wheel = PanelWheel::install(&tools_scroll);
     for (adjustment, scale) in &controls.adjustments {
         show_slider_track(adjustment, scale);
@@ -4487,6 +4488,22 @@ mod panel_tests {
         assert!(levels.len() == 3 && spread <= 1, "neutral: {shown}");
         mouse(&["key", "Escape"]);
         assert_eq!(loupe.shown(), None);
+
+        // A right-click on the photo stops either picker and keeps the edit.
+        let value = warmth.value();
+        for pick in widgets
+            .iter()
+            .filter_map(|widget| widget.downcast_ref::<gtk::ToggleButton>())
+            .filter(|widget| widget.has_css_class("editor-pick-button"))
+        {
+            pick.set_active(true);
+            point_at(&photo, 0.3, 0.5);
+            assert!(loupe.shown().is_some());
+            mouse(&["click", "3"]);
+            assert!(!pick.is_active());
+            assert_eq!(loupe.shown(), None);
+        }
+        assert_eq!(warmth.value(), value);
 
         // The wheel over a slider that was not clicked scrolls the panel.
         panel.set_value(300.0); // Warmth starts below the window.

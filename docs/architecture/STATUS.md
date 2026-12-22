@@ -34,6 +34,8 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
   - Photostrip in the viewer, Compare and Edit, with the filter panel fixes (#312, #314, #315; `674198a3`..`441c58b1`); it slides and glides since `502e4dcb` (owner tried it).
   - Keyboard shortcuts (#316; `27466042`).
   - Navigator stays at the bottom right and fades over the photo's corner (`c4770545`).
+  - Full and compact sidebar trade places in one smooth movement (`db25292d`; owner tried it: smooth).
+  - Search field: sidebar buttons no longer hand it the keyboard (`8a3e6277`; owner: fixed), it rests in Edit and Collage, and one Escape leaves it (`ab2fd393`).
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
 - **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for. Lifted once for the new RAW Auto; back in force since its merge.
 
@@ -78,6 +80,7 @@ None is started unless its row says so; each waits for the owner to ask for it b
 - **Updates (#309):** the notice is confirmed in the AppImage (test builds) and the `.rpm` (owner, 2026-12-20). Untested: AppManager, and the notice in the Flatpak, `.deb` and Arch packages. Test packages of an unreleased version must not use the coming release's number: `1.0.8-alpha` was packaged as `1.0.8-1`, so the real 1.0.8 did not count as newer.
 - **Original view and side by side (2026-12-21):** not checked: a RAW still on the old Legacy1 process. A click on Original while a large RAW is still loading does nothing.
 - **Navigator (2026-12-22):** the owner has not yet said whether the fade (25 %) looks right.
+- **Sidebar switch (2026-12-22):** with window buttons on the left, they fade briefly while full and compact trade places (overlaps parked 70). Labels in the compact rail still vanish in one step when it is dragged narrow. Change either only if the owner asks.
 - **Offline photos (2026-12-21):** the reconnect fix (`b99527b8`) is covered by display tests, not by unplugging a real drive or share.
 - **RAW Auto:** only fix reported problems. Not measured: drag smoothness on the owner's screen, a 50-photo batch, night photos. Known: some indoor faces slightly too bright, noise in lifted very dark photos. Later, on request: richer skin, brighter greens. Details in [`RAW-AUTO.md`](../../scripts/raw-fixtures/RAW-AUTO.md).
 - **RAW (#282), open limitations** (debug build, 24 MP Z 5 NEF unless noted):
@@ -122,7 +125,8 @@ Display tests that fail on `main`:
 | `progressive_folder_append_keeps_existing_photo_rows`, `dietpi_uri_alias_scrolls_to_nested_photo_through_folder_relationships` | `grid.rs` | 2026-12-20, `a2e5bab6` | |
 | `photo_wall_view_toggle_keeps_selection_and_grid_scroll_context` | `photo_wall_tests.rs` | 2026-12-20, `a2e5bab6` | |
 | `print_dialog_options_drive_the_extras_and_preview` | | `cded0632` | "Page Size row missing": the dialog has no row of that title |
-| `full_window_can_resize_narrow_and_restore_sidebar` | `responsive_tests.rs` | 2026-12-22, `7a78bcf7` | varies per run: the window stops at about 1060 px when 960 is asked for, or at about 835 px for 600 |
+| `full_window_can_resize_narrow_and_restore_sidebar` | `responsive_tests.rs` | 2026-12-22, `6bda4c73` | varies per run: the window stops at about 1060 or 1208 px when 960 is asked for, or at about 835 px for 600 |
+| `windowed_sidebar_slides_for_pin_hover_peek_and_breakpoint` | `immersive_tests.rs` | 2026-12-22, `6bda4c73` | "narrow hides the drawer": the last part asks for a 960 px window; the slides before it pass |
 | `standard_index_controls_preserve_size_and_sort_after_refresh`, `metadata_panel_theme_layout_and_close_reopen` | | before Smart Albums | |
 
 Other checks:

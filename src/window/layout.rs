@@ -991,7 +991,7 @@
     let mut albums_button = None;
     let mut ratings_button = None;
     let mut compact_buttons: Vec<(gtk::Button, &'static str)> = Vec::new();
-    let compact_labels = Rc::new(RefCell::new(Vec::<gtk::Label>::new()));
+    let compact_labels = Rc::new(rail_labels::RailLabels::default());
     let compact_details = Rc::new(RefCell::new(Vec::<gtk::Revealer>::new()));
     let compact_option_labels = Rc::new(RefCell::new(Vec::<glib::WeakRef<gtk::Label>>::new()));
     for (label, icon, destination) in [
@@ -1007,16 +1007,13 @@
         button.add_css_class("flat");
         button.add_css_class("compact-sidebar-button");
         button.set_tooltip_text(Some(label));
-        let contents = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        let contents = gtk::Box::new(gtk::Orientation::Vertical, 0);
         contents.set_halign(gtk::Align::Center);
         contents.set_valign(gtk::Align::Center);
         let image = gtk::Image::from_icon_name(icon);
         image.set_pixel_size(sidebar::SIDEBAR_NAVIGATION_GLYPH_SIZE);
         contents.append(&image);
-        let title = gtk::Label::new(Some(label));
-        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        compact_labels.borrow_mut().push(title.clone());
-        contents.append(&title);
+        contents.append(&compact_labels.add(label));
         button.set_child(Some(&contents));
         if destination == sidebar::SidebarFilter::Albums {
             albums_button = Some(button.clone());
@@ -1033,15 +1030,13 @@
     folders.add_css_class("flat");
     folders.add_css_class("compact-sidebar-button");
     folders.set_tooltip_text(Some("Folders"));
-    let folder_contents = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    let folder_contents = gtk::Box::new(gtk::Orientation::Vertical, 0);
     folder_contents.set_halign(gtk::Align::Center);
     folder_contents.set_valign(gtk::Align::Center);
     let folder_icon = gtk::Image::from_icon_name("folder-symbolic");
     folder_icon.set_pixel_size(sidebar::SIDEBAR_NAVIGATION_GLYPH_SIZE);
     folder_contents.append(&folder_icon);
-    let folder_label = gtk::Label::new(Some("Folders"));
-    compact_labels.borrow_mut().push(folder_label.clone());
-    folder_contents.append(&folder_label);
+    folder_contents.append(&compact_labels.add("Folders"));
     folders.set_child(Some(&folder_contents));
     compact_buttons.push((folders.clone(), "Folders"));
     compact_sidebar.append(&folders);
@@ -1049,15 +1044,13 @@
     shared.add_css_class("flat");
     shared.add_css_class("compact-sidebar-button");
     shared.set_tooltip_text(Some("Shared"));
-    let shared_contents = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    let shared_contents = gtk::Box::new(gtk::Orientation::Vertical, 0);
     shared_contents.set_halign(gtk::Align::Center);
     shared_contents.set_valign(gtk::Align::Center);
     let shared_icon = gtk::Image::from_icon_name(sidebar::SHARED_ICON_NAME);
     shared_icon.set_pixel_size(sidebar::SIDEBAR_NAVIGATION_GLYPH_SIZE);
     shared_contents.append(&shared_icon);
-    let shared_label = gtk::Label::new(Some("Shared"));
-    compact_labels.borrow_mut().push(shared_label.clone());
-    shared_contents.append(&shared_label);
+    shared_contents.append(&compact_labels.add("Shared"));
     shared.set_child(Some(&shared_contents));
     compact_buttons.push((shared.clone(), "Shared"));
     compact_sidebar.append(&shared);
@@ -1163,15 +1156,13 @@
     // Saved widths and fractions, with their defaults and clamps applied.
     let session = SessionState::load(&*connection.borrow());
     let compact_width = Rc::new(Cell::new(session.compact_width));
-    for label in compact_labels.borrow().iter() { label.set_visible(compact_rail_shows_labels(compact_width.get())); }
+    compact_labels.set_shown(compact_rail_shows_labels(compact_width.get()));
     // Align option text with the start of the centered Favourites title.
     let option_inset: Rc<dyn Fn(f64)> = {
         let labels = compact_labels.clone();
         let options = compact_option_labels.clone();
         Rc::new(move |width| {
-            let title_width = labels.borrow().get(3)
-                .map(|label| label.measure(gtk::Orientation::Horizontal, -1).1)
-                .unwrap_or(60);
+            let title_width = labels.title_width(3).unwrap_or(60);
             let inset = ((width - f64::from(title_width)) / 2.0 - 12.0).max(0.0) as i32;
             options.borrow_mut().retain(|weak| {
                 if let Some(label) = weak.upgrade() { label.set_margin_start(inset); true } else { false }
@@ -1222,7 +1213,7 @@
             dock.set_width_request(width_px.round() as i32);
             update_inset(width_px);
             let labelled = compact_rail_shows_labels(width_px);
-            for label in labels.borrow().iter() { label.set_visible(labelled); }
+            labels.set_shown(labelled);
             if !labelled { for detail in details.borrow().iter() { detail.set_reveal_child(false); } }
         });
     }
@@ -1329,7 +1320,7 @@
                 dock.set_width_request(saved.round() as i32);
                 update_inset(saved);
                 let labelled = compact_rail_shows_labels(saved);
-                for label in labels.borrow().iter() { label.set_visible(labelled); }
+                labels.set_shown(labelled);
                 if !labelled { for detail in details.borrow().iter() { detail.set_reveal_child(false); } }
                 widgets.dispatch(SidebarEvent::CompactWidthChanged(saved));
             }
@@ -2000,9 +1991,7 @@
             option_inset_for_drag_update(width);
             if !compact_rail_shows_labels(width) { for detail in compact_details_for_drag_update.borrow().iter() { detail.set_reveal_child(false); } }
             shell_for_compact_drag.set_width_request(width.round() as i32);
-            for label in compact_labels_for_drag.borrow().iter() {
-                label.set_visible(compact_rail_shows_labels(width));
-            }
+            compact_labels_for_drag.set_shown(compact_rail_shows_labels(width));
             if immersive_for_drag_update.get() {
                 slide_width_for_drag.set(width.round() as i32);
                 if let Some(parent) = shell_for_compact_drag.parent() { parent.queue_allocate(); }

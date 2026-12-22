@@ -988,6 +988,103 @@ fn compact_and_full_sidebar_share_one_moving_edge() {
     window.close();
 }
 
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn the_rail_titles_fold_away_and_back_while_it_is_dragged() {
+    let (window, _database) = immersive_window(true, "grid");
+    gtk::Settings::default()
+        .expect("a display is required")
+        .set_gtk_enable_animations(true);
+    let root = window.clone().upcast::<gtk::Widget>();
+    let split = main_split(&root).unwrap();
+    let dock = compact_dock(&root).unwrap();
+    let handle = descendants(&dock)
+        .into_iter()
+        .find(|widget| widget.has_css_class("compact-resize-handle"))
+        .unwrap();
+    let controllers = handle.observe_controllers();
+    let drag = (0..controllers.n_items())
+        .find_map(|index| controllers.item(index).and_downcast::<gtk::GestureDrag>())
+        .unwrap();
+    let drag_to = |width: i32| {
+        drag.emit_by_name::<()>("drag-begin", &[&6.0f64, &100.0f64]);
+        let by = f64::from(width - dock.width());
+        drag.emit_by_name::<()>("drag-update", &[&by, &0.0f64]);
+    };
+    let last_icon = descendants(&dock)
+        .into_iter()
+        .filter(|widget| widget.has_css_class("compact-sidebar-button"))
+        .last()
+        .and_then(|button| {
+            descendants(&button)
+                .into_iter()
+                .find(|it| it.is::<gtk::Image>())
+        })
+        .unwrap();
+    let painted = Rc::new(RefCell::new(Vec::<i32>::new()));
+    let clock = window.frame_clock().unwrap();
+    let watch = clock.connect_after_paint({
+        let (painted, window) = (painted.clone(), window.clone());
+        move |_| {
+            let y = last_icon.compute_bounds(&window).unwrap().y().round() as i32;
+            painted.borrow_mut().push(y);
+        }
+    });
+    let run = |name: &str, width: i32, millis: u64| {
+        painted.take();
+        drag_to(width);
+        let start = Instant::now();
+        let mut frame = 0;
+        while start.elapsed() < Duration::from_millis(millis) {
+            while glib::MainContext::default().pending() {
+                glib::MainContext::default().iteration(false);
+            }
+            if painted.borrow().len() > frame {
+                frame = painted.borrow().len();
+                save_window_frame(&window, &format!("{name}-{frame:02}"));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        painted.take()
+    };
+    let glides = |ys: &[i32], what: &str| {
+        let (first, last) = (ys[0], *ys.last().unwrap());
+        assert!((last - first).abs() > 4, "{what} must move: {ys:?}");
+        assert!(
+            ys.windows(2)
+                .all(|pair| (pair[1] - pair[0]) * (last - first).signum() >= 0),
+            "{what} must move one way only: {ys:?}"
+        );
+        let mut steps = ys.to_vec();
+        steps.dedup();
+        assert!(steps.len() > 3, "{what} must glide, not cut: {ys:?}");
+    };
+
+    let at_rest = run("labels-start", 110, 500);
+    let folded = run("labels-out", 60, 500);
+    glides(&folded, "dragged narrow");
+    assert_eq!(
+        dock.width(),
+        60,
+        "a leaving title must not hold the rail open"
+    );
+    let opened = run("labels-in", 110, 500);
+    glides(&opened, "dragged wide");
+    assert_eq!(opened.last(), at_rest.last(), "every title is back in full");
+
+    // Turning around half-way continues from where the icons are.
+    let there = run("labels-half", 60, 60);
+    let back = run("labels-back", 110, 500);
+    assert!(
+        (back[0] - there.last().unwrap()).abs() <= 3,
+        "turning around must not jump: {there:?} then {back:?}"
+    );
+    assert_eq!(back.last(), opened.last());
+    clock.disconnect(watch);
+    assert!(!split.shows_sidebar());
+    window.close();
+}
+
 // The Properties inspector against Immersive Mode, the viewer and page
 // navigation, driven through the real window. Immersive Mode suspends the
 // inspector: it must stay hidden for the whole session without any

@@ -99,6 +99,7 @@ mod properties_presentation;
 mod properties_widgets;
 use properties_presentation::PropertiesSurface;
 use properties_widgets::PropertiesWidgets;
+mod rail_labels;
 mod sidebar_presentation;
 mod sidebar_row;
 mod sidebar_widgets;

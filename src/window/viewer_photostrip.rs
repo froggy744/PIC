@@ -324,9 +324,8 @@ impl StripButton {
     fn sync(&self, room: bool) {
         let front = self.front.upgrade().map(|front| front.current());
         let editing = front == Some(Front::Editor);
-        self.button.set_visible(
-            editing || matches!(front, Some(Front::Lightbox | Front::Compare)),
-        );
+        self.button
+            .set_visible(editing || matches!(front, Some(Front::Lightbox | Front::Compare)));
         let has_list = || self.edit_strip.upgrade().is_some_and(|it| it.has_list());
         self.button.set_sensitive(room && (!editing || has_list()));
         self.button.set_active(photostrip::enabled());
@@ -584,7 +583,9 @@ mod tests {
             .content(&surface)
             .build();
         let immersive = Rc::new(Cell::new(false));
-        let sync = present(&window, &lightbox, &strip, None, None, &panel, &immersive, None);
+        let sync = present(
+            &window, &lightbox, &strip, None, None, &panel, &immersive, None,
+        );
         window.present();
         settle();
         assert!(!strip.root.is_visible(), "no strip over the gallery");

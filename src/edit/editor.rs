@@ -5553,7 +5553,7 @@ mod panel_tests {
         photo.set_edit_recipe(
             "v=1|exposure=1|contrast=0.02|highlights=0.04|shadows=0.06|whites=0.08|blacks=0.1\
              |fill=0.12|sat=0.14|vibrance=0.16|temp=0.18|tint=0.2|sharpen=0.22|smooth=0.24\
-             |clarity=0.26|grain=0.28|vignette=0.3|colournoise=0.32|texture=0.34\
+             |clarity=0.26|grain=0.28|vignette=0.3|colournoise=0.32|texture=0.34|dehaze=0.36\
              |mixer=0.1,-0.2,0.3;0,0,0;0,0,0;0,0,0;0,0,0;0,0.4,0;0,0,0;0,0,0"
                 .to_string(),
         );
@@ -5630,6 +5630,7 @@ mod panel_tests {
                 "PRESENCE",
                 "Texture 0.34",
                 "Clarity 0.26",
+                "Dehaze 0.36",
                 "EFFECTS",
                 "Grain 0.28",
                 "Vignette 0.30",
@@ -5657,7 +5658,7 @@ mod panel_tests {
         settle_gtk();
         let rows = shown();
         let sliders: Vec<_> = rows.iter().filter(|row| row.contains('.')).collect();
-        assert_eq!(sliders.len(), 21);
+        assert_eq!(sliders.len(), 22);
         assert!(sliders.iter().all(|row| row.ends_with(" 0.00")), "{rows:?}");
     }
 

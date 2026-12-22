@@ -654,6 +654,9 @@ struct GlObjects {
     stage_texture: u32,
     stage_fbo: u32,
     stage_dimensions: (i32, i32),
+    /// The haze grid and the haze colour (`detail::apply_dehaze`).
+    haze_textures: [u32; 2],
+    haze_fbos: [u32; 2],
     overlay_program: u32,
     overlay_textures: Vec<(String, u32)>,
     overlay_revision: u64,
@@ -803,6 +806,8 @@ impl LiveGpuCanvas {
                         gl::DeleteTextures(1, &objects.stats_source_texture);
                         gl::DeleteTextures(1, &objects.stage_texture);
                         gl::DeleteFramebuffers(1, &objects.stage_fbo);
+                        gl::DeleteTextures(2, objects.haze_textures.as_ptr());
+                        gl::DeleteFramebuffers(2, objects.haze_fbos.as_ptr());
                         gl::DeleteFramebuffers(1, &objects.clarity_luma_fbo);
                         gl::DeleteFramebuffers(1, &objects.clarity_blur_fbo);
                         gl::DeleteFramebuffers(1, &objects.effect_luma_fbo);
@@ -1074,6 +1079,8 @@ impl LiveGpuCanvas {
                     uniform_curves(objects.program, &tone.curves);
                     uniform_mixer(objects.program, &tone.mixer);
                     uniform_1i(objects.program, "uStageSource", 6);
+                    uniform_1i(objects.program, "uHazeCells", 7);
+                    uniform_1i(objects.program, "uHazeColour", 8);
                     uniform_1i(objects.program, "uStagePass", 0);
                     uniform_1f(objects.program, "uBlackWhite", if tone.black_white { 1.0 } else { 0.0 });
                     uniform_1f(objects.program, "uSepia", if tone.sepia { 1.0 } else { 0.0 });
@@ -2454,6 +2461,18 @@ void main() {
             color = textured(coord);
             return;
         }
+        if (uStagePass == 6) {
+            color = dehazed(coord);
+            return;
+        }
+        if (uStagePass == 7) {
+            color = hazeCell(coord);
+            return;
+        }
+        if (uStagePass == 8) {
+            color = hazeColour();
+            return;
+        }
         float alpha = uStagePass == 3 ? texelFetch(uStageSource, coord, 0).a : sampleTone(coord).a;
         color = uStagePass == 1 ? vec4(clarified(coord), alpha) : processedPixel(coord, alpha);
         return;
@@ -2916,6 +2935,8 @@ void main() {
         stage_texture: 0,
         stage_fbo: 0,
         stage_dimensions: (0, 0),
+        haze_textures: [0; 2],
+        haze_fbos: [0; 2],
         overlay_program,
         overlay_textures: Vec::new(),
         overlay_revision: 0,
@@ -3114,6 +3135,9 @@ unsafe fn draw_detail_stages(
             (objects.processed_fbo, objects.stage_texture)
         };
         gl::BindTexture(gl::TEXTURE_2D, if index == 0 { 0 } else { source });
+        if pass == DetailStage::Dehaze.shader_pass() {
+            draw_haze_estimate(objects, width, height);
+        }
         gl::BindFramebuffer(gl::FRAMEBUFFER, target);
         uniform_1i(objects.program, "uStagePass", pass);
         gl::DrawArrays(gl::TRIANGLES, 0, 3);
@@ -3124,6 +3148,72 @@ unsafe fn draw_detail_stages(
     gl::BindFramebuffer(gl::FRAMEBUFFER, objects.processed_fbo);
     gl::BindTexture(gl::TEXTURE_2D, objects.stage_texture);
     uniform_1i(objects.program, "uStagePass", 3);
+}
+
+/// Draw the haze grid of the photo in the stage source, then the haze colour
+/// from that grid, and leave both on their texture units. Nothing is read
+/// back, so a moving slider does not wait for the GPU.
+unsafe fn draw_haze_estimate(objects: &mut GlObjects, width: i32, height: i32) {
+    if objects.haze_textures[0] == 0 {
+        gl::GenTextures(2, objects.haze_textures.as_mut_ptr());
+        gl::GenFramebuffers(2, objects.haze_fbos.as_mut_ptr());
+    }
+    let grid = super::detail::haze_cells(width as u32, height as u32);
+    uniform_2f(
+        objects.program,
+        "uHazeGrid",
+        grid.0 as f32,
+        grid.1 as f32,
+    );
+    for unit in [gl::TEXTURE7, gl::TEXTURE8] {
+        gl::ActiveTexture(unit);
+        gl::BindTexture(gl::TEXTURE_2D, 0);
+    }
+    for (index, (unit, pass, (columns, rows))) in
+        [(gl::TEXTURE7, 7, grid), (gl::TEXTURE8, 8, (1, 1))]
+            .into_iter()
+            .enumerate()
+    {
+        gl::ActiveTexture(gl::TEXTURE9);
+        gl::BindTexture(gl::TEXTURE_2D, objects.haze_textures[index]);
+        gl::TexParameteri(
+            gl::TEXTURE_2D,
+            gl::TEXTURE_MIN_FILTER,
+            gl::NEAREST as i32,
+        );
+        gl::TexParameteri(
+            gl::TEXTURE_2D,
+            gl::TEXTURE_MAG_FILTER,
+            gl::NEAREST as i32,
+        );
+        gl::TexImage2D(
+            gl::TEXTURE_2D,
+            0,
+            gl::RGBA32F as i32,
+            columns,
+            rows,
+            0,
+            gl::RGBA,
+            gl::FLOAT,
+            std::ptr::null(),
+        );
+        gl::BindFramebuffer(gl::FRAMEBUFFER, objects.haze_fbos[index]);
+        gl::FramebufferTexture2D(
+            gl::FRAMEBUFFER,
+            gl::COLOR_ATTACHMENT0,
+            gl::TEXTURE_2D,
+            objects.haze_textures[index],
+            0,
+        );
+        gl::BindTexture(gl::TEXTURE_2D, 0);
+        gl::Viewport(0, 0, columns, rows);
+        uniform_1i(objects.program, "uStagePass", pass);
+        gl::DrawArrays(gl::TRIANGLES, 0, 3);
+        gl::ActiveTexture(unit);
+        gl::BindTexture(gl::TEXTURE_2D, objects.haze_textures[index]);
+    }
+    gl::Viewport(0, 0, width, height);
+    gl::ActiveTexture(gl::TEXTURE6);
 }
 
 /// Set the shader's Auto Brightness and Auto Enhance. Each is estimated when
@@ -4884,6 +4974,29 @@ mod tests {
             ),
         ];
         check_against_cpu(&[("detail", textured_photo(240, 160, 40.0, 210.0))], &cases);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display and working OpenGL; run under xvfb-run"]
+    fn dehaze_matches_the_cpu() {
+        let with = |dehaze: f32| EditRecipe {
+            dehaze,
+            ..Default::default()
+        };
+        let cases = [
+            ("dehaze", with(1.0)),
+            ("more haze", with(-0.7)),
+            (
+                "dehaze, clarity, texture, smooth",
+                EditRecipe {
+                    clarity: 0.3,
+                    texture: 0.4,
+                    smooth: 0.5,
+                    ..with(0.6)
+                },
+            ),
+        ];
+        check_against_cpu(&[("haze", textured_photo(240, 160, 90.0, 210.0))], &cases);
     }
 
     /// Every hue at several strengths, through a mixer that moves all of them.

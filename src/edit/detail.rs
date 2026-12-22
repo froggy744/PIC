@@ -14,6 +14,8 @@ use super::render::{rgb_luma, ToneImage, ToneSample};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DetailStage {
+    /// Before the noise stages: clearing haze strengthens noise too.
+    Dehaze,
     /// Before Smooth, which would spread the speckles first.
     ColourNoise,
     Smooth,
@@ -29,6 +31,7 @@ impl DetailStage {
             Self::Smooth => 2,
             Self::ColourNoise => 4,
             Self::Texture => 5,
+            Self::Dehaze => 6,
         }
     }
 }
@@ -36,6 +39,7 @@ impl DetailStage {
 /// The stages that change something, in the order they run.
 pub fn stages(values: &Values) -> Vec<DetailStage> {
     [
+        (DetailStage::Dehaze, values.dehaze),
         (DetailStage::ColourNoise, values.colour_noise),
         (DetailStage::Smooth, values.smooth),
         (DetailStage::Texture, values.texture),
@@ -220,7 +224,133 @@ where
         });
 }
 
-/// [`reduce_colour_noise`] and [`apply_texture`] at full size, over the photo in `uStageSource`.
+/// Haze is estimated on a grid with this many cells along the longer side,
+/// each the average of [`HAZE_SAMPLES`] squared pixels, so that a preview and
+/// the full-size photo agree.
+const HAZE_CELLS: u32 = 96;
+const HAZE_SAMPLES: i32 = 8;
+/// Cells this near, in cells, are averaged into a pixel's haze.
+const HAZE_REACH: f32 = 3.5;
+/// A difference (0..1) at which a cell counts half: it is another object.
+const HAZE_EDGE: f32 = 0.12;
+/// The share of the estimated haze that +1 removes, and the haze -1 adds.
+const HAZE_REMOVED: f32 = 0.85;
+const HAZE_ADDED: f32 = 0.6;
+
+/// Columns and rows of the haze grid of a photo.
+pub(super) fn haze_cells(width: u32, height: u32) -> (i32, i32) {
+    let longer = width.max(height).max(1) as f32;
+    let cells = |side: u32| (HAZE_CELLS as f32 * side as f32 / longer).round().max(1.0) as i32;
+    (cells(width), cells(height))
+}
+
+/// The haze's own colour: the average of the cells whose darkest channel is
+/// brightest, half way to grey so that grey objects keep no opposite tint.
+fn haze_colour(cells: &[[f32; 4]]) -> [f32; 3] {
+    let (mut sum, mut total) = ([0.0_f32; 3], 0.0_f32);
+    for cell in cells.iter().filter(|cell| cell[3] >= 0.0) {
+        let weight = cell[3].powi(8) + 1e-6;
+        for (sum, value) in sum.iter_mut().zip(cell) {
+            *sum += value * weight;
+        }
+        total += weight;
+    }
+    let average = sum.map(|sum| sum / total.max(1e-6));
+    let grey = rgb_luma(average[0], average[1], average[2]);
+    average.map(|value| (grey + (value - grey) * 0.5).clamp(0.5, 1.0))
+}
+
+/// Remove haze (`amount` above 0) or add it. Haze lifts the darkest channel
+/// of everything behind it, so that channel, averaged around a pixel within
+/// the same object, says how much of the haze's colour to take away.
+pub(super) fn apply_dehaze<T: ToneSample>(image: &mut ToneImage<T>, amount: f32)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
+    let (width, height) = image.dimensions();
+    let (columns, rows) = haze_cells(width, height);
+    // Average colour, then average darkest channel; -1 where transparent.
+    let cells: Vec<[f32; 4]> = {
+        let image = &*image;
+        let at = |i: i32, size: u32, cells: i32| {
+            (i64::from(2 * i + 1) * i64::from(size) / i64::from(2 * cells * HAZE_SAMPLES)) as u32
+        };
+        (0..rows * columns)
+            .into_par_iter()
+            .map(|cell| {
+                let (column, row) = (cell % columns, cell / columns);
+                let (mut sum, mut count) = ([0.0_f32; 4], 0.0_f32);
+                for j in 0..HAZE_SAMPLES {
+                    let y = at(row * HAZE_SAMPLES + j, height, rows);
+                    for i in 0..HAZE_SAMPLES {
+                        let x = at(column * HAZE_SAMPLES + i, width, columns);
+                        let p = image.get_pixel(x, y);
+                        if p[3].byte_scale() < 16.0 {
+                            continue;
+                        }
+                        let [r, g, b] = [0, 1, 2].map(|c| p[c].unit().clamp(0.0, 1.0));
+                        for (sum, value) in sum.iter_mut().zip([r, g, b, r.min(g).min(b)]) {
+                            *sum += value;
+                        }
+                        count += 1.0;
+                    }
+                }
+                if count > 0.0 {
+                    sum.map(|sum| sum / count)
+                } else {
+                    [-1.0; 4]
+                }
+            })
+            .collect()
+    };
+    let haze = haze_colour(&cells);
+    let darkest = haze[0].min(haze[1]).min(haze[2]);
+    // Clearing haze grows faster near the end; this evens the slider out.
+    let removed = HAZE_REMOVED * (1.0 - (1.0 - amount) * (1.0 - amount));
+    image
+        .as_mut()
+        .par_chunks_mut(width as usize * 4)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let down = (y as f32 + 0.5) / height as f32 * rows as f32 - 0.5;
+            for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+                if pixel[3].byte_scale() < 16.0 {
+                    continue;
+                }
+                let rgb = [0, 1, 2].map(|c| pixel[c].unit().clamp(0.0, 1.0));
+                let result: [f32; 3] = if amount < 0.0 {
+                    std::array::from_fn(|c| rgb[c] - (haze[c] - rgb[c]) * amount * HAZE_ADDED)
+                } else {
+                    let across = (x as f32 + 0.5) / width as f32 * columns as f32 - 0.5;
+                    let own = rgb[0].min(rgb[1]).min(rgb[2]);
+                    let (cx, cy) = ((across + 0.5).floor() as i32, (down + 0.5).floor() as i32);
+                    let (mut sum, mut total) = (own * 0.05, 0.05_f32);
+                    for j in (cy - 3).max(0)..=(cy + 3).min(rows - 1) {
+                        for i in (cx - 3).max(0)..=(cx + 3).min(columns - 1) {
+                            let value = cells[(j * columns + i) as usize][3];
+                            let (dx, dy) = (i as f32 - across, j as f32 - down);
+                            let near = 1.0 - (dx * dx + dy * dy) / (HAZE_REACH * HAZE_REACH);
+                            if value < 0.0 || near <= 0.0 {
+                                continue;
+                            }
+                            let apart = ((value - own) / HAZE_EDGE).powi(2);
+                            let weight = near * near / (1.0 + apart * apart);
+                            sum += value * weight;
+                            total += weight;
+                        }
+                    }
+                    let share = (sum / total / darkest).clamp(0.0, 1.0);
+                    let clear = 1.0 - removed * share;
+                    std::array::from_fn(|c| (rgb[c] - haze[c]) / clear + haze[c])
+                };
+                for (channel, value) in pixel.iter_mut().zip(result) {
+                    *channel = T::from_byte_scale((value * 255.0).clamp(0.0, 255.0));
+                }
+            }
+        });
+}
+
+/// [`reduce_colour_noise`], [`apply_texture`] and [`apply_dehaze`] at full size, over the photo in `uStageSource`.
 /// Needs `luma`, `stageBytes` and the shared uniforms.
 pub fn glsl() -> String {
     format!(
@@ -234,7 +364,12 @@ pub fn glsl() -> String {
          const float TEXTURE_WIDE_FALLOFF = {:?};\n\
          const float TEXTURE_FINE_FALLOFF = {:?};\n\
          const float TEXTURE_EDGE = {TEXTURE_EDGE:?};\n\
-         const float TEXTURE_GAIN = {TEXTURE_GAIN:?};\n{GLSL}",
+         const float TEXTURE_GAIN = {TEXTURE_GAIN:?};\n\
+         const int HAZE_SAMPLES = {HAZE_SAMPLES};\n\
+         const float HAZE_REACH = {HAZE_REACH:?};\n\
+         const float HAZE_EDGE = {HAZE_EDGE:?};\n\
+         const float HAZE_REMOVED = {HAZE_REMOVED:?};\n\
+         const float HAZE_ADDED = {HAZE_ADDED:?};\n{GLSL}",
         RADIUS / STEP,
         TEXTURE_RADIUS / TEXTURE_STEP,
         1.0 / (2.0 * TEXTURE_WIDE * TEXTURE_WIDE),
@@ -310,6 +445,76 @@ vec4 textured(ivec2 coord) {
     float target = clamp(centre + detail * strength, 0.0, 255.0);
     float gain = clamp(target / max(centre, 2.55), 0.25, 3.0);
     return vec4(stageBytes(clamp(bytes * gain, 0.0, 255.0)) / 255.0, px.a);
+}
+uniform sampler2D uHazeCells;
+uniform sampler2D uHazeColour;
+uniform vec2 uHazeGrid;
+vec4 hazeCell(ivec2 cell) {
+    ivec2 size = ivec2(uOutputSize);
+    ivec2 grid = ivec2(uHazeGrid);
+    vec4 sum = vec4(0.0);
+    float count = 0.0;
+    for (int j = 0; j < HAZE_SAMPLES; ++j) {
+        for (int i = 0; i < HAZE_SAMPLES; ++i) {
+            ivec2 n = cell * HAZE_SAMPLES + ivec2(i, j);
+            vec4 px = texelFetch(uStageSource, (2 * n + 1) * size / (2 * grid * HAZE_SAMPLES), 0);
+            if (px.a < 16.0/255.0) continue;
+            vec3 rgb = clamp(px.rgb, 0.0, 1.0);
+            sum += vec4(rgb, min(rgb.r, min(rgb.g, rgb.b)));
+            count += 1.0;
+        }
+    }
+    return count > 0.0 ? sum / count : vec4(-1.0);
+}
+vec4 hazeColour() {
+    ivec2 grid = ivec2(uHazeGrid);
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    for (int j = 0; j < grid.y; ++j) {
+        for (int i = 0; i < grid.x; ++i) {
+            vec4 cell = texelFetch(uHazeCells, ivec2(i, j), 0);
+            if (cell.a < 0.0) continue;
+            float square = cell.a * cell.a;
+            float weight = square * square * square * square + 1e-6;
+            sum += cell.rgb * weight;
+            total += weight;
+        }
+    }
+    vec3 average = sum / max(total, 1e-6);
+    return vec4(clamp(mix(vec3(luma(average)), average, 0.5), 0.5, 1.0), 1.0);
+}
+vec4 dehazed(ivec2 coord) {
+    vec4 px = texelFetch(uStageSource, coord, 0);
+    if (px.a < 16.0/255.0) return px;
+    vec3 rgb = clamp(px.rgb, 0.0, 1.0);
+    vec3 haze = texelFetch(uHazeColour, ivec2(0), 0).rgb;
+    vec3 result;
+    if (uDehaze < 0.0) {
+        result = rgb - (haze - rgb) * uDehaze * HAZE_ADDED;
+    } else {
+        vec2 at = (vec2(coord) + 0.5) / uOutputSize * uHazeGrid - 0.5;
+        ivec2 centre = ivec2(floor(at + 0.5));
+        float own = min(rgb.r, min(rgb.g, rgb.b));
+        float sum = own * 0.05;
+        float total = 0.05;
+        for (int j = max(centre.y - 3, 0); j <= min(centre.y + 3, int(uHazeGrid.y) - 1); ++j) {
+            for (int i = max(centre.x - 3, 0); i <= min(centre.x + 3, int(uHazeGrid.x) - 1); ++i) {
+                float value = texelFetch(uHazeCells, ivec2(i, j), 0).a;
+                vec2 d = vec2(i, j) - at;
+                float near = 1.0 - dot(d, d) / (HAZE_REACH * HAZE_REACH);
+                if (value < 0.0 || near <= 0.0) continue;
+                float apart = (value - own) / HAZE_EDGE;
+                apart *= apart;
+                float weight = near * near / (1.0 + apart * apart);
+                sum += value * weight;
+                total += weight;
+            }
+        }
+        float share = clamp(sum / total / min(haze.r, min(haze.g, haze.b)), 0.0, 1.0);
+        float removed = HAZE_REMOVED * (1.0 - (1.0 - uDehaze) * (1.0 - uDehaze));
+        result = (rgb - haze) / (1.0 - removed * share) + haze;
+    }
+    return vec4(stageBytes(clamp(result * 255.0, 0.0, 255.0)) / 255.0, px.a);
 }
 "#;
 
@@ -389,6 +594,42 @@ mod tests {
         for (a, b) in with(&edge, 1.0).pixels().zip(edge.pixels()) {
             assert!(a[0].abs_diff(b[0]) <= 2, "halo: {a:?} for {b:?}");
         }
+    }
+
+    /// A scene with haze that thickens towards the top comes back closer to
+    /// the clear scene; its grey stays grey; the other way hides contrast.
+    #[test]
+    fn dehaze_clears_haze_and_keeps_grey_grey() {
+        let clear = RgbaImage::from_fn(192, 128, |x, y| match (x / 16 + y / 16) % 4 {
+            0 => Rgba([20, 40, 15, 255]),
+            1 => Rgba([120, 120, 120, 255]),
+            2 => Rgba([150, 60, 20, 255]),
+            _ => Rgba([15, 30, 70, 255]),
+        });
+        let mut hazy = clear.clone();
+        for (_, y, pixel) in hazy.enumerate_pixels_mut() {
+            let share = 0.7 - 0.4 * y as f32 / 128.0;
+            for c in 0..3 {
+                pixel[c] = (f32::from(pixel[c]) * (1.0 - share) + 210.0 * share) as u8;
+            }
+        }
+        let distance = |a: &RgbaImage| {
+            let sum: u64 = (a.as_raw().iter().zip(clear.as_raw()))
+                .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                .sum();
+            sum as f32 / a.as_raw().len() as f32
+        };
+        let with = |amount: f32| {
+            let mut image = hazy.clone();
+            apply_dehaze(&mut image, amount);
+            image
+        };
+        let (half, full) = (distance(&with(0.5)), distance(&with(1.0)));
+        assert!(half < distance(&hazy) * 0.8, "{half}");
+        assert!(full < distance(&hazy) * 0.66, "{full}");
+        assert!(distance(&with(-1.0)) > distance(&hazy));
+        let grey = with(1.0).get_pixel(24, 8).0;
+        assert!(grey[0].abs_diff(grey[2]) <= 12, "{grey:?}");
     }
 
     #[test]

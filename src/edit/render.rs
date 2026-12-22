@@ -941,6 +941,7 @@ where
             DetailStage::ColourNoise => {
                 super::detail::reduce_colour_noise(&mut image, recipe.colour_noise, scale);
             }
+            DetailStage::Dehaze => super::detail::apply_dehaze(&mut image, recipe.dehaze),
             DetailStage::Texture => {
                 super::detail::apply_texture(&mut image, recipe.texture, scale);
             }

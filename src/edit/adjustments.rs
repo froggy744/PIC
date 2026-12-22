@@ -147,6 +147,7 @@ adjustments! {
     Presence {
         texture: "texture", "Texture", "uTexture", -1.0..1.0, step 0.02;
         clarity: "clarity", "Clarity", "uClarity", -1.0..1.0, step 0.02;
+        dehaze: "dehaze", "Dehaze", "uDehaze", -1.0..1.0, step 0.02;
     }
     Effects {
         grain: "grain", "Grain", "uGrain", 0.0..1.0, step 0.02;

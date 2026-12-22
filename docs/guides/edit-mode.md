@@ -71,6 +71,7 @@ Since v1.0.5 the sliders sit two per row:
 **Presence:**
 - **Texture** — bring out medium detail such as bark, fabric and skin, or soften it, without halos or extra noise
 - **Clarity** — increase or soften midtone local contrast without pushing all colours
+- **Dehaze** — clear mist, haze and glare, estimated from the whole photo, or add a misty look
 
 **Effects:**
 - **Grain** — add deterministic monochrome film texture; zero leaves the image unchanged

@@ -55,15 +55,20 @@ Owner requests (#312, #314, #315), `c37ffcdd`..`441c58b1`; branch `feature/photo
 - **Loading dots** (`c37ffcdd`, `21856bc2`): four moving dots in the theme's accent colour replace the loading circle; switch in Settings > Effects. Owner: `src/photo_loading.rs`.
 - **Dragging in Customise toolbar** (`782edb60`): the window's file drop area refuses PIC's own drags, which ended a GTK warning about the next drag.
 
-### Edit Tools round: candidates 98-101 (on `main`, 2026-12-22)
+### Edit Tools round (on `main`, 2026-12-22)
 
-Owner asked for the Tools tab to read Histogram, Light, Curve, Colour, Colour Mixer, Detail, Presence, Effects, with the missing controls. Fill Light stays in Light. Built on `main`, one candidate at a time, each tried by the owner.
+Owner asked for the Tools tab to read Histogram, Light, Curve, Colour, Colour Mixer, Detail, Presence, Effects, with the missing controls. Fill Light stays in Light. Built on `main`, one part at a time, each pushed on the owner's word. The numbers below are the ones in the commit messages; they repeat numbers of other work (98-100 are also in this file, 101 is also a proposed Library Manager candidate in `STATUS.md`).
+
+- **Panel** (`ad7e1e7e`): sliders stack in a narrow panel, sections open and close, the curve shrinks.
 
 - **98 · One list of adjustments** (`ca47247c`): `src/edit/adjustments.rs` describes each slider once; storage, neutral, Reset adjustments, the panel and the GPU upload follow it. Stored text of earlier edits is unchanged (test). Smooth is labelled Noise Reduction, key `smooth`.
 - **101 · Histogram section with clipping** (`8bfe00a9`): `src/edit/histogram_ui.rs`, counted in `photo_proxy` on the 512 px copy, so tiny spots are not seen. Clipped pixels are not marked on the photo itself.
 - **99 · Colour mixer** (`853931e7`, hint in `44434222`): `src/edit/colour_mixer.rs` (values, CPU kernel, GLSL) and `mixer_ui.rs`.
-- **100 · Detail stages** (Colour Noise Reduction `44434222`, then Texture): `src/edit/detail.rs` owns which stages run between Clarity and Sharpen and their order, for CPU and GPU. Clarity and Sharpen keep their own passes. The pass reuse of parked 68 is untouched.
-- **Open:** Dehaze. Texture and Colour Noise Reduction are not timed on a full-size photo.
+- **100 · Detail stages** (Colour Noise Reduction `44434222`, Texture `014a35ea`, then Dehaze): `src/edit/detail.rs` owns which stages run between Clarity and Sharpen and their order, for CPU and GPU. Clarity and Sharpen keep their own passes. The pass reuse of parked 68 is untouched.
+- **Dehaze:** the first detail stage. It estimates haze from the darkest channel on a grid of 96 cells along the longer side, and one haze colour, half way to grey so that grey roads keep no orange tint. The GPU draws both in two small passes and reads nothing back. Strength and slider shape were tuned on three photo crops with haze added; at full strength thick haze is only partly removed, and a clear photo gets darker and more colourful.
+- **Checks:** 311 `edit::` tests; GPU against CPU in `dehaze_matches_the_cpu`, `texture_matches_the_cpu`, `smooth_and_vignette_match_the_cpu` and `the_colour_mixer_matches_the_cpu`, on a software renderer. After a shader change the first run of these takes about two minutes.
+- **CPU time, 24 megapixels, development build, one run each:** Dehaze 0.6 s (before its final tuning), Texture 1.6 s, Colour Noise Reduction 1.5 s.
+- **Open:** dragging these sliders on a full-size photo is not timed on the graphics card.
 
 ### On `main` after v1.0.8: Original view, side by side, Compare zoom, RAW loading circle, offline fix (2026-12-21)
 

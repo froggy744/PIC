@@ -147,6 +147,132 @@ fn normalized_image_point(
     ))
 }
 
+/// An eyedropper that points with its tip: white with a thin dark edge, so it
+/// shows on dark and light photos alike.
+fn eyedropper_cursor() -> Option<gtk::gdk::Cursor> {
+    const SIZE: i32 = 32;
+    const TIP: (i32, i32) = (4, 28);
+    let draw = || -> Result<gtk::cairo::ImageSurface, gtk::cairo::Error> {
+        use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+        let surface =
+            gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, SIZE, SIZE)?;
+        let cr = gtk::cairo::Context::new(&surface)?;
+        // Drawn upright on its tip, then leaned to the right.
+        cr.translate(f64::from(TIP.0), f64::from(TIP.1));
+        cr.rotate(FRAC_PI_4);
+        cr.set_line_join(gtk::cairo::LineJoin::Round);
+        // A rounded bar, centred on the dropper.
+        let bar = |top: f64, width: f64, height: f64, radius: f64| {
+            let (right, bottom) = (width / 2.0 - radius, top + height - radius);
+            cr.new_sub_path();
+            cr.arc(right, top + radius, radius, -FRAC_PI_2, 0.0);
+            cr.arc(right, bottom, radius, 0.0, FRAC_PI_2);
+            cr.arc(-right, bottom, radius, FRAC_PI_2, PI);
+            cr.arc(-right, top + radius, radius, PI, PI + FRAC_PI_2);
+            cr.close_path();
+        };
+        let body = || {
+            cr.move_to(-2.6, -14.0);
+            cr.line_to(2.6, -14.0);
+            cr.line_to(2.6, -5.0);
+            cr.line_to(0.9, -0.6);
+            cr.curve_to(0.3, 0.2, -0.3, 0.2, -0.9, -0.6);
+            cr.line_to(-2.6, -5.0);
+            cr.close_path();
+            bar(-16.6, 10.8, 3.4, 1.5);
+            bar(-25.0, 6.8, 10.0, 3.4);
+        };
+        body();
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.8);
+        cr.set_line_width(2.2);
+        cr.stroke()?;
+        body();
+        cr.set_source_rgb(1.0, 1.0, 1.0);
+        cr.fill()?;
+        // The glass.
+        bar(-12.0, 2.2, 7.4, 1.1);
+        cr.set_source_rgb(0.29, 0.31, 0.33);
+        cr.fill()?;
+        drop(cr);
+        Ok(surface)
+    };
+    let fallback = gtk::gdk::Cursor::from_name("crosshair", None);
+    let Ok(mut surface) = draw() else {
+        return fallback;
+    };
+    let stride = surface.stride() as usize;
+    let Ok(pixels) = surface.data().map(|data| glib::Bytes::from(&data[..])) else {
+        return fallback;
+    };
+    let texture = gtk::gdk::MemoryTexture::new(
+        SIZE,
+        SIZE,
+        gtk::gdk::MemoryFormat::B8g8r8a8Premultiplied,
+        &pixels,
+        stride,
+    );
+    Some(gtk::gdk::Cursor::from_texture(
+        &texture,
+        TIP.0,
+        TIP.1,
+        fallback.as_ref(),
+    ))
+}
+
+/// Lets a panel ask for clicks on the photo. While one does, a click goes to
+/// it instead of doing nothing, and a drag still pans.
+#[derive(Clone)]
+struct CanvasPick {
+    /// Fills the canvas inside `scroll`; its cursor wins over the pan cursor.
+    stage: gtk::Overlay,
+    scroll: gtk::ScrolledWindow,
+    picture: gtk::Picture,
+    dimensions: Rc<Cell<(i32, i32)>>,
+    picked: Rc<RefCell<Option<Rc<dyn Fn((f64, f64))>>>>,
+}
+
+impl CanvasPick {
+    /// A press that moves less than this is a click.
+    const CLICK: f64 = 6.0;
+
+    fn is_on(&self) -> bool {
+        self.picked.borrow().is_some()
+    }
+
+    /// Give clicks to `picked`, as a point from the photo's top left (`0..=1`),
+    /// or stop.
+    fn set(&self, picked: Option<Rc<dyn Fn((f64, f64))>>) {
+        let cursor = picked.is_some().then(eyedropper_cursor).flatten();
+        self.stage.set_cursor(cursor.as_ref());
+        self.picked.replace(picked);
+    }
+
+    /// A press at `x`, `y` in the canvas's viewport ended after `dx`, `dy`.
+    fn released(&self, (x, y): (f64, f64), dx: f64, dy: f64) {
+        let Some(picked) = self.picked.borrow().clone() else {
+            return;
+        };
+        let Some(bounds) = self.picture.compute_bounds(&self.scroll) else {
+            return;
+        };
+        if dx.hypot(dy) >= Self::CLICK {
+            return;
+        }
+        let (width, height) = self.dimensions.get();
+        let (left, top, width, height) = fit_photo_rect(
+            f64::from(bounds.width()),
+            f64::from(bounds.height()),
+            f64::from(width),
+            f64::from(height),
+        );
+        let (left, top) = (left + f64::from(bounds.x()), top + f64::from(bounds.y()));
+        // `bounds` already holds the scroll position.
+        if let Some(at) = normalized_image_point(x, y, left, top, width, height, 0.0, 0.0) {
+            picked(at);
+        }
+    }
+}
+
 fn normalized_scroll_target(
     normalized: f64,
     pointer: f64,

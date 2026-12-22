@@ -51,6 +51,28 @@ pub fn is_neutral(recipe: &EditRecipe) -> bool {
             .all(|adjustment| off((adjustment.get)(recipe)))
 }
 
+/// `recipe` up to the colour mixer: its picture is what the mixer is given.
+/// Everything the tone kernel does after the mixer is off, so a picked colour
+/// names the range that changes it, in a black and white edit too.
+pub fn before_mixer(recipe: &EditRecipe) -> EditRecipe {
+    EditRecipe {
+        mixer: Default::default(),
+        contrast: 0.0,
+        curves: Default::default(),
+        black_white: false,
+        sepia: false,
+        clarity: 0.0,
+        colour_noise: 0.0,
+        dehaze: 0.0,
+        texture: 0.0,
+        smooth: 0.0,
+        sharpen: 0.0,
+        grain: 0.0,
+        vignette: 0.0,
+        ..recipe.clone()
+    }
+}
+
 /// Why the GPU tone kernel does not draw `recipe` exactly yet, or `None` when
 /// it does. The shader draws every setting: an inexact recipe can be shown
 /// during a drag. The reason is the trace label of the editor's CPU fallback.

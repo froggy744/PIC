@@ -1289,6 +1289,14 @@ pub fn build(
     let pan_origin_h = Rc::new(Cell::new(0.0f64));
     let pan_origin_v = Rc::new(Cell::new(0.0f64));
     let pan_trace_updated = Rc::new(Cell::new(false));
+    let pan_start = Rc::new(Cell::new((0.0f64, 0.0f64)));
+    let canvas_pick = CanvasPick {
+        stage: canvas_layer.clone(),
+        scroll: picture_scroll.clone(),
+        picture: picture.clone(),
+        dimensions: preview_dimensions.clone(),
+        picked: Rc::default(),
+    };
     let pan_drag = gtk::GestureDrag::new();
     pan_drag.set_button(1);
     pan_drag.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -1302,7 +1310,10 @@ pub fn build(
         let overlays_toggle = overlays_toggle.clone();
         let text_toggle = text_toggle.clone();
         let draw_toggle = draw_toggle.clone();
+        let pan_start = pan_start.clone();
+        let canvas_pick = canvas_pick.clone();
         pan_drag.connect_drag_begin(move |gesture, start_x, start_y| {
+            pan_start.set((start_x, start_y));
             let hadj = picture_scroll.hadjustment();
             let vadj = picture_scroll.vadjustment();
             let can_scroll = hadj.upper() > hadj.page_size() || vadj.upper() > vadj.page_size();
@@ -1325,7 +1336,7 @@ pub fn build(
                     vadj.page_size(),
                 );
             }
-            if !pan_drag_should_claim(can_scroll, canvas_tool_active) {
+            if !pan_drag_should_claim(can_scroll || canvas_pick.is_on(), canvas_tool_active) {
                 if std::env::var_os("PICASA_TRACE").is_some() {
                     eprintln!("PIC_EDIT_PAN decision=denied reason=tool_active_or_not_scrollable");
                 }
@@ -1366,7 +1377,9 @@ pub fn build(
         let picture_scroll = picture_scroll.clone();
         let canvas_zoom = canvas_zoom.clone();
         let native_one_to_one = native_one_to_one.clone();
+        let canvas_pick = canvas_pick.clone();
         pan_drag.connect_drag_end(move |_, dx, dy| {
+            canvas_pick.released(pan_start.get(), dx, dy);
             if std::env::var_os("PICASA_TRACE").is_some() {
                 let hadj = picture_scroll.hadjustment();
                 let vadj = picture_scroll.vadjustment();
@@ -1609,13 +1622,7 @@ pub fn build(
         }
         if section == Section::Colour {
             editor_section_divider(&tools_box);
-            let content = editor_collapsible_section(
-                &tools_box,
-                &connection,
-                "editor-section-mixer",
-                "COLOUR MIXER",
-            );
-            mixer = Some(MixerControls::new(&content, &slider_pair));
+            mixer = Some(MixerControls::new(&tools_box, &connection));
         }
     }
     let below_light = below_light.expect("the divider under LIGHT");
@@ -2523,9 +2530,14 @@ pub fn build(
             adjustment.set,
         );
     }
-    controls
-        .mixer
-        .connect(&session, &syncing, &queue_preview, &update_history_buttons);
+    controls.mixer.connect(
+        &session,
+        &syncing,
+        &queue_preview,
+        &update_history_buttons,
+        &canvas_pick,
+        &proxy,
+    );
 
     connect_scale(
         &controls.filter_amount,
@@ -3509,8 +3521,11 @@ pub fn build(
         let crop_overlay = crop_overlay.clone();
         let cancel_crop = cancel_crop.clone();
         let request_close = request_close.clone();
+        let mixer = controls.mixer.clone();
         Rc::new(move || {
-            if crop_overlay.is_visible() {
+            if mixer.stop_picking() {
+                // Escape leaves the picker first.
+            } else if crop_overlay.is_visible() {
                 cancel_crop();
             } else {
                 request_close();
@@ -5644,17 +5659,35 @@ mod panel_tests {
         blue.emit_clicked();
         let mixer: Vec<_> = shown().into_iter().skip(16).take(3).collect();
         assert_eq!(mixer, ["Hue 0.00", "Saturation 0.40", "Luminance 0.00"]);
-        assert_eq!(blue.label().as_deref(), Some("•"), "marked as changed");
         assert!(descendants(&editor.root)
             .iter()
             .filter_map(|widget| widget.downcast_ref::<gtk::Label>())
-            .any(|label| label.text() == "Changes only the blues in the photo"));
-        descendants(&editor.root)
-            .into_iter()
-            .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
-            .find(|button| button.label().as_deref() == Some("Reset adjustments"))
-            .unwrap()
-            .emit_clicked();
+            .any(|label| label.text() == "Blues"));
+        let button = |text: &str| {
+            descendants(&editor.root)
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+                .find(|button| button.label().as_deref() == Some(text))
+                .unwrap_or_else(|| panic!("no button {text}"))
+        };
+        // The dots under red, which stays changed, and blue.
+        let dots = || {
+            ["mixer-red", "mixer-blue"].map(|class| {
+                let all = descendants(&editor.root);
+                let swatch = all.iter().find(|widget| widget.has_css_class(class));
+                swatch.unwrap().next_sibling().unwrap().opacity()
+            })
+        };
+        assert_eq!(dots(), [1.0, 1.0]);
+        button("Reset blues").emit_clicked();
+        assert_eq!(dots(), [1.0, 0.0]);
+        assert!(!button("Reset blues").is_sensitive());
+        editor.undo_button().emit_clicked();
+        assert_eq!(dots(), [1.0, 1.0], "one Undo step");
+        button("Reset all").emit_clicked();
+        assert_eq!(dots(), [0.0, 0.0]);
+        assert!(!button("Reset all").is_sensitive());
+        button("Reset adjustments").emit_clicked();
         settle_gtk();
         let rows = shown();
         let sliders: Vec<_> = rows.iter().filter(|row| row.contains('.')).collect();
@@ -5745,12 +5778,54 @@ mod panel_tests {
                 .and_then(|widget| widget.clone().downcast::<gtk::Button>().ok())
                 .unwrap()
         };
-        let section = swatch("mixer-blue").parent().unwrap().parent().unwrap();
+        let section = swatch("mixer-blue")
+            .ancestor(gtk::Box::static_type())
+            .and_then(|cell| cell.parent()?.parent())
+            .unwrap();
         let scales: Vec<gtk::Scale> = descendants(&section)
             .into_iter()
             .filter_map(|widget| widget.downcast().ok())
             .collect();
         assert_eq!(scales.len(), 3);
+
+        // Pick from the photo: a click chooses its colour, a drag does not.
+        let pick = widgets
+            .iter()
+            .find(|widget| widget.has_css_class("mixer-pick"))
+            .and_then(|widget| widget.clone().downcast::<gtk::ToggleButton>().ok())
+            .unwrap();
+        let canvas = editor
+            .picture
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .unwrap();
+        let controllers = canvas.observe_controllers();
+        let pan = (0..controllers.n_items())
+            .filter_map(|i| controllers.item(i).and_downcast::<gtk::GestureDrag>())
+            .find(|drag| {
+                drag.button() == 1 && drag.propagation_phase() == gtk::PropagationPhase::Capture
+            })
+            .unwrap();
+        let press = |part: f64, moved: f64| {
+            let x = f64::from(canvas.width()) / 2.0;
+            let y = f64::from(canvas.height()) * part;
+            pan.emit_by_name::<()>("drag-begin", &[&x, &y]);
+            pan.emit_by_name::<()>("drag-end", &[&moved, &0.0f64]);
+            wait();
+        };
+        let chosen = |class: &str| swatch(class).has_css_class("swatch-selected");
+        press(0.4, 0.0);
+        assert!(chosen("mixer-red"), "not picking yet");
+        pick.set_active(true);
+        press(0.4, 0.0);
+        assert!(chosen("mixer-blue"), "the sky");
+        press(0.6, 40.0);
+        assert!(chosen("mixer-blue"), "a drag pans");
+        press(0.6, 0.0);
+        assert!(chosen("mixer-green"), "the leaves");
+        assert!(pick.is_active(), "stays on for the next colour");
+        (editor.escape_action_handle())();
+        assert!(!pick.is_active(), "Escape ends it");
+
         swatch("mixer-blue").emit_clicked();
         for scale in &scales {
             scale.set_value(-1.0);

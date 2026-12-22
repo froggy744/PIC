@@ -58,7 +58,7 @@ Since v1.0.5 the sliders sit two per row:
 - **Warmth** — cooler blues or golden warmth
 - **Tint** — shift between green and magenta
 
-**Colour Mixer:** pick one of the eight colour buttons, then change only that colour in the photo. A dot marks the colours you have changed.
+**Colour Mixer:** choose one of the eight colours, then change only that colour in the photo. Or click **Pick from photo** and click a colour in the photo; it stays on until you click it again or press Esc, and dragging still moves a zoomed photo. A dot marks the colours you have changed. **Reset oranges** (or the colour you chose) clears that colour, **Reset all** clears every colour.
 - **Hue** — turn it towards its neighbours, for example green towards yellow or aqua
 - **Saturation** — from grey to vivid
 - **Luminance** — darker or brighter, for example a deeper blue sky

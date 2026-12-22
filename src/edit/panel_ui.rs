@@ -48,6 +48,18 @@ fn editor_collapsible_section(
     setting: &'static str,
     heading: &str,
 ) -> gtk::Box {
+    editor_collapsible_section_with(parent, connection, setting, heading, None)
+}
+
+/// [`editor_collapsible_section`] with a mark after its heading and a button
+/// before its arrow. Both also show while the section is closed.
+fn editor_collapsible_section_with(
+    parent: &gtk::Box,
+    connection: &Rc<RefCell<Connection>>,
+    setting: &'static str,
+    heading: &str,
+    extras: Option<(&gtk::Label, &gtk::Button)>,
+) -> gtk::Box {
     let arrow_name = |open: bool| if open { "pan-down-symbolic" } else { "pan-end-symbolic" };
     let open = crate::db::setting(&connection.borrow(), setting)
         .ok()
@@ -57,12 +69,16 @@ fn editor_collapsible_section(
 
     let label = gtk::Label::new(Some(heading));
     label.set_xalign(0.0);
-    label.set_hexpand(true);
     label.add_css_class("editor-section-heading");
     let arrow = gtk::Image::from_icon_name(arrow_name(open));
     arrow.set_pixel_size(14);
+    arrow.set_hexpand(true);
+    arrow.set_halign(gtk::Align::End);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     row.append(&label);
+    if let Some((mark, _)) = extras {
+        row.append(mark);
+    }
     row.append(&arrow);
     let header = gtk::Button::new();
     header.set_child(Some(&row));
@@ -70,7 +86,17 @@ fn editor_collapsible_section(
     header.add_css_class("editor-section-toggle");
     header.update_relation(&[gtk::accessible::Relation::LabelledBy(&[label.upcast_ref()])]);
     header.update_state(&[gtk::accessible::State::Expanded(Some(open))]);
-    parent.append(&header);
+    if let Some((_, action)) = extras {
+        // Above the heading's button, not in it: a button holds no button.
+        action.set_halign(gtk::Align::End);
+        action.set_margin_end(20);
+        let stage = gtk::Overlay::new();
+        stage.set_child(Some(&header));
+        stage.add_overlay(action);
+        parent.append(&stage);
+    } else {
+        parent.append(&header);
+    }
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
     content.set_visible(open);

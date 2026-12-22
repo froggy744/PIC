@@ -114,10 +114,16 @@ pub struct ProxyRequest {
     pub source_long_edge: u32,
 }
 
+enum Job {
+    Frame(ProxyRequest),
+    /// What the colour mixer is given at a point of the photo.
+    Colour(ProxyRequest, (f64, f64), Sender<Option<[f32; 3]>>),
+}
+
 /// Renders on its own thread, newest request first; the thread and its small
 /// copy go when this is dropped.
 struct ProxyWorker {
-    requests: Sender<ProxyRequest>,
+    jobs: Sender<Job>,
     results: Receiver<(ProxyRequest, Option<ProxyFrame>)>,
     wanted: Option<ProxyRequest>,
     busy: bool,
@@ -125,14 +131,23 @@ struct ProxyWorker {
 
 impl ProxyWorker {
     fn spawn() -> Self {
-        let (requests, jobs) = channel::<ProxyRequest>();
+        let (sender, jobs) = channel::<Job>();
         let (done, results) = channel();
         std::thread::spawn(move || {
             let mut proxy = None;
-            while let Ok(mut request) = jobs.recv() {
-                while let Ok(newer) = jobs.try_recv() {
-                    request = newer;
+            while let Ok(job) = jobs.recv() {
+                let mut newest = None;
+                for job in std::iter::once(job).chain(jobs.try_iter()) {
+                    match job {
+                        Job::Frame(request) => newest = Some(request),
+                        Job::Colour(request, at, reply) => {
+                            let _ = reply.send(mixer_input(&request, at, &mut proxy));
+                        }
+                    }
                 }
+                let Some(request) = newest else {
+                    continue;
+                };
                 let frame = render(&request, &mut proxy);
                 if done.send((request, frame)).is_err() {
                     break;
@@ -140,7 +155,7 @@ impl ProxyWorker {
             }
         });
         Self {
-            requests,
+            jobs: sender,
             results,
             wanted: None,
             busy: false,
@@ -149,14 +164,19 @@ impl ProxyWorker {
 
     /// Ask for a frame. Asking again for the same edit does nothing.
     fn request(&mut self, mut request: ProxyRequest) {
-        request.recipe.overlays.clear();
-        request.recipe.text_layers.clear();
-        request.recipe.drawings.clear();
+        without_layers(&mut request.recipe);
         if self.wanted.as_ref() == Some(&request) {
             return;
         }
         self.wanted = Some(request.clone());
-        self.busy = self.requests.send(request).is_ok();
+        self.busy = self.jobs.send(Job::Frame(request)).is_ok();
+    }
+
+    fn colour_at(&self, mut request: ProxyRequest, at: (f64, f64)) -> Receiver<Option<[f32; 3]>> {
+        without_layers(&mut request.recipe);
+        let (reply, colour) = channel();
+        let _ = self.jobs.send(Job::Colour(request, at, reply));
+        colour
     }
 
     /// The newest finished frame, if one finished since the last call.
@@ -174,6 +194,12 @@ impl ProxyWorker {
     fn busy(&self) -> bool {
         self.busy
     }
+}
+
+fn without_layers(recipe: &mut EditRecipe) {
+    recipe.overlays.clear();
+    recipe.text_layers.clear();
+    recipe.drawings.clear();
 }
 
 struct Viewer {
@@ -217,6 +243,33 @@ impl ProxyFeed {
 
     pub fn frame(&self) -> Option<Rc<ProxyFrame>> {
         self.0.frame.borrow().clone()
+    }
+
+    /// Find the colour that the colour mixer is given at a point of the edited
+    /// photo (`0..=1` from its left and top edge) and pass it to `found`. An
+    /// area of a few photo pixels counts as one, as in the histogram. `found`
+    /// does not run if the photo cannot be read or closes first.
+    pub fn colour_at(&self, at: (f64, f64), found: impl FnOnce([f32; 3]) + 'static) {
+        let Some(request) = (self.0.current)() else {
+            return;
+        };
+        let colour = match self.0.worker.borrow().as_ref() {
+            Some(worker) => worker.colour_at(request, at),
+            None => return,
+        };
+        let mut found = Some(found);
+        glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+            match colour.try_recv() {
+                Ok(colour) => {
+                    if let (Some(colour), Some(found)) = (colour, found.take()) {
+                        found(colour);
+                    }
+                    glib::ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            }
+        });
     }
 
     /// Call after an edit, and when a viewer starts looking.
@@ -280,6 +333,34 @@ struct Base {
 
 fn render(request: &ProxyRequest, proxy: &mut Option<Base>) -> Option<ProxyFrame> {
     let started = std::time::Instant::now();
+    let image = render_image(request, proxy)?;
+    let histogram = Histogram::of(&image);
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!(
+            "PIC_EDIT proxy size={}x{} elapsed_ms={:.1}",
+            image.width(),
+            image.height(),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    Some(ProxyFrame { image, histogram })
+}
+
+fn mixer_input(
+    request: &ProxyRequest,
+    (x, y): (f64, f64),
+    proxy: &mut Option<Base>,
+) -> Option<[f32; 3]> {
+    let mut request = request.clone();
+    request.recipe = super::tone::before_mixer(&request.recipe);
+    let image = render_image(&request, proxy)?;
+    let pixel = |at: f64, size: u32| ((at * f64::from(size)) as u32).min(size.saturating_sub(1));
+    let pixel = image.get_pixel_checked(pixel(x, image.width()), pixel(y, image.height()))?;
+    let [r, g, b, _] = pixel.0.map(|level| f32::from(level) / 255.0);
+    Some([r, g, b])
+}
+
+fn render_image(request: &ProxyRequest, proxy: &mut Option<Base>) -> Option<image::RgbaImage> {
     if !proxy
         .as_ref()
         .is_some_and(|proxy| proxy.path == request.path && proxy.raw == request.raw)
@@ -291,7 +372,7 @@ fn render(request: &ProxyRequest, proxy: &mut Option<Base>) -> Option<ProxyFrame
         });
     }
     let base = &proxy.as_ref()?.base;
-    let image = super::render::render_sized(
+    super::render::render_sized(
         base.image.clone(),
         request.rotation,
         &base.display_recipe(&request.recipe),
@@ -300,17 +381,7 @@ fn render(request: &ProxyRequest, proxy: &mut Option<Base>) -> Option<ProxyFrame
             max_edge: 0,
         },
         &mut NoObserver,
-    )?;
-    let histogram = Histogram::of(&image);
-    if std::env::var_os("PICASA_TRACE").is_some() {
-        eprintln!(
-            "PIC_EDIT proxy size={}x{} elapsed_ms={:.1}",
-            image.width(),
-            image.height(),
-            started.elapsed().as_secs_f64() * 1000.0
-        );
-    }
-    Some(ProxyFrame { image, histogram })
+    )
 }
 
 /// The small copy, not yet turned by the library rotation. A RAW slider
@@ -385,6 +456,43 @@ mod tests {
         assert_eq!(histogram.shadows.channels, [true, false, false]);
         let clear = image::RgbaImage::new(4, 4);
         assert_eq!(Histogram::of(&clear).shadows, Clipping::default());
+    }
+
+    /// Every later stage would hide the colour, and the photo is turned: the
+    /// answer is still what the mixer is given at that point on screen.
+    #[test]
+    fn a_picked_point_gives_the_colour_before_the_mixer() {
+        let path = std::env::temp_dir().join(format!("pic-pick-{}.png", std::process::id()));
+        image::RgbImage::from_fn(60, 40, |x, _| {
+            image::Rgb(if x < 30 { [40, 60, 200] } else { [40, 160, 40] })
+        })
+        .save(&path)
+        .unwrap();
+        let mut recipe = EditRecipe {
+            black_white: true,
+            contrast: 1.0,
+            vignette: -1.0,
+            grain: 1.0,
+            clarity: 1.0,
+            dehaze: 1.0,
+            ..EditRecipe::default()
+        };
+        for colour in super::super::colour_mixer::MixerColour::EACH {
+            recipe.mixer.get_mut(colour).saturation = -1.0;
+        }
+        let request = ProxyRequest {
+            path: path.to_string_lossy().into_owned(),
+            rotation: 90,
+            recipe,
+            raw: None,
+            source_long_edge: 60,
+        };
+        let worker = ProxyWorker::spawn();
+        let at = |x, y| worker.colour_at(request.clone(), (x, y)).recv().unwrap();
+        let levels = |colour: Option<[f32; 3]>| colour.unwrap().map(|c| (c * 255.0).round() as u8);
+        assert_eq!(levels(at(0.5, 0.1)), [40, 60, 200], "left is now the top");
+        assert_eq!(levels(at(1.0, 1.0)), [40, 160, 40], "the last pixel");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -22,6 +22,18 @@ pub enum MixerColour {
 }
 
 impl MixerColour {
+    /// The range that changes `rgb` the most, `None` for a grey.
+    pub fn of(rgb: [f32; 3]) -> Option<Self> {
+        let c = rgb.map(|value| value.clamp(0.0, 1.0));
+        let (low, high) = ends(c);
+        let chroma = high - low;
+        if chroma < GREY_CHROMA {
+            return None;
+        }
+        let (range, t) = range_of(hue_of(c, high, chroma));
+        Some(Self::EACH[(range + usize::from(t >= 0.5)) % 8])
+    }
+
     /// In storage and uniform order.
     pub const EACH: [Self; 8] = [
         Self::Red,
@@ -58,6 +70,41 @@ const LUMINANCE_GAIN: f32 = 0.9;
 /// Luminance acts fully from this difference between a pixel's strongest and
 /// weakest colour, and fades towards grey: near-grey noise has a random hue.
 const FULL_CHROMA: f32 = 0.2;
+
+/// [`MixerColour::of`] calls anything closer to grey than this grey: its hue
+/// is mostly noise.
+const GREY_CHROMA: f32 = 0.04;
+
+/// The weakest and the strongest channel.
+fn ends([r, g, b]: [f32; 3]) -> (f32, f32) {
+    (r.min(g).min(b), r.max(g).max(b))
+}
+
+/// Hue in sixths of the wheel, from the strongest and weakest channel.
+fn hue_of([r, g, b]: [f32; 3], high: f32, chroma: f32) -> f32 {
+    let hue = if high == r {
+        (g - b) / chroma
+    } else if high == g {
+        (b - r) / chroma + 2.0
+    } else {
+        (r - g) / chroma + 4.0
+    };
+    if hue < 0.0 {
+        hue + 6.0
+    } else {
+        hue
+    }
+}
+
+/// The centre at or before `hue`, and how far `hue` is towards the next one.
+fn range_of(hue: f32) -> (usize, f32) {
+    let mut range = 0;
+    while range < 7 && hue >= CENTRES[range + 1] {
+        range += 1;
+    }
+    let t = (hue - CENTRES[range]) / (CENTRES[range + 1] - CENTRES[range]);
+    (range, t.clamp(0.0, 1.0))
+}
 
 /// Hue, saturation and luminance of one range, each `-1..=1`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -127,28 +174,13 @@ impl ColourMixer {
     /// One pixel, `0..=1` per channel (values outside are clipped first).
     pub fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
         let c = rgb.map(|value| value.clamp(0.0, 1.0));
-        let [r, g, b] = c;
-        let high = r.max(g).max(b);
-        let low = r.min(g).min(b);
+        let (low, high) = ends(c);
         let chroma = high - low;
         if chroma < 0.0001 {
             return c;
         }
-        let mut hue = if high == r {
-            (g - b) / chroma
-        } else if high == g {
-            (b - r) / chroma + 2.0
-        } else {
-            (r - g) / chroma + 4.0
-        };
-        if hue < 0.0 {
-            hue += 6.0;
-        }
-        let mut range = 0;
-        while range < 7 && hue >= CENTRES[range + 1] {
-            range += 1;
-        }
-        let t = ((hue - CENTRES[range]) / (CENTRES[range + 1] - CENTRES[range])).clamp(0.0, 1.0);
+        let mut hue = hue_of(c, high, chroma);
+        let (range, t) = range_of(hue);
         let t = t * t * (3.0 - 2.0 * t);
         let (from, to) = (self.0[range].values(), self.0[(range + 1) % 8].values());
         let [turn, saturation, luminance] =
@@ -284,6 +316,16 @@ mod tests {
             assert_eq!(all.apply([0.4; 3]), [0.4; 3]);
         }
         assert!(close(ColourMixer::default().apply(SKY), SKY));
+    }
+
+    #[test]
+    fn a_picked_colour_names_the_range_that_changes_it() {
+        assert_eq!(MixerColour::of(SKY), Some(MixerColour::Blue));
+        assert_eq!(MixerColour::of(LEAF), Some(MixerColour::Green));
+        // Skin, and a red on the magenta side of the wheel's start.
+        assert_eq!(MixerColour::of([0.8, 0.6, 0.45]), Some(MixerColour::Orange));
+        assert_eq!(MixerColour::of([0.8, 0.1, 0.15]), Some(MixerColour::Red));
+        assert_eq!(MixerColour::of([0.5, 0.51, 0.52]), None, "grey");
     }
 
     #[test]

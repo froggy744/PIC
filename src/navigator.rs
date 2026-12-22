@@ -16,6 +16,7 @@ use gtk4::prelude::*;
 const MAX_SIZE: (f64, f64) = (180.0, 140.0);
 const MARGIN: i32 = 18;
 pub const CSS_CLASS: &str = "photo-navigator";
+const FADED_CLASS: &str = "faded";
 
 /// Where the canvas view lies along one axis, as `(start, length)` fractions
 /// of the photo.
@@ -41,19 +42,11 @@ fn view_of(scroll: &gtk::ScrolledWindow) -> (f64, f64, f64, f64) {
     (x, y, width, height)
 }
 
-/// The navigator sits at the bottom right and steps to the top right when
-/// the view reaches the photo's bottom right corner, so it never hides a part
-/// of the photo for good.
-fn sits_at_top(at_top: bool, (x, y, width, height): (f64, f64, f64, f64)) -> bool {
+/// The view reaches the photo's bottom right corner, which the navigator lies
+/// over: it stays where it is and lets the photo show through.
+fn covers_corner((x, y, width, height): (f64, f64, f64, f64)) -> bool {
     const NEAR: f64 = 0.02;
-    let right = x + width > 1.0 - NEAR;
-    let bottom = y + height > 1.0 - NEAR;
-    let top = y < NEAR;
-    match (right, top, bottom) {
-        (true, false, true) => true,
-        (true, true, false) => false,
-        _ => at_top,
-    }
+    x + width > 1.0 - NEAR && y + height > 1.0 - NEAR
 }
 
 #[derive(Clone)]
@@ -224,19 +217,10 @@ impl Navigator {
         }
         if let Some(scroll) = inner.scroll.upgrade().filter(|_| shown) {
             if !inner.dragging.get() {
-                let at_top = inner.widget.valign() == gtk::Align::Start;
-                let top = sits_at_top(at_top, view_of(&scroll));
-                if top != at_top {
-                    inner.widget.set_valign(if top {
-                        gtk::Align::Start
-                    } else {
-                        gtk::Align::End
-                    });
-                    // The canvas places its children: without this the move
-                    // waits for its next layout.
-                    if let Some(canvas) = inner.widget.parent() {
-                        canvas.queue_allocate();
-                    }
+                if covers_corner(view_of(&scroll)) {
+                    inner.widget.add_css_class(FADED_CLASS);
+                } else {
+                    inner.widget.remove_css_class(FADED_CLASS);
                 }
             }
             inner.frame.queue_draw();
@@ -359,11 +343,10 @@ mod tests {
     }
 
     #[test]
-    fn it_leaves_the_corner_it_would_hide_and_comes_back() {
-        assert!(!sits_at_top(false, (0.4, 0.4, 0.2, 0.2)));
-        assert!(sits_at_top(false, (0.8, 0.8, 0.2, 0.2)));
-        assert!(sits_at_top(true, (0.4, 0.4, 0.2, 0.2)), "stays");
-        assert!(!sits_at_top(true, (0.8, 0.0, 0.2, 0.2)));
-        assert!(!sits_at_top(false, (0.8, 0.0, 0.2, 1.0)), "full height");
+    fn it_fades_only_over_the_corner_it_covers() {
+        assert!(!covers_corner((0.4, 0.4, 0.2, 0.2)));
+        assert!(covers_corner((0.8, 0.8, 0.2, 0.2)));
+        assert!(!covers_corner((0.8, 0.0, 0.2, 0.2)), "top right");
+        assert!(!covers_corner((0.0, 0.8, 0.2, 0.2)), "bottom left");
     }
 }

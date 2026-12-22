@@ -67,6 +67,8 @@ Since v1.0.5 the sliders sit two per row:
 
 Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign. **Reset adjustments** returns every Tools slider and the tone curves to neutral in one undo step and leaves filters, crop and layers alone. **Straighten** is on the Crop tab.
 
+Drag the divider beside the panel to make it narrower: the sliders then go under each other. Click a section heading (**Light**, **Colour**, **Detail & Effects**, **Curve**) to hide or show that section; PIC remembers your choice.
+
 **Tone Curve and histogram:** below **Reset adjustments**, a graph shows the histogram of your photo with its edits (red, green and blue) and the tone curve over it. Shadows are on the left, highlights on the right.
 - **Drag** anywhere to bend the curve there: up is brighter, down is darker. Drag a point to move it, or an end to set the black or white point.
 - **RGB, R, G, B** choose what the curve changes: all colours together, or only red, green or blue. A colour shows only its own histogram.

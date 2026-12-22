@@ -39,6 +39,61 @@ fn editor_section(parent: &gtk::Box, heading: &str) -> gtk::Box {
     section
 }
 
+/// A section whose heading opens and closes it, with the sidebar's arrow.
+/// The choice is saved under `setting`, so it holds for the next photo too.
+/// Returns the box for its controls.
+fn editor_collapsible_section(
+    parent: &gtk::Box,
+    connection: &Rc<RefCell<Connection>>,
+    setting: &'static str,
+    heading: &str,
+) -> gtk::Box {
+    let arrow_name = |open: bool| if open { "pan-down-symbolic" } else { "pan-end-symbolic" };
+    let open = crate::db::setting(&connection.borrow(), setting)
+        .ok()
+        .flatten()
+        .as_deref()
+        != Some("closed");
+
+    let label = gtk::Label::new(Some(heading));
+    label.set_xalign(0.0);
+    label.set_hexpand(true);
+    label.add_css_class("editor-section-heading");
+    let arrow = gtk::Image::from_icon_name(arrow_name(open));
+    arrow.set_pixel_size(14);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row.append(&label);
+    row.append(&arrow);
+    let header = gtk::Button::new();
+    header.set_child(Some(&row));
+    header.add_css_class("flat");
+    header.add_css_class("editor-section-toggle");
+    header.update_relation(&[gtk::accessible::Relation::LabelledBy(&[label.upcast_ref()])]);
+    header.update_state(&[gtk::accessible::State::Expanded(Some(open))]);
+    parent.append(&header);
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    content.set_visible(open);
+    parent.append(&content);
+
+    let connection = connection.clone();
+    let content_for_click = content.downgrade();
+    header.connect_clicked(move |header| {
+        let Some(content) = content_for_click.upgrade() else {
+            return;
+        };
+        let open = !content.get_visible();
+        content.set_visible(open);
+        arrow.set_icon_name(Some(arrow_name(open)));
+        header.update_state(&[gtk::accessible::State::Expanded(Some(open))]);
+        let value = if open { "open" } else { "closed" };
+        if let Err(error) = crate::db::set_setting(&connection.borrow(), setting, value) {
+            eprintln!("PIC_EDIT could not save {setting}: {error}");
+        }
+    });
+    content
+}
+
 /// Flat toggle used for tool and formatting choices.
 fn editor_tool_button(icon: &impl IsA<gtk::Widget>, label: &str) -> gtk::ToggleButton {
     let button = gtk::ToggleButton::new();

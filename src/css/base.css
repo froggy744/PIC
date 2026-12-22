@@ -10,6 +10,11 @@
     .edit-adjustment-row { margin-bottom: 3px; }
     .edit-adjustment-value { font-variant-numeric: tabular-nums; min-width: 42px; }
     .edit-adjustment-scale { min-width: 0; margin-top: -2px; }
+    /* Editor slider handles: round, with a soft shadow. libadwaita draws a
+       hard outline, and a pointed handle on a slider with a centre mark.
+       Here, below the themes, so a theme with its own handle keeps it. */
+    .pic-editor-panel scale > trough > slider { border-radius: 50%; transform: none; box-shadow: 0 1px 3px alpha(black, 0.35); }
+    .pic-editor-panel scale:focus-visible > trough > slider { box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.55), 0 1px 3px alpha(black, 0.35); }
     .edit-preview, .edit-canvas-stage { background: @window_bg_color; border: 0; border-radius: 0; box-shadow: none; }
     .thumbnail-filename { font-size: 11px; }
     .edit-canvas-stage, .edit-canvas-stage viewport { background: transparent; }

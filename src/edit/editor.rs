@@ -764,6 +764,16 @@ pub fn build(
     tools_scroll.set_halign(gtk::Align::Fill);
     tools_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     tools_scroll.set_child(Some(&tools_box));
+    // Below this panel width the paired Tools sliders go under each other
+    // (each pair adds its setter below). `sp`: larger text stacks sooner.
+    let tools_page = adw::BreakpointBin::new();
+    tools_page.set_size_request(1, 1);
+    tools_page.set_child(Some(&tools_scroll));
+    let narrow_tools = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        335.0,
+        adw::LengthUnit::Sp,
+    ));
     let filters_scroll = gtk::ScrolledWindow::new();
     filters_scroll.set_hexpand(true);
     filters_scroll.set_halign(gtk::Align::Fill);
@@ -833,13 +843,13 @@ pub fn build(
     // must not impose their minimum width on the visible Tools page.
     panel_stack.set_hhomogeneous(false);
     panel_stack.add_css_class("edit-panel-pages");
-    panel_stack.add_named(&tools_scroll, Some("tools"));
+    panel_stack.add_named(&tools_page, Some("tools"));
     panel_stack.add_named(&filters_scroll, Some("filters"));
     panel_stack.add_named(&crop_scroll, Some("crop"));
     panel_stack.add_named(&overlays_scroll, Some("overlays"));
     panel_stack.add_named(&text_scroll, Some("text"));
     panel_stack.add_named(&draw_scroll, Some("draw"));
-    panel_stack.set_visible_child(&tools_scroll);
+    panel_stack.set_visible_child(&tools_page);
     sidebar.append(&panel_stack);
     body.set_start_child(Some(&sidebar));
 
@@ -1536,10 +1546,17 @@ pub fn build(
     apply_crop_button.add_css_class("crop-apply-button");
     editor_action_row(&crop_box, &[&reset_crop, &apply_crop_button]);
 
-    // Sliders sit two per row; a single slider spans the full width.
+    // Sliders sit two per row, or under each other in a narrow panel; a
+    // single slider spans the full width.
     let slider_pair = |parent: &gtk::Box| {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         row.set_homogeneous(true);
+        narrow_tools.add_setter(
+            &row,
+            "orientation",
+            Some(&gtk::Orientation::Vertical.to_value()),
+        );
+        narrow_tools.add_setter(&row, "spacing", Some(&8.to_value()));
         parent.append(&row);
         row
     };
@@ -1556,9 +1573,8 @@ pub fn build(
     use_current_raw_row.set_visible(false);
     tools_box.append(&use_current_raw_row);
 
-    editor_section_heading(&tools_box, "LIGHT");
-    let light_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    tools_box.append(&light_box);
+    let light_box =
+        editor_collapsible_section(&tools_box, &connection, "editor-section-light", "LIGHT");
 
     let row = slider_pair(&light_box);
     let exposure = add_slider(&row, "Exposure", -2.0, 2.0, 0.05, 2);
@@ -1574,9 +1590,8 @@ pub fn build(
     let fill_light = add_slider(&light_box, "Fill Light", -1.0, 1.0, 0.02, 2);
     editor_section_divider(&tools_box);
 
-    editor_section_heading(&tools_box, "COLOUR");
-    let colour_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    tools_box.append(&colour_box);
+    let colour_box =
+        editor_collapsible_section(&tools_box, &connection, "editor-section-colour", "COLOUR");
 
     let row = slider_pair(&colour_box);
     let saturation = add_slider(&row, "Saturation", -1.0, 1.0, 0.02, 2);
@@ -1588,9 +1603,12 @@ pub fn build(
     tint.set_tooltip_text(Some("Green–magenta balance"));
     editor_section_divider(&tools_box);
 
-    editor_section_heading(&tools_box, "DETAIL & EFFECTS");
-    let detail_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    tools_box.append(&detail_box);
+    let detail_box = editor_collapsible_section(
+        &tools_box,
+        &connection,
+        "editor-section-detail",
+        "DETAIL & EFFECTS",
+    );
 
     let row = slider_pair(&detail_box);
     let sharpen = add_slider(&row, "Sharpen", 0.0, 1.0, 0.02, 2);
@@ -1603,6 +1621,7 @@ pub fn build(
     vignette.set_tooltip_text(Some(
         "Left lightens, right darkens",
     ));
+    tools_page.add_breakpoint(narrow_tools);
     let reset_adjustments = gtk::Button::with_label("Reset adjustments");
     reset_adjustments.set_tooltip_text(Some(
         "Reset sliders and curves",
@@ -4768,6 +4787,95 @@ mod panel_tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    #[ignore = "requires a display"]
+    fn narrow_tools_panel_stacks_sliders_and_sections_stay_closed() {
+        adw::init().unwrap();
+        crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(crate::db::SCHEMA).unwrap();
+        let connection = Rc::new(RefCell::new(connection));
+        let window = gtk::Window::new();
+        window.set_default_size(1300, 1000);
+        let open_editor = || {
+            let photo: crate::photo_object::PhotoObject = glib::Object::new();
+            let editor = build(
+                &window,
+                connection.clone(),
+                photo,
+                Rc::new(|| {}),
+                Rc::new(|_| {}),
+                Rc::new(|_| {}),
+            );
+            window.set_child(Some(&editor.root));
+            window.present();
+            editor
+        };
+        let label = |editor: &EditEditor, text: &str| {
+            descendants(&editor.root)
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+                .find(|label| label.text() == text)
+                .unwrap_or_else(|| panic!("no label {text}"))
+        };
+        let place = |editor: &EditEditor, text: &str| {
+            let at = label(editor, text)
+                .compute_point(&editor.panes, &gtk::graphene::Point::new(0.0, 0.0))
+                .unwrap();
+            (at.x(), at.y())
+        };
+        let settle_at = |editor: &EditEditor, width: i32| {
+            editor.panes.set_position(width);
+            for _ in 0..10 {
+                settle_gtk();
+            }
+        };
+
+        let editor = open_editor();
+        settle_at(&editor, 360);
+        let (exposure, contrast) = (place(&editor, "Exposure"), place(&editor, "Contrast"));
+        assert_eq!(exposure.1, contrast.1, "side by side at the default width");
+        assert!(contrast.0 > exposure.0);
+
+        settle_at(&editor, 100); // the divider stops at the narrowest panel
+        let (exposure, contrast) = (place(&editor, "Exposure"), place(&editor, "Contrast"));
+        assert_eq!(exposure.0, contrast.0, "under each other when narrow");
+        assert!(contrast.1 > exposure.1);
+        for text in ["LIGHT", "Exposure", "CURVE"] {
+            assert!(place(&editor, text).0 >= 16.0, "{text} is cut off");
+        }
+        let panel_width = editor.panes.position() as f32;
+        for class in ["editor-curve-graph", "editor-curve-channel", "editor-heading-action"] {
+            for widget in descendants(&editor.root)
+                .into_iter()
+                .filter(|widget| widget.has_css_class(class) && widget.is_mapped())
+            {
+                let bounds = widget.compute_bounds(&editor.panes).unwrap();
+                assert!(
+                    bounds.x() >= 15.0 && bounds.x() + bounds.width() <= panel_width - 15.0,
+                    "{class} does not fit {panel_width}: {bounds:?}"
+                );
+            }
+        }
+
+        settle_at(&editor, 360);
+        assert_eq!(place(&editor, "Exposure").1, place(&editor, "Contrast").1);
+
+        label(&editor, "LIGHT")
+            .ancestor(gtk::Button::static_type())
+            .and_downcast::<gtk::Button>()
+            .unwrap()
+            .emit_clicked();
+        settle_gtk();
+        assert!(!label(&editor, "Exposure").is_mapped());
+        assert!(label(&editor, "Saturation").is_mapped());
+
+        let next = open_editor();
+        settle_at(&next, 360);
+        assert!(!label(&next, "Exposure").is_mapped(), "remembered");
+        assert!(label(&next, "Saturation").is_mapped());
     }
 
     #[test]

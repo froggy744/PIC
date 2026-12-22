@@ -207,7 +207,7 @@
 | `overlays.rs` | 1081 | Overlay loading and compositing: `overlay_file` draws the original while readable, else the copy; decode/scale caches keyed by file identity, so an edited original is decoded anew. `PreparedOverlay` validation. |
 | `overlay_store.rs` | 628 | **Overlay store**: `import` (copy a chosen image), `CopyPass::refresh` (copies follow originals; link-only and legacy-cache recipes gain a managed copy), `copy_library_overlays` (startup and library switch, no History event), `remove_unused_copies` (Settings > Clean Overlays; checks every known library, removes nothing if one is unreadable). Trace `PIC_OVERLAY_TRACE=1`. |
 | `filters.rs` | 968 | `FilterPreset` enum + CPU filter implementations. |
-| `panel_ui.rs` | 240 | Shared inspector panel components (section heading/divider, equal-width button group, colour palette, side-by-side slider columns, offset row and position buttons, bottom action row, destructive button) used by Draw, Text and Overlays; styled in `src/css/edit_mode.css` under `.pic-editor-panel`. |
+| `panel_ui.rs` | 240 | Shared inspector panel components (section heading/divider, collapsible Tools section `editor_collapsible_section` with its saved `editor-section-*` setting, equal-width button group, colour palette, side-by-side slider columns, offset row and position buttons, bottom action row, destructive button) used by Draw, Text and Overlays; styled in `src/css/edit_mode.css` under `.pic-editor-panel`. |
 | `draw_ui.rs` | 1125 | Drawing tools panel UI. |
 | `text_ui.rs` | 931 | Text layer panel UI (position grid, fonts). |
 | `auto_develop.rs` | 668 | Auto-correct: region analysis, challenge scoring, auto plan. |

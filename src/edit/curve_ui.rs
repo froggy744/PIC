@@ -138,18 +138,23 @@ fn curve_panel(
     options.set_icon_name("view-more-symbolic");
     options.set_tooltip_text(Some("Graph options"));
     options.update_property(&[gtk::accessible::Property::Label("Graph options")]);
-    editor_heading_with_actions(
-        &section,
-        "CURVE",
-        &[
-            channels[0].upcast_ref(),
-            channels[1].upcast_ref(),
-            channels[2].upcast_ref(),
-            channels[3].upcast_ref(),
-            reset.upcast_ref(),
-            options.upcast_ref(),
-        ],
-    );
+    let content =
+        editor_collapsible_section(&section, &connection, "editor-section-curve", "CURVE");
+    // A row of their own: beside the heading they were wider than the
+    // narrowest panel, which cut off the left side of the whole Tools page.
+    let actions_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    for action in channels
+        .iter()
+        .map(|button| button.upcast_ref::<gtk::Widget>())
+        .chain([reset.upcast_ref(), options.upcast_ref()])
+    {
+        editor_neutral_button(action);
+        action.add_css_class("editor-heading-action");
+        actions_row.append(action);
+    }
+    reset.set_hexpand(true);
+    reset.set_halign(gtk::Align::End);
+    content.append(&actions_row);
     let graph = gtk::DrawingArea::new();
     graph.add_css_class("editor-curve-graph");
     graph.set_content_height(CURVE_GRAPH_HEIGHT);
@@ -157,7 +162,7 @@ fn curve_panel(
     graph.set_focusable(true);
     graph.set_tooltip_text(Some("Drag to bend. Double-click a point to remove."));
     graph.update_property(&[gtk::accessible::Property::Label("Tone curve")]);
-    section.append(&graph);
+    content.append(&graph);
     editor_section_divider(&section);
     let divider_below = section.last_child().expect("divider below the graph");
     parent.append(&section);
@@ -644,7 +649,11 @@ mod curve_panel_tests {
 
         let section = parent.last_child().unwrap();
         assert_ne!(section, *sliders.upcast_ref::<gtk::Widget>());
-        let mut child = section.first_child();
+        let content = section
+            .first_child()
+            .and_then(|heading| heading.next_sibling())
+            .expect("the section's controls");
+        let mut child = content.first_child();
         let area = loop {
             let widget = child.expect("the graph");
             if let Ok(area) = widget.clone().downcast::<gtk::DrawingArea>() {
@@ -652,13 +661,12 @@ mod curve_panel_tests {
             }
             child = widget.next_sibling();
         };
-        let blue = section
-            .first_child()
-            .and_then(|heading| {
-                std::iter::successors(heading.first_child(), |widget| widget.next_sibling())
-                    .filter_map(|widget| widget.downcast::<gtk::ToggleButton>().ok())
-                    .find(|button| button.label().as_deref() == Some("B"))
+        let blue = std::iter::successors(content.first_child(), |widget| widget.next_sibling())
+            .flat_map(|row| {
+                std::iter::successors(row.first_child(), |widget| widget.next_sibling())
             })
+            .filter_map(|widget| widget.downcast::<gtk::ToggleButton>().ok())
+            .find(|button| button.label().as_deref() == Some("B"))
             .expect("the blue button");
         blue.set_active(true);
         let drag = (0..)

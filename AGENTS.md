@@ -10,17 +10,17 @@ All facts below were verified from `Cargo.toml`, `build.rs`, `.cargo/config.toml
 
 - Linker is forced to `clang` + **mold** by `.cargo/config.toml`; builds fail without both installed.
 - `build.rs` **requires** `libsmbclient-dev` and `libnfs-dev` (it `pkg_config::probe`s them and panics otherwise). `turbojpeg` additionally needs `cmake` and `nasm`. Full dependency list: the `apt-get install` step in `.github/workflows/`.
-- `build.rs` compiles `native/private_smb.c` + `native/private_nfs.c` into a static lib linked with `-Wl,--exclude-libs,ALL` so static TurboJPEG symbols cannot override GTK's shared JPEG ABI. Do not "fix" this by exporting those symbols; `appimage-release.yml` greps for exactly that regression (`jpeg_*` symbols) and also enforces a GLIBC ceiling (≤ 2.39).
+- `build.rs` compiles `native/private_smb.c` + `native/private_nfs.c` into a static lib linked with `-Wl,--exclude-libs,ALL` so static TurboJPEG symbols cannot override GTK's shared JPEG ABI. Do not "fix" this by exporting those symbols; `scripts/check-appimage.sh` (rules in `scripts/appimage-bundle-rules`, run by `appimage-release.yml`) fails on exactly that regression (`jpeg_*` symbols) and enforces a GLIBC ceiling (≤ 2.39).
 - `build.rs` stages `themes/` and `images/` into the profile dir (`target/debug`) after every build; the app resolves these relative to the working directory (`resolve_runtime_dir` in `src/css/mod.rs`), so **always run from the repository root**.
 - `dev` profile is already tuned (`opt-level=1` for the crate, `opt-level=3` for all dependencies). Do not add ad-hoc optimization flags.
 
 ## Commands
 
 - Compile check: `cargo check` (CI uses `cargo check --locked`).
-- Full test suite: `cargo test --locked -- --test-threads=1`. `--test-threads=1` is **mandatory**: the ~1,400 inline unit tests share GTK/GLib globals.
+- Full test suite: `cargo test --locked -- --test-threads=1`. `--test-threads=1` is **mandatory**: the ~1,900 inline unit tests (about 360 of them `#[ignore]`d) share GTK/GLib globals.
 - Single module: `cargo test --locked edit::render::tests -- --test-threads=1`.
 - Single test: `cargo test --locked -- --test-threads=1 <exact_test_name>`.
-- Format check: `cargo fmt --all -- --check`.
+- Format check: `cargo fmt --all -- --check` (17 older files differ; known). Never run `cargo fmt` without `--check`: it rewrites those too. Format only your own files: `rustfmt --edition 2021 --config skip_children=true <files>`.
 - Manual GUI run: `cargo run` from the repo root.
 - Presentation-owner guard: `scripts/check-presentation-owners.sh` (no build needed; `--self-test` proves its rules). Run it after changing sidebar, Properties, InfoBar, front-surface, zoom slider or window session (`src/window/session_state.rs`) wiring.
 
@@ -41,7 +41,7 @@ Opt-in environment variables read at runtime. Never remove them. `PICASA_TRACE` 
 
 ## Architecture
 
-- Single entrypoint `src/main.rs` (~300 lines) declaring every module; feature areas are directories: `edit/`, `develop/`, `grid/`, `lightbox/`, `thumbnail/`, `db/`, `collage/`, `window/`, `scanner/`, `screensaver/`, `css/`, `settings/`, `source/`, `albums/`, `library_home/`, `platform/`.
+- Single entrypoint `src/main.rs` (~350 lines) declaring every module; feature areas are directories: `edit/`, `develop/`, `grid/`, `lightbox/`, `thumbnail/`, `db/`, `collage/`, `window/`, `scanner/`, `screensaver/`, `sidebar/`, `css/`, `settings/`, `source/`, `albums/`, `library_home/`, `platform/`.
 - Module layout is mixed and **intentional**: `db`, `grid`, `lightbox`, `thumbnail` use `<name>.rs` + sibling `<name>/` directory; `edit` and `collage` use `<name>/mod.rs`. Match the style you are already in; never convert one style to the other.
 - **`edit::render::apply_recipe` (`src/edit/render.rs`) is the single rendering chokepoint.** Thumbnails, lightbox, main viewer, export, print, collage, and filter preview tiles all flow through it, so an edit appears identically everywhere. The editor's live preview deliberately skips the overlay step and draws on a canvas layer. Add rendering here, not in a caller.
 - **`db::album_membership` (`src/db/albums.rs`) is the single album membership predicate.** Manual albums read `album_photos`; Smart Albums (`albums.rules` JSON, `filters::AlbumRules`) reuse the metadata filter predicate. Every album photo or count query goes through it. Smart Albums are read-only photo sources: list destinations with `db::manual_albums`. See `docs/metadata-filters.md`.
@@ -72,5 +72,5 @@ dependencies and relevant tests.
 Treat the index as a navigation guide, not as the
 source of truth. Verify against current source code.
 
-Architecture refactors (deepening candidates) and the open review bugs: `docs/architecture/STATUS.md` is the status tracker. Finished candidates and their write-ups are archived in `docs/architecture/STATUS-completed.md` (about 1,750 lines): never read it whole; `grep -n` for the candidate number or topic and read only that section. Read it before proposing or continuing a candidate or fixing a listed bug, and update it when a candidate starts or merges or a bug is fixed.
+Architecture refactors (deepening candidates) and the open review bugs: `docs/architecture/STATUS.md` is the status tracker. Finished candidates and their write-ups are archived in `docs/architecture/STATUS-completed.md` (over 2,000 lines): never read it whole; `grep -n` for the candidate number or topic and read only that section. Read it before proposing or continuing a candidate or fixing a listed bug, and update it when a candidate starts or merges or a bug is fixed.
 

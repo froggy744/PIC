@@ -26,7 +26,14 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 ## State (2026-12-22)
 
 - **v1.0.8 released 2026-12-20** (tag on `61e52df2`). `main` carries the development version 1.0.8.1 (`1.0.8+1` in Cargo), so test packages install over 1.0.8 and 1.0.9 installs over them.
-- **On `main` for the release after v1.0.8** (write-ups in [`STATUS-completed.md`](STATUS-completed.md), "On `main` after v1.0.8"): the update notice at the bell (2026-12-20), the new RAW Auto with **Auto strength** (2026-12-21, `3791bece`; owner tried it: good), and Original view with side by side in Edit, the Compare zoom fix and the RAW loading circle (2026-12-21, `f2528769`..`b99527b8`; owner tried the first three), the loading dots and the calmer Compare bar (2026-12-21, `c37ffcdd`..`6501eadb`), the photostrip in the viewer, Compare and Edit with the filter panel fixes (#312, #314, #315; 2026-12-21 to 22, `674198a3`..`441c58b1`), and the new keyboard shortcuts (#316; 2026-12-22, `27466042`).
+- **On `main` for the release after v1.0.8** (write-ups in [`STATUS-completed.md`](STATUS-completed.md) under "On `main` after v1.0.8"):
+  - Update notice at the bell (2026-12-20).
+  - New RAW Auto with **Auto strength** (`3791bece`; owner tried it: good).
+  - Original view and side by side in Edit, Compare zoom fix, offline photo fix (`f2528769`..`b99527b8`).
+  - Loading dots and the calmer Compare bar (`c37ffcdd`..`6501eadb`).
+  - Photostrip in the viewer, Compare and Edit, with the filter panel fixes (#312, #314, #315; `674198a3`..`441c58b1`); it slides and glides since `502e4dcb` (owner tried it).
+  - Keyboard shortcuts (#316; `27466042`).
+  - Navigator stays at the bottom right and fades over the photo's corner (`c4770545`).
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
 - **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for. Lifted once for the new RAW Auto; back in force since its merge.
 
@@ -37,7 +44,7 @@ None is started unless its row says so; each waits for the owner to ask for it b
 | # | Candidate | Strength | State | Owning modules |
 |---|---|---|---|---|
 | 30 | Lightbox zoom shows the NEF sensor develop | Worth exploring | saved for later (2026-11-27) | `src/thumbnail/viewer.rs` (`decode_local_raw_for_viewer`, `viewer_nef_source_cache_lookup`), `src/lightbox/render.rs` (`viewer_zoom_decode_target`) |
-| 34 | Export run returns a typed outcome | Strong | parked 2026-11-28 (Friday's render pipeline export work covers most of it) | `src/window/build.rs:4120-4560`, `src/edit/export_batch.rs` |
+| 34 | Export run returns a typed outcome | Strong | parked 2026-11-28 (Friday's render pipeline export work covers most of it) | `src/window/build.rs` (single-photo export), `src/edit/export_batch.rs` |
 | 35 | Layer placement shared by Text and Overlays (after 32) | Worth exploring | parked 2026-11-28 | `src/edit/overlays_ui.rs`, `text_ui.rs`, `model.rs` |
 | 36 | RAW decode plan for the viewer (with 30) | Worth exploring | parked 2026-11-28 | `src/thumbnail/viewer.rs`, `src/lightbox/render.rs` |
 | 37 | Photo file operations return a Photo change | Worth exploring | small fix merged (fast-forward of `fix/remove-from-library-photo-change`, `e03f5c50`); the operations module parked | `src/window/photo_actions.rs`, `src/window/availability.rs` |
@@ -61,7 +68,7 @@ None is started unless its row says so; each waits for the owner to ask for it b
 | 82 | Album appearance preferences beside `albums/` instead of in Settings | Speculative | parked indefinitely (owner, 2026-12-12): insufficient architectural benefit | `src/settings.rs`, `src/albums/` |
 | 83 | RAW compatibility: Nikon High Efficiency★ NEF (Z5 II) develops under Scene2 instead of falling back to the camera JPEG | Worth exploring | parked 2026-12-13; found by RAW Stage 1.6 (12 owner portraits unusable for validation); outside Stage 1.6 scope | `third-party/rawler/src/decoders/nef*`, `src/thumbnail/raw_source.rs` |
 | 88 | Album edits go through one command (each call site repeats DB, viewer close, gallery remove, albums edited) | Worth exploring | parked 2026-12-13 | `src/window/photo_actions.rs`, `src/window/albums.rs`, `src/library_home/scrapbook*` |
-| 89 | Photo capabilities learn the read-only network original (a third photo kind; the menu checks only the clicked photo, so Delete is offered for a mixed local/network selection; since 2026-12-19 the photos that cannot be trashed are named and the rest go) | Worth exploring | parked 2026-12-13; keep it to the capability table (overlaps parked 81) | `src/window/photo_capabilities.rs`, `src/window/photo_actions.rs` (`show_photo_context_menu`) |
+| 89 | Photo capabilities learn the read-only network original (a third photo kind; the menu checks only the clicked photo, so Delete is offered for a mixed local/network selection; since 2026-12-19 the photos that cannot be trashed are named and the rest go) | Worth exploring | parked 2026-12-13; keep it to the capability table (overlaps parked 81) | `src/photo_capabilities.rs`, `src/window/photo_actions.rs` (`show_photo_context_menu`) |
 | 90 | Zoom slider input through `zoom_slider`: one pure request function and reset-click rule instead of two copies of the front-surface dispatch in `build()` | Worth exploring | parked 2026-12-13 | `src/window/zoom_slider.rs`, `src/window/zoom_slider_widgets.rs`, `src/window/build.rs` (value-changed, centre-click reset) |
 | 91 | Properties inspector content leaves `photo_actions.rs` (move only, ~1,150 lines, plus a pure EXIF formatter) | Speculative | parked 2026-12-13 | `src/window/photo_actions.rs` → `src/window/properties_content.rs` |
 | 92 | Contact sheet (owner feature request): captioned grid of photos over several pages, built on Print | Worth exploring | saved for later 2026-12-14; three open decisions in the write-up | new `src/contact_sheet/`, `src/window/print.rs` (page setup, preview), `src/collage/tile_plan.rs` + `render.rs` (border and gap), `src/infobar.rs` |
@@ -70,6 +77,7 @@ None is started unless its row says so; each waits for the owner to ask for it b
 
 - **Updates (#309):** the notice is confirmed in the AppImage (test builds) and the `.rpm` (owner, 2026-12-20). Untested: AppManager, and the notice in the Flatpak, `.deb` and Arch packages. Test packages of an unreleased version must not use the coming release's number: `1.0.8-alpha` was packaged as `1.0.8-1`, so the real 1.0.8 did not count as newer.
 - **Original view and side by side (2026-12-21):** not checked: a RAW still on the old Legacy1 process. A click on Original while a large RAW is still loading does nothing.
+- **Navigator (2026-12-22):** the owner has not yet said whether the fade (25 %) looks right.
 - **Offline photos (2026-12-21):** the reconnect fix (`b99527b8`) is covered by display tests, not by unplugging a real drive or share.
 - **RAW Auto:** only fix reported problems. Not measured: drag smoothness on the owner's screen, a 50-photo batch, night photos. Known: some indoor faces slightly too bright, noise in lifted very dark photos. Later, on request: richer skin, brighter greens. Details in [`RAW-AUTO.md`](../../scripts/raw-fixtures/RAW-AUTO.md).
 - **RAW (#282), open limitations** (debug build, 24 MP Z 5 NEF unless noted):
@@ -120,5 +128,5 @@ Display tests that fail on `main`:
 Other checks:
 
 - `PIC_GUI_SUITE=browse-navigation scripts/test-gui.sh`: 5 of 16 checks fail (2026-12-10): Browse folder Home/End and Ctrl+Up/Down, Page Up/Down across folders, Photo Wall and Masonry folder Page Up/Down, Grid folder view switch (`saved=missing`). The owner checked this browsing by hand and it works; closed.
-- `cargo fmt --all -- --check` reports differences in 14 older files (2026-12-20). Keep new code formatted; do not reformat those files in passing.
+- `cargo fmt --all -- --check` reports differences in 17 older files (2026-12-22). Keep new code formatted; do not reformat those files in passing.
 - Runtime noise, not bugs: transient `canvas=0x0` during collage init; obsolete lightbox decodes cancelled during fast scroll; RADV "not conformant" Vulkan warning on Fedora/AMD; build warnings from deprecated GTK APIs; `grep: libpcre2-8.so.0: no version information available` when the AppImage is started from a terminal.

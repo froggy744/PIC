@@ -1,12 +1,24 @@
 # Architecture review history (completed)
 
-Archived from [`STATUS.md`](STATUS.md) on 2026-12-09: the historical record of review decisions, rounds one to seventeen, owner requests and fixes, newest first. It holds merged candidates with their decisions, stages and verification, and also the write-ups of parked and rejected candidates, as recorded at the time. Open and parked work is tracked in [`STATUS.md`](STATUS.md). States in the table below were brought up to date on 2026-12-09; the sections keep the wording of their day (so a section may still say "not merged" for work merged later).
+The history behind [`STATUS.md`](STATUS.md), which tracks open and parked work: review decisions of rounds one to seventeen, owner requests and fixes. It also holds the write-ups of parked and rejected candidates. Newest first down to round nine; older rounds follow in no strict order. Sections keep the wording of their day, so one may still say "not merged" for work merged later: the candidate tables have the final state.
+
+Do not read this file whole. `grep -n '^##' docs/architecture/STATUS-completed.md` lists the sections; for a candidate, grep `· <topic>` or `| <number> |`.
 
 ### 92 · Contact sheet (parked, saved for later 2026-12-14; moved from STATUS.md 2026-12-20)
 
 Contact sheet (owner feature request): a photographer's contact sheet of the selected photos (or the current folder/album when nothing is selected) as a grid over several pages, with a caption under each photo (filename, date, rating, shutter/aperture/ISO/focal length), a page header (title defaulting to the folder or album name, date) and "Page 1 of N"; cells reuse the collage border and gap. Built on Print's page machinery (paper, orientation, multi-page preview, rendering through `apply_recipe`), not the collage engine (one free-form canvas). PDF through GTK's "Print to File", no new dependency.
 
 State: saved for later (owner, 2026-12-14), not started. Open decisions: (1) entry point: a "Contact Sheet…" Info bar button beside Print (proposed), a layout inside the Print dialog, or another menu; (2) output: Print/PDF only, or also save pages as JPEG/PNG through the collage export encoder; (3) the caption fields. About half a day to a day.
+
+### On `main` after v1.0.8: photostrip slide and glide, navigator (2026-12-22)
+
+Owner requests, committed straight to `main` (`502e4dcb`, `c4770545`).
+
+- **Slide** (`502e4dcb`): the switch (Shift+T, the InfoBar button, Settings) slides the strip in and out with the sidebar's spring, in the viewer, Compare and Edit, and the photo makes room along with it. Opening a photo, full screen and Immersive Mode stay instant. Owner: `Photostrip::reveal` and `SlideLayout` in `src/photostrip.rs`; the viewer's margin in `src/window/viewer_photostrip.rs`.
+- **Glide** (`502e4dcb`): the strip and the current photo's outline follow one spring that keeps its speed between steps (`Spring`, `Motion`; `FOLLOW` sets how fast). A fixed-length animation restarted at every step and jerked under quick stepping. The mouse wheel over the strip glides too; a touchpad follows the fingers.
+- **Navigator popping up at Fit** (`502e4dcb`): at Fit the photo follows its canvas one frame late, so while the strip slid in it counted as zoomed and the navigator and the panning hand flashed. The viewer now shows neither at Fit (`Navigator::set_at_fit`). Edit's Fit cannot overflow.
+- **Navigator's place** (`c4770545`): always at the bottom right. It used to step to the top right over the photo's corner and stay there, also for the next zoom. Now it fades over that corner and is solid under the pointer.
+- **Checked:** the owner tried the slide, the glide and the pop-up fix. The fade is covered by a unit test of its rule only. Display test `the_strip_follows_the_viewer_and_leaves_room_for_the_photo`.
 
 ### On `main` after v1.0.8: keyboard shortcuts (#316, 2026-12-22)
 
@@ -321,24 +333,7 @@ Review: `mattpocock-skills:improve-codebase-architecture` on `src/collage/` (rep
 | 76 | Collage photo source: aspect and visual weight as plain values, computed once off the GTK thread | Worth exploring | merged 2026-12-11 (scope cut after measuring) | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/editor.rs` |
 | 77 | One collage settings value; the draft is settings + arrangement, one serialiser, one `saved_photo_id` owner | Speculative | merged 2026-12-11 (narrowed) | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/mod.rs`, `src/collage/editor.rs`, `src/db/history.rs` |
 
-## Starting a candidate
-
-Load these skills (plugin `mattpocock-skills`) with the Skill tool before designing or changing code:
-
-1. `mattpocock-skills:codebase-design`: the vocabulary (module, interface, depth, seam, adapter, leverage, locality) and the deletion test. Use its terms in code comments, commits and this file.
-2. `mattpocock-skills:grilling`: walk the candidate's decision tree with the owner (constraints, the shape of the deepened module, what sits behind the seam, which tests survive) before writing code. Record the decisions under the candidate's section here, as candidate 4 did.
-3. `mattpocock-skills:domain-modeling`: keep [`GLOSSARY.md`](../../GLOSSARY.md) current. Add a term for the deepened module when it names a new concept. If the owner rejects a candidate for a lasting reason, offer an ADR.
-4. `mattpocock-skills:tdd`: build the pure module test-first (table tests), then the GTK adapter.
-
-For a new review round, run `mattpocock-skills:improve-codebase-architecture` and record its candidates here.
-
-## When a candidate moves
-
-- **Started:** set the state to `in progress` and give the branch name.
-- **Merged:** set the state to `merged` and give the merge commit (or the commit range if it went straight to `main`), the owning modules, and any follow-up work that is still open.
-- **Owner rule added:** a merged candidate whose adapter must be the only writer of some widgets gets a rule in `scripts/check-presentation-owners.sh` in the same change.
-
-## Candidates
+## Candidates 1 to 61
 
 | # | Candidate | Strength | State | Merged as | Owning modules |
 |---|---|---|---|---|---|
@@ -404,7 +399,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 | 60 | Report store: one owner for the report schema, SQL and persistence worker | Worth exploring | merged 2026-12-09 | fast-forward of `feature/background-activity-system` to `155f59d2` (branch deleted)
 | 61 | Library-scoped activity state | Speculative | merged 2026-12-09 | fast-forward of `feature/background-activity-system` to `155f59d2` (branch deleted)
 
-## Outstanding work
+## Write-ups of rounds one to nine, and of 78 and 84
 
 ### Round nine (2026-12-08): toolbar buttons
 
@@ -652,7 +647,7 @@ Not written at all: closing the lightbox over an empty selection, and returning 
 #### Original brief (chosen by the owner 2026-11-23)
 Chosen over 12 because candidate 9's controls act on `selected_photo`, so a stale value changes the wrong photo; it is also candidate 4's open follow-up (decision 2). Start the same way as 9: investigation and design only, then the owner's decisions one at a time, then a branch.
 
-**First step:** trace every writer and reader of `selected_photo` (the 9 writers are listed under "5, 6, 8, 10, 11, 12" below), confirm whether it goes stale when the lightbox closes, and propose one owner with a precedence rule. 12 (front surface) is the natural follow-on.
+**First step:** trace every writer and reader of `selected_photo` (9 writers at the time), confirm whether it goes stale when the lightbox closes, and propose one owner with a precedence rule. 12 (front surface) is the natural follow-on.
 
 ### 12 · Front surface (merged 2026-11-23)
 Branch `refactor/front-surface`.
@@ -1259,22 +1254,10 @@ Found while fixing and validating 19's two bugs (`fix/scan-admission-pairing`, s
 3. ~~**Library refresh does not discover new subfolders.**~~ **Closed 2026-11-26: not a bug.** A Library refresh rescans each imported root (`db::imported_root_paths`) with the full tree walk (`scanner::scan_with_control` → `collect_files_filtered`), which catalogues new subfolders at any depth. The miss seen during the validation was the test's: GTK's location entry completed the typed import path to the folder's only subfolder, so the imported root was `…/shoot` and `solo/` and `other/` were outside it (`folders.imported_root` confirmed it). Guard test added: `a_refresh_catalogues_photos_in_new_subfolders` (a new subfolder of the root and a new nested folder; passes on unchanged code). The validation results are unaffected: that completion only happened where the test folder had a single subfolder, and each check's expected counts matched what was catalogued.
 4. **GUI check library isolation.** Fixed and merged into `main` 2026-11-26 (fast-forward to `af28191f`, branch `fix/backlog-pairing-case-check-isolation`) (owner: "fix all", 2026-11-26). `drv.start` copied a harness run's `xdg/` tree, but the copied `config/pic-rs/libraries.json` kept the original database's absolute path, so a "fresh" copy opened and wrote the harness library under `reports/gui-tests/` (seen: that library grew from 15 to 30 photos during the scan-fix validation). Fix: `drv.point_registry_at_copy` rewrites every library path under the original run's `xdg/` to the same file in the copy, right after copying and before a check's own `prepare` (the browse-scope and library-switch checks still write their own registry). Verified with a real launch through `drv.start()` without `prepare`: the running PIC held only the copy's `library.db` (and its `-wal`/`-shm`) open.
 
-### What is left (2026-11-26, after 18)
-Candidates 14-18 merged; only `main` remains (local and GitHub).
-- 18: checked by hand by the owner 2026-11-26: done. Library-switch test added 2026-11-26: done.
-- 16: the sidebar folder favourite never recounted Smart Albums: fixed, merged 2026-11-26 (it now asks the album list to recount; compile-checked, no test).
-- 17: the pre-existing failure `album_view_modes_preserve_albums_and_click_navigation` was a stale test (four expectations older than the 2026-10-25 album redesigns); updated 2026-11-26, passes.
-- 14: `scripts/browse-scope-checks/run.sh` first run 2026-11-26: 9/9 passed (rating picker, metadata panel count, Clear, search, Ratings under the toolbar's Unrated, Smart Albums with both older rating spellings, library switch dropping a stale rating, no panic or GTK critical), on a clean 15-photo harness library. Selectors adjusted on that run: GTK 4 radio buttons by keyboard focus, the `Filters` toggle, the unnamed search entry (type-to-search fallback), the header library switcher.
-- 19: merged 2026-11-26 (merge `db8d6588`). Its two bugs (Folder view admission, RAW+JPEG pairing) fixed and merged 2026-11-26 (merge `50238693`, see 19); four follow-ups under "Backlog".
-- 20: merged 2026-11-26 (merge `f598440d`), test fixture only.
-All round-three candidates (14-20) are merged. Nothing open from the reviews: 19's two bugs, 18's library-switch test, 17's stale album test, 14's browse-scope checks (9/9) and the four scan backlog items are done.
-
-### Round four (2026-11-26): proposed, start tomorrow
+### Round four (2026-11-26): what the review found (21 to 29)
 Review at `main` @ `61873093`, read only (nothing built or run); report [`architecture-review-2026-11-26-round4.html`](architecture-review-2026-11-26-round4.html). Rounds one to three are all merged or closed. The bugs below are **suspected from reading the code**, not reproduced; confirm each with a test seen red first.
 
 Context: `layout.rs`, `toolbar.rs`, `immersive.rs` and `shortcuts.rs` are `include!`d into the body of `build()` (`build.rs:229, 4669, 4884, 4952`), so `build()` is really about 9,000 lines in one scope (59 `*_slot` cells, about 121 `Rc<Cell/RefCell>` cells). Converting the `include!`s into modules on its own is rejected: code moves, nothing deepens.
-
-**Next step:** 24 merged 2026-11-27 (merge `e7cc16f1`), 21 merged 2026-11-27 (merge `1ec939c2`), 23 merged 2026-11-27 (merge `9af46dec`). 22 is skipped for now (owner, 2026-11-27); the next candidate is the owner's choice among 25-29 (27 has the most concrete suspected bug). For each: load the skills under "Starting a candidate", grill the decisions with the owner, record them here, branch `refactor/<name>` from `main`.
 
 - **24 · Metadata panel presentation** (recommended first: smallest, same shape as 3). `root` visibility has four writers: `sync_view` (`metadata_panel.rs:688-733`), the Immersive toggle with its own `metadata_was_visible` snapshot (`immersive.rs:538-616`), an Immersive `connect_visible_notify` guard that forces it hidden (`:665-672`), and `set_lightbox_open`. `build.rs:4913` installs a `main_stack.add_tick_callback` that always returns `Continue`, only to poll page and filter for `set_navigation_view`. Immersive Mode also sets the Properties split's pin and collapse by hand (`immersive.rs:559-567, 593-594`). Deepening: a pure `panel_shown(workspace, toggled, lightbox_open, immersive)` plus `MetadataPanel::set_immersive` (like `PropertiesWidgets::set_immersive`), with the filter pushed instead of polled; add an owner rule. Suspected bug: panel open in All Photos → enter Immersive → Albums home → leave Immersive: the panel shows with its toggle off (the snapshot restores `set_visible(true)`, `immersive.rs:608`). Suspected cost: the tick keeps the frame clock running for the whole session; measure idle wakeups with `PICASA_TRACE` on the live app.
 - **21 · Workspace session.** `collage_add_mode`/`collage_editing` (`build.rs:303, 307`) have 9 writers across two files; `edit_space_slot`/`edit_escape_slot` are cleared in 6 places. The return route on closing the editor is decided twice: the editor's close (`build.rs:3419-3446`, 4 routes: outside photo → viewer, collage, Library, photos + `restore_view`) and the InfoBar Edit toggle (`layout.rs:2431-2450`, 2 routes, no viewer, no `restore_view`); the back label is a third copy (`build.rs:3499-3503`). The collage draft save and teardown is written 3 times (`build.rs:3271-3289`, `layout.rs:2329-2349`, `~2470`). Deepening: pure `WorkspaceSession` (origin; `close() -> ReturnRoute`, `leave_page() -> Teardown`), GTK adapter does the switches. Suspected bug: Edit toggle while editing an outside-library photo goes to the gallery instead of the viewer and drops a Save Copy result.
@@ -1286,7 +1269,7 @@ Context: `layout.rs`, `toolbar.rs`, `immersive.rs` and `shortcuts.rs` are `inclu
 - **28 · Look choice and layer selection.** Exclusive look rule written 4 times (`controls.rs:74-89`, `editor.rs:2081, 2138, 2196`); overlay/text/drawing selection lives outside `EditSession`, undo and Reset don't revalidate it.
 - **29 · Render from a cached preview.** RAW aspect fix → rotation → `apply_recipe` repeated in 6 callers; the lightbox worker and `render_for_export` repeat `apply_recipe`'s stage order inline. Copies agree today.
 
-### 48 · Settings 2.0 and the Library Manager (started 2026-12-07, branch `feature/settings-revamp-284`, issue #284)
+### 48 · Settings 2.0 and the Library Manager (merged, `4ea0e0c3`, issue #284)
 
 The owner approved the audit and the five-stage plan on 2026-12-07 and asked for decisions to be made without a grilling round. The mockup (`errors/settings-284/mockup.png`) was not on disk when the work started; the UI follows the owner's written requirements (three panels, compact toolbar, sortable table, collapsible inspector) until it is.
 
@@ -1327,7 +1310,7 @@ Progress (2026-12-07):
 - 17. **Layout redesign** (2026-12-07). The open library is a compact Current Library card (name, description, one line of facts, Properties, ⋯ menu); the other libraries are a sortable list below it with a filter drop-down (All Libraries, Favourites, Archived) instead of tabs, a labelled Open Library button, a list ⋯ menu and a ⋯ per row (the right-click menu). Status reads a muted "Available" for working libraries; dots and colour mark only Missing, Offline and Unreadable. The metrics strip and the permanent inspector are gone: the inspector's content is the on-demand Library Properties dialog (Alt+Return, Properties, Rename). The inspector visibility preference no longer applies; Description column and sort still persist. One type scale (title, heading, body, caption, caption heading). Checked at 760×520, 1080p and 2560×1440; screenshots in `reports/settings-284-redesign/`.
 - 18. **Typography system** (2026-12-07). One rule in `settings.css` (+8, above every theme layer): `.settings-window` and all descendants, dialogs and popovers included, use the inherited family at 14px weight 400; `.settings-page-title` (and alert headings) 20px/600; `.settings-section-title`, the header bar title and table headers 600 in the primary colour. Root cause of the earlier drift: Settings used libadwaita's generic `heading`/`caption`/`title-N` classes, which carry their own sizes and weights and which themes restyle app-wide (gold headings in Cranberry), plus compounding em sizes and per-component font rules. Those classes and every local font-size/weight/opacity rule are gone; secondary text is `dim-label` only (archived rows, working statuses); accent stays on interactive states and primary actions. Labels in sentence case (view names such as Home and All Photos keep their capitals); spacing snapped to 4/8/12/16/24. Escape closes Settings.
 
-### 45 · RAW development engine (design proposed 2026-12-05, no code yet)
+### 45 · RAW development engine (merged 2026-12-07)
 Owner's brief: close 44's manual checks, then define the permanent RAW development architecture before any code: module ownership and interfaces; scene-linear float working image; camera profiles and colour spaces; sensor and highlight-reconstruction order; WB, exposure and highlight recovery; cache ownership, invalidation and cancellation; recipe compatibility and rendering versions; 47's CPU/GPU integration. Reuse proven parts, delete superseded ones, one controlled 8-bit boundary, no early clipping or quantisation, supported sensor formats only (HE/HE★ separate), baselines before the engine changes.
 
 Proposal: [`raw-development-45.md`](raw-development-45.md). In short:
@@ -1628,7 +1611,7 @@ Facts found for it (2026-12-05):
 - *Timing (debug build):* pixel stages 40-54 ms per 6-7 MP half-size frame. Scaled to the editor's native 24 MP that is about 180 ms, above A5's interim 106 ms. 45.5 therefore needs the design's fallback: render a screen-size draft during a drag, and the native frame on release.
 - *Checks:* gate A1 54/54 byte-identical; 54 targeted tests pass; `cargo check --locked` and `--tests` give no warnings.
 
-### 44 · RAW source module (started 2026-12-05, branch `feature/raw-pipeline-282`, issue #282)
+### 44 · RAW source module (merged 2026-12-07, issue #282)
 Owner, 2026-12-05: approved 44 → 45 → 46 → 47 with independent validation gates. Non-negotiable: 47 is part of the final architecture (the 8-bit adapter is temporary); JPEG editing, embedded-JPEG browsing speed and existing RAW recipes preserved, no silent change to edited photos; one rendering architecture with CPU and GPU backends; scene-linear float without premature clipping or quantisation; no mandatory proprietary decoder, HE/HE★ must not block the rest; public RAW fixtures where needed, no ColorChecker required; all work under #282 (reference old issues, do not reopen); baselines, acceptance, decisions and limitations recorded here; verify with real Z 5, Z 5 II and other brands; RAW editing not called complete until high precision, consistency, GPU/CPU parity and export quality are validated. Small reversible commits on this branch; no merge without approval. Owner, 2026-12-05: "if jpg editing can benefit from this it's a plus and can be added or supersede the editing code" → the float renderer of 45/47 is meant to become the renderer for JPEG too, behind a parity gate (existing JPEG edits within ±1/255 or the change is versioned, never silent).
 
 Grilling (owner: "employ skill to answer your own questions", 2026-12-05; answered from the code and the owner's brief):
@@ -1712,7 +1695,7 @@ Owner's brief: a targeted visual pass on the existing chrome, no layout, sync or
 
 *Checks:* `cargo check` clean; Compare unit tests 34 pass; display test `compare_opens_steps_promotes_and_returns_to_the_gallery` passes; owner script: the same 8 pre-existing hits. Before/after screenshots (default theme and PIC-Dark, paired and pinned) from the live app on a private Xvfb display with the GUI-harness library: `reports/compare-ui-shots/before-after.png` (gitignored). Seen but pre-existing, not touched: a stray mark after the position text ("Candidate 1 of 1") in the before shots too.
 
-### 40 · Compare view sync (started 2026-12-05, branch `feature/compare-mode`)
+### 40 · Compare view sync (merged with 38)
 Owner: approved in principle as a change separate from 39; test seams agreed 2026-12-05: `view_reported` and the `pane_ready` ticket (pure session), no new display test.
 
 **Decisions (agent, closest to today's behaviour):**
@@ -1723,7 +1706,7 @@ Owner: approved in principle as a change separate from 39; test seams agreed 202
 
 *Checks (2026-12-05):* each new session test was seen red first, apart from the ones noted: `a_ready_pane_takes_the_view_waiting_for_it_once`; `a_waiting_view_never_lands_on_a_pane_that_moved_on` (red on `take_over`; its step and swap cases passed at once through the per-pane generation); `only_the_users_own_zoom_and_pan_count`; `a_synced_pane_follows_a_zoom_at_the_pointer_and_a_pan_by_its_view` (green at once: `view_changed` was written in the previous slice for its return type). `cargo check --locked` and `--tests` (only the pre-existing `bounds` warning); Compare unit tests 34 pass; display test `compare_opens_steps_promotes_and_returns_to_the_gallery` (Xvfb, cairo) passes, now driving the load through `load_started`. Owner script: the same 8 pre-existing hits. No manual GUI check yet (sync at 1:1 between photos of different sizes is still the untested case from 38).
 
-### 39 · Compare layout (started 2026-12-05, branch `feature/compare-mode`)
+### 39 · Compare layout (merged with 38)
 Committed as `c41aff24` (not pushed). Owner's brief (2026-12-05): `CompareSession` owns the logical sides, roles, pin states, active pane, solo/paired state and the last-pair restore, and returns one `CompareLayout`; `CompareWidgets` draws it and keeps the GTK presentation (CSS, hover, styling). No visible change. RAW decoding, caching, prefetch, rendering and `ViewerPane` untouched.
 
 **Decisions (agent, closest to today's behaviour):**
@@ -1735,7 +1718,7 @@ Committed as `c41aff24` (not pushed). Owner's brief (2026-12-05): `CompareSessio
 
 *Checks (2026-12-05):* `cargo check --locked` and `--tests` (only the pre-existing `infobar.rs` `bounds` warning). `compare_session` 25 pass, 6 new, written first and red (did not compile): `a_layout_starts_paired_with_the_reference_on_the_left`, `pinning_the_right_side_swaps_roles_without_moving_photos`, `pairs_start_on_the_left_again_after_a_pin_on_the_right`, `removing_a_shown_photo_after_a_pin_on_the_right_repairs_on_the_left`, `one_pane_alone_hides_the_other_and_counts_its_photo`, `reopening_on_a_photo_of_the_last_pair_shows_it_on_the_same_sides`. `compare_widgets` unit test passes; display test `compare_opens_steps_promotes_and_returns_to_the_gallery` (Xvfb, cairo) passes. `scripts/check-presentation-owners.sh`: the same 8 pre-existing hits. Both files rustfmt-clean. No manual GUI check yet.
 
-### 38 · Compare Mode (started 2026-12-04, branch `refactor/compare-viewer-pane`)
+### 38 · Compare Mode (merged, started 2026-12-04)
 Proposal: [`compare-mode-proposal.md`](compare-mode-proposal.md). The owner approved it in principle on 2026-12-04 and authorised Stage 0 and Stage 1 only. Stage 1 is a behaviour-neutral refactor with no visible change.
 
 **Decisions (owner, 2026-12-04):**
@@ -1862,7 +1845,7 @@ Owner's plan: 27/28/26/25 as small bug fixes, not deepening refactors; 29 and 22
 
 **Verification (2026-11-27):** `cargo check` clean; `infobar::presentation` 6/6 and `key_dispatch` 5/5 unit tests pass; the display test above passes (Xvfb). Owner script: the 4 known `open_files.rs` hits plus `build.rs:3333` `[front-surface]`, both identical on `main` before this change. The Escape-after-tile-click path has no window test.
 
-### 32-37 · Round five, open (recorded 2026-11-28)
+### 32-37 · Round five: suspected bugs as recorded 2026-11-28
 Suspected bugs, read from code; reproduce each red first. Before/after diagrams are in the round-five report.
 - **32:** "a drag is one undo step" is hand-written five times. Only `controls.rs` has the `EventControllerLegacy` release fallback, so Text/Overlays may leave `dragging` stuck and edits skip Undo (suspected). Draw width/opacity call `mutate` every tick (confirmed in code): one drag can push the rest of the history off the 100-step limit. `EditSession::mutate_active` runs with no open action.
 - **33:** `InfoBar::current_photo` filters out photos from outside the library (confirmed in code), so InfoBar Export (`build.rs:4574`) and Print (`:4609`) can't reach their outside-photo branch, contrary to the v1.0.5 notes and candidate 27.
@@ -1912,7 +1895,7 @@ Branch `refactor/continuous-edit` from `main` @ `35c752bd`, fast-forwarded into 
 
 **Open (follow-up):** an owner rule (`continuous-edit`) so that no panel calls `begin_action`/`mutate_active` for a slider again; the canvas drags in `draw_ui.rs`/`overlays_ui.rs` still call them directly.
 
-### 31 · Photo rotation re-projects the Recipe (round five, started 2026-11-28)
+### 31 · Photo rotation re-projects the Recipe (round five, merged 2026-11-28)
 Round five report (candidates 31-37) was a scratchpad HTML; only 31 is started. Owner: correctness only, no merge or 32 before review.
 
 - **Bug, reproduced red:** the Rotate button (grid, viewer, editor; all via `rotate_current_photo`) wrote only the library rotation. The renderer rotates first, so a cropped photo turned showed another region (40×24 test image: 12×20 output, wrong pixels) and drawings moved; the editor re-projected drawings only, as an undoable step, so Undo or Back left them turned against the photo. Test `edit::rotation::tests::a_quarter_turn_turns_the_edited_photo_as_it_was`.
@@ -1978,26 +1961,9 @@ Rejected this round: `include!` → modules alone; toolbar.rs; Immersive chrome 
 **Verification (2026-11-27, at `7f86b0d4`):** `cargo check --all-targets` clean; unit tests `metadata_panel_presentation`, `navigation_filter`, `front_surface`, `front_mirrors` pass. Display tests (Xvfb, one process each): 32 of 34 pass, among them all 11 `immersive_window_tests`, the responsive window tests, collection navigation and `metadata_panel_navigation_auto_closes_and_allows_manual_reopen`. The two failures fail on `main` too: `metadata_panel_theme_layout_and_close_reopen` (known), and `metadata_filters_actual_window_folder_album_and_layouts` (times out at its first `wait_until`, `metadata_panel.rs:~2200`, identically on `main` @ `77a45417`; newly noted, not investigated). Owner script: `--self-test` ok; the check shows only the 4 known `open_files.rs` session-state hits. GUI harness `viewer` COMPLETE. GUI harness `editing`: 24 checks pass, then "Timed out waiting for Exposure change to render", twice on the branch and identically on `main` @ `77a45417` (pre-existing, not investigated). `scripts/front-surface-checks/run.sh`: 16/16 on the branch and 16/16 on `main`.
 
 
-### Next (updated 2026-11-26)
-Smart Albums merged into `main` (merge `89b7b79f`); it is a feature, not a candidate. Round three (14-20) is deferred. Current work is the round-three bugs, one at a time, on `fix/round-three-bugs`. Instructions: [`docs/development/HANDOFF-round-three-bugs.md`](../development/HANDOFF-round-three-bugs.md). Mark each bug below **Fixed** with its commit as it lands. Progress (2026-11-26): all five fixed (`18923e3e`, `24297e1b`, `5d83b50c`, `d3d2252a`, `ab33310c`), each with a test seen red first. Merged into `main` 2026-11-26 (merge `4db4685f`), followed by `feature/album-links` (merge `e2c4b980`: one Add to Album list and New Album dialog, the photo menu's In Albums links; issues #266, #267). Both branches deleted. Round three (14-20) stays deferred.
+### Merged 2026-11-24 to 26 beside the candidates
 
-### Next (2026-11-24, history)
-Done today: 12 (front surface), 13 (front-surface change event), 6 (zoom slider router), 11 (window session state, merge `4f47d674`, merged by the owner); the GUI harness was fixed separately (`467b3ee1`).
-
-Open candidates, in order:
-1. ~~5 · One gallery scroll-motion module.~~ Merged 2026-11-24 (`c169225e`). The owner dragged both scrollbars and is happy with them; the gallery scrollbar also got a browser-style handle (`feat/gallery-scrollbar-look`, merge `92693c80`).
-2. ~~11's follow-up~~ (library switch viewport, Exit / library-switch check). Done 2026-11-24, see "11 follow-up" under 11.
-3. ~~8 · Screensaver style descriptor.~~ Merged 2026-11-24, see its section.
-4. ~~7 · Editor preview plan.~~ Closed 2026-11-24 with a note (see its section).
-5. ~~The two GUI harness editor checks.~~ Fixed 2026-11-24: the harness clicked Undo, Redo, Reset and the screensaver Start button at positions the header and dialog changes had moved. It now presses them by AT-SPI label (`fix/gui-harness-editor-checks`): `editing` 39/39, and `screensaver` 45/45 (it now reaches playback, the fullscreen window, the transition and both exits).
-
-All candidates from both review rounds are merged or closed. A new review round (`mattpocock-skills:improve-codebase-architecture`) is the next step when the owner wants one. 7 (diagnostic only) can wait, or be closed with a note.
-
-How the owner works with these (from this session):
-- Each candidate: investigation, then decisions recorded here, then a branch, staged commits (pure module test-first, GTK adapter, owner rule, docs), then verification, merge with a merge commit, push.
-- Verification each time: unit and display tests (Xvfb, one process each), `cargo check`, owner script and `--self-test`, GUI harness `viewer` and `editing` (`scripts/test-gui.sh`), and the scripted interaction checks `scripts/front-surface-checks/run.sh` (`cargo run`, private display, copy of a harness library) on the branch and on `main` (`PIC_CHECK_REPO=<main worktree>`).
-- The owner has allowed deciding open questions autonomously and merging and pushing on success; say what was decided and why. On 2026-11-23 the agent's `git merge` into `main` was refused by the auto-mode permission check; on 2026-11-24 it worked after the owner said "merge push". Ask when unsure.
-- Pre-existing, not caused by today's work: two metadata panel display tests fail on `main` too (see 13); 3 dead-code warnings in `db/photos.rs` and `grid/honeycomb_raster.rs`.
+Smart Albums (merge `89b7b79f`); the round-three bugs (merge `4db4685f`); album links, #266 and #267 (merge `e2c4b980`); a browser-style handle for the gallery scrollbar (merge `92693c80`); GUI harness fixes (`467b3ee1`, and `fix/gui-harness-editor-checks`, which presses the editor and screensaver buttons by their AT-SPI label).
 
 ### 7 · Editor preview plan (closed 2026-11-24)
 **Closed by the owner's choice (2026-11-24)**, who took 11's follow-up and 8 instead. Nothing on screen depends on it: the wrong reason only mislabels the `PIC_EDIT_RENDERER renderer=cpu_fallback` trace. Reopen if that trace misleads a diagnosis, or if the renderer choice (`editor.rs:1270`) and its hand-built copy (`:1529`, `has_source_for`) drift; the facts below still hold at `dece41f2`.
@@ -2011,15 +1977,6 @@ Re-checked 2026-11-23 (round two): the wrong reason only mislabels the trace; it
 - `gpu_tone_supported` alone decides the filter tiles (`editor.rs:889`), deliberately without the view and rotation check.
 
 The planning module is still the design: renderer, base recipe, rotation and reason together, with pure recipe-table tests. CI: `editor-quality.yml`.
-
-### 5, 6, 8, 10, 11, 12
-Not started (10 has since merged, 12 has started; see their sections). The problem statements are in the review reports. Re-checked 2026-11-23:
-- 5: `smooth_scroll.rs` (274 lines) still has no callers; both `install_*_smooth_gallery_scroll` functions remain; the galleries already share `WheelGlide`. Scrub and settle are written twice inline in `build.rs` with different constants: All Photos scrubs at 1.75 pages (≥ 900 px) and settles after 90 ms; Folder scrubs at 1.60 pages and settles after 110 ms. None of it is tested.
-- 6: `window/build.rs` still has 43 `is_visible()` checks. The zoom slider has 10 writers of its value or range (2 unguarded: `build.rs:580`, `:7233`), the 0..7 range setup is copied 3 times (`build.rs:4045`, `:4667`, `layout.rs:2465`), and `lightbox_scale_from_slider` / `lightbox_slider_from_scale` are untested nested functions in `build()`. Best done after 12, as its consumer.
-- 8: still Speculative: 12 styles, about 63 style matches across `screensaver.rs` and `screensaver/gpu*.rs`.
-- 10: `selected_photo` is written in 9 places (`build.rs:248, :632, :2671, :2777, :4074, :7189`; `photo_actions.rs:272, :1369, :1453`) with no precedence rule. None of the 6 `lightbox.root.connect_visible_notify` handlers writes it, so it may go stale when the lightbox closes; needs checking. This is the candidate 4 follow-up (decision 2) and pairs with 9.
-- 11: defaults differ: with no saved last view, startup lands on Recently Added (`window.rs:368`) but a library switch lands on Library (`build.rs:7130`). The sidebar default `0.22` is copied at `layout.rs:1255` and `sidebar_widgets.rs:400`, and only `layout.rs` clamps it. Scroll and anchor are saved only on close, not before a library switch.
-- 12: "which surface is in front" is re-derived at about 35 sites (28 `lightbox.root.is_visible()` and 7 `visible_child_name() == Some("edit")` in `build.rs`, plus `layout.rs` and `photo_actions.rs`). One owner would serve 6, 9, 10 and the InfoBar's cover rule.
 
 ### 84 · Foreground responsiveness during background processing (complete, merged 2026-12-13)
 Owner: record as a separate parked candidate after candidate 78; do not change worker limits, thread priorities, scheduling or cache budgets as part of 78. Nothing changed in code.
@@ -2144,7 +2101,7 @@ How it was measured:
 3. **Unchanged:** worker counts per operation, cache budgets, Scene2 pixels and cache ownership.
 4. **Verification:** repeat these runs in debug and release, including print, thumbnails, scan and a concurrent load. Target: slider p99 < 50 ms and main-loop p99 < 30 ms during background work.
 
-#### Implementation, first pass (2026-12-12, branch `feature/candidate-84-foreground-responsiveness`, not merged)
+#### Implementation, first pass (2026-12-12, branch `feature/candidate-84-foreground-responsiveness`)
 - **What changed.** `src/background_compute.rs` adds two Rayon pools, built once and kept:
   - wide = logical threads − 1;
   - narrow = half the logical threads, used while `full_resolution::active()`.

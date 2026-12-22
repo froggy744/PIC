@@ -739,6 +739,11 @@ scale highlight {
     background-color: @neu_deep;
 }
 
+/* The editor's fill from the middle: the accent is too pale to see there. */
+.pic-editor-panel scale > trough {
+    color: @neu_dim;
+}
+
 /* Switches remain monochrome */
 switch:checked {
     background-color: @neu_selected;

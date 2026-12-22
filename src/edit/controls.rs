@@ -358,6 +358,35 @@ fn add_slider(
     scale
 }
 
+/// Show on a Tools slider's track what it does. Warmth, Tint, Saturation and
+/// Vibrance have a coloured track (`track-*` in `editor_buttons.css`). Any
+/// other two-sided slider is filled from its middle to its handle, so at
+/// neutral it is empty (`crate::css::centre_fill`).
+fn show_slider_track(adjustment: &Adjustment, scale: &gtk::Scale) {
+    if matches!(adjustment.key, "temp" | "tint" | "sat" | "vibrance") {
+        scale.add_css_class(&format!("track-{}", adjustment.key));
+        return;
+    }
+    if adjustment.min >= 0.0 {
+        return;
+    }
+    let (min, max) = (adjustment.min, adjustment.max);
+    let shown = Cell::new(None::<i32>);
+    let follow = move |scale: &gtk::Scale| {
+        let percent = ((scale.value() - min) / (max - min) * 100.0).round() as i32;
+        let before = shown.replace(Some(percent));
+        if before == Some(percent) {
+            return;
+        }
+        if let Some(before) = before {
+            scale.remove_css_class(&format!("fill-to-{before}"));
+        }
+        scale.add_css_class(&format!("fill-to-{percent}"));
+    };
+    follow(scale);
+    scale.connect_value_changed(follow);
+}
+
 fn add_scale_default_affordance(scale: &gtk::Scale, default_value: f64) {
     let adjustment = scale.adjustment();
     let is_center_default =

@@ -45,6 +45,25 @@ pub(crate) fn resolve_runtime_dir(configured: &Path) -> PathBuf {
     configured.to_path_buf()
 }
 
+/// The fill of a two-sided editor slider, from its middle to its handle. GTK
+/// only fills from the left, so the track draws it: one class for each percent
+/// of the track (`fill-to-0` to `fill-to-100`), in the track's `color`.
+fn centre_fill() -> String {
+    (0..=100)
+        .map(|at: i32| {
+            let (from, to) = (at.min(50), at.max(50));
+            format!(
+                ".pic-editor-panel scale.fill-to-{at} > trough {{ background-image: \
+                 linear-gradient(to right, transparent {from}%, currentColor {from}%, \
+                 currentColor {to}%, transparent {to}%); }}\n\
+                 .pic-editor-panel scale.fill-to-{at} > trough > highlight {{ \
+                 background-color: transparent; background-image: none; border: none; \
+                 box-shadow: none; }}\n"
+            )
+        })
+        .collect()
+}
+
 pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
     let base = gtk::CssProvider::new();
     base.load_from_string(BASE);
@@ -151,6 +170,14 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
     gtk::style_context_add_provider_for_display(
         display,
         &editor_buttons,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
+    );
+
+    let centre_fill_provider = gtk::CssProvider::new();
+    centre_fill_provider.load_from_string(&centre_fill());
+    gtk::style_context_add_provider_for_display(
+        display,
+        &centre_fill_provider,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
     );
 

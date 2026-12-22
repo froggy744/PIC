@@ -92,8 +92,13 @@
   box-shadow: 0 0 0 3px alpha(@accent_bg_color, 0.55), 0 1px 3px alpha(black, 0.35);
 }
 
-/* The mixer's slider tracks show what each end does to the chosen colour:
+/* Warmth, Tint, Saturation and Vibrance show what each end does to the photo.
+ * The mixer's slider tracks show what each end does to the chosen colour:
  * its neighbours on the colour wheel, grey to vivid, dark to light. */
+.pic-editor-panel scale.track-temp > trough,
+.pic-editor-panel scale.track-tint > trough,
+.pic-editor-panel scale.track-sat > trough,
+.pic-editor-panel scale.track-vibrance > trough,
 .pic-editor-panel scale.mixer-hue > trough,
 .pic-editor-panel scale.mixer-saturation > trough,
 .pic-editor-panel scale.mixer-luminance > trough {
@@ -102,6 +107,10 @@
   border-radius: 3px;
   box-shadow: none;
 }
+.pic-editor-panel scale.track-temp > trough > highlight,
+.pic-editor-panel scale.track-tint > trough > highlight,
+.pic-editor-panel scale.track-sat > trough > highlight,
+.pic-editor-panel scale.track-vibrance > trough > highlight,
 .pic-editor-panel scale.mixer-hue > trough > highlight,
 .pic-editor-panel scale.mixer-saturation > trough > highlight,
 .pic-editor-panel scale.mixer-luminance > trough > highlight {
@@ -110,6 +119,10 @@
   border: none;
   box-shadow: none;
 }
+.pic-editor-panel scale.track-temp > trough { background-image: linear-gradient(to right, #4a7fd0, #85868a, #dc9a3c); }
+.pic-editor-panel scale.track-tint > trough { background-image: linear-gradient(to right, #4fa35c, #85868a, #bf56a6); }
+.pic-editor-panel scale.track-sat > trough { background-image: linear-gradient(to right, #6a6a6e, #6f8f8a 35%, #a3a05a 58%, #c9824a 78%, #cc4f5f); }
+.pic-editor-panel scale.track-vibrance > trough { background-image: linear-gradient(to right, #6a6a6e, #75878a 40%, #92927a 62%, #ad8468 80%, #b0696f); }
 .pic-editor-panel .mixer-of-red scale.mixer-hue > trough { background-image: linear-gradient(to right, #e53892, #e5383b, #e58c38); }
 .pic-editor-panel .mixer-of-red scale.mixer-saturation > trough { background-image: linear-gradient(to right, #5d5d5d, #e5383b, #ff2227); }
 .pic-editor-panel .mixer-of-red scale.mixer-luminance > trough { background-image: linear-gradient(to right, #2e0b0c, #e5383b, #fad7d8); }

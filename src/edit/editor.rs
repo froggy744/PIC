@@ -1796,7 +1796,8 @@ pub fn build(
     }
 
     let tools_wheel = PanelWheel::install(&tools_scroll);
-    for (_, scale) in &controls.adjustments {
+    for (adjustment, scale) in &controls.adjustments {
+        show_slider_track(adjustment, scale);
         tools_wheel.add(scale);
     }
     for scale in controls.mixer.scales.iter().filter_map(|scale| scale.upgrade()) {
@@ -5886,6 +5887,13 @@ mod panel_tests {
                 .unwrap_or_else(|| panic!("no arrow {name}"))
         };
         assert!(!arrow("Reset all curves").is_visible(), "nothing to reset");
+        // A two-sided slider is filled from its middle to its handle.
+        let filled_to = |percent: &str| {
+            descendants(&editor.root)
+                .iter()
+                .any(|widget| widget.has_css_class(&format!("fill-to-{percent}")))
+        };
+        assert!(filled_to("75"), "Exposure +1 of 2");
         let before = shown();
         for (name, rows) in [
             ("Reset light", 2..9),
@@ -5907,6 +5915,7 @@ mod panel_tests {
                 }
             }
             assert!(!arrow.is_visible(), "{name}: done");
+            assert_eq!(filled_to("75"), name != "Reset light", "{name}");
             editor.undo_button().emit_clicked();
             settle_gtk();
             assert_eq!(shown(), before, "{name}: one Undo step");

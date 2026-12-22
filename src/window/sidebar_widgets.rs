@@ -93,6 +93,9 @@ fn sidebar_trace_enabled() -> bool {
     ENABLED.with(|enabled| *enabled)
 }
 
+/// The round header buttons that show, hide or switch the sidebar.
+pub(super) const SIDEBAR_BUTTON_CLASS: &str = "header-round-toggle";
+
 const LEAVE_CHECK_DELAY: std::time::Duration = std::time::Duration::from_millis(140);
 
 impl SidebarWidgets {
@@ -374,9 +377,29 @@ impl SidebarWidgets {
         }
     }
 
+    /// A widget that leaves while it has the keyboard makes GTK hand it to
+    /// the next one in line, the search field. Let go of it first: a sidebar
+    /// page and the header's sidebar buttons come and go with the panel.
+    fn release_leaving_focus(&self) {
+        let Some(root) = self.parts.split.root() else {
+            return;
+        };
+        let leaving = root.focus().is_some_and(|focus| {
+            focus.has_css_class(SIDEBAR_BUTTON_CLASS)
+                || focus.is_ancestor(&self.parts.shell)
+                || focus.is_ancestor(&self.parts.dock)
+        });
+        if leaving {
+            gtk::prelude::RootExt::set_focus(&root, None::<&gtk::Widget>);
+        }
+    }
+
     fn apply_windowed(&self, scene: &SidebarScene, last: Option<&SidebarScene>) {
         let parts = &self.parts;
         let changed = |pick: fn(&SidebarScene) -> bool| last.map(pick) != Some(pick(scene));
+        if changed(|s| s.layout.compact_dock) || changed(|s| s.split_shows_sidebar) {
+            self.release_leaving_focus();
+        }
         if changed(|s| s.layout.compact_dock) {
             // Beside the photos the two pages trade places; a drawer or a
             // hidden sidebar leaves the edge to the rail alone.

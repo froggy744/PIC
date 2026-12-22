@@ -885,7 +885,9 @@
     menu.set_tooltip_text(Some("Hide sidebar"));
     menu.add_css_class("flat");
     // Round like the window's title buttons it sits beside (#297).
-    menu.add_css_class("header-round-toggle");
+    menu.add_css_class(sidebar_widgets::SIDEBAR_BUTTON_CLASS);
+    // Clicking it leaves the keyboard with the photos.
+    menu.set_focus_on_click(false);
     menu.add_css_class("sidebar-toggle-button");
     menu.set_size_request(28, 28);
     // Keep the sidebar pin on the right edge of the sidebar header so the
@@ -1715,7 +1717,9 @@
     let compact_button = gtk::Button::from_icon_name("pan-start-symbolic");
     compact_button.add_css_class("flat");
     // Round like the window's title buttons it sits beside (#297).
-    compact_button.add_css_class("header-round-toggle");
+    compact_button.add_css_class(sidebar_widgets::SIDEBAR_BUTTON_CLASS);
+    // Clicking it leaves the keyboard with the photos.
+    compact_button.set_focus_on_click(false);
     compact_button.set_tooltip_text(Some("Toggle compact sidebar"));
     left_header.pack_start(&compact_button);
     {
@@ -2205,7 +2209,9 @@
     let compact_right_toggle = gtk::Button::from_icon_name("pan-end-symbolic");
     compact_right_toggle.add_css_class("flat");
     // Round like the window's title buttons it sits beside (#297).
-    compact_right_toggle.add_css_class("header-round-toggle");
+    compact_right_toggle.add_css_class(sidebar_widgets::SIDEBAR_BUTTON_CLASS);
+    // Clicking it leaves the keyboard with the photos.
+    compact_right_toggle.set_focus_on_click(false);
     compact_right_toggle.set_tooltip_text(Some("Show full sidebar"));
     {
         let expand = set_sidebar_expanded.clone();
@@ -2219,7 +2225,9 @@
     show_sidebar.set_tooltip_text(Some("Show sidebar"));
     show_sidebar.add_css_class("flat");
     // Round like the window's title buttons it sits beside (#297).
-    show_sidebar.add_css_class("header-round-toggle");
+    show_sidebar.add_css_class(sidebar_widgets::SIDEBAR_BUTTON_CLASS);
+    // Clicking it leaves the keyboard with the photos.
+    show_sidebar.set_focus_on_click(false);
     show_sidebar.set_visible(false);
     sidebar_row::fade_in_when_shown(&show_sidebar);
     let widgets_for_show = sidebar_widgets.clone();

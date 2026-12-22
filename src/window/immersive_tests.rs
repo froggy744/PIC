@@ -1534,6 +1534,91 @@ fn closing_the_editor_returns_a_library_photo_to_the_viewer() {
     settle();
 }
 
+/// Opening or closing the editor, or switching the sidebar, never leaves the
+/// keyboard in the search field, where the next key would be typed as a search.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn the_editor_and_the_sidebar_leave_the_search_field_alone() {
+    let window = properties_window(6);
+    let root = window.clone().upcast::<gtk::Widget>();
+    let grid = photo_grid(&root);
+    let stack = main_stack(&root);
+    let press_edit = || {
+        descendants(&root)
+            .into_iter()
+            .find(|widget| {
+                widget.is::<gtk::Button>()
+                    && widget.is_drawable()
+                    && widget.tooltip_text().as_deref() == Some("Photo editor (Shift+E)")
+            })
+            .and_downcast::<gtk::Button>()
+            .expect("Edit button missing")
+            .emit_clicked();
+        settle();
+        settle();
+    };
+    let mut wrong = Vec::new();
+    let mut check = |when: &str| {
+        let focus = gtk::prelude::RootExt::focus(&window);
+        let searching = focus.as_ref().is_some_and(|focus| {
+            focus.is::<gtk::SearchEntry>()
+                || focus.ancestor(gtk::SearchEntry::static_type()).is_some()
+        });
+        let name = focus.map(|focus| focus.type_().name().to_owned());
+        eprintln!("FOCUS {when}: {name:?} searching={searching}");
+        if searching {
+            wrong.push(when.to_owned());
+        }
+    };
+    select_grid_photo(&grid, 2);
+    grid.grab_focus();
+    settle();
+    check("gallery");
+    press_edit();
+    assert_eq!(stack.visible_child_name().as_deref(), Some("edit"));
+    check("editor from the gallery");
+    press_edit();
+    check("back in the gallery");
+
+    grid.emit_by_name::<()>("activate", &[&2_u32]);
+    settle();
+    settle();
+    check("viewer");
+    press_edit();
+    assert_eq!(stack.visible_child_name().as_deref(), Some("edit"));
+    check("editor from the viewer");
+    press_edit();
+    check("back in the viewer");
+
+    // A click gives a button the keyboard before it runs, unless the button
+    // declines it; the sidebar's buttons then leave with their panel.
+    for (start, tooltip) in [
+        ("viewer", "Toggle compact sidebar"),
+        ("viewer", "Show full sidebar"),
+        ("viewer", "Hide sidebar"),
+        ("viewer", "Show sidebar"),
+        ("button", "Toggle compact sidebar"),
+        ("button", "Show full sidebar"),
+        ("button", "Hide sidebar"),
+        ("button", "Show sidebar"),
+    ] {
+        let button = button_with_tooltip(&root, tooltip);
+        // "button": reached with Tab and pressed from the keyboard.
+        if start == "button" || button.gets_focus_on_click() {
+            button.grab_focus();
+        }
+        button.emit_clicked();
+        settle();
+        check(&format!("{tooltip} ({start})"));
+    }
+    assert!(
+        wrong.is_empty(),
+        "the search field took the keyboard: {wrong:?}"
+    );
+    window.close();
+    settle();
+}
+
 /// Issue #316: the Shift keys do what the bottom bar's buttons do, in the
 /// real window: favourite, open and close the editor, undo and redo in it,
 /// zoom the viewer and open Settings. The plain keys do not.

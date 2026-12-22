@@ -12,6 +12,7 @@ pub(crate) const ALBUMS: &str = include_str!("components/albums.css");
 pub(crate) const PHOTO_CONTEXT_MENU: &str = include_str!("components/photo_context_menu.css");
 pub(crate) const SCREENSAVER: &str = include_str!("screensaver.css");
 
+pub(crate) mod accent;
 pub(crate) mod theme_discovery;
 
 #[cfg(target_os = "windows")]

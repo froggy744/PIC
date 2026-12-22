@@ -54,6 +54,7 @@ the stylesheet:
 | `mode` | `overlay` or `base` | `overlay` | `base` marks the one theme that is always loaded beneath every overlay theme (the shipped iDark). |
 | `window-controls` | `native` or `traffic-light` | `native` | `traffic-light` replaces the native GTK minimize/maximize/close buttons with the app's gel-style traffic lights while the theme is active; style them via `button.traffic-light-*` (see the template). |
 | `corner-style` | `user`, `rounded`, `balanced`, or `square` | `user` | Sets the corner style while the theme is active. `user` follows the saved default in Settings → Interface → Corner style. |
+| `accent` | `theme` or `user` | `theme` | `user` adds a panel to Settings → Themes where the user picks the accent colour; a pick also selects the theme. See Accent colour below. |
 | `layer` | `overlay`, `above-editor` or `above-library` | `overlay` | Where the stylesheet sits among PIC's own CSS (see Layering): `overlay` +1; `above-editor` +3, above the shared editor defaults, for themes that style the edit toolbar and panels; `above-library` +7, above the Library home layout. |
 | `features` | comma list of `scrapbook`, `own-screensaver-style`, or `none` | `none` | `scrapbook` shows the paper decorations, the scrapbook Library home and inspector actions. `own-screensaver-style` makes the screensaver remember a style of its own for this theme. |
 | `picker-group` | `main`, `christmas` or `auto` | `auto` | Section of Settings → Themes. `auto` lists the theme under Light or Dark by its `dark` flag. |
@@ -88,12 +89,12 @@ Display providers use the following priorities relative to GTK's
 | 0 | Embedded base; the discovered base theme, installed afterwards |
 | +1 | Most selected theme overlays |
 | +2 | Metadata layout, edit mode and bookshelf background |
-| +3 | Themes with `layer: above-editor` (PIC Default, PIC Dark, Terminal, Monochrome Studio, Windows Old Screen, iDark); album components |
+| +3 | Themes with `layer: above-editor` (PIC Default, PIC Dark, Terminal, Monochrome Studio, Windows Old Screen, iDark, Darkroom); album components |
 | +4 | Legacy square-corner rules |
 | +5 | Photo Wall, sidebar resize, header round buttons, gallery scrollbar, editor sliders and Library home |
 | +6 | Search status and theme picker |
 | +7 | Themes with `layer: above-library` (Scrapbook) |
-| +8 | Photo notes, InfoBar zoom, editor buttons, Compare, Settings, Activity popover and the dark-desktop brand dot |
+| +8 | Photo notes, InfoBar zoom, editor buttons, Compare, Settings, Activity popover, the user's accent colour and the dark-desktop brand dot |
 | +10 | Platform typography |
 | +11 | Screensaver controls |
 | +12 | Header and InfoBar action controls |
@@ -110,6 +111,17 @@ priority. Some widgets also install local or feature-specific providers. The
 selected base theme receives an additional foreground copy at its `layer`
 when that is not `overlay` (iDark: +3); otherwise nothing is added above it. See `src/css/mod.rs`, `src/window/theme.rs` and the relevant
 component for the authoritative installation details.
+
+### Accent colour
+
+A theme with `accent: user` (Darkroom) lets the user pick its accent. PIC then
+redefines three named colours above the theme: `accent_bg_color` (the picked
+colour as picked; only one that would vanish into the panels is changed),
+`accent_fg_color` (text on it) and `accent_color` (accent-coloured text and
+icons). Define all three in the theme as its default accent, and use only
+these names in its rules: a rule with its own colour name keeps the old
+accent. The choice is saved per theme as `theme-accent-<id>`; the colour maths
+is in `src/css/accent.rs`.
 
 ### Quick filter colours
 

@@ -156,7 +156,7 @@ mod tests {
         dots.remove_css_class("active");
         for (id, [red, green, blue]) in [
             ("Terminal", [0x72, 0xe4, 0x98]),
-            ("darkroom", [0xe3, 0x9a, 0x3b]),
+            ("darkroom", [0x9a, 0x10, 0x3e]),
             ("gallery-white", [0x1a, 0x1a, 0x1a]),
             ("neomorphism", [0xc9, 0xd0, 0xd8]),
         ] {

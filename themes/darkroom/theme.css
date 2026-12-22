@@ -6,16 +6,19 @@
    mode: overlay
    window-controls: native
    corner-style: user
-   layer: overlay
+   accent: user
+   layer: above-editor
    features: none
    picker-group: auto
 */
 
 /* ==========================================================================
-   Darkroom: neutral charcoal surfaces lit by an amber safelight.
+   Darkroom: neutral charcoal surfaces lit by a deep red safelight.
    Every surface grey has equal red, green and blue, so nothing around a
-   photo tints how its colours are judged. Amber marks selection, focus and
+   photo tints how its colours are judged. Red marks selection, focus and
    checked states only. Flat: no gradients and no images.
+   The user can pick another accent (accent: user), so rules below use the
+   accent_* names, never dr_safelight.
    ========================================================================== */
 
 /* ---- 1. Palette ---- */
@@ -28,14 +31,14 @@
 @define-color dr_line #3A3A3A;              /* separators and borders          */
 @define-color dr_text #DEDEDE;
 @define-color dr_dim #A3A3A3;               /* secondary text                  */
-@define-color dr_amber #E39A3B;
-@define-color dr_ink #1A1208;               /* text on amber                   */
+@define-color dr_safelight #9A103E;
+@define-color dr_ink #1A1208;               /* text on warnings                */
 @define-color dr_red #FF453A;               /* favourites                      */
-@define-color dr_warning #F2DC5D;           /* offline: yellower than amber    */
+@define-color dr_warning #F2DC5D;           /* offline                         */
 
-@define-color accent_bg_color @dr_amber;
-@define-color accent_fg_color @dr_ink;
-@define-color accent_color #EDB065;         /* accent for text and icons       */
+@define-color accent_bg_color @dr_safelight;
+@define-color accent_fg_color #FFFFFF;
+@define-color accent_color #FF6497;         /* accent for text and icons       */
 
 @define-color window_bg_color @dr_panel;
 @define-color window_fg_color @dr_text;
@@ -56,13 +59,16 @@
 /* Toolbar buttons, quick filters and thumbnail marks (see docs/THEMES.md). */
 @define-color pic_toolbar_hover_bg @dr_control;
 @define-color pic_toolbar_active_bg @dr_control_hover;
-@define-color pic_toolbar_checked_bg alpha(@dr_amber, 0.18);
-@define-color pic_toolbar_checked_border alpha(@dr_amber, 0.45);
-@define-color pic_toolbar_focus @dr_amber;
+@define-color pic_toolbar_checked_bg @accent_bg_color;
+@define-color pic_toolbar_checked_border @accent_bg_color;
+@define-color pic_toolbar_focus @accent_bg_color;
+/* Selections are solid, never a tint: a tint of a deep accent looks washed out. */
+@define-color editor_selected_bg @accent_bg_color;
+@define-color editor_selected_fg @accent_fg_color;
 @define-color pic_filter_hover_bg @dr_control;
 @define-color pic_filter_separator @dr_line;
 @define-color pic_filter_dim_fg @dr_dim;
-@define-color pic_thumb_selection_fg @dr_ink;
+@define-color pic_thumb_selection_fg @accent_fg_color;
 @define-color pic_thumb_warning_bg @dr_warning;
 @define-color pic_thumb_warning_hover_bg #F7E88A;
 
@@ -91,9 +97,9 @@ window, .layout-left-column, .navigation-sidebar { background: @dr_panel; color:
     color: @dr_text;
     box-shadow: none;
 }
-.search-field:focus-within { border-color: @dr_amber; }
+.search-field:focus-within { border-color: @accent_bg_color; }
 .search-field image { color: @dr_dim; }
-.search-field entry { background: transparent; color: @dr_text; caret-color: @dr_amber; }
+.search-field entry { background: transparent; color: @dr_text; caret-color: @accent_bg_color; }
 
 /* ---- 4. Photo grid ---- */
 
@@ -115,8 +121,8 @@ window, .layout-left-column, .navigation-sidebar { background: @dr_panel; color:
 
 .folder-photo-selected.photo-tile,
 gridview.section-grid > child:selected .photo-tile,
-gridview.section-grid > item:selected .photo-tile { border-color: @dr_amber; box-shadow: none; }
-.selection-badge { background: @dr_amber; color: @dr_ink; box-shadow: none; }
+gridview.section-grid > item:selected .photo-tile { border-color: @accent_bg_color; box-shadow: none; }
+.selection-badge { background: @accent_bg_color; color: @accent_fg_color; box-shadow: none; }
 .offline-badge, .sidebar-offline-badge { color: @dr_ink; background: @dr_warning; }
 
 .folder-section-title { color: @dr_text; text-shadow: none; }
@@ -131,14 +137,14 @@ gridview.section-grid > item:selected .photo-tile { border-color: @dr_amber; box
 .navigation-sidebar .compact-sidebar-button:hover,
 .navigation-sidebar .compact-sidebar-option:hover { background: @dr_bar; }
 .navigation-sidebar row:selected {
-    background: alpha(@dr_amber, 0.18);
-    color: @dr_text;
+    background: @accent_bg_color;
+    color: @accent_fg_color;
     font-weight: 700;
 }
 /* The folder being browsed: a rail, where a selection is a fill. */
 .navigation-sidebar row.sidebar-scroll-location {
     background: @dr_bar;
-    box-shadow: inset 3px 0 0 0 @dr_amber;
+    box-shadow: inset 3px 0 0 0 @accent_bg_color;
     color: @dr_text;
 }
 .navigation-sidebar .sidebar-section-heading-title { color: @dr_text; }
@@ -146,19 +152,31 @@ gridview.section-grid > item:selected .photo-tile { border-color: @dr_amber; box
 .navigation-sidebar .dim-label,
 .navigation-sidebar .folder-count,
 .sidebar-count, .section-count { color: @dr_dim; }
+.navigation-sidebar row:selected:not(.sidebar-scroll-location) label,
+.navigation-sidebar row:selected:not(.sidebar-scroll-location) image { color: @accent_fg_color; }
 
 /* ---- 6. Segmented toggles: crop and collage ---- */
 
 .crop-aspect-button:checked,
 .crop-orientation-row button:checked,
 .collage-layout-tile:checked,
-.collage-tabs > button:checked { background: @dr_amber; color: @dr_ink; }
+.collage-tabs > button:checked { background: @accent_bg_color; color: @accent_fg_color; }
 .crop-aspect-button:checked:hover,
 .crop-orientation-row button:checked:hover,
 .collage-layout-tile:checked:hover,
-.collage-tabs > button:checked:hover { background: alpha(@dr_amber, 0.85); }
+.collage-tabs > button:checked:hover { background: alpha(@accent_bg_color, 0.85); }
 
 /* ---- 7. InfoBar, context menu and actions ---- */
+
+button.pic-toolbar-action:checked:not(.compare-action):not(.compare-pin),
+button.pic-toolbar-action.properties-active,
+menubutton.pic-toolbar-action > button:checked { color: @accent_fg_color; }
+
+/* Red whatever the accent: these close, remove or delete. */
+button.destructive-action,
+dialog.alert .response-area button.destructive-action { background: @dr_safelight; color: #FFFFFF; }
+button.destructive-action:hover,
+dialog.alert .response-area button.destructive-action:hover { background: shade(@dr_safelight, 1.18); }
 
 .photo-info-bar { background: @dr_bar; border-top: 1px solid @dr_line; color: @dr_text; }
 .info-preview { background: @dr_grid; border: 1px solid @dr_line; }
@@ -180,7 +198,7 @@ button.clear-action-button:hover { color: @dr_text; background: @dr_control_hove
 button.clear-action-button:active { background: @dr_bar; }
 
 .favorite-btn.active, .favorite-btn.active image, .favorite-badge { color: @dr_red; }
-.one-to-one-btn:checked { color: @dr_ink; background: @dr_amber; }
+.one-to-one-btn:checked { color: @accent_fg_color; background: @accent_bg_color; }
 
 .scroll-scrub-date {
     padding: 7px 10px;
@@ -198,8 +216,12 @@ button.clear-action-button:active { background: @dr_bar; }
 
 .edit-mode-toolbar { background: @dr_bar; color: @dr_text; border-bottom: 1px solid @dr_line; }
 .edit-panel-tabs.linked button.flat { color: @dr_dim; }
-.edit-panel-tabs.linked button.flat:checked,
-.edit-panel-tabs.linked button.flat:checked:hover { background: alpha(@dr_amber, 0.20); color: @accent_color; }
+.edit-mode-toolbar .edit-panel-tabs > button.flat:checked,
+.edit-mode-toolbar .edit-panel-tabs > button.flat:checked:hover { background: @accent_bg_color; color: @accent_fg_color; }
+.pic-editor-panel .overlay-list row:selected,
+.pic-editor-panel .overlay-list row:selected:hover { color: @accent_fg_color; }
+/* A neutral track; only the filled part takes the accent. */
+.pic-editor-panel scale > trough { background-color: @dr_control_hover; }
 .edit-toolbar-actions button.edit-toolbar-icon-button { color: @dr_text; }
-.edit-toolbar-actions button.edit-toolbar-done { background: @dr_amber; color: @dr_ink; }
-.edit-toolbar-actions button.edit-toolbar-done:hover { background: @accent_color; }
+.edit-toolbar-actions button.edit-toolbar-done { background: @accent_bg_color; color: @accent_fg_color; }
+.edit-toolbar-actions button.edit-toolbar-done:hover { background: alpha(@accent_bg_color, 0.85); }

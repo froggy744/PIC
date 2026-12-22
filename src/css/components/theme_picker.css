@@ -22,3 +22,16 @@
 .theme-category {
     margin: 8px 2px 0 2px;
 }
+
+/* Accent colour of a theme with `accent: user`, under its section heading. */
+.theme-accent-row {
+    padding: 8px 12px;
+    border-radius: 8px;
+    background-color: alpha(currentColor, 0.05);
+}
+.theme-accent-row button.theme-accent-swatch {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 9999px;
+}

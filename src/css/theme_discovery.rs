@@ -120,6 +120,8 @@ pub(crate) struct ThemeManifest {
     pub(crate) window_controls: WindowControls,
     /// Optional corner style used while this theme is active.
     pub(crate) corner_style: Option<ThemeCornerStyle>,
+    /// `accent: user`: Settings > Themes offers an accent colour for it.
+    pub(crate) user_accent: bool,
     pub(crate) layer: ThemeLayer,
     pub(crate) features: ThemeFeatures,
     pub(crate) picker: PickerPlacement,
@@ -265,6 +267,7 @@ struct ThemeMetadata {
     is_base: bool,
     window_controls: WindowControls,
     corner_style: Option<ThemeCornerStyle>,
+    user_accent: bool,
     layer: Option<ThemeLayer>,
     features: Option<ThemeFeatures>,
     picker_group: Option<PickerGroup>,
@@ -293,6 +296,7 @@ impl ThemeMetadata {
             is_base: self.is_base,
             window_controls: self.window_controls,
             corner_style: self.corner_style,
+            user_accent: self.user_accent,
             layer: self.layer.unwrap_or(layer),
             features: self.features.unwrap_or(features),
             picker,
@@ -385,6 +389,16 @@ fn metadata_from_css(css: &str) -> ThemeMetadata {
                         None
                     }
                 };
+            }
+            "accent" => {
+                metadata.user_accent = match value.to_ascii_lowercase().as_str() {
+                    "user" => true,
+                    "" | "theme" => false,
+                    other => {
+                        eprintln!("Theme metadata: ignoring unrecognized accent value '{other}' (expected theme or user)");
+                        false
+                    }
+                }
             }
             "layer" => {
                 metadata.layer = match value.to_ascii_lowercase().as_str() {
@@ -599,7 +613,11 @@ mod tests {
                 "{}: no picker-group",
                 theme.id
             );
-            let (layer, features, picker) = legacy_defaults(&theme.id);
+            let (mut layer, features, picker) = legacy_defaults(&theme.id);
+            // Moved up in December 2026 for its solid editor selections.
+            if theme.id == "darkroom" {
+                layer = ThemeLayer::AboveEditor;
+            }
             assert_eq!(theme.manifest.layer, layer, "{}", theme.id);
             assert_eq!(theme.manifest.features, features, "{}", theme.id);
             assert_eq!(theme.manifest.picker, picker, "{}", theme.id);

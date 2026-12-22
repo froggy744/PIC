@@ -9,6 +9,7 @@
 //!    priority, added after the foundation so it wins for equal specificity.
 //! 3. The selected overlay theme at `APPLICATION + 1`, `+ 3` or `+ 7`, as its
 //!    manifest's `layer` asks ([`activation_plan`]).
+//! 4. The user's accent colour at `+ 8`, for themes with `accent: user`.
 //!
 //! The Themes page in Settings is the single picker; the header-bar button
 //! opens it and doubles as the sun/moon appearance indicator.
@@ -121,6 +122,11 @@ const DEFAULT_THEME_ID: &str = "standard";
 /// redefine it (Terminal).
 const DARK_BRAND_DOT_CSS: &str = ".brand-dot { background-color: @pic_brand_dot_dark; }";
 
+/// Where the user's accent for a theme is saved: each theme keeps its own.
+fn accent_setting_key(theme_id: &str) -> String {
+    format!("theme-accent-{theme_id}")
+}
+
 pub(crate) struct ThemeEngine {
     display: gdk::Display,
     style_manager: adw::StyleManager,
@@ -132,6 +138,8 @@ pub(crate) struct ThemeEngine {
     base_provider: RefCell<Option<gtk::CssProvider>>,
     base_id: RefCell<Option<String>>,
     overlay_provider: RefCell<Option<gtk::CssProvider>>,
+    /// The user's accent colour for the active theme, above every theme.
+    accent_provider: RefCell<Option<gtk::CssProvider>>,
     dark_brand_dot_provider: RefCell<Option<gtk::CssProvider>>,
     active_id: RefCell<String>,
     /// The active theme's plan, kept so checks do not rescan the theme folder.
@@ -162,6 +170,7 @@ impl ThemeEngine {
             base_provider: RefCell::new(None),
             base_id: RefCell::new(None),
             overlay_provider: RefCell::new(None),
+            accent_provider: RefCell::new(None),
             dark_brand_dot_provider: RefCell::new(None),
             active_id: RefCell::new(String::new()),
             active_plan: Cell::new(None),
@@ -334,6 +343,61 @@ impl ThemeEngine {
         }
     }
 
+    /// The accent the user picked for `theme`; `None` means the theme's own.
+    pub(crate) fn accent(&self, theme: &DiscoveredTheme) -> Option<gdk::RGBA> {
+        if !theme.manifest.user_accent {
+            return None;
+        }
+        crate::db::setting(&self.connection.borrow(), &accent_setting_key(&theme.id))
+            .ok()
+            .flatten()
+            .and_then(|value| gdk::RGBA::parse(value).ok())
+    }
+
+    /// Save the user's accent for `theme` (`None` restores the theme's own)
+    /// and show it at once when the theme is active.
+    pub(crate) fn set_accent(&self, theme: &DiscoveredTheme, accent: Option<&gdk::RGBA>) {
+        let key = accent_setting_key(&theme.id);
+        let saved = match accent {
+            Some(color) => crate::db::set_setting(
+                &self.connection.borrow(),
+                &key,
+                &crate::css::accent::to_hex(color),
+            ),
+            None => crate::db::delete_setting(&self.connection.borrow(), &key),
+        };
+        if let Err(error) = saved {
+            eprintln!("Could not save the accent colour: {error}");
+        }
+        if theme.id != self.active_id() {
+            return;
+        }
+        self.apply_accent(theme);
+        notify_theme_applied();
+        if let Some(hook) = self.post_apply.borrow().as_ref() {
+            hook();
+        }
+    }
+
+    fn apply_accent(&self, theme: &DiscoveredTheme) {
+        if let Some(old) = self.accent_provider.borrow_mut().take() {
+            gtk::style_context_remove_provider_for_display(&self.display, &old);
+        }
+        if let Some(accent) = self.accent(theme) {
+            let provider = gtk::CssProvider::new();
+            provider.load_from_string(&crate::css::accent::stylesheet(
+                &accent,
+                theme.manifest.dark,
+            ));
+            gtk::style_context_add_provider_for_display(
+                &self.display,
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
+            );
+            self.accent_provider.borrow_mut().replace(provider);
+        }
+    }
+
     fn activate(&self, theme: &DiscoveredTheme) {
         let plan = activation_plan(theme, self.base_id.borrow().as_deref());
         // Swap the overlay provider.
@@ -357,6 +421,7 @@ impl ThemeEngine {
             );
             self.overlay_provider.borrow_mut().replace(provider);
         }
+        self.apply_accent(theme);
         *self.active_id.borrow_mut() = theme.id.clone();
         self.active_plan.set(Some(plan));
         let corner_style = self.effective_corner_style();
@@ -456,6 +521,8 @@ mod tests {
                     | "Cyberpunk"
                     | "OLED"
                     | "iDark"
+                    // Since its solid editor selections (December 2026).
+                    | "darkroom"
             ) {
                 3
             } else {
@@ -1028,6 +1095,49 @@ mod tests {
         assert_eq!(engine.active_id(), replacement.id);
 
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A picked accent recolours Darkroom, stays with it across theme
+    /// switches and restarts, never reaches another theme, and resets.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn darkroom_takes_the_users_accent_and_other_themes_do_not() {
+        gtk::init().unwrap();
+        let display = gtk::gdk::Display::default().unwrap();
+        let connection = memory_db();
+        let lightbox = Rc::new(crate::lightbox::Lightbox::new());
+        let engine = ThemeEngine::new(display.clone(), connection.clone(), lightbox.clone());
+        let themes = shipped_themes();
+        let theme = |id: &str| themes.iter().find(|theme| theme.id == id).unwrap();
+        let accent_now = || {
+            #[allow(deprecated)] // Named-colour lookup has no GTK 4.12 replacement.
+            let color = gtk::Label::new(None)
+                .style_context()
+                .lookup_color("accent_bg_color")
+                .unwrap();
+            crate::css::accent::to_hex(&color)
+        };
+        let blue = gdk::RGBA::parse("#3584E4").unwrap();
+
+        engine.select(theme("darkroom"));
+        assert_eq!(accent_now(), "#9A103E");
+        engine.set_accent(theme("darkroom"), Some(&blue));
+        assert_eq!(accent_now(), "#3584E4");
+        engine.select(theme("nord"));
+        let nord = accent_now();
+        assert_ne!(nord, "#3584E4");
+        engine.set_accent(theme("nord"), Some(&blue));
+        assert_eq!(accent_now(), nord, "nord does not offer an accent");
+        engine.select(theme("darkroom"));
+        assert_eq!(accent_now(), "#3584E4");
+        engine.set_accent(theme("darkroom"), None);
+        assert_eq!(accent_now(), "#9A103E");
+
+        // A new engine on the same library starts with the saved accent.
+        crate::db::set_setting(&connection.borrow(), "theme-accent-darkroom", "#4CA65B").unwrap();
+        let restarted = ThemeEngine::new(display, connection, lightbox);
+        restarted.startup();
+        assert_eq!(accent_now(), "#4CA65B");
     }
 
     /// An empty or missing themes folder must leave the engine inert (stock

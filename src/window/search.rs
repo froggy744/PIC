@@ -167,6 +167,7 @@ fn connect_search_popup_dismissal(
     window: &gtk::Window,
     search: &gtk::SearchEntry,
     popup: &gtk::Popover,
+    leave: Rc<dyn Fn()>,
 ) {
     let click = gtk::GestureClick::new();
     click.set_button(0);
@@ -174,6 +175,7 @@ fn connect_search_popup_dismissal(
     let search_weak = search.downgrade();
     let popup_weak = popup.downgrade();
     let window_weak = window.downgrade();
+    let leave_on_click = leave.clone();
     click.connect_pressed(move |_, _, x, y| {
         let (Some(window), Some(search), Some(popup)) = (
             window_weak.upgrade(),
@@ -192,6 +194,9 @@ fn connect_search_popup_dismissal(
             });
         if !inside {
             popup.popdown();
+            // Not every surface takes focus on a click (Honeycomb does not),
+            // and the field would then take the next digit as typing.
+            leave_on_click();
         }
     });
     window.add_controller(click);
@@ -212,6 +217,7 @@ fn connect_search_popup_dismissal(
             popup.popdown();
         }
         search.set_text("");
+        leave();
     });
     let popup_weak = popup.downgrade();
     search.connect_unmap(move |_| {

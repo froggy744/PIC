@@ -64,6 +64,9 @@ pub struct EditEditor {
     text_toggle: gtk::ToggleButton,
     draw_toggle: gtk::ToggleButton,
     escape_action: Rc<dyn Fn()>,
+    undo: gtk::Button,
+    redo: gtk::Button,
+    export: gtk::Button,
     copy_saved: Rc<RefCell<Option<Box<dyn Fn(std::path::PathBuf)>>>>,
     first_frame_shown: Rc<Cell<bool>>,
     preview_ready: Rc<Cell<bool>>,
@@ -184,6 +187,19 @@ impl EditEditor {
 
     pub fn draw_is_active(&self) -> bool {
         self.draw_toggle.is_active()
+    }
+
+    /// The toolbar's Undo, Redo and Export, for the window's shortcuts.
+    pub fn undo_button(&self) -> gtk::Button {
+        self.undo.clone()
+    }
+
+    pub fn redo_button(&self) -> gtk::Button {
+        self.redo.clone()
+    }
+
+    pub fn export_button(&self) -> gtk::Button {
+        self.export.clone()
     }
 
     pub fn escape_action_handle(&self) -> Rc<dyn Fn()> {
@@ -546,6 +562,11 @@ pub fn build(
     };
     let undo = action_tab("edit-undo-symbolic", "Undo");
     let redo = action_tab("edit-redo-symbolic", "Redo");
+    // The shortcut is in the tooltip only, not in the accessible name.
+    undo.update_property(&[gtk::accessible::Property::Label("Undo")]);
+    undo.set_tooltip_text(Some("Undo (Ctrl+Z)"));
+    redo.update_property(&[gtk::accessible::Property::Label("Redo")]);
+    redo.set_tooltip_text(Some("Redo (Ctrl+Y)"));
     let original_button = gtk::ToggleButton::new();
     original_button.set_icon_name(crate::toolbar_action::icons::ORIGINAL);
     original_button.add_css_class("flat");
@@ -572,6 +593,8 @@ pub fn build(
         "document-save-symbolic",
         "Export edited photo",
     );
+    export.update_property(&[gtk::accessible::Property::Label("Export edited photo")]);
+    export.set_tooltip_text(Some("Export edited photo (Shift+X)"));
     let copy = action_tab(
         "edit-copy-symbolic",
         "Copy edited photo",
@@ -4392,6 +4415,9 @@ pub fn build(
         text_toggle,
         draw_toggle,
         escape_action,
+        undo,
+        redo,
+        export,
         copy_saved,
         first_frame_shown,
         preview_ready,

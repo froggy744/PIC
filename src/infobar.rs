@@ -456,7 +456,7 @@ impl InfoBar {
         actions.set_halign(gtk::Align::End);
         actions.set_valign(gtk::Align::Center);
 
-        let favorite = action_button(icons::FAVOURITE, "Favourite", "Add to Favourites");
+        let favorite = action_button(icons::FAVOURITE, "Favourite", "Add to Favourites (Shift+F)");
         favorite.add_css_class("favorite-btn");
 
         let rating = gtk::MenuButton::new();
@@ -505,7 +505,7 @@ impl InfoBar {
         rating_popover.set_child(Some(&rating_box));
         rating.set_popover(Some(&rating_popover));
 
-        let edit = action_button(icons::EDIT, "Edit", "Photo editor");
+        let edit = action_button(icons::EDIT, "Edit", "Photo editor (Shift+E)");
         // Draw is used most, so it gets the pencil and opens straight there.
         let draw = action_button(icons::DRAW, "Draw", "Draw");
 
@@ -580,7 +580,7 @@ impl InfoBar {
             "Rotate clockwise (right-click to reverse)",
         );
 
-        let export = action_button(icons::EXPORT, "Export", "Export photo");
+        let export = action_button(icons::EXPORT, "Export", "Export photo (Shift+X)");
 
         let import_photos = action_button(
             icons::IMPORT,
@@ -588,9 +588,9 @@ impl InfoBar {
             "Import from camera or SD card",
         );
 
-        let more = action_button(icons::SETTINGS, "Settings", "Settings");
+        let more = action_button(icons::SETTINGS, "Settings", "Settings (Shift+S)");
 
-        let print = action_button(icons::PRINT, "Print", "Print photo");
+        let print = action_button(icons::PRINT, "Print", "Print photo (Shift+P)");
 
         actions.append(&grid_zoom);
         actions.append(&favorite);
@@ -1617,8 +1617,8 @@ impl InfoBar {
                 );
             }
             // Export acts on the whole selection (`anchored_export_jobs`).
-            self.export.set_tooltip_text(Some("Export selected photos"));
-            self.print.set_tooltip_text(Some("Print selected photos"));
+            self.export.set_tooltip_text(Some("Export selected photos (Shift+X)"));
+            self.print.set_tooltip_text(Some("Print selected photos (Shift+P)"));
             self.actions.remove(&self.overflow);
             self.trailing.append(&self.overflow);
             self.actions.set_visible(false);
@@ -1693,8 +1693,8 @@ impl InfoBar {
             while let Some(label) = self.selection_actions.first_child() {
                 self.selection_actions.remove(&label);
             }
-            self.export.set_tooltip_text(Some("Export photo"));
-            self.print.set_tooltip_text(Some("Print photo"));
+            self.export.set_tooltip_text(Some("Export photo (Shift+X)"));
+            self.print.set_tooltip_text(Some("Print photo (Shift+P)"));
             self.trailing.remove(&self.overflow);
             self.actions.append(&self.overflow);
             self.actions.set_visible(true);
@@ -1849,10 +1849,10 @@ impl InfoBar {
             if summary.favorite {
                 self.favorite.add_css_class("active");
                 self.favorite
-                    .set_tooltip_text(Some("Remove from Favourites"));
+                    .set_tooltip_text(Some("Remove from Favourites (Shift+F)"));
             } else {
                 self.favorite.remove_css_class("active");
-                self.favorite.set_tooltip_text(Some("Add to Favourites"));
+                self.favorite.set_tooltip_text(Some("Add to Favourites (Shift+F)"));
             }
         }
         let kind = PhotoKind::of(photo);

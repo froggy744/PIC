@@ -1374,7 +1374,7 @@ fn closing_the_editor_returns_a_library_photo_to_the_viewer() {
             .find(|widget| {
                 widget.is::<gtk::Button>()
                     && widget.is_drawable()
-                    && widget.tooltip_text().as_deref() == Some("Photo editor")
+                    && widget.tooltip_text().as_deref() == Some("Photo editor (Shift+E)")
             })
             .and_downcast::<gtk::Button>()
             .expect("Edit button missing")
@@ -1400,6 +1400,98 @@ fn closing_the_editor_returns_a_library_photo_to_the_viewer() {
         shows_file_name(&viewer_panel, &shown),
         "the viewer is back on {shown}"
     );
+    window.close();
+    settle();
+}
+
+/// Issue #316: the Shift keys do what the bottom bar's buttons do, in the
+/// real window: favourite, open and close the editor, undo and redo in it,
+/// zoom the viewer and open Settings. The plain keys do not.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn shift_keys_run_the_photo_actions() {
+    use gtk::gdk::{Key, ModifierType};
+    const NONE: ModifierType = ModifierType::empty();
+    const SHIFT: ModifierType = ModifierType::SHIFT_MASK;
+    const CTRL: ModifierType = ModifierType::CONTROL_MASK;
+    let (window, path) = properties_window_on(false, 6);
+    let root = window.clone().upcast::<gtk::Widget>();
+    let grid = photo_grid(&root);
+    let stack = main_stack(&root);
+    select_grid_photo(&grid, 2);
+    grid.emit_by_name::<()>("activate", &[&2_u32]);
+    settle();
+    settle();
+    let viewer = lightbox_root(&root);
+    assert!(viewer.is_visible(), "the viewer opened");
+    let press = |key, mods| {
+        press_key(&window, &viewer, key, mods);
+        settle();
+        settle();
+    };
+
+    let favourites = || -> i64 {
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT count(*) FROM photos WHERE favorite", [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    };
+    press(Key::f, NONE);
+    assert_eq!(favourites(), 0, "plain f is a search");
+    press(Key::F, SHIFT);
+    assert_eq!(favourites(), 1);
+
+    let photo_width = || {
+        descendants(&viewer)
+            .into_iter()
+            .filter(|widget| widget.is::<gtk::Picture>())
+            .map(|picture| picture.width_request())
+            .max()
+            .unwrap()
+    };
+    let fit = photo_width();
+    press(Key::plus, NONE);
+    assert_eq!(photo_width(), fit, "plain + is typing");
+    press(Key::plus, SHIFT);
+    let zoomed = photo_width();
+    assert!(zoomed > fit, "Shift++ zooms in: {fit} -> {zoomed}");
+    press(Key::underscore, SHIFT);
+    assert!(photo_width() < zoomed, "Shift+- zooms out");
+
+    press(Key::E, SHIFT);
+    assert_eq!(stack.visible_child_name().as_deref(), Some("edit"));
+    let page = stack.visible_child().unwrap();
+    let undo = descendants(&page)
+        .into_iter()
+        .find(|widget| widget.tooltip_text().as_deref() == Some("Undo (Ctrl+Z)"))
+        .expect("the editor's Undo button");
+    let slider = descendants(&page)
+        .into_iter()
+        .filter(|widget| widget.is_drawable() && widget.is_sensitive())
+        .find_map(|widget| widget.downcast::<gtk::Scale>().ok())
+        .expect("an adjustment slider");
+    let before = slider.value();
+    slider.set_value(slider.adjustment().upper());
+    settle();
+    assert!(undo.is_sensitive(), "the slider made an undo step");
+    press(Key::z, CTRL);
+    assert_eq!(slider.value(), before, "Ctrl+Z undoes it");
+    press(Key::y, CTRL);
+    assert_ne!(slider.value(), before, "Ctrl+Y brings it back");
+    press(Key::z, CTRL);
+    press(Key::E, SHIFT);
+    assert_eq!(stack.visible_child_name().as_deref(), Some("photos"));
+
+    press(Key::S, SHIFT);
+    let settings = gtk::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
+        .find(|window| window.title().as_deref() == Some("Settings"))
+        .expect("Shift+S opens Settings");
+    assert!(settings.is_visible());
+    settings.close();
     window.close();
     settle();
 }
@@ -1477,7 +1569,7 @@ fn the_editor_moves_through_the_strip(edited: bool, from_viewer: bool) {
         });
         found.and_downcast::<gtk::Button>().expect("button missing")
     };
-    button("Photo editor").emit_clicked();
+    button("Photo editor (Shift+E)").emit_clicked();
     settle();
     settle();
     assert_eq!(stack.visible_child_name().as_deref(), Some("edit"));
@@ -1618,7 +1710,7 @@ fn the_editor_moves_through_the_strip(edited: bool, from_viewer: bool) {
     crate::photostrip::apply(false);
     assert!(!track.is_mapped());
     crate::photostrip::apply(true);
-    button("Photo editor").emit_clicked();
+    button("Photo editor (Shift+E)").emit_clicked();
     settle();
     settle();
     assert_eq!(stack.visible_child_name().as_deref(), Some("photos"));
@@ -1866,4 +1958,149 @@ fn dragging_customise_rows_leaves_the_file_drop_area_alone() {
     }
     assert!(!held, "the file drop area kept the toolbar row");
     window.close();
+}
+
+/// Issue #316, with real key presses: digits rate in the gallery, after a
+/// search left with Escape (the empty field kept focus and took them), in the
+/// viewer and in the editor; Ctrl+C and Ctrl+V copy a photo's edits onto the
+/// selected photos.
+#[test]
+#[ignore = "types with xdotool: needs a private Xvfb display and PIC_PRIVATE_DISPLAY=1"]
+fn digits_rate_everywhere_and_ctrl_c_v_copies_edits() {
+    assert!(std::env::var("PIC_PRIVATE_DISPLAY").is_ok_and(|value| value == "1"));
+    let (window, path) = properties_window_on(false, 6);
+    let root = window.clone().upcast::<gtk::Widget>();
+    let grid = photo_grid(&root);
+    let stack = main_stack(&root);
+    let press = |key: &str| {
+        let done = std::process::Command::new("xdotool")
+            .args(["key", key])
+            .status()
+            .unwrap();
+        assert!(done.success(), "xdotool key {key}");
+        settle();
+        settle();
+    };
+    let column = |name: &str| -> Vec<String> {
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        let mut query = connection
+            .prepare(&format!(
+                "SELECT CAST(COALESCE({name}, '') AS TEXT) FROM photos ORDER BY id"
+            ))
+            .unwrap();
+        let values = query.query_map([], |row| row.get(0)).unwrap();
+        values.map(|value| value.unwrap()).collect()
+    };
+    let rated = |stars: &str| {
+        column("rating")
+            .iter()
+            .filter(|rating| *rating == stars)
+            .count()
+    };
+
+    select_grid_photo(&grid, 2);
+    press("3");
+    assert_eq!(rated("3"), 1, "gallery");
+    press("i");
+    press("Escape");
+    select_grid_photo(&grid, 2);
+    press("2");
+    assert_eq!(rated("2"), 1, "after a search left with Escape");
+    grid.emit_by_name::<()>("activate", &[&2_u32]);
+    settle();
+    settle();
+    press("1");
+    assert_eq!(rated("1"), 1, "viewer");
+    press("shift+e");
+    assert_eq!(stack.visible_child_name().as_deref(), Some("edit"));
+    press("5");
+    assert_eq!(rated("5"), 1, "editor");
+    press("0");
+    assert_eq!(rated("0"), 6, "0 clears");
+
+    let slider = descendants(&stack.visible_child().unwrap())
+        .into_iter()
+        .filter(|widget| widget.is_drawable() && widget.is_sensitive())
+        .find_map(|widget| widget.downcast::<gtk::Scale>().ok())
+        .expect("an adjustment slider");
+    slider.set_value(slider.adjustment().upper());
+    settle();
+    press("shift+e");
+    press("ctrl+c");
+    press("Escape");
+    let edits = || {
+        column("edit_recipe")
+            .into_iter()
+            .filter(|recipe| !crate::edit::EditRecipe::decode(recipe).is_default())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(edits().len(), 1, "one photo is edited");
+    let model = grid.model().unwrap();
+    model.select_item(4, true);
+    model.select_item(5, false);
+    settle();
+    press("ctrl+v");
+    let pasted = edits();
+    assert_eq!(pasted.len(), 3, "pasted onto both selected photos");
+    assert!(pasted.iter().all(|recipe| *recipe == pasted[0]));
+    window.close();
+    settle();
+}
+
+/// Issue #316: a click on a photo leaves the search field, also in Honeycomb,
+/// whose tiles take no focus: the next digit rates instead of being typed.
+#[test]
+#[ignore = "moves the pointer: needs xdotool, a private Xvfb display and PIC_PRIVATE_DISPLAY=1"]
+fn a_click_on_a_honeycomb_photo_leaves_the_search_field() {
+    assert!(std::env::var("PIC_PRIVATE_DISPLAY").is_ok_and(|value| value == "1"));
+    let (window, path) = properties_window_on(false, 6);
+    let root = window.clone().upcast::<gtk::Widget>();
+    let xdotool = |arguments: &str| {
+        let done = std::process::Command::new("xdotool")
+            .args(arguments.split(' '))
+            .status()
+            .unwrap();
+        assert!(done.success(), "xdotool {arguments}");
+        settle();
+        settle();
+    };
+    let search = descendants(&root)
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::SearchEntry>().ok())
+        .unwrap();
+    // Grid to Photo Wall, Masonry and Honeycomb.
+    for next in ["Photo Wall", "Masonry", "Honeycomb"] {
+        let tooltip = format!("Switch to {next}");
+        descendants(&root)
+            .into_iter()
+            .find(|widget| widget.tooltip_text().as_deref() == Some(tooltip.as_str()))
+            .and_downcast::<gtk::Button>()
+            .unwrap_or_else(|| panic!("no {tooltip} button"))
+            .emit_clicked();
+        settle();
+        settle();
+    }
+    xdotool("key p h");
+    assert_eq!(search.text(), "ph");
+    settle();
+    settle();
+    let tile = descendants(&root)
+        .into_iter()
+        .find(|widget| widget.is_drawable() && widget.has_css_class("honeycomb-tile"))
+        .expect("a honeycomb tile");
+    let bounds = tile.compute_bounds(&root).unwrap();
+    let x = (bounds.x() + bounds.width() / 2.0) as i32;
+    let y = (bounds.y() + bounds.height() / 2.0) as i32;
+    xdotool(&format!("mousemove {x} {y} click 1"));
+    xdotool("key 3");
+    assert_eq!(search.text(), "ph", "the digit is not typed");
+    let rated: i64 = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT count(*) FROM photos WHERE rating = 3", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(rated, 1, "it rates the clicked photo");
+    window.close();
+    settle();
 }

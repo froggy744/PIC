@@ -218,7 +218,7 @@ impl CollageEditor {
         (self.step_history)(false)
     }
 
-    /// Ctrl+Shift+Z or Ctrl+Y in the collage.
+    /// Ctrl+Y in the collage.
     pub fn redo(&self) -> bool {
         (self.step_history)(true)
     }
@@ -305,7 +305,7 @@ pub fn build(
     undo_button.add_css_class("flat");
     undo_button.set_sensitive(false);
     let redo_button = gtk::Button::from_icon_name("edit-redo-symbolic");
-    redo_button.set_tooltip_text(Some("Redo (Ctrl+Shift+Z)"));
+    redo_button.set_tooltip_text(Some("Redo (Ctrl+Y)"));
     redo_button.add_css_class("flat");
     redo_button.set_sensitive(false);
     let history_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);

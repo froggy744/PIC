@@ -499,7 +499,7 @@ mod window_tests {
             .iter()
             .find(|widget| {
                 widget.is::<gtk::Button>()
-                    && widget.tooltip_text().as_deref() == Some("Add to Favourites")
+                    && widget.tooltip_text().as_deref() == Some("Add to Favourites (Shift+F)")
             })
             .expect("favourite button missing");
         assert!(
@@ -516,7 +516,7 @@ mod window_tests {
                 .and_downcast::<gtk::Button>()
         };
         let edit = button(&widgets, &|widget| {
-            widget.tooltip_text().as_deref() == Some("Photo editor")
+            widget.tooltip_text().as_deref() == Some("Photo editor (Shift+E)")
         })
         .expect("Edit button missing");
         assert!(
@@ -699,14 +699,14 @@ mod window_tests {
                 .and_downcast::<gtk::Button>()
                 .unwrap_or_else(|| panic!("{tooltip} button missing"))
         };
-        assert!(button("Export photo").is_sensitive(), "Export must be on");
-        assert!(button("Print photo").is_sensitive(), "Print must be on");
+        assert!(button("Export photo (Shift+X)").is_sensitive(), "Export must be on");
+        assert!(button("Print photo (Shift+P)").is_sensitive(), "Print must be on");
         assert!(
             !button("Rotate clockwise (right-click to reverse)").is_sensitive(),
             "Rotate writes the catalogue"
         );
 
-        button("Export photo").emit_clicked();
+        button("Export photo (Shift+X)").emit_clicked();
         settle();
         let dialog = descendants(root)
             .into_iter()
@@ -746,7 +746,7 @@ mod window_tests {
                 .find(|widget| {
                     widget.is::<gtk::Button>()
                         && widget.is_drawable()
-                        && widget.tooltip_text().as_deref() == Some("Photo editor")
+                        && widget.tooltip_text().as_deref() == Some("Photo editor (Shift+E)")
                 })
                 .and_downcast::<gtk::Button>()
                 .expect("Edit button missing")

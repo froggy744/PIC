@@ -13,9 +13,12 @@ mod honeycomb;
 pub(crate) mod library_manager;
 mod library_manager_widgets;
 mod shell;
+mod shortcuts;
 pub(crate) mod tooltips;
 mod updates;
 pub(crate) use honeycomb::saved_width as honeycomb_border_width;
+#[cfg(test)]
+pub(crate) use shortcuts::SHORTCUTS;
 pub(crate) use updates::update_rows;
 pub(crate) mod menus;
 
@@ -341,6 +344,8 @@ impl SettingsWindow {
             Some("menus"),
             "Menus",
         );
+
+        stack.add_titled(&shortcuts::page(), Some("shortcuts"), "Keyboard shortcuts");
 
         let (themes_page, refresh_appearance) =
             themes_page(theme_engine, connection.clone(), corner_pickers);

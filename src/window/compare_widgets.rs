@@ -217,13 +217,13 @@ impl CompareWidgets {
         let promote = gtk::Button::builder()
             .child(&content(icons::PROMOTE, "Swap"))
             .tooltip_text(
-                "Swap reference photo (P)",
+                "Swap reference photo (Shift+W)",
             )
             .build();
         let sync_button = gtk::ToggleButton::builder()
             .child(&content(icons::COMPARE_SYNC, "Sync"))
             .tooltip_text(
-                "Sync zoom and pan (L)",
+                "Sync zoom and pan (Shift+L)",
             )
             .build();
         let original_button = gtk::ToggleButton::builder()

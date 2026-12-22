@@ -831,13 +831,23 @@ impl Lightbox {
         let key_navigation_ready_for_key = key_navigation_ready.clone();
         let wheel_navigation_for_key = wheel_navigation.clone();
 
-        key.connect_key_pressed(move |_, key, _, _| {
+        key.connect_key_pressed(move |_, key, _, modifiers| {
+            // A plain + or - is typing (issue #316): zoom needs Shift, or
+            // Ctrl on layouts whose + or - is not on a shifted key.
+            let zoom_held = modifiers.intersects(
+                gtk::gdk::ModifierType::SHIFT_MASK | gtk::gdk::ModifierType::CONTROL_MASK,
+            );
             if (key == gtk::gdk::Key::Escape || key == gtk::gdk::Key::BackSpace)
                 && root_for_escape.is_visible()
             {
                 close_for_escape();
                 glib::Propagation::Stop
-            } else if [gtk::gdk::Key::plus, gtk::gdk::Key::equal].contains(&key) {
+            } else if zoom_held
+                && matches!(
+                    key,
+                    gtk::gdk::Key::plus | gtk::gdk::Key::equal | gtk::gdk::Key::KP_Add
+                )
+            {
                 let anchor = capture_viewport_zoom_anchor(
                     &picture_for_key,
                     &viewport_for_key,
@@ -894,7 +904,14 @@ impl Lightbox {
                 prime_viewport_for_picture_size(&viewport_for_key, picture_width, picture_height);
                 apply_viewport_zoom_anchor(&picture_for_key, &viewport_for_key, anchor);
                 glib::Propagation::Stop
-            } else if key == gtk::gdk::Key::minus {
+            } else if zoom_held
+                && matches!(
+                    key,
+                    gtk::gdk::Key::minus
+                        | gtk::gdk::Key::underscore
+                        | gtk::gdk::Key::KP_Subtract
+                )
+            {
                 let anchor = capture_viewport_zoom_anchor(
                     &picture_for_key,
                     &viewport_for_key,

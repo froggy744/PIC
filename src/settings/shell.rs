@@ -56,6 +56,14 @@ pub(super) const PAGES: &[PageSpec] = &[
         group: "General",
     },
     PageSpec {
+        name: "shortcuts",
+        title: "Keyboard shortcuts",
+        subtitle: "Every key, grouped by where it works",
+        icon: "input-keyboard-symbolic",
+        data: false,
+        group: "General",
+    },
+    PageSpec {
         name: "themes",
         title: "Themes",
         subtitle: "Colours, corners and album designs",
@@ -597,6 +605,7 @@ mod tests {
                 "library",
                 "maintenance",
                 "menus",
+                "shortcuts",
                 "sidebar",
                 "themes"
             ]

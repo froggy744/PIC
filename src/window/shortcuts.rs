@@ -25,6 +25,12 @@
     let gallery_keys_for_keys = gallery_keys_slot.clone();
     let compare_keys_for_keys = compare_keys_slot.clone();
     let collage_keys_for_keys = collage_keys_slot.clone();
+    let editor_keys_for_keys = editor_keys_slot.clone();
+    let settings_for_keys = settings_slot.clone();
+    let edit_for_keys = info.edit.clone();
+    let export_for_keys = info.export.clone();
+    let print_for_keys = info.print.clone();
+    let favorite_for_keys = info.favorite.clone();
     let help_keys_for_keys = help_keys_slot.clone();
     let filter_for_keys = filter.clone();
     let connection_for_keys = connection.clone();
@@ -83,6 +89,23 @@
                 .is_some_and(|(open, _)| open()),
             album_open: matches!(filter_for_keys.get(), sidebar::SidebarFilter::Album(_))
                 && window_for_keys.visible_dialog().is_none(),
+            overlay_open: photo_context_menu_is_open()
+                || window_for_keys.visible_dialog().is_some()
+                || chain().any(|widget| widget.is::<gtk::Popover>()),
+            text_selected: chain().any(|widget| {
+                widget
+                    .downcast_ref::<gtk::Label>()
+                    .is_some_and(|label| label.selection_bounds().is_some())
+            }),
+        };
+        // A photo action is its bottom bar button, wherever the toolbar has
+        // it: the same photos, and nothing while the button is disabled.
+        let press = |button: &gtk::Button| {
+            if !button.is_sensitive() {
+                return glib::Propagation::Proceed;
+            }
+            button.emit_clicked();
+            glib::Propagation::Stop
         };
         let handled = |done: bool| {
             if done {
@@ -153,6 +176,22 @@
                 let run = collage_keys_for_keys.borrow().clone();
                 handled(run.is_some_and(|run| run(command)))
             }
+            Command::EditorUndo
+            | Command::EditorRedo
+            | Command::EditorExport
+            | Command::EditorDone => {
+                // The photo editor carries these out; it fills the slot.
+                let run = editor_keys_for_keys.borrow().clone();
+                handled(run.is_some_and(|run| run(command)))
+            }
+            Command::EditPhoto => press(&edit_for_keys),
+            Command::ExportPhotos => press(&export_for_keys),
+            Command::PrintPhotos => press(&print_for_keys),
+            Command::ToggleFavorite => press(&favorite_for_keys),
+            Command::OpenSettings => {
+                let open = settings_for_keys.borrow().clone();
+                handled(open.map(|open| open(None)).is_some())
+            }
             Command::CloseHelp => {
                 let close = help_keys_for_keys.borrow().as_ref().map(|(_, close)| close.clone());
                 handled(close.map(|close| close()).is_some())
@@ -221,6 +260,8 @@
             Command::GalleryBrowse { .. }
             | Command::SelectAll
             | Command::ClearSelection
+            | Command::CopyEdits
+            | Command::PasteEdits
             | Command::SetRating(_) => {
                 handled(gallery_keys.is_some_and(|keys| (keys.run)(command, key)))
             }

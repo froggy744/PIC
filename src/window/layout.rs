@@ -164,6 +164,7 @@
             suppressed.set(true);
             if let Some(entry) = search_entry.borrow().as_ref() {
                 entry.set_text("");
+                leave_search_field(entry, None);
             }
             suppressed.set(false);
             search_text.replace(String::new());
@@ -2402,7 +2403,26 @@
     search_pill.append(operation_progress.slot());
     let (suggestion_popover, suggestion_list) = folder_suggestion_popup(&search);
     search_popup_slot.replace(Some(suggestion_popover.clone()));
-    connect_search_popup_dismissal(window.upcast_ref(), &search, &suggestion_popover);
+    // Escape, or a press anywhere else, leaves the search field, not only its
+    // text or suggestions: a field that kept focus would take the rating
+    // digits and the Shift keys as typing.
+    let leave_search: Rc<dyn Fn()> = {
+        let search = search.downgrade();
+        let lightbox = Rc::downgrade(&lightbox);
+        Rc::new(move || {
+            let Some(search) = search.upgrade() else {
+                return;
+            };
+            let viewer = lightbox.upgrade().map(|lightbox| lightbox.root.clone());
+            leave_search_field(&search, viewer.filter(|viewer| viewer.is_visible()).as_ref());
+        })
+    };
+    connect_search_popup_dismissal(
+        window.upcast_ref(),
+        &search,
+        &suggestion_popover,
+        leave_search,
+    );
 
     let add_selected_to_collage = gtk::Button::with_label("Add Selected to Collage");
     add_selected_to_collage.set_visible(false);

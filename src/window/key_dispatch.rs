@@ -8,7 +8,10 @@
 //! and the date browser; then the gallery's browse, selection and rating
 //! keys.
 //! A shortcut held with Ctrl, Alt, Super or Meta is a different shortcut:
-//! only Escape, F11 and the gallery's Ctrl keys accept modifiers.
+//! only Escape, F11, the gallery's Ctrl keys and Undo/Redo accept modifiers.
+//! PIC's own commands are Shift with one letter (issue #316): a plain letter,
+//! digit or symbol belongs to search and ratings. Every shortcut is listed
+//! for the user in `settings/shortcuts.rs`.
 
 use std::rc::Rc;
 
@@ -49,6 +52,11 @@ pub(super) struct KeyContext {
     pub(super) help_open: bool,
     /// The gallery shows an album, with no dialog over it.
     pub(super) album_open: bool,
+    /// A dialog or menu is open over the window: the photo actions (Edit,
+    /// Export, Print, Favourite, Settings) wait until it closes.
+    pub(super) overlay_open: bool,
+    /// Text is selected in the focused label: Ctrl+C copies that text.
+    pub(super) text_selected: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,8 +92,26 @@ pub(super) enum KeyCommand {
     AlbumsHome,
     /// Ctrl+Z over the collage.
     CollageUndo,
-    /// Ctrl+Shift+Z or Ctrl+Y over the collage.
+    /// Ctrl+Y over the collage.
     CollageRedo,
+    /// Ctrl+Z in the photo editor.
+    EditorUndo,
+    /// Ctrl+Y in the photo editor.
+    EditorRedo,
+    /// Shift+X in the photo editor: its own Export.
+    EditorExport,
+    /// Shift+E in the photo editor: save the edits and close it. (Close and
+    /// the bar's Edit button drop them.)
+    EditorDone,
+    /// Open the photo editor.
+    EditPhoto,
+    ExportPhotos,
+    PrintPhotos,
+    ToggleFavorite,
+    /// Copy Edits and Paste Edits of the photo menu.
+    CopyEdits,
+    PasteEdits,
+    OpenSettings,
     /// Step the date browser back; passes the key on when it cannot.
     DateBrowserBack,
     /// Return the date browser to the level its Back left (mouse Forward);
@@ -170,7 +196,7 @@ pub(super) fn mouse_command(button: u32, context: &KeyContext) -> KeyCommand {
 pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) -> KeyCommand {
     use KeyCommand::*;
     let (control, other, shift) = held(mods);
-    // Shift alone does not make a different shortcut (I and i are the same).
+    // Without Ctrl, Alt, Super or Meta; Shift may be held.
     let plain = !control && !other;
     let viewer = context.front == Front::Lightbox;
     let compare = context.front == Front::Compare;
@@ -195,13 +221,15 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
         return Pass;
     }
 
-    // The collage's Undo and Redo. A focused text field (a custom ratio)
-    // keeps its own, above.
-    if context.front == Front::Collage && control && !other {
+    // Undo and Redo in the collage and the photo editor. A focused text field
+    // (a custom ratio, a caption) keeps its own, above.
+    if control && !other && !shift {
+        let editing = context.front == Front::Editor && context.editor_open;
         match key {
-            Key::z if !shift => return CollageUndo,
-            Key::z | Key::Z => return CollageRedo,
-            Key::y | Key::Y if !shift => return CollageRedo,
+            Key::z | Key::Z if context.front == Front::Collage => return CollageUndo,
+            Key::y | Key::Y if context.front == Front::Collage => return CollageRedo,
+            Key::z | Key::Z if editing => return EditorUndo,
+            Key::y | Key::Y if editing => return EditorRedo,
             _ => {}
         }
     }
@@ -228,7 +256,7 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
     if back {
         return DateBrowserBack;
     }
-    if matches!(key, Key::i | Key::I) && plain {
+    if matches!(key, Key::i | Key::I) && plain && shift {
         return ToggleImmersive;
     }
     if key == Key::F11 {
@@ -297,9 +325,9 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
         }
     }
 
-    if compare && plain {
+    if compare && plain && shift {
         match key {
-            Key::p | Key::P => return ComparePromote,
+            Key::w | Key::W => return ComparePromote,
             Key::l | Key::L => return CompareToggleSync,
             Key::a | Key::A => return CompareSwitchPane,
             _ => {}
@@ -323,6 +351,29 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
         return TogglePhotostrip;
     }
 
+    // The photo actions, on the photo or selection the bottom bar shows.
+    if plain && shift && !context.overlay_open {
+        let photos = context.front == Front::Gallery || viewer || compare;
+        match key {
+            Key::s | Key::S => return OpenSettings,
+            Key::e | Key::E if photos => return EditPhoto,
+            Key::e | Key::E if editor => return EditorDone,
+            Key::x | Key::X if photos => return ExportPhotos,
+            Key::x | Key::X if editor => return EditorExport,
+            Key::p | Key::P if photos => return PrintPhotos,
+            Key::f | Key::F if photos || editor => return ToggleFavorite,
+            _ => {}
+        }
+    }
+    if control && !other && !shift && !context.overlay_open {
+        let photos = context.front == Front::Gallery || viewer || compare;
+        match key {
+            Key::c | Key::C if photos && !context.text_selected => return CopyEdits,
+            Key::v | Key::V if photos => return PasteEdits,
+            _ => {}
+        }
+    }
+
     if control && !other && matches!(key, Key::a | Key::A) {
         return if gallery { SelectAll } else { Pass };
     }
@@ -335,7 +386,7 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
     // nothing.
     if plain {
         if let Some(digit) = key.to_unicode().and_then(|c| c.to_digit(10)) {
-            return if digit <= 5 && (gallery || viewer || compare) {
+            return if digit <= 5 && (gallery || viewer || compare || editor) {
                 SetRating(digit as u8)
             } else {
                 Consume
@@ -369,6 +420,8 @@ mod tests {
             focus_in_sidebar: false,
             help_open: false,
             album_open: false,
+            overlay_open: false,
+            text_selected: false,
         }
     }
 
@@ -380,7 +433,8 @@ mod tests {
         assert_eq!(key_command(Key::z, CTRL, &collage), KeyCommand::CollageUndo);
         assert_eq!(
             key_command(Key::Z, CTRL | SHIFT, &collage),
-            KeyCommand::CollageRedo
+            KeyCommand::Pass,
+            "one modifier only"
         );
         assert_eq!(key_command(Key::y, CTRL, &collage), KeyCommand::CollageRedo);
         assert_eq!(
@@ -529,7 +583,8 @@ mod tests {
     /// editor and a context menu, like the viewer; Left/Right step the
     /// candidate, Up/Down do nothing (Compare never changes collection);
     /// Space is the 1:1 toggle and digits rate the active pane's photo, as
-    /// in the viewer. P promotes, L toggles sync, A switches the active pane.
+    /// in the viewer. Shift+W swaps, Shift+L toggles sync, Shift+A switches the
+    /// active pane; the plain letters do nothing.
     /// Tab is left to GTK's focus navigation.
     #[test]
     fn compare_keys() {
@@ -595,13 +650,27 @@ mod tests {
             ),
             ("digits rate", Key::_3, NONE, compare, SetRating(3)),
             ("0 clears", Key::_0, NONE, compare, SetRating(0)),
-            ("P promotes", Key::p, NONE, compare, ComparePromote),
-            ("Shift+P too", Key::P, SHIFT, compare, ComparePromote),
-            ("L toggles sync", Key::l, NONE, compare, CompareToggleSync),
-            ("A switches pane", Key::a, NONE, compare, CompareSwitchPane),
+            ("Shift+W swaps", Key::W, SHIFT, compare, ComparePromote),
+            ("plain w", Key::w, NONE, compare, Pass),
+            (
+                "Shift+L toggles sync",
+                Key::L,
+                SHIFT,
+                compare,
+                CompareToggleSync,
+            ),
+            ("plain l", Key::l, NONE, compare, Pass),
+            (
+                "Shift+A switches pane",
+                Key::A,
+                SHIFT,
+                compare,
+                CompareSwitchPane,
+            ),
+            ("plain a", Key::a, NONE, compare, Pass),
             ("Ctrl+A is not select all", Key::a, CTRL, compare, Pass),
             ("Tab stays GTK focus", Key::Tab, NONE, compare, Pass),
-            ("typing keeps P", Key::p, NONE, typing, Pass),
+            ("typing keeps W", Key::W, SHIFT, typing, Pass),
             ("typing keeps Left", Key::Left, NONE, typing, Pass),
             (
                 "a text field does not keep Escape",
@@ -611,9 +680,9 @@ mod tests {
                 CompareBack,
             ),
             (
-                "I toggles Immersive Mode",
-                Key::i,
-                NONE,
+                "Shift+I toggles Immersive Mode",
+                Key::I,
+                SHIFT,
                 compare,
                 ToggleImmersive,
             ),
@@ -626,9 +695,9 @@ mod tests {
             ("no select all", Key::a, CTRL, compare, Pass),
             ("no clear selection", Key::d, CTRL, compare, Pass),
             (
-                "P in the gallery is not promote",
-                Key::p,
-                NONE,
+                "Shift+W in the gallery is not swap",
+                Key::W,
+                SHIFT,
                 on(Front::Gallery),
                 Pass,
             ),
@@ -658,11 +727,11 @@ mod tests {
                 Pass,
             ),
             (
-                "Ctrl+C is not Compare",
+                "Ctrl+C copies the edits",
                 Key::c,
                 CTRL,
                 on(Front::Gallery),
-                Pass,
+                CopyEdits,
             ),
             (
                 "typing keeps Shift+C",
@@ -703,13 +772,7 @@ mod tests {
                 CloseCompare,
             ),
             ("plain C in Compare", Key::c, NONE, compare, Pass),
-            (
-                "Ctrl+C in Compare is not Compare",
-                Key::c,
-                CTRL,
-                compare,
-                Pass,
-            ),
+            ("Ctrl+C in Compare too", Key::c, CTRL, compare, CopyEdits),
         ]);
     }
 
@@ -999,8 +1062,20 @@ mod tests {
                 on(Front::Albums),
                 OpenSelected,
             ),
-            ("i", Key::i, NONE, on(Front::Gallery), ToggleImmersive),
-            ("I", Key::I, SHIFT, on(Front::Gallery), ToggleImmersive),
+            (
+                "plain i is a search",
+                Key::i,
+                NONE,
+                on(Front::Gallery),
+                Pass,
+            ),
+            (
+                "Shift+I",
+                Key::I,
+                SHIFT,
+                on(Front::Gallery),
+                ToggleImmersive,
+            ),
             (
                 "Shift+T",
                 Key::T,
@@ -1033,6 +1108,122 @@ mod tests {
             ("Ctrl+I", Key::i, CTRL, on(Front::Gallery), Pass),
             ("F11", Key::F11, NONE, on(Front::Editor), ToggleFullscreen),
         ]);
+    }
+
+    /// Issue #316: Edit, Export, Print, Favourite and Settings are Shift with
+    /// one letter, never while typing or under a dialog or menu.
+    #[test]
+    fn photo_action_keys() {
+        let editor = KeyContext {
+            editor_open: true,
+            ..on(Front::Editor)
+        };
+        for front in [Front::Gallery, Front::Lightbox, Front::Compare] {
+            let typing = KeyContext {
+                typing: Typing::Text,
+                ..on(front)
+            };
+            let dialog = KeyContext {
+                overlay_open: true,
+                ..on(front)
+            };
+            for (key, plain, command) in [
+                (Key::E, Key::e, EditPhoto),
+                (Key::X, Key::x, ExportPhotos),
+                (Key::P, Key::p, PrintPhotos),
+                (Key::F, Key::f, ToggleFavorite),
+                (Key::S, Key::s, OpenSettings),
+            ] {
+                assert_eq!(key_command(key, SHIFT, &on(front)), command);
+                assert_eq!(key_command(plain, NONE, &on(front)), Pass);
+                assert_eq!(key_command(key, SHIFT, &typing), Pass);
+                assert_eq!(key_command(key, SHIFT, &dialog), Pass);
+            }
+        }
+        check(&[
+            (
+                "Shift+E saves and closes the editor",
+                Key::E,
+                SHIFT,
+                editor,
+                EditorDone,
+            ),
+            ("Shift+X in it", Key::X, SHIFT, editor, EditorExport),
+            ("no print in it", Key::P, SHIFT, editor, Pass),
+            ("digits rate in it", Key::_4, NONE, editor, SetRating(4)),
+            ("0 clears in it", Key::_0, NONE, editor, SetRating(0)),
+            ("Ctrl+C stays the layers' copy", Key::c, CTRL, editor, Pass),
+            ("Ctrl+V too", Key::v, CTRL, editor, Pass),
+            (
+                "Ctrl+V pastes edits",
+                Key::v,
+                CTRL,
+                on(Front::Lightbox),
+                PasteEdits,
+            ),
+            (
+                "Ctrl+C on selected text copies the text",
+                Key::c,
+                CTRL,
+                KeyContext {
+                    text_selected: true,
+                    ..on(Front::Gallery)
+                },
+                Pass,
+            ),
+            ("Undo", Key::z, CTRL, editor, EditorUndo),
+            ("Redo", Key::y, CTRL, editor, EditorRedo),
+            ("one modifier only", Key::Z, CTRL | SHIFT, editor, Pass),
+            (
+                "a caption keeps its own undo",
+                Key::z,
+                CTRL,
+                KeyContext {
+                    typing: Typing::Text,
+                    ..editor
+                },
+                Pass,
+            ),
+            (
+                "Settings from Albums",
+                Key::S,
+                SHIFT,
+                on(Front::Albums),
+                OpenSettings,
+            ),
+        ]);
+    }
+
+    /// The Settings page lists exactly the Shift letters the window answers.
+    #[test]
+    fn settings_lists_every_shift_letter() {
+        let editor = KeyContext {
+            editor_open: true,
+            ..on(Front::Editor)
+        };
+        let fronts = [
+            ("Photos", on(Front::Gallery)),
+            ("Photo viewer", on(Front::Lightbox)),
+            ("Compare", on(Front::Compare)),
+            ("Photo editor", editor),
+        ];
+        for (group, context) in fronts {
+            let listed = |letter: char| {
+                crate::settings::SHORTCUTS
+                    .iter()
+                    .filter(|(title, _)| *title == group || *title == "Everywhere")
+                    .flat_map(|(_, rows)| rows.iter())
+                    .any(|(_, keys)| *keys == format!("<Shift>{letter}"))
+            };
+            for letter in 'a'..='z' {
+                let key = Key::from_name(letter.to_uppercase().to_string()).unwrap();
+                assert_eq!(
+                    key_command(key, SHIFT, &context) != Pass,
+                    listed(letter),
+                    "Shift+{letter} in {group}"
+                );
+            }
+        }
     }
 
     #[test]

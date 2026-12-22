@@ -238,6 +238,13 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // The collage's Undo and Redo, filled once the collage page exists.
     let collage_keys_slot: Rc<RefCell<Option<Rc<dyn Fn(key_dispatch::KeyCommand) -> bool>>>> =
         Rc::new(RefCell::new(None));
+    // The photo editor's Undo, Redo and Export, filled with the edit page.
+    let editor_keys_slot: Rc<RefCell<Option<Rc<dyn Fn(key_dispatch::KeyCommand) -> bool>>>> =
+        Rc::new(RefCell::new(None));
+    // Opens Settings, filled once the Settings window's inputs exist.
+    #[allow(clippy::type_complexity)]
+    let settings_slot: Rc<RefCell<Option<Rc<dyn Fn(Option<&'static str>)>>>> =
+        Rc::new(RefCell::new(None));
     // The open destination, and the sidebar click that changes it (filled by
     // layout.rs): mouse Back goes from an album to the Albums page.
     let filter = NavigationFilter::new(initial_filter);
@@ -521,6 +528,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     entry.set_text("");
                     suppressed.set(false);
                 }
+                leave_search_field(entry, None);
             }
             search_text.replace(String::new());
         })
@@ -1142,6 +1150,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         }
     });
 
+    settings_slot.replace(Some(present_settings.clone()));
     let present_settings_from_more = present_settings.clone();
     info.mark_updates();
     crate::update_check::notice::start();
@@ -3148,6 +3157,37 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         connection: connection.clone(),
     });
     {
+        let edit_editor = edit_editor.clone();
+        let workspace = Rc::downgrade(&workspace);
+        editor_keys_slot.replace(Some(Rc::new(move |command| {
+            if command == key_dispatch::KeyCommand::EditorDone {
+                // Close only with the edits saved. A photo outside the library
+                // has no place for them but Save Copy, so it stays open.
+                let save = edit_editor.borrow().as_ref().map(|editor| editor.save_changes_handle());
+                if let (Some(save), Some(workspace)) = (save, workspace.upgrade()) {
+                    if save() {
+                        workspace.close_open_editor();
+                    }
+                }
+                return true;
+            }
+            // Release the borrow before the click: it runs editor callbacks.
+            let button = edit_editor.borrow().as_ref().and_then(|editor| match command {
+                key_dispatch::KeyCommand::EditorUndo => Some(editor.undo_button()),
+                key_dispatch::KeyCommand::EditorRedo => Some(editor.redo_button()),
+                key_dispatch::KeyCommand::EditorExport => Some(editor.export_button()),
+                _ => None,
+            });
+            let Some(button) = button else {
+                return false;
+            };
+            if button.is_sensitive() {
+                button.emit_clicked();
+            }
+            true
+        })));
+    }
+    {
         let filter = filter.clone();
         let search_text = search_text.clone();
         let workspace = workspace.clone();
@@ -4900,6 +4940,29 @@ fn start_photo_export_single(
                     gallery_for_keys.clear_keyboard_selection();
                     true
                 }
+                key_dispatch::KeyCommand::CopyEdits => {
+                    if let Some(photo) = marks_for_keys.info.current_photo() {
+                        copy_edits(&marks_for_keys, &photo);
+                    }
+                    true
+                }
+                key_dispatch::KeyCommand::PasteEdits => {
+                    if let Some(photo) = marks_for_keys.info.current_photo() {
+                        // Like the marks: the viewer and Compare change the
+                        // photo on screen, the gallery its selection.
+                        let front = marks_for_keys.front.upgrade().map(|front| front.current());
+                        let shown_only = front == Some(Front::Compare)
+                            || (front == Some(Front::Lightbox)
+                                && !marks_for_keys.info.viewer_picking());
+                        let ids = if shown_only {
+                            vec![photo.id()]
+                        } else {
+                            selected_photo_ids(&marks_for_keys, Some(photo.id()))
+                        };
+                        paste_edits(&marks_for_keys, ids);
+                    }
+                    true
+                }
                 key_dispatch::KeyCommand::SetRating(stars) => {
                     if let Some(photo) = marks_for_keys.info.current_photo() {
                         photo_mark_commands::run(
@@ -5972,6 +6035,27 @@ fn gallery_owns_focus(container: &impl IsA<gtk::Widget>) -> bool {
     container.root().and_then(|root| root.focus()).is_some_and(|focus| {
         focus == *container || focus.is_ancestor(container)
     })
+}
+
+/// Give up the search field's focus, if it has it: to `viewer` when that is
+/// open (its zoom keys need focus), else to no widget, where the window's own
+/// keys and type-to-search still work and nothing scrolls.
+fn leave_search_field(search: &gtk::SearchEntry, viewer: Option<&gtk::Overlay>) {
+    let Some(root) = search.root() else {
+        return;
+    };
+    let focused = gtk::prelude::RootExt::focus(&root).is_some_and(|focus| {
+        focus == *search.upcast_ref::<gtk::Widget>() || focus.is_ancestor(search)
+    });
+    if !focused {
+        return;
+    }
+    match viewer {
+        Some(viewer) => {
+            viewer.grab_focus();
+        }
+        None => gtk::prelude::RootExt::set_focus(&root, None::<&gtk::Widget>),
+    }
 }
 
 fn transfer_gallery_focus(had_gallery_focus: bool, target: &impl IsA<gtk::Widget>) {

@@ -139,6 +139,23 @@ struct BulkRecipeState {
 /// transaction and does one batched gallery/lightbox refresh, then yields
 /// back to the event loop so GNOME never sees the app as hung. Progress is
 /// reported through the shared top-notification bar (throttled there).
+/// Copy Edits (the photo menu and Ctrl+C): keep `photo`'s edits for pasting.
+/// An unedited photo has none, so what was copied before stays.
+fn copy_edits(context: &PhotoActionContext, photo: &crate::photo_object::PhotoObject) {
+    let recipe = photo.edit_recipe();
+    if !crate::edit::EditRecipe::decode(&recipe).is_default() {
+        context.edit_clipboard.replace(Some(recipe));
+    }
+}
+
+/// Paste Edits (the photo menu and Ctrl+V): the copied edits onto `ids`.
+fn paste_edits(context: &PhotoActionContext, ids: Vec<i64>) {
+    let Some(recipe) = context.edit_clipboard.borrow().clone() else {
+        return;
+    };
+    start_bulk_recipe_update(context, BulkRecipePlan::Fixed(recipe), ids);
+}
+
 fn start_bulk_recipe_update(
     context: &PhotoActionContext,
     plan: BulkRecipePlan,
@@ -636,8 +653,10 @@ fn show_photo_context_menu(
         separator.add_css_class("photo-context-separator");
         menu.append(&separator);
     }
-    let copy_edits = add_action("Copy Edits");
-    let paste_edits = add_action("Paste Edits");
+    let copy_action = add_action("Copy Edits");
+    copy_action.set_tooltip_text(Some("Ctrl+C"));
+    let paste_action = add_action("Paste Edits");
+    paste_action.set_tooltip_text(Some("Ctrl+V"));
     let paste_overlays = add_action("Paste Text & Overlays Only");
     let reset_edits = add_action("Reset Edits");
     let raw_auto = add_action("RAW Auto");
@@ -668,8 +687,8 @@ fn show_photo_context_menu(
     }
     let clicked_recipe = photo.edit_recipe();
     let clicked_is_edited = !crate::edit::EditRecipe::decode(&clicked_recipe).is_default();
-    copy_edits.set_sensitive(clicked_is_edited);
-    paste_edits.set_sensitive(context.edit_clipboard.borrow().is_some());
+    copy_action.set_sensitive(clicked_is_edited);
+    paste_action.set_sensitive(context.edit_clipboard.borrow().is_some());
     // Only enable when the clipboard carries at least one overlay or text layer.
     paste_overlays.set_sensitive(context.edit_clipboard.borrow().as_deref().is_some_and(
         |recipe| {
@@ -684,11 +703,11 @@ fn show_photo_context_menu(
     );
 
     {
-        let clipboard = context.edit_clipboard.clone();
-        let recipe = clicked_recipe.clone();
+        let copy_context = context.clone();
+        let photo = photo.clone();
         let dismiss_menu = dismiss_menu.clone();
-        copy_edits.connect_clicked(move |_| {
-            clipboard.replace(Some(recipe.clone()));
+        copy_action.connect_clicked(move |_| {
+            copy_edits(&copy_context, &photo);
             dismiss_menu();
         });
     }
@@ -696,16 +715,9 @@ fn show_photo_context_menu(
         let paste_context = context.clone();
         let paste_selection = selection_ids.clone();
         let dismiss_menu = dismiss_menu.clone();
-        paste_edits.connect_clicked(move |_| {
-            let Some(recipe) = paste_context.edit_clipboard.borrow().clone() else {
-                return;
-            };
+        paste_action.connect_clicked(move |_| {
             dismiss_menu();
-            start_bulk_recipe_update(
-                &paste_context,
-                BulkRecipePlan::Fixed(recipe),
-                paste_selection.clone(),
-            );
+            paste_edits(&paste_context, paste_selection.clone());
         });
     }
     {
@@ -1078,8 +1090,8 @@ fn show_photo_context_menu(
         (Some(&add_to_hero), can.albums),
         (Some(&hero), can.albums),
         (Some(&collage), can.collage),
-        (Some(&copy_edits), can.recipe),
-        (Some(&paste_edits), can.recipe),
+        (Some(&copy_action), can.recipe),
+        (Some(&paste_action), can.recipe),
         (Some(&paste_overlays), can.recipe),
         (Some(&reset_edits), can.recipe),
         (Some(&raw_auto), can.recipe),

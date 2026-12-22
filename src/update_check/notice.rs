@@ -214,7 +214,7 @@ pub(crate) fn mark_settings_button(button: &gtk::Button, menu: &gtk::MenuButton)
             }
             _ => {
                 button.remove_css_class(UNSEEN_CLASS);
-                "Settings".to_owned()
+                "Settings (Shift+S)".to_owned()
             }
         };
         button.set_tooltip_text(Some(&tooltip));
@@ -267,6 +267,6 @@ mod tests {
             context.iteration(false);
         }
         assert!(!button.has_css_class(UNSEEN_CLASS) && !menu.has_css_class(UNSEEN_CLASS));
-        assert_eq!(button.tooltip_text().unwrap(), "Settings");
+        assert_eq!(button.tooltip_text().unwrap(), "Settings (Shift+S)");
     }
 }

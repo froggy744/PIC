@@ -2008,10 +2008,7 @@ fn start_screensaver(
     let close_for_keys = request_exit.clone();
     let play_for_keys = Rc::clone(&player);
     keys.connect_key_pressed(move |_, key, _, _| {
-        if matches!(
-            key,
-            gtk::gdk::Key::space | gtk::gdk::Key::p | gtk::gdk::Key::P
-        ) {
+        if key == gtk::gdk::Key::space {
             let paused = play_for_keys.borrow_mut().pause_or_resume();
             if std::env::var_os("PIC_SCREENSAVER_TRACE").is_some() {
                 eprintln!("PIC_SCREEN playback paused={paused}");

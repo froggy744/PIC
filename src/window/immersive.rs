@@ -494,7 +494,7 @@ fn immersive_install_chrome_edge(
     let immersive_button = crate::toolbar_action::icon(
         crate::toolbar_action::icons::FULLSCREEN,
         "Immersive Mode",
-        "Immersive Mode (I)",
+        "Immersive Mode (Shift+I)",
     );
     right_header.pack_end(&immersive_button);
 
@@ -616,7 +616,7 @@ fn immersive_install_chrome_edge(
                 // inspector panels that were open, on the current photos.
                 properties_widgets.set_immersive(false);
                 button.set_icon_name(crate::toolbar_action::icons::FULLSCREEN);
-                button.set_tooltip_text(Some("Immersive Mode (I)"));
+                button.set_tooltip_text(Some("Immersive Mode (Shift+I)"));
             }
         })
     };

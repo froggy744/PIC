@@ -19,7 +19,7 @@ The Library section includes **All Photos, Favourites, Recently Added and Histor
 
 Click a thumbnail to select it. The bottom bar shows available metadata such as filename, date, camera, dimensions and size. Double-click, or press Enter or Space, to open the selected photo. Right-click a photo for actions such as Edit, Favourite, Add to album, Open in Folder, Export and Print; available actions depend on context.
 
-Use arrow keys to move through thumbnails and **Ctrl + click** for multiple selection. **Ctrl+A** selects the current scope; in Folder view that is the active folder. **Ctrl+D** clears the selection.
+Use arrow keys to move through thumbnails and **Ctrl + click** for multiple selection. **Ctrl+A** selects the current scope; in Folder view that is the active folder. **Ctrl+D** clears the selection. The bottom bar's actions have keys too: **Shift+E** edits, **Shift+X** exports, **Shift+P** prints and **Shift+F** adds to or removes from Favourites, in the gallery, the viewer and Compare. **Ctrl+C** copies a photo's edits and **Ctrl+V** pastes them onto the selected photos, or onto the photo on screen in the viewer and Compare.
 
 ## Grid, Photo Wall and zoom
 
@@ -33,7 +33,7 @@ The shared slider adapts to the viewer and editor when they are active. It is di
 
 - **Left / Right or mouse wheel:** previous or next photo in the collection you opened.
 - **Space or the 1:1 control:** toggle fit and native-size inspection.
-- **Zoom slider, + / − or Ctrl + wheel:** zoom in or out.
+- **Zoom slider, Shift and + / − or Ctrl + wheel:** zoom in or out.
 - **Click and drag:** pan when the photo is zoomed in.
 - **Esc or double-click:** close the viewer and return to the selection.
 - **Photostrip:** the row of thumbnails above the bottom bar shows the photos you are browsing. Click one to open it; the wheel over the strip, or its scrollbar, scrolls it without changing the photo. Changing the sort or a filter while a photo is open updates the strip and the arrow keys too; if the open photo no longer matches, the nearest one that does opens. **Ctrl+click** picks more photos and **Shift+click** a range: the bottom bar then shows how many, and its stars, heart, album, export, print and Compare act on all of them until you open another photo. Drag the strip's top edge to make it higher or lower. Its corners follow **Settings > Interface > Corner style**. **Shift+T**, the right-click menu or **Settings > Effects** hides it or brings it back. It is hidden in full screen and Immersive Mode.
@@ -45,7 +45,9 @@ A cached preview can appear first, followed by a higher-quality decode. Native i
 
 ![PIC V1 — 3 dots menu only](../../screenshots/screenshots-V1/3%20dots%20menu%20only.jpg)
 
-The number keys **1–5 assign ratings**, and **0 clears a rating**. Use Space or the 1:1 control for magnification. Shortcuts avoid text fields so typing does not rate or open photos.
+The number keys **1–5 assign ratings**, and **0 clears a rating**. Use Space or the 1:1 control for magnification. They work in the gallery, the viewer, Compare and the editor. Shortcuts avoid text fields so typing does not rate or open photos.
+
+**Shift+S** opens Settings. **Settings > Keyboard shortcuts** lists every key. PIC's own shortcuts are Shift with one key: a plain letter starts a search, and so does a capital letter that has no shortcut.
 
 ## Compare two photos
 
@@ -59,11 +61,11 @@ Compare opens on two photos side by side, with nothing pinned.
 
 - **Mouse wheel or touchpad scroll over either photo, or Left / Right, while nothing is pinned:** both photos move together to the next pair (photos 1 and 2, then 3 and 4, and so on).
 - **Pin (beside each file name):** keep that photo. Scrolling over the other photo, or Left / Right, then changes only the other side. Pin the other side to keep that photo instead; click the lit pin again to unpin and move in pairs again, carrying on from the photo you were browsing. **Ctrl + wheel** still zooms.
-- **P or Swap (while a photo is pinned):** the two photos swap places; the pinned photo moves to the browsing side.
+- **Shift+W or Swap (while a photo is pinned):** the two photos swap places; the pinned photo moves to the browsing side.
 - **Stars and heart beside each file name:** rate that photo or make it a favourite. Clicking the same star again clears the rating. In a narrow window use the ones in the bottom bar.
 - **Photostrip:** the photos Compare browses, along the bottom. The active photo has an outline in the accent colour, the other a white one. Click a photo to show it on the unpinned side, or on the active side while nothing is pinned. **Shift+T** hides it, as in the viewer.
-- **Click a photo, or A:** make that side active. The bottom bar, Properties, ratings and favourites act on the active photo only.
-- **Space, the 1:1 control, the zoom slider or Ctrl + wheel:** zoom the active side. With **Sync** on (the default, **L** toggles it) both photos zoom and pan together, to the same place in each photo.
+- **Click a photo, or Shift+A:** make that side active. The bottom bar, Properties, ratings and favourites act on the active photo only.
+- **Space, the 1:1 control, the zoom slider or Ctrl + wheel:** zoom the active side. With **Sync** on (the default, **Shift+L** toggles it) both photos zoom and pan together, to the same place in each photo.
 - **Esc, Shift+C, Backspace or double-click:** close Compare and go back where it started, on the current photo (the side you last scrolled or clicked): to the photo viewer if Compare opened there, else to the gallery. With several photos selected, the gallery keeps that selection.
 - **Reopening on the same photo** (for example Esc, then Shift+C): Compare shows the same two photos on the same sides again.
 - **Back from the viewer:** when Compare opened in the viewer and Esc took you back there (for example to look at 1:1), the next **Esc** in the viewer returns to Compare on the same pair. Esc in that Compare then goes to the grid.
@@ -81,6 +83,8 @@ Sorting includes date taken, name, file size, dimensions, date added and rating.
 Use the sidebar toggle to hide or reveal the sidebar. Hover behavior and other interface preferences are available in Settings.
 
 In the sidebar, **Up / Down** move between rows and **Left / Right** close and open folders. **Menu** or **Shift+F10** opens the menu of the focused row, and **F2** renames the focused album. **Tab** goes to the photos and back.
+
+**Shift+I** turns Immersive Mode on and off.
 
 The mouse's **Back** button closes what is open on top (viewer, search, Immersive Mode). In an open album with nothing else to close, it returns to the Albums page.
 

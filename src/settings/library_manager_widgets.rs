@@ -47,7 +47,7 @@ const PAGE_SHORTCUTS: [(&str, &str); 9] = [
     ("F2", "libraries.rename"),
     ("<Alt>Return", "libraries.properties"),
     ("<Control>Return", "libraries.open"),
-    ("<Control><Shift>c", "libraries.copy-path"),
+    ("<Control>c", "libraries.copy-path"),
 ];
 const TABLE_SHORTCUTS: [(&str, &str); 1] = [("Delete", "libraries.remove")];
 

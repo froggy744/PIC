@@ -146,7 +146,7 @@ The **Drawings** list shows one row per drawing with its colour and shape; selec
 
 ## Undo, Redo, Reset — Experiment Freely
 
-- **Undo / Redo** — step backwards and forwards through your changes.
+- **Undo / Redo** (**Ctrl+Z** / **Ctrl+Y**) — step backwards and forwards through your changes.
 - **Reset** — one click wipes *all* edits and returns the photo to its original look.
 - **Zoom slider / 1:1 control** — inspect your edits up close while you work.
 
@@ -154,7 +154,7 @@ Because nothing touches the original file, you can experiment as wildly as you l
 
 ## Copy Edits Between Photos
 
-Fixed ten sunset photos from the same shoot? Edit one, **copy its edits**, select the others and **paste**. Consistent looks across a whole batch in seconds.
+Fixed ten sunset photos from the same shoot? Edit one, **copy its edits**, select the others and **paste**. Consistent looks across a whole batch in seconds. Use **Copy Edits** and **Paste Edits** in the right-click menu, or **Ctrl+C** and **Ctrl+V** in the gallery and the viewer. In the editor those keys copy and paste text and drawings.
 
 Right-click also offers **Paste Text & Overlays Only** — when the clipboard holds at least one overlay or text layer, this swaps only those layers onto the selected photos and leaves exposure, crop, and the rest of each photo's recipe alone. Pasting twice is safe: the destination layers are *replaced*, never duplicated.
 
@@ -168,7 +168,7 @@ Editing happens inside PIC's library, so to get the edited version out as a real
 
 ## Done!
 
-When you're happy, click **Done**. You return to where you opened the editor (the viewer, or the grid exactly where you left off), and edited photos wear a small **pencil badge** so you can spot them. The saved recipe is used for edited previews and exported results.
+When you're happy, click **Done** or press **Shift+E**. You return to where you opened the editor (the viewer, or the grid exactly where you left off), and edited photos wear a small **pencil badge** so you can spot them. The saved recipe is used for edited previews and exported results.
 
 To edit several photos in a row, click the next one in the **photostrip** under the editor. PIC saves the open photo's edits first (a photo you only looked at is left as it was) and keeps the same tab open. **Close** then drops only the changes to the photo that is open now. The **Photostrip** button in the bottom bar, or **Shift+T**, hides and shows the strip. It is not shown for a photo outside the library or one opened from a collage.
 

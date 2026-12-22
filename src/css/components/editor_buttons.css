@@ -51,6 +51,12 @@
   font-size: 12px;
   font-weight: 900;
 }
+.pic-editor-panel .mixer-picked {
+  min-width: 14px;
+  min-height: 14px;
+  border-radius: 7px;
+  box-shadow: 0 0 0 1px alpha(@theme_fg_color, 0.45);
+}
 .pic-editor-panel label.mixer-title {
   font-weight: 700;
 }

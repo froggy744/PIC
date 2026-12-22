@@ -4397,9 +4397,14 @@ mod panel_tests {
             }
         };
         let file = std::env::temp_dir().join(format!("pic-card-{}.png", std::process::id()));
-        // A grey card in warm light, beside blue.
-        image::RgbImage::from_fn(600, 400, |x, _| {
-            image::Rgb(if x < 300 { [150, 132, 112] } else { [70, 90, 160] })
+        // A grey card in warm light, beside blue, over pale mint and black.
+        image::RgbImage::from_fn(600, 400, |x, y| {
+            image::Rgb(match (x < 300, y < 300) {
+                (true, true) => [150, 132, 112],
+                (false, true) => [70, 90, 160],
+                (true, false) => [225, 255, 246],
+                (false, false) => [16, 15, 15],
+            })
         })
         .save(&file)
         .unwrap();
@@ -4488,6 +4493,40 @@ mod panel_tests {
         assert!(levels.len() == 3 && spread <= 1, "neutral: {shown}");
         mouse(&["key", "Escape"]);
         assert_eq!(loupe.shown(), None);
+
+        // The mixer after a pale colour and then black: black has no colour,
+        // so the pale one does not stay on show.
+        warmth.set_value(0.0);
+        tint.set_value(0.0);
+        pump(700);
+        let mixer_pick = widgets
+            .iter()
+            .find(|widget| widget.has_css_class("mixer-pick"))
+            .and_then(|widget| widget.downcast_ref::<gtk::ToggleButton>())
+            .unwrap();
+        let title = widgets
+            .iter()
+            .find(|widget| widget.has_css_class("mixer-title"))
+            .and_then(|widget| widget.downcast_ref::<gtk::Label>())
+            .unwrap();
+        let hue = widgets
+            .iter()
+            .find(|widget| widget.has_css_class("mixer-hue"))
+            .unwrap();
+        panel.set_value(700.0);
+        mixer_pick.set_active(true);
+        point_at(&photo, 0.25, 0.9);
+        mouse(&["click", "1"]);
+        assert_eq!(title.text(), "Aquas");
+        assert!(hue.is_sensitive());
+        pump(1200);
+        point_at(&photo, 0.75, 0.9);
+        assert_eq!(loupe.shown().as_deref(), Some("Black"));
+        mouse(&["click", "1"]);
+        assert_eq!(title.text(), "Black: no colour to change");
+        assert!(!hue.is_sensitive());
+        pump(1200);
+        mixer_pick.set_active(false);
 
         // A right-click on the photo stops either picker and keeps the edit.
         let value = warmth.value();
@@ -6114,6 +6153,18 @@ mod panel_tests {
         assert!(chosen("mixer-blue"), "a drag pans");
         press(0.6, 0.0);
         assert!(chosen("mixer-green"), "the leaves");
+        let dot = widgets
+            .iter()
+            .find(|widget| widget.has_css_class("mixer-picked"))
+            .unwrap();
+        assert!(dot.is_visible(), "the picked green");
+        let blue = widgets
+            .iter()
+            .find(|widget| widget.has_css_class("mixer-blue"))
+            .and_then(|widget| widget.downcast_ref::<gtk::Button>())
+            .unwrap();
+        blue.emit_clicked();
+        assert!(!dot.is_visible(), "the standard blue");
         assert!(pick.is_active(), "stays on for the next colour");
         (editor.escape_action_handle())();
         assert!(!pick.is_active(), "Escape ends it");

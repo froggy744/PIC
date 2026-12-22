@@ -236,7 +236,9 @@ impl PickStage {
         );
         let pixel = |at: f64, last: u32| ((at * f64::from(last + 1)) as u32).min(last);
         let (x, y) = (pixel(x, last.0), pixel(y, last.1));
-        let reach = u32::from(self == Self::WhiteBalance);
+        // One level of noise turns a dark pixel's hue: take its neighbours too.
+        let dark = image.get_pixel(x, y).0[..3].iter().all(|&level| level < 64);
+        let reach = u32::from(dark || self == Self::WhiteBalance);
         let (mut sum, mut count) = ([0u32; 3], 0u32);
         for y in y.saturating_sub(reach)..=(y + reach).min(last.1) {
             for x in x.saturating_sub(reach)..=(x + reach).min(last.0) {

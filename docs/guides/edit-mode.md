@@ -59,7 +59,7 @@ Since v1.0.5 the sliders sit two per row:
 - **Tint** — shift between green and magenta
 - **Pick white balance** — click something that should be grey or white, and PIC sets Warmth and Tint to make it neutral. The ring shows red, green and blue in percent; equal values are neutral. Right-click the photo or press Esc to stop
 
-**Colour Mixer:** choose one of the eight colours, then change only that colour in the photo. Or click **Pick from photo** and click a colour in the photo. A ring round the pointer shows the colour there and which of the eight a click chooses. It stays on until you right-click the photo, press Esc or click the button again, and dragging still moves a zoomed photo. A dot marks the colours you have changed. **Reset oranges** (or the colour you chose) clears that colour.
+**Colour Mixer:** choose one of the eight colours, then change only that colour in the photo. Or click **Pick from photo** and click a colour in the photo. A ring round the pointer shows the colour there and which of the eight a click chooses. It stays on until you right-click the photo, press Esc or click the button again, and dragging still moves a zoomed photo. The dot before the name, and the sliders, then show the colour you picked; the sliders still change every colour of that name in the photo. Black, grey and white have no colour to change: the panel says so and its sliders are off. Use the **Light** sliders for those. A dot under a button marks the colours you have changed. **Reset oranges** (or the colour you chose) clears that colour.
 - **Hue** — turn it towards its neighbours, for example green towards yellow or aqua
 - **Saturation** — from grey to vivid
 - **Luminance** — darker or brighter, for example a deeper blue sky

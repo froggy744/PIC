@@ -27,11 +27,48 @@ impl MixerColour {
         let c = rgb.map(|value| value.clamp(0.0, 1.0));
         let (low, high) = ends(c);
         let chroma = high - low;
-        if chroma < GREY_CHROMA {
+        let grey = (high * GREY_SHARE).clamp(GREY_FLOOR, GREY_CHROMA);
+        if chroma < grey {
             return None;
         }
         let (range, t) = range_of(hue_of(c, high, chroma));
         Some(Self::EACH[(range + usize::from(t >= 0.5)) % 8])
+    }
+
+    /// What to call a colour that has no range.
+    pub fn grey_name(rgb: [f32; 3]) -> &'static str {
+        let (low, high) = ends(rgb);
+        if high < 0.15 {
+            "Black"
+        } else if low > 0.9 {
+            "White"
+        } else {
+            "Grey"
+        }
+    }
+
+    /// Slider tracks for a picked colour, left to right: Hue, Saturation and
+    /// Luminance as they change it. A dark or pale colour is shown stronger in
+    /// its own hue, or its tracks could not be seen on a dark or light panel.
+    pub fn tracks(rgb: [f32; 3]) -> [[[f32; 3]; 3]; 3] {
+        let (low, high) = ends(rgb);
+        let chroma = (high - low).max(0.0001);
+        let level = high.clamp(TRACK_LEVEL.0, TRACK_LEVEL.1);
+        let strength = level * (chroma / high.max(0.0001)).max(TRACK_SATURATION);
+        let c = rgb.map(|value| level - (high - value) / chroma * strength);
+        let changed = |hue: f32, saturation: f32| {
+            let mix = Mix {
+                hue,
+                saturation,
+                luminance: 0.0,
+            };
+            ColourMixer([mix; 8]).apply(c)
+        };
+        [
+            [changed(-1.0, 0.0), c, changed(1.0, 0.0)],
+            [changed(0.0, -1.0), c, changed(0.0, 1.0)],
+            [c.map(|v| v * 0.2), c, c.map(|v| v + (1.0 - v) * 0.8)],
+        ]
     }
 
     /// In storage and uniform order.
@@ -71,9 +108,18 @@ const LUMINANCE_GAIN: f32 = 0.9;
 /// weakest colour, and fades towards grey: near-grey noise has a random hue.
 const FULL_CHROMA: f32 = 0.2;
 
+/// The strongest channel of a colour on its slider tracks, from and to.
+const TRACK_LEVEL: (f32, f32) = (0.65, 0.85);
+/// How far that colour is from grey, at least, as a share of its level.
+const TRACK_SATURATION: f32 = 0.45;
+
 /// [`MixerColour::of`] calls anything closer to grey than this grey: its hue
 /// is mostly noise.
 const GREY_CHROMA: f32 = 0.04;
+/// In the dark all differences are small, so there it is this share of the
+/// strongest channel, down to three levels of 255.
+const GREY_SHARE: f32 = 0.15;
+const GREY_FLOOR: f32 = 0.0118;
 
 /// The weakest and the strongest channel.
 fn ends([r, g, b]: [f32; 3]) -> (f32, f32) {
@@ -326,6 +372,23 @@ mod tests {
         assert_eq!(MixerColour::of([0.8, 0.6, 0.45]), Some(MixerColour::Orange));
         assert_eq!(MixerColour::of([0.8, 0.1, 0.15]), Some(MixerColour::Red));
         assert_eq!(MixerColour::of([0.5, 0.51, 0.52]), None, "grey");
+        // Dark navy, brown and green are colours; dark grey and black are not.
+        let dark = |levels: [u8; 3]| MixerColour::of(levels.map(|level| f32::from(level) / 255.0));
+        assert_eq!(dark([8, 10, 17]), Some(MixerColour::Blue));
+        assert_eq!(dark([20, 14, 11]), Some(MixerColour::Orange));
+        assert_eq!(dark([10, 16, 10]), Some(MixerColour::Green));
+        assert_eq!(dark([30, 31, 33]), None);
+        assert_eq!(dark([2, 3, 4]), None);
+        // Its tracks can be seen, in the same hue, and start from grey.
+        let navy = [8.0, 10.0, 17.0].map(|level: f32| level / 255.0);
+        let [_, [grey, shown, _], _] = MixerColour::tracks(navy);
+        let brighter = TRACK_LEVEL.0 / navy[2];
+        assert!(close(shown, navy.map(|value| value * brighter)));
+        assert!(ends(grey).1 - ends(grey).0 < 0.002, "{grey:?}");
+        let mint = [0.9, 1.0, 0.97];
+        let [_, [_, shown, _], _] = MixerColour::tracks(mint);
+        assert!(shown[0] < 0.5 && shown[1] < 0.9, "{shown:?}");
+        assert_eq!(MixerColour::of(shown), MixerColour::of(mint));
     }
 
     #[test]

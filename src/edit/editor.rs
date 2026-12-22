@@ -242,6 +242,7 @@ include!("zoom.rs");
 include!("crop.rs");
 include!("controls.rs");
 include!("curve_ui.rs");
+include!("histogram_ui.rs");
 include!("undo.rs");
 include!("export.rs");
 include!("panel_ui.rs");
@@ -1574,6 +1575,10 @@ pub fn build(
     use_current_raw_row.set_visible(false);
     tools_box.append(&use_current_raw_row);
 
+    histogram_panel(&tools_box, &connection, &proxy);
+    editor_section_divider(&tools_box);
+    let below_histogram = tools_box.last_child().expect("the divider above LIGHT");
+
     let mut adjustments = Vec::with_capacity(super::adjustments::ALL.len());
     let mut below_light = None;
     for section in Section::ALL {
@@ -2895,7 +2900,7 @@ pub fn build(
 
     let refresh_curve = curve_panel(
         &tools_box,
-        &use_current_raw_row,
+        &below_histogram,
         &below_light,
         CurvePanelHooks {
             connection: connection.clone(),
@@ -5577,6 +5582,7 @@ mod panel_tests {
         assert_eq!(
             shown(),
             [
+                "HISTOGRAM",
                 "LIGHT",
                 "Exposure 1.00",
                 "Contrast 0.02",

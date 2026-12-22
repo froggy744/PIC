@@ -76,6 +76,7 @@ Domain terms used in code, docs and reviews. Use these names exactly; code paths
 | **Adjustment** | One slider of the Tools tab. Each is described once, in the list in `edit/adjustments.rs`; its neutral value is 0. |
 | **Tone curve** | The photographer's own mapping from input to output level, a shared curve plus one each for red, green and blue, in `edit/tone_curve.rs`. Its **ends** move but cannot be removed. A curve whose points all lie on the diagonal is not an edit. |
 | **Edit histogram** | How many pixels of the edited photo have each level, without text, overlays or drawings. Counted on the photo proxy. |
+| **Clipping** | Shadows at pure black or highlights at pure white in the edited photo, as a share of it and per colour. Counted with the edit histogram on the photo proxy. |
 | **Photo proxy** | A small copy of the photo being edited with every adjustment applied, made by the shared renderer (`edit/photo_proxy.rs`), never read back from the GPU. |
 | **Navigator** | The small preview of the whole photo shown while it is larger than its canvas; dragging its box moves the view (`src/navigator.rs`). |
 | **Properties presentation** | Deciding when each Properties panel is shown: the Photos-page gate, the viewer, and Immersive Mode, which **suspends** the panels (hidden, not closed; they resume afterwards). One module: `window/properties_presentation.rs`. |

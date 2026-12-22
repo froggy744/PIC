@@ -130,6 +130,16 @@
   outline-offset: -2px;
 }
 
+/* Clipping marks under the histogram (src/edit/histogram_ui.rs). */
+.pic-editor-panel .editor-clipping {
+  font-size: 0.85em;
+  color: alpha(@theme_fg_color, 0.5);
+}
+
+.pic-editor-panel .editor-clipping.clipped {
+  color: @theme_fg_color;
+}
+
 /* Navigator over a zoomed photo, in Edit and the viewer (src/navigator.rs). */
 .photo-navigator {
   border-radius: 6px;

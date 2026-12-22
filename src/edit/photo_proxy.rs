@@ -22,21 +22,56 @@ use super::render::{EditBase, NoObserver, RenderSize};
 /// Long edge of the small copy.
 const PROXY_EDGE: u32 = 512;
 
+/// A colour with less than this share of its pixels at the end of the scale
+/// is not reported as clipped: a glint or a black speck is not a mistake.
+const CLIPPED_SHARE: f32 = 0.001;
+
+/// Detail lost at one end of the scale. Measured on the small copy, so spots
+/// smaller than its pixels are averaged away and not seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Clipping {
+    /// Share of the photo, `0..=1`, where at least one colour is at the end.
+    pub share: f32,
+    /// Whether red, green and blue lose more than [`CLIPPED_SHARE`].
+    pub channels: [bool; 3],
+}
+
+impl Clipping {
+    pub fn is_on(&self) -> bool {
+        self.channels.contains(&true)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Histogram {
     /// Pixels per level, for red, green and blue.
     channels: [[u32; 256]; 3],
+    pub shadows: Clipping,
+    pub highlights: Clipping,
 }
 
 impl Histogram {
     pub fn of(image: &image::RgbaImage) -> Self {
         let mut channels = [[0; 256]; 3];
+        let (mut pixels, mut black, mut white) = (0u32, 0u32, 0u32);
         for pixel in image.pixels().filter(|pixel| pixel[3] >= 16) {
             for (bins, level) in channels.iter_mut().zip(pixel.0) {
                 bins[level as usize] += 1;
             }
+            pixels += 1;
+            black += u32::from(pixel.0[..3].contains(&0));
+            white += u32::from(pixel.0[..3].contains(&255));
         }
-        Self { channels }
+        let share = |count: u32| count as f32 / pixels.max(1) as f32;
+        let clipping = |level: usize, count: u32| Clipping {
+            share: share(count),
+            channels: channels.map(|bins: [u32; 256]| share(bins[level]) >= CLIPPED_SHARE),
+        };
+        Self {
+            shadows: clipping(0, black),
+            highlights: clipping(255, white),
+            channels,
+        }
     }
 
     /// Bar heights in `0..=1` for red, green and blue on one shared scale.
@@ -332,6 +367,24 @@ mod tests {
         let [red, ..] = Histogram::of(&image).heights();
         assert_eq!(red[0], 1.0);
         assert_eq!(red[128], 1.0, "the even ramp fills the graph");
+    }
+
+    #[test]
+    fn clipping_names_the_lost_colours_and_ignores_specks() {
+        // 10 000 pixels: 9 white specks, then 200 with no red.
+        let image = image::RgbaImage::from_fn(100, 100, |x, y| {
+            image::Rgba(match (x, y) {
+                (0..=8, 0) => [255, 255, 255, 255],
+                (_, 1..=2) => [0, 90, 90, 255],
+                _ => [90, 90, 90, 255],
+            })
+        });
+        let histogram = Histogram::of(&image);
+        assert!(!histogram.highlights.is_on());
+        assert_eq!(histogram.shadows.share, 0.02);
+        assert_eq!(histogram.shadows.channels, [true, false, false]);
+        let clear = image::RgbaImage::new(4, 4);
+        assert_eq!(Histogram::of(&clear).shadows, Clipping::default());
     }
 
     #[test]

@@ -544,21 +544,7 @@ fn draw_curve_graph(
     let (right, bottom) = graph.to_widget(1.0, 0.0);
 
     if let Some(histogram) = histogram {
-        for (heights, channel) in histogram.heights().iter().zip(&CurveChannel::EACH[1..]) {
-            if shown != CurveChannel::All && shown != *channel {
-                continue;
-            }
-            cr.move_to(left, bottom);
-            for (level, height) in heights.iter().enumerate() {
-                let (x, y) = graph.to_widget(level as f32 / 255.0, *height);
-                cr.line_to(x, y);
-            }
-            cr.line_to(right, bottom);
-            cr.close_path();
-            let (r, g, b) = channel_colour(*channel).unwrap_or_default();
-            cr.set_source_rgba(r, g, b, 0.38);
-            let _ = cr.fill();
-        }
+        fill_histogram(cr, graph, histogram, shown);
     }
 
     ink(0.12);

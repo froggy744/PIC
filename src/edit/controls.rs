@@ -365,9 +365,7 @@ fn add_scale_default_affordance(scale: &gtk::Scale, default_value: f64) {
     if is_center_default {
         // A small visible detent marks the neutral/default position.
         scale.add_mark(default_value, gtk::PositionType::Bottom, None);
-        scale.set_tooltip_text(Some(
-            "Snaps to centre. Right-click to reset.",
-        ));
+        scale.set_tooltip_text(Some("Snaps to centre. Right-click to reset."));
     } else {
         scale.set_tooltip_text(Some("Right-click to reset"));
     }
@@ -465,7 +463,7 @@ mod scale_action_tests {
         content.append(&filler);
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_child(Some(&content));
-        configure_scale_scroll(&scale, &scroll);
+        PanelWheel::install(&scroll).add(&scale);
         let window = gtk::Window::new();
         window.set_default_size(300, 400);
         window.set_child(Some(&scroll));
@@ -489,6 +487,35 @@ mod scale_action_tests {
         let moved = scroll.vadjustment().value();
         let click = wheel_click_distance(scroll.vadjustment().page_size());
         assert!((moved - click).abs() < 0.001, "{moved} of {click}");
+
+        // A mouse wheel click glides: some frames on the way, then all of it.
+        let controllers = scroll.observe_controllers();
+        let wheel = (0..controllers.n_items())
+            .filter_map(|i| {
+                controllers
+                    .item(i)
+                    .and_downcast::<gtk::EventControllerScroll>()
+            })
+            .find(|wheel| wheel.propagation_phase() == gtk::PropagationPhase::Capture)
+            .unwrap();
+        assert!(wheel.emit_by_name::<bool>("scroll", &[&0.0f64, &1.0f64]));
+        let mut places = vec![moved];
+        let until = std::time::Instant::now() + Duration::from_millis(700);
+        while std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+            let at = scroll.vadjustment().value();
+            if places.last() != Some(&at) {
+                places.push(at);
+            }
+        }
+        assert!(places.len() > 4, "no glide: {places:?}");
+        assert!(
+            places.windows(2).all(|pair| pair[0] < pair[1]),
+            "{places:?}"
+        );
+        let end = places.last().unwrap() - moved;
+        assert!((end - click).abs() <= 1.0, "{end} of {click}");
+        assert_eq!(scale.value(), 0.4);
     }
 
     #[test]
@@ -527,34 +554,75 @@ fn wheel_clicks(delta: f64, unit: gtk::gdk::ScrollUnit, click: f64) -> f64 {
     }
 }
 
-/// The wheel over a slider scrolls the panel, so a slider that comes under the
-/// pointer while scrolling keeps its value. Ctrl+wheel changes the value.
-fn configure_scale_scroll(scale: &gtk::Scale, tools_scroll: &gtk::ScrolledWindow) {
-    // One wheel click with Ctrl changes the value by this much (wheel up
-    // increases, wheel down decreases). Smaller movements of a smooth wheel or
-    // a touchpad change it by their part of a click.
-    const SLIDER_WHEEL_STEP: f64 = 0.05;
-    let controller = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
-    // Before GtkScale's own handler, which would change the value.
-    controller.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let tools_scroll = tools_scroll.clone();
-    controller.connect_scroll(move |controller, _, dy| {
-        let panel = tools_scroll.vadjustment();
-        let click = wheel_click_distance(panel.page_size());
-        let clicks = wheel_clicks(dy, controller.unit(), click);
-        let ctrl = gtk::gdk::ModifierType::CONTROL_MASK;
-        if controller.current_event_state().contains(ctrl) {
-            if let Some(scale) = controller.widget().and_downcast::<gtk::Scale>() {
-                // set_value clamps to [lower, upper]
-                scale.set_value(scale.value() - clicks * SLIDER_WHEEL_STEP);
-            }
-        } else {
-            let max = (panel.upper() - panel.page_size()).max(panel.lower());
-            panel.set_value((panel.value() + clicks * click).clamp(panel.lower(), max));
+/// A panel's wheel: it glides the panel, also over a slider, so a slider that
+/// comes under the pointer while scrolling keeps its value. A clicked slider
+/// takes the wheel until the pointer leaves it. Ctrl+wheel always changes the
+/// slider under the pointer.
+struct PanelWheel {
+    scroll: gtk::ScrolledWindow,
+    /// The pointer is still on the slider it clicked.
+    slider_has_wheel: Rc<Cell<bool>>,
+}
+
+impl PanelWheel {
+    fn install(scroll: &gtk::ScrolledWindow) -> Self {
+        let slider_has_wheel = Rc::new(Cell::new(false));
+        let taken = slider_has_wheel.clone();
+        crate::window::install_panel_wheel_glide(scroll, wheel_click_distance, move || taken.get());
+        Self {
+            scroll: scroll.clone(),
+            slider_has_wheel,
         }
-        glib::Propagation::Stop
-    });
-    scale.add_controller(controller);
+    }
+
+    fn add(&self, scale: &gtk::Scale) {
+        let press = gtk::GestureClick::new();
+        press.set_button(1);
+        press.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let taken = self.slider_has_wheel.clone();
+        press.connect_pressed(move |press, _, _, _| {
+            taken.set(true);
+            if let Some(scale) = press.widget() {
+                scale.add_css_class("has-wheel");
+            }
+        });
+        scale.add_controller(press);
+        let motion = gtk::EventControllerMotion::new();
+        let taken = self.slider_has_wheel.clone();
+        motion.connect_leave(move |motion| {
+            taken.set(false);
+            if let Some(scale) = motion.widget() {
+                scale.remove_css_class("has-wheel");
+            }
+        });
+        scale.add_controller(motion);
+
+        let controller = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        // Before GtkScale's own handler, which would change the value.
+        controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let scroll = self.scroll.clone();
+        let taken = self.slider_has_wheel.clone();
+        controller.connect_scroll(move |controller, _, dy| {
+            let panel = scroll.vadjustment();
+            let click = wheel_click_distance(panel.page_size());
+            let clicks = wheel_clicks(dy, controller.unit(), click);
+            let ctrl = gtk::gdk::ModifierType::CONTROL_MASK;
+            if taken.get() || controller.current_event_state().contains(ctrl) {
+                if let Some(scale) = controller.widget().and_downcast::<gtk::Scale>() {
+                    // Wheel up increases. One click is a twentieth of the way
+                    // to the end; a smooth wheel or a touchpad moves it by
+                    // their part of a click. set_value keeps to the ends.
+                    let step = scale.adjustment().upper() / 20.0;
+                    scale.set_value(scale.value() - clicks * step);
+                }
+            } else {
+                let max = (panel.upper() - panel.page_size()).max(panel.lower());
+                panel.set_value((panel.value() + clicks * click).clamp(panel.lower(), max));
+            }
+            glib::Propagation::Stop
+        });
+        scale.add_controller(controller);
+    }
 }
 
 fn connect_toggle(

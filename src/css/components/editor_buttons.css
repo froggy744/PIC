@@ -39,13 +39,14 @@
   box-shadow: none;
 }
 .pic-editor-panel button.mixer-swatch.swatch-selected {
-  box-shadow: 0 0 0 2px @window_bg_color, 0 0 0 4px @theme_fg_color;
+  outline: 2px solid @theme_fg_color;
+  outline-offset: 2px;
 }
 .pic-editor-panel button.mixer-swatch:focus-visible {
   outline: 2px solid @accent_bg_color;
-  outline-offset: 4px;
+  outline-offset: 2px;
 }
-.pic-editor-panel label.mixer-dot {
+.pic-editor-panel label.editor-change-dot {
   color: @accent_color;
   font-size: 12px;
   font-weight: 900;
@@ -53,15 +54,16 @@
 .pic-editor-panel label.mixer-title {
   font-weight: 700;
 }
-.pic-editor-panel button.editor-neutral-button.mixer-pick:checked,
-.pic-editor-panel button.editor-neutral-button.mixer-pick:checked:hover {
+.pic-editor-panel button.editor-neutral-button.editor-pick-button:checked,
+.pic-editor-panel button.editor-neutral-button.editor-pick-button:checked:hover {
   box-shadow: inset 0 0 0 1px @accent_bg_color;
 }
 
-/* A small action that reads as a link ("Reset all"). */
+/* A small action that reads as a link ("Reset oranges"). */
 .pic-editor-panel button.editor-link-button {
   min-width: 0;
   min-height: 20px;
+  margin-right: -4px; /* The text, not its hover fill, ends with the column. */
   padding: 0 4px;
   color: @accent_color;
   background-color: transparent;
@@ -71,11 +73,23 @@
   font-size: 12px;
   font-weight: 500;
 }
+.pic-editor-panel button.editor-link-button.editor-section-reset {
+  min-width: 22px;
+  min-height: 22px;
+  margin-right: 0;
+  padding: 0;
+  -gtk-icon-size: 14px;
+}
 .pic-editor-panel button.editor-link-button:hover {
   background-color: alpha(@accent_bg_color, 0.12);
 }
 .pic-editor-panel button.editor-link-button:disabled {
   opacity: 0.4;
+}
+
+/* A clicked slider has the mouse wheel until the pointer leaves it. */
+.pic-editor-panel scale.has-wheel > trough > slider {
+  box-shadow: 0 0 0 3px alpha(@accent_bg_color, 0.55), 0 1px 3px alpha(black, 0.35);
 }
 
 /* The mixer's slider tracks show what each end does to the chosen colour:

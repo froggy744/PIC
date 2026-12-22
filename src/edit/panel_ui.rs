@@ -51,14 +51,14 @@ fn editor_collapsible_section(
     editor_collapsible_section_with(parent, connection, setting, heading, None)
 }
 
-/// [`editor_collapsible_section`] with a mark after its heading and a button
-/// before its arrow. Both also show while the section is closed.
+/// [`editor_collapsible_section`] with its reset in the heading, which also
+/// shows while the section is closed.
 fn editor_collapsible_section_with(
     parent: &gtk::Box,
     connection: &Rc<RefCell<Connection>>,
     setting: &'static str,
     heading: &str,
-    extras: Option<(&gtk::Label, &gtk::Button)>,
+    reset: Option<&SectionReset>,
 ) -> gtk::Box {
     let arrow_name = |open: bool| if open { "pan-down-symbolic" } else { "pan-end-symbolic" };
     let open = crate::db::setting(&connection.borrow(), setting)
@@ -76,8 +76,8 @@ fn editor_collapsible_section_with(
     arrow.set_halign(gtk::Align::End);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     row.append(&label);
-    if let Some((mark, _)) = extras {
-        row.append(mark);
+    if let Some(reset) = reset {
+        row.append(&reset.dot);
     }
     row.append(&arrow);
     let header = gtk::Button::new();
@@ -86,13 +86,11 @@ fn editor_collapsible_section_with(
     header.add_css_class("editor-section-toggle");
     header.update_relation(&[gtk::accessible::Relation::LabelledBy(&[label.upcast_ref()])]);
     header.update_state(&[gtk::accessible::State::Expanded(Some(open))]);
-    if let Some((_, action)) = extras {
+    if let Some(reset) = reset {
         // Above the heading's button, not in it: a button holds no button.
-        action.set_halign(gtk::Align::End);
-        action.set_margin_end(20);
         let stage = gtk::Overlay::new();
         stage.set_child(Some(&header));
-        stage.add_overlay(action);
+        stage.add_overlay(&reset.button);
         parent.append(&stage);
     } else {
         parent.append(&header);
@@ -118,6 +116,82 @@ fn editor_collapsible_section_with(
         }
     });
     content
+}
+
+/// A Tools section's reset: an arrow in its heading, with a dot after the
+/// title. Both show only while the section has something to reset.
+#[derive(Clone)]
+struct SectionReset {
+    dot: gtk::Label,
+    button: gtk::Button,
+    changed: Rc<dyn Fn(&EditRecipe) -> bool>,
+    reset: Rc<dyn Fn(&mut EditRecipe)>,
+}
+
+impl SectionReset {
+    /// `name` as in "Reset light". `changed` says whether the section differs
+    /// from neutral, and `reset` makes it neutral.
+    fn new(
+        name: &str,
+        changed: impl Fn(&EditRecipe) -> bool + 'static,
+        reset: impl Fn(&mut EditRecipe) + 'static,
+    ) -> Self {
+        let button = gtk::Button::from_icon_name("object-rotate-left-symbolic");
+        let label = format!("Reset {}", name.to_lowercase());
+        button.set_tooltip_text(Some(&label));
+        button.update_property(&[gtk::accessible::Property::Label(&label)]);
+        button.add_css_class("flat");
+        button.add_css_class("editor-link-button");
+        button.add_css_class("editor-section-reset");
+        button.set_halign(gtk::Align::End);
+        button.set_valign(gtk::Align::Center);
+        button.set_margin_end(20); // Left of the section's own arrow.
+        Self {
+            dot: editor_change_dot(),
+            button,
+            changed: Rc::new(changed),
+            reset: Rc::new(reset),
+        }
+    }
+
+    /// Make the arrow and the dot follow a recipe. Holds the widgets weakly.
+    fn follower(&self) -> impl Fn(&EditRecipe) {
+        let (dot, button) = (self.dot.downgrade(), self.button.downgrade());
+        let changed = self.changed.clone();
+        move |recipe| {
+            let changed = changed(recipe);
+            if let (Some(dot), Some(button)) = (dot.upgrade(), button.upgrade()) {
+                dot.set_visible(changed);
+                button.set_visible(changed);
+            }
+        }
+    }
+
+    /// A click is one Undo step; `edited` then shows the new recipe.
+    fn connect(&self, session: &Rc<RefCell<EditSession>>, edited: &Rc<dyn Fn()>) {
+        let (session, edited, reset) = (session.clone(), edited.clone(), self.reset.clone());
+        self.button.connect_clicked(move |_| {
+            session.borrow_mut().mutate(|recipe| reset(recipe));
+            edited();
+        });
+    }
+}
+
+/// Marks something that differs from its neutral setting.
+fn editor_change_dot() -> gtk::Label {
+    let dot = gtk::Label::new(Some("•"));
+    dot.add_css_class("editor-change-dot");
+    dot.set_accessible_role(gtk::AccessibleRole::Presentation);
+    dot
+}
+
+/// A small reset that reads as a link.
+fn editor_reset_button(label: &str) -> gtk::Button {
+    let button = gtk::Button::with_label(label);
+    button.add_css_class("flat");
+    button.add_css_class("editor-link-button");
+    button.set_valign(gtk::Align::Center);
+    button
 }
 
 /// Flat toggle used for tool and formatting choices.

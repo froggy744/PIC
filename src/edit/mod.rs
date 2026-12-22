@@ -1,5 +1,6 @@
 pub mod adjustments;
 pub mod auto_develop;
+mod colour_loupe;
 pub mod colour_mixer;
 mod continuous_edit;
 pub mod detail;
@@ -25,6 +26,7 @@ pub(crate) mod text_metadata;
 pub mod text_render;
 pub mod tone;
 pub mod tone_curve;
+mod white_balance;
 
 pub use editor::{build as build_editor, EditEditor, EditorView};
 pub use model::EditRecipe;

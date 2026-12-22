@@ -9,6 +9,7 @@ use libadwaita as adw;
 use rusqlite::Connection;
 
 use super::adjustments::{Adjustment, Section};
+use super::colour_loupe::ColourLoupe;
 use super::filters::FilterPreset;
 use super::live_gpu::{
     drag_shows_drafts, gpu_base_recipe, gpu_draws_preview, gpu_tone_supported,
@@ -20,6 +21,7 @@ use super::model::{
 };
 use super::original_pane::{canvas_label, OriginalPane};
 use super::original_view::OriginalView;
+use super::photo_proxy::{PickStage, ProxyFeed};
 
 const APPLY_CROP_HINT: &str = "Apply crop";
 
@@ -243,7 +245,9 @@ include!("crop.rs");
 include!("controls.rs");
 include!("curve_ui.rs");
 include!("histogram_ui.rs");
+include!("canvas_pick.rs");
 include!("mixer_ui.rs");
+include!("white_balance_ui.rs");
 include!("undo.rs");
 include!("export.rs");
 include!("panel_ui.rs");
@@ -1290,13 +1294,9 @@ pub fn build(
     let pan_origin_v = Rc::new(Cell::new(0.0f64));
     let pan_trace_updated = Rc::new(Cell::new(false));
     let pan_start = Rc::new(Cell::new((0.0f64, 0.0f64)));
-    let canvas_pick = CanvasPick {
-        stage: canvas_layer.clone(),
-        scroll: picture_scroll.clone(),
-        picture: picture.clone(),
-        dimensions: preview_dimensions.clone(),
-        picked: Rc::default(),
-    };
+    let canvas_pick =
+        CanvasPick::new(&canvas_layer, &picture_scroll, &picture, &preview_dimensions);
+    preview_area.add_overlay(&canvas_pick.loupe);
     let pan_drag = gtk::GestureDrag::new();
     pan_drag.set_button(1);
     pan_drag.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -1595,20 +1595,49 @@ pub fn build(
 
     let mut adjustments = Vec::with_capacity(super::adjustments::ALL.len());
     let mut below_light = None;
+    let white_balance = white_balance_button();
+    let section_resets = Section::ALL.map(|section| {
+        SectionReset::new(
+            section.heading(),
+            move |recipe| {
+                let on = |value: f32| value.abs() >= super::tone::NEUTRAL_EPSILON;
+                section.adjustments().iter().any(|own| on((own.get)(recipe)))
+            },
+            move |recipe| {
+                for adjustment in section.adjustments() {
+                    (adjustment.set)(recipe, 0.0);
+                }
+            },
+        )
+    });
+    let mixer_reset = SectionReset::new(
+        "colour mixer",
+        |recipe| !recipe.mixer.is_neutral(),
+        |recipe| recipe.mixer = Default::default(),
+    );
+    let curve_reset = SectionReset::new(
+        "all curves",
+        |recipe| !recipe.curves.is_identity(),
+        |recipe| recipe.curves = Default::default(),
+    );
     let mut mixer = None;
-    for section in Section::ALL {
+    for (section, reset) in Section::ALL.into_iter().zip(&section_resets) {
         if section != Section::ALL[0] {
             editor_section_divider(&tools_box);
         }
         if section == Section::Colour {
             below_light = tools_box.last_child();
         }
-        let content = editor_collapsible_section(
+        let content = editor_collapsible_section_with(
             &tools_box,
             &connection,
             section.setting(),
             section.heading(),
+            Some(reset),
         );
+        if section == Section::Colour {
+            content.append(&white_balance);
+        }
         for row in section.adjustments().chunks(2) {
             let parent = if row.len() == 2 {
                 slider_pair(&content)
@@ -1622,7 +1651,7 @@ pub fn build(
         }
         if section == Section::Colour {
             editor_section_divider(&tools_box);
-            mixer = Some(MixerControls::new(&tools_box, &connection));
+            mixer = Some(MixerControls::new(&tools_box, &connection, &mixer_reset));
         }
     }
     let below_light = below_light.expect("the divider under LIGHT");
@@ -1766,15 +1795,16 @@ pub fn build(
         }
     }
 
-    // Scrolling the panel goes on when a slider comes under the pointer.
+    let tools_wheel = PanelWheel::install(&tools_scroll);
     for (_, scale) in &controls.adjustments {
-        configure_scale_scroll(scale, &tools_scroll);
+        tools_wheel.add(scale);
     }
     for scale in controls.mixer.scales.iter().filter_map(|scale| scale.upgrade()) {
-        configure_scale_scroll(&scale, &tools_scroll);
+        tools_wheel.add(&scale);
     }
-    configure_scale_scroll(&controls.filter_amount, &filters_scroll);
-    configure_scale_scroll(&controls.auto_strength, &filters_scroll);
+    let filters_wheel = PanelWheel::install(&filters_scroll);
+    filters_wheel.add(&controls.filter_amount);
+    filters_wheel.add(&controls.auto_strength);
 
     let active_rotation_for_queue = active_rotation.clone();
     // The last finished CPU frame of the edit, so leaving the original does
@@ -2472,8 +2502,14 @@ pub fn build(
         let analyzing = analyzing.clone();
         let is_raw =
             crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw);
+        let resets: Vec<_> = section_resets
+            .iter()
+            .chain([&mixer_reset, &curve_reset])
+            .map(SectionReset::follower)
+            .collect();
         Rc::new(move || {
             update_history();
+            resets.iter().for_each(|follow| follow(&session.borrow().recipe));
             if let Some(button) = auto_button.upgrade() {
                 let unedited = session.borrow().recipe.is_default();
                 if analyzing.get() && !unedited {
@@ -2955,9 +2991,40 @@ pub fn build(
                     }
                 })
             },
+            reset: curve_reset.clone(),
         },
     );
     refresh_curve_slot.replace(Some(refresh_curve));
+
+    {
+        let session = session.clone();
+        let sync_controls = sync_controls.clone();
+        let queue_preview = queue_preview.clone();
+        let update_history_buttons = update_history_buttons.clone();
+        connect_white_balance(&white_balance, &canvas_pick, &proxy, move |warmth, tint| {
+            session.borrow_mut().mutate(|recipe| {
+                recipe.temperature = warmth;
+                recipe.tint = tint;
+            });
+            sync_controls();
+            update_history_buttons();
+            queue_preview();
+        });
+    }
+
+    {
+        let sync_controls = sync_controls.clone();
+        let queue_preview = queue_preview.clone();
+        let update_history_buttons = update_history_buttons.clone();
+        let edited: Rc<dyn Fn()> = Rc::new(move || {
+            sync_controls();
+            update_history_buttons();
+            queue_preview();
+        });
+        for reset in section_resets.iter().chain([&mixer_reset, &curve_reset]) {
+            reset.connect(&session, &edited);
+        }
+    }
 
     // Reset adjustments: one undo step that returns every Tools slider and
     // the curves to neutral, leaving filters, crop and layers untouched.
@@ -3519,9 +3586,9 @@ pub fn build(
         let crop_overlay = crop_overlay.clone();
         let cancel_crop = cancel_crop.clone();
         let request_close = request_close.clone();
-        let mixer = controls.mixer.clone();
+        let canvas_pick = canvas_pick.clone();
         Rc::new(move || {
-            if mixer.stop_picking() {
+            if canvas_pick.stop() {
                 // Escape leaves the picker first.
             } else if crop_overlay.is_visible() {
                 cancel_crop();
@@ -4309,6 +4376,147 @@ mod panel_tests {
             "auto_needs_native_view",
             "clarity is drawn by the shader"
         );
+    }
+
+    /// With a real pointer: the white balance picker makes a clicked grey card
+    /// neutral, and only a clicked slider takes the wheel, until the pointer
+    /// leaves it.
+    #[test]
+    #[ignore = "moves the pointer: needs xdotool, a private Xvfb display and PIC_PRIVATE_DISPLAY=1"]
+    fn a_real_mouse_picks_white_balance_and_wheels_a_clicked_slider() {
+        assert!(std::env::var("PIC_PRIVATE_DISPLAY").is_ok_and(|value| value == "1"));
+        adw::init().unwrap();
+        crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
+        let pump = |milliseconds: u64| {
+            let until = std::time::Instant::now() + Duration::from_millis(milliseconds);
+            while std::time::Instant::now() < until {
+                settle_gtk();
+                std::thread::sleep(Duration::from_millis(4));
+            }
+        };
+        let file = std::env::temp_dir().join(format!("pic-card-{}.png", std::process::id()));
+        // A grey card in warm light, beside blue.
+        image::RgbImage::from_fn(600, 400, |x, _| {
+            image::Rgb(if x < 300 { [150, 132, 112] } else { [70, 90, 160] })
+        })
+        .save(&file)
+        .unwrap();
+        let photo: crate::photo_object::PhotoObject = glib::Object::new();
+        photo.set_path(file.to_string_lossy().into_owned());
+        photo.set_width(600_i64);
+        photo.set_height(400_i64);
+        let window = gtk::Window::new();
+        window.set_decorated(false);
+        window.set_default_size(1500, 900);
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(crate::db::SCHEMA).unwrap();
+        let editor = build(
+            &window,
+            Rc::new(RefCell::new(connection)),
+            photo,
+            Rc::new(|| {}),
+            Rc::new(|_| {}),
+            Rc::new(|_| {}),
+        );
+        window.set_child(Some(&editor.root));
+        window.present();
+        pump(2000);
+        assert!(editor.preview_ready());
+
+        let mouse = |arguments: &[&str]| {
+            let status = std::process::Command::new("xdotool")
+                .args(arguments)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            pump(700);
+        };
+        // To a part of a widget, from its left and top edge.
+        let point_at = |widget: &gtk::Widget, x: f32, y: f32| {
+            let bounds = widget.compute_bounds(&window).unwrap();
+            let scale = window.scale_factor() as f32;
+            let x = ((bounds.x() + bounds.width() * x) * scale).round().to_string();
+            let y = ((bounds.y() + bounds.height() * y) * scale).round().to_string();
+            mouse(&["mousemove", &x, &y]);
+        };
+        let widgets = descendants(&editor.root);
+        let pick = widgets
+            .iter()
+            .find(|widget| widget.has_css_class("editor-pick-button"))
+            .unwrap();
+        let slider = |name: &str| {
+            widgets
+                .iter()
+                .filter(|widget| widget.has_css_class("edit-adjustment-row"))
+                .find_map(|row| {
+                    let parts = descendants(row);
+                    parts
+                        .iter()
+                        .filter_map(|part| part.downcast_ref::<gtk::Label>())
+                        .find(|label| label.text() == name)?;
+                    parts.iter().find_map(|part| part.clone().downcast::<gtk::Scale>().ok())
+                })
+                .unwrap()
+        };
+        let (warmth, tint) = (slider("Warmth"), slider("Tint"));
+        let loupe = widgets
+            .iter()
+            .find_map(|widget| widget.downcast_ref::<ColourLoupe>())
+            .unwrap();
+        let panel = warmth
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_downcast::<gtk::ScrolledWindow>()
+            .unwrap()
+            .vadjustment();
+        let photo: gtk::Widget = editor.picture.clone().upcast();
+
+        point_at(pick, 0.5, 0.5);
+        mouse(&["click", "1"]);
+        point_at(&photo, 0.25, 0.5);
+        assert_eq!(loupe.shown().as_deref(), Some("R 59  G 52  B 44"));
+        mouse(&["click", "1"]);
+        eprintln!("card: Warmth {} Tint {} {:?}", warmth.value(), tint.value(), loupe.shown());
+        assert!(warmth.value() < -0.2, "cooler");
+        let shown = loupe.shown().unwrap();
+        let levels: Vec<i32> = shown
+            .split_whitespace()
+            .filter_map(|part| part.parse().ok())
+            .collect();
+        let spread = levels.iter().max().unwrap() - levels.iter().min().unwrap();
+        assert!(levels.len() == 3 && spread <= 1, "neutral: {shown}");
+        mouse(&["key", "Escape"]);
+        assert_eq!(loupe.shown(), None);
+
+        // The wheel over a slider that was not clicked scrolls the panel.
+        panel.set_value(300.0); // Warmth starts below the window.
+        pump(200);
+        let (value, top) = (warmth.value(), panel.value());
+        point_at(warmth.upcast_ref(), 0.5, 0.4);
+        mouse(&["click", "4"]);
+        mouse(&["click", "5"]);
+        mouse(&["click", "5"]);
+        assert_eq!(warmth.value(), value);
+        assert_ne!(panel.value(), top, "the panel scrolls");
+
+        // Clicked, it takes the wheel and the panel stays.
+        point_at(warmth.upcast_ref(), 0.5, 0.4);
+        mouse(&["click", "1"]);
+        let (value, top) = (warmth.value(), panel.value());
+        for _ in 0..3 {
+            mouse(&["click", "4"]);
+        }
+        eprintln!("wheel: Warmth {value} to {}", warmth.value());
+        assert!((warmth.value() - value - 0.15).abs() < 0.001);
+        assert_eq!(panel.value(), top);
+
+        // Off the slider and back: the panel scrolls again.
+        point_at(&photo, 0.5, 0.5);
+        point_at(warmth.upcast_ref(), 0.5, 0.4);
+        let value = warmth.value();
+        mouse(&["click", "4"]);
+        assert_eq!(warmth.value(), value);
+        assert_ne!(panel.value(), top, "the panel scrolls");
+        std::fs::remove_file(file).unwrap();
     }
 
     /// The Original button with a real pointer: hold and release, click and
@@ -5668,6 +5876,43 @@ mod panel_tests {
                 .find(|button| button.label().as_deref() == Some(text))
                 .unwrap_or_else(|| panic!("no button {text}"))
         };
+        // Each section's arrow resets its own rows, in one Undo step.
+        let arrow = |name: &str| {
+            descendants(&editor.root)
+                .into_iter()
+                .filter(|widget| widget.has_css_class("editor-section-reset"))
+                .find(|widget| widget.tooltip_text().as_deref() == Some(name))
+                .and_downcast::<gtk::Button>()
+                .unwrap_or_else(|| panic!("no arrow {name}"))
+        };
+        assert!(!arrow("Reset all curves").is_visible(), "nothing to reset");
+        let before = shown();
+        for (name, rows) in [
+            ("Reset light", 2..9),
+            ("Reset colour", 11..15),
+            ("Reset colour mixer", 16..19),
+            ("Reset detail", 20..23),
+            ("Reset presence", 24..27),
+            ("Reset effects", 28..30),
+        ] {
+            let arrow = arrow(name);
+            assert!(arrow.is_visible(), "{name}");
+            arrow.emit_clicked();
+            settle_gtk();
+            for (at, row) in shown().iter().enumerate() {
+                if rows.contains(&at) {
+                    assert!(row.ends_with(" 0.00"), "{name}: {row}");
+                } else {
+                    assert_eq!(*row, before[at], "{name}");
+                }
+            }
+            assert!(!arrow.is_visible(), "{name}: done");
+            editor.undo_button().emit_clicked();
+            settle_gtk();
+            assert_eq!(shown(), before, "{name}: one Undo step");
+            assert!(arrow.is_visible());
+        }
+
         // The dots under red, which stays changed, and blue.
         let dots = || {
             ["mixer-red", "mixer-blue"].map(|class| {
@@ -5682,9 +5927,8 @@ mod panel_tests {
         assert!(!button("Reset blues").is_sensitive());
         editor.undo_button().emit_clicked();
         assert_eq!(dots(), [1.0, 1.0], "one Undo step");
-        button("Reset all").emit_clicked();
+        arrow("Reset colour mixer").emit_clicked();
         assert_eq!(dots(), [0.0, 0.0]);
-        assert!(!button("Reset all").is_sensitive());
         button("Reset adjustments").emit_clicked();
         settle_gtk();
         let rows = shown();
@@ -5814,6 +6058,30 @@ mod panel_tests {
         press(0.4, 0.0);
         assert!(chosen("mixer-red"), "not picking yet");
         pick.set_active(true);
+        let loupe = widgets
+            .iter()
+            .find_map(|widget| widget.downcast_ref::<ColourLoupe>())
+            .unwrap();
+        let motion = (0..controllers.n_items())
+            .filter_map(|i| controllers.item(i).and_downcast::<gtk::EventControllerMotion>())
+            .find(|motion| motion.propagation_phase() == gtk::PropagationPhase::Capture)
+            .unwrap();
+        let white = widgets
+            .iter()
+            .filter(|widget| widget.has_css_class("editor-pick-button"))
+            .find_map(|widget| widget.clone().downcast::<gtk::ToggleButton>().ok())
+            .unwrap();
+        let hover = |part: f64| {
+            let x = f64::from(canvas.width()) / 2.0;
+            let y = f64::from(canvas.height()) * part;
+            motion.emit_by_name::<()>("motion", &[&x, &y]);
+            wait();
+            loupe.shown()
+        };
+        assert_eq!(hover(0.4).as_deref(), Some("Blues"));
+        assert_eq!(hover(0.6).as_deref(), Some("Greens"));
+        assert_eq!(hover(0.001), None, "beside the photo");
+        assert!(chosen("mixer-red"), "passing by chooses nothing");
         press(0.4, 0.0);
         assert!(chosen("mixer-blue"), "the sky");
         press(0.6, 40.0);
@@ -5823,6 +6091,24 @@ mod panel_tests {
         assert!(pick.is_active(), "stays on for the next colour");
         (editor.escape_action_handle())();
         assert!(!pick.is_active(), "Escape ends it");
+        assert_eq!(loupe.shown(), None);
+
+        // White balance: one picker at a time, and one Undo step.
+        pick.set_active(true);
+        white.set_active(true);
+        assert!(!pick.is_active() && white.is_active());
+        assert_eq!(hover(0.6).as_deref(), Some("R 31  G 55  B 24"));
+        press(0.6, 0.0);
+        let [_, corrected] = shown();
+        assert!(
+            corrected[1].abs_diff(corrected[0]) < leaf[1].abs_diff(leaf[0]),
+            "less green: {corrected:?}"
+        );
+        editor.undo_button().emit_clicked();
+        wait();
+        assert_eq!(shown(), [sky, leaf]);
+        assert!(!editor.undo_button().is_sensitive(), "one step");
+        white.set_active(false);
 
         swatch("mixer-blue").emit_clicked();
         for scale in &scales {

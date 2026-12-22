@@ -12,8 +12,6 @@ const MIXER_SLIDERS: [(&str, &str, fn(&mut Mix) -> &mut f32); 3] = [
 ];
 
 const PICK: &str = "Pick from photo";
-const PICKING: &str = "Picking from photo";
-const PICKED_GREY: &str = "Grey there, pick a colour";
 
 #[derive(Clone)]
 struct MixerControls {
@@ -26,55 +24,26 @@ struct MixerControls {
     sliders: glib::WeakRef<gtk::Box>,
     title: glib::WeakRef<gtk::Label>,
     reset_colour: glib::WeakRef<gtk::Button>,
-    reset_all: glib::WeakRef<gtk::Button>,
-    /// The dot beside the section's heading.
-    changed: glib::WeakRef<gtk::Label>,
     pick: glib::WeakRef<gtk::ToggleButton>,
-    pick_label: glib::WeakRef<gtk::Label>,
-}
-
-fn mixer_dot() -> gtk::Label {
-    let dot = gtk::Label::new(Some("•"));
-    dot.add_css_class("mixer-dot");
-    dot.set_accessible_role(gtk::AccessibleRole::Presentation);
-    dot
-}
-
-fn mixer_reset_button(label: &str) -> gtk::Button {
-    let button = gtk::Button::with_label(label);
-    button.add_css_class("flat");
-    button.add_css_class("editor-link-button");
-    button.set_valign(gtk::Align::Center);
-    button
 }
 
 impl MixerControls {
-    /// Build the section at the end of `parent`.
-    fn new(parent: &gtk::Box, connection: &Rc<RefCell<Connection>>) -> Self {
-        let changed = mixer_dot();
-        let reset_all = mixer_reset_button("Reset all");
-        reset_all.set_tooltip_text(Some("Reset every colour"));
+    /// Build the section at the end of `parent`, with `reset` in its heading.
+    fn new(
+        parent: &gtk::Box,
+        connection: &Rc<RefCell<Connection>>,
+        reset: &SectionReset,
+    ) -> Self {
         let content = editor_collapsible_section_with(
             parent,
             connection,
             "editor-section-mixer",
             "COLOUR MIXER",
-            Some((&changed, &reset_all)),
+            Some(reset),
         );
 
-        let pick = gtk::ToggleButton::new();
-        editor_neutral_button(&pick);
+        let pick = pick_button(PICK, "Click a colour in the photo to choose it here");
         pick.add_css_class("mixer-pick");
-        pick.set_tooltip_text(Some("Click a colour in the photo to choose it here"));
-        let icon = gtk::Image::from_icon_name("color-select-symbolic");
-        icon.set_pixel_size(16);
-        let pick_label = gtk::Label::new(Some(PICK));
-        pick_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        let face = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        face.set_halign(gtk::Align::Center);
-        face.append(&icon);
-        face.append(&pick_label);
-        pick.set_child(Some(&face));
         content.append(&pick);
 
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -87,7 +56,7 @@ impl MixerControls {
                 button.add_css_class("mixer-swatch");
                 button.add_css_class(&format!("mixer-{}", colour.label().to_lowercase()));
                 button.set_tooltip_text(Some(colour.label()));
-                let dot = mixer_dot();
+                let dot = editor_change_dot();
                 let cell = gtk::Box::new(gtk::Orientation::Vertical, 2);
                 cell.append(&button);
                 cell.append(&dot);
@@ -100,7 +69,7 @@ impl MixerControls {
         title.set_xalign(0.0);
         title.set_hexpand(true);
         title.add_css_class("mixer-title");
-        let reset_colour = mixer_reset_button("");
+        let reset_colour = editor_reset_button("");
         let heading = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         heading.append(&title);
         heading.append(&reset_colour);
@@ -123,10 +92,7 @@ impl MixerControls {
             sliders: sliders.downgrade(),
             title: title.downgrade(),
             reset_colour: reset_colour.downgrade(),
-            reset_all: reset_all.downgrade(),
-            changed: changed.downgrade(),
             pick: pick.downgrade(),
-            pick_label: pick_label.downgrade(),
         }
     }
 
@@ -156,13 +122,6 @@ impl MixerControls {
             reset.set_label(&format!("Reset {name}s"));
             reset.set_sensitive(!recipe.mixer.get(chosen).is_neutral());
         }
-        let any = !recipe.mixer.is_neutral();
-        if let Some(reset) = self.reset_all.upgrade() {
-            reset.set_sensitive(any);
-        }
-        if let Some(changed) = self.changed.upgrade() {
-            changed.set_visible(any);
-        }
         for ((button, dot), colour) in self.swatches.iter().zip(MixerColour::EACH) {
             let (Some(button), Some(dot)) = (button.upgrade(), dot.upgrade()) else {
                 return;
@@ -177,15 +136,6 @@ impl MixerControls {
         }
     }
 
-    /// Stop picking from the photo. Returns whether it was on.
-    fn stop_picking(&self) -> bool {
-        let pick = self.pick.upgrade().filter(|pick| pick.is_active());
-        if let Some(pick) = &pick {
-            pick.set_active(false);
-        }
-        pick.is_some()
-    }
-
     fn connect(
         &self,
         session: &Rc<RefCell<EditSession>>,
@@ -193,7 +143,7 @@ impl MixerControls {
         queue_preview: &Rc<dyn Fn()>,
         update_history: &Rc<dyn Fn()>,
         canvas: &CanvasPick,
-        proxy: &super::photo_proxy::ProxyFeed,
+        proxy: &ProxyFeed,
     ) {
         for (scale, (_, _, value)) in self.scales.iter().zip(MIXER_SLIDERS) {
             let scale = scale.upgrade().expect("built with the section");
@@ -238,56 +188,32 @@ impl MixerControls {
             button.connect_clicked(move |_| choose(colour));
         }
 
-        // Each reset is one Undo step.
-        let reset: Rc<dyn Fn(&dyn Fn(&mut EditRecipe))> = {
-            let session = session.clone();
-            let queue_preview = queue_preview.clone();
-            let update_history = update_history.clone();
-            Rc::new(move |change| {
-                session.borrow_mut().mutate(|recipe| change(recipe));
-                show();
-                update_history();
-                queue_preview();
-            })
-        };
-        let reset_all = self.reset_all.upgrade().expect("built with the section");
-        reset_all.connect_clicked({
-            let reset = reset.clone();
-            move |_| reset(&|recipe| recipe.mixer = Default::default())
-        });
         let reset_colour = self.reset_colour.upgrade().expect("built with the section");
-        let colour = self.colour.clone();
+        let (colour, session) = (self.colour.clone(), session.clone());
+        let (queue_preview, update_history) = (queue_preview.clone(), update_history.clone());
         reset_colour.connect_clicked(move |_| {
-            reset(&|recipe| *recipe.mixer.get_mut(colour.get()) = Mix::default());
+            // One Undo step.
+            session
+                .borrow_mut()
+                .mutate(|recipe| *recipe.mixer.get_mut(colour.get()) = Mix::default());
+            show();
+            update_history();
+            queue_preview();
         });
 
         let pick = self.pick.upgrade().expect("built with the section");
-        let label = self.pick_label.clone();
-        let picked: Rc<dyn Fn((f64, f64))> = {
-            let (label, proxy) = (label.clone(), proxy.clone());
-            Rc::new(move |at| {
-                let (label, choose) = (label.clone(), choose.clone());
-                proxy.colour_at(at, move |rgb| {
-                    let colour = MixerColour::of(rgb);
-                    if let Some(colour) = colour {
-                        choose(colour);
-                    }
-                    // Picking may have been turned off since the click.
-                    if let Some(label) = label.upgrade().filter(|label| label.text() != PICK) {
-                        label.set_text(if colour.is_some() { PICKING } else { PICKED_GREY });
-                    }
-                });
-            })
-        };
-        let canvas = canvas.clone();
-        pick.connect_toggled(move |pick| {
-            let on = pick.is_active();
-            canvas.set(on.then(|| picked.clone()));
-            if let Some(label) = label.upgrade() {
-                label.set_text(if on { PICKING } else { PICK });
-            }
+        let (loupe, proxy) = (canvas.loupe.clone(), proxy.clone());
+        canvas.connect(&pick, PICK, "Picking from photo", move |point| {
+            let (loupe, choose) = (loupe.clone(), choose.clone());
+            proxy.colour_at(PickStage::Mixer, point.at, move |rgb| {
+                let colour = MixerColour::of(rgb);
+                let name = colour.map(|colour| format!("{}s", colour.label()));
+                // Greys have no range: the click changes nothing.
+                loupe.show_colour(rgb, name.as_deref().unwrap_or("Grey"));
+                if let Some(colour) = colour.filter(|_| point.clicked) {
+                    choose(colour);
+                }
+            });
         });
-        // Another tab, a closed section or a closed editor ends it.
-        pick.connect_unmap(|pick| pick.set_active(false));
     }
 }

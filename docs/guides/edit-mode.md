@@ -57,8 +57,9 @@ Since v1.0.5 the sliders sit two per row:
 - **Vibrance** — boost muted colours more than already vivid ones
 - **Warmth** — cooler blues or golden warmth
 - **Tint** — shift between green and magenta
+- **Pick white balance** — click something that should be grey or white, and PIC sets Warmth and Tint to make it neutral. The ring shows red, green and blue in percent; equal values are neutral
 
-**Colour Mixer:** choose one of the eight colours, then change only that colour in the photo. Or click **Pick from photo** and click a colour in the photo; it stays on until you click it again or press Esc, and dragging still moves a zoomed photo. A dot marks the colours you have changed. **Reset oranges** (or the colour you chose) clears that colour, **Reset all** clears every colour.
+**Colour Mixer:** choose one of the eight colours, then change only that colour in the photo. Or click **Pick from photo** and click a colour in the photo. A ring round the pointer shows the colour there and which of the eight a click chooses. It stays on until you click it again or press Esc, and dragging still moves a zoomed photo. A dot marks the colours you have changed. **Reset oranges** (or the colour you chose) clears that colour.
 - **Hue** — turn it towards its neighbours, for example green towards yellow or aqua
 - **Saturation** — from grey to vivid
 - **Luminance** — darker or brighter, for example a deeper blue sky
@@ -77,9 +78,9 @@ Since v1.0.5 the sliders sit two per row:
 - **Grain** — add deterministic monochrome film texture; zero leaves the image unchanged
 - **Vignette** — darken or lighten the corners
 
-Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign. The mouse wheel scrolls the panel; hold Ctrl over a slider to change its value with the wheel. **Reset adjustments** returns every Tools slider, the colour mixer and the tone curves to neutral in one undo step and leaves filters, crop and layers alone. **Straighten** is on the Crop tab.
+Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign. The mouse wheel scrolls the panel. Click a slider first and the wheel changes that slider until the pointer leaves it (or hold Ctrl over any slider). **Reset adjustments** returns every Tools slider, the colour mixer and the tone curves to neutral in one undo step and leaves filters, crop and layers alone. **Straighten** is on the Crop tab.
 
-Drag the divider beside the panel to make it narrower: the sliders then go under each other. Click a section heading (**Histogram**, **Light**, **Curve**, **Colour**, **Colour Mixer**, **Detail**, **Presence**, **Effects**) to hide or show that section; PIC remembers your choice.
+Drag the divider beside the panel to make it narrower: the sliders then go under each other. Click a section heading (**Histogram**, **Light**, **Curve**, **Colour**, **Colour Mixer**, **Detail**, **Presence**, **Effects**) to hide or show that section; PIC remembers your choice. A section you changed has a dot and a small reset arrow in its heading: the arrow puts only that section back to neutral, in one undo step.
 
 **Histogram:** the graph at the top shows how many pixels of your edited photo have each level: shadows on the left, highlights on the right. Under it, **Shadows** and **Highlights** say how much of the photo is pure black or pure white in at least one colour. The arrow lights up when it matters, in the colour that is lost (or plain when all of them are). It is measured on a small copy, so tiny spots are not counted.
 

@@ -73,6 +73,18 @@ pub fn before_mixer(recipe: &EditRecipe) -> EditRecipe {
     }
 }
 
+/// `recipe` as the white balance picker measures it: with its Warmth and Tint,
+/// without the creative look (the light is corrected, not the look) and
+/// without the stages after them.
+pub fn white_balance_only(recipe: &EditRecipe) -> EditRecipe {
+    EditRecipe {
+        filter: FilterPreset::None,
+        saturation: 0.0,
+        vibrance: 0.0,
+        ..before_mixer(recipe)
+    }
+}
+
 /// Why the GPU tone kernel does not draw `recipe` exactly yet, or `None` when
 /// it does. The shader draws every setting: an inexact recipe can be shown
 /// during a drag. The reason is the trace label of the editor's CPU fallback.

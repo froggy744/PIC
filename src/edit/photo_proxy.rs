@@ -116,8 +116,10 @@ pub struct ProxyRequest {
 
 enum Job {
     Frame(ProxyRequest),
-    /// What the colour mixer is given at a point of the photo.
-    Colour(ProxyRequest, (f64, f64), Sender<Option<[f32; 3]>>),
+    /// The picture that colours are picked from.
+    PickSource(ProxyRequest, Sender<Option<image::RgbaImage>>),
+    /// The Warmth and Tint that make a point of that picture neutral.
+    Neutral(ProxyRequest, (f64, f64), Sender<Option<(f32, f32)>>),
 }
 
 /// Renders on its own thread, newest request first; the thread and its small
@@ -140,8 +142,11 @@ impl ProxyWorker {
                 for job in std::iter::once(job).chain(jobs.try_iter()) {
                     match job {
                         Job::Frame(request) => newest = Some(request),
-                        Job::Colour(request, at, reply) => {
-                            let _ = reply.send(mixer_input(&request, at, &mut proxy));
+                        Job::PickSource(request, reply) => {
+                            let _ = reply.send(render_image(&request, &mut proxy));
+                        }
+                        Job::Neutral(request, at, reply) => {
+                            let _ = reply.send(neutral(request, at, &mut proxy));
                         }
                     }
                 }
@@ -172,11 +177,11 @@ impl ProxyWorker {
         self.busy = self.jobs.send(Job::Frame(request)).is_ok();
     }
 
-    fn colour_at(&self, mut request: ProxyRequest, at: (f64, f64)) -> Receiver<Option<[f32; 3]>> {
-        without_layers(&mut request.recipe);
-        let (reply, colour) = channel();
-        let _ = self.jobs.send(Job::Colour(request, at, reply));
-        colour
+    /// `request` as [`PickStage::of`] made it.
+    fn pick_source(&self, request: ProxyRequest) -> Receiver<Option<image::RgbaImage>> {
+        let (reply, image) = channel();
+        let _ = self.jobs.send(Job::PickSource(request, reply));
+        image
     }
 
     /// The newest finished frame, if one finished since the last call.
@@ -202,6 +207,102 @@ fn without_layers(recipe: &mut EditRecipe) {
     recipe.drawings.clear();
 }
 
+/// Where in the edit a colour is picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickStage {
+    /// What the colour mixer is given.
+    Mixer,
+    /// After Warmth and Tint, before anything else that changes colour.
+    WhiteBalance,
+}
+
+impl PickStage {
+    /// What to render for the picture to pick from.
+    fn of(self, mut request: ProxyRequest) -> ProxyRequest {
+        request.recipe = match self {
+            Self::Mixer => super::tone::before_mixer(&request.recipe),
+            Self::WhiteBalance => super::tone::white_balance_only(&request.recipe),
+        };
+        without_layers(&mut request.recipe);
+        request
+    }
+
+    /// The colour at a point, `0..=1` from the left and top edge. White
+    /// balance averages 3 by 3 pixels: it needs parts of a level.
+    fn colour_in(self, image: &image::RgbaImage, (x, y): (f64, f64)) -> Option<[f32; 3]> {
+        let last = (
+            image.width().checked_sub(1)?,
+            image.height().checked_sub(1)?,
+        );
+        let pixel = |at: f64, last: u32| ((at * f64::from(last + 1)) as u32).min(last);
+        let (x, y) = (pixel(x, last.0), pixel(y, last.1));
+        let reach = u32::from(self == Self::WhiteBalance);
+        let (mut sum, mut count) = ([0u32; 3], 0u32);
+        for y in y.saturating_sub(reach)..=(y + reach).min(last.1) {
+            for x in x.saturating_sub(reach)..=(x + reach).min(last.0) {
+                let pixel = image.get_pixel(x, y).0;
+                for (sum, level) in sum.iter_mut().zip(pixel) {
+                    *sum += u32::from(level);
+                }
+                count += 1;
+            }
+        }
+        Some(sum.map(|sum| sum as f32 / (count * 255) as f32))
+    }
+}
+
+/// `request` comes from [`PickStage::of`].
+fn neutral(
+    mut request: ProxyRequest,
+    at: (f64, f64),
+    proxy: &mut Option<Base>,
+) -> Option<(f32, f32)> {
+    let started = std::time::Instant::now();
+    let found = super::white_balance::neutralise(|warmth, tint| {
+        // A RAW takes them in its develop, any other photo in the recipe.
+        request.recipe.temperature = warmth;
+        request.recipe.tint = tint;
+        if let Some(raw) = &mut request.raw {
+            raw.temperature = warmth;
+            raw.tint = tint;
+        }
+        PickStage::WhiteBalance.colour_in(&render_image(&request, proxy)?, at)
+    });
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!(
+            "PIC_EDIT white_balance found={found:?} elapsed_ms={:.1}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    found
+}
+
+/// Pass the worker's answer to `done`, `None` if it has none.
+fn when_answered<T: 'static>(answer: Receiver<Option<T>>, done: impl FnOnce(Option<T>) + 'static) {
+    let mut done = Some(done);
+    glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+        let answer = match answer.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+            answer => answer.ok().flatten(),
+        };
+        if let Some(done) = done.take() {
+            done(answer);
+        }
+        glib::ControlFlow::Break
+    });
+}
+
+type FoundColour = Box<dyn FnOnce([f32; 3])>;
+
+/// The picture that colours are picked from, kept until the edit changes.
+#[derive(Default)]
+struct PickSource {
+    request: Option<ProxyRequest>,
+    /// `None` while it is being rendered, or when it cannot be read.
+    image: Option<image::RgbaImage>,
+    waiting: Vec<(PickStage, (f64, f64), FoundColour)>,
+}
+
 struct Viewer {
     looking: Box<dyn Fn() -> bool>,
     changed: Box<dyn Fn()>,
@@ -218,6 +319,7 @@ struct Feed {
     worker: RefCell<Option<ProxyWorker>>,
     viewers: RefCell<Vec<Rc<Viewer>>>,
     frame: RefCell<Option<Rc<ProxyFrame>>>,
+    pick: RefCell<PickSource>,
     polling: Cell<bool>,
 }
 
@@ -228,6 +330,7 @@ impl ProxyFeed {
             worker: RefCell::new(Some(ProxyWorker::spawn())),
             viewers: RefCell::default(),
             frame: RefCell::default(),
+            pick: RefCell::default(),
             polling: Cell::new(false),
         }))
     }
@@ -245,29 +348,85 @@ impl ProxyFeed {
         self.0.frame.borrow().clone()
     }
 
-    /// Find the colour that the colour mixer is given at a point of the edited
-    /// photo (`0..=1` from its left and top edge) and pass it to `found`. An
-    /// area of a few photo pixels counts as one, as in the histogram. `found`
-    /// does not run if the photo cannot be read or closes first.
-    pub fn colour_at(&self, at: (f64, f64), found: impl FnOnce([f32; 3]) + 'static) {
+    /// Find the colour at a point of the edited photo (`0..=1` from its left
+    /// and top edge) and pass it to `found`: at once, or after the first point
+    /// of an edit when the picture is ready. An area of a few photo pixels
+    /// counts as one, as in the histogram. `found` does not run if the photo
+    /// cannot be read or closes first.
+    pub fn colour_at(
+        &self,
+        stage: PickStage,
+        at: (f64, f64),
+        found: impl FnOnce([f32; 3]) + 'static,
+    ) {
+        let Some(request) = (self.0.current)().map(|request| stage.of(request)) else {
+            return;
+        };
+        let mut pick = self.0.pick.borrow_mut();
+        if pick.request.as_ref() == Some(&request) {
+            if let Some(image) = &pick.image {
+                let colour = stage.colour_in(image, at);
+                drop(pick);
+                if let Some(colour) = colour {
+                    found(colour);
+                }
+            } else {
+                pick.waiting.push((stage, at, Box::new(found)));
+            }
+            return;
+        }
+        let answer = match self.0.worker.borrow().as_ref() {
+            Some(worker) => worker.pick_source(request.clone()),
+            None => return,
+        };
+        pick.request = Some(request.clone());
+        pick.image = None;
+        pick.waiting.push((stage, at, Box::new(found)));
+        drop(pick);
+        let feed = Rc::downgrade(&self.0);
+        when_answered(answer, move |image| {
+            let Some(feed) = feed.upgrade() else {
+                return;
+            };
+            let mut pick = feed.pick.borrow_mut();
+            // A newer edit has its own answer on the way.
+            if pick.request.as_ref() != Some(&request) {
+                return;
+            }
+            let found: Vec<_> = std::mem::take(&mut pick.waiting)
+                .into_iter()
+                .filter_map(|(stage, at, found)| {
+                    Some((stage.colour_in(image.as_ref()?, at)?, found))
+                })
+                .collect();
+            if image.is_none() {
+                // Not readable now; the next point asks again.
+                pick.request = None;
+            }
+            pick.image = image;
+            drop(pick);
+            for (colour, found) in found {
+                found(colour);
+            }
+        });
+    }
+
+    /// Find the Warmth and Tint at which a point of the photo is grey, or as
+    /// near as they reach, and pass them to `found`. A RAW takes several small
+    /// develops. `found` does not run if the photo cannot be read or closes.
+    pub fn neutral_at(&self, at: (f64, f64), found: impl FnOnce(f32, f32) + 'static) {
         let Some(request) = (self.0.current)() else {
             return;
         };
-        let colour = match self.0.worker.borrow().as_ref() {
-            Some(worker) => worker.colour_at(request, at),
-            None => return,
-        };
-        let mut found = Some(found);
-        glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
-            match colour.try_recv() {
-                Ok(colour) => {
-                    if let (Some(colour), Some(found)) = (colour, found.take()) {
-                        found(colour);
-                    }
-                    glib::ControlFlow::Break
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+        let (reply, answer) = channel();
+        let job = Job::Neutral(PickStage::WhiteBalance.of(request), at, reply);
+        match self.0.worker.borrow().as_ref() {
+            Some(worker) if worker.jobs.send(job).is_ok() => {}
+            _ => return,
+        }
+        when_answered(answer, move |answer| {
+            if let Some((warmth, tint)) = answer {
+                found(warmth, tint);
             }
         });
     }
@@ -322,6 +481,7 @@ impl ProxyFeed {
         self.0.worker.borrow_mut().take();
         self.0.viewers.borrow_mut().clear();
         self.0.frame.borrow_mut().take();
+        self.0.pick.take();
     }
 }
 
@@ -344,20 +504,6 @@ fn render(request: &ProxyRequest, proxy: &mut Option<Base>) -> Option<ProxyFrame
         );
     }
     Some(ProxyFrame { image, histogram })
-}
-
-fn mixer_input(
-    request: &ProxyRequest,
-    (x, y): (f64, f64),
-    proxy: &mut Option<Base>,
-) -> Option<[f32; 3]> {
-    let mut request = request.clone();
-    request.recipe = super::tone::before_mixer(&request.recipe);
-    let image = render_image(&request, proxy)?;
-    let pixel = |at: f64, size: u32| ((at * f64::from(size)) as u32).min(size.saturating_sub(1));
-    let pixel = image.get_pixel_checked(pixel(x, image.width()), pixel(y, image.height()))?;
-    let [r, g, b, _] = pixel.0.map(|level| f32::from(level) / 255.0);
-    Some([r, g, b])
 }
 
 fn render_image(request: &ProxyRequest, proxy: &mut Option<Base>) -> Option<image::RgbaImage> {
@@ -488,11 +634,115 @@ mod tests {
             source_long_edge: 60,
         };
         let worker = ProxyWorker::spawn();
-        let at = |x, y| worker.colour_at(request.clone(), (x, y)).recv().unwrap();
+        let image = worker
+            .pick_source(PickStage::Mixer.of(request))
+            .recv()
+            .unwrap();
+        let image = image.expect("the photo can be read");
+        let at = |x, y| PickStage::Mixer.colour_in(&image, (x, y));
         let levels = |colour: Option<[f32; 3]>| colour.unwrap().map(|c| (c * 255.0).round() as u8);
         assert_eq!(levels(at(0.5, 0.1)), [40, 60, 200], "left is now the top");
         assert_eq!(levels(at(1.0, 1.0)), [40, 160, 40], "the last pixel");
         std::fs::remove_file(path).unwrap();
+    }
+
+    fn assert_neutral_after_picking(mut request: ProxyRequest, at: (f64, f64)) {
+        let stage = PickStage::WhiteBalance;
+        let mut proxy = None;
+        let started = std::time::Instant::now();
+        let (warmth, tint) = neutral(stage.of(request.clone()), at, &mut proxy).unwrap();
+        let elapsed = started.elapsed();
+        let mut spot = |warmth: f32, tint: f32| {
+            request.recipe.temperature = warmth;
+            request.recipe.tint = tint;
+            if let Some(raw) = &mut request.raw {
+                raw.temperature = warmth;
+                raw.tint = tint;
+            }
+            let image = render_image(&stage.of(request.clone()), &mut proxy).unwrap();
+            stage.colour_in(&image, at).unwrap()
+        };
+        let distance = super::super::white_balance::distance;
+        let rgb = spot(warmth, tint);
+        eprintln!("spot {warmth} {tint} {rgb:?} {elapsed:?}");
+        let left = distance(rgb);
+        if warmth.abs() < 1.0 && tint.abs() < 1.0 {
+            assert!(left < 0.03, "{rgb:?}");
+        }
+        // Nothing beside it is nearer to grey.
+        for (dw, dt) in [(0.1, 0.0), (-0.1, 0.0), (0.0, 0.1), (0.0, -0.1)] {
+            let (w, t) = (warmth + dw, tint + dt);
+            if w.abs() <= 1.0 && t.abs() <= 1.0 {
+                let other = distance(spot(w, t));
+                assert!(other > left - 0.01, "{w} {t} is nearer: {other} {left}");
+            }
+        }
+    }
+
+    /// Through the real rendering, with a look and a colour boost that would
+    /// mislead the picker.
+    #[test]
+    fn a_picked_grey_is_neutral_afterwards() {
+        let path = std::env::temp_dir().join(format!("pic-white-{}.png", std::process::id()));
+        for cast in [[130, 118, 100], [100, 118, 128], [120, 105, 120]] {
+            image::RgbImage::from_pixel(40, 40, image::Rgb(cast))
+                .save(&path)
+                .unwrap();
+            let request = ProxyRequest {
+                path: path.to_string_lossy().into_owned(),
+                rotation: 0,
+                recipe: EditRecipe {
+                    temperature: 0.4,
+                    saturation: 0.8,
+                    exposure: 0.3,
+                    filter: super::super::filters::FilterPreset::Kodachrome,
+                    ..EditRecipe::default()
+                },
+                raw: None,
+                source_long_edge: 40,
+            };
+            assert_neutral_after_picking(request, (0.5, 0.5));
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs a RAW: PIC_TEST_RAW=/path/to/file"]
+    fn a_picked_grey_in_a_raw_is_neutral_afterwards() {
+        // As in the editor: the developed frame is kept.
+        let _editor = crate::full_resolution::FullResolutionUse::acquire();
+        let path = std::env::var("PIC_TEST_RAW").unwrap();
+        crate::develop::camera_image(std::path::Path::new(&path), &|| false).unwrap();
+        let request = ProxyRequest {
+            path,
+            rotation: 0,
+            recipe: EditRecipe {
+                raw_process: crate::develop::RawProcess::Scene2,
+                ..EditRecipe::default()
+            },
+            raw: Some(crate::develop::Scene2Settings::default()),
+            source_long_edge: 0,
+        };
+        // The first usable points of a grid that are nearly grey as shot.
+        let stage = PickStage::WhiteBalance;
+        let image = render_image(&stage.of(request.clone()), &mut None).unwrap();
+        let points: Vec<_> = (1..400)
+            .map(|i| (f64::from(i % 20) / 20.0, f64::from(i / 20) / 20.0))
+            .filter(|&at| {
+                let rgb = stage.colour_in(&image, at).unwrap();
+                let high = rgb.iter().fold(0.0f32, |a, &b| a.max(b));
+                let low = rgb.iter().fold(1.0f32, |a, &b| a.min(b));
+                super::super::white_balance::unusable(rgb).is_none()
+                    && low > 0.1
+                    && high - low > 0.02
+                    && high - low < 0.2
+            })
+            .take(3)
+            .collect();
+        assert!(!points.is_empty(), "no nearly grey spot");
+        for at in points {
+            assert_neutral_after_picking(request.clone(), at);
+        }
     }
 
     #[test]

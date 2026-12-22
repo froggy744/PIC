@@ -215,6 +215,33 @@ impl WheelGlider {
     }
 }
 
+/// Mouse-wheel clicks anywhere over `scrolled`, its sliders included, glide
+/// it by `step` (given the page height) as in the library. Ctrl+wheel, a
+/// touchpad, and every wheel click while `taken` says so go on to what is
+/// under the pointer.
+pub(crate) fn install_panel_wheel_glide(
+    scrolled: &gtk::ScrolledWindow,
+    step: fn(f64) -> f64,
+    taken: impl Fn() -> bool + 'static,
+) {
+    let glider = WheelGlider::install(scrolled);
+    let controller = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+    controller.connect_scroll(move |controller, _, dy| {
+        let ctrl = gtk::gdk::ModifierType::CONTROL_MASK;
+        if controller.unit() != gtk::gdk::ScrollUnit::Wheel
+            || controller.current_event_state().contains(ctrl)
+            || taken()
+        {
+            glider.cancel();
+            return glib::Propagation::Proceed;
+        }
+        glider.notch(dy * step(glider.scrolled.vadjustment().page_size()));
+        glib::Propagation::Stop
+    });
+    scrolled.add_controller(controller);
+}
+
 pub(crate) fn install_smooth_gallery_scroll(
     scrolled: &gtk::ScrolledWindow,
     gallery: Rc<grid::Gallery>,

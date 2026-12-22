@@ -69,6 +69,8 @@ struct CurvePanelHooks {
     changed: Rc<dyn Fn()>,
     /// After a drag closed its Undo step.
     settled: Rc<dyn Fn()>,
+    /// Shown in the section's heading.
+    reset: SectionReset,
 }
 
 /// Which curve the graph edits, and its selected point.
@@ -108,6 +110,7 @@ fn curve_panel(
         proxy,
         changed,
         settled,
+        reset: reset_section,
     } = hooks;
     let setting = |key| crate::db::setting(&connection.borrow(), key).ok().flatten();
     let saved_place = setting(CURVE_PLACE_SETTING)
@@ -143,8 +146,13 @@ fn curve_panel(
     options.set_icon_name("view-more-symbolic");
     options.set_tooltip_text(Some("Graph options"));
     options.update_property(&[gtk::accessible::Property::Label("Graph options")]);
-    let content =
-        editor_collapsible_section(&section, &connection, "editor-section-curve", "CURVE");
+    let content = editor_collapsible_section_with(
+        &section,
+        &connection,
+        "editor-section-curve",
+        "CURVE",
+        Some(&reset_section),
+    );
     // A row of their own: beside the heading they were wider than the
     // narrowest panel, which cut off the left side of the whole Tools page.
     let actions_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -627,6 +635,7 @@ mod curve_panel_tests {
                     proxy: super::super::photo_proxy::ProxyFeed::new(|| None),
                     changed: Rc::new(|| {}),
                     settled: Rc::new(|| {}),
+                    reset: SectionReset::new("curve", |_| false, |_| {}),
                 },
             )
         };

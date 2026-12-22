@@ -1398,6 +1398,16 @@ impl InfoBar {
         self.dispatch(InfoBarEvent::LightboxPhoto(photo.id()), Some(photo));
     }
 
+    /// Photos are picked in the viewer's photostrip from now on, until the
+    /// open photo changes or the viewer closes.
+    pub(crate) fn start_viewer_picking(&self) {
+        self.dispatch(InfoBarEvent::ViewerPicking, None);
+    }
+
+    pub(crate) fn viewer_picking(&self) -> bool {
+        self.presentation.borrow().viewer_picking()
+    }
+
     pub(crate) fn set_date_overview_shown(&self, shown: bool) {
         self.dispatch(InfoBarEvent::DateOverviewShown(shown), None);
     }

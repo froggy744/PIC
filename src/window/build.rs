@@ -170,10 +170,14 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         connection.clone(),
         lightbox.clone(),
     );
-    let photostrip = viewer_photostrip::build(&lightbox, &connection);
+    let photostrip_picks = viewer_photostrip::Picks::new(&lightbox, &info);
+    let photostrip = viewer_photostrip::build(&lightbox, &connection, &photostrip_picks);
     let show_in_photostrip = viewer_photostrip::follow(&lightbox, &photostrip);
+    let picks_for_lightbox = photostrip_picks.clone();
     lightbox.set_photo_changed_handler(move |photo| {
         show_in_photostrip();
+        // Before the InfoBar moves on to the new photo.
+        picks_for_lightbox.photo_changed(&photo);
         // A photo opened from outside the library is not a gallery position
         // to return to, so it never becomes the session's activated photo.
         if !photo.is_outside_library() {
@@ -610,17 +614,25 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // of drawing a second, floating count on top of the gallery. This observes
     // the same model for Grid, Folder and Photo Wall.
     const SELECTION_INFOBAR_PREVIEW_LIMIT: usize = 48;
+    photostrip_picks.attach(&gallery, &photostrip);
     gallery.connect_selection_preview_changed(SELECTION_INFOBAR_PREVIEW_LIMIT, {
         let info = Rc::downgrade(&info);
+        let picks = photostrip_picks.clone();
         move |count, photos| {
             if let Some(info) = info.upgrade() {
                 info.show_gallery_selection(count, &photos);
             }
+            picks.show();
         }
     });
     info.connect_selected_thumbnail_unselect({
         let gallery = Rc::downgrade(&gallery);
+        let picks = photostrip_picks.clone();
         move |photo_id| {
+            // The viewer's open photo is always one of the picked photos.
+            if picks.is_open_photo(photo_id) {
+                return;
+            }
             if let Some(gallery) = gallery.upgrade() {
                 gallery.unselect_photo_by_id(photo_id);
             }
@@ -4864,9 +4876,19 @@ fn start_photo_export_single(
                     let Some(anchor) = lightbox.current_photo().map(|photo| photo.id()) else {
                         return false;
                     };
-                    let opened = compare
-                        .open_from_viewer(&lightbox.photos(), anchor, gallery.scroll_position())
-                        .is_ok();
+                    let scroll = gallery.scroll_position();
+                    let picked = if info.viewer_picking() {
+                        gallery.selected_photos()
+                    } else {
+                        Vec::new()
+                    };
+                    let opened = if picked.len() >= 2 {
+                        compare.open(&picked, Some(anchor), scroll).is_ok()
+                    } else {
+                        compare
+                            .open_from_viewer(&lightbox.photos(), anchor, scroll)
+                            .is_ok()
+                    };
                     if opened {
                         lightbox.close();
                     }

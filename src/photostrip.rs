@@ -29,15 +29,24 @@ use crate::thumbnail_display::{self, DisplayOutcome, DisplayRequest};
 use crate::toolbar_action::icons;
 
 const KEY: &str = "show-photostrip";
+const SIZE_KEY: &str = "photostrip-size";
 
-const THUMB_HEIGHT: f64 = 64.0;
+/// The height of the thumbnails, which the user sets by dragging the
+/// strip's top edge.
+const DEFAULT_SIZE: i32 = 64;
+const MIN_SIZE: i32 = 48;
+const MAX_SIZE: i32 = 160;
+/// The heights thumbnails are loaded for: a drag reloads them only when it
+/// passes one of these.
+const LOAD_SIZES: [i32; 3] = [DEFAULT_SIZE, 112, MAX_SIZE];
 const PADDING: f64 = 8.0;
 const GAP: f64 = 6.0;
-/// The strip's height with its divider.
-pub const HEIGHT: i32 = 81;
 /// Bounds of a thumbnail's cell; a more extreme photo is shown whole inside.
 const MIN_WIDTH: f64 = 24.0;
-const MAX_WIDTH: f64 = 256.0;
+/// The widest cell, as a multiple of the height.
+const MAX_ASPECT: f64 = 4.0;
+/// The grip along the top edge; it ends above the thumbnails.
+const GRIP: i32 = 6;
 
 const MAX_LOADS: usize = 3;
 /// Loaded thumbnails kept before those away from the viewport are dropped.
@@ -46,10 +55,11 @@ const KEEP_THUMBNAILS: usize = 400;
 const RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRIES: u32 = 10;
 
-// ----- The saved choice -----
+// ----- The saved choices -----
 
 thread_local! {
     static ENABLED: Cell<bool> = const { Cell::new(true) };
+    static SIZE: Cell<i32> = const { Cell::new(DEFAULT_SIZE) };
     static CHANGED: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
 }
 
@@ -67,11 +77,43 @@ pub fn save(connection: &Connection, enabled: bool) -> anyhow::Result<()> {
 /// Turn the strip on or off without saving.
 pub fn apply(enabled: bool) {
     if ENABLED.replace(enabled) != enabled {
-        let changed = CHANGED.with(|slot| slot.borrow().clone());
-        if let Some(changed) = changed {
-            changed();
-        }
+        notify();
     }
+}
+
+fn notify() {
+    let changed = CHANGED.with(|slot| slot.borrow().clone());
+    if let Some(changed) = changed {
+        changed();
+    }
+}
+
+/// The library's saved thumbnail height.
+pub fn saved_size(connection: &Connection) -> i32 {
+    crate::db::setting(connection, SIZE_KEY)
+        .ok()
+        .flatten()
+        .and_then(|size| size.parse().ok())
+        .unwrap_or(DEFAULT_SIZE)
+        .clamp(MIN_SIZE, MAX_SIZE)
+}
+
+/// Remember the current thumbnail height.
+pub fn save_size(connection: &Connection) -> anyhow::Result<()> {
+    crate::db::set_setting(connection, SIZE_KEY, &SIZE.get().to_string())
+}
+
+/// Set the thumbnail height, within its limits, without saving.
+pub fn apply_size(size: i32) {
+    let size = size.clamp(MIN_SIZE, MAX_SIZE);
+    if SIZE.replace(size) != size {
+        notify();
+    }
+}
+
+/// The strip's height, with its padding and divider.
+pub fn height() -> i32 {
+    SIZE.get() + 2 * PADDING as i32 + 1
 }
 
 pub fn enabled() -> bool {
@@ -85,7 +127,8 @@ pub fn toggle(connection: &Connection) {
     }
 }
 
-/// Called after the strip was turned on or off (one listener: the window).
+/// Called after the strip was turned on or off or its height changed (one
+/// listener: the window, which then calls [`Photostrip::fit_height`]).
 pub fn set_changed_handler(handler: impl Fn() + 'static) {
     CHANGED.with(|slot| slot.replace(Some(Rc::new(handler))));
 }
@@ -101,11 +144,11 @@ struct StripLayout {
 }
 
 impl StripLayout {
-    fn new(aspect_ratios: impl Iterator<Item = f64>) -> Self {
+    fn new(size: f64, aspect_ratios: impl Iterator<Item = f64>) -> Self {
         let mut x = PADDING;
         let cells: Vec<_> = aspect_ratios
             .map(|ratio| {
-                let width = (THUMB_HEIGHT * ratio).round().clamp(MIN_WIDTH, MAX_WIDTH);
+                let width = (size * ratio).round().clamp(MIN_WIDTH, size * MAX_ASPECT);
                 let cell = (x, width);
                 x += width + GAP;
                 cell
@@ -163,11 +206,47 @@ fn contain(cell: graphene::Rect, width: f64, height: f64) -> graphene::Rect {
     )
 }
 
+/// `radius`, or less on a thin photo, which would look like a pill.
+fn fitting_radius(frame: &graphene::Rect, radius: f32) -> f32 {
+    radius.min(frame.width().min(frame.height()) / 5.0)
+}
+
+/// Draw `content` with the corners of `frame` rounded by `radius`.
+fn with_corners(
+    snapshot: &gtk::Snapshot,
+    frame: &graphene::Rect,
+    radius: f32,
+    content: impl FnOnce(),
+) {
+    let radius = fitting_radius(frame, radius);
+    if radius <= 0.0 {
+        return content();
+    }
+    snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(*frame, radius));
+    content();
+    snapshot.pop();
+}
+
+/// The corner radius of the first rounded box drawn in `node`.
+fn rounded_by(node: &gsk::RenderNode) -> Option<f32> {
+    if let Some(clip) = node.downcast_ref::<gsk::RoundedClipNode>() {
+        Some(clip.clip().corner()[0].width())
+    } else if let Some(transform) = node.downcast_ref::<gsk::TransformNode>() {
+        rounded_by(&transform.child())
+    } else if let Some(container) = node.downcast_ref::<gsk::ContainerNode>() {
+        (0..container.n_children()).find_map(|index| rounded_by(&container.child(index)))
+    } else {
+        None
+    }
+}
+
 // ----- Thumbnails -----
 
 enum Thumbnail {
-    Loading,
-    Ready(gdk::Texture),
+    /// With what to show meanwhile: the texture of a smaller strip.
+    Loading(Option<gdk::Texture>),
+    /// Loaded for this height.
+    Ready(gdk::Texture, i32),
     /// Not in the cache yet; looked for this many times.
     Waiting(u32),
     Failed,
@@ -203,7 +282,7 @@ fn load(request: DisplayRequest) -> DisplayOutcome {
     outcome
 }
 
-fn request_for(photo: &PhotoObject, scale: i32) -> Option<DisplayRequest> {
+fn request_for(photo: &PhotoObject, size: i32, scale: i32) -> Option<DisplayRequest> {
     let mut request = thumbnail_display::request_for(
         photo.cached_thumbnail_path()?,
         photo.path(),
@@ -215,7 +294,7 @@ fn request_for(photo: &PhotoObject, scale: i32) -> Option<DisplayRequest> {
         photo.height(),
         true,
     );
-    request.target_short_edge = Some(THUMB_HEIGHT as u32 * scale.max(1) as u32);
+    request.target_short_edge = Some((size * scale.max(1)) as u32);
     Some(request)
 }
 
@@ -226,8 +305,14 @@ mod imp {
 
     #[derive(Default)]
     pub struct Track {
+        /// A `.thumbnail` that is never shown, only asked for its corners.
+        pub corner: gtk::Box,
         pub photos: RefCell<Vec<PhotoObject>>,
         pub current: Cell<usize>,
+        /// The photos picked with Ctrl or Shift.
+        pub picked: RefCell<HashSet<i64>>,
+        /// The thumbnail height the layout was made for.
+        pub size: Cell<i32>,
         pub(super) layout: RefCell<StripLayout>,
         pub(super) thumbnails: RefCell<HashMap<String, Thumbnail>>,
         pub loads: Cell<usize>,
@@ -236,6 +321,9 @@ mod imp {
         /// The current photo still has to be scrolled into view: the strip
         /// was not laid out yet for its photos. Nothing is drawn until then.
         pub scroll_pending: Cell<bool>,
+        /// The pending scroll is for a new height only: draw meanwhile as if
+        /// already scrolled, or the strip would blink during the drag.
+        pub resizing: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -245,27 +333,53 @@ mod imp {
         type ParentType = gtk::Widget;
     }
 
-    impl ObjectImpl for Track {}
+    impl ObjectImpl for Track {
+        fn constructed(&self) {
+            self.parent_constructed();
+            self.size.set(SIZE.get());
+            self.corner.add_css_class("thumbnail");
+            self.corner.set_can_target(false);
+            self.corner.set_parent(&*self.obj());
+        }
+
+        fn dispose(&self) {
+            self.corner.unparent();
+        }
+    }
 
     impl WidgetImpl for Track {
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             let size = if orientation == gtk::Orientation::Horizontal {
                 self.layout.borrow().total.ceil() as i32
             } else {
-                (THUMB_HEIGHT + 2.0 * PADDING) as i32
+                self.size.get() + 2 * PADDING as i32
             };
             (size, size, -1, -1)
         }
 
+        fn size_allocate(&self, _width: i32, _height: i32, _baseline: i32) {
+            // GTK wants a child measured before it is allocated.
+            self.corner.measure(gtk::Orientation::Horizontal, -1);
+            let size = DEFAULT_SIZE;
+            self.corner.allocate(size, size, -1, None);
+        }
+
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
-            if self.scroll_pending.get() {
+            if self.scroll_pending.get() && !self.resizing.get() {
                 return;
             }
             let track = self.obj();
             let photos = self.photos.borrow();
             let layout = self.layout.borrow();
             let thumbnails = self.thumbnails.borrow();
-            let (from, to) = track.viewport();
+            let (mut from, mut to) = track.viewport();
+            if self.scroll_pending.get() {
+                let target = layout.scroll_to(self.current.get(), to - from);
+                snapshot.translate(&graphene::Point::new((from - target) as f32, 0.0));
+                (from, to) = (target, target + to - from);
+            }
+            let picked = self.picked.borrow();
+            let radius = track.corner_radius();
             for index in layout.between(from, to) {
                 let (x, width) = layout.cells[index];
                 let photo = &photos[index];
@@ -273,11 +387,13 @@ mod imp {
                     x as f32,
                     PADDING as f32,
                     width as f32,
-                    THUMB_HEIGHT as f32,
+                    self.size.get() as f32,
                 );
                 let thumbnail = photo.presentation_key();
                 let texture = match thumbnail.and_then(|key| thumbnails.get(&key)) {
-                    Some(Thumbnail::Ready(texture)) => Some(texture),
+                    Some(Thumbnail::Ready(texture, _) | Thumbnail::Loading(Some(texture))) => {
+                        Some(texture)
+                    }
                     _ => None,
                 };
                 let frame = match texture {
@@ -287,28 +403,46 @@ mod imp {
                             f64::from(texture.width()),
                             f64::from(texture.height()),
                         );
-                        snapshot.append_scaled_texture(
-                            texture,
-                            gsk::ScalingFilter::Trilinear,
-                            &frame,
-                        );
+                        with_corners(snapshot, &frame, radius, || {
+                            snapshot.append_scaled_texture(
+                                texture,
+                                gsk::ScalingFilter::Trilinear,
+                                &frame,
+                            );
+                        });
                         frame
                     }
                     None => {
-                        snapshot.append_color(&gdk::RGBA::new(0.5, 0.5, 0.5, 0.25), &cell);
+                        with_corners(snapshot, &cell, radius, || {
+                            snapshot.append_color(&gdk::RGBA::new(0.5, 0.5, 0.5, 0.25), &cell);
+                        });
                         cell
                     }
                 };
+                let current = index == self.current.get();
+                let picked = picked.contains(&photo.id());
+                // The open photo is one of the picked ones; it stays clear.
+                if picked && !current {
+                    let tint = track.color().with_alpha(0.35);
+                    with_corners(snapshot, &frame, radius, || {
+                        snapshot.append_color(&tint, &frame);
+                    });
+                }
                 track.draw_badges(snapshot, photo, &frame);
-                if index == self.current.get() {
+                if picked || current {
                     let outline = graphene::Rect::new(
                         frame.x() - 2.0,
                         frame.y() - 2.0,
                         frame.width() + 4.0,
                         frame.height() + 4.0,
                     );
+                    // Its inner edge is the photo's own corner.
+                    let radius = match fitting_radius(&frame, radius) {
+                        radius if radius > 0.0 => radius + 2.0,
+                        _ => 0.0,
+                    };
                     snapshot.append_border(
-                        &gsk::RoundedRect::from_rect(outline, 2.0),
+                        &gsk::RoundedRect::from_rect(outline, radius),
                         &[2.0; 4],
                         &[track.color(); 4],
                     );
@@ -333,6 +467,19 @@ impl Track {
             ),
             None => (0.0, 0.0),
         }
+    }
+
+    /// The corners every thumbnail has now, from the theme and Settings >
+    /// Interface > Corner style. GTK has no getter for a CSS radius, so it is
+    /// read from how the hidden thumbnail draws; a change of style redraws
+    /// that one, and the strip with it.
+    fn corner_radius(&self) -> f32 {
+        let drawn = gtk::Snapshot::new();
+        self.snapshot_child(&self.imp().corner, &drawn);
+        drawn
+            .to_node()
+            .and_then(|node| rounded_by(&node))
+            .unwrap_or(0.0)
     }
 
     /// Rating bottom left, favourite top right, edited top left.
@@ -432,10 +579,14 @@ impl Track {
             if thumbnails.len() > KEEP_THUMBNAILS {
                 let keep: HashSet<&String> = wanted.iter().map(|(key, _)| key).collect();
                 thumbnails.retain(|key, thumbnail| {
-                    matches!(thumbnail, Thumbnail::Loading) || keep.contains(key)
+                    matches!(thumbnail, Thumbnail::Loading(_)) || keep.contains(key)
                 });
             }
         }
+        let size = LOAD_SIZES
+            .into_iter()
+            .find(|size| *size >= imp.size.get())
+            .unwrap_or(MAX_SIZE);
         for (key, photo) in wanted {
             if imp.loads.get() >= MAX_LOADS {
                 break;
@@ -443,29 +594,58 @@ impl Track {
             let retries = match imp.thumbnails.borrow().get(&key) {
                 None => 0,
                 Some(Thumbnail::Waiting(retries)) if !imp.retry_pending.get() => *retries,
+                // The strip has grown past what this one was loaded for.
+                Some(Thumbnail::Ready(_, loaded)) if *loaded < size => 0,
                 Some(_) => continue,
             };
-            let Some(request) = request_for(photo, self.scale_factor()) else {
+            let Some(request) = request_for(photo, size, self.scale_factor()) else {
                 continue;
             };
-            imp.thumbnails
-                .borrow_mut()
-                .insert(key.clone(), Thumbnail::Loading);
+            {
+                let mut thumbnails = imp.thumbnails.borrow_mut();
+                let smaller = match thumbnails.remove(&key) {
+                    Some(Thumbnail::Ready(texture, _)) => Some(texture),
+                    _ => None,
+                };
+                thumbnails.insert(key.clone(), Thumbnail::Loading(smaller));
+            }
             imp.loads.set(imp.loads.get() + 1);
             let track = self.downgrade();
             glib::MainContext::default().spawn_local(async move {
                 let outcome = gio::spawn_blocking(move || load(request)).await;
                 if let Some(track) = track.upgrade() {
-                    track.loaded(key, outcome.unwrap_or(DisplayOutcome::Failed), retries);
+                    track.loaded(
+                        key,
+                        outcome.unwrap_or(DisplayOutcome::Failed),
+                        size,
+                        retries,
+                    );
                 }
             });
         }
     }
 
-    fn loaded(&self, key: String, outcome: DisplayOutcome, retries: u32) {
+    fn loaded(&self, key: String, outcome: DisplayOutcome, size: i32, retries: u32) {
         let imp = self.imp();
         imp.loads.set(imp.loads.get() - 1);
-        let thumbnail = match outcome {
+        let smaller = match imp.thumbnails.borrow_mut().remove(&key) {
+            Some(Thumbnail::Loading(smaller)) => smaller,
+            _ => None,
+        };
+        let thumbnail = match (outcome, smaller) {
+            (outcome, Some(smaller)) if !matches!(outcome, DisplayOutcome::Loaded { .. }) => {
+                Thumbnail::Ready(smaller, size)
+            }
+            (outcome, _) => self.thumbnail_of(outcome, size, retries),
+        };
+        imp.thumbnails.borrow_mut().insert(key, thumbnail);
+        self.queue_draw();
+        self.pump();
+    }
+
+    fn thumbnail_of(&self, outcome: DisplayOutcome, size: i32, retries: u32) -> Thumbnail {
+        let imp = self.imp();
+        match outcome {
             DisplayOutcome::Loaded {
                 width,
                 height,
@@ -479,6 +659,7 @@ impl Track {
                     width as usize * 4,
                 )
                 .upcast(),
+                size,
             ),
             DisplayOutcome::Missing if retries < MAX_RETRIES => {
                 if !imp.retry_pending.replace(true) {
@@ -493,10 +674,7 @@ impl Track {
                 Thumbnail::Waiting(retries + 1)
             }
             DisplayOutcome::Missing | DisplayOutcome::Failed => Thumbnail::Failed,
-        };
-        imp.thumbnails.borrow_mut().insert(key, thumbnail);
-        self.queue_draw();
-        self.pump();
+        }
     }
 }
 
@@ -515,6 +693,26 @@ impl Track {
         self.imp().layout.borrow().between(from, to).len()
     }
 
+    /// Where the thumbnail at `index` is, in the track.
+    pub fn cell(&self, index: usize) -> (f64, f64) {
+        self.imp().layout.borrow().cells[index]
+    }
+
+    pub fn picked(&self) -> Vec<i64> {
+        let mut ids: Vec<i64> = self.imp().picked.borrow().iter().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// The height the thumbnail of `index` was loaded for.
+    pub fn loaded_for(&self, index: usize) -> Option<i32> {
+        let key = self.imp().photos.borrow()[index].presentation_key()?;
+        match self.imp().thumbnails.borrow().get(&key)? {
+            Thumbnail::Ready(_, size) => Some(*size),
+            _ => None,
+        }
+    }
+
     pub fn ready_on_screen(&self) -> usize {
         let imp = self.imp();
         let (from, to) = self.viewport();
@@ -523,12 +721,54 @@ impl Track {
             .borrow()
             .between(from, to)
             .filter_map(|index| photos[index].presentation_key())
-            .filter(|key| matches!(thumbnails.get(key), Some(Thumbnail::Ready(_))))
+            .filter(|key| matches!(thumbnails.get(key), Some(Thumbnail::Ready(..))))
             .count()
     }
 }
 
 // ----- The strip -----
+
+fn layout_of(size: i32, photos: &[PhotoObject]) -> StripLayout {
+    let ratios = photos.iter().map(PhotoObject::photo_wall_aspect_ratio);
+    StripLayout::new(f64::from(size), ratios)
+}
+
+/// The strip's top edge, which drags to a new height.
+fn grip(resized: impl Fn() + 'static) -> gtk::Box {
+    let grip = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    grip.set_height_request(GRIP);
+    grip.set_valign(gtk::Align::Start);
+    grip.set_cursor_from_name(Some("ns-resize"));
+    let drag = gtk::GestureDrag::new();
+    // In the window: the grip itself moves with the edge.
+    let pointer = |drag: &gtk::GestureDrag, offset: f64| {
+        let widget = drag.widget()?;
+        let (_, y) = drag.start_point()?;
+        let point = graphene::Point::new(0.0, (y + offset) as f32);
+        Some(widget.compute_point(&widget.root()?, &point)?.y())
+    };
+    // The size and the pointer's height in the window when the drag began.
+    let began = Rc::new(Cell::new(None));
+    drag.connect_drag_begin({
+        let began = began.clone();
+        move |drag, _, _| began.set(pointer(drag, 0.0).map(|y| (SIZE.get(), y)))
+    });
+    drag.connect_drag_update({
+        let began = began.clone();
+        move |drag, _, offset| {
+            if let (Some((size, from)), Some(to)) = (began.get(), pointer(drag, offset)) {
+                apply_size(size + (from - to).round() as i32);
+            }
+        }
+    });
+    drag.connect_drag_end(move |_, _, _| {
+        if began.take().is_some_and(|(size, _)| size != SIZE.get()) {
+            resized();
+        }
+    });
+    grip.add_controller(drag);
+    grip
+}
 
 pub struct Photostrip {
     pub root: gtk::Box,
@@ -538,11 +778,13 @@ pub struct Photostrip {
 }
 
 impl Photostrip {
-    /// A hidden strip. `open` gets the position of a clicked photo; `menu`
-    /// a right-click, with the widget and the point in it.
+    /// A hidden strip. `click` gets the position of a clicked photo and the
+    /// keys held; `menu` a right-click, with the widget and the point in it;
+    /// `resized` the end of a drag that set a new height.
     pub fn new(
-        open: impl Fn(usize) + 'static,
+        click: impl Fn(usize, gdk::ModifierType) + 'static,
         menu: impl Fn(&gtk::Widget, f64, f64) + 'static,
+        resized: impl Fn() + 'static,
     ) -> Rc<Self> {
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         root.add_css_class("photo-info-bar");
@@ -567,6 +809,7 @@ impl Photostrip {
         scrollbar.set_valign(gtk::Align::End);
         let content = gtk::Overlay::new();
         content.set_child(Some(&scroller));
+        content.add_overlay(&grip(resized));
         content.add_overlay(&scrollbar);
         root.append(&content);
         track.imp().adjustment.replace(Some(adjustment.clone()));
@@ -579,19 +822,19 @@ impl Photostrip {
         );
         animation.set_easing(adw::Easing::EaseOutCubic);
 
-        let click = gtk::GestureClick::new();
-        click.connect_released({
+        let primary = gtk::GestureClick::new();
+        primary.connect_released({
             let track = track.downgrade();
-            move |_, _, x, _| {
+            move |gesture, _, x, _| {
                 let index = track
                     .upgrade()
                     .and_then(|track| track.imp().layout.borrow().at(x));
                 if let Some(index) = index {
-                    open(index);
+                    click(index, gesture.current_event_state());
                 }
             }
         });
-        track.add_controller(click);
+        track.add_controller(primary);
         let secondary = gtk::GestureClick::builder()
             .button(gdk::BUTTON_SECONDARY)
             .build();
@@ -624,7 +867,7 @@ impl Photostrip {
                     return glib::Propagation::Proceed;
                 }
                 let step = if controller.unit() == gdk::ScrollUnit::Wheel {
-                    2.0 * THUMB_HEIGHT
+                    2.0 * f64::from(SIZE.get())
                 } else {
                     1.0
                 };
@@ -699,7 +942,7 @@ impl Photostrip {
         let imp = self.track.imp();
         let same_photos = *imp.photos.borrow() == photos;
         let moved = imp.current.replace(current) != current;
-        let layout = StripLayout::new(photos.iter().map(PhotoObject::photo_wall_aspect_ratio));
+        let layout = layout_of(imp.size.get(), &photos);
         let resized = imp.layout.borrow().cells != layout.cells;
         imp.photos.replace(photos);
         imp.layout.replace(layout);
@@ -711,6 +954,29 @@ impl Photostrip {
         } else if moved {
             self.scroll_to_current(true);
         }
+        self.track.queue_draw();
+        self.track.pump();
+    }
+
+    /// Mark these photos as picked.
+    pub fn show_picked(&self, ids: HashSet<i64>) {
+        if *self.track.imp().picked.borrow() != ids {
+            self.track.imp().picked.replace(ids);
+            self.track.queue_draw();
+        }
+    }
+
+    /// Take over a new thumbnail height, with the current photo in view.
+    pub fn fit_height(&self) {
+        let imp = self.track.imp();
+        if imp.size.replace(SIZE.get()) == SIZE.get() {
+            return;
+        }
+        let layout = layout_of(SIZE.get(), &imp.photos.borrow());
+        imp.layout.replace(layout);
+        imp.resizing.set(true);
+        self.track.queue_resize();
+        self.scroll_to_current(false);
         self.track.queue_draw();
         self.track.pump();
     }
@@ -727,6 +993,7 @@ impl Photostrip {
         if !laid_out {
             return;
         }
+        imp.resizing.set(false);
         let target = layout.scroll_to(imp.current.get(), page);
         drop(layout);
         if animated {

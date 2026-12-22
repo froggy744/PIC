@@ -48,6 +48,9 @@ pub(crate) enum InfoBarEvent {
     LightboxShown(bool),
     /// The lightbox moved to another photo.
     LightboxPhoto(PhotoId),
+    /// The user picks photos in the viewer's photostrip: until the open
+    /// photo changes, the gallery selection shows here over the viewer too.
+    ViewerPicking,
     /// The date browser's year/month overview covers the gallery.
     DateOverviewShown(bool),
     Page(InfoBarPage),
@@ -100,6 +103,7 @@ pub(crate) struct InfoBarPresentation {
     strip: Option<SelectionSample>,
     selection: SelectionSample,
     lightbox: bool,
+    picking: bool,
     overview: bool,
     collage: bool,
 }
@@ -140,6 +144,9 @@ impl InfoBarPresentation {
                 self.selection = selection;
                 if !self.covered() {
                     self.apply_selection();
+                } else if self.picking {
+                    // The open photo stays the shown one, whatever is picked.
+                    self.strip = (self.selection.count >= 2).then(|| self.selection.clone());
                 }
             }
             InfoBarEvent::DateBrowserSelection(selection) => {
@@ -153,16 +160,24 @@ impl InfoBarPresentation {
             }
             InfoBarEvent::LightboxShown(true) => {
                 self.lightbox = true;
+                self.picking = false;
                 self.strip = None;
             }
             InfoBarEvent::LightboxShown(false) => {
                 self.lightbox = false;
+                self.picking = false;
                 self.apply_selection();
             }
             InfoBarEvent::LightboxPhoto(photo) => {
+                // The open photo shown again (a new sort) keeps the picks.
+                if self.picking && self.photo == Some(photo) {
+                    return;
+                }
                 self.photo = Some(photo);
+                self.picking = false;
                 self.strip = None;
             }
+            InfoBarEvent::ViewerPicking => self.picking = true,
             InfoBarEvent::DateOverviewShown(true) => {
                 self.overview = true;
                 self.strip = None;
@@ -186,6 +201,12 @@ impl InfoBarPresentation {
     /// button closes it again); not over the date overview or in Collage.
     pub(crate) fn compare_enabled(&self) -> bool {
         self.photo.is_some() && !self.collage && !self.overview
+    }
+
+    /// Photos are being picked in the viewer's photostrip: commands act on
+    /// the selection, as in the gallery.
+    pub(crate) fn viewer_picking(&self) -> bool {
+        self.picking
     }
 
     fn covered(&self) -> bool {
@@ -321,6 +342,42 @@ mod tests {
         for (name, events, expected) in cases {
             assert_eq!(&run(events), expected, "case: {name}");
         }
+    }
+
+    #[test]
+    fn photos_picked_in_the_viewer_show_the_strip_until_the_photo_changes() {
+        let open = vec![
+            GallerySelection(sel(3, &[1, 2, 3])),
+            LightboxPhoto(7),
+            LightboxShown(true),
+        ];
+        let then = |events: &[InfoBarEvent]| [open.clone(), events.to_vec()].concat();
+        let picked = [ViewerPicking, GallerySelection(sel(2, &[7, 8]))];
+        let and = |event: InfoBarEvent| then(&[picked.to_vec(), vec![event]].concat());
+        check(&[
+            (
+                "not picking: the hidden gallery's selection stays hidden",
+                then(&[GallerySelection(sel(2, &[7, 8]))]),
+                metadata(Some(7)),
+            ),
+            ("picking", then(&picked), strip(2, &[7, 8], Some(7))),
+            (
+                "the same photo again",
+                and(LightboxPhoto(7)),
+                strip(2, &[7, 8], Some(7)),
+            ),
+            (
+                "one left keeps the open photo",
+                and(GallerySelection(sel(1, &[8]))),
+                metadata(Some(7)),
+            ),
+            (
+                "cleared keeps the open photo",
+                and(GallerySelection(sel(0, &[]))),
+                metadata(Some(7)),
+            ),
+            ("another photo", and(LightboxPhoto(9)), metadata(Some(9))),
+        ]);
     }
 
     #[test]

@@ -2,7 +2,7 @@
  * Its surface is the InfoBar's own (.photo-info-bar), so every theme's bar
  * colour carries over; only the geometry is set here. */
 .photo-info-bar.photostrip {
-  min-height: 80px;
+  min-height: 0;
   margin: 0;
   padding: 0;
   border: none;
@@ -14,6 +14,18 @@
 .photostrip viewport { background: none; border: none; box-shadow: none; }
 /* The outline of the current photo. */
 .photostrip-track { color: @accent_bg_color; }
+/* Never shown: the strip reads its thumbnails' corners from this one, which
+ * gets its radius from the theme and Corner style like any thumbnail. The
+ * plain background is what the radius is read from. */
+.photostrip-track > .thumbnail {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  background: black;
+  border: none;
+  box-shadow: none;
+}
 /* A slim pill that fits the 8px under the thumbnails; the colours stay with
  * the theme. The transparent border makes it easier to grab. */
 .photostrip scrollbar,

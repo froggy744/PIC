@@ -56,7 +56,13 @@ fn plan_for(
 ) -> Option<(MarkPlan, MarkFront)> {
     let gallery = context.gallery.borrow().upgrade();
     let front = if front(context) == Some(Front::Lightbox) {
-        MarkFront::Lightbox
+        // With photos picked in the photostrip the InfoBar shows them, and
+        // its marks are for all of them.
+        if context.info.viewer_picking() {
+            MarkFront::Gallery
+        } else {
+            MarkFront::Lightbox
+        }
     } else if front(context) == Some(Front::Compare) {
         MarkFront::Compare
     } else if gallery

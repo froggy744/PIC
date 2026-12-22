@@ -3,35 +3,200 @@
 //! surface and the viewer keeps clear of it with a margin, so the photo
 //! fits the space above and the gallery underneath is never resized.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashSet;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use gtk::{glib, prelude::*};
+use gtk::{gdk, glib, prelude::*};
 use gtk4 as gtk;
 use libadwaita as adw;
 use rusqlite::Connection;
 
+use crate::grid::{self, Gallery};
+use crate::infobar::InfoBar;
 use crate::lightbox::Lightbox;
 use crate::photo_object::PhotoObject;
 use crate::photostrip::{self, Photostrip};
 
-/// The strip; a click opens that photo in `lightbox`.
+/// The strip; a click opens that photo in `lightbox`, with Ctrl or Shift it
+/// picks photos.
 pub(super) fn build(
     lightbox: &Rc<Lightbox>,
     connection: &Rc<RefCell<Connection>>,
+    picks: &Rc<Picks>,
 ) -> Rc<Photostrip> {
     let viewer = Rc::downgrade(lightbox);
-    let connection = connection.clone();
+    let picks = picks.clone();
+    let (for_menu, for_size) = (connection.clone(), connection.clone());
     Photostrip::new(
-        move |position| {
-            if let Some(viewer) = viewer.upgrade() {
+        move |position, held| {
+            let Some(viewer) = viewer.upgrade() else {
+                return;
+            };
+            if !picks.click(position, held) {
+                picks.end();
                 viewer.go_to(position);
-                viewer.root.grab_focus();
+            }
+            viewer.root.grab_focus();
+        },
+        move |widget, x, y| show_menu(widget, x, y, &for_menu),
+        move || {
+            if let Err(error) = photostrip::save_size(&for_size.borrow()) {
+                eprintln!("Could not save the photostrip height: {error}");
             }
         },
-        move |widget, x, y| show_menu(widget, x, y, &connection),
     )
+}
+
+/// Several photos picked in the strip with Ctrl or Shift. They are the
+/// gallery's selection, which every command for several photos reads; the
+/// InfoBar shows them over the viewer while photos are being picked
+/// ([`InfoBar::viewer_picking`]). The open photo is always one of them.
+/// Moving to another photo ends it.
+pub(super) struct Picks {
+    lightbox: Weak<Lightbox>,
+    info: Weak<InfoBar>,
+    /// Filled by [`Picks::attach`]: the gallery is built after the viewer.
+    surfaces: OnceCell<(Weak<Gallery>, Weak<Photostrip>)>,
+    /// The photo a Shift+click counts from; `None`: the open photo.
+    anchor: Cell<Option<i64>>,
+}
+
+impl Picks {
+    pub(super) fn new(lightbox: &Rc<Lightbox>, info: &Rc<InfoBar>) -> Rc<Self> {
+        Rc::new(Self {
+            lightbox: Rc::downgrade(lightbox),
+            info: Rc::downgrade(info),
+            surfaces: OnceCell::new(),
+            anchor: Cell::new(None),
+        })
+    }
+
+    pub(super) fn attach(&self, gallery: &Rc<Gallery>, strip: &Rc<Photostrip>) {
+        let surfaces = (Rc::downgrade(gallery), Rc::downgrade(strip));
+        assert!(self.surfaces.set(surfaces).is_ok(), "attached once");
+    }
+
+    fn gallery(&self) -> Option<Rc<Gallery>> {
+        self.surfaces.get()?.0.upgrade()
+    }
+
+    fn picking(&self) -> bool {
+        self.info
+            .upgrade()
+            .is_some_and(|info| info.viewer_picking())
+    }
+
+    /// A click with the keys `held`: picks as in the gallery, Ctrl one photo
+    /// more or less, Shift a range. False when it is a plain click, or the
+    /// photos are not the gallery's (a file opened from outside).
+    pub(super) fn click(&self, position: usize, held: gdk::ModifierType) -> bool {
+        let control = held.contains(gdk::ModifierType::CONTROL_MASK);
+        let shift = held.contains(gdk::ModifierType::SHIFT_MASK);
+        let (Some(viewer), Some(info), Some(gallery)) =
+            (self.lightbox.upgrade(), self.info.upgrade(), self.gallery())
+        else {
+            return false;
+        };
+        let (photos, open) = (viewer.photos(), viewer.position());
+        let known = |position: usize| {
+            photos
+                .get(position)
+                .is_some_and(|photo| gallery.contains_photo(photo.id()))
+        };
+        if !(control || shift)
+            || gallery.collage_selection_mode()
+            || !known(open)
+            || !known(position)
+        {
+            return false;
+        }
+        let picked: HashSet<i64> = if info.viewer_picking() {
+            gallery.selected_photo_ids(None).into_iter().collect()
+        } else {
+            HashSet::new()
+        };
+        let positions: Vec<u32> = (0..photos.len())
+            .filter(|index| *index == open || picked.contains(&photos[*index].id()))
+            .map(|index| index as u32)
+            .collect();
+        let anchor = self
+            .anchor
+            .get()
+            .and_then(|id| photos.iter().position(|photo| photo.id() == id))
+            .unwrap_or(open);
+        let mut wanted: HashSet<usize> = grid::folder_selection_after_click(
+            photos.len() as u32,
+            &positions,
+            Some(anchor as u32),
+            position as u32,
+            control,
+            shift,
+        )
+        .into_iter()
+        .map(|index| index as usize)
+        .collect();
+        wanted.insert(open);
+        if control {
+            self.anchor.set(Some(photos[position].id()));
+        }
+        let ids: Vec<i64> = wanted.iter().map(|index| photos[*index].id()).collect();
+        info.start_viewer_picking();
+        gallery.set_selected_photo_ids(&ids);
+        self.show();
+        true
+    }
+
+    /// Back to the open photo alone.
+    fn end(&self) {
+        if let Some(open) = self.lightbox.upgrade().and_then(|it| it.current_photo()) {
+            self.end_on(open.id());
+        }
+    }
+
+    fn end_on(&self, id: i64) {
+        self.anchor.set(None);
+        if let (true, Some(gallery)) = (self.picking(), self.gallery()) {
+            gallery.set_selected_photo_ids(&[id]);
+        }
+    }
+
+    /// The viewer shows `photo`; the InfoBar still has the one before it.
+    pub(super) fn photo_changed(&self, photo: &PhotoObject) {
+        let before = self.info.upgrade().and_then(|info| info.shown_photo());
+        if before.is_none_or(|before| before.id() != photo.id()) {
+            self.end_on(photo.id());
+        }
+    }
+
+    /// Mark the picked photos in the strip. Called for every change of the
+    /// gallery's selection.
+    pub(super) fn show(&self) {
+        let Some((gallery, strip)) = self.surfaces.get() else {
+            return;
+        };
+        let (Some(gallery), Some(strip)) = (gallery.upgrade(), strip.upgrade()) else {
+            return;
+        };
+        let ids: HashSet<i64> = if self.picking() {
+            gallery.selected_photo_ids(None).into_iter().collect()
+        } else {
+            HashSet::new()
+        };
+        // The open photo alone is not a selection.
+        strip.show_picked(if ids.len() >= 2 { ids } else { HashSet::new() });
+    }
+
+    /// Photos are being picked and `id` is the open one.
+    pub(super) fn is_open_photo(&self, id: i64) -> bool {
+        self.picking()
+            && self
+                .lightbox
+                .upgrade()
+                .and_then(|viewer| viewer.current_photo())
+                .is_some_and(|open| open.id() == id)
+    }
 }
 
 /// Keep `strip` on the viewer's photos. The returned call brings it up to
@@ -97,7 +262,7 @@ pub(super) fn present(
     let sync: Rc<dyn Fn()> = {
         let window = window.downgrade();
         let viewer = lightbox.root.downgrade();
-        let strip = strip.root.downgrade();
+        let strip = Rc::downgrade(strip);
         let panel = properties_panel.downgrade();
         let immersive = immersive.clone();
         Rc::new(move || {
@@ -111,10 +276,11 @@ pub(super) fn present(
             };
             let wanted = photostrip::enabled() && !window.is_fullscreen() && !immersive.get();
             // Also while the viewer is closed, so it opens at its final size.
-            let room = if wanted { photostrip::HEIGHT } else { 0 };
+            let room = if wanted { photostrip::height() } else { 0 };
             viewer.set_margin_bottom(room);
             panel.set_margin_bottom(room);
-            strip.set_visible(wanted && viewer.is_visible());
+            strip.fit_height();
+            strip.root.set_visible(wanted && viewer.is_visible());
         })
     };
     sync();
@@ -299,7 +465,9 @@ mod tests {
         let connection = crate::db::open(&directory.join("library.db")).unwrap();
         let connection = Rc::new(RefCell::new(connection));
         let lightbox = Rc::new(Lightbox::new());
-        let strip = build(&lightbox, &connection);
+        let info = Rc::new(InfoBar::new());
+        let picks = Picks::new(&lightbox, &info);
+        let strip = build(&lightbox, &connection, &picks);
         let update = follow(&lightbox, &strip);
         lightbox.set_photo_changed_handler(move |_| update());
         let surface = gtk::Overlay::new();
@@ -329,7 +497,7 @@ mod tests {
         let track: crate::photostrip::Track = find(strip.root.upcast_ref()).unwrap();
         let bounds = strip.root.compute_bounds(&surface).unwrap();
         let viewer = lightbox.root.compute_bounds(&surface).unwrap();
-        assert_eq!(bounds.height(), photostrip::HEIGHT as f32);
+        assert_eq!(bounds.height(), photostrip::height() as f32);
         assert_eq!(track.height(), 80);
         assert_eq!(bounds.width(), surface.width() as f32, "the full width");
         assert!(
@@ -380,6 +548,42 @@ mod tests {
             let above: Vec<_> = (y - 10..y + 4).map(|y| pixel(&shot, x + 48, y)).collect();
             assert!(above.contains(&accent), "{id}: no {accent:?} in {above:?}");
         }
+
+        // Settings > Interface > Corner style shapes the thumbnails, live:
+        // how much of photo 29's top left corner shows. This theme rounds
+        // its thumbnails by 12px, Balanced by 6px.
+        theme.load_from_path("themes/lars/theme.css");
+        let corner = |style: crate::settings::CornerStyle| {
+            style.apply(&window);
+            settle();
+            let shot = screenshot(&window, &format!("strip-corner-{style:?}"));
+            let at = track.compute_bounds(&window).unwrap();
+            // The capture has the window's border too, scaled to its size.
+            let whole = gtk::WidgetPaintable::new(Some(&window));
+            let in_shot = |at: f64, size: i32, whole: i32| {
+                let border = f64::from(whole - size) / 2.0;
+                ((at + border) * f64::from(size) / f64::from(whole)).round() as usize
+            };
+            let x = f64::from(at.x()) + start - 6.0 - 96.0;
+            let x = in_shot(x, window.width(), whole.intrinsic_width());
+            let y = f64::from(at.y()) + 8.0;
+            let y = in_shot(y, window.height(), whole.intrinsic_height());
+            (0..64)
+                .map(|index| pixel(&shot, x + index % 8, y + index / 8))
+                .filter(|shown| {
+                    let expected = [200u8, 116, 60];
+                    (0..3).all(|channel| shown[channel].abs_diff(expected[channel]) < 8)
+                })
+                .count()
+        };
+        let square = corner(crate::settings::CornerStyle::Square);
+        let balanced = corner(crate::settings::CornerStyle::Balanced);
+        let rounded = corner(crate::settings::CornerStyle::Rounded);
+        assert!(square >= 49, "square corners stay whole: {square}");
+        assert!(
+            rounded < balanced && balanced < square,
+            "rounded {rounded}, balanced {balanced}, square {square}"
+        );
 
         // The wheel scrolls the strip and leaves the photo alone.
         let before = adjustment.value();
@@ -525,6 +729,225 @@ mod tests {
         assert_eq!(bar.opacity(), 0.0);
         assert!(!bar.can_target());
         screenshot(&window, "strip-single");
+        lightbox.close();
+        window.close();
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// The user's own gestures, with a real pointer and keyboard: Ctrl and
+    /// Shift clicks pick photos, marks go to all of them, and the top edge
+    /// drags to a new height.
+    #[test]
+    #[ignore = "moves the pointer: needs xdotool, a private Xvfb display and PIC_PRIVATE_DISPLAY=1"]
+    fn ctrl_and_shift_clicks_pick_photos_and_the_edge_drags() {
+        assert!(
+            std::env::var("PIC_PRIVATE_DISPLAY").is_ok_and(|value| value == "1")
+                && std::env::var_os("WAYLAND_DISPLAY").is_none(),
+            "never on the real desktop: this test moves the pointer"
+        );
+        let xdotool = |arguments: &str| {
+            let mut child = std::process::Command::new("xdotool")
+                .args(arguments.split_whitespace())
+                .spawn()
+                .expect("xdotool is installed");
+            while child.try_wait().unwrap().is_none() {
+                spin(|| false, Duration::from_millis(10));
+            }
+            settle();
+        };
+        adw::init().unwrap();
+        let display = gdk::Display::default().unwrap();
+        crate::css::install_foundation(&display);
+        crate::register_bundled_icons();
+        gtk::IconTheme::for_display(&display).add_resource_path("/picrs/icons");
+        let directory = std::env::temp_dir().join(format!("pic-picks-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let connection = Rc::new(RefCell::new(
+            crate::db::open(&directory.join("library.db")).unwrap(),
+        ));
+        for id in 1..=12u8 {
+            let path = directory.join(format!("{id}.jpg"));
+            image::RgbImage::from_pixel(600, 400, image::Rgb([200, id * 15, 60]))
+                .save(&path)
+                .unwrap();
+            connection
+                .borrow()
+                .execute(
+                    "INSERT INTO photos (id, path, width, height, mtime, size_bytes)
+                     VALUES (?1, ?2, 600, 400, 1, 1)",
+                    rusqlite::params![id, path.to_string_lossy()],
+                )
+                .unwrap();
+        }
+        let rows: Vec<Photo> = (1..=12)
+            .map(|id| crate::db::photo(&connection.borrow(), id).unwrap().unwrap())
+            .collect();
+        let gallery = Rc::new(Gallery::new(
+            &rows,
+            148,
+            |_| {},
+            |_, _, _| {},
+            |_, _, _, _| {},
+            |_, _| {},
+            |_| {},
+        ));
+        assert!(spin(
+            || gallery.photo_objects().len() == 12,
+            Duration::from_secs(5)
+        ));
+        let lightbox = Rc::new(Lightbox::new());
+        let info = Rc::new(InfoBar::new());
+        // Wired as in the window.
+        let picks = Picks::new(&lightbox, &info);
+        let strip = build(&lightbox, &connection, &picks);
+        picks.attach(&gallery, &strip);
+        gallery.connect_selection_preview_changed(48, {
+            let (info, picks) = (info.clone(), picks.clone());
+            move |count, photos| {
+                info.show_gallery_selection(count, &photos);
+                picks.show();
+            }
+        });
+        let update = follow(&lightbox, &strip);
+        lightbox.set_photo_changed_handler({
+            let (info, picks) = (info.clone(), picks.clone());
+            move |photo| {
+                update();
+                picks.photo_changed(&photo);
+                info.show_lightbox_photo(&photo);
+            }
+        });
+        let surface = gtk::Overlay::new();
+        let stack = gtk::Stack::new();
+        stack.add_named(
+            &gtk::Box::new(gtk::Orientation::Vertical, 0),
+            Some("photos"),
+        );
+        surface.set_child(Some(&stack));
+        surface.add_overlay(&lightbox.root);
+        surface.add_overlay(&strip.root);
+        surface.set_vexpand(true);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        column.append(&surface);
+        column.append(&info.root);
+        let window = adw::ApplicationWindow::builder()
+            .default_width(1400)
+            .default_height(800)
+            .decorated(false)
+            .content(&column)
+            .build();
+        crate::settings::CornerStyle::Balanced.apply(&window);
+        let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let _sync = present(
+            &window,
+            &lightbox,
+            &strip,
+            &panel,
+            &Rc::new(Cell::new(false)),
+        );
+        window.present();
+        lightbox.open(gallery.photo_objects(), 4);
+        settle();
+        let front = super::super::FrontSurface::new(
+            &stack,
+            &lightbox,
+            Rc::new(Cell::new(false)),
+            Rc::new(RefCell::new(None)),
+        );
+        let context = super::super::PhotoActionContext {
+            gallery: Rc::new(RefCell::new(Rc::downgrade(&gallery))),
+            info: info.clone(),
+            lightbox: Rc::downgrade(&lightbox),
+            front: Rc::downgrade(&front),
+            ..super::super::PhotoActionContext::for_tests(&connection)
+        };
+        let rate = |stars| {
+            super::super::photo_mark_commands::run(
+                &context,
+                super::super::photo_marks::MarkIntent::SetRating(stars),
+                &info.current_photo().unwrap(),
+            );
+            settle();
+        };
+        let rated = |stars: i32| -> Vec<i64> {
+            (1..=12)
+                .filter(|id| {
+                    let photo = crate::db::photo(&connection.borrow(), *id);
+                    photo.unwrap().unwrap().rating == stars
+                })
+                .collect()
+        };
+        let track: crate::photostrip::Track = find(strip.root.upcast_ref()).unwrap();
+        // Photo ids are positions + 1 in the gallery's order.
+        let ids: Vec<i64> = lightbox.photos().iter().map(PhotoObject::id).collect();
+        let picked = |positions: &[usize]| {
+            let mut wanted: Vec<i64> = positions.iter().map(|at| ids[*at]).collect();
+            wanted.sort_unstable();
+            wanted
+        };
+        // The window has an invisible border on the screen.
+        let (left, above) = window.surface_transform();
+        let at = |index: usize| {
+            let bounds = track.compute_bounds(&window).unwrap();
+            let (x, width) = track.cell(index);
+            format!(
+                "mousemove {} {}",
+                (left + f64::from(bounds.x()) + x + width / 2.0) as i32,
+                (above + f64::from(bounds.y() + bounds.height() / 2.0)) as i32
+            )
+        };
+
+        // Without picking, a mark is for the open photo alone.
+        rate(2);
+        assert_eq!(rated(2), picked(&[4]));
+        xdotool(&format!("{} keydown ctrl click 1 keyup ctrl", at(6)));
+        assert_eq!(lightbox.position(), 4, "the open photo stays open");
+        assert_eq!(track.picked(), picked(&[4, 6]));
+        xdotool(&format!("{} keydown shift click 1 keyup shift", at(9)));
+        assert_eq!(track.picked(), picked(&[4, 6, 7, 8, 9]));
+        xdotool(&format!("{} keydown ctrl click 1 keyup ctrl", at(8)));
+        assert_eq!(track.picked(), picked(&[4, 6, 7, 9]));
+        xdotool(&format!("{} keydown ctrl click 1 keyup ctrl", at(4)));
+        assert_eq!(track.picked(), picked(&[4, 6, 7, 9]), "the open one stays");
+        assert_eq!(
+            info.current_photo().unwrap().id(),
+            ids[4],
+            "commands still start from the open photo"
+        );
+        screenshot(&window, "strip-picked");
+        rate(5);
+        assert_eq!(rated(5), picked(&[4, 6, 7, 9]));
+
+        // Drag the top edge up: a higher strip, sharper thumbnails.
+        let edge = strip.root.compute_bounds(&window).unwrap();
+        let (x, y) = (700, (above + f64::from(edge.y())) as i32 + 4);
+        let mut drag = format!("mousemove {x} {y} mousedown 1 sleep 0.05");
+        for step in 1..=9 {
+            drag += &format!(" mousemove {x} {} sleep 0.03", y - 4 * step);
+        }
+        xdotool(&(drag + " mouseup 1"));
+        assert_eq!(photostrip::saved_size(&connection.borrow()), 100);
+        let taller = strip.root.compute_bounds(&window).unwrap();
+        assert_eq!((taller.height(), photostrip::height()), (117.0, 117));
+        let viewer = lightbox.root.compute_bounds(&window).unwrap();
+        let top = strip.root.compute_bounds(&window).unwrap().y();
+        assert!(viewer.y() + viewer.height() <= top, "the photo has room");
+        assert!(
+            spin(|| track.loaded_for(4) == Some(112), Duration::from_secs(10)),
+            "reloaded sharper: {:?}",
+            track.loaded_for(4)
+        );
+        assert_eq!(track.picked(), picked(&[4, 6, 7, 9]), "still picked");
+        screenshot(&window, "strip-taller");
+
+        // A plain click opens its photo and ends the picking.
+        xdotool(&format!("{} click 1", at(7)));
+        assert_eq!(lightbox.position(), 7);
+        assert!(track.picked().is_empty());
+        assert!(!info.viewer_picking());
+        rate(1);
+        assert_eq!(rated(1), picked(&[7]));
+        assert_eq!(rated(5), picked(&[4, 6, 9]));
         lightbox.close();
         window.close();
         let _ = std::fs::remove_dir_all(&directory);

@@ -1886,7 +1886,7 @@ fn selected_positions(selection: &gtk::MultiSelection) -> Vec<u32> {
 /// positions. Plain click replaces the selection, Control toggles one position,
 /// and Shift selects the inclusive range between the stored anchor and the
 /// clicked position.
-fn folder_selection_after_click(
+pub(crate) fn folder_selection_after_click(
     item_count: u32,
     selected: &[u32],
     anchor: Option<u32>,

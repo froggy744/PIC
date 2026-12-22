@@ -1,17 +1,14 @@
 use super::*;
 
 fn layout(ratios: &[f64]) -> StripLayout {
-    StripLayout::new(ratios.iter().copied())
+    StripLayout::new(64.0, ratios.iter().copied())
 }
 
 #[test]
 fn thumbnails_keep_their_shape_and_never_overlap() {
     let strip = layout(&[1.5, 0.75, 20.0]);
-    assert_eq!(
-        strip.cells,
-        [(8.0, 96.0), (110.0, 48.0), (164.0, MAX_WIDTH)]
-    );
-    assert_eq!(strip.total, 164.0 + MAX_WIDTH + PADDING);
+    assert_eq!(strip.cells, [(8.0, 96.0), (110.0, 48.0), (164.0, 256.0)]);
+    assert_eq!(strip.total, 164.0 + 256.0 + PADDING);
 
     // A photo wider than its cell is shown whole, not cropped.
     let cell = graphene::Rect::new(0.0, 8.0, 256.0, 64.0);
@@ -57,4 +54,16 @@ fn the_current_photo_lands_in_the_middle_within_the_ends() {
     assert_eq!(layout(&[1.0; 3]).scroll_to(2, page), 0.0);
     assert_eq!(layout(&[1.0]).scroll_to(0, page), 0.0);
     assert_eq!(layout(&[]).scroll_to(0, page), 0.0);
+}
+
+#[test]
+fn a_thin_photo_gets_smaller_corners_not_a_pill() {
+    let radius = |width, height| {
+        let frame = graphene::Rect::new(0.0, 0.0, width, height);
+        fitting_radius(&frame, 12.0)
+    };
+    assert_eq!(radius(96.0, 64.0), 12.0, "a normal photo keeps the theme's");
+    assert_eq!(radius(30.0, 64.0), 6.0);
+    assert_eq!(radius(15.0, 64.0), 3.0);
+    assert_eq!(radius(256.0, 15.0), 3.0, "a flat panorama too");
 }

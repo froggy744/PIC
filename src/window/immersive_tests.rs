@@ -1786,8 +1786,14 @@ fn the_filter_panel_opens_in_the_viewer_and_filters_it() {
     settle();
     assert!(!panel.is_visible());
     assert_eq!(top(), 0.0);
-    reopen();
-    assert!(!panel.is_visible());
+    // Also in the gallery it goes back to.
+    close_lightbox(&viewer);
+    settle();
+    assert!(!viewer.is_visible());
+    assert!(
+        !toggle.is_active() && !panel.is_visible(),
+        "unpinned in the viewer, back in the gallery"
+    );
     window.close();
     settle();
 }

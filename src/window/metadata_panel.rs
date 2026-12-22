@@ -635,8 +635,10 @@ impl MetadataPanel {
         panel.pin_button.connect_toggled(move |pin| {
             if let Some(panel) = weak.upgrade() {
                 panel.save_pin();
-                // Only the pin keeps the panel in the viewer.
+                // Only the pin keeps the panel in the viewer; unpinned there,
+                // it does not come back in the gallery either.
                 if panel.lightbox_open.get() && !pin.is_active() {
+                    panel.gallery_toggled.set(false);
                     panel.button.set_active(false);
                 }
             }

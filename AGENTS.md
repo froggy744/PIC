@@ -59,6 +59,7 @@ Opt-in environment variables read at runtime. Never remove them. `PICASA_TRACE` 
 - Never modify, revert, or discard another agent's uncommitted changes without explicit approval. Do not switch branches, commit, merge, push, rebase, or reset without explicit authorisation.
 - **NEVER delete the `marketing/video-style` branch**, local or on GitHub, even though it is merged into `main` (owner, 2026-12-21).
 - Prefer `cargo check` for compile verification. Run targeted tests only; run the full suite at most once per task and only when justified. Never run test loops or benchmarks without approval. Report pre-existing failures/warnings instead of investigating them.
+- **Use `cargo run` to try a change** (owner, asked repeatedly): once `cargo check` passes, start `cargo run` from the repo root so the owner can try it at once, instead of building something else first. Write the tests with the change, but build and run them once, after the owner's try and before committing.
 - Do not run `cargo build`/`--release`, packaging scripts, or clean rebuilds unless explicitly requested. Do not launch multiple PIC instances.
 - Never claim visual parity, export fidelity, or GPU correctness from a successful compile or GUI launch alone — use the smallest targeted test that verifies the behaviour.
 - Report concisely: what changed, how it was verified, and the state of the branch/uncommitted changes. Then stop.

@@ -2585,6 +2585,22 @@
 
     
 
+    // A search shows its results in the gallery, so the field rests while an
+    // editor covers it. From the Library a query would even switch pages and
+    // tear the open editor down.
+    {
+        let search = search.downgrade();
+        let front_surface = Rc::downgrade(&front);
+        front.connect_changed(move |_| {
+            if let (Some(search), Some(front)) = (search.upgrade(), front_surface.upgrade()) {
+                search.set_sensitive(!matches!(
+                    front.current(),
+                    Front::Editor | Front::Collage
+                ));
+            }
+        });
+    }
+
     // Ctrl+F also works when the viewer currently owns keyboard focus.
     let search_keyboard = gtk::EventControllerKey::new();
     search_keyboard.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -2593,6 +2609,7 @@
     search_keyboard.connect_key_pressed(move |_, key, _, modifiers| {
         if key == gtk::gdk::Key::f
             && modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK)
+            && search_for_keyboard.is_sensitive()
         {
             if let Some(reveal) = reveal_search_for_keyboard.borrow().as_ref() {
                 reveal();

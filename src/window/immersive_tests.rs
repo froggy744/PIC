@@ -1619,6 +1619,76 @@ fn the_editor_and_the_sidebar_leave_the_search_field_alone() {
     settle();
 }
 
+/// The search field rests while the editor covers the gallery, and one
+/// Escape leaves it even while it shows suggestions.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn the_search_field_rests_in_the_editor_and_escape_leaves_it() {
+    use gtk::gdk::{Key, ModifierType};
+    let window = properties_window(6);
+    let root = window.clone().upcast::<gtk::Widget>();
+    let grid = photo_grid(&root);
+    let viewer = lightbox_root(&root);
+    let search = descendants(&root)
+        .into_iter()
+        .find(|widget| widget.has_css_class("unified-search-entry"))
+        .and_downcast::<gtk::SearchEntry>()
+        .unwrap();
+    let typing =
+        || gtk::prelude::RootExt::focus(&window).is_some_and(|focus| focus.is_ancestor(&search));
+    let find = || press_key(&window, &viewer, Key::f, ModifierType::CONTROL_MASK);
+
+    find();
+    assert!(typing(), "Ctrl+F searches the gallery");
+    search.set_text("prop");
+    settle();
+    let popup = descendants(search.upcast_ref())
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::Popover>().ok())
+        .unwrap();
+    assert!(popup.is_visible(), "the folder is suggested");
+    let controllers = search.observe_controllers();
+    let handled = (0..controllers.n_items())
+        .filter_map(|index| {
+            controllers
+                .item(index)
+                .and_downcast::<gtk::EventControllerKey>()
+        })
+        .any(|keys| {
+            keys.emit_by_name::<bool>(
+                "key-pressed",
+                &[
+                    &gtk::glib::translate::IntoGlib::into_glib(Key::Escape),
+                    &0_u32,
+                    &ModifierType::empty(),
+                ],
+            )
+        });
+    settle();
+    assert!(handled && !popup.is_visible());
+    assert_eq!(search.text(), "");
+    assert!(!typing(), "one Escape leaves the field");
+
+    select_grid_photo(&grid, 2);
+    let edit = || {
+        button_with_tooltip(&root, "Photo editor (Shift+E)").emit_clicked();
+        settle();
+        settle();
+    };
+    edit();
+    assert_eq!(
+        main_stack(&root).visible_child_name().as_deref(),
+        Some("edit")
+    );
+    find();
+    assert!(!search.is_sensitive() && !typing(), "no search in Edit");
+    edit();
+    find();
+    assert!(typing(), "searching works again after Edit");
+    window.close();
+    settle();
+}
+
 /// Issue #316: the Shift keys do what the bottom bar's buttons do, in the
 /// real window: favourite, open and close the editor, undo and redo in it,
 /// zoom the viewer and open Settings. The plain keys do not.

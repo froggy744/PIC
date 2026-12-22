@@ -134,8 +134,9 @@ fn folder_suggestion_popup(search: &gtk::SearchEntry) -> (gtk::Popover, gtk::Lis
                 glib::Propagation::Proceed
             }
             gtk::gdk::Key::Escape => {
-                popup.popdown();
-                search.set_text("");
+                // One Escape closes, clears and leaves the field, as it does
+                // without suggestions.
+                search.emit_stop_search();
                 glib::Propagation::Stop
             }
             _ => glib::Propagation::Proceed,

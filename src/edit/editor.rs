@@ -243,6 +243,7 @@ include!("crop.rs");
 include!("controls.rs");
 include!("curve_ui.rs");
 include!("histogram_ui.rs");
+include!("mixer_ui.rs");
 include!("undo.rs");
 include!("export.rs");
 include!("panel_ui.rs");
@@ -1581,6 +1582,7 @@ pub fn build(
 
     let mut adjustments = Vec::with_capacity(super::adjustments::ALL.len());
     let mut below_light = None;
+    let mut mixer = None;
     for section in Section::ALL {
         if section != Section::ALL[0] {
             editor_section_divider(&tools_box);
@@ -1605,18 +1607,29 @@ pub fn build(
                 adjustments.push((adjustment, add_slider(&parent, label, min, max, step, 2)));
             }
         }
+        if section == Section::Colour {
+            editor_section_divider(&tools_box);
+            let content = editor_collapsible_section(
+                &tools_box,
+                &connection,
+                "editor-section-mixer",
+                "COLOUR MIXER",
+            );
+            mixer = Some(MixerControls::new(&content, &slider_pair));
+        }
     }
     let below_light = below_light.expect("the divider under LIGHT");
     tools_page.add_breakpoint(narrow_tools);
     let reset_adjustments = gtk::Button::with_label("Reset adjustments");
     reset_adjustments.set_tooltip_text(Some(
-        "Reset sliders and curves",
+        "Reset sliders, mixer and curves",
     ));
     editor_action_row(&tools_box, &[&reset_adjustments]);
 
     let controls = Controls {
         straighten,
         adjustments,
+        mixer: mixer.expect("built below COLOUR"),
         auto_contrast,
         auto_color,
         auto_brightness,
@@ -1751,6 +1764,9 @@ pub fn build(
     // the normal GTK wheel-to-adjust behavior.
     for (_, scale) in &controls.adjustments {
         configure_scale_scroll(scale, &tools_scroll);
+    }
+    for scale in controls.mixer.scales.iter().filter_map(|scale| scale.upgrade()) {
+        configure_scale_scroll(&scale, &tools_scroll);
     }
     configure_scale_scroll(&controls.filter_amount, &filters_scroll);
     configure_scale_scroll(&controls.auto_strength, &filters_scroll);
@@ -2507,6 +2523,10 @@ pub fn build(
             adjustment.set,
         );
     }
+    controls
+        .mixer
+        .connect(&session, &syncing, &queue_preview, &update_history_buttons);
+
     connect_scale(
         &controls.filter_amount,
         session.clone(),
@@ -2940,6 +2960,7 @@ pub fn build(
             session.borrow_mut().mutate(|r| {
                 super::adjustments::reset(r);
                 r.curves = Default::default();
+                r.mixer = Default::default();
                 r.area_tone = None;
             });
             sync_controls();
@@ -5532,7 +5553,8 @@ mod panel_tests {
         photo.set_edit_recipe(
             "v=1|exposure=1|contrast=0.02|highlights=0.04|shadows=0.06|whites=0.08|blacks=0.1\
              |fill=0.12|sat=0.14|vibrance=0.16|temp=0.18|tint=0.2|sharpen=0.22|smooth=0.24\
-             |clarity=0.26|grain=0.28|vignette=0.3"
+             |clarity=0.26|grain=0.28|vignette=0.3\
+             |mixer=0.1,-0.2,0.3;0,0,0;0,0,0;0,0,0;0,0,0;0,0.4,0;0,0,0;0,0,0"
                 .to_string(),
         );
         let connection = Connection::open_in_memory().unwrap();
@@ -5597,6 +5619,10 @@ mod panel_tests {
                 "Vibrance 0.16",
                 "Warmth 0.18",
                 "Tint 0.20",
+                "COLOUR MIXER",
+                "Hue 0.10",
+                "Saturation -0.20",
+                "Luminance 0.30",
                 "DETAIL",
                 "Sharpen 0.22",
                 "Noise Reduction 0.24",
@@ -5607,6 +5633,15 @@ mod panel_tests {
                 "Vignette 0.30",
             ]
         );
+        let blue = descendants(&editor.root)
+            .into_iter()
+            .find(|widget| widget.has_css_class("mixer-blue"))
+            .and_downcast::<gtk::Button>()
+            .unwrap();
+        blue.emit_clicked();
+        let mixer: Vec<_> = shown().into_iter().skip(16).take(3).collect();
+        assert_eq!(mixer, ["Hue 0.00", "Saturation 0.40", "Luminance 0.00"]);
+        assert_eq!(blue.label().as_deref(), Some("•"), "marked as changed");
         descendants(&editor.root)
             .into_iter()
             .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
@@ -5616,7 +5651,7 @@ mod panel_tests {
         settle_gtk();
         let rows = shown();
         let sliders: Vec<_> = rows.iter().filter(|row| row.contains('.')).collect();
-        assert_eq!(sliders.len(), 16);
+        assert_eq!(sliders.len(), 19);
         assert!(sliders.iter().all(|row| row.ends_with(" 0.00")), "{rows:?}");
     }
 

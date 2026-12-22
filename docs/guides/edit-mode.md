@@ -58,6 +58,11 @@ Since v1.0.5 the sliders sit two per row:
 - **Warmth** — cooler blues or golden warmth
 - **Tint** — shift between green and magenta
 
+**Colour Mixer:** pick one of the eight colour buttons, then change only that colour in the photo. A dot marks the colours you have changed.
+- **Hue** — turn it towards its neighbours, for example green towards yellow or aqua
+- **Saturation** — from grey to vivid
+- **Luminance** — darker or brighter, for example a deeper blue sky
+
 **Detail:**
 - **Sharpen** — enhance small-scale image edges
 - **Noise Reduction** — soften noise and fine texture while keeping edges (called Smooth up to v1.0.8)
@@ -69,9 +74,9 @@ Since v1.0.5 the sliders sit two per row:
 - **Grain** — add deterministic monochrome film texture; zero leaves the image unchanged
 - **Vignette** — darken or lighten the corners
 
-Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign. **Reset adjustments** returns every Tools slider and the tone curves to neutral in one undo step and leaves filters, crop and layers alone. **Straighten** is on the Crop tab.
+Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign. **Reset adjustments** returns every Tools slider, the colour mixer and the tone curves to neutral in one undo step and leaves filters, crop and layers alone. **Straighten** is on the Crop tab.
 
-Drag the divider beside the panel to make it narrower: the sliders then go under each other. Click a section heading (**Histogram**, **Light**, **Curve**, **Colour**, **Detail**, **Presence**, **Effects**) to hide or show that section; PIC remembers your choice.
+Drag the divider beside the panel to make it narrower: the sliders then go under each other. Click a section heading (**Histogram**, **Light**, **Curve**, **Colour**, **Colour Mixer**, **Detail**, **Presence**, **Effects**) to hide or show that section; PIC remembers your choice.
 
 **Histogram:** the graph at the top shows how many pixels of your edited photo have each level: shadows on the left, highlights on the right. Under it, **Shadows** and **Highlights** say how much of the photo is pure black or pure white in at least one colour. The arrow lights up when it matters, in the colour that is lost (or plain when all of them are). It is measured on a small copy, so tiny spots are not counted.
 

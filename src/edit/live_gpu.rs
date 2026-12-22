@@ -373,6 +373,7 @@ impl GpuTone {
     fn is_neutral(self) -> bool {
         self.sliders == Values::default()
             && self.curves.is_identity()
+            && self.mixer.is_neutral()
             && !self.black_white
             && !self.sepia
             && self.filter == FilterPreset::None
@@ -430,6 +431,7 @@ impl RawStageKey {
 struct GpuTone {
     sliders: Values,
     curves: super::tone_curve::ToneCurves,
+    mixer: super::colour_mixer::ColourMixer,
     black_white: bool,
     sepia: bool,
     filter_amount: f32,
@@ -1076,6 +1078,7 @@ impl LiveGpuCanvas {
                         uniform_1f(objects.program, uniform, value);
                     }
                     uniform_curves(objects.program, &tone.curves);
+                    uniform_mixer(objects.program, &tone.mixer);
                     uniform_1i(objects.program, "uStageSource", 6);
                     uniform_1i(objects.program, "uStagePass", 0);
                     uniform_1f(objects.program, "uBlackWhite", if tone.black_white { 1.0 } else { 0.0 });
@@ -1674,6 +1677,7 @@ impl LiveGpuCanvas {
         let next = GpuTone {
             sliders: Values::of(recipe),
             curves: recipe.curves,
+            mixer: recipe.mixer,
             black_white: recipe.black_white,
             sepia: recipe.sepia,
             filter_amount: recipe.filter_amount,
@@ -1904,6 +1908,7 @@ pub fn gpu_base_recipe(recipe: &EditRecipe) -> EditRecipe {
     let mut base = recipe.clone();
     super::adjustments::reset(&mut base);
     base.curves = Default::default();
+    base.mixer = Default::default();
     base.filter = FilterPreset::None;
     base.black_white = false;
     base.sepia = false;
@@ -2170,6 +2175,7 @@ vec4 tonePixel(vec4 px) {
         float factor = 1.0 + uVibrance * (1.0 - chroma) * 0.8;
         c = vec3(gray) + (c - vec3(gray)) * factor;
     }
+    c = colourMixed(c);
     if (abs(uContrast) > 0.0001) {
         c.r = contrastCurve(c.r, uContrast);
         c.g = contrastCurve(c.g, uContrast);
@@ -4221,6 +4227,20 @@ unsafe fn uniform_3f(program: u32, name: &str, x: f32, y: f32, z: f32) {
     gl::Uniform3f(uniform_location(program, name), x, y, z);
 }
 
+/// The colour mixer's values, off when they change nothing.
+unsafe fn uniform_mixer(program: u32, mixer: &super::colour_mixer::ColourMixer) {
+    let on = !mixer.is_neutral();
+    uniform_1i(program, "uMixerOn", i32::from(on));
+    if on {
+        let values = mixer.uniforms();
+        gl::Uniform3fv(
+            uniform_location(program, "uMixer"),
+            values.len() as i32,
+            values.as_ptr().cast(),
+        );
+    }
+}
+
 /// The tone curves' nodes; counts of 0 when they change nothing.
 unsafe fn uniform_curves(program: u32, curves: &super::tone_curve::ToneCurves) {
     let (counts, nodes) = match curves.kernel() {
@@ -4805,6 +4825,58 @@ mod tests {
             ),
         ];
         check_against_cpu(&[("detail", textured_photo(240, 160, 40.0, 210.0))], &cases);
+    }
+
+    /// Every hue at several strengths, through a mixer that moves all of them.
+    #[test]
+    #[ignore = "requires a GTK display and working OpenGL; run under xvfb-run"]
+    fn the_colour_mixer_matches_the_cpu() {
+        use super::super::colour_mixer::{ColourMixer, Mix, MixerColour};
+        let mut mixer = ColourMixer::default();
+        for (i, colour) in MixerColour::EACH.into_iter().enumerate() {
+            let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+            *mixer.get_mut(colour) = Mix {
+                hue: 0.6 * sign,
+                saturation: 0.1 * i as f32 - 0.3,
+                luminance: -0.8 * sign,
+            };
+        }
+        let mut blue = ColourMixer::default();
+        blue.get_mut(MixerColour::Blue).luminance = -1.0;
+        let wheel = image::RgbaImage::from_fn(240, 160, |x, y| {
+            let hue = x as f32 / 40.0;
+            let (light, chroma) = ((y / 40) as f32 * 60.0 + 70.0, (y % 40) as f32 * 1.7);
+            let channel = |offset: f32| {
+                let at = (hue + offset) % 6.0;
+                (light + chroma * (((at - 3.0).abs() - 1.0).clamp(0.0, 1.0) - 0.5)) as u8
+            };
+            image::Rgba([channel(0.0), channel(4.0), channel(2.0), 255])
+        });
+        let cases = [
+            (
+                "all colours",
+                EditRecipe {
+                    mixer,
+                    ..Default::default()
+                },
+            ),
+            (
+                "darker blue, exposure, contrast",
+                EditRecipe {
+                    mixer: blue,
+                    exposure: 0.4,
+                    contrast: 0.3,
+                    ..Default::default()
+                },
+            ),
+        ];
+        check_against_cpu(
+            &[
+                ("wheel", wheel),
+                ("texture", textured_photo(240, 160, 40.0, 210.0)),
+            ],
+            &cases,
+        );
     }
 
     /// On photos large enough that the estimates skip pixels. None sits on one

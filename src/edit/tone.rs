@@ -44,6 +44,7 @@ pub fn is_neutral(recipe: &EditRecipe) -> bool {
         && !recipe.black_white
         && !recipe.sepia
         && recipe.curves.is_identity()
+        && recipe.mixer.is_neutral()
         && recipe.area_tone.is_none()
         && super::adjustments::ALL
             .iter()
@@ -119,6 +120,7 @@ pub fn with_glsl_constants(source: &str) -> String {
         shader.push_str(&format!("uniform float {uniform};\n"));
     }
     shader.push_str(super::tone_curve::GLSL);
+    shader.push_str(&super::colour_mixer::glsl());
     shader.push_str(super::auto_develop::GLSL);
     shader.push_str(&source[header_end..]);
     shader

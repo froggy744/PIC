@@ -19,6 +19,20 @@
 .pic-editor-panel button.text-swatch-green  { background-color: #1fb848; }
 .pic-editor-panel button.text-swatch-blue   { background-color: #266bff; }
 .pic-editor-panel button.text-swatch-purple { background-color: #ad4de0; }
+/* The colour mixer's ranges (src/edit/mixer_ui.rs). */
+.pic-editor-panel button.mixer-red     { background-color: #e5383b; }
+.pic-editor-panel button.mixer-orange  { background-color: #f08c2e; }
+.pic-editor-panel button.mixer-yellow  { background-color: #ecd22f; }
+.pic-editor-panel button.mixer-green   { background-color: #3fae4a; }
+.pic-editor-panel button.mixer-aqua    { background-color: #2fb8b8; }
+.pic-editor-panel button.mixer-blue    { background-color: #3a6fe0; }
+.pic-editor-panel button.mixer-purple  { background-color: #8a4fd8; }
+.pic-editor-panel button.mixer-magenta { background-color: #d346a8; }
+.pic-editor-panel button.text-colour-swatch > label {
+  color: white;
+  font-weight: 900;
+  text-shadow: 0 0 2px black;
+}
 /* The active colour: an accent ring inside the swatch with a gap in the
  * panel colour, visible on white, black and an accent-coloured swatch. */
 .pic-editor-panel button.text-colour-swatch.swatch-selected {

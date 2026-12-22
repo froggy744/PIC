@@ -152,6 +152,7 @@ struct Controls {
     straighten: gtk::Scale,
     /// The Tools tab's sliders, in panel order.
     adjustments: Vec<(&'static Adjustment, gtk::Scale)>,
+    mixer: MixerControls,
     auto_contrast: gtk::ToggleButton,
     auto_color: gtk::ToggleButton,
     auto_brightness: gtk::ToggleButton,
@@ -171,6 +172,7 @@ impl Controls {
         for (adjustment, scale) in &self.adjustments {
             scale.set_value((adjustment.get)(recipe) as f64);
         }
+        self.mixer.sync(recipe);
         self.auto_contrast.set_active(recipe.auto_contrast);
         self.auto_color.set_active(recipe.auto_color);
         self.auto_brightness.set_active(recipe.auto_brightness);

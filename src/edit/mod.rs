@@ -1,5 +1,6 @@
 pub mod adjustments;
 pub mod auto_develop;
+pub mod colour_mixer;
 mod continuous_edit;
 mod editor;
 pub mod export_batch;

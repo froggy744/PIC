@@ -799,6 +799,7 @@ where
     let tint = recipe.tint;
     let saturation = 1.0 + recipe.saturation;
     let vibrance = recipe.vibrance;
+    let mixer = (!recipe.mixer.is_neutral()).then_some(recipe.mixer);
     let curves = recipe.curves.kernel();
     let tone_map_started = std::time::Instant::now();
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
@@ -863,6 +864,9 @@ where
             b = gray + (b - gray) * factor;
         }
 
+        if let Some(mixer) = &mixer {
+            [r, g, b] = mixer.apply([r, g, b]);
+        }
         if recipe.contrast.abs() > 0.0001 {
             r = apply_contrast_curve(r, recipe.contrast);
             g = apply_contrast_curve(g, recipe.contrast);
@@ -1354,7 +1358,7 @@ where
         });
 }
 
-fn rgb_luma(r: f32, g: f32, b: f32) -> f32 {
+pub(super) fn rgb_luma(r: f32, g: f32, b: f32) -> f32 {
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 

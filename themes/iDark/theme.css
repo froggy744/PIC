@@ -91,6 +91,8 @@ button.clear-action-button:active { background: #d2d2d2; }
 .navigation-sidebar .sidebar-section-heading-title { color: #f0f0f0; font-size: inherit; font-weight: 700; }
 .navigation-sidebar row:selected { background: #4b7d9e; color: white; }
 .navigation-sidebar .heading { color: alpha(currentColor, 0.6); font-size: 11px; font-weight: 700; margin-top: 14px; margin-bottom: 4px; }
+/* The compact rail's PIC title is a header title, not a section heading. */
+.navigation-sidebar .brand-heading > .heading { margin-top: 0; margin-bottom: 0; }
 .navigation-sidebar .dim-label, .photo-info-bar .dim-label { color: alpha(currentColor, 0.7); }
 .lightbox-backdrop { background: #292929; }
 .lightbox-backdrop.standard-light { background: @view_bg_color; }

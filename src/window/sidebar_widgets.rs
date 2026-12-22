@@ -21,6 +21,7 @@ use super::sidebar_presentation::{
     SidebarEvent, SidebarMode, SidebarPage, SidebarPlacement, SidebarPresentation, SidebarScene,
     SidebarTimer, SIDEBAR_MODE_SETTING_KEY,
 };
+use super::sidebar_row::{RailMotion, SidebarRow};
 use super::SIDEBAR_MIN_WIDTH;
 use crate::db;
 
@@ -42,6 +43,8 @@ pub(super) struct SidebarWidgetParts {
     pub(super) sidebar: gtk::ScrolledWindow,
     pub(super) handle: gtk::Box,
     pub(super) dock: gtk::Overlay,
+    /// Holds the dock and the split; the one writer of the dock's visibility.
+    pub(super) row: SidebarRow,
     pub(super) compact_page: gtk::Box,
     pub(super) compact_immersive_toggle: gtk::Button,
 }
@@ -77,6 +80,9 @@ pub(super) struct SidebarWidgets {
     peek_hook: RefCell<Option<Rc<dyn Fn()>>>,
     pending: RefCell<std::collections::VecDeque<SidebarEvent>>,
     applying: Cell<bool>,
+    /// The full sidebar's scene while it is still on its way out to the rail:
+    /// the headers keep serving it until the rail has arrived.
+    header_scene: Cell<Option<SidebarScene>>,
 }
 
 /// `PIC_SIDEBAR_TRACE=1` logs every sidebar event that changes the scene.
@@ -99,7 +105,7 @@ impl SidebarWidgets {
         let state =
             SidebarPresentation::new(mode, cells.compact_width.get(), cells.collapsed_width.get());
         cells.expanded.set(mode.is_normal());
-        Rc::new(Self {
+        let widgets = Rc::new(Self {
             state: RefCell::new(state),
             last: RefCell::new(None),
             parts,
@@ -113,7 +119,15 @@ impl SidebarWidgets {
             peek_hook: RefCell::new(None),
             pending: RefCell::new(std::collections::VecDeque::new()),
             applying: Cell::new(false),
-        })
+            header_scene: Cell::new(None),
+        });
+        let weak = Rc::downgrade(&widgets);
+        widgets.parts.row.set_settled_handler(move || {
+            if let Some(widgets) = weak.upgrade() {
+                widgets.rail_settled();
+            }
+        });
+        widgets
     }
 
     pub(super) fn mode(&self) -> SidebarMode {
@@ -133,6 +147,29 @@ impl SidebarWidgets {
     /// The scene for the current state (what the widgets show once applied).
     pub(super) fn scene(&self) -> SidebarScene {
         self.state.borrow().scene()
+    }
+
+    /// The scene the headers and window controls serve. It follows
+    /// [`Self::scene`], except while the full sidebar is still leaving for the
+    /// compact rail: moving the headers then would make both pages jump.
+    pub(super) fn header_scene(&self) -> SidebarScene {
+        self.header_scene.get().unwrap_or_else(|| self.scene())
+    }
+
+    /// The rail arrived or left: drop what was only kept for the motion.
+    fn rail_settled(&self) {
+        let scene = self.scene();
+        if scene.placement == SidebarPlacement::Split {
+            self.set_full_page_visible(scene.layout.full_sidebar);
+        }
+        if self.header_scene.take().is_some() {
+            self.sync_controls();
+        }
+    }
+
+    fn set_full_page_visible(&self, visible: bool) {
+        self.parts.column.set_visible(visible);
+        self.parts.sidebar.set_visible(visible);
     }
 
     pub(super) fn set_switch_to_normal_button(&self, button: gtk::Button) {
@@ -341,14 +378,29 @@ impl SidebarWidgets {
         let parts = &self.parts;
         let changed = |pick: fn(&SidebarScene) -> bool| last.map(pick) != Some(pick(scene));
         if changed(|s| s.layout.compact_dock) {
-            parts.dock.set_visible(scene.layout.compact_dock);
+            // Beside the photos the two pages trade places; a drawer or a
+            // hidden sidebar leaves the edge to the rail alone.
+            let beside = !parts.split.is_collapsed()
+                && !scene.split_collapsed
+                && (parts.split.shows_sidebar() || scene.split_shows_sidebar);
+            let motion = if beside {
+                RailMotion::Swap
+            } else {
+                RailMotion::Slide
+            };
+            self.header_scene
+                .set(last.copied().filter(|_| scene.layout.compact_dock));
+            parts.row.show_rail(scene.layout.compact_dock, motion);
         }
         if changed(|s| s.layout.resize_handle) {
             parts.handle.set_visible(scene.layout.resize_handle);
         }
-        if changed(|s| s.layout.full_sidebar) {
-            parts.column.set_visible(scene.layout.full_sidebar);
-            parts.sidebar.set_visible(scene.layout.full_sidebar);
+        // Leaving for the rail, the full page stays until it has faded out
+        // (`rail_settled` hides it).
+        if changed(|s| s.layout.full_sidebar)
+            && (scene.layout.full_sidebar || !parts.row.is_moving())
+        {
+            self.set_full_page_visible(scene.layout.full_sidebar);
         }
         // Mirror pin and hover-peek into sidebar.rs before the split moves:
         // show-sidebar notify handlers read them.
@@ -479,10 +531,10 @@ impl SidebarWidgets {
     fn enter_immersive(&self, scene: &SidebarScene) {
         let parts = &self.parts;
         let split = &parts.split;
-        parts.dock.set_visible(scene.layout.compact_dock);
+        self.header_scene.set(None);
+        parts.row.set_rail_shown(scene.layout.compact_dock);
         parts.handle.set_visible(scene.layout.resize_handle);
-        parts.column.set_visible(scene.layout.full_sidebar);
-        parts.sidebar.set_visible(scene.layout.full_sidebar);
+        self.set_full_page_visible(scene.layout.full_sidebar);
         split.set_show_sidebar(false);
         split.set_pin_sidebar(scene.split_pin);
         split.set_enable_show_gesture(scene.layout.split_gestures);
@@ -569,9 +621,8 @@ impl SidebarWidgets {
         split.set_enable_hide_gesture(scene.layout.split_gestures);
         // Restore the exact windowed configuration: the compact rail in
         // compact mode, the full sidebar in normal mode.
-        parts.column.set_visible(scene.layout.full_sidebar);
-        parts.sidebar.set_visible(scene.layout.full_sidebar);
-        parts.dock.set_visible(scene.layout.compact_dock);
+        self.set_full_page_visible(scene.layout.full_sidebar);
+        parts.row.set_rail_shown(scene.layout.compact_dock);
         split.set_show_sidebar(scene.split_shows_sidebar);
         if let Some(strip) = self.hover_strip.borrow().as_ref() {
             strip.set_visible(scene.chrome.hover_strip);

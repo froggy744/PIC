@@ -434,11 +434,8 @@
     main_surface.set_vexpand(true);
     // Compact navigation is OUTSIDE AdwOverlaySplitView. Libadwaita can
     // impose a roughly 130px minimum sidebar regardless of our 44px caps.
-    // GtkBox allocates the compact dock its literal pixel width; the main
-    // split receives the rest and remains the normal sidebar only.
-    let layout_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    layout_row.set_hexpand(true);
-    layout_row.set_vexpand(true);
+    // `SidebarRow` allocates the compact dock its literal pixel width; the
+    // main split receives the rest and remains the normal sidebar only.
     let compact_dock = gtk::Overlay::new();
     compact_dock.set_width_request(44);
     compact_dock.set_hexpand(false);
@@ -456,9 +453,11 @@
             }
         });
     }
-    layout_row.append(&compact_dock);
     main_split.set_hexpand(true);
-    layout_row.append(&main_split);
+    let left_column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let layout_row = sidebar_row::SidebarRow::new(&compact_dock, &main_split, &left_column);
+    layout_row.set_hexpand(true);
+    layout_row.set_vexpand(true);
     // The content header is prepended here, above the compact rail, only
     // while the rail shows and the window controls sit on the left
     // (`content_header_spans_rail`); otherwise it lives in the content column.
@@ -912,7 +911,6 @@
     };
     update_pin_button(true);
 
-    let left_column = gtk::Box::new(gtk::Orientation::Vertical, 0);
     left_column.set_vexpand(true);
     left_column.add_css_class("layout-left-column");
     sidebar.set_vexpand(true);
@@ -998,7 +996,7 @@
         ("Library", "go-home-symbolic", sidebar::SidebarFilter::Library),
         ("Photos", "image-x-generic-symbolic", sidebar::SidebarFilter::All),
         ("Recent", "x-office-calendar-symbolic", sidebar::SidebarFilter::RecentlyAdded),
-        ("Favorites", "emote-love-symbolic", sidebar::SidebarFilter::Favorites),
+        ("Favourites", "emote-love-symbolic", sidebar::SidebarFilter::Favorites),
         ("Ratings", "starred-symbolic", sidebar::SidebarFilter::Ratings),
         ("History", "document-open-recent-symbolic", sidebar::SidebarFilter::History),
         ("Albums", sidebar::album_icon_name(), sidebar::SidebarFilter::Albums),
@@ -1164,7 +1162,7 @@
     let session = SessionState::load(&*connection.borrow());
     let compact_width = Rc::new(Cell::new(session.compact_width));
     for label in compact_labels.borrow().iter() { label.set_visible(compact_rail_shows_labels(compact_width.get())); }
-    // Align option text with the start of the centered Favorites title.
+    // Align option text with the start of the centered Favourites title.
     let option_inset: Rc<dyn Fn(f64)> = {
         let labels = compact_labels.clone();
         let options = compact_option_labels.clone();
@@ -1274,6 +1272,7 @@
             sidebar: sidebar.clone(),
             handle: sidebar_resize_handle.clone(),
             dock: compact_dock.clone(),
+            row: layout_row.clone(),
             compact_page: compact_sidebar_page.clone(),
             compact_immersive_toggle: compact_immersive_toggle.clone(),
         },
@@ -1619,7 +1618,7 @@
                     "Library" => visibility.library,
                     "Photos" => visibility.library && visibility.all_photos,
                     "Recent" => visibility.library && visibility.recently_added,
-                    "Favorites" => visibility.library && visibility.favourites,
+                    "Favourites" => visibility.library && visibility.favourites,
                     "Ratings" => visibility.library && visibility.ratings,
                     "History" => visibility.library && visibility.history,
                     "Albums" => visibility.albums,
@@ -2173,6 +2172,12 @@
     let header_height_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical);
     header_height_group.add_widget(&left_header);
     header_height_group.add_widget(&compact_header);
+    let moving_band = layout_row.header_band();
+    header_height_group.add_widget(&moving_band);
+    compact_header
+        .bind_property("visible", &moving_band, "visible")
+        .sync_create()
+        .build();
     header_height_group.add_widget(&right_header);
 
     right_header.set_hexpand(true);
@@ -2207,6 +2212,7 @@
         compact_right_toggle.connect_clicked(move |_| expand(true));
     }
     right_header.pack_start(&compact_right_toggle);
+    sidebar_row::fade_in_when_shown(&compact_right_toggle);
     sidebar_widgets.set_switch_to_normal_button(compact_right_toggle);
 
     let show_sidebar = gtk::Button::from_icon_name("sidebar-show-symbolic");
@@ -2215,6 +2221,7 @@
     // Round like the window's title buttons it sits beside (#297).
     show_sidebar.add_css_class("header-round-toggle");
     show_sidebar.set_visible(false);
+    sidebar_row::fade_in_when_shown(&show_sidebar);
     let widgets_for_show = sidebar_widgets.clone();
     let sidebar_layout_settle_for_show = sidebar_layout_settle.clone();
     let sidebar_hover_layout_freeze_for_pin = sidebar_hover_layout_freeze.clone();
@@ -2279,7 +2286,7 @@
         Rc::new(move || {
             let traffic = mode.get()
                 == crate::css::theme_discovery::WindowControls::TrafficLight;
-            let Some(scene) = widgets.upgrade().map(|widgets| widgets.scene()) else {
+            let Some(scene) = widgets.upgrade().map(|widgets| widgets.header_scene()) else {
                 return;
             };
             let chrome = scene.chrome;
@@ -2308,7 +2315,11 @@
                 layout_frame.remove(&right_header);
                 right_column.prepend(&right_header);
             }
-            show_sidebar.set_visible(chrome.show_button);
+            show_sidebar.set_visible(
+                widgets
+                    .upgrade()
+                    .is_some_and(|widgets| widgets.scene().chrome.show_button),
+            );
             // Native start title buttons only exist while traffic lights are
             // off; the traffic-light box replaces them wherever they live.
             left_header.set_show_start_title_buttons(!traffic && sidebar_visible);

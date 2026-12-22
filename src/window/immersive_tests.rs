@@ -816,6 +816,136 @@ fn compact_start_keeps_the_pin_when_switching_to_normal() {
     window.close();
 }
 
+/// Where the photos begin, frame by frame, and what the panel looks like.
+fn sample_photo_edge(
+    window: &adw::ApplicationWindow,
+    split: &adw::OverlaySplitView,
+    name: &str,
+    duration: Duration,
+) -> Vec<i32> {
+    let context = glib::MainContext::default();
+    let start = Instant::now();
+    let content = split.content().unwrap();
+    let mut edges: Vec<i32> = Vec::new();
+    while start.elapsed() < duration {
+        while context.pending() {
+            context.iteration(false);
+        }
+        let edge = content.compute_bounds(window).unwrap().x().round() as i32;
+        if edges.last() != Some(&edge) {
+            edges.push(edge);
+            save_window_frame(window, &format!("{name}-{:02}-{edge}", edges.len()));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    edges
+}
+
+/// Saves a picture for looking at, only when a run names a folder for them:
+/// saving takes longer than a frame, so the glide then has fewer steps.
+fn save_window_frame(window: &adw::ApplicationWindow, name: &str) {
+    let Some(directory) = std::env::var_os("PIC_SIDEBAR_FRAMES") else {
+        return;
+    };
+    let (width, height) = (window.width(), window.height());
+    let snapshot = gtk::Snapshot::new();
+    gtk::WidgetPaintable::new(Some(window)).snapshot(&snapshot, width as f64, height as f64);
+    let (Some(node), Some(renderer)) = (snapshot.to_node(), window.renderer()) else {
+        return;
+    };
+    let _ = renderer
+        .render_texture(&node, None)
+        .save_to_png(std::path::Path::new(&directory).join(format!("{name}.png")));
+}
+
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn compact_and_full_sidebar_share_one_moving_edge() {
+    let (window, _database) = immersive_window(false, "grid");
+    gtk::Settings::default()
+        .expect("a display is required")
+        .set_gtk_enable_animations(true);
+    let root = window.clone().upcast::<gtk::Widget>();
+    let split = main_split(&root).unwrap();
+    let dock = compact_dock(&root).unwrap();
+    let column = left_column(&root).unwrap();
+    let run = Duration::from_millis(700);
+    let glides = |edges: &[i32], what: &str| {
+        let (first, last) = (edges[0], *edges.last().unwrap());
+        assert!((first - last).abs() > 40, "{what} must move: {edges:?}");
+        assert!(edges.len() > 3, "{what} must glide, not cut: {edges:?}");
+        assert!(
+            edges
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0]).signum() == (last - first).signum()),
+            "{what} must move one way only: {edges:?}"
+        );
+    };
+
+    let title_middle = |page: &gtk::Widget| {
+        let title = descendants(page)
+            .into_iter()
+            .find(|widget| widget.has_css_class("brand-heading"))
+            .unwrap();
+        // The word itself: a theme's margins shift it inside the heading.
+        let word = title.first_child().unwrap();
+        word.compute_bounds(&window).unwrap().center().y()
+    };
+    let full_title = title_middle(&column);
+    let to_compact = "Toggle compact sidebar";
+    button_with_tooltip(&root, to_compact).emit_clicked();
+    let edges = sample_photo_edge(&window, &split, "to-compact", run);
+    glides(&edges, "full to compact");
+    let rail = dock.width();
+    assert_eq!(*edges.last().unwrap(), rail, "no gap beside the rail");
+    assert!(!column.get_visible(), "the full page is gone once faded");
+    let compact_title = title_middle(&dock);
+    assert!(
+        (compact_title - full_title).abs() <= 1.0,
+        "the titles must be level: {full_title} and {compact_title}"
+    );
+
+    button_with_tooltip(&root, "Show full sidebar").emit_clicked();
+    let edges = sample_photo_edge(&window, &split, "to-full", run);
+    glides(&edges, "compact to full");
+    assert!(!dock.is_visible(), "the rail is gone once faded");
+
+    // Changing one's mind half-way turns around from where the edge is.
+    button_with_tooltip(&root, to_compact).emit_clicked();
+    let there = sample_photo_edge(&window, &split, "half", Duration::from_millis(80));
+    button_with_tooltip(&root, "Show full sidebar").emit_clicked();
+    let back = sample_photo_edge(&window, &split, "back", run);
+    assert!(
+        (back[0] - there.last().unwrap()).abs() < 40,
+        "turning around must not jump: {there:?} then {back:?}"
+    );
+    assert_eq!(back.last(), edges.last());
+    assert!(!dock.is_visible() && column.get_visible());
+
+    // Window buttons on the left lift the content header over the rail. It
+    // may only do so once the rail has arrived, so nothing moves up or down.
+    let settings = gtk::Settings::default().unwrap();
+    let decoration = settings.gtk_decoration_layout();
+    settings.set_gtk_decoration_layout(Some("close:"));
+    button_with_tooltip(&root, to_compact).emit_clicked();
+    let edges = sample_photo_edge(&window, &split, "left-to-compact", run);
+    glides(&edges, "full to compact, buttons left");
+    button_with_tooltip(&root, "Show full sidebar").emit_clicked();
+    let edges = sample_photo_edge(&window, &split, "left-to-full", run);
+    glides(&edges, "compact to full, buttons left");
+    settings.set_gtk_decoration_layout(decoration.as_deref());
+
+    // A hidden sidebar has nothing to trade with: the rail slides in alone.
+    pin_button(&root).unwrap().emit_clicked();
+    let edges = sample_photo_edge(&window, &split, "hide", run);
+    assert_eq!(edges.last(), Some(&0));
+    button_with_tooltip(&root, to_compact).emit_clicked();
+    let edges = sample_photo_edge(&window, &split, "hidden-to-compact", run);
+    assert_eq!(edges.last(), Some(&rail));
+    assert!(edges.len() > 3 && edges.is_sorted(), "slides in: {edges:?}");
+    window.close();
+}
+
 // The Properties inspector against Immersive Mode, the viewer and page
 // navigation, driven through the real window. Immersive Mode suspends the
 // inspector: it must stay hidden for the whole session without any

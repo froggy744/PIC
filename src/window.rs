@@ -100,6 +100,7 @@ mod properties_widgets;
 use properties_presentation::PropertiesSurface;
 use properties_widgets::PropertiesWidgets;
 mod sidebar_presentation;
+mod sidebar_row;
 mod sidebar_widgets;
 mod edit_photostrip;
 mod viewer_photostrip;

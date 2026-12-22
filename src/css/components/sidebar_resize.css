@@ -27,6 +27,16 @@
 
 /* The navigation-sidebar class supplies theme colours, but its native list
    padding would inset the whole dock and misalign the two header bars. */
-.compact-sidebar-dock {
+.compact-sidebar-dock,
+.sidebar-row-backdrop {
   padding: 0;
+}
+
+/* While the full sidebar and the rail trade places, the divider travels with
+   the panel's edge instead of standing at the rail's. */
+.sidebar-row-backdrop {
+  border-right: 1px solid alpha(@theme_fg_color, 0.22);
+}
+.sidebar-row-swapping .compact-resize-handle {
+  border-right-color: transparent;
 }

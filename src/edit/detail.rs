@@ -17,6 +17,8 @@ pub enum DetailStage {
     /// Before Smooth, which would spread the speckles first.
     ColourNoise,
     Smooth,
+    /// After both noise stages, so that it does not strengthen noise.
+    Texture,
 }
 
 impl DetailStage {
@@ -26,6 +28,7 @@ impl DetailStage {
         match self {
             Self::Smooth => 2,
             Self::ColourNoise => 4,
+            Self::Texture => 5,
         }
     }
 }
@@ -35,9 +38,10 @@ pub fn stages(values: &Values) -> Vec<DetailStage> {
     [
         (DetailStage::ColourNoise, values.colour_noise),
         (DetailStage::Smooth, values.smooth),
+        (DetailStage::Texture, values.texture),
     ]
     .into_iter()
-    .filter_map(|(stage, amount)| (amount > 0.001).then_some(stage))
+    .filter_map(|(stage, amount)| (amount.abs() > 0.001).then_some(stage))
     .collect()
 }
 
@@ -127,7 +131,96 @@ where
         });
 }
 
-/// [`reduce_colour_noise`] at full size, over the photo in `uStageSource`.
+/// Texture works on detail between two sizes: finer than the wide average
+/// (this many source pixels each way, reading every [`TEXTURE_STEP`]th) and
+/// coarser than the pixel and its eight neighbours, which is mostly noise.
+const TEXTURE_RADIUS: i32 = 9;
+const TEXTURE_STEP: i32 = 3;
+const TEXTURE_WIDE: f32 = 4.5;
+const TEXTURE_FINE: f32 = 0.85;
+/// A brightness difference, in levels, at which a neighbour counts half. A
+/// hard edge is not texture, and strengthening it would draw a halo.
+const TEXTURE_EDGE: f32 = 40.0;
+/// At +1 the detail is this many times stronger again; at -1 it is gone.
+const TEXTURE_GAIN: f32 = 1.5;
+
+/// Strengthen (`amount` above 0) or soften medium-sized detail in brightness;
+/// the colour follows. `scale` is output pixels per source pixel, at most 1.
+pub(super) fn apply_texture<T: ToneSample>(image: &mut ToneImage<T>, amount: f32, scale: f32)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
+    let radius = (TEXTURE_RADIUS as f32 * scale).floor() as i32;
+    if radius == 0 {
+        return;
+    }
+    let step = ((TEXTURE_STEP as f32 * scale).round() as i32).max(1);
+    let falloff = |sigma: f32| 1.0 / (2.0 * sigma * sigma * scale * scale);
+    let (wide_falloff, fine_falloff) = (falloff(TEXTURE_WIDE), falloff(TEXTURE_FINE));
+    let strength = if amount > 0.0 {
+        amount * TEXTURE_GAIN
+    } else {
+        amount
+    };
+    let (width, height) = (image.width() as i32, image.height() as i32);
+    // Brightness in levels; below 0 where the photo is transparent.
+    let luma: Vec<f32> = image
+        .as_raw()
+        .par_chunks_exact(4)
+        .map(|p| {
+            if p[3].byte_scale() < 16.0 {
+                -1.0
+            } else {
+                rgb_luma(p[0].byte_scale(), p[1].byte_scale(), p[2].byte_scale())
+            }
+        })
+        .collect();
+    let average = |x: i32, y: i32, radius: i32, step: i32, falloff: f32| {
+        let centre = luma[(y * width + x) as usize];
+        let (mut sum, mut total) = (centre, 1.0_f32);
+        for dy in (-radius..=radius).step_by(step as usize) {
+            for dx in (-radius..=radius).step_by(step as usize) {
+                let (nx, ny) = (x + dx, y + dy);
+                if (dx == 0 && dy == 0) || nx < 0 || ny < 0 || nx >= width || ny >= height {
+                    continue;
+                }
+                let other = luma[(ny * width + nx) as usize];
+                if other < 0.0 {
+                    continue;
+                }
+                let across = (other - centre).abs() / TEXTURE_EDGE;
+                let weight = (-((dx * dx + dy * dy) as f32) * falloff).exp()
+                    / (1.0 + across * across * across * across);
+                sum += other * weight;
+                total += weight;
+            }
+        }
+        sum / total
+    };
+    image
+        .as_mut()
+        .par_chunks_mut(width as usize * 4)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+                let (x, y) = (x as i32, y as i32);
+                let centre = luma[(y * width + x) as usize];
+                if centre < 0.0 {
+                    continue;
+                }
+                let detail =
+                    average(x, y, 1, 1, fine_falloff) - average(x, y, radius, step, wide_falloff);
+                let target = (centre + detail * strength).clamp(0.0, 255.0);
+                let gain = (target / centre.max(2.55)).clamp(0.25, 3.0);
+                for channel in &mut pixel[..3] {
+                    let value = channel.byte_scale() * gain;
+                    *channel = T::from_byte_scale(value.clamp(0.0, 255.0));
+                }
+            }
+        });
+}
+
+/// [`reduce_colour_noise`] and [`apply_texture`] at full size, over the photo in `uStageSource`.
 /// Needs `luma`, `stageBytes` and the shared uniforms.
 pub fn glsl() -> String {
     format!(
@@ -135,8 +228,17 @@ pub fn glsl() -> String {
          const int COLOUR_NOISE_STEP = {STEP};\n\
          const float COLOUR_NOISE_HALF_DISTANCE = {HALF_DISTANCE:?};\n\
          const float COLOUR_NOISE_LUMA_EDGE = {LUMA_EDGE:?};\n\
-         const float COLOUR_NOISE_COLOUR_EDGE = {COLOUR_EDGE:?};\n{GLSL}",
-        RADIUS / STEP
+         const float COLOUR_NOISE_COLOUR_EDGE = {COLOUR_EDGE:?};\n\
+         const int TEXTURE_STEPS = {};\n\
+         const int TEXTURE_STEP = {TEXTURE_STEP};\n\
+         const float TEXTURE_WIDE_FALLOFF = {:?};\n\
+         const float TEXTURE_FINE_FALLOFF = {:?};\n\
+         const float TEXTURE_EDGE = {TEXTURE_EDGE:?};\n\
+         const float TEXTURE_GAIN = {TEXTURE_GAIN:?};\n{GLSL}",
+        RADIUS / STEP,
+        TEXTURE_RADIUS / TEXTURE_STEP,
+        1.0 / (2.0 * TEXTURE_WIDE * TEXTURE_WIDE),
+        1.0 / (2.0 * TEXTURE_FINE * TEXTURE_FINE),
     )
 }
 
@@ -174,6 +276,40 @@ vec4 colourNoiseReduced(ivec2 coord) {
     float strength = 1.0 - (1.0 - uColourNoise) * (1.0 - uColourNoise);
     vec3 result = vec3(y) + colour + (sum / total - colour) * strength;
     return vec4(stageBytes(clamp(result, 0.0, 255.0)) / 255.0, px.a);
+}
+float textureAverage(ivec2 coord, float centre, int steps, int stride, float falloff) {
+    ivec2 size = ivec2(uOutputSize);
+    float sum = centre;
+    float total = 1.0;
+    for (int j = -steps; j <= steps; ++j) {
+        for (int i = -steps; i <= steps; ++i) {
+            ivec2 d = ivec2(i, j) * stride;
+            ivec2 at = coord + d;
+            if ((i == 0 && j == 0) || at.x < 0 || at.y < 0 || at.x >= size.x || at.y >= size.y)
+                continue;
+            vec4 other = texelFetch(uStageSource, at, 0);
+            if (other.a < 16.0/255.0) continue;
+            float y = luma(stageBytes(other.rgb * 255.0));
+            float across = abs(y - centre) / TEXTURE_EDGE;
+            float weight = exp(-float(d.x * d.x + d.y * d.y) * falloff)
+                         / (1.0 + across * across * across * across);
+            sum += y * weight;
+            total += weight;
+        }
+    }
+    return sum / total;
+}
+vec4 textured(ivec2 coord) {
+    vec4 px = texelFetch(uStageSource, coord, 0);
+    if (px.a < 16.0/255.0) return px;
+    vec3 bytes = stageBytes(px.rgb * 255.0);
+    float centre = luma(bytes);
+    float detail = textureAverage(coord, centre, 1, 1, TEXTURE_FINE_FALLOFF)
+                 - textureAverage(coord, centre, TEXTURE_STEPS, TEXTURE_STEP, TEXTURE_WIDE_FALLOFF);
+    float strength = uTexture > 0.0 ? uTexture * TEXTURE_GAIN : uTexture;
+    float target = clamp(centre + detail * strength, 0.0, 255.0);
+    float gain = clamp(target / max(centre, 2.55), 0.25, 3.0);
+    return vec4(stageBytes(clamp(bytes * gain, 0.0, 255.0)) / 255.0, px.a);
 }
 "#;
 
@@ -223,6 +359,36 @@ mod tests {
         let mut small = noisy.clone();
         reduce_colour_noise(&mut small, 1.0, 0.1);
         assert_eq!(small, noisy, "nothing left to average at a tenth");
+    }
+
+    /// Texture acts on waves of a dozen pixels, and leaves single-pixel noise,
+    /// flat areas and the level beside a hard edge nearly alone.
+    #[test]
+    fn texture_moves_medium_detail_and_draws_no_halo() {
+        let grey = |value: f32| Rgba([value as u8, value as u8, value as u8, 255]);
+        let swing = |image: &RgbaImage| {
+            let row = (24..72).map(|x| image.get_pixel(x, 32)[0]);
+            f32::from(row.clone().max().unwrap() - row.min().unwrap())
+        };
+        let with = |image: &RgbaImage, amount: f32| {
+            let mut image = image.clone();
+            apply_texture(&mut image, amount, 1.0);
+            image
+        };
+        let waves = RgbaImage::from_fn(96, 64, |x, _| {
+            grey(120.0 + 12.0 * (x as f32 * std::f32::consts::TAU / 12.0).sin())
+        });
+        let before = swing(&waves);
+        assert!(swing(&with(&waves, 1.0)) > before * 1.6);
+        assert!(swing(&with(&waves, -1.0)) < before * 0.5);
+
+        let noise = RgbaImage::from_fn(96, 64, |x, y| grey(116.0 + 8.0 * ((x + y) % 2) as f32));
+        assert!(swing(&with(&noise, 1.0)) <= swing(&noise) + 6.0);
+
+        let edge = RgbaImage::from_fn(96, 64, |x, _| grey(if x < 48 { 40.0 } else { 220.0 }));
+        for (a, b) in with(&edge, 1.0).pixels().zip(edge.pixels()) {
+            assert!(a[0].abs_diff(b[0]) <= 2, "halo: {a:?} for {b:?}");
+        }
     }
 
     #[test]

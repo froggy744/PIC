@@ -941,6 +941,9 @@ where
             DetailStage::ColourNoise => {
                 super::detail::reduce_colour_noise(&mut image, recipe.colour_noise, scale);
             }
+            DetailStage::Texture => {
+                super::detail::apply_texture(&mut image, recipe.texture, scale);
+            }
             DetailStage::Smooth => smooth_detail(&mut image, recipe.smooth, scale),
         }
         if std::env::var_os("PICASA_TRACE").is_some() {

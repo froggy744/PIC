@@ -69,6 +69,7 @@ Since v1.0.5 the sliders sit two per row:
 - **Colour Noise Reduction** — even out coloured speckles in dark or high-ISO photos, without softening detail
 
 **Presence:**
+- **Texture** — bring out medium detail such as bark, fabric and skin, or soften it, without halos or extra noise
 - **Clarity** — increase or soften midtone local contrast without pushing all colours
 
 **Effects:**

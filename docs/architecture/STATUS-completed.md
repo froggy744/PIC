@@ -55,6 +55,16 @@ Owner requests (#312, #314, #315), `c37ffcdd`..`441c58b1`; branch `feature/photo
 - **Loading dots** (`c37ffcdd`, `21856bc2`): four moving dots in the theme's accent colour replace the loading circle; switch in Settings > Effects. Owner: `src/photo_loading.rs`.
 - **Dragging in Customise toolbar** (`782edb60`): the window's file drop area refuses PIC's own drags, which ended a GTK warning about the next drag.
 
+### Edit Tools round: candidates 98-101 (on `main`, 2026-12-22)
+
+Owner asked for the Tools tab to read Histogram, Light, Curve, Colour, Colour Mixer, Detail, Presence, Effects, with the missing controls. Fill Light stays in Light. Built on `main`, one candidate at a time, each tried by the owner.
+
+- **98 · One list of adjustments** (`ca47247c`): `src/edit/adjustments.rs` describes each slider once; storage, neutral, Reset adjustments, the panel and the GPU upload follow it. Stored text of earlier edits is unchanged (test). Smooth is labelled Noise Reduction, key `smooth`.
+- **101 · Histogram section with clipping** (`8bfe00a9`): `src/edit/histogram_ui.rs`, counted in `photo_proxy` on the 512 px copy, so tiny spots are not seen. Clipped pixels are not marked on the photo itself.
+- **99 · Colour mixer** (`853931e7`, hint in `44434222`): `src/edit/colour_mixer.rs` (values, CPU kernel, GLSL) and `mixer_ui.rs`.
+- **100 · Detail stages** (Colour Noise Reduction `44434222`, then Texture): `src/edit/detail.rs` owns which stages run between Clarity and Sharpen and their order, for CPU and GPU. Clarity and Sharpen keep their own passes. The pass reuse of parked 68 is untouched.
+- **Open:** Dehaze. Texture and Colour Noise Reduction are not timed on a full-size photo.
+
 ### On `main` after v1.0.8: Original view, side by side, Compare zoom, RAW loading circle, offline fix (2026-12-21)
 
 Owner requests, built on `feature/original-view`, merged into `main` by fast-forward (`f2528769`..`f6c26a08`, branch deleted), plus `b99527b8` on `main`.

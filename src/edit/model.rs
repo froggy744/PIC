@@ -1032,6 +1032,7 @@ pub struct EditRecipe {
     pub clarity: f32,
     pub smooth: f32,
     pub colour_noise: f32,
+    pub texture: f32,
     pub grain: f32,
     pub vignette: f32,
     /// Non-destructive image overlays, painted after crop, rotation and tone.
@@ -1083,6 +1084,7 @@ impl Default for EditRecipe {
             clarity: 0.0,
             smooth: 0.0,
             colour_noise: 0.0,
+            texture: 0.0,
             grain: 0.0,
             vignette: 0.0,
             overlays: Vec::new(),

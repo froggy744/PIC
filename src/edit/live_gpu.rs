@@ -2450,6 +2450,10 @@ void main() {
             color = colourNoiseReduced(coord);
             return;
         }
+        if (uStagePass == 5) {
+            color = textured(coord);
+            return;
+        }
         float alpha = uStagePass == 3 ? texelFetch(uStageSource, coord, 0).a : sampleTone(coord).a;
         color = uStagePass == 1 ? vec4(clarified(coord), alpha) : processedPixel(coord, alpha);
         return;
@@ -4851,6 +4855,31 @@ mod tests {
                     smooth: 0.7,
                     vignette: 0.5,
                     ..detail
+                },
+            ),
+        ];
+        check_against_cpu(&[("detail", textured_photo(240, 160, 40.0, 210.0))], &cases);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display and working OpenGL; run under xvfb-run"]
+    fn texture_matches_the_cpu() {
+        let cases = [
+            (
+                "texture",
+                EditRecipe {
+                    texture: 1.0,
+                    ..Default::default()
+                },
+            ),
+            (
+                "softer texture, colour noise, smooth, sharpen",
+                EditRecipe {
+                    texture: -0.8,
+                    colour_noise: 0.6,
+                    sharpen: 0.4,
+                    smooth: 0.7,
+                    ..Default::default()
                 },
             ),
         ];

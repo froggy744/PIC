@@ -145,6 +145,7 @@ adjustments! {
         colour_noise: "colournoise", "Colour Noise Reduction", "uColourNoise", 0.0..1.0, step 0.02;
     }
     Presence {
+        texture: "texture", "Texture", "uTexture", -1.0..1.0, step 0.02;
         clarity: "clarity", "Clarity", "uClarity", -1.0..1.0, step 0.02;
     }
     Effects {

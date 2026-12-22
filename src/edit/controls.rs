@@ -455,6 +455,54 @@ mod scale_action_tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires a display"]
+    fn the_wheel_over_a_slider_scrolls_the_panel_and_keeps_the_value() {
+        gtk::init().unwrap();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let scale = add_slider(&content, "Hue", -1.0, 1.0, 0.02, 2);
+        let filler = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        filler.set_size_request(100, 3000);
+        content.append(&filler);
+        let scroll = gtk::ScrolledWindow::new();
+        scroll.set_child(Some(&content));
+        configure_scale_scroll(&scale, &scroll);
+        let window = gtk::Window::new();
+        window.set_default_size(300, 400);
+        window.set_child(Some(&scroll));
+        window.present();
+        let until = std::time::Instant::now() + Duration::from_millis(500);
+        while std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+        }
+        scale.set_value(0.4);
+        let controllers = scale.observe_controllers();
+        let wheel = (0..controllers.n_items())
+            .filter_map(|i| {
+                controllers
+                    .item(i)
+                    .and_downcast::<gtk::EventControllerScroll>()
+            })
+            .find(|wheel| wheel.propagation_phase() == gtk::PropagationPhase::Capture)
+            .unwrap();
+        assert!(wheel.emit_by_name::<bool>("scroll", &[&0.0f64, &1.0f64]));
+        assert_eq!(scale.value(), 0.4);
+        let moved = scroll.vadjustment().value();
+        let click = wheel_click_distance(scroll.vadjustment().page_size());
+        assert!((moved - click).abs() < 0.001, "{moved} of {click}");
+    }
+
+    #[test]
+    fn small_scroll_movements_move_the_panel_a_little() {
+        use gtk::gdk::ScrollUnit;
+        let click = wheel_click_distance(1000.0);
+        assert!((click - 100.0).abs() < 0.001);
+        assert_eq!(wheel_clicks(1.0, ScrollUnit::Wheel, click), 1.0);
+        assert_eq!(wheel_clicks(-0.125, ScrollUnit::Wheel, click), -0.125);
+        let touchpad = wheel_clicks(4.0, ScrollUnit::Surface, click) * click;
+        assert!((touchpad - 10.0).abs() < 0.001, "{touchpad} pixels");
+    }
+
+    #[test]
     fn detent_snaps_only_internal_defaults_within_half_a_step() {
         assert_eq!(slider_detent_value(0.04, 0.0, -1.0, 1.0, 0.1), Some(0.0));
         assert_eq!(slider_detent_value(-0.04, 0.0, -1.0, 1.0, 0.1), Some(0.0));
@@ -464,51 +512,45 @@ mod scale_action_tests {
     }
 }
 
+/// How far one wheel click scrolls a view of this height: GtkScrolledWindow's
+/// own distance, so a panel scrolls alike over its sliders and beside them.
+fn wheel_click_distance(page: f64) -> f64 {
+    page.max(1.0).powf(2.0 / 3.0)
+}
+
+/// A scroll event in wheel clicks. A touchpad reports pixels, which
+/// GtkScrolledWindow multiplies by 2.5.
+fn wheel_clicks(delta: f64, unit: gtk::gdk::ScrollUnit, click: f64) -> f64 {
+    match unit {
+        gtk::gdk::ScrollUnit::Surface => delta * 2.5 / click,
+        _ => delta,
+    }
+}
+
+/// The wheel over a slider scrolls the panel, so a slider that comes under the
+/// pointer while scrolling keeps its value. Ctrl+wheel changes the value.
 fn configure_scale_scroll(scale: &gtk::Scale, tools_scroll: &gtk::ScrolledWindow) {
-    // One mouse-wheel click over the slider track changes the value by this
-    // much (wheel up increases, wheel down decreases). Fractional deltas from
-    // smooth-scroll devices produce proportional micro-steps.
+    // One wheel click with Ctrl changes the value by this much (wheel up
+    // increases, wheel down decreases). Smaller movements of a smooth wheel or
+    // a touchpad change it by their part of a click.
     const SLIDER_WHEEL_STEP: f64 = 0.05;
-    let pointer_y = Rc::new(Cell::new(f64::NAN));
-    let motion = gtk::EventControllerMotion::new();
-    {
-        let pointer_y = pointer_y.clone();
-        motion.connect_motion(move |_, _, y| pointer_y.set(y));
-    }
-    {
-        let pointer_y = pointer_y.clone();
-        motion.connect_leave(move |_| pointer_y.set(f64::NAN));
-    }
-    scale.add_controller(motion);
-
     let controller = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    // Before GtkScale's own handler, which would change the value.
     controller.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let scale_for_scroll = scale.clone();
     let tools_scroll = tools_scroll.clone();
-    controller.connect_scroll(move |_, _, dy| {
-        // GTK Scale reacts to wheel input across its full allocation, including
-        // value text and padding, and steps the adjustment by its own coarse
-        // increments. Take over the narrow central track band and step the
-        // value by SLIDER_WHEEL_STEP per click instead; everywhere else
-        // scrolls the editing tools normally.
-        let y = pointer_y.get();
-        let center = scale_for_scroll.height() as f64 / 2.0;
-        if y.is_finite() && (y - center).abs() <= 7.0 {
-            if dy != 0.0 {
-                let adjustment = scale_for_scroll.adjustment();
+    controller.connect_scroll(move |controller, _, dy| {
+        let panel = tools_scroll.vadjustment();
+        let click = wheel_click_distance(panel.page_size());
+        let clicks = wheel_clicks(dy, controller.unit(), click);
+        let ctrl = gtk::gdk::ModifierType::CONTROL_MASK;
+        if controller.current_event_state().contains(ctrl) {
+            if let Some(scale) = controller.widget().and_downcast::<gtk::Scale>() {
                 // set_value clamps to [lower, upper]
-                adjustment.set_value(adjustment.value() - dy * SLIDER_WHEEL_STEP);
+                scale.set_value(scale.value() - clicks * SLIDER_WHEEL_STEP);
             }
-            return glib::Propagation::Stop;
-        }
-
-        if dy != 0.0 {
-            let adjustment = tools_scroll.vadjustment();
-            let max = (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
-            let step = adjustment.step_increment().max(24.0);
-            adjustment.set_value(
-                (adjustment.value() + dy.signum() * step * 2.0).clamp(adjustment.lower(), max),
-            );
+        } else {
+            let max = (panel.upper() - panel.page_size()).max(panel.lower());
+            panel.set_value((panel.value() + clicks * click).clamp(panel.lower(), max));
         }
         glib::Propagation::Stop
     });

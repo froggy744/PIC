@@ -77,7 +77,7 @@ Since v1.0.5 the sliders sit two per row:
 - **Grain** — add deterministic monochrome film texture; zero leaves the image unchanged
 - **Vignette** — darken or lighten the corners
 
-Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign. **Reset adjustments** returns every Tools slider, the colour mixer and the tone curves to neutral in one undo step and leaves filters, crop and layers alone. **Straighten** is on the Crop tab.
+Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign. The mouse wheel scrolls the panel; hold Ctrl over a slider to change its value with the wheel. **Reset adjustments** returns every Tools slider, the colour mixer and the tone curves to neutral in one undo step and leaves filters, crop and layers alone. **Straighten** is on the Crop tab.
 
 Drag the divider beside the panel to make it narrower: the sliders then go under each other. Click a section heading (**Histogram**, **Light**, **Curve**, **Colour**, **Colour Mixer**, **Detail**, **Presence**, **Effects**) to hide or show that section; PIC remembers your choice.
 

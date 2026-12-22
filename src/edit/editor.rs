@@ -1766,9 +1766,7 @@ pub fn build(
         }
     }
 
-    // Ordinary wheel scrolling over a slider should continue scrolling the
-    // tools panel. Only the narrow track area in the middle of the scale keeps
-    // the normal GTK wheel-to-adjust behavior.
+    // Scrolling the panel goes on when a slider comes under the pointer.
     for (_, scale) in &controls.adjustments {
         configure_scale_scroll(scale, &tools_scroll);
     }

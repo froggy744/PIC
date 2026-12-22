@@ -16,7 +16,6 @@ use gtk4::prelude::*;
 const MAX_SIZE: (f64, f64) = (180.0, 140.0);
 const MARGIN: i32 = 18;
 pub const CSS_CLASS: &str = "photo-navigator";
-const FADED_CLASS: &str = "faded";
 
 /// Where the canvas view lies along one axis, as `(start, length)` fractions
 /// of the photo.
@@ -42,13 +41,6 @@ fn view_of(scroll: &gtk::ScrolledWindow) -> (f64, f64, f64, f64) {
     (x, y, width, height)
 }
 
-/// The view reaches the photo's bottom right corner, which the navigator lies
-/// over: it stays where it is and lets the photo show through.
-fn covers_corner((x, y, width, height): (f64, f64, f64, f64)) -> bool {
-    const NEAR: f64 = 0.02;
-    x + width > 1.0 - NEAR && y + height > 1.0 - NEAR
-}
-
 #[derive(Clone)]
 pub struct Navigator(Rc<Inner>);
 
@@ -69,7 +61,6 @@ struct Inner {
     frame: gtk::DrawingArea,
     scroll: glib::WeakRef<gtk::ScrolledWindow>,
     enabled: Cell<bool>,
-    dragging: Cell<bool>,
     queued: Cell<bool>,
     on_wanted: RefCell<Option<Rc<dyn Fn()>>>,
     at_fit: RefCell<Option<Box<dyn Fn() -> bool>>>,
@@ -83,7 +74,7 @@ impl Navigator {
         picture.set_can_shrink(true);
         let frame = gtk::DrawingArea::new();
         frame.set_cursor_from_name(Some("grab"));
-        frame.set_tooltip_text(Some("Drag to move the view"));
+        // No tooltip: it would cover the box one is about to drag.
         frame.update_property(&[gtk::accessible::Property::Label("Navigator")]);
         let size = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let widget = gtk::Overlay::new();
@@ -107,7 +98,6 @@ impl Navigator {
             frame,
             scroll: scroll.downgrade(),
             enabled: Cell::new(true),
-            dragging: Cell::new(false),
             queued: Cell::new(false),
             on_wanted: RefCell::new(None),
             at_fit: RefCell::new(None),
@@ -215,14 +205,7 @@ impl Navigator {
         if inner.widget.is_visible() != shown {
             inner.widget.set_visible(shown);
         }
-        if let Some(scroll) = inner.scroll.upgrade().filter(|_| shown) {
-            if !inner.dragging.get() {
-                if covers_corner(view_of(&scroll)) {
-                    inner.widget.add_css_class(FADED_CLASS);
-                } else {
-                    inner.widget.remove_css_class(FADED_CLASS);
-                }
-            }
+        if shown {
             inner.frame.queue_draw();
         }
     }
@@ -278,7 +261,6 @@ impl Navigator {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 let area = &navigator.0.frame;
                 area.set_cursor_from_name(Some("grabbing"));
-                navigator.0.dragging.set(true);
                 let px = px / area.width().max(1) as f64;
                 let py = py / area.height().max(1) as f64;
                 let (x, y, w, h) = view_of(&scroll);
@@ -306,7 +288,6 @@ impl Navigator {
         drag.connect_drag_end(move |_, _, _| {
             if let Some(navigator) = inner.upgrade().map(Self) {
                 navigator.0.frame.set_cursor_from_name(Some("grab"));
-                navigator.0.dragging.set(false);
                 navigator.follow();
             }
         });
@@ -340,13 +321,5 @@ mod tests {
         assert_eq!(visible_part(0.0, 800.0, 800.0), (0.0, 1.0), "Fit");
         assert_eq!(visible_part(1000.0, 500.0, 4000.0), (0.25, 0.125));
         assert_eq!(visible_part(9000.0, 1000.0, 4000.0), (0.75, 0.25));
-    }
-
-    #[test]
-    fn it_fades_only_over_the_corner_it_covers() {
-        assert!(!covers_corner((0.4, 0.4, 0.2, 0.2)));
-        assert!(covers_corner((0.8, 0.8, 0.2, 0.2)));
-        assert!(!covers_corner((0.8, 0.0, 0.2, 0.2)), "top right");
-        assert!(!covers_corner((0.0, 0.8, 0.2, 0.2)), "bottom left");
     }
 }

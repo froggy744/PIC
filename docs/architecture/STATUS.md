@@ -33,7 +33,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
   - Loading dots and the calmer Compare bar (`c37ffcdd`..`6501eadb`).
   - Photostrip in the viewer, Compare and Edit, with the filter panel fixes (#312, #314, #315; `674198a3`..`441c58b1`); it slides and glides since `502e4dcb` (owner tried it).
   - Keyboard shortcuts (#316; `27466042`).
-  - Navigator stays at the bottom right and fades over the photo's corner (`c4770545`).
+  - Navigator stays at the bottom right (`c4770545`), always solid, with no tooltip over it.
   - Full and compact sidebar trade places in one smooth movement (`db25292d`; owner tried it: smooth).
   - Search field: sidebar buttons no longer hand it the keyboard (`8a3e6277`; owner: fixed), it rests in Edit and Collage, and one Escape leaves it (`ab2fd393`).
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
@@ -77,12 +77,9 @@ None is started unless its row says so; each waits for the owner to ask for it b
 
 ## Open follow-ups (not release blockers)
 
-- **Updates (#309):** the notice is confirmed in the AppImage (test builds) and the `.rpm` (owner, 2026-12-20). Untested: AppManager, and the notice in the Flatpak, `.deb` and Arch packages. Test packages of an unreleased version must not use the coming release's number: `1.0.8-alpha` was packaged as `1.0.8-1`, so the real 1.0.8 did not count as newer.
-- **Original view and side by side (2026-12-21):** not checked: a RAW still on the old Legacy1 process. A click on Original while a large RAW is still loading does nothing.
-- **Navigator (2026-12-22):** the owner has not yet said whether the fade (25 %) looks right.
-- **Sidebar (2026-12-22):** finished on `main` (archive: "sidebar switch, search field"). Not tested: hidden to compact with the window buttons on the left, a very narrow window (the search field may still step a little), and the compact titles when Settings switches them. Only fix reported problems.
-- **Offline photos (2026-12-21):** the reconnect fix (`b99527b8`) is covered by display tests, not by unplugging a real drive or share.
-- **RAW Auto:** only fix reported problems. Not measured: drag smoothness on the owner's screen, a 50-photo batch, night photos. Known: some indoor faces slightly too bright, noise in lifted very dark photos. Later, on request: richer skin, brighter greens. Details in [`RAW-AUTO.md`](../../scripts/raw-fixtures/RAW-AUTO.md).
+- **Updates (#309):** closed by the owner (2026-12-22). The notice was seen in the AppImage and the `.rpm`; AppManager, Flatpak, `.deb` and Arch were not tried separately. Test packages of an unreleased version must not use the coming release's number: `1.0.8-alpha` was packaged as `1.0.8-1`, so the real 1.0.8 did not count as newer.
+- **Original view and side by side (2026-12-21):** a click on Original while a large RAW is still loading does nothing.
+- **RAW Auto:** only fix reported problems. Drag smoothness, a 50-photo batch and night photos checked by the owner (2026-12-22): good. Known: some indoor faces slightly too bright, noise in lifted very dark photos. Later, on request: richer skin, brighter greens. Details in [`RAW-AUTO.md`](../../scripts/raw-fixtures/RAW-AUTO.md).
 - **RAW (#282), open limitations** (debug build, 24 MP Z 5 NEF unless noted):
   - *Edited RAW at first Fit* develops (~0.8-1.1 s; 728 ms for a D800) where an unedited one shows the camera JPEG (~20 ms).
   - *Print* is still slow for large batches (53 NEFs ~37 s): the Scene2 "half" develop still demosaics the full sensor (`develop_sensor` ~970 ms). Open: a true half-size Scene2 develop (2×2 Bayer binning), or printing unedited RAWs from the camera JPEG (owner declined for now).
@@ -92,11 +89,9 @@ None is started unless its row says so; each waits for the owner to ask for it b
     - **Highlight treatment:** natural whites, colour and highlight separation without revealing sensor-clipping artifacts (the Nikon clipped-blue residual that Scene2's white blend hides; Stage 1.5/1.6).
     - Related open question, not tone: the Canon EOS 6D fixture's frame-wide magenta comes from its as-shot WB levels (Stage 1.6).
 - **Scrolling (2026-12-16):** Masonry under fast flicks (36 notches/s) ~95 fps with ~25 % missed frames, twice Grid's CSS validation; re-parenting recycled tiles ruled out. Next step in the [scroll report](benchmarks/scroll-fps-walk-2026-12-16/README.md).
-- **Source availability (96/97):** live NFS/SMB recovery is not verified (no reachable share; Samba not installed, kernel NFS needs root). Per-file `cached_file_available` in thumbnail requests and the folder statistics dialog still run on the GTK thread.
-- **Scan job (79):** a real NAS import paused by a local import is not verified (no reachable share; covered with a fake source).
+- **Source availability (96/97):** live recovery of a share checked by the owner (2026-12-22): photos come back. Per-file `cached_file_available` in thumbnail requests and the folder statistics dialog still run on the GTK thread.
 - **Proposed, not started:** 101, one table for the Library Manager's commands; one rule for where a gallery destination lands, and one scroll rule for the folder tree (both from #310).
 - **Packaging (93-95):** compressed AppImage/Flatpak sizes after the icon and AppImage cuts, and an installed-tree comparison in isolated installs, not measured (needs a packaging run).
-- **Settings 2.0 (48):** undecided: whether Library Manager and Settings window preferences should be app-wide instead of per library.
 - **Activity (55-61):** library switching during a running scan has no automated test of the scan timer (checked by hand by the owner 2026-12-09); SMB/NFS/offline folder actions are unit-tested only. The scan view still emits `ShowProgress`, `StatusVisible` and `HideProgressAfter`, which the Activity button ignores.
 
 ## Marketing videos

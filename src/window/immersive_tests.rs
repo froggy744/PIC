@@ -923,16 +923,58 @@ fn compact_and_full_sidebar_share_one_moving_edge() {
     assert!(!dock.is_visible() && column.get_visible());
 
     // Window buttons on the left lift the content header over the rail. It
-    // may only do so once the rail has arrived, so nothing moves up or down.
+    // may only do so once the rail has arrived, so nothing moves up or down,
+    // the search field glides on through it, and the rail brings no title of
+    // its own to where the buttons are.
     let settings = gtk::Settings::default().unwrap();
     let decoration = settings.gtk_decoration_layout();
-    settings.set_gtk_decoration_layout(Some("close:"));
+    settings.set_gtk_decoration_layout(Some("close,minimize,maximize:"));
+    sample_photo_edge(&window, &split, "left-start", Duration::from_millis(300));
+    let pill = descendants(&root)
+        .into_iter()
+        .find(|widget| widget.has_css_class("search-status-area"))
+        .unwrap();
+    let pill_steps = Rc::new(RefCell::new(Vec::<(i32, bool)>::new()));
+    // After the paint: what is on screen, not a layout still to come.
+    let clock = window.frame_clock().unwrap();
+    let painted = clock.connect_after_paint({
+        let (steps, window, dock) = (pill_steps.clone(), window.clone(), dock.clone());
+        move |_| {
+            let x = pill.compute_bounds(&window).unwrap().center().x();
+            let rail_title = descendants(dock.upcast_ref())
+                .iter()
+                .any(|widget| widget.has_css_class("brand-heading") && widget.is_visible());
+            steps.borrow_mut().push((x.round() as i32, rail_title));
+        }
+    });
+    let check_pill = |what: &str| {
+        let steps = pill_steps.take();
+        assert!(
+            steps.iter().all(|step| !step.1),
+            "{what}: a title in the rail"
+        );
+        let xs: Vec<i32> = steps.iter().map(|step| step.0).collect();
+        let (first, last) = (xs[0], *xs.last().unwrap());
+        assert!((first - last).abs() > 40, "{what}: {xs:?}");
+        assert!(
+            xs.windows(2)
+                .all(|pair| (pair[1] - pair[0]) * (last - first).signum() >= -1),
+            "{what}: the search field must not turn back: {xs:?}"
+        );
+        // The header changes hands at the slow end of the spring.
+        let near = |x: i32, end: i32| (x - end).abs() <= 3;
+        let slow_end = xs.iter().rev().find(|x| **x != last).unwrap();
+        assert!(near(*slow_end, last), "{what}: jumps at the end: {xs:?}");
+    };
     button_with_tooltip(&root, to_compact).emit_clicked();
     let edges = sample_photo_edge(&window, &split, "left-to-compact", run);
     glides(&edges, "full to compact, buttons left");
+    check_pill("full to compact");
     button_with_tooltip(&root, "Show full sidebar").emit_clicked();
     let edges = sample_photo_edge(&window, &split, "left-to-full", run);
     glides(&edges, "compact to full, buttons left");
+    check_pill("compact to full");
+    clock.disconnect(painted);
     settings.set_gtk_decoration_layout(decoration.as_deref());
 
     // A hidden sidebar has nothing to trade with: the rail slides in alone.

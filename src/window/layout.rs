@@ -2218,8 +2218,15 @@
         compact_right_toggle.connect_clicked(move |_| expand(true));
     }
     right_header.pack_start(&compact_right_toggle);
-    sidebar_row::fade_in_when_shown(&compact_right_toggle);
-    sidebar_widgets.set_switch_to_normal_button(compact_right_toggle);
+    // With the window buttons on the left it takes the place of the full
+    // sidebar's own switch button.
+    let corner_held = Rc::new(Cell::new(false));
+    sidebar_row::fade_in_when_shown(&compact_right_toggle, {
+        let corner_held = corner_held.clone();
+        move || corner_held.get()
+    });
+    // Fills the header's title space; the search pill sits centred in it.
+    let search_area = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 
     let show_sidebar = gtk::Button::from_icon_name("sidebar-show-symbolic");
     show_sidebar.set_tooltip_text(Some("Show sidebar"));
@@ -2229,7 +2236,7 @@
     // Clicking it leaves the keyboard with the photos.
     show_sidebar.set_focus_on_click(false);
     show_sidebar.set_visible(false);
-    sidebar_row::fade_in_when_shown(&show_sidebar);
+    sidebar_row::fade_in_when_shown(&show_sidebar, || false);
     let widgets_for_show = sidebar_widgets.clone();
     let sidebar_layout_settle_for_show = sidebar_layout_settle.clone();
     let sidebar_hover_layout_freeze_for_pin = sidebar_hover_layout_freeze.clone();
@@ -2282,6 +2289,9 @@
         let compact_button = compact_button.clone();
         let right_column = right_column.clone();
         let layout_frame = layout_frame.clone();
+        let layout_row = layout_row.clone();
+        let compact_heading = compact_heading.clone();
+        let search_area = search_area.clone();
         let mode = window_controls_mode.clone();
         // Weak: the adapter itself holds this closure as its controls sync.
         let widgets = Rc::downgrade(&sidebar_widgets);
@@ -2323,10 +2333,30 @@
                 layout_frame.remove(&right_header);
                 right_column.prepend(&right_header);
             }
-            show_sidebar.set_visible(
-                widgets
-                    .upgrade()
-                    .is_some_and(|widgets| widgets.scene().chrome.show_button),
+            let Some(now) = widgets.upgrade().map(|widgets| widgets.scene()) else {
+                return;
+            };
+            show_sidebar.set_visible(now.chrome.show_button);
+            // The rail shows this header only while it trades places with the
+            // full sidebar; its title would then flash where the window
+            // buttons are. The immersive overlay keeps it.
+            let windowed = now.placement == sidebar_presentation::SidebarPlacement::Split;
+            compact_heading.set_visible(!(windowed && start_controls));
+            // The full sidebar's own switch button holds this spot until the
+            // header spans the rail.
+            corner_held.set(windowed && start_controls);
+            compact_right_toggle.set_visible(
+                now.layout.switch_to_normal_button && (spans || !corner_held.get()),
+            );
+            // The header bars' start boxes: the window buttons and the switch.
+            let corner = compact_button
+                .parent()
+                .zip(compact_right_toggle.parent())
+                .filter(|_| corner_held.get());
+            layout_row.hold_corner(
+                corner
+                    .as_ref()
+                    .map(|(full, spanning)| (full, spanning, search_area.upcast_ref())),
             );
             // Native start title buttons only exist while traffic lights are
             // off; the traffic-light box replaces them wherever they live.
@@ -2399,12 +2429,11 @@
     search.set_size_request(180, -1);
     search.add_css_class("unified-search-entry");
     search_entry_slot.replace(Some(search.clone()));
-    // `search_area` fills the header's title space so the status row can
+    // `search_area` (above) fills the header's title space so the status row can
     // measure how much room the header has. The themed pill inside it sits
     // centred at its natural width (the entry's 40 characters), so idle
     // Search stays compact and the status revealer widens it, animated,
     // around the centre when a notification appears.
-    let search_area = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     search_area.set_valign(gtk::Align::Center);
     search_area.set_hexpand(true);
     let search_pill = gtk::Box::new(gtk::Orientation::Horizontal, 0);

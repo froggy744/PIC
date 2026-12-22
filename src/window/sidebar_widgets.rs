@@ -72,7 +72,6 @@ pub(super) struct SidebarWidgets {
     parts: SidebarWidgetParts,
     cells: SidebarCells,
     connection: Rc<RefCell<rusqlite::Connection>>,
-    switch_to_normal_button: RefCell<Option<gtk::Button>>,
     hover_strip: RefCell<Option<gtk::Box>>,
     controls_sync: RefCell<Option<Rc<dyn Fn()>>>,
     immersive_host: RefCell<Option<ImmersiveHost>>,
@@ -80,8 +79,8 @@ pub(super) struct SidebarWidgets {
     peek_hook: RefCell<Option<Rc<dyn Fn()>>>,
     pending: RefCell<std::collections::VecDeque<SidebarEvent>>,
     applying: Cell<bool>,
-    /// The full sidebar's scene while it is still on its way out to the rail:
-    /// the headers keep serving it until the rail has arrived.
+    /// The previous scene while the rail is still on its way: the headers
+    /// keep serving it until the motion has ended.
     header_scene: Cell<Option<SidebarScene>>,
 }
 
@@ -114,7 +113,6 @@ impl SidebarWidgets {
             parts,
             cells,
             connection,
-            switch_to_normal_button: RefCell::new(None),
             hover_strip: RefCell::new(None),
             controls_sync: RefCell::new(None),
             immersive_host: RefCell::new(None),
@@ -154,7 +152,8 @@ impl SidebarWidgets {
 
     /// The scene the headers and window controls serve. It follows
     /// [`Self::scene`], except while the full sidebar is still leaving for the
-    /// compact rail: moving the headers then would make both pages jump.
+    /// compact rail, or the rail is sliding away alone: moving the headers
+    /// then would make them jump.
     pub(super) fn header_scene(&self) -> SidebarScene {
         self.header_scene.get().unwrap_or_else(|| self.scene())
     }
@@ -173,11 +172,6 @@ impl SidebarWidgets {
     fn set_full_page_visible(&self, visible: bool) {
         self.parts.column.set_visible(visible);
         self.parts.sidebar.set_visible(visible);
-    }
-
-    pub(super) fn set_switch_to_normal_button(&self, button: gtk::Button) {
-        button.set_visible(self.scene().layout.switch_to_normal_button);
-        self.switch_to_normal_button.replace(Some(button));
     }
 
     pub(super) fn set_hover_strip(&self, strip: gtk::Box) {
@@ -367,9 +361,6 @@ impl SidebarWidgets {
             self.apply_windowed(&scene, last.as_ref());
         }
 
-        if let Some(button) = self.switch_to_normal_button.borrow().as_ref() {
-            button.set_visible(scene.layout.switch_to_normal_button);
-        }
         self.last.replace(Some(scene));
         let sync = self.controls_sync.borrow().clone();
         if let Some(sync) = sync {
@@ -411,8 +402,10 @@ impl SidebarWidgets {
             } else {
                 RailMotion::Slide
             };
-            self.header_scene
-                .set(last.copied().filter(|_| scene.layout.compact_dock));
+            // Keep the headers as they are until the rail has arrived, or,
+            // when it slides alone, until it has left.
+            let hold = scene.layout.compact_dock == (motion == RailMotion::Swap);
+            self.header_scene.set(last.copied().filter(|_| hold));
             parts.row.show_rail(scene.layout.compact_dock, motion);
         }
         if changed(|s| s.layout.resize_handle) {

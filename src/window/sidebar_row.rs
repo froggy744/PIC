@@ -11,7 +11,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 
 use adw::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{glib, graphene};
+use gtk::{gdk, glib, graphene};
 use gtk4 as gtk;
 use libadwaita as adw;
 
@@ -36,6 +36,17 @@ fn page_opacities(progress: f64) -> (f64, f64) {
     (arrive(1.0 - progress), arrive(progress))
 }
 
+/// The window's top-left corner while its buttons sit on the left.
+struct HeldCorner {
+    buttons: gtk::Widget,
+    /// The same buttons, painted at full strength.
+    still: gtk::WidgetPaintable,
+    /// The same group in the content header while that spans the rail.
+    spanning_buttons: gtk::Widget,
+    /// Fills the content header beside its own start buttons.
+    header_fill: gtk::Widget,
+}
+
 mod imp {
     use super::*;
 
@@ -49,6 +60,11 @@ mod imp {
         pub(super) full_page: OnceCell<gtk::WidgetPaintable>,
         pub(super) animation: OnceCell<adw::SpringAnimation>,
         pub(super) settled: RefCell<Option<Box<dyn Fn()>>>,
+        /// See [`super::SidebarRow::hold_corner`].
+        pub(super) corner: RefCell<Option<HeldCorner>>,
+        /// The corner as last on screen, and for how many more frames to
+        /// paint it: a page that was hidden has no picture of itself yet.
+        pub(super) corner_before: RefCell<Option<(gdk::Paintable, u8)>>,
         /// Share of the rail's width in the layout, 0..1.
         pub(super) progress: Cell<f64>,
         pub(super) shown: Cell<bool>,
@@ -74,7 +90,7 @@ mod imp {
     }
 
     impl SidebarRow {
-        fn rail_width(&self) -> i32 {
+        pub(super) fn rail_width(&self) -> i32 {
             let rail = self.rail.get().expect("built");
             if rail.get_visible() {
                 rail.measure(gtk::Orientation::Horizontal, -1).0
@@ -159,13 +175,30 @@ mod imp {
                 height,
             ));
             let page = self.full_page.get().expect("built");
-            if full > 0.0 {
-                snapshot.push_opacity(full);
+            let corner = self.corner.borrow();
+            let corner = corner.as_ref().and_then(|corner| {
+                let bounds = corner.buttons.compute_bounds(&page.widget()?)?;
+                Some((corner, bounds))
+            });
+            let paint_page = |area: graphene::Rect| {
+                snapshot.push_clip(&area);
                 page.snapshot(
                     snapshot,
                     f64::from(page.intrinsic_width()),
                     f64::from(height),
                 );
+                snapshot.pop();
+            };
+            if full > 0.0 {
+                snapshot.push_opacity(full);
+                if let Some((_, held)) = &corner {
+                    // Around the held buttons, which are painted below.
+                    let (right, bottom) = (held.x() + held.width(), held.y() + held.height());
+                    paint_page(graphene::Rect::new(right, 0.0, width, bottom));
+                    paint_page(graphene::Rect::new(0.0, bottom, width, height));
+                } else {
+                    paint_page(graphene::Rect::new(0.0, 0.0, width, height));
+                }
                 snapshot.pop();
             }
             if compact > 0.0 {
@@ -174,6 +207,22 @@ mod imp {
                 snapshot.pop();
             }
             snapshot.pop();
+            // Above everything: the rail is narrower than the buttons.
+            if let Some((corner, held)) = &corner {
+                snapshot.save();
+                snapshot.translate(&held.top_left());
+                let (width, height) = (f64::from(held.width()), f64::from(held.height()));
+                match self.corner_before.take() {
+                    Some((before, frames)) => {
+                        before.snapshot(snapshot, width, height);
+                        if frames > 1 {
+                            self.corner_before.replace(Some((before, frames - 1)));
+                        }
+                    }
+                    None => corner.still.snapshot(snapshot, width, height),
+                }
+                snapshot.restore();
+            }
         }
     }
 }
@@ -227,6 +276,7 @@ impl SidebarRow {
         let target = adw::CallbackAnimationTarget::new(move |value| {
             if let Some(row) = weak.upgrade() {
                 row.imp().progress.set(value.clamp(0.0, 1.0));
+                row.glide_header_fill();
                 row.queue_resize();
             }
         });
@@ -254,6 +304,46 @@ impl SidebarRow {
         self.imp().band.get().expect("built").clone()
     }
 
+    /// Keep the window's top-left corner still while the pages trade places.
+    /// With the window buttons on the left, the content header spans the
+    /// window once the rail has arrived, with the same buttons in the same
+    /// spot. `buttons` is that group in the full sidebar's header and
+    /// `spanning_buttons` the one in the content header; `header_fill` is the content header's title, which glides to where the
+    /// spanning header will have it. `None`: the pages own the corner.
+    pub(super) fn hold_corner(&self, corner: Option<(&gtk::Widget, &gtk::Widget, &gtk::Widget)>) {
+        let imp = self.imp();
+        if let Some(old) = imp.corner.take() {
+            old.header_fill.set_margin_end(0);
+        }
+        imp.corner.replace(
+            corner.map(|(buttons, spanning_buttons, header_fill)| HeldCorner {
+                buttons: buttons.clone(),
+                still: gtk::WidgetPaintable::new(Some(buttons)),
+                spanning_buttons: spanning_buttons.clone(),
+                header_fill: header_fill.clone(),
+            }),
+        );
+        self.glide_header_fill();
+    }
+
+    /// The content header starts at the rail's edge now and at the window's
+    /// edge once it spans: it gains the rail's width at its start.
+    fn glide_header_fill(&self) {
+        let imp = self.imp();
+        let corner = imp.corner.borrow();
+        let Some(corner) = corner.as_ref() else {
+            return;
+        };
+        let gained = if imp.moving.get() && imp.motion.get() == RailMotion::Swap {
+            f64::from(imp.rail_width()) * imp.progress.get()
+        } else {
+            0.0
+        };
+        // Its content is centred in the header, so room kept free at its end
+        // moves it like the same room gained at the header's start.
+        corner.header_fill.set_margin_end(gained.round() as i32);
+    }
+
     /// Called after every rail change has arrived, animated or not.
     pub(super) fn set_settled_handler(&self, handler: impl Fn() + 'static) {
         self.imp().settled.replace(Some(Box::new(handler)));
@@ -267,7 +357,14 @@ impl SidebarRow {
             return;
         }
         imp.motion.set(motion);
-        imp.moving.set(true);
+        let was_moving = imp.moving.replace(true);
+        if !shown && !was_moving && motion == RailMotion::Swap {
+            let before = imp.corner.borrow().as_ref().map(|corner| {
+                let buttons = gtk::WidgetPaintable::new(Some(&corner.spanning_buttons));
+                (buttons.current_image(), 2)
+            });
+            imp.corner_before.replace(before);
+        }
         if motion == RailMotion::Swap {
             // The divider belongs to the moving edge until it arrives.
             self.add_css_class("sidebar-row-swapping");
@@ -307,7 +404,9 @@ impl SidebarRow {
     fn settle(&self) {
         let imp = self.imp();
         imp.moving.set(false);
+        imp.corner_before.take();
         self.remove_css_class("sidebar-row-swapping");
+        self.glide_header_fill();
         imp.rail.get().expect("built").set_visible(imp.shown.get());
         self.queue_resize();
         if let Some(handler) = imp.settled.borrow().as_ref() {
@@ -316,9 +415,10 @@ impl SidebarRow {
     }
 }
 
-/// Fade a header button in when it appears. A button that takes over from one
-/// inside the leaving sidebar is then never seen beside it.
-pub(super) fn fade_in_when_shown(button: &gtk::Button) {
+/// Fade a header button in when it appears, unless `at_once` says it takes
+/// over in the very same spot. A button that takes over from one inside the
+/// leaving sidebar is then never seen beside it.
+pub(super) fn fade_in_when_shown(button: &gtk::Button, at_once: impl Fn() -> bool + 'static) {
     let weak = button.downgrade();
     let target = adw::CallbackAnimationTarget::new(move |value| {
         if let Some(button) = weak.upgrade() {
@@ -328,7 +428,9 @@ pub(super) fn fade_in_when_shown(button: &gtk::Button) {
     let fade = adw::TimedAnimation::new(button, 0.0, 1.0, 250, target);
     fade.set_easing(adw::Easing::EaseInCubic);
     button.connect_visible_notify(move |button| {
-        if button.get_visible() {
+        if button.get_visible() && at_once() {
+            fade.skip();
+        } else if button.get_visible() {
             fade.play();
         } else {
             fade.reset();

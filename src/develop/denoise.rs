@@ -21,8 +21,14 @@ const TILE: usize = 32;
 const LUMA: f32 = 0.8;
 const COLOUR: f32 = 5.0;
 
-/// Reduce the noise of `pixels` by `amount` (0..=1). `false`: cancelled, and
-/// `pixels` are as they were.
+/// The colour noise every RAW photo loses without being asked, in the
+/// slider's units. It is relative to the noise measured in the photo, so a
+/// clean one hardly changes; brightness detail is left alone.
+const AUTOMATIC_COLOUR: f32 = 0.3;
+
+/// Reduce the noise of `pixels` by `amount` (0..=1), and their colour noise
+/// by at least [`AUTOMATIC_COLOUR`]. `false`: cancelled, and `pixels` are as
+/// they were.
 pub(super) fn denoise(
     pixels: &mut [[f32; 3]],
     width: usize,
@@ -30,6 +36,7 @@ pub(super) fn denoise(
     amount: f32,
     cancelled: &dyn Fn() -> bool,
 ) -> bool {
+    let colour = amount.max(AUTOMATIC_COLOUR) * COLOUR;
     let height = pixels.len() / width.max(1);
     if width < 2 * TILE || height < 2 * TILE {
         return true;
@@ -47,8 +54,8 @@ pub(super) fn denoise(
     };
     let (Some(luma), Some(red), Some(blue)) = (
         shrunk(&|[r, g, b]| (r + 2.0 * g + b) * 0.25, amount * LUMA),
-        shrunk(&|[r, g, _]| r - g, amount * COLOUR),
-        shrunk(&|[_, g, b]| b - g, amount * COLOUR),
+        shrunk(&|[r, g, _]| r - g, colour),
+        shrunk(&|[_, g, b]| b - g, colour),
     ) else {
         return false;
     };
@@ -280,5 +287,25 @@ mod tests {
         let mut after = before.clone();
         assert!(!denoise(&mut after, WIDTH, NEUTRAL, 0.4, &|| true));
         assert_eq!(after, before);
+    }
+
+    #[test]
+    fn without_a_setting_only_colour_noise_goes() {
+        let before = noisy();
+        let mut after = before.clone();
+        assert!(denoise(&mut after, WIDTH, NEUTRAL, 0.0, &|| false));
+        let difference = |p: &[f32; 3]| p[0] / 0.5 - p[1];
+        let (was, now) = (
+            spread(&before, 136..248, difference).1,
+            spread(&after, 136..248, difference).1,
+        );
+        assert!(now < was * 0.5, "colour noise {was} -> {now}");
+        let brightness = |p: &[f32; 3]| {
+            let [r, g, b] = [0, 1, 2].map(|c| (p[c] / NEUTRAL[c] + OFFSET).sqrt());
+            (r + 2.0 * g + b) * 0.25
+        };
+        for (was, now) in before.iter().zip(&after) {
+            assert!((brightness(was) - brightness(now)).abs() < 1e-4);
+        }
     }
 }

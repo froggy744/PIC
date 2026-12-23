@@ -37,7 +37,8 @@ pub(crate) struct CameraImage {
     pub(super) summary: Vec<[f32; 3]>,
     /// ISO the photo was taken at; [`BASE_ISO`] when the file has none.
     pub(super) iso: f32,
-    /// The RAW noise reduction in `pixels`, 0 = none.
+    /// The RAW noise reduction in `pixels`; 0 = none beyond the automatic
+    /// colour noise reduction ([`CameraImage::clean_colour`]).
     pub(crate) noise: f32,
     /// Built on first use ([`CameraImage::area_map`]).
     pub(super) area: std::sync::OnceLock<AreaMap>,
@@ -113,6 +114,23 @@ impl CameraImage {
             noise,
             area: Default::default(),
         })
+    }
+
+    /// This frame without its colour noise: what a photo with no
+    /// RAW noise reduction of its own shows.
+    pub(super) fn clean_colour(mut self, cancelled: &dyn Fn() -> bool) -> Result<Self> {
+        let started = std::time::Instant::now();
+        let (width, neutral) = (self.width as usize, self.as_shot_neutral);
+        if !super::denoise::denoise(&mut self.pixels, width, neutral, 0.0, cancelled) {
+            bail!("cancelled at develop_colour_noise");
+        }
+        if trace() {
+            eprintln!(
+                "PIC_DECODE stage=develop_colour_noise elapsed_ms={:.3}",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        Ok(self)
     }
 
     pub(super) fn bytes(&self) -> usize {

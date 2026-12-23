@@ -149,8 +149,10 @@ pub(crate) fn camera_image_for(
     camera_frame(path, settings.noise, DevelopIntent::Foreground, cancelled)
 }
 
-/// The frame with `noise` reduction for `intent`. A cleaned frame is made
-/// from the plain one, so moving the slider does not demosaic again.
+/// The frame with `noise` reduction for `intent`; with none, colour noise
+/// still goes ([`CameraImage::clean_colour`]). The slider's frames are made
+/// from the uncleaned one, kept beside them, so moving it does not demosaic
+/// again.
 fn camera_frame(
     path: &std::path::Path,
     noise: f32,
@@ -158,40 +160,42 @@ fn camera_frame(
     cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<std::sync::Arc<sensor::CameraImage>> {
     let key = cache::DevelopKey::for_file(path, DevelopSize::Full, None)?;
-    if noise > 0.0 {
-        return cache::get_or_develop(
-            key.with_noise(noise),
-            intent,
-            || camera_frame(path, 0.0, intent, cancelled)?.cleaned(noise, cancelled),
-            cancelled,
-        );
+    let develop = || {
+        if noise <= 0.0 {
+            // Cleaned in place: viewing a photo never holds two frames.
+            return sensor_frame(path, cancelled)?.clean_colour(cancelled);
+        }
+        let uncleaned = || sensor_frame(path, cancelled);
+        cache::get_or_develop(key.uncleaned(), intent, uncleaned, cancelled)?
+            .cleaned(noise, cancelled)
+    };
+    cache::get_or_develop(key.with_noise(noise.max(0.0)), intent, develop, cancelled)
+}
+
+/// Read and demosaic a RAW file; no noise reduction.
+fn sensor_frame(
+    path: &std::path::Path,
+    cancelled: &dyn Fn() -> bool,
+) -> anyhow::Result<sensor::CameraImage> {
+    let source = raw_source(path)?;
+    let (raw, iso) =
+        crate::thumbnail::rawler_decode(&path.to_string_lossy(), "scene2_sensor", || {
+            let decoder = rawler::get_decoder(&source)?;
+            let params = rawler::decoders::RawDecodeParams::default();
+            let raw = decoder.raw_image(&source, &params, false)?;
+            // Missing or damaged metadata must not lose the photo.
+            let iso = decoder.raw_metadata(&source, &params).ok().and_then(|m| {
+                let short = m.exif.iso_speed_ratings.map(u32::from);
+                // 65535 means "see the 32-bit value".
+                short.filter(|v| *v < 65535).or(m.exif.iso_speed).or(short)
+            });
+            Ok((raw, iso))
+        })?;
+    let mut camera = sensor::develop_camera(raw, cancelled)?;
+    if let Some(iso) = iso.filter(|iso| *iso > 0) {
+        camera.iso = iso as f32;
     }
-    cache::get_or_develop(
-        key,
-        intent,
-        || {
-            let source = raw_source(path)?;
-            let (raw, iso) =
-                crate::thumbnail::rawler_decode(&path.to_string_lossy(), "scene2_sensor", || {
-                    let decoder = rawler::get_decoder(&source)?;
-                    let params = rawler::decoders::RawDecodeParams::default();
-                    let raw = decoder.raw_image(&source, &params, false)?;
-                    // Missing or damaged metadata must not lose the photo.
-                    let iso = decoder.raw_metadata(&source, &params).ok().and_then(|m| {
-                        let short = m.exif.iso_speed_ratings.map(u32::from);
-                        // 65535 means "see the 32-bit value".
-                        short.filter(|v| *v < 65535).or(m.exif.iso_speed).or(short)
-                    });
-                    Ok((raw, iso))
-                })?;
-            let mut camera = sensor::develop_camera(raw, cancelled)?;
-            if let Some(iso) = iso.filter(|iso| *iso > 0) {
-                camera.iso = iso as f32;
-            }
-            Ok(camera)
-        },
-        cancelled,
-    )
+    Ok(camera)
 }
 
 #[cfg(test)]

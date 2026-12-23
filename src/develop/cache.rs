@@ -27,7 +27,7 @@ use super::{DevelopIntent, DevelopSize};
 /// so a photo has one frame; a larger frame is kept alone (see `insert`).
 pub(super) const BUDGET_BYTES: usize = 384 * 1024 * 1024;
 
-/// A photo's cleaned frame and the plain one it was made from may stay
+/// A photo's cleaned frame and the uncleaned one it was made from may stay
 /// together up to this size (two 24-26 MP frames), so moving the RAW noise
 /// slider does not demosaic again. Larger pairs keep only the newest.
 const PAIR_BYTES: usize = 640 * 1024 * 1024;
@@ -46,6 +46,10 @@ pub(super) fn version() -> String {
     format!("{DECODER_VERSION}/{SENSOR_STAGES_VERSION}")
 }
 
+/// The frame before any noise reduction, the automatic one included: what
+/// the RAW noise slider starts from. (The bits of a NaN: never a setting.)
+const UNCLEANED: u32 = u32::MAX;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct DevelopKey {
     path: PathBuf,
@@ -57,7 +61,7 @@ pub(super) struct DevelopKey {
     /// `None`: the file's own calibration (covered by the file fingerprint).
     /// `Some`: an explicit profile chosen instead of it.
     profile: Option<ProfileId>,
-    /// The bits of `Scene2Settings::noise`; 0 for the plain frame.
+    /// The bits of `Scene2Settings::noise`, or [`UNCLEANED`].
     noise: u32,
 }
 
@@ -118,6 +122,14 @@ impl DevelopKey {
     pub(super) fn with_noise(&self, noise: f32) -> Self {
         Self {
             noise: noise.to_bits(),
+            ..self.clone()
+        }
+    }
+
+    /// The key of this photo's frame before any noise reduction.
+    pub(super) fn uncleaned(&self) -> Self {
+        Self {
+            noise: UNCLEANED,
             ..self.clone()
         }
     }
@@ -203,7 +215,7 @@ impl DevelopCache {
             .iter()
             .rposition(|e| {
                 e.key.same_photo(&key)
-                    && (e.key.noise == 0) != (key.noise == 0)
+                    && (e.key.noise == UNCLEANED) != (key.noise == UNCLEANED)
                     && e.image.bytes() + image.bytes() <= PAIR_BYTES
             })
             .map(|at| self.entries.remove(at));
@@ -474,7 +486,7 @@ mod tests {
             develops.set(develops.get() + 1);
             Ok(frame(10))
         };
-        let plain = key("photo.nef");
+        let plain = key("photo.nef").uncleaned();
         viewing(&cache, key("other.nef"), develop).unwrap();
         viewing(&cache, plain.clone(), develop).unwrap();
         viewing(&cache, plain.with_noise(0.4), develop).unwrap();

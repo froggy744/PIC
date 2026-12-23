@@ -1728,6 +1728,10 @@ impl LiveGpuCanvas {
                 width.round().max(1.0) as i32,
                 height.round().max(1.0) as i32,
             );
+            // GTK keeps the measured size of a hidden widget (the CPU is
+            // drawing) when its size request changes, and showing it again
+            // would lay it out at the old size.
+            self.area.queue_resize();
         } else {
             self.area.set_margin_start(scroll_x.round() as i32);
             self.area.set_margin_top(scroll_y.round() as i32);
@@ -7355,6 +7359,52 @@ mod tests {
             wait_for_frame_after(before_redraw),
             "a redraw presented a GL texture without rendering into it"
         );
+        window.close();
+    }
+
+    /// The CPU draws Auto Brightness and the like, with this canvas hidden.
+    /// A window enlarged meanwhile left the next drag's frame cut off at the
+    /// canvas's old size.
+    #[test]
+    #[ignore = "requires a GTK display + OpenGL; run under xvfb-run"]
+    fn a_canvas_resized_while_hidden_comes_back_at_the_new_size() {
+        gtk::init().expect("GTK initialization");
+        let window = gtk::Window::new();
+        window.set_default_size(400, 300);
+        let canvas = LiveGpuCanvas::new();
+        let layer = gtk::Overlay::new();
+        layer.set_child(Some(&gtk::Picture::new()));
+        layer.add_overlay(&canvas.widget());
+        window.set_child(Some(&layer));
+        window.present();
+        let context = glib::MainContext::default();
+        let size_after_layout = || {
+            let until = Instant::now() + std::time::Duration::from_millis(300);
+            while Instant::now() < until {
+                while context.pending() {
+                    context.iteration(false);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            (canvas.widget().width(), canvas.widget().height())
+        };
+        let recipe = EditRecipe::default();
+        canvas.set_source(
+            "test://hidden-resize",
+            0,
+            &recipe,
+            2,
+            2,
+            glib::Bytes::from_owned(vec![255u8; 16]),
+        );
+        canvas.set_view(0.0, 0.0, 100.0, 80.0, 1.0, 0.0, 0.0);
+        assert_eq!(size_after_layout(), (100, 80));
+        canvas.hide();
+        size_after_layout();
+        canvas.set_view(0.0, 0.0, 300.0, 200.0, 1.0, 0.0, 0.0);
+        size_after_layout();
+        canvas.set_recipe(&recipe);
+        assert_eq!(size_after_layout(), (300, 200));
         window.close();
     }
 

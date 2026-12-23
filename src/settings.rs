@@ -8,6 +8,8 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 use rusqlite::Connection;
 
+use crate::delete_setting::Place;
+
 mod database;
 mod honeycomb;
 pub(crate) mod library_manager;
@@ -667,6 +669,26 @@ fn sidebar_page(
     scroll_page(content)
 }
 
+/// A switch for whether Delete may remove photos kept in `place`.
+fn delete_row(
+    list: &gtk::ListBox,
+    connection: &Rc<RefCell<Connection>>,
+    place: Place,
+    title: &str,
+    subtitle: &str,
+) {
+    let toggle = gtk::Switch::new();
+    toggle.set_valign(gtk::Align::Center);
+    toggle.set_active(place.delete_allowed(&connection.borrow()));
+    let connection = connection.clone();
+    toggle.connect_active_notify(move |toggle| {
+        if let Err(error) = place.allow_delete(&connection.borrow(), toggle.is_active()) {
+            eprintln!("Could not save the delete setting: {error}");
+        }
+    });
+    append_row(list, title, Some(subtitle), Some(toggle.upcast_ref()));
+}
+
 fn folders_page(
     connection: Rc<RefCell<Connection>>,
     folder_watch_changed: Rc<dyn Fn()>,
@@ -698,6 +720,21 @@ fn folders_page(
         "Automatic folder watching",
         Some("Detect changes automatically in folders marked for watching."),
         Some(automatic.upcast_ref()),
+    );
+    delete_row(
+        &options,
+        &connection,
+        Place::Computer,
+        "Delete photos on this computer",
+        "Deleted photos go to the system Trash.",
+    );
+    #[cfg(target_os = "linux")]
+    delete_row(
+        &options,
+        &connection,
+        Place::Network,
+        "Delete photos on network drives (NFS/SMB)",
+        "Network drives have no Trash: deleted photos are erased for good. PIC asks first.",
     );
     content.append(&options);
 

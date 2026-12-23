@@ -20,6 +20,13 @@ unsafe extern "C" {
         cap: usize,
     ) -> c_int;
     fn pic_nfs_scan_close();
+    fn pic_nfs_delete(
+        host: *const c_char,
+        export_path: *const c_char,
+        relative: *const c_char,
+        error: *mut c_char,
+        cap: usize,
+    ) -> c_int;
     fn pic_nfs_exports(
         host: *const c_char,
         cb: Callback,
@@ -581,6 +588,29 @@ mod tests {
             None
         );
     }
+}
+
+/// Erase one regular file.
+pub fn delete(uri: &str) -> anyhow::Result<()> {
+    let (host, path) = parsed(uri)?;
+    let (export, relative) = resolve(&host, &path)?;
+    let (host, export, relative) = (
+        CString::new(host)?,
+        CString::new(export)?,
+        CString::new(relative)?,
+    );
+    let mut error = [0 as c_char; 512];
+    let status = unsafe {
+        pic_nfs_delete(
+            host.as_ptr(),
+            export.as_ptr(),
+            relative.as_ptr(),
+            error.as_mut_ptr(),
+            error.len(),
+        )
+    };
+    anyhow::ensure!(status == 0, "{}", err(&error));
+    Ok(())
 }
 
 pub fn stat(uri: &str) -> anyhow::Result<crate::network_shares::Metadata> {

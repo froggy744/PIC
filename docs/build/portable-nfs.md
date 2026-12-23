@@ -1,7 +1,9 @@
 # Direct portable NFS
 
-PIC uses libnfs directly from the application process for read-only NFS
-discovery, directory listing, stat, reads, and range reads. It does not use
+PIC uses libnfs directly from the application process for NFS discovery,
+directory listing, stat, reads, and range reads. The only write is erasing a
+photo, once the user turns on Delete for network drives in Settings > Folders.
+It does not use
 GVfs, kernel mounts, FUSE, a privileged helper, `/usr/local/libexec`, or Linux
 capabilities.
 

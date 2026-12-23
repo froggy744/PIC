@@ -1,4 +1,5 @@
-//! Direct, read-only userspace SMB + NFS. No GIO mount or kernel mounts.
+//! Direct userspace SMB + NFS. No GIO mount or kernel mounts. Read-only but
+//! for [`delete`], which the user must first allow in Settings.
 use anyhow::{Context, Result};
 use gio::prelude::*;
 use glib::variant::ToVariant;
@@ -115,6 +116,19 @@ pub fn visit_scan(uri: &str, visitor: &mut dyn FnMut(ScanEntry) -> bool) -> Resu
 #[cfg(test)]
 mod scan_callback_tests {
     use super::*;
+    #[test]
+    fn a_refused_delete_is_told_in_plain_words() {
+        let told = |error| delete_refused(error).unwrap_or("as it is");
+        assert!(told("smbc_unlink: Permission denied (errno=13)").contains("does not let PIC"));
+        assert!(
+            told("nfs_unlink: NFS: REMOVE failed with NFS3ERR_ROFS(-30)").contains("read-only")
+        );
+        assert!(told("nfs_lstat64: NFS4ERR_NOENT").contains("no longer"));
+        assert_eq!(
+            told("smbc_unlink: Connection timed out (errno=110)"),
+            "as it is"
+        );
+    }
     #[test]
     fn streaming_callback_preserves_attributes_and_honors_stop() {
         let mut records = Vec::new();
@@ -256,6 +270,43 @@ pub fn stat(uri: &str) -> Result<Metadata> {
         return crate::private_smb::stat(&routed);
     }
     anyhow::bail!("Not a direct SMB/NFS URI: {uri}")
+}
+
+/// Erase one photo from its share for good. Blocks on the network.
+pub fn delete(uri: &str) -> Result<()> {
+    let routed = resolved_uri(uri);
+    anyhow::ensure!(
+        crate::image_format::supported(std::path::Path::new(&crate::source::filename(uri))),
+        "Not a photo"
+    );
+    let result = if uri.starts_with("nfs://") {
+        crate::private_nfs::delete(&routed)
+    } else if uri.starts_with("smb://") {
+        crate::private_smb::delete(&routed)
+    } else {
+        anyhow::bail!("Not a direct SMB/NFS URI: {uri}")
+    };
+    result.map_err(|error| match delete_refused(&format!("{error:#}")) {
+        Some(reason) => anyhow::anyhow!(reason),
+        None => error,
+    })
+}
+
+/// Plain words for the client errors a delete commonly ends in.
+fn delete_refused(error: &str) -> Option<&'static str> {
+    let has = |texts: &[&str]| texts.iter().any(|text| error.contains(text));
+    if error.starts_with("NFS session failed") {
+        return None;
+    }
+    if has(&["ERR_ROFS", "Read-only file system"]) {
+        Some("the network drive is read-only")
+    } else if has(&["ERR_ACCES", "ERR_PERM", "ermission denied", "not permitted"]) {
+        Some("the network drive does not let PIC delete here (read-only, or no permission)")
+    } else if has(&["ERR_NOENT", "No such file"]) {
+        Some("the file is no longer on the network drive")
+    } else {
+        None
+    }
 }
 
 static LOCAL_ADDRESSES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();

@@ -1,3 +1,4 @@
+use crate::delete_setting::Place;
 use gio::prelude::{AppInfoExt, SettingsExt};
 
 thread_local! {
@@ -951,10 +952,18 @@ fn show_photo_context_menu(
     delete.add_css_class("destructive-action");
     #[cfg(target_os = "linux")]
     if crate::network_shares::private(&photo.path()) {
-        for action in [&rename, &file_manager, &delete] {
+        for action in [&rename, &file_manager] {
             action.set_sensitive(false);
             action.set_tooltip_text(Some("Read-only network share"));
         }
+    }
+    let place = Place::of(&photo.path());
+    if !place.delete_allowed(&context.connection.borrow()) {
+        delete.set_sensitive(false);
+        delete.set_tooltip_text(Some(match place {
+            Place::Computer => "Off for this computer. Turn it on in Settings > Folders",
+            Place::Network => "Off for network drives. Turn it on in Settings > Folders",
+        }));
     }
 
     let edit_context = context.clone();
@@ -1798,17 +1807,13 @@ fn show_delete_confirmation(
 ) {
     // The selection always contains the clicked photo (selected_photo_ids
     // falls back to it), so the single-photo heading can stay personalized.
-    let single = selection.len() <= 1;
-    let heading = if single {
-        format!("Move “{}” to Trash?", photo.filename())
-    } else {
-        format!("Move {} photos to Trash?", selection.len())
-    };
-    let body = if single {
-        "The photo will be removed from the library and moved to the system Trash."
-    } else {
-        "The photos will be removed from the library and moved to the system Trash."
-    };
+    let DeletePlan {
+        to_trash,
+        erase,
+        kept,
+    } = plan_delete(&context.connection.borrow(), &selection);
+    let (heading, body, button) =
+        delete_question(&photo.filename(), to_trash.len(), erase.len(), kept);
     let dialog = adw::AlertDialog::builder()
         .heading(heading)
         .body(body)
@@ -1816,17 +1821,171 @@ fn show_delete_confirmation(
         .default_response("cancel")
         .build();
     dialog.add_response("cancel", "Cancel");
-    dialog.add_response("delete", "Move to Trash");
+    dialog.add_response("delete", button);
     dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
 
     let parent_for_response = parent.clone();
     dialog.connect_response(Some("delete"), move |_, _| {
-        if let Err((heading, message)) = trash_photos(&context, &selection) {
-            show_error(&parent_for_response, &heading, &message);
+        if !to_trash.is_empty() {
+            if let Err((heading, message)) = trash_photos(&context, &to_trash) {
+                show_error(&parent_for_response, &heading, &message);
+            }
+        }
+        if !erase.is_empty() {
+            erase_photos(&parent_for_response, context.clone(), erase.clone());
         }
     });
     dialog.present(Some(parent));
 }
+
+/// What Delete does with each selected photo.
+struct DeletePlan {
+    to_trash: Vec<i64>,
+    /// On a network share, with their paths: erased for good.
+    erase: Vec<(i64, String)>,
+    /// How many stay because Settings turned Delete off where they are.
+    kept: usize,
+}
+
+fn plan_delete(connection: &Connection, selection: &[i64]) -> DeletePlan {
+    let mut plan = DeletePlan {
+        to_trash: Vec::new(),
+        erase: Vec::new(),
+        kept: 0,
+    };
+    for &id in selection {
+        // `trash_photos` reports a photo that cannot be looked up.
+        let Ok(Some(photo)) = db::photo(connection, id) else {
+            plan.to_trash.push(id);
+            continue;
+        };
+        let place = Place::of(&photo.path);
+        match place {
+            _ if !place.delete_allowed(connection) => plan.kept += 1,
+            Place::Computer => plan.to_trash.push(id),
+            Place::Network => plan.erase.push((id, photo.path)),
+        }
+    }
+    plan
+}
+
+/// The heading, body and button that ask before `trash` photos go to the
+/// Trash and `erase` photos are erased, while `kept` selected ones stay.
+/// `name` is the clicked photo's.
+fn delete_question(
+    name: &str,
+    trash: usize,
+    erase: usize,
+    kept: usize,
+) -> (String, String, &'static str) {
+    let photos = |count: usize| match count {
+        1 => "1 photo".to_owned(),
+        count => format!("{count} photos"),
+    };
+    let what = match trash + erase {
+        1 => format!("“{name}”"),
+        count => photos(count),
+    };
+    let (heading, mut body, button) = match (trash, erase) {
+        (_, 0) => {
+            let body = if trash == 1 {
+                "The photo will be removed from the library and moved to the system Trash."
+            } else {
+                "The photos will be removed from the library and moved to the system Trash."
+            };
+            (
+                format!("Move {what} to Trash?"),
+                body.to_owned(),
+                "Move to Trash",
+            )
+        }
+        (0, _) => {
+            let (these, them) = if erase == 1 {
+                ("This photo is", "It")
+            } else {
+                ("These photos are", "They")
+            };
+            (
+                format!("Delete {what} for good?"),
+                format!(
+                    "{these} on a network drive, which has no Trash. {them} will be \
+                     erased from the drive and cannot be put back."
+                ),
+                "Delete for Good",
+            )
+        }
+        _ => (
+            format!("Delete {what}?"),
+            format!(
+                "Moved to the system Trash: {}.\n\nErased for good: {} on a network \
+                 drive, which has no Trash. This cannot be undone.",
+                photos(trash),
+                photos(erase)
+            ),
+            "Delete",
+        ),
+    };
+    if kept > 0 {
+        let stay = if kept == 1 { "stays" } else { "stay" };
+        body.push_str(&format!(
+            "\n\n{} of the selection {stay}: Delete is off there in Settings > Folders.",
+            photos(kept)
+        ));
+    }
+    (heading, body, button)
+}
+
+/// Erase the photos from their shares, off the GTK thread, then report those
+/// erased as one photo change. The others stay in the library and are named.
+#[cfg(target_os = "linux")]
+fn erase_photos(parent: &gtk::Widget, context: PhotoActionContext, photos: Vec<(i64, String)>) {
+    let parent = parent.clone();
+    let selected = photos.len();
+    crate::background_job::run(
+        move || {
+            Ok(photos
+                .into_iter()
+                .map(|(id, path)| {
+                    let failure = crate::network_shares::delete(&path).err();
+                    let failure =
+                        failure.map(|error| (crate::source::filename(&path), format!("{error:#}")));
+                    (id, failure)
+                })
+                .collect::<Vec<_>>())
+        },
+        move |result| {
+            let results = match result {
+                Ok(results) => results,
+                Err(reason) => return show_error(&parent, "Could not delete", &reason),
+            };
+            let mut erased = Vec::new();
+            let mut failures = Vec::new();
+            for (id, failure) in results {
+                if let Some(failure) = failure {
+                    failures.push(failure);
+                    continue;
+                }
+                if let Err(error) = db::set_trashed(&context.connection.borrow(), id, true) {
+                    eprintln!("Could not remove an erased photo from the library: {error}");
+                }
+                erased.push(id);
+            }
+            if !erased.is_empty() {
+                photo_changed(&context, PhotoChange::Trashed(&erased));
+            }
+            if !failures.is_empty() {
+                let heading = if selected == 1 {
+                    "Photo not deleted".to_owned()
+                } else {
+                    format!("{} of {selected} photos not deleted", failures.len())
+                };
+                show_error(&parent, &heading, &list_failures(&failures));
+            }
+        },
+    );
+}
+#[cfg(not(target_os = "linux"))]
+fn erase_photos(_: &gtk::Widget, _: PhotoActionContext, _: Vec<(i64, String)>) {}
 
 /// Move the photos to the system Trash and mark them trashed, then report
 /// the photos trashed as one photo change. A photo that cannot be moved stays
@@ -4093,6 +4252,137 @@ mod photo_actions_tests {
         );
         assert!(body.contains("5.jpg\nand 2 more\n\nCould not be"), "{body}");
         assert!(body.ends_with("x.jpg: Permission denied"), "{body}");
+    }
+
+    #[test]
+    fn erasing_for_good_is_asked_in_so_many_words() {
+        let (heading, body, button) = delete_question("a.jpg", 1, 0, 0);
+        assert_eq!(
+            (heading.as_str(), button),
+            ("Move “a.jpg” to Trash?", "Move to Trash")
+        );
+        assert!(body.contains("system Trash"));
+        let (heading, body, button) = delete_question("a.jpg", 0, 1, 0);
+        assert_eq!(
+            (heading.as_str(), button),
+            ("Delete “a.jpg” for good?", "Delete for Good")
+        );
+        assert!(body.contains("cannot be put back"));
+        let (heading, body, _) = delete_question("a.jpg", 2, 1, 0);
+        assert_eq!(heading, "Delete 3 photos?");
+        assert!(
+            body.starts_with("Moved to the system Trash: 2 photos.\n\nErased for good: 1 photo on")
+        );
+    }
+
+    #[test]
+    fn only_photos_where_delete_is_on_are_deleted() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(db::SCHEMA).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO photos(id,path) VALUES (1,'/p/a.jpg'),(2,'nfs://nas/p/b.jpg'),(3,'/p/c.jpg')",
+            )
+            .unwrap();
+        let plan = || {
+            let plan = plan_delete(&connection, &[1, 2, 3]);
+            let erase: Vec<i64> = plan.erase.iter().map(|(id, _)| *id).collect();
+            (plan.to_trash, erase, plan.kept)
+        };
+        assert_eq!(plan(), (vec![1, 3], vec![], 1));
+        Place::Network.allow_delete(&connection, true).unwrap();
+        assert_eq!(plan(), (vec![1, 3], vec![2], 0));
+        Place::Computer.allow_delete(&connection, false).unwrap();
+        assert_eq!(plan(), (vec![], vec![2], 2));
+        let (_, body, _) = delete_question("b.jpg", 0, 1, 2);
+        assert!(body.contains("2 photos of the selection stay: Delete is off there"));
+    }
+
+    /// Delete on a share: greyed out until Settings allows it, then it erases
+    /// the file after a question, and Cancel or a failure keeps the photo.
+    /// Give a photo on a disposable test share in PIC_TEST_SHARE_PHOTO, and
+    /// one on a read-only share in PIC_TEST_SHARE_KEPT (else a missing one).
+    #[test]
+    #[ignore = "requires a GTK display and PIC_TEST_SHARE_PHOTO"]
+    fn delete_on_a_share_needs_the_setting_and_a_yes() {
+        let uri = std::env::var("PIC_TEST_SHARE_PHOTO").unwrap();
+        let kept = std::env::var("PIC_TEST_SHARE_KEPT");
+        let kept = kept.unwrap_or_else(|_| format!("{uri}.missing.jpg"));
+        adw::init().unwrap();
+        let connection = Rc::new(RefCell::new(Connection::open_in_memory().unwrap()));
+        connection.borrow().execute_batch(db::SCHEMA).unwrap();
+        for (id, path) in [(1, uri.clone()), (2, kept)] {
+            connection
+                .borrow()
+                .execute(
+                    "INSERT INTO photos(id,path) VALUES (?1,?2)",
+                    rusqlite::params![id, path],
+                )
+                .unwrap();
+        }
+        let window = adw::Window::new();
+        window.set_default_size(900, 1000);
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&gtk::Box::new(gtk::Orientation::Vertical, 0)));
+        window.set_content(Some(&overlay));
+        window.present();
+        settle_gtk_layout();
+        let context = PhotoActionContext::for_tests(&connection);
+        context.context_menu_host.replace(Some(overlay.downgrade()));
+        let delete = |id: i64| {
+            show_photo_context_menu(
+                crate::photo_object::PhotoObject::from_photo(
+                    &db::photo(&connection.borrow(), id).unwrap().unwrap(),
+                ),
+                overlay.clone().upcast(),
+                context.clone(),
+                10.0,
+                10.0,
+            );
+            settle_gtk_layout();
+            find_action(overlay.upcast_ref(), "Delete").unwrap()
+        };
+        let answer = |button: &str| {
+            (0..12).for_each(|_| settle_gtk_layout()); // the dialog's opening animation
+            let dialog = window.visible_dialog().expect("a question");
+            let dialog = dialog.downcast::<adw::AlertDialog>().unwrap();
+            assert!(dialog.heading().unwrap().ends_with("for good?"));
+            assert_eq!(dialog.default_response().as_deref(), Some("cancel"));
+            find_action(dialog.upcast_ref(), button)
+                .expect("the dialog's button")
+                .emit_clicked();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while std::time::Instant::now() < until {
+                glib::MainContext::default().iteration(false);
+            }
+        };
+        let left = || db::sidebar_counts(&connection.borrow()).unwrap().photos;
+
+        assert!(!delete(1).is_sensitive());
+        dismiss_active_photo_context_menu();
+        Place::Network
+            .allow_delete(&connection.borrow(), true)
+            .unwrap();
+        delete(1).emit_clicked();
+        settle_gtk_layout();
+        answer("Cancel");
+        assert!(crate::network_shares::stat(&uri).is_ok());
+        assert_eq!(left(), 2);
+        delete(1).emit_clicked();
+        settle_gtk_layout();
+        answer("Delete for Good");
+        assert!(
+            crate::network_shares::stat(&uri).is_err(),
+            "the file is gone"
+        );
+        assert_eq!(left(), 1);
+        delete(2).emit_clicked();
+        settle_gtk_layout();
+        answer("Delete for Good");
+        assert_eq!(left(), 1, "a photo that was not erased stays");
+        let message = window.visible_dialog().unwrap();
+        let message = message.downcast::<adw::AlertDialog>().unwrap();
+        assert_eq!(message.heading().as_deref(), Some("Photo not deleted"));
     }
 
     /// Trashing photos updates the sidebar Library counts, as marking does.

@@ -7,6 +7,7 @@ mod coverflow;
 mod css;
 mod csv_file;
 mod db;
+mod delete_setting;
 mod develop;
 mod diagnostics;
 mod duplicate_files;

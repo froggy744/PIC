@@ -356,3 +356,17 @@ int pic_smb_stat(const char *uri, uint64_t *size, int64_t *mtime,
     pthread_mutex_unlock(&lock);
     return result? -1:0;
 }
+
+/* Erase one regular file. */
+int pic_smb_delete(const char *uri, char *error, size_t cap) {
+    pthread_mutex_lock(&lock);
+    if (init_smb(error,cap)) { pthread_mutex_unlock(&lock); return -1; }
+    struct stat st={0};
+    int result=-1;
+    if (smbc_stat(uri,&st)!=0) fail(error,cap,"smbc_stat");
+    else if (!S_ISREG(st.st_mode)) snprintf(error,cap,"Not a regular file");
+    else if (smbc_unlink(uri)!=0) fail(error,cap,"smbc_unlink");
+    else result=0;
+    pthread_mutex_unlock(&lock);
+    return result;
+}

@@ -11,6 +11,7 @@ unsafe extern "C" {
         cap: usize,
     ) -> c_int;
     fn pic_smb_scan_close();
+    fn pic_smb_delete(uri: *const c_char, error: *mut c_char, cap: usize) -> c_int;
     fn pic_smb_list(
         uri: *const c_char,
         cb: extern "C" fn(*mut c_void, *const c_char, c_uint) -> c_int,
@@ -220,6 +221,15 @@ mod tests {
         assert_eq!(encoded_segment("Home Movies"), "Home%20Movies");
         assert_eq!(encoded_segment("a#b"), "a%23b");
     }
+}
+
+/// Erase one regular file.
+pub fn delete(uri: &str) -> anyhow::Result<()> {
+    let uri = CString::new(uri)?;
+    let mut error = [0 as c_char; 512];
+    let status = unsafe { pic_smb_delete(uri.as_ptr(), error.as_mut_ptr(), error.len()) };
+    anyhow::ensure!(status == 0, "{}", c_error(&error));
+    Ok(())
 }
 
 pub fn stat(uri: &str) -> anyhow::Result<crate::network_shares::Metadata> {

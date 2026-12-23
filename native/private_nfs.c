@@ -459,3 +459,19 @@ int pic_nfs_stat(const char *host, const char *export_path, const char *relative
     *is_dir=(st.nfs_mode & S_IFMT)==S_IFDIR;
     return 0;
 }
+
+/* Erase one regular file. A session of its own: deletes are rare, and an
+ * error leaves no shared session behind. */
+int pic_nfs_delete(const char *host, const char *export_path, const char *relative,
+                   char *error, size_t cap) {
+    struct nfs_context *nfs=open_session(host,export_path,error,cap);
+    if (!nfs) return -1;
+    struct nfs_stat_64 st={0};
+    int result=-1;
+    if (nfs_lstat64(nfs,relative,&st)!=0) err(error,cap,"nfs_lstat64",nfs);
+    else if ((st.nfs_mode & S_IFMT)!=S_IFREG) snprintf(error,cap,"Not a regular file");
+    else if (nfs_unlink(nfs,relative)!=0) err(error,cap,"nfs_unlink",nfs);
+    else result=0;
+    nfs_destroy_context(nfs);
+    return result;
+}

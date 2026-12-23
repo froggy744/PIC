@@ -90,7 +90,7 @@ pub(super) const PAGES: &[PageSpec] = &[
     PageSpec {
         name: "folders",
         title: "Folders",
-        subtitle: "Watched and excluded folders",
+        subtitle: "Watched folders, excluded folders and Delete",
         icon: "folder-pictures-symbolic",
         data: false,
         group: "Library",

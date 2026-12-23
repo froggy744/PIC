@@ -81,6 +81,7 @@ None is started unless its row says so; each waits for the owner to ask for it b
 
 ## Open follow-ups (not release blockers)
 
+- **My Presets (2026-12-23; owner tried it: worked):** save, apply, rename, update and delete styles in Edit > Filters; Apply Preset in the photo menu. Not included: sharing as files, Lightroom presets, strength of a whole preset.
 - **RAW Noise Reduction (2026-12-23; owner tried it: very good):** new Detail slider for Scene2 RAWs (`develop/denoise.rs`); 0.40 is the strength the owner tuned. A cleaned and a plain frame are kept together up to 640 MiB (`cache::PAIR_BYTES`); larger photos demosaic again when the slider moves.
 - **Edited RAW thumbnails (2026-12-23, on `main`; owner tried it: works):** the photostrip, Home, album covers, Coverflow, collage placeholders and the screensaver put a Scene2 edit's RAW stage on the camera JPEG (blown out). They now ask `thumbnail::edited_source`, as the gallery does; `photostrip::thumbnails_landed` reloads the strips. Home keeps the stored thumbnail (at most 640 px) for these photos instead of a sharp preview.
 - **Updates (#309):** closed by the owner (2026-12-22). The notice was seen in the AppImage and the `.rpm`; AppManager, Flatpak, `.deb` and Arch were not tried separately. Test packages of an unreleased version must not use the coming release's number: `1.0.8-alpha` was packaged as `1.0.8-1`, so the real 1.0.8 did not count as newer.

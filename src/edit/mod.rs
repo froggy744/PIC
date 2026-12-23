@@ -17,6 +17,7 @@ pub mod original_view;
 pub mod overlay_store;
 pub mod overlays;
 mod photo_proxy;
+pub mod presets;
 pub mod quick_save;
 #[cfg(test)]
 mod raw_golden_tests;

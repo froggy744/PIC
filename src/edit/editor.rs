@@ -254,6 +254,7 @@ include!("panel_ui.rs");
 include!("overlays_ui.rs");
 include!("draw_ui.rs");
 include!("text_ui.rs");
+include!("presets_ui.rs");
 
 /// What a layer key asks of the active Text or Draw panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1460,6 +1461,13 @@ pub fn build(
         "Filter and Quick Fix strength",
     ));
 
+    let presets = PresetSection::new(
+        &filters_box,
+        connection.clone(),
+        session.clone(),
+        proxy.clone(),
+        photo_is_raw,
+    );
     let mut filter_buttons = Vec::new();
     let mut filter_pictures = Vec::new();
     let mut filter_gpu_tiles = Vec::new();
@@ -1473,16 +1481,9 @@ pub fn build(
     for (section, effects) in FilterTileEffect::sections() {
         editor_section_divider(&filters_box);
         editor_section_heading(&filters_box, section);
-        let filter_grid = gtk::FlowBox::new();
-        filter_grid.set_row_spacing(10);
-        filter_grid.set_column_spacing(6);
-        filter_grid.set_homogeneous(true);
-        filter_grid.set_min_children_per_line(1);
-        filter_grid.set_max_children_per_line(5);
-        filter_grid.set_selection_mode(gtk::SelectionMode::None);
-        filter_grid.add_css_class("filter-grid");
+        let filter_grid = filter_grid();
         for effect in effects {
-            let (button, picture, gpu_tile) = filter_tile(effect, gpu_tile_enabled);
+            let (button, picture, gpu_tile) = filter_tile(effect.label(), gpu_tile_enabled);
             filter_grid.insert(&button, -1);
             filter_pictures.push(picture);
             if let Some(canvas) = gpu_tile {
@@ -2517,8 +2518,10 @@ pub fn build(
             .chain([&mixer_reset, &curve_reset])
             .map(SectionReset::follower)
             .collect();
+        let presets = presets.clone();
         Rc::new(move || {
             update_history();
+            presets.follow();
             resets.iter().for_each(|follow| follow(&session.borrow().recipe));
             if let Some(button) = auto_button.upgrade() {
                 let unedited = session.borrow().recipe.is_default();
@@ -2889,6 +2892,16 @@ pub fn build(
         })
     };
 
+    {
+        let sync_controls = sync_controls.clone();
+        let queue_preview = queue_preview.clone();
+        let update_history_buttons = update_history_buttons.clone();
+        presets.edited.replace(Some(Rc::new(move || {
+            sync_controls();
+            update_history_buttons();
+            queue_preview();
+        })));
+    }
     {
         let session = session.clone();
         let sync_controls = sync_controls.clone();
@@ -4333,6 +4346,7 @@ pub fn build(
             sync_text_slot,
             forget_drawing_selection_slot,
             refresh_curve_slot,
+            presets.edited.clone(),
         ],
         proxy,
         picture: picture.clone(),
@@ -5493,7 +5507,7 @@ mod panel_tests {
             .unwrap()
             .1
         {
-            let (button, _, _) = filter_tile(effect, false);
+            let (button, _, _) = filter_tile(effect.label(), false);
             let content = button.child().unwrap().downcast::<gtk::Box>().unwrap();
             let label = content
                 .last_child()
@@ -5846,6 +5860,159 @@ mod panel_tests {
         );
         assert!(apply_crop_button.unwrap().has_css_class("suggested-action"));
         settle_gtk();
+    }
+
+    /// With `PIC_PRESETS_SHOT` set, saves a picture of the section there.
+    #[test]
+    #[ignore = "requires a display"]
+    fn a_preset_is_saved_marked_applied_and_undone_in_one_step() {
+        adw::init().unwrap();
+        crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
+        let path = std::env::temp_dir().join(format!("pic-presets-{}.png", std::process::id()));
+        image::RgbaImage::from_fn(300, 200, |x, y| {
+            image::Rgba([(x * 255 / 300) as u8, (y * 255 / 200) as u8, 120, 255])
+        })
+        .save(&path)
+        .unwrap();
+        let reference = std::env::var("PIC_TEST_EDIT_REFERENCE")
+            .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+        let window = adw::Window::new();
+        window.set_default_size(1300, 1000);
+        let photo: crate::photo_object::PhotoObject = glib::Object::new();
+        photo.set_path(reference);
+        photo.set_width(300);
+        photo.set_height(200);
+        photo.set_edit_recipe("v=1|contrast=0.3|exposure=0.5|crop=0.1,0.1,0.9,0.9".to_string());
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(crate::db::SCHEMA).unwrap();
+        let faded = EditRecipe::decode("v=1|filter=kodachrome|bw=0|sat=-0.6");
+        let style = crate::edit::presets::style_of(&faded, false);
+        crate::db::add_edit_preset(&connection, "Faded film", &style, false).unwrap();
+        let connection = Rc::new(RefCell::new(connection));
+        let editor = build(
+            window.upcast_ref::<gtk::Window>(),
+            connection.clone(),
+            photo,
+            Rc::new(|| {}),
+            Rc::new(|_| {}),
+            Rc::new(|_| {}),
+        );
+        window.set_content(Some(&editor.root));
+        window.present();
+        editor.tools[1].set_active(true);
+        let wait_for = |what: &str, ready: &dyn Fn() -> bool| {
+            for _ in 0..400 {
+                settle_gtk();
+                if ready() {
+                    return;
+                }
+            }
+            panic!("{what}");
+        };
+        let button = |text: &str| {
+            descendants(&editor.root)
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+                .find(|button| button.label().as_deref() == Some(text))
+                .unwrap_or_else(|| panic!("no button {text}"))
+        };
+        let tile = |name: &str| {
+            descendants(&editor.root)
+                .into_iter()
+                .filter(|widget| widget.has_css_class("filter-tile"))
+                .find(|widget| widget.tooltip_text().as_deref() == Some(name))
+                .and_downcast::<gtk::ToggleButton>()
+        };
+        settle_gtk();
+        assert!(!tile("Faded film").unwrap().is_active());
+
+        button("Save as preset…").emit_clicked();
+        settle_gtk();
+        let dialog = window
+            .visible_dialog()
+            .and_downcast::<adw::AlertDialog>()
+            .expect("asks for a name");
+        let entry = descendants(&dialog)
+            .into_iter()
+            .find_map(|widget| widget.downcast::<gtk::Entry>().ok())
+            .unwrap();
+        assert!(!dialog.is_response_enabled("confirm"), "no name yet");
+        entry.set_text("faded FILM");
+        assert!(!dialog.is_response_enabled("confirm"), "the name is in use");
+        entry.set_text("Studio portrait");
+        assert!(dialog.is_response_enabled("confirm"));
+        descendants(&dialog)
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+            .find(|button| button.label().as_deref() == Some("Save"))
+            .unwrap()
+            .emit_clicked();
+        settle_gtk();
+        let saved = crate::db::edit_presets(&connection.borrow()).unwrap();
+        assert_eq!(saved.len(), 2);
+        assert!(!saved[1].with_light && !saved[1].recipe.contains("exposure=0.5"));
+        assert!(tile("Studio portrait").unwrap().is_active(), "marked");
+
+        let drawn = |name: &str| {
+            descendants(&tile(name).unwrap())
+                .into_iter()
+                .find_map(|widget| widget.downcast::<gtk::Picture>().ok())
+                .is_some_and(|picture| picture.paintable().is_some())
+        };
+        wait_for("both tiles show the photo", &|| {
+            drawn("Studio portrait") && drawn("Faded film")
+        });
+        settle_gtk();
+        let widths = ["Studio portrait", "Wow"].map(|name| tile(name).unwrap().width());
+        assert_eq!(widths[0], widths[1], "as large as a built-in filter");
+
+        let contrast = || {
+            descendants(&editor.root)
+                .into_iter()
+                .filter(|widget| widget.has_css_class("edit-adjustment-row"))
+                .find(|row| {
+                    descendants(row).iter().any(|part| {
+                        part.downcast_ref::<gtk::Label>()
+                            .is_some_and(|label| label.text() == "Contrast")
+                    })
+                })
+                .and_then(|row| {
+                    descendants(&row)
+                        .into_iter()
+                        .find_map(|part| part.downcast::<gtk::Scale>().ok())
+                })
+                .unwrap()
+                .value() as f32
+        };
+        assert_eq!(contrast(), 0.3);
+        tile("Faded film").unwrap().emit_clicked();
+        settle_gtk();
+        assert_eq!(contrast(), 0.0, "the sliders follow");
+        assert!(tile("Faded film").unwrap().is_active());
+        assert!(!tile("Studio portrait").unwrap().is_active());
+        if let Ok(shot) = std::env::var("PIC_PRESETS_SHOT") {
+            for _ in 0..40 {
+                settle_gtk();
+            }
+            let snapshot = gtk::Snapshot::new();
+            let (width, height) = (window.width(), window.height());
+            gtk::WidgetPaintable::new(Some(&window)).snapshot(
+                &snapshot,
+                f64::from(width),
+                f64::from(height),
+            );
+            let renderer = window.renderer().unwrap();
+            renderer
+                .render_texture(snapshot.to_node().unwrap(), None)
+                .save_to_png(shot)
+                .unwrap();
+        }
+        editor.undo_button().emit_clicked();
+        settle_gtk();
+        assert_eq!(contrast(), 0.3, "one Undo step");
+        assert!(tile("Studio portrait").unwrap().is_active());
+        assert!(!editor.undo_button().is_sensitive());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

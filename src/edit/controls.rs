@@ -249,13 +249,25 @@ fn queue_cpu_filter_thumbnails(
     });
 }
 
+fn filter_grid() -> gtk::FlowBox {
+    let grid = gtk::FlowBox::new();
+    grid.set_row_spacing(10);
+    grid.set_column_spacing(6);
+    grid.set_homogeneous(true);
+    grid.set_min_children_per_line(1);
+    grid.set_max_children_per_line(5);
+    grid.set_selection_mode(gtk::SelectionMode::None);
+    grid.add_css_class("filter-grid");
+    grid
+}
+
 fn filter_tile(
-    effect: FilterTileEffect,
+    name: &str,
     gpu_thumbnail: bool,
 ) -> (gtk::ToggleButton, gtk::Picture, Option<LiveGpuCanvas>) {
     let button = gtk::ToggleButton::new();
     button.add_css_class("filter-tile");
-    button.set_tooltip_text(Some(effect.label()));
+    button.set_tooltip_text(Some(name));
     button.set_size_request(FILTER_TILE_WIDTH, -1);
     button.set_hexpand(false);
     button.set_halign(gtk::Align::Start);
@@ -299,7 +311,7 @@ fn filter_tile(
         None
     };
 
-    let label = gtk::Label::new(Some(effect.label()));
+    let label = gtk::Label::new(Some(name));
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
     label.set_justify(gtk::Justification::Center);
     label.set_max_width_chars(9);

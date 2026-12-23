@@ -71,6 +71,12 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS edit_presets (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  recipe TEXT NOT NULL,
+  with_light INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS excluded_folders (
   path TEXT PRIMARY KEY NOT NULL
 );
@@ -383,6 +389,7 @@ include!("db/library_home.rs");
 include!("db/scrapbook.rs");
 include!("db/settings.rs");
 include!("db/overlay_assets.rs");
+include!("db/presets.rs");
 include!("db/tests.rs");
 
 include!("db/path_migration.rs");

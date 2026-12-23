@@ -433,6 +433,57 @@ impl ProxyFeed {
         });
     }
 
+    /// The small photo with each of `edits` (crop included), its short side
+    /// `edge` pixels, passed to `drawn` when all are ready; `None` for one
+    /// that failed. On a thread of its own, so the histogram does not wait.
+    /// `false`: the photo is not open yet, ask again.
+    pub fn styles(
+        &self,
+        edits: Vec<EditRecipe>,
+        edge: u32,
+        drawn: impl FnOnce(Vec<Option<image::RgbaImage>>) + 'static,
+    ) -> bool {
+        let Some(request) = (self.0.current)() else {
+            return false;
+        };
+        let (reply, answer) = channel();
+        std::thread::spawn(move || {
+            let mut base = None;
+            let images = edits.into_iter().map(|mut recipe| {
+                without_layers(&mut recipe);
+                let raw = recipe.scene2_settings(request.raw.is_some()).map(|raw| {
+                    // Not worth its time on a picture this small.
+                    crate::develop::Scene2Settings { noise: 0.0, ..raw }
+                });
+                let request = ProxyRequest {
+                    recipe,
+                    raw,
+                    ..request.clone()
+                };
+                let image = render_image(&request, &mut base)?;
+                let (width, height) = image.dimensions();
+                let scale = f64::from(edge) / f64::from(width.min(height).max(1));
+                if scale >= 1.0 {
+                    return Some(image);
+                }
+                let scaled = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
+                Some(image::imageops::resize(
+                    &image,
+                    scaled(width),
+                    scaled(height),
+                    image::imageops::FilterType::Triangle,
+                ))
+            });
+            let _ = reply.send(Some(images.collect()));
+        });
+        when_answered(answer, move |images| {
+            if let Some(images) = images {
+                drawn(images);
+            }
+        });
+        true
+    }
+
     /// Call after an edit, and when a viewer starts looking.
     pub fn refresh(&self) {
         let looking = self

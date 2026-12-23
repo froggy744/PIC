@@ -108,6 +108,7 @@ const BULK_RECIPE_CHUNK: usize = 64;
 enum BulkRecipePlan {
     Fixed(String),
     LayersOnly(String),
+    Preset(db::EditPreset),
     Reset,
 }
 
@@ -116,6 +117,7 @@ impl BulkRecipePlan {
         match self {
             Self::Fixed(_) => "Applying edits",
             Self::LayersOnly(_) => "Applying text & overlays",
+            Self::Preset(_) => "Applying preset",
             Self::Reset => "Resetting edits",
         }
     }
@@ -154,6 +156,51 @@ fn paste_edits(context: &PhotoActionContext, ids: Vec<i64>) {
         return;
     };
     start_bulk_recipe_update(context, BulkRecipePlan::Fixed(recipe), ids);
+}
+
+/// Apply Preset: the presets of My Presets beside the menu row at `row`; one
+/// click puts it on `ids`.
+fn show_preset_popover(
+    host: &gtk::Widget,
+    row: Option<&gtk::gdk::Rectangle>,
+    context: &PhotoActionContext,
+    presets: Vec<db::EditPreset>,
+    ids: Vec<i64>,
+) -> gtk::Popover {
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let popover = gtk::Popover::new();
+    for preset in presets {
+        let item = gtk::Button::with_label(&preset.name);
+        item.add_css_class("flat");
+        if let Some(label) = item.child().and_downcast::<gtk::Label>() {
+            label.set_xalign(0.0);
+        }
+        let (context, ids, popover) = (context.clone(), ids.clone(), popover.downgrade());
+        item.connect_clicked(move |_| {
+            if let Some(popover) = popover.upgrade() {
+                popover.popdown();
+            }
+            let plan = BulkRecipePlan::Preset(preset.clone());
+            start_bulk_recipe_update(&context, plan, ids.clone());
+        });
+        list.append(&item);
+    }
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_propagate_natural_height(true);
+    scroll.set_propagate_natural_width(true);
+    scroll.set_max_content_height(360);
+    scroll.set_child(Some(&list));
+    popover.set_child(Some(&scroll));
+    popover.set_parent(host);
+    popover.set_position(gtk::PositionType::Right);
+    popover.set_pointing_to(row);
+    popover.connect_closed(|popover| {
+        let popover = popover.clone();
+        glib::idle_add_local_once(move || popover.unparent());
+    });
+    popover.popup();
+    popover
 }
 
 fn start_bulk_recipe_update(
@@ -223,7 +270,9 @@ fn run_bulk_recipe_chunk(work: &mut BulkRecipeState) {
                 updates.push((*id, String::new()));
             }
         }
-        BulkRecipePlan::Fixed(clipboard) | BulkRecipePlan::LayersOnly(clipboard) => {
+        BulkRecipePlan::Fixed(_)
+        | BulkRecipePlan::LayersOnly(_)
+        | BulkRecipePlan::Preset(_) => {
             for id in &chunk_ids {
                 // Scope the connection borrow to this statement so a nested
                 // RefCell borrow (thumbnail/gallery refresh) cannot panic.
@@ -238,15 +287,28 @@ fn run_bulk_recipe_chunk(work: &mut BulkRecipeState) {
                                 work.last_filename = name.to_string();
                             }
                         }
-                        let recipe = if matches!(work.plan, BulkRecipePlan::Fixed(_)) {
+                        let is_raw = crate::image_format::uses(
+                            &item.path,
+                            crate::image_format::DecoderKind::Raw,
+                        );
+                        let recipe = match &work.plan {
                             // Each photo keeps its own RAW process (#282).
-                            let is_raw = crate::image_format::uses(
-                                &item.path,
-                                crate::image_format::DecoderKind::Raw,
-                            );
-                            crate::edit::model::paste_all(&item.edit_recipe, clipboard, is_raw)
-                        } else {
-                            crate::edit::model::paste_layers_only(&item.edit_recipe, clipboard)
+                            BulkRecipePlan::Fixed(clipboard) => {
+                                crate::edit::model::paste_all(&item.edit_recipe, clipboard, is_raw)
+                            }
+                            BulkRecipePlan::LayersOnly(clipboard) => {
+                                crate::edit::model::paste_layers_only(&item.edit_recipe, clipboard)
+                            }
+                            BulkRecipePlan::Preset(preset) => crate::edit::presets::apply(
+                                &crate::edit::EditRecipe::decode_for_photo(
+                                    &item.edit_recipe,
+                                    is_raw,
+                                ),
+                                preset,
+                                is_raw,
+                            )
+                            .encode(),
+                            BulkRecipePlan::Reset => String::new(),
                         };
                         let recipe = crate::edit::text_metadata::resolve_paste(
                             &work.context.connection.borrow(),
@@ -316,6 +378,7 @@ fn finish_bulk_recipe(mut work: BulkRecipeState, name: &'static str, total: usiz
         match name {
             "Resetting edits" => format!("Edits reset on {total} photos"),
             "Applying text & overlays" => format!("Text & overlays applied to {total} photos"),
+            "Applying preset" => format!("Preset applied to {total} photos"),
             _ => format!("Edits applied to {total} photos"),
         }
     } else {
@@ -658,6 +721,12 @@ fn show_photo_context_menu(
     let paste_action = add_action("Paste Edits");
     paste_action.set_tooltip_text(Some("Ctrl+V"));
     let paste_overlays = add_action("Paste Text & Overlays Only");
+    let apply_preset = add_action("Apply Preset");
+    let presets = db::edit_presets(&context.connection.borrow()).unwrap_or_default();
+    if presets.is_empty() {
+        apply_preset.set_sensitive(false);
+        apply_preset.set_tooltip_text(Some("Save one in Edit > Filters > My Presets"));
+    }
     let reset_edits = add_action("Reset Edits");
     let raw_auto = add_action("RAW Auto");
     raw_auto.set_tooltip_text(Some("Auto-adjust unedited RAW photos"));
@@ -734,6 +803,25 @@ fn show_photo_context_menu(
                 BulkRecipePlan::LayersOnly(clipboard),
                 paste_selection.clone(),
             );
+        });
+    }
+    {
+        let context = context.clone();
+        let ids = selection_ids.clone();
+        let dismiss_menu = dismiss_menu.clone();
+        let host = host_widget.clone();
+        apply_preset.connect_clicked(move |button| {
+            // Measure the row first: closing the menu unparents it.
+            let row = button.compute_bounds(&host).map(|bounds| {
+                gtk::gdk::Rectangle::new(
+                    bounds.x().round() as i32,
+                    bounds.y().round() as i32,
+                    bounds.width().round() as i32,
+                    bounds.height().round() as i32,
+                )
+            });
+            dismiss_menu();
+            show_preset_popover(&host, row.as_ref(), &context, presets.clone(), ids.clone());
         });
     }
     {
@@ -1093,6 +1181,7 @@ fn show_photo_context_menu(
         (Some(&copy_action), can.recipe),
         (Some(&paste_action), can.recipe),
         (Some(&paste_overlays), can.recipe),
+        (Some(&apply_preset), can.recipe),
         (Some(&reset_edits), can.recipe),
         (Some(&raw_auto), can.recipe),
         (Some(&undo_auto), can.recipe),
@@ -3415,6 +3504,53 @@ mod photo_actions_tests {
         ACTIVE_PHOTO_MENU
             .with(|active| active.borrow().clone())
             .expect("photo context menu is showing")
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn the_photo_menu_applies_a_preset_to_the_photo() {
+        adw::init().unwrap();
+        let connection = Rc::new(RefCell::new(
+            rusqlite::Connection::open_in_memory().unwrap(),
+        ));
+        connection.borrow().execute_batch(db::SCHEMA).unwrap();
+        connection
+            .borrow()
+            .execute_batch("INSERT INTO photos (id, path, edit_recipe) VALUES (1, 'a.jpg', 'v=1|exposure=0.5|sharpen=0.4');")
+            .unwrap();
+        let photo = crate::photo_object::PhotoObject::from_photo(
+            &db::photo(&connection.borrow(), 1).unwrap().unwrap(),
+        );
+        let overlay = gtk::Overlay::new();
+        let window = adw::ApplicationWindow::builder()
+            .default_width(640)
+            .default_height(480)
+            .content(&overlay)
+            .build();
+        window.present();
+        settle_gtk_layout();
+        let context = PhotoActionContext {
+            window: window.upcast_ref::<gtk::Window>().downgrade(),
+            context_menu_host: Rc::new(RefCell::new(Some(overlay.clone().downgrade()))),
+            ..PhotoActionContext::for_tests(&connection)
+        };
+        let host: gtk::Widget = overlay.clone().upcast();
+        show_photo_context_menu(photo.clone(), host.clone(), context.clone(), 10.0, 10.0);
+        let none = find_action(&menu(), "Apply Preset").unwrap();
+        assert!(!none.is_sensitive(), "nothing saved yet");
+
+        db::add_edit_preset(&connection.borrow(), "Soft", "v=1|contrast=-0.2|rawproc=2", false)
+            .unwrap();
+        show_photo_context_menu(photo, host, context, 10.0, 10.0);
+        find_action(&menu(), "Apply Preset").unwrap().emit_clicked();
+        settle_gtk_layout();
+        let choice = find_action(window.upcast_ref(), "Soft").expect("the preset is listed");
+        choice.emit_clicked();
+        settle_gtk_layout();
+        settle_gtk_layout();
+        let stored = db::photo(&connection.borrow(), 1).unwrap().unwrap().edit_recipe;
+        let edit = crate::edit::EditRecipe::decode(&stored);
+        assert_eq!((edit.contrast, edit.sharpen, edit.exposure), (-0.2, 0.0, 0.5));
     }
 
     #[test]

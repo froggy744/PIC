@@ -693,12 +693,36 @@ pub fn build(
     // width its controls would be hidden by clipping. Respect the available
     // window width when the preview pane is already at its minimum.
     const MIN_EDIT_PANEL_WIDTH: i32 = 305;
-    body.connect_position_notify(|paned| {
-        let lower = paned.min_position();
-        let upper = paned.max_position();
-        let minimum = MIN_EDIT_PANEL_WIDTH.clamp(lower, upper);
-        if paned.position() < minimum {
-            paned.set_position(minimum);
+    let tools_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let keep_panel_usable = {
+        let tools_box = tools_box.downgrade();
+        move |paned: &gtk::Paned| {
+            // A wide font, as in the Terminal theme, needs more.
+            let needed = tools_box.upgrade().map_or(0, |tools| {
+                tools.measure(gtk::Orientation::Horizontal, -1).0
+            });
+            let lower = paned.min_position();
+            let upper = paned.max_position();
+            let minimum = MIN_EDIT_PANEL_WIDTH.max(needed).clamp(lower, upper);
+            if paned.position() < minimum {
+                paned.set_position(minimum);
+            }
+        }
+    };
+    body.connect_position_notify(keep_panel_usable.clone());
+    // Another theme or font can need more width while the divider stands
+    // still: this empty strip then grows with the Tools page.
+    let width_watch = gtk::DrawingArea::new();
+    width_watch.set_can_target(false);
+    width_watch.connect_resize({
+        let body = body.downgrade();
+        move |_, _, _| {
+            let (body, keep_panel_usable) = (body.clone(), keep_panel_usable.clone());
+            glib::idle_add_local_once(move || {
+                if let Some(body) = body.upgrade() {
+                    keep_panel_usable(&body);
+                }
+            });
         }
     });
 
@@ -764,11 +788,11 @@ pub fn build(
     let [light_page, colour_page, detail_page] = &tools_tabs.pages;
     tools_scroll.set_child(Some(&tools_tabs.stack));
     // The tabs and the resets stay in view while a tab scrolls.
-    let tools_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     tools_box.add_css_class("pic-editor-panel");
     tools_box.append(&tools_tabs.bar);
     tools_box.append(&tools_scroll);
     tools_box.append(&tools_tabs.footer);
+    tools_box.append(&width_watch);
     let filters_scroll = gtk::ScrolledWindow::new();
     filters_scroll.set_hexpand(true);
     filters_scroll.set_halign(gtk::Align::Fill);
@@ -4804,12 +4828,31 @@ mod panel_tests {
             }
         };
         let editor = open_editor();
-        for (tab, view) in [
+        let views = [
             ("Light", None),
             ("Colour", Some("Adjust")),
             ("Colour", Some("Grading")),
             ("Detail", None),
-        ] {
+        ];
+        // Then once more after a change to the theme with the widest font.
+        for (at, (tab, view)) in views.into_iter().chain(views).enumerate() {
+            if at == views.len() {
+                click_tools(&editor, "tools-tabs", "Light");
+                settle_at(&editor, 100);
+                let before = editor.panes.position();
+                let css = std::fs::read_to_string("themes/Terminal/theme.css").unwrap();
+                let theme = gtk::CssProvider::new();
+                theme.load_from_string(&css);
+                gtk::style_context_add_provider_for_display(
+                    &gtk::gdk::Display::default().unwrap(),
+                    &theme,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
+                );
+                for _ in 0..10 {
+                    settle_gtk();
+                }
+                assert!(editor.panes.position() > before, "no room for the font");
+            }
             click_tools(&editor, "tools-tabs", tab);
             if let Some(view) = view {
                 click_tools(&editor, "editor-segments", view);
@@ -4823,7 +4866,7 @@ mod panel_tests {
                 }
                 for widget in descendants(&editor.panes.start_child().unwrap())
                     .into_iter()
-                    .filter(|widget| widget.is_mapped() && !widget.is::<gtk::Stack>())
+                    .filter(|widget| widget.is_mapped() && widget.height() > 0)
                     .filter(|widget| {
                         widget.is::<gtk::Label>()
                             || widget.is::<gtk::Scale>()

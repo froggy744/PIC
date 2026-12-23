@@ -143,10 +143,11 @@ impl ToolsTabs {
         let counts = Rc::new(Cell::new([0; 3]));
 
         let stack = gtk::Stack::new();
-        // A short tab does not scroll because another one is long.
+        // A short tab does not scroll because another one is long. All are as
+        // wide as the widest, so the panel keeps its width between tabs.
         stack.add_css_class("tools-pages");
         stack.set_vhomogeneous(false);
-        stack.set_hhomogeneous(false);
+        stack.set_hhomogeneous(true);
         let pages = ToolsTab::ALL.map(|tab| {
             let page = gtk::Box::new(gtk::Orientation::Vertical, 10);
             page.set_valign(gtk::Align::Start);

@@ -41,8 +41,9 @@ pub(super) fn denoise(
             .map(|p| f([root(p, 0), root(p, 1), root(p, 2)]))
             .collect()
     };
-    let shrunk = |f: &(dyn Fn([f32; 3]) -> f32 + Sync), strength| {
-        shrink(plane(f), width, strength, cancelled)
+    let mut spare = vec![0.0f32; pixels.len()];
+    let mut shrunk = |f: &(dyn Fn([f32; 3]) -> f32 + Sync), strength| {
+        shrink(plane(f), &mut spare, width, strength, cancelled)
     };
     let (Some(luma), Some(red), Some(blue)) = (
         shrunk(&|[r, g, b]| (r + 2.0 * g + b) * 0.25, amount * LUMA),
@@ -62,8 +63,11 @@ pub(super) fn denoise(
 }
 
 /// Remove `strength` times the measured noise from every band of `plane`.
+/// `spare` is a buffer of the same size: a new one for every band costs more
+/// time than the arithmetic.
 fn shrink(
     plane: Vec<f32>,
+    spare: &mut Vec<f32>,
     width: usize,
     strength: f32,
     cancelled: &dyn Fn() -> bool,
@@ -77,43 +81,66 @@ fn shrink(
         if cancelled() {
             return None;
         }
-        let coarse = blur(&current, width, 1 << band);
-        current
-            .par_iter_mut()
-            .zip(&coarse)
-            .for_each(|(value, coarse)| *value -= coarse);
-        let detail = current;
-        let noise = noise_of(&detail, width) * strength;
-        let energy = local_energy(&detail, width);
-        result
-            .par_iter_mut()
-            .zip(detail.par_iter().zip(&energy))
-            .for_each(|(out, (d, e))| {
-                *out += d * ((e - noise * noise) / e.max(1e-12)).clamp(0.0, 1.0);
-            });
-        current = coarse;
+        separable(
+            &current,
+            width,
+            1 << band,
+            &SPLINE,
+            |v| v,
+            spare,
+            |out, row, _| {
+                out.copy_from_slice(row);
+            },
+        );
+        // `current` becomes this band's detail, `spare` the coarser rest.
+        let noise = split(&mut current, spare, width) * strength;
+        // Mean square over 5×5 pixels against the noise.
+        separable(
+            &current,
+            width,
+            1,
+            &[0.2; 5],
+            |d| d * d,
+            &mut result,
+            |out, energy, d| {
+                for ((out, e), d) in out.iter_mut().zip(energy).zip(d) {
+                    *out += d * ((e - noise * noise) / e.max(1e-12)).clamp(0.0, 1.0);
+                }
+            },
+        );
+        std::mem::swap(&mut current, spare);
     }
     result
         .par_iter_mut()
         .zip(&current)
         .for_each(|(out, rest)| *out += rest);
+    // The next plane needs a buffer, not its content.
+    *spare = current;
     Some(result)
 }
 
-/// The noise level: the quietest tiles hold noise and nothing else.
-fn noise_of(detail: &[f32], width: usize) -> f32 {
-    let height = detail.len() / width;
-    let mut levels: Vec<f32> = (0..height / TILE)
-        .into_par_iter()
-        .flat_map_iter(|ty| {
-            (0..width / TILE).map(move |tx| {
-                let mut sum = 0.0;
-                for y in ty * TILE..(ty + 1) * TILE {
-                    let row = &detail[y * width + tx * TILE..][..TILE];
-                    sum += row.iter().map(|d| d * d).sum::<f32>();
+/// Take `coarse` from `plane`, which leaves the detail, and measure its noise
+/// level: the quietest tiles hold noise and nothing else.
+fn split(plane: &mut [f32], coarse: &[f32], width: usize) -> f32 {
+    let mut levels: Vec<f32> = plane
+        .par_chunks_mut(width * TILE)
+        .zip(coarse.par_chunks(width * TILE))
+        .flat_map_iter(|(rows, coarse)| {
+            let mut sums = vec![0.0f32; width / TILE];
+            for (row, coarse) in rows.chunks_exact_mut(width).zip(coarse.chunks_exact(width)) {
+                for (value, coarse) in row.iter_mut().zip(coarse) {
+                    *value -= coarse;
                 }
-                (sum / (TILE * TILE) as f32).sqrt()
-            })
+                for (sum, tile) in sums.iter_mut().zip(row.chunks_exact(TILE)) {
+                    *sum += tile.iter().map(|d| d * d).sum::<f32>();
+                }
+            }
+            // A ragged last row of tiles does not count.
+            if rows.len() < width * TILE {
+                sums.clear();
+            }
+            sums.into_iter()
+                .map(|sum| (sum / (TILE * TILE) as f32).sqrt())
         })
         .collect();
     let at = levels.len() / 5;
@@ -122,22 +149,22 @@ fn noise_of(detail: &[f32], width: usize) -> f32 {
 
 const SPLINE: [f32; 5] = [1.0 / 16.0, 0.25, 0.375, 0.25, 1.0 / 16.0];
 
-fn blur(plane: &[f32], width: usize, step: usize) -> Vec<f32> {
-    separable(plane, width, step, &SPLINE)
-}
-
-/// Mean square over 5×5 pixels.
-fn local_energy(detail: &[f32], width: usize) -> Vec<f32> {
-    let squared: Vec<f32> = detail.par_iter().map(|d| d * d).collect();
-    separable(&squared, width, 1, &[0.2; 5])
-}
-
 /// Rows one task handles: few enough to stay in the processor's cache.
 const ROWS: usize = 32;
 
-/// A 5-tap filter down, then across. Whole rows at a time, so the compiler
-/// can use the processor's vector instructions.
-fn separable(plane: &[f32], width: usize, step: usize, taps: &[f32; 5]) -> Vec<f32> {
+/// A 5-tap filter of `map`ped values, down, then across. `write` gets each
+/// output row, its filtered values and the row of `plane` it belongs to.
+/// Whole rows at a time, so the compiler can use the processor's vector
+/// instructions.
+fn separable(
+    plane: &[f32],
+    width: usize,
+    step: usize,
+    taps: &[f32; 5],
+    map: impl Fn(f32) -> f32 + Sync,
+    result: &mut [f32],
+    write: impl Fn(&mut [f32], &[f32], &[f32]) + Sync,
+) {
     let height = plane.len() / width;
     let mirror = |at: isize, length: usize| -> usize {
         let last = length as isize - 1;
@@ -146,37 +173,39 @@ fn separable(plane: &[f32], width: usize, step: usize, taps: &[f32; 5]) -> Vec<f
     };
     let offset = |tap: usize| (tap as isize - 2) * step as isize;
     let edge = (2 * step).min(width / 2);
-    let mut result = vec![0.0f32; plane.len()];
+    let inner = width - 2 * edge;
     result
         .par_chunks_mut(width * ROWS)
         .enumerate()
         .for_each(|(block, rows)| {
             let mut down = vec![0.0f32; width];
+            let mut across = vec![0.0f32; width];
             for (y, out) in rows.chunks_exact_mut(width).enumerate() {
                 let y = block * ROWS + y;
                 let from: [&[f32]; 5] = std::array::from_fn(|t| {
                     &plane[mirror(y as isize + offset(t), height) * width..][..width]
                 });
-                weigh(&mut down, from, taps);
-                let inner = width - 2 * edge;
+                weigh(&mut down, from, taps, &map);
                 let from: [&[f32]; 5] = std::array::from_fn(|t| {
                     &down[(edge as isize + offset(t)).max(0) as usize..][..inner]
                 });
-                weigh(&mut out[edge..edge + inner], from, taps);
+                weigh(&mut across[edge..edge + inner], from, taps, |v| v);
                 for x in (0..edge).chain(edge + inner..width) {
-                    out[x] = (0..5)
+                    across[x] = (0..5)
                         .map(|t| taps[t] * down[mirror(x as isize + offset(t), width)])
                         .sum();
                 }
+                write(out, &across, &plane[y * width..][..width]);
             }
         });
-    result
 }
 
-fn weigh(out: &mut [f32], from: [&[f32]; 5], taps: &[f32; 5]) {
+fn weigh(out: &mut [f32], from: [&[f32]; 5], taps: &[f32; 5], map: impl Fn(f32) -> f32) {
     let [a, b, c, d, e] = from.map(|row| &row[..out.len()]);
     for i in 0..out.len() {
-        out[i] = (a[i] + e[i]) * taps[0] + (b[i] + d[i]) * taps[1] + c[i] * taps[2];
+        out[i] = (map(a[i]) + map(e[i])) * taps[0]
+            + (map(b[i]) + map(d[i])) * taps[1]
+            + map(c[i]) * taps[2];
     }
 }
 

@@ -1740,7 +1740,7 @@ pub fn build(
             let decode_recipe = recipe.clone();
             std::thread::spawn(move || {
                 // A Scene2 RAW's tiles start from its RAW-stage develop.
-                let image = super::render::decode_edit_base(
+                let image = super::render::decode_tile_base(
                     &decode_path,
                     0,
                     &decode_recipe,

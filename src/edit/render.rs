@@ -349,6 +349,39 @@ pub fn decode_edit_base(
     )
 }
 
+/// [`decode_edit_base`] for the filter tiles. The pixel stages run on a small
+/// copy of a Scene2 RAW: at full size they would take their time from the
+/// photo that is being opened.
+pub fn decode_tile_base(
+    reference: &str,
+    rotation: i32,
+    recipe: &EditRecipe,
+    width: u32,
+    height: u32,
+) -> Result<EditBase> {
+    let path = std::path::Path::new(reference);
+    let is_raw = crate::image_format::uses(path, crate::image_format::DecoderKind::Raw);
+    if let Some(settings) = recipe.scene2_settings(is_raw) {
+        // The developer returns at least eight times the edge asked for.
+        let edge = width.max(height) / 4;
+        // A RAW that cannot be developed is decoded below.
+        if let Ok(image) = crate::develop::scene2_tile_float(path, &settings, edge) {
+            let image = crate::thumbnail::apply_orientation(
+                image::DynamicImage::ImageRgba32F(image),
+                crate::thumbnail::exif_orientation(reference),
+            )
+            .resize(width, height, image::imageops::FilterType::Lanczos3)
+            .into_rgba32f();
+            return Ok(EditBase {
+                image: apply_library_rotation(image, rotation).into(),
+                provenance: crate::thumbnail::SourceProvenance::Decoded,
+                raw_stage_applied: true,
+            });
+        }
+    }
+    decode_edit_base(reference, rotation, recipe, width, height)
+}
+
 /// [`decode_edit_base`] from the RAW-stage settings alone (`None`: no RAW
 /// stage), for the editor, whose display recipe may lack them.
 pub fn decode_edit_base_raw(

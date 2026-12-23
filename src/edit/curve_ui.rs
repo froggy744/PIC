@@ -1,4 +1,4 @@
-// Editor fragment included by editor.rs: the Curve view of the Light tab
+// Editor fragment included by editor.rs: the tone curve on the Light tab
 // (#307). The tone curve is drawn over the photo's histogram.
 
 use super::tone_curve::CurveChannel;
@@ -83,9 +83,19 @@ impl CurveFocus {
     }
 }
 
-/// Fill `parent` with the graph and the choice of curve under it.
+/// A curve's button text and its name.
+fn channel_text(channel: CurveChannel) -> (&'static str, &'static str) {
+    match channel {
+        CurveChannel::All => ("RGB", "All colours"),
+        CurveChannel::Red => ("R", "Red only"),
+        CurveChannel::Green => ("G", "Green only"),
+        CurveChannel::Blue => ("B", "Blue only"),
+    }
+}
+
+/// Put the choice of curve in `head` and the graph in `body`.
 /// Returns its refresh: redraw from the recipe.
-fn curve_panel(parent: &gtk::Box, hooks: CurvePanelHooks) -> Rc<dyn Fn()> {
+fn curve_panel(head: &gtk::Box, body: &gtk::Box, hooks: CurvePanelHooks) -> Rc<dyn Fn()> {
     let CurvePanelHooks {
         session,
         proxy,
@@ -96,15 +106,9 @@ fn curve_panel(parent: &gtk::Box, hooks: CurvePanelHooks) -> Rc<dyn Fn()> {
     reset.set_tooltip_text(Some("Straighten this curve"));
     let focus = CurveFocus::default();
     let channels = CurveChannel::EACH.map(|channel| {
-        let (label, name) = match channel {
-            CurveChannel::All => ("RGB", "All colours"),
-            CurveChannel::Red => ("R", "Red only"),
-            CurveChannel::Green => ("G", "Green only"),
-            CurveChannel::Blue => ("B", "Blue only"),
-        };
+        let (label, name) = channel_text(channel);
         let button = gtk::ToggleButton::with_label(label);
         button.set_tooltip_text(Some(name));
-        button.update_property(&[gtk::accessible::Property::Label(name)]);
         button.add_css_class("editor-curve-channel");
         button
     });
@@ -126,16 +130,16 @@ fn curve_panel(parent: &gtk::Box, hooks: CurvePanelHooks) -> Rc<dyn Fn()> {
     reset.set_halign(gtk::Align::End);
     let graph = gtk::DrawingArea::new();
     graph.add_css_class("editor-curve-graph");
-    graph.set_content_height(LIGHT_GRAPH_HEIGHT);
+    graph.set_content_height(CURVE_HEIGHT);
     graph.set_hexpand(true);
     graph.set_focusable(true);
     graph.set_tooltip_text(Some("Drag to bend. Double-click a point to remove."));
     graph.update_property(&[gtk::accessible::Property::Label("Tone curve")]);
     let stage = gtk::Overlay::new();
     stage.set_child(Some(&graph));
-    add_clipping_corners(&stage, &proxy, gtk::Align::End);
-    parent.append(&stage);
-    parent.append(&actions_row);
+    add_clipping_corners(&stage, &proxy);
+    head.append(&actions_row);
+    body.append(&stage);
 
     {
         let session = session.clone();
@@ -158,10 +162,28 @@ fn curve_panel(parent: &gtk::Box, hooks: CurvePanelHooks) -> Rc<dyn Fn()> {
         let session = session.clone();
         let focus = focus.clone();
         let reset = reset.downgrade();
+        let channels = channels.each_ref().map(|button| button.downgrade());
         Rc::new(move || {
             if let (Some(graph), Some(reset)) = (graph.upgrade(), reset.upgrade()) {
                 graph.queue_draw();
-                reset.set_sensitive(focus.curve(&session) != Default::default());
+                reset.set_visible(!focus.curve(&session).is_identity());
+            }
+            let session = session.borrow();
+            for (button, channel) in channels.iter().zip(CurveChannel::EACH) {
+                let Some(button) = button.upgrade() else {
+                    return;
+                };
+                let changed = !session.recipe.curves.get(channel).is_identity();
+                let name = channel_text(channel).1;
+                let state = if changed { ", changed" } else { "" };
+                button.update_property(&[gtk::accessible::Property::Label(&format!(
+                    "{name}{state}"
+                ))]);
+                if changed {
+                    button.add_css_class("has-changes");
+                } else {
+                    button.remove_css_class("has-changes");
+                }
             }
         })
     };
@@ -420,14 +442,18 @@ fn draw_curve_graph(
 
     ink(0.12);
     cr.set_line_width(1.0);
-    for step in 0..=4 {
-        let part = step as f32 / 4.0;
-        let (x, y) = graph.to_widget(part, part);
-        cr.move_to(x.round() + 0.5, top);
-        cr.line_to(x.round() + 0.5, bottom);
-        cr.move_to(left, y.round() + 0.5);
-        cr.line_to(right, y.round() + 0.5);
+    // The faders' columns, which run on below, and the middle of the output.
+    let (width, height) = (
+        graph.width + 2.0 * CURVE_GRAPH_INSET,
+        graph.height + 2.0 * CURVE_GRAPH_INSET,
+    );
+    for x in fader_lines(width) {
+        cr.move_to(x, 0.0);
+        cr.line_to(x, height);
     }
+    let middle = (height / 2.0).round() + 0.5;
+    cr.move_to(0.0, middle);
+    cr.line_to(width, middle);
     let _ = cr.stroke();
     ink(0.22);
     cr.move_to(left, bottom);
@@ -479,8 +505,13 @@ mod curve_panel_tests {
         gtk::init().unwrap();
         let session = Rc::new(RefCell::new(EditSession::new(EditRecipe::default())));
         let parent = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let _panel = curve_panel(
-            &parent,
+        let head = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        parent.append(&head);
+        parent.append(&body);
+        let refresh = curve_panel(
+            &head,
+            &body,
             CurvePanelHooks {
                 session: session.clone(),
                 proxy: super::super::photo_proxy::ProxyFeed::new(|| None),
@@ -500,14 +531,16 @@ mod curve_panel_tests {
             std::thread::sleep(Duration::from_millis(5));
         }
 
-        let stage = parent.first_child().and_downcast::<gtk::Overlay>().unwrap();
+        let stage = body.first_child().and_downcast::<gtk::Overlay>().unwrap();
         let area = stage.child().and_downcast::<gtk::DrawingArea>().unwrap();
-        let row = stage.next_sibling().expect("the choice of curve");
+        let row = head.first_child().expect("the choice of curve");
         let blue = std::iter::successors(row.first_child(), |widget| widget.next_sibling())
             .filter_map(|widget| widget.downcast::<gtk::ToggleButton>().ok())
             .find(|button| button.label().as_deref() == Some("B"))
             .expect("the blue button");
+        let reset = row.last_child().unwrap();
         blue.set_active(true);
+        assert!(!reset.is_visible() && !blue.has_css_class("has-changes"));
         let drag = (0..)
             .map_while(|i| area.observe_controllers().item(i))
             .find_map(|item| item.downcast::<gtk::GestureDrag>().ok())
@@ -531,6 +564,15 @@ mod curve_panel_tests {
             .get(CurveChannel::Blue)
             .points()[1];
         assert!((point.x - 0.5).abs() < 0.001 && (point.y - 0.7).abs() < 0.001);
+        refresh();
+        assert!(reset.is_visible() && blue.has_css_class("has-changes"));
+        let rgb = row
+            .first_child()
+            .and_downcast::<gtk::ToggleButton>()
+            .unwrap();
+        rgb.set_active(true);
+        assert!(!reset.is_visible(), "this curve is straight");
+        assert!(blue.has_css_class("has-changes") && !rgb.has_css_class("has-changes"));
         assert!(session.borrow_mut().undo());
         assert_eq!(session.borrow().recipe.curves, Default::default());
         assert!(!session.borrow().can_undo());

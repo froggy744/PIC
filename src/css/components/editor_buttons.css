@@ -74,19 +74,6 @@
 }
 
 /* Colour grading (src/edit/grading_ui.rs). */
-.pic-editor-panel button.editor-neutral-button.grade-shape {
-  min-width: 0;
-  padding: 5px 2px 3px;
-  font-size: 12px;
-}
-.pic-editor-panel button.editor-neutral-button.grade-shape:checked,
-.pic-editor-panel button.editor-neutral-button.grade-shape:checked:hover {
-  color: @window_bg_color;
-  background-color: @theme_fg_color;
-}
-.pic-editor-panel button.editor-neutral-button.grade-shape:checked label {
-  color: @window_bg_color;
-}
 .pic-editor-panel .editor-grade-wheel:focus-visible {
   outline: 2px solid @accent_bg_color;
   outline-offset: -2px;
@@ -264,8 +251,23 @@
 }
 
 .pic-editor-panel button.editor-neutral-button.editor-heading-action.editor-curve-channel {
-  min-width: 14px;
-  padding: 0 7px;
+  min-width: 18px;
+  padding: 0 9px;
+}
+/* The chosen curve: the text colour, so amber and blue keep their meaning. */
+.pic-editor-panel button.editor-neutral-button.editor-heading-action.editor-curve-channel:checked,
+.pic-editor-panel button.editor-neutral-button.editor-heading-action.editor-curve-channel:checked:hover {
+  color: @window_bg_color;
+  background-color: @theme_fg_color;
+}
+.pic-editor-panel button.editor-neutral-button.editor-heading-action.editor-curve-channel:checked label { color: @window_bg_color; }
+/* A dot: this curve is bent. */
+.pic-editor-panel button.editor-neutral-button.editor-heading-action.editor-curve-channel.has-changes,
+.pic-editor-panel button.editor-neutral-button.editor-heading-action.editor-curve-channel.has-changes:hover {
+  background-image: radial-gradient(circle closest-side, currentColor 80%, transparent);
+  background-size: 5px 5px;
+  background-position: 88% 14%;
+  background-repeat: no-repeat;
 }
 
 /* Fit Width / Fit Screen / Reset under the placement arrows. */

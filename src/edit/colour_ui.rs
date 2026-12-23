@@ -44,7 +44,6 @@ impl ColourPanel {
             COLOUR_VIEWS,
             connection,
             COLOUR_VIEW_SETTING,
-            |_| {},
         );
 
         let white_balance = white_balance_button();

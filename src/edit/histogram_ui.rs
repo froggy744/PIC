@@ -126,18 +126,14 @@ fn watch_histogram(
     graph.connect_map(move |_| proxy.refresh());
 }
 
-/// The clipping marks in the corners of a graph, which is the child of
-/// `stage`: dark at the upper left and light at the right, as the histogram
-/// runs. `light_at` is the corner that the graph's own lines leave free.
-fn add_clipping_corners(
-    stage: &gtk::Overlay,
-    proxy: &super::photo_proxy::ProxyFeed,
-    light_at: gtk::Align,
-) {
+/// The clipping marks in the corners of the curve graph, which is the child of
+/// `stage`: dark at the upper left and light at the lower right, as the
+/// histogram runs and clear of the curve.
+fn add_clipping_corners(stage: &gtk::Overlay, proxy: &super::photo_proxy::ProxyFeed) {
     let (shadows, highlights, show) = clipping_marks(false);
     for (label, side, end) in [
         (&shadows, gtk::Align::Start, gtk::Align::Start),
-        (&highlights, gtk::Align::End, light_at),
+        (&highlights, gtk::Align::End, gtk::Align::End),
     ] {
         label.set_halign(side);
         label.set_valign(end);

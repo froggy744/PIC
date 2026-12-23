@@ -44,7 +44,7 @@ Auto Enhance processes the decoded display-referred image. For RAW files it cann
 
 The Tools panel has three tabs: **Light**, **Colour** and **Detail**. A small number beside a name counts what you changed there. PIC remembers the tab you used last.
 
-**Light** has two views, **Faders** and **Curve**. The faders stand over the histogram of your photo, from dark to light; up is more:
+**Light** has the tone curve over the histogram of your photo, and under it five faders from dark to light; up is more:
 - **Blacks / Whites** — set the darkest and brightest tones
 - **Shadows** — independently open or deepen the darker tonal regions
 - **Exposure** — brighten or darken the whole photo
@@ -101,10 +101,10 @@ Move any slider and the preview updates instantly. The numbers next to each slid
 
 Drag the divider beside the panel to make it narrower. In Colour and Detail, a group you changed has a dot and a small reset arrow in its heading: the arrow puts only that group back to neutral, in one undo step.
 
-**Curve** in the Light tab shows the tone curve over the histogram of your photo with its edits (red, green and blue). Shadows are on the left, highlights on the right.
+The **curve** at the top of the Light tab lies over the histogram of your photo with its edits (red, green and blue). The curve and the faders work separately: moving one does not move the other. Shadows are on the left, highlights on the right.
 - **Drag** anywhere to bend the curve there: up is brighter, down is darker. Drag a point to move it, or an end to set the black or white point.
-- **RGB, R, G, B** choose what the curve changes: all colours together, or only red, green or blue. A colour shows only its own histogram.
-- **Double-click or right-click** a point to remove it. **Reset curve** straightens the curve you are looking at.
+- **RGB, R, G, B** choose what the curve changes: all colours together, or only red, green or blue. A colour shows only its own histogram, and a dot marks each curve you have changed.
+- **Double-click or right-click** a point to remove it. **Reset curve** straightens the curve you are looking at; it shows only when that curve is bent.
 - With the graph focused, the **arrow keys** nudge the selected point, **Page Up/Down** select another and **Delete** removes it.
 
 A curve has up to ten points and is saved, copied, exported and undone like every other edit.

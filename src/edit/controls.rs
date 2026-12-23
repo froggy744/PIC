@@ -67,52 +67,6 @@ fn slider_value_text(digits: i32, signed: bool) -> impl Fn(f64) -> String + Copy
     }
 }
 
-fn add_slider(
-    parent: &gtk::Box,
-    text: &str,
-    min: f64,
-    max: f64,
-    step: f64,
-    digits: i32,
-) -> gtk::Scale {
-    let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    row.add_css_class("edit-adjustment-row");
-
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let label = gtk::Label::new(Some(text));
-    label.set_xalign(0.0);
-    label.set_hexpand(true);
-    let value = gtk::Label::new(None);
-    value.set_xalign(1.0);
-    value.add_css_class("dim-label");
-    value.add_css_class("edit-adjustment-value");
-    header.append(&label);
-    header.append(&value);
-
-    let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, min, max, step);
-    scale.set_digits(digits);
-    scale.set_draw_value(false);
-    scale.set_hexpand(true);
-    scale.add_css_class("edit-adjustment-scale");
-    // Assistive technology (and the GUI harness) name the slider by its
-    // visible label, e.g. "Exposure", instead of a bare "slider".
-    scale.update_relation(&[gtk::accessible::Relation::LabelledBy(&[label.upcast_ref()])]);
-
-    let format = slider_value_text(digits, min < 0.0);
-    value.set_text(&format(scale.value()));
-    {
-        let value = value.clone();
-        scale.connect_value_changed(move |scale| {
-            value.set_text(&format(scale.value()));
-        });
-    }
-
-    row.append(&header);
-    row.append(&scale);
-    parent.append(&row);
-    scale
-}
-
 /// Show on a Tools slider's track what it does. Warmth, Tint, Saturation and
 /// Vibrance have a coloured track (`track-*` in `editor_buttons.css`); any
 /// other two-sided slider is filled from its middle.
@@ -247,7 +201,7 @@ mod scale_action_tests {
     fn the_wheel_over_a_slider_scrolls_the_panel_and_keeps_the_value() {
         gtk::init().unwrap();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let scale = add_slider(&content, "Hue", -1.0, 1.0, 0.02, 2);
+        let scale = tools_row(&content, "Hue", -1.0, 1.0, 0.02);
         let filler = gtk::Box::new(gtk::Orientation::Vertical, 0);
         filler.set_size_request(100, 3000);
         content.append(&filler);

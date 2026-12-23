@@ -108,27 +108,17 @@ impl GradingControls {
     fn new(parent: &gtk::Box, reset: &SectionReset) -> Self {
         let content = tools_group(parent, "Shape", reset, None);
         content.set_spacing(8);
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        // Like `editor_segments`, but the chosen shape can be clicked off.
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.set_homogeneous(true);
+        row.add_css_class("editor-segments");
         content.append(&row);
         let shapes = Harmony::EACH.map(|harmony| {
             let (text, name, _) = harmony_text(harmony);
-            let icon = gtk::DrawingArea::new();
-            icon.set_content_width(34);
-            icon.set_content_height(34);
-            icon.set_halign(gtk::Align::Center);
-            icon.set_draw_func(move |icon, cr, width, height| {
-                draw_grade_icon(cr, f64::from(width.min(height)), harmony, &icon.color());
-            });
-            let label = gtk::Label::new(Some(text));
-            let face = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            face.append(&icon);
-            face.append(&label);
-            let button = gtk::ToggleButton::new();
-            button.set_child(Some(&face));
+            let button = gtk::ToggleButton::with_label(text);
             button.set_tooltip_text(Some(&format!("{name}. Click again to clear.")));
             button.update_property(&[gtk::accessible::Property::Label(name)]);
-            editor_neutral_button(&button);
+            button.add_css_class("flat");
             button.add_css_class("grade-shape");
             row.append(&button);
             button.downgrade()
@@ -541,42 +531,5 @@ fn draw_grade_shape(
             cr.set_line_width(1.5);
             let _ = cr.stroke();
         }
-    }
-}
-
-/// A shape button's picture: the shape with the midtones at the top.
-fn draw_grade_icon(cr: &gtk::cairo::Context, size: f64, harmony: Harmony, ink: &gtk::gdk::RGBA) {
-    let wheel = GradeWheel {
-        centre: (size / 2.0, size / 2.0),
-        radius: size / 2.0 - 1.0,
-    };
-    let pen = |alpha: f64| {
-        let [r, g, b] = [ink.red(), ink.green(), ink.blue()].map(f64::from);
-        cr.set_source_rgba(r, g, b, alpha);
-    };
-    cr.set_line_width(1.0);
-    pen(0.4);
-    cr.arc(
-        wheel.centre.0,
-        wheel.centre.1,
-        wheel.radius,
-        0.0,
-        std::f64::consts::TAU,
-    );
-    let _ = cr.stroke();
-    let free =
-        [(100.0, 0.7), (215.0, 0.75), (330.0, 0.5)].map(|(hue, amount)| Tint { hue, amount });
-    let dots = harmony.tints(90.0).unwrap_or(free).map(|tint| {
-        wheel.to_widget(Tint {
-            amount: tint.amount * 0.76,
-            ..tint
-        })
-    });
-    if harmony != Harmony::Free {
-        pen(0.9);
-        grade_lines(cr, wheel.centre, dots, harmony == Harmony::Triad);
-    }
-    for (at, (_, fill, ring)) in dots.into_iter().zip(GRADE_TONES) {
-        grade_dot(cr, at, 3.2, fill, ring);
     }
 }

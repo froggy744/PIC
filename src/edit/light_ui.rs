@@ -1,21 +1,20 @@
 // Editor fragment included by editor.rs: the Tools page's three tabs with
 // their counts and resets (`ToolsTabs`), and what the Light tab holds
-// (`LightPanel`): the faders over the histogram or the tone curve, Contrast,
-// Fill Light, and what RAW Auto chose. Also the rows and groups all tabs use,
+// (`LightPanel`): the tone curve over the histogram, the faders under it,
+// Contrast, Fill Light, and what RAW Auto chose. Also the rows and groups all tabs use,
 // and the Detail tab (`detail_panel`).
 
 use super::adjustments::by_key;
 
-/// Library settings: the tab and the Light view that were open last.
+/// Library setting: the tab that was open last.
 const TOOLS_TAB_SETTING: &str = "editor-tools-tab";
-const LIGHT_VIEW_SETTING: &str = "editor-light-view";
 
-/// The faders, from dark to light, as the histogram behind them runs.
+/// The faders, from dark to light, as the histogram above them runs.
 const FADERS: [&str; 5] = ["blacks", "shadows", "exposure", "highlights", "whites"];
-/// The Light sliders under the faders and under the curve.
+/// The Light sliders under the faders.
 const LIGHT_ROWS: [&str; 2] = ["contrast", "fill"];
-/// Height of the faders and of the curve, so switching moves nothing.
-const LIGHT_GRAPH_HEIGHT: i32 = 230;
+const CURVE_HEIGHT: i32 = 180;
+const FADERS_HEIGHT: i32 = 150;
 /// RAW Auto's own scale beside a fader: what fills half its height, in EV and
 /// for the black point.
 const AUTO_FULL_EV: f32 = 2.0;
@@ -174,6 +173,14 @@ impl ToolsTabs {
                 count.set_margin_bottom(9);
                 count.add_css_class("tools-tab-count");
                 let face = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+                // As wide as the count: the title is over the middle of its
+                // line and stays there when a count appears.
+                let balance = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                let sides = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+                sides.add_widget(&balance);
+                sides.add_widget(&count);
+                face.set_halign(gtk::Align::Center);
+                face.append(&balance);
                 face.append(&title);
                 face.append(&count);
                 let button = gtk::ToggleButton::new();
@@ -299,14 +306,13 @@ fn editor_segments(names: &[&str]) -> (gtk::Box, Vec<gtk::ToggleButton>) {
 }
 
 /// Let `choices` show the pages `names` of `views`. The open one is saved under
-/// `setting`; `shown` also hears of a change.
+/// `setting`.
 fn connect_views(
     views: &gtk::Stack,
     choices: &[gtk::ToggleButton],
     names: [&'static str; 2],
     connection: &Rc<RefCell<Connection>>,
     setting: &'static str,
-    shown: impl Fn(&str) + Clone + 'static,
 ) {
     let saved = panel_setting(connection, setting);
     let open = usize::from(saved.as_deref() == Some(names[1]));
@@ -314,7 +320,6 @@ fn connect_views(
     views.set_visible_child_name(names[open]);
     for (button, name) in choices.iter().zip(names) {
         let (views, connection) = (views.downgrade(), connection.clone());
-        let shown = shown.clone();
         button.connect_toggled(move |button| {
             if !button.is_active() {
                 return;
@@ -322,7 +327,6 @@ fn connect_views(
             if let Some(views) = views.upgrade() {
                 views.set_visible_child_name(name);
             }
-            shown(name);
             save_panel_setting(&connection, setting, name);
         });
     }
@@ -522,9 +526,9 @@ struct LightPanel {
     auto_row: gtk::Box,
     legend: gtk::Box,
     graph: gtk::DrawingArea,
-    /// Where the curve goes (`curve_panel`).
-    curve_page: gtk::Box,
-    views: gtk::Stack,
+    /// Where the curve goes (`curve_panel`): its buttons, and its graph.
+    curve_head: gtk::Box,
+    curve_body: gtk::Box,
     auto: Rc<Cell<Option<crate::develop::AreaTone>>>,
     faders: Rc<Vec<Fader>>,
     /// What RAW Auto did to detail, on the Detail tab.
@@ -537,8 +541,6 @@ impl LightPanel {
     fn new(
         page: &gtk::Box,
         detail: &gtk::Box,
-        connection: &Rc<RefCell<Connection>>,
-        proxy: &ProxyFeed,
         sliders: &mut Vec<(&'static Adjustment, gtk::Scale)>,
     ) -> Self {
         page.add_css_class("tools-light");
@@ -576,27 +578,24 @@ impl LightPanel {
             label.add_css_class("tools-caption");
             legend.append(&label);
         }
-        let (segments, choices) = editor_segments(&["Faders", "Curve"]);
-        segments.set_hexpand(true);
-        segments.set_halign(gtk::Align::End);
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        head.append(&legend);
-        head.append(&segments);
-        page.append(&head);
+        page.append(&legend);
 
-        let views = gtk::Stack::new();
-        let faders_page = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        let curve_page = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        views.add_named(&faders_page, Some("faders"));
-        views.add_named(&curve_page, Some("curve"));
-        page.append(&views);
-
+        let curve_head = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        page.append(&curve_head);
+        // The curve over the faders, in one rounded box.
+        let curve_body = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let graph = gtk::DrawingArea::new();
-        graph.add_css_class("editor-curve-graph");
-        graph.set_content_height(LIGHT_GRAPH_HEIGHT);
+        graph.add_css_class("fader-graph");
+        graph.set_content_height(FADERS_HEIGHT);
         graph.set_hexpand(true);
         let stage = gtk::Overlay::new();
         stage.set_child(Some(&graph));
+        let joined = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        joined.set_overflow(gtk::Overflow::Hidden);
+        joined.add_css_class("light-graphs");
+        joined.append(&curve_body);
+        joined.append(&stage);
+        page.append(&joined);
         let columns = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         columns.set_homogeneous(true);
         let names = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -614,7 +613,7 @@ impl LightPanel {
             scale.set_draw_value(false);
             scale.set_halign(gtk::Align::Center);
             scale.set_size_request(36, -1);
-            scale.set_margin_top(26); // Under the clipping marks.
+            scale.set_margin_top(8);
             scale.set_margin_bottom(8);
             scale.add_css_class("neutral-slider");
             scale.add_css_class("light-fader");
@@ -642,17 +641,14 @@ impl LightPanel {
             sliders.push((adjustment, scale));
         }
         stage.add_overlay(&columns);
-        add_clipping_corners(&stage, proxy, gtk::Align::Start);
-        faders_page.append(&stage);
-        faders_page.append(&names);
+        page.append(&names);
         let faders = Rc::new(faders);
         {
-            let (proxy, faders, auto) = (proxy.clone(), faders.clone(), auto.clone());
+            let (faders, auto) = (faders.clone(), auto.clone());
             graph.set_draw_func(move |graph, cr, width, height| {
-                draw_fader_graph(graph, cr, (width, height), &proxy, &faders, auto.get());
+                draw_fader_graph(graph, cr, (width, height), &faders, auto.get());
             });
         }
-        watch_histogram(&graph, proxy, || {});
 
         for key in LIGHT_ROWS {
             let adjustment = by_key(key).expect("a Light slider");
@@ -674,28 +670,13 @@ impl LightPanel {
         detail_note.set_tooltip_text(Some("What RAW Auto chose for this photo"));
         detail.append(&detail_note);
 
-        connect_views(
-            &views,
-            &choices,
-            ["faders", "curve"],
-            connection,
-            LIGHT_VIEW_SETTING,
-            {
-                let (legend, auto) = (legend.downgrade(), auto.clone());
-                move |view| {
-                    if let Some(legend) = legend.upgrade() {
-                        legend.set_visible(auto.get().is_some() && view == "faders");
-                    }
-                }
-            },
-        );
         Self {
             strength,
             auto_row,
             legend,
             graph,
-            curve_page,
-            views,
+            curve_head,
+            curve_body,
             auto,
             faders,
             detail_note,
@@ -711,25 +692,22 @@ impl LightPanel {
     /// Make RAW Auto's marks follow a recipe. Holds the widgets weakly.
     fn follower(&self) -> impl Fn(&EditRecipe) {
         let (row, legend) = (self.auto_row.downgrade(), self.legend.downgrade());
-        let (views, graph) = (self.views.downgrade(), self.graph.downgrade());
+        let graph = self.graph.downgrade();
         let note = self.detail_note.downgrade();
         let (auto, faders) = (self.auto.clone(), self.faders.clone());
         move |recipe| {
             let area = recipe.area_tone;
             auto.set(area);
-            let (Some(row), Some(legend), Some(views), Some(graph), Some(note)) = (
+            let (Some(row), Some(legend), Some(graph), Some(note)) = (
                 row.upgrade(),
                 legend.upgrade(),
-                views.upgrade(),
                 graph.upgrade(),
                 note.upgrade(),
             ) else {
                 return;
             };
             row.set_visible(area.is_some());
-            legend.set_visible(
-                area.is_some() && views.visible_child_name().as_deref() == Some("faders"),
-            );
+            legend.set_visible(area.is_some());
             for fader in faders.iter() {
                 let (Some(scale), Some(label)) = (fader.scale.upgrade(), fader.auto.upgrade())
                 else {
@@ -758,13 +736,17 @@ impl LightPanel {
     }
 }
 
-/// The histogram in one quiet colour, so that no part of it looks like RAW
-/// Auto's amber, with a line between the faders and RAW Auto's bars.
+/// Where the lines between the faders are, for the curve above them too.
+fn fader_lines(width: f64) -> impl Iterator<Item = f64> {
+    let count = FADERS.len();
+    (1..count).map(move |line| (width * line as f64 / count as f64).round() + 0.5)
+}
+
+/// A line between the faders, and RAW Auto's bars beside them.
 fn draw_fader_graph(
     graph: &gtk::DrawingArea,
     cr: &gtk::cairo::Context,
     (width, height): (i32, i32),
-    proxy: &ProxyFeed,
     faders: &[Fader],
     auto: Option<crate::develop::AreaTone>,
 ) {
@@ -778,22 +760,9 @@ fn draw_fader_graph(
         )
     };
     let (w, h) = (f64::from(width), f64::from(height));
-    if let Some(frame) = proxy.frame() {
-        let [red, green, blue] = frame.histogram.heights();
-        cr.move_to(0.0, h);
-        for level in 0..256 {
-            let tall = f64::from(red[level] + green[level] + blue[level]) / 3.0;
-            cr.line_to(level as f64 / 255.0 * w, h - tall * (h - 26.0));
-        }
-        cr.line_to(w, h);
-        cr.close_path();
-        pen(&ink, 0.14);
-        let _ = cr.fill();
-    }
-    pen(&ink, 0.08);
+    pen(&ink, 0.12);
     cr.set_line_width(1.0);
-    for line in 1..faders.len() {
-        let x = (w * line as f64 / faders.len() as f64).round() + 0.5;
+    for x in fader_lines(w) {
         cr.move_to(x, 0.0);
         cr.line_to(x, h);
     }

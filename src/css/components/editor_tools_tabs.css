@@ -50,7 +50,21 @@
   font-size: 12px;
 }
 
-/* Faders | Curve, Adjust | Grading */
+/* The curve over the faders, in one rounded box */
+.pic-editor-panel .light-graphs {
+  background-color: alpha(@theme_fg_color, 0.05);
+  border-radius: 8px;
+}
+.pic-editor-panel .light-graphs .editor-curve-graph {
+  background-color: transparent;
+  border-radius: 0;
+}
+.pic-editor-panel .fader-graph {
+  color: @theme_fg_color;
+  border-top: 1px solid alpha(@theme_fg_color, 0.24);
+}
+
+/* Adjust | Grading, and the shapes */
 .pic-editor-panel .editor-segments {
   padding: 2px;
   background-color: alpha(@theme_fg_color, 0.08);
@@ -82,6 +96,8 @@
   outline-offset: 1px;
 }
 
+/* Five shapes in one row, also in the narrowest panel. */
+.pic-editor-panel .editor-segments > button.grade-shape { padding: 0 2px; }
 /* A dot: this screen holds changes. */
 .pic-editor-panel .editor-segments > button.has-changes,
 .pic-editor-panel .editor-segments > button.has-changes:hover {
@@ -120,7 +136,8 @@
 .pic-editor-panel .fader-value { font-size: 13px; font-weight: 700; }
 .pic-editor-panel .fader-auto { font-size: 11px; }
 
-/* Neutral sliders: the handle and the fill are the text colour. */
+/* Neutral sliders: a white handle, as on the Crop tab, and a fill in the
+ * text colour. */
 .pic-editor-panel scale.neutral-slider > trough {
   color: @theme_fg_color;
   background-color: alpha(@theme_fg_color, 0.24);
@@ -132,18 +149,18 @@
 .pic-editor-panel scale.neutral-slider.vertical { padding: 7px 0; }
 .pic-editor-panel scale.neutral-slider.vertical > trough { min-width: 4px; }
 .pic-editor-panel scale.neutral-slider > trough > slider {
-  min-width: 13px;
-  min-height: 13px;
+  min-width: 14px;
+  min-height: 14px;
   margin: -5px;
-  background-color: @theme_fg_color;
+  background-color: white;
   background-image: none;
   border: none;
   outline: none;
-  box-shadow: 0 0 0 2px @window_bg_color;
+  box-shadow: 0 0 0 1px alpha(black, 0.14), 0 1px 3px alpha(black, 0.35);
 }
 .pic-editor-panel scale.neutral-slider:focus-visible > trough > slider,
 .pic-editor-panel scale.neutral-slider.has-wheel > trough > slider {
-  box-shadow: 0 0 0 2px @window_bg_color, 0 0 0 4px @accent_bg_color;
+  box-shadow: 0 0 0 1px alpha(black, 0.14), 0 0 0 3px @accent_bg_color;
 }
 .pic-editor-panel scale.neutral-slider.from-zero > trough > highlight {
   min-height: 4px;

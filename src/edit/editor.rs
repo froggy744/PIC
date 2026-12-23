@@ -1556,7 +1556,7 @@ pub fn build(
     let mut adjustments = Vec::with_capacity(super::adjustments::ALL.len());
     histogram_strip(colour_page, &proxy);
     histogram_strip(detail_page, &proxy);
-    let light = LightPanel::new(light_page, detail_page, &connection, &proxy, &mut adjustments);
+    let light = LightPanel::new(light_page, detail_page, &mut adjustments);
     let colour = ColourPanel::new(colour_page, &connection, &mut adjustments);
     let mut resets = colour.resets.clone();
     resets.extend(detail_panel(detail_page, &mut adjustments));
@@ -2652,7 +2652,8 @@ pub fn build(
     }
 
     let refresh_curve = curve_panel(
-        &controls.light.curve_page,
+        &controls.light.curve_head,
+        &controls.light.curve_body,
         CurvePanelHooks {
             session: session.clone(),
             proxy: proxy.clone(),
@@ -4326,12 +4327,18 @@ mod panel_tests {
             .filter_map(|widget| widget.downcast().ok())
             .collect();
         let exposure = &faders[2];
-        let panel = exposure
+        let scroll = exposure
             .ancestor(gtk::ScrolledWindow::static_type())
             .and_downcast::<gtk::ScrolledWindow>()
-            .unwrap()
-            .vadjustment();
+            .unwrap();
+        let panel = scroll.vadjustment();
         assert!(panel.upper() > panel.page_size(), "it can scroll");
+        // The faders are under the curve: bring them into this short window.
+        let bounds = exposure.compute_bounds(&scroll).unwrap();
+        let shown = f64::from(bounds.y()) - 20.0;
+        panel.set_value(shown);
+        pump(200);
+        assert_eq!(panel.value(), shown, "room to scroll on");
         let point_at = |part: f32| {
             let bounds = exposure.compute_bounds(&window).unwrap();
             let x = (bounds.x() + bounds.width() / 2.0).round().to_string();
@@ -4341,9 +4348,9 @@ mod panel_tests {
 
         point_at(0.3);
         input(&["click", "5"]);
-        assert!(panel.value() > 0.0, "the wheel scrolls the panel");
+        assert!(panel.value() > shown, "the wheel scrolls the panel");
         assert!(faders.iter().all(|fader| fader.value() == 0.0));
-        panel.set_value(0.0);
+        panel.set_value(shown);
         pump(200);
 
         point_at(0.25);
@@ -4737,6 +4744,32 @@ mod panel_tests {
         }
     }
 
+    /// The curve and the faders touch, are equally wide, and each fader is in
+    /// the middle of its column, whose lines both draw (`fader_lines`).
+    fn columns_line_up(editor: &EditEditor) {
+        let widgets = descendants(&editor.root);
+        let bounds = |widget: &gtk::Widget| widget.compute_bounds(&editor.panes).unwrap();
+        let find = |class: &str| {
+            let found = widgets
+                .iter()
+                .find(|widget| widget.has_css_class(class) && widget.is_mapped());
+            bounds(found.unwrap())
+        };
+        let (curve, faders) = (find("editor-curve-graph"), find("fader-graph"));
+        assert_eq!((curve.x(), curve.width()), (faders.x(), faders.width()));
+        assert!((faders.y() - curve.y() - curve.height()).abs() <= 1.0);
+        assert!(curve.height() >= 180.0 && faders.height() >= 150.0);
+        let column = faders.width() / 5.0;
+        let scales = widgets
+            .iter()
+            .filter(|widget| widget.has_css_class("light-fader"));
+        for (at, scale) in scales.enumerate() {
+            let scale = bounds(scale);
+            let middle = scale.x() + scale.width() / 2.0 - faders.x();
+            assert!((middle - column * (at as f32 + 0.5)).abs() <= 1.5, "fader {at}");
+        }
+    }
+
     #[test]
     #[ignore = "requires a display"]
     fn every_tools_tab_fits_a_narrow_panel() {
@@ -4772,8 +4805,7 @@ mod panel_tests {
         };
         let editor = open_editor();
         for (tab, view) in [
-            ("Light", Some("Faders")),
-            ("Light", Some("Curve")),
+            ("Light", None),
             ("Colour", Some("Adjust")),
             ("Colour", Some("Grading")),
             ("Detail", None),
@@ -4786,6 +4818,9 @@ mod panel_tests {
             for width in [100, 330, 340, 370] {
                 settle_at(&editor, width);
                 let panel_width = editor.panes.position() as f32;
+                if tab == "Light" {
+                    columns_line_up(&editor);
+                }
                 for widget in descendants(&editor.panes.start_child().unwrap())
                     .into_iter()
                     .filter(|widget| widget.is_mapped() && !widget.is::<gtk::Stack>())
@@ -5701,6 +5736,7 @@ mod panel_tests {
         for (key, value) in [
             ("editor-curve-place", "bottom"),
             ("editor-histogram", "false"),
+            ("editor-light-view", "curve"),
             ("editor-section-presence", "closed"),
             ("editor-section-curve", "closed"),
             ("editor-section-colour", "closed"),
@@ -5723,12 +5759,28 @@ mod panel_tests {
             "Texture", "Clarity", "Dehaze", "Sharpen", "Noise", "Colour Noise", "RAW Noise",
             "Vignette", "Grain",
         ];
-        for (step, expected) in [&faders[..], &faders[5..], &adjust, &grading, &detail]
+        // A tab's title is over the middle of its line, with a count or not.
+        let titles_are_centred = |panel: &gtk::Box| {
+            for tab in descendants(panel)
+                .iter()
+                .filter(|widget| widget.has_css_class("tools-tab"))
+            {
+                let title = descendants(tab)
+                    .into_iter()
+                    .find(|part| part.is::<gtk::Label>())
+                    .unwrap();
+                let at = title.compute_bounds(tab).unwrap();
+                let off = at.x() + at.width() / 2.0 - tab.width() as f32 / 2.0;
+                assert!(off.abs() <= 1.5, "a title is {off} px off");
+            }
+        };
+        for (step, expected) in [&faders[..], &adjust, &grading, &detail]
             .into_iter()
             .enumerate()
         {
             let photo: crate::photo_object::PhotoObject = glib::Object::new();
             photo.set_path("missing.nef");
+            photo.set_edit_recipe("v=1|rawproc=2|exposure=1|temp=0.1".to_string());
             let editor = build(
                 &window,
                 connection.clone(),
@@ -5749,6 +5801,7 @@ mod panel_tests {
                 for _ in 0..10 {
                     settle_gtk();
                 }
+                titles_are_centred(&panel);
                 let seen = seen_in(&panel, tools_row_name);
                 assert_eq!(seen, expected, "seen, step {step}, width {width}");
                 gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
@@ -5764,10 +5817,9 @@ mod panel_tests {
             }
             // The next editor opens where this one is left.
             match step {
-                0 => click_tools(&editor, "editor-segments", "Curve"),
-                1 => click_tools(&editor, "tools-tabs", "Colour"),
-                2 => click_tools(&editor, "editor-segments", "Grading"),
-                3 => click_tools(&editor, "tools-tabs", "Detail"),
+                0 => click_tools(&editor, "tools-tabs", "Colour"),
+                1 => click_tools(&editor, "editor-segments", "Grading"),
+                2 => click_tools(&editor, "tools-tabs", "Detail"),
                 _ => {}
             }
         }

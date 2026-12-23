@@ -387,17 +387,6 @@ pub fn scene2_proxy_float(
         .transpose()
 }
 
-/// [`scene2_thumbnail_float`] for a photo that is being opened: it shares the
-/// frame the editor develops, or waits for it.
-pub fn scene2_tile_float(
-    path: &std::path::Path,
-    settings: &Scene2Settings,
-    long_edge: u32,
-) -> anyhow::Result<image::Rgba32FImage> {
-    let camera = camera_frame(path, settings.noise, DevelopIntent::Foreground, &|| false)?;
-    small_float(&camera, settings, long_edge, &|| false)
-}
-
 fn small_float(
     camera: &CameraImage,
     settings: &Scene2Settings,

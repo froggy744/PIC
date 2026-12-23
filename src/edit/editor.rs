@@ -10,18 +10,19 @@ use rusqlite::Connection;
 
 use super::adjustments::{Adjustment, Section};
 use super::colour_loupe::ColourLoupe;
-use super::filters::FilterPreset;
 use super::live_gpu::{
-    drag_shows_drafts, gpu_base_recipe, gpu_draws_preview, gpu_tone_supported,
-    gpu_tone_supported_for_view, EditRendererMode,
-    LiveGpuCanvas,
+    drag_shows_drafts, gpu_base_recipe, gpu_draws_preview, gpu_tone_supported_for_view,
+    EditRendererMode, LiveGpuCanvas,
 };
+use super::look::Look;
 use super::model::{
     CropRect, EditRecipe, EditSession, OverlayAnchor, OverlaySpec, TextAlign, TextLayerSpec,
 };
 use super::original_pane::{canvas_label, OriginalPane};
 use super::original_view::OriginalView;
 use super::photo_proxy::{PickStage, ProxyFeed};
+use super::recipe_parts::Part;
+use super::style_tiles::{self, StyleTiles};
 
 const APPLY_CROP_HINT: &str = "Apply crop";
 
@@ -464,13 +465,6 @@ fn apply_native_preview_layout(
         }
         glib::ControlFlow::Break
     });
-}
-
-/// A newly chosen creative filter starts at full effect strength. Keep this
-/// in the same recipe mutation as the filter choice so Undo restores both
-/// filter and previous slider amount together.
-fn reset_amount_on_creative_filter_selection(recipe: &mut EditRecipe) {
-    recipe.filter_amount = 1.0;
 }
 
 fn cpu_fallback_reason(recipe: &EditRecipe) -> &'static str {
@@ -1468,38 +1462,25 @@ pub fn build(
         proxy.clone(),
         photo_is_raw,
     );
-    let mut filter_buttons = Vec::new();
-    let mut filter_pictures = Vec::new();
-    let mut filter_gpu_tiles = Vec::new();
-    let gpu_tile_enabled = renderer_mode == EditRendererMode::Gpu
-        && gpu_canvas.is_some()
-        && FilterTileEffect::all()
-            .iter()
-            .all(|effect| gpu_tone_supported(&effect.recipe(&session.borrow().recipe)));
-    let mut black_white = None;
-    let mut sepia = None;
-    for (section, effects) in FilterTileEffect::sections() {
+    let look_tiles = StyleTiles::new(proxy.clone(), &filters_box);
+    let mut looks = Vec::new();
+    for (section, in_section) in Look::sections() {
         editor_section_divider(&filters_box);
         editor_section_heading(&filters_box, section);
-        let filter_grid = filter_grid();
-        for effect in effects {
-            let (button, picture, gpu_tile) = filter_tile(effect.label(), gpu_tile_enabled);
-            filter_grid.insert(&button, -1);
-            filter_pictures.push(picture);
-            if let Some(canvas) = gpu_tile {
-                filter_gpu_tiles.push((effect, canvas));
-            }
-            match effect {
-                FilterTileEffect::Preset(preset) => filter_buttons.push((preset, button)),
-                FilterTileEffect::BlackWhite => black_white = Some(button),
-                FilterTileEffect::Sepia => sepia = Some(button),
-            }
+        let grid = style_tiles::grid();
+        for look in in_section {
+            let (button, picture) = style_tiles::tile(look.label());
+            grid.insert(&button, -1);
+            // Always at full strength: at Intensity 0% all would look alike.
+            look_tiles.add(picture, move |edit| {
+                let mut styled = edit.clone();
+                look.put_on(&mut styled);
+                styled
+            });
+            looks.push((look, button));
         }
-        filters_box.append(&filter_grid);
+        filters_box.append(&grid);
     }
-
-    let black_white = black_white.expect("B&W filter tile");
-    let sepia = sepia.expect("Sepia filter tile");
 
     // Crop has its own geometry workspace again. The tab earns its space by
     // grouping aspect ratio, orientation, straighten and crop reset controls.
@@ -1670,7 +1651,7 @@ pub fn build(
     ));
     editor_action_row(&tools_box, &[&reset_adjustments]);
 
-    let controls = Controls {
+    let controls = Rc::new(Controls {
         is_raw: photo_is_raw,
         straighten,
         adjustments,
@@ -1682,127 +1663,9 @@ pub fn build(
         filter_amount,
         auto_strength,
         auto_strength_row,
-        black_white,
-        sepia,
-        filters: filter_buttons,
-    };
+        looks,
+    });
     controls.sync(&session.borrow().recipe);
-
-    // Decode a SINGLE small source on a worker; each tile then runs its look
-    // through the same GL shader pipeline as live Edit. There is no CPU loop
-    // applying all 17 filters in normal GPU mode. CPU thumbnails are retained
-    // for CPU mode and as a one-shot fallback when GPU context creation fails.
-    {
-        let path = photo.path();
-        let rotation = active_rotation.get();
-        let recipe = session.borrow().recipe.clone();
-        let start_cpu: Rc<dyn Fn()> = {
-            let path = path.clone();
-            let recipe = recipe.clone();
-            let pictures = filter_pictures.clone();
-            let started = Rc::new(Cell::new(false));
-            Rc::new(move || {
-                if started.replace(true) {
-                    return;
-                }
-                queue_cpu_filter_thumbnails(
-                    path.clone(),
-                    rotation,
-                    recipe.clone(),
-                    pictures.clone(),
-                );
-            })
-        };
-        if filter_gpu_tiles.is_empty() {
-            start_cpu();
-        } else {
-            // One broken GL tile switches the *entire* filter picker back to
-            // its CPU Picture widgets, rather than leaving a mixed grid.
-            let tile_areas = filter_gpu_tiles
-                .iter()
-                .map(|(_, canvas)| canvas.widget().downgrade())
-                .collect::<Vec<_>>();
-            for (_, canvas) in &filter_gpu_tiles {
-                let fallback = start_cpu.clone();
-                let areas = tile_areas.clone();
-                // Weak GLArea refs avoid creating a canvas/state callback cycle.
-                canvas.set_failure_handler(move || {
-                    for area in &areas {
-                        if let Some(area) = area.upgrade() {
-                            area.set_visible(false);
-                        }
-                    }
-                    fallback();
-                });
-            }
-            let (sender, receiver) = std::sync::mpsc::channel();
-            let decode_path = path.clone();
-            let decode_recipe = recipe.clone();
-            std::thread::spawn(move || {
-                // A Scene2 RAW's tiles start from its RAW-stage develop.
-                let image = super::render::decode_tile_base(
-                    &decode_path,
-                    0,
-                    &decode_recipe,
-                    FILTER_TILE_PREVIEW_WIDTH as u32 * FILTER_TILE_SUPERSAMPLE,
-                    FILTER_TILE_PREVIEW_HEIGHT as u32 * FILTER_TILE_SUPERSAMPLE,
-                )
-                .map(|base| {
-                    let display = base.display_recipe(&decode_recipe);
-                    (base.image.width(), base.image.height(), base.image, display)
-                });
-                let _ = sender.send(image);
-            });
-            glib::timeout_add_local(Duration::from_millis(25), move || {
-                match receiver.try_recv() {
-                    Ok(Ok((width, height, pixels, recipe))) => {
-                        for (effect, canvas) in &filter_gpu_tiles {
-                            let tile_recipe = effect.recipe(&recipe);
-                            match &pixels {
-                                super::render::RenderFrame::Bytes(pixels) => canvas.set_source(
-                                    &path,
-                                    0,
-                                    &tile_recipe,
-                                    width as i32,
-                                    height as i32,
-                                    glib::Bytes::from_owned(pixels.clone().into_raw()),
-                                ),
-                                super::render::RenderFrame::Float(pixels) => canvas
-                                    .set_float_source(
-                                        &path,
-                                        0,
-                                        &tile_recipe,
-                                        std::sync::Arc::new(pixels.clone()),
-                                    ),
-                            }
-                            let (out_w, out_h) = canvas
-                                .set_untransformed_geometry_for_rotation(rotation, &tile_recipe)
-                                .unwrap_or((width as i32, height as i32));
-                            canvas.set_recipe(&tile_recipe);
-                            canvas.set_thumbnail_cover(out_w, out_h, FILTER_TILE_PREVIEW_WIDTH);
-                        }
-                        if std::env::var_os("PICASA_TRACE").is_some() {
-                            eprintln!(
-                                "PIC_EDIT_GPU filter_tiles count={} source={}x{} single_decode=true",
-                                filter_gpu_tiles.len(), width, height,
-                            );
-                        }
-                        glib::ControlFlow::Break
-                    }
-                    Ok(Err(error)) => {
-                        eprintln!("PIC_EDIT_GPU filter_tile_decode_failed: {error}");
-                        start_cpu();
-                        glib::ControlFlow::Break
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        start_cpu();
-                        glib::ControlFlow::Break
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-                }
-            });
-        }
-    }
 
     fill_from_middle(&controls.straighten);
     let tools_wheel = PanelWheel::install(&tools_scroll);
@@ -2528,6 +2391,7 @@ pub fn build(
         Rc::new(move || {
             update_history();
             presets.follow();
+            look_tiles.draw();
             resets.iter().for_each(|follow| follow(&session.borrow().recipe));
             if let Some(button) = auto_button.upgrade() {
                 let unedited = session.borrow().recipe.is_default();
@@ -2654,168 +2518,28 @@ pub fn build(
             r.legacy_auto_enhance = false;
         },
     );
-    {
+    for (look, button) in &controls.looks {
+        let look = *look;
         let session = session.clone();
         let syncing = syncing.clone();
-        let sepia = controls.sepia.clone();
-        let none_filter = controls
-            .filters
-            .iter()
-            .find(|(preset, _)| *preset == FilterPreset::None)
-            .expect("None filter tile")
-            .1
-            .clone();
-        let filters = controls
-            .filters
-            .iter()
-            .map(|(_, button)| button.clone())
-            .collect::<Vec<_>>();
         let queue_preview = queue_preview.clone();
         let update_history_buttons = update_history_buttons.clone();
-        let filter_amount_scale = controls.filter_amount.clone();
-        controls.black_white.connect_toggled(move |button| {
-            if syncing.get() {
-                return;
-            }
-            let active = button.is_active();
-            if active {
-                syncing.set(true);
-                sepia.set_active(false);
-                for filter in &filters {
-                    filter.set_active(false);
-                }
-                syncing.set(false);
-            } else {
-                syncing.set(true);
-                none_filter.set_active(true);
-                syncing.set(false);
-            }
-            session.borrow_mut().mutate(|recipe| {
-                recipe.black_white = active;
-                recipe.filter = FilterPreset::None;
-                if active {
-                    recipe.sepia = false;
-                    reset_amount_on_creative_filter_selection(recipe);
-                }
-            });
-            if active {
-                // Recipe and thumb reset together as one undoable filter choice.
-                // Suppress the scale's own change handler to avoid a second
-                // mutation/preview request.
-                syncing.set(true);
-                filter_amount_scale.set_value(100.0);
-                syncing.set(false);
-            }
-            filter_amount_scale.set_sensitive(session.borrow().recipe.has_adjustable_effect());
-            update_history_buttons();
-            queue_preview();
-        });
-    }
-    {
-        let session = session.clone();
-        let syncing = syncing.clone();
-        let black_white = controls.black_white.clone();
-        let none_filter = controls
-            .filters
-            .iter()
-            .find(|(preset, _)| *preset == FilterPreset::None)
-            .expect("None filter tile")
-            .1
-            .clone();
-        let filters = controls
-            .filters
-            .iter()
-            .map(|(_, button)| button.clone())
-            .collect::<Vec<_>>();
-        let queue_preview = queue_preview.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let filter_amount_scale = controls.filter_amount.clone();
-        controls.sepia.connect_toggled(move |button| {
-            if syncing.get() {
-                return;
-            }
-            let active = button.is_active();
-            if active {
-                syncing.set(true);
-                black_white.set_active(false);
-                for filter in &filters {
-                    filter.set_active(false);
-                }
-                syncing.set(false);
-            } else {
-                syncing.set(true);
-                none_filter.set_active(true);
-                syncing.set(false);
-            }
-            session.borrow_mut().mutate(|recipe| {
-                recipe.sepia = active;
-                recipe.filter = FilterPreset::None;
-                if active {
-                    recipe.black_white = false;
-                    reset_amount_on_creative_filter_selection(recipe);
-                }
-            });
-            if active {
-                syncing.set(true);
-                filter_amount_scale.set_value(100.0);
-                syncing.set(false);
-            }
-            filter_amount_scale.set_sensitive(session.borrow().recipe.has_adjustable_effect());
-            update_history_buttons();
-            queue_preview();
-        });
-    }
-    for (preset, button) in &controls.filters {
-        let preset = *preset;
-        let session = session.clone();
-        let syncing = syncing.clone();
-        let black_white = controls.black_white.clone();
-        let sepia = controls.sepia.clone();
-        let none_filter = controls
-            .filters
-            .iter()
-            .find(|(candidate, _)| *candidate == FilterPreset::None)
-            .expect("None filter tile")
-            .1
-            .clone();
-        let other_filters = controls
-            .filters
-            .iter()
-            .filter(|(other, _)| *other != preset)
-            .map(|(_, other)| other.clone())
-            .collect::<Vec<_>>();
-        let queue_preview = queue_preview.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let filter_amount_scale = controls.filter_amount.clone();
+        let controls = Rc::downgrade(&controls);
         button.connect_toggled(move |button| {
-            if syncing.get() {
+            let Some(controls) = controls.upgrade().filter(|_| !syncing.get()) else {
                 return;
-            }
-            let active = button.is_active();
-            if active {
-                syncing.set(true);
-                black_white.set_active(false);
-                sepia.set_active(false);
-                for other in &other_filters {
-                    other.set_active(false);
-                }
-                syncing.set(false);
+            };
+            // A click on the look the photo has takes it off.
+            let chosen = if button.is_active() {
+                look
             } else {
-                syncing.set(true);
-                none_filter.set_active(true);
-                syncing.set(false);
-            }
-            session.borrow_mut().mutate(|recipe| {
-                recipe.filter = if active { preset } else { FilterPreset::None };
-                recipe.black_white = false;
-                recipe.sepia = false;
-                // Includes Original; Quick Fix toggles leave the amount alone.
-                reset_amount_on_creative_filter_selection(recipe);
-            });
+                Look::Original
+            };
+            session.borrow_mut().mutate(|recipe| chosen.put_on(recipe));
+            // Only these controls: a drawing stays selected.
             syncing.set(true);
-            filter_amount_scale.set_value(100.0);
+            controls.sync(&session.borrow().recipe);
             syncing.set(false);
-            filter_amount_scale.set_sensitive(session.borrow().recipe.has_adjustable_effect());
             update_history_buttons();
             queue_preview();
         });
@@ -3064,10 +2788,7 @@ pub fn build(
         let update_history_buttons = update_history_buttons.clone();
         reset_adjustments.connect_clicked(move |_| {
             session.borrow_mut().mutate(|r| {
-                super::adjustments::reset(r);
-                r.curves = Default::default();
-                r.mixer = Default::default();
-                r.area_tone = None;
+                r.clear(&[Part::Light, Part::Tools, Part::AreaTone]);
             });
             sync_controls();
             update_history_buttons();
@@ -3535,6 +3256,8 @@ pub fn build(
         Rc::new(move |rotation| {
             let rotation = rotation.rem_euclid(360);
             let delta = (rotation - active_rotation.get()).rem_euclid(360);
+            // Before the updates below: the style tiles follow it.
+            active_rotation.set(rotation);
             if delta != 0 {
                 // The saved recipe was turned with the rotation
                 // (`db::rotate_photo`); turn every editor state the same way.
@@ -3548,7 +3271,6 @@ pub fn build(
                     .set(shows_original, &session.borrow().recipe);
                 update_history_buttons();
             }
-            active_rotation.set(rotation);
             pending_one_to_one_anchor.borrow_mut().take();
             let was_one_to_one = native_one_to_one.replace(false);
             if was_one_to_one {
@@ -5393,129 +5115,16 @@ mod panel_tests {
     }
 
     #[test]
-    fn picking_creative_filter_resets_amount_as_one_undoable_action() {
-        let mut session = EditSession::new(EditRecipe::default());
-        session.mutate(|recipe| {
-            recipe.auto_brightness = true;
-            recipe.filter_amount = 0.25;
-            recipe.exposure = 0.40;
-        });
-        session.mutate(|recipe| {
-            recipe.filter = FilterPreset::Clarendon;
-            reset_amount_on_creative_filter_selection(recipe);
-        });
-        assert_eq!(session.recipe.filter, FilterPreset::Clarendon);
-        assert_eq!(session.recipe.filter_amount, 1.0);
-        assert!(session.recipe.auto_brightness);
-        assert!((session.recipe.exposure - 0.40).abs() < 0.0001);
-        assert!(session.undo(), "filter selection must be undoable");
-        assert_eq!(session.recipe.filter, FilterPreset::None);
-        assert_eq!(
-            session.recipe.filter_amount, 0.25,
-            "Undo restores the old slider amount with the prior filter"
-        );
-        assert!(session.redo());
-        assert_eq!(session.recipe.filter_amount, 1.0);
-        // B&W, Sepia and Original use the same reset helper as named filters.
-        session.recipe.filter_amount = 0.1;
-        reset_amount_on_creative_filter_selection(&mut session.recipe);
-        assert_eq!(session.recipe.filter_amount, 1.0);
-    }
-
-    #[test]
-    fn filter_tile_recipes_replace_only_the_filter_effect() {
-        let mut base = EditRecipe::default();
-        base.filter = FilterPreset::Clarendon;
-        base.black_white = true;
-        base.filter_amount = 0.20;
-        base.exposure = 0.4;
-        base.saturation = 0.2;
-
-        let none = FilterTileEffect::Preset(FilterPreset::None).recipe(&base);
-        let sepia = FilterTileEffect::Sepia.recipe(&base);
-
-        assert_eq!(none.filter, FilterPreset::None);
-        assert!(!none.black_white);
-        assert!(!none.sepia);
-        assert_eq!(
-            none.filter_amount, 1.0,
-            "Picker previews must show full style"
-        );
-        assert_eq!(sepia.filter_amount, 1.0);
-        assert!((none.exposure - 0.4).abs() < 0.001);
-        assert!((none.saturation - 0.2).abs() < 0.001);
-        assert_eq!(sepia.filter, FilterPreset::None);
-        assert!(!sepia.black_white);
-        assert!(sepia.sepia);
-        assert!((sepia.exposure - 0.4).abs() < 0.001);
-    }
-
-    #[test]
-    fn filter_sections_show_distinct_looks_without_duplicates() {
-        let sections = FilterTileEffect::sections();
-        let effects = FilterTileEffect::all();
-        for (index, effect) in effects.iter().enumerate() {
-            assert!(!effects[..index].contains(effect), "duplicate {effect:?}");
-        }
-        assert_eq!(effects[0], FilterTileEffect::Preset(FilterPreset::None));
-        let monochrome = &sections
-            .iter()
-            .find(|(name, _)| *name == "BLACK & WHITE")
-            .unwrap()
-            .1;
-        assert_eq!(monochrome.len(), 2);
-        for preset in [
-            FilterPreset::Valencia,
-            FilterPreset::HighKey,
-            FilterPreset::Lark,
-            FilterPreset::Walden,
-            FilterPreset::SplitTone,
-            FilterPreset::ClassicSilver,
-            FilterPreset::InfraredBw,
-        ] {
-            assert!(!effects.contains(&FilterTileEffect::Preset(preset)));
-            assert_eq!(FilterPreset::decode(preset.key()), preset);
-        }
-        assert!(effects.contains(&FilterTileEffect::Preset(FilterPreset::Posterize)));
-        assert!(
-            effects.contains(&FilterTileEffect::Preset(FilterPreset::Wow)),
-            "the Wow preset must appear in the filter picker"
-        );
-    }
-
-    #[test]
-    fn original_filter_tile_uses_photo_editor_language() {
-        assert_eq!(
-            FilterTileEffect::Preset(FilterPreset::None).label(),
-            "Original"
-        );
-    }
-
-    #[test]
-    fn gpu_filter_tiles_share_the_live_shaders_for_supported_presets() {
-        let recipe = EditRecipe::default();
-        assert!(!FilterTileEffect::all().is_empty());
-        assert!(FilterTileEffect::all()
-            .iter()
-            .all(|effect| { gpu_tone_supported(&effect.recipe(&recipe)) }));
-        let mut with_auto = recipe.clone();
-        with_auto.auto_color = true;
-        assert!(FilterTileEffect::all()
-            .iter()
-            .any(|effect| { !gpu_tone_supported(&effect.recipe(&with_auto)) }));
-    }
-
-    #[test]
     #[ignore = "requires a GTK display; run under xvfb-run"]
     fn film_filter_labels_fit_compact_tiles() {
         gtk::init().unwrap();
-        for effect in FilterTileEffect::sections()
+        for look in Look::sections()
             .into_iter()
             .find(|(name, _)| *name == "FILM & VINTAGE")
             .unwrap()
             .1
         {
-            let (button, _, _) = filter_tile(effect.label(), false);
+            let (button, _) = style_tiles::tile(look.label());
             let content = button.child().unwrap().downcast::<gtk::Box>().unwrap();
             let label = content
                 .last_child()
@@ -5524,32 +5133,11 @@ mod panel_tests {
                 .unwrap();
             let (_, natural, _, _) = label.measure(gtk::Orientation::Horizontal, -1);
             assert!(
-                natural <= FILTER_TILE_PREVIEW_WIDTH,
+                natural <= style_tiles::PREVIEW_EDGE,
                 "{} needs {natural}px",
-                effect.label()
+                look.label()
             );
         }
-    }
-
-    #[test]
-    fn filter_tiles_use_compact_square_previews() {
-        assert_eq!(FILTER_TILE_WIDTH, 88);
-        assert_eq!(FILTER_TILE_MIN_WIDTH, 88);
-    }
-
-    #[test]
-    fn filter_thumbnail_renderer_builds_every_quick_look() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/screenshots/rc/photo wall sidebar hidden.jpg"
-        );
-        let thumbnails = render_filter_thumbnails(path, 0, &EditRecipe::default()).unwrap();
-
-        assert_eq!(thumbnails.len(), FilterTileEffect::all().len());
-        assert!(thumbnails.iter().all(|(width, height, pixels)| *width > 0
-            && *height > 0
-            && pixels.len() == *width as usize * *height as usize * 4));
-        assert_ne!(thumbnails[0].2, thumbnails[1].2);
     }
 
     #[test]
@@ -5757,7 +5345,7 @@ mod panel_tests {
             .downcast::<gtk::Picture>()
             .unwrap();
         let (tile_min_width, tile_min_height) = tile_picture.size_request();
-        assert_eq!(tile_min_width, FILTER_TILE_PREVIEW_WIDTH);
+        assert_eq!(tile_min_width, style_tiles::PREVIEW_EDGE);
         assert!(
             tile_min_height >= 80,
             "preview needs a visible minimum height at the narrow tile width"
@@ -5971,7 +5559,7 @@ mod panel_tests {
                 .is_some_and(|picture| picture.paintable().is_some())
         };
         wait_for("every tile shows the photo", &|| {
-            ["Studio portrait", "Faded film", "From Lightroom"]
+            ["Studio portrait", "Faded film", "From Lightroom", "Original", "Solarize"]
                 .into_iter()
                 .all(drawn)
         });
@@ -6023,6 +5611,28 @@ mod panel_tests {
                 .save_to_png(shot)
                 .unwrap();
         }
+        // The look of the preset is the one marked, also after Undo.
+        let marked = || {
+            ["Original", "Kodachrome", "B&W", "Sepia"]
+                .into_iter()
+                .filter(|name| tile(name).unwrap().is_active())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(marked(), ["Kodachrome"]);
+        tile("B&W").unwrap().emit_clicked();
+        settle_gtk();
+        assert_eq!(marked(), ["B&W"]);
+        assert!(!tile("Faded film").unwrap().is_active());
+        tile("B&W").unwrap().emit_clicked();
+        settle_gtk();
+        assert_eq!(marked(), ["Original"], "a second click takes it off");
+        for expected in ["B&W", "Kodachrome"] {
+            editor.undo_button().emit_clicked();
+            settle_gtk();
+            assert_eq!(marked(), [expected]);
+        }
+        assert!(tile("Faded film").unwrap().is_active());
+
         editor.undo_button().emit_clicked();
         settle_gtk();
         assert_eq!(contrast(), 0.3, "one Undo step");

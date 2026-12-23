@@ -1,4 +1,5 @@
 use super::adjustments;
+use super::recipe_parts::Part;
 use super::tone_curve::CurveChannel;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -967,6 +968,19 @@ fn encode_text_layers(layers: &[TextLayerSpec]) -> String {
     json.replace('|', "\\u007c")
 }
 
+/// Paste All Edits: the clipboard's whole recipe, except that a photo keeps
+/// its own RAW process (only "Use current RAW processing" changes it), and a
+/// non-RAW photo never carries one.
+pub fn paste_all(destination: &str, clipboard: &str, destination_is_raw: bool) -> String {
+    let mut pasted = EditRecipe::decode(clipboard);
+    if destination_is_raw {
+        pasted.take(&[Part::RawProcess], &EditRecipe::decode(destination));
+    } else {
+        pasted.clear(&[Part::RawProcess]);
+    }
+    pasted.for_photo(destination_is_raw).encode()
+}
+
 /// Replace only the image overlays and text layers of `destination` with the
 /// clipboard's, leaving exposure, contrast, saturation, crop and rotation of
 /// the destination untouched.
@@ -974,29 +988,9 @@ fn encode_text_layers(layers: &[TextLayerSpec]) -> String {
 /// Paste Text & Overlays Only **replaces** the destination's layers (it never
 /// appends), so pasting the same clipboard twice is idempotent and can never
 /// silently accumulate duplicates.
-/// Paste All Edits: the clipboard's whole recipe, except that a photo keeps
-/// its own RAW process (only "Use current RAW processing" changes it), and a
-/// non-RAW photo never carries one.
-pub fn paste_all(destination: &str, clipboard: &str, destination_is_raw: bool) -> String {
-    let mut pasted = EditRecipe::decode(clipboard);
-    pasted.raw_process = if destination_is_raw {
-        EditRecipe::decode(destination).raw_process
-    } else {
-        crate::develop::RawProcess::FOR_NEW_EDITS
-    };
-    if !destination_is_raw {
-        // Only a RAW photo has the stage that draws it.
-        pasted.area_tone = None;
-        pasted.raw_noise = 0.0;
-    }
-    pasted.encode()
-}
-
 pub fn paste_layers_only(destination: &str, clipboard: &str) -> String {
     let mut merged = EditRecipe::decode(destination);
-    let source = EditRecipe::decode(clipboard);
-    merged.overlays = source.overlays;
-    merged.text_layers = source.text_layers;
+    merged.take(&[Part::Layers], &EditRecipe::decode(clipboard));
     merged.encode()
 }
 
@@ -1290,12 +1284,9 @@ impl EditRecipe {
     pub fn display_stage(&self) -> Self {
         let mut recipe = self.clone();
         if recipe.raw_process == crate::develop::RawProcess::Scene2 {
-            recipe.exposure = 0.0;
-            recipe.temperature = 0.0;
-            recipe.tint = 0.0;
+            adjustments::clear_stage(&mut recipe, adjustments::Stage::Raw);
             recipe.highlights = recipe.highlights.max(0.0);
             recipe.area_tone = None;
-            recipe.raw_noise = 0.0;
         }
         recipe
     }
@@ -2373,13 +2364,16 @@ mod tests {
             ..EditRecipe::default()
         };
 
-        let pasted = EditRecipe::decode(&source.encode());
+        let pasted = EditRecipe::decode(&paste_all(
+            &destination.encode(),
+            &source.encode(),
+            false,
+        ));
 
         assert!((pasted.exposure - 0.75).abs() < 0.001);
         assert!(!pasted.sepia);
         assert_eq!(pasted.overlays.len(), 1);
         assert_eq!(pasted.overlays[0].asset, "brand");
-        let _ = destination;
     }
 
     #[test]

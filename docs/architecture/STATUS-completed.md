@@ -10,6 +10,22 @@ Contact sheet (owner feature request): a photographer's contact sheet of the sel
 
 State: saved for later (owner, 2026-12-14), not started. Open decisions: (1) entry point: a "Contact Sheet…" Info bar button beside Print (proposed), a layout inside the Print dialog, or another menu; (2) output: Print/PDF only, or also save pages as JPEG/PNG through the collage export encoder; (3) the caption fields. About half a day to a day.
 
+### 102-106 · Edit > Filters: styles, tiles, looks and stages (2026-12-23)
+
+Review round of 2026-12-23, scoped by the owner to Edit > Filters; the owner asked for all five.
+
+| # | Candidate | Owning module |
+|---|---|---|
+| 102 | One owner for what a style contains: every `EditRecipe` field is in one part, and a new one does not compile without | `src/edit/recipe_parts.rs` |
+| 103 | One module draws every style tile. Removed: the CPU and OpenGL filter tile renderers, `decode_tile_base`, the float upload of `LiveGpuCanvas` | `src/edit/style_tiles.rs` |
+| 104 | One table for the built-in filters, film grain included | `src/edit/filters.rs` |
+| 105 | One value for the chosen look instead of three click handlers | `src/edit/look.rs` |
+| 106 | Each slider names its stage; `before_mixer` and `display_stage` follow the table | `src/edit/adjustments.rs` |
+
+- **Decided:** Paste Edits still takes RAW Auto's area tone to another RAW and presets still leave it out. The filter formulas stay written twice (Rust and GLSL): sharing them may shift pixels, so it is a step of its own.
+- **Behaviour changes:** built-in filter tiles follow the edit, the rotation and Undo (they kept the edit from when the editor opened), start when the Filters tab is first shown instead of with the editor, and leave out layers; a failed tile is tried again. Original is no longer marked together with B&W or Sepia after Undo. Taking B&W or Sepia off by a second click puts Intensity back to 100 %, as it did for the other filters.
+- **Checked:** every filter's names, settings and rendered pixels, and the recipes of both stage functions, identical before and after. GL against CPU: `gtk_gl_area_single_looks_match_cpu`, `gtk_gl_area_matches_cpu_reference_at_native_pixel_size`.
+
 ### On `main` after v1.0.8: similar photos, duplicates, presets, RAW noise (2026-12-23)
 
 Owner requests, committed straight to `main`. What is still open is in `STATUS.md` under "Saved for later".

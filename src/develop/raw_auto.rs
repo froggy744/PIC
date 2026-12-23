@@ -291,38 +291,6 @@ async fn deliver(
     })
 }
 
-/// `PIC_TEST_EDIT_REFERENCE`: a RAW.
-#[test]
-#[ignore = "requires a real RAW"]
-fn filter_tiles_look_like_the_full_develop() -> anyhow::Result<()> {
-    use crate::edit::render;
-    let path = std::env::var("PIC_TEST_EDIT_REFERENCE")?;
-    let _guard = crate::full_resolution::FullResolutionUse::acquire();
-    let recipe = crate::edit::EditRecipe {
-        exposure: 0.2,
-        highlights: -0.7,
-        raw_noise: 0.35,
-        ..Default::default()
-    };
-    let full = render::decode_edit_base(&path, 0, &recipe, 336, 224)?;
-    let started = std::time::Instant::now();
-    let tile = render::decode_tile_base(&path, 0, &recipe, 336, 224)?;
-    eprintln!("tile base in {:?}", started.elapsed());
-    assert!(tile.raw_stage_applied && full.raw_stage_applied);
-    let show = |base: render::EditBase| render::apply_recipe(base.image, &Default::default());
-    let (full, tile) = (show(full), show(tile));
-    assert_eq!(full.dimensions(), tile.dimensions());
-    let sum: u64 = full
-        .iter()
-        .zip(tile.iter())
-        .map(|(a, b)| u64::from(a.abs_diff(*b)))
-        .sum();
-    let mean = sum as f64 / full.len() as f64;
-    eprintln!("mean difference {mean:.2} levels");
-    assert!(mean < 2.0, "{mean}");
-    Ok(())
-}
-
 #[test]
 #[ignore = "requires PIC_TEST_EDIT_REFERENCE pointing to a supported local RAW"]
 fn raw_auto_native_export_matches_editor() -> anyhow::Result<()> {

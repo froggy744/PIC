@@ -55,22 +55,13 @@ pub fn is_neutral(recipe: &EditRecipe) -> bool {
 /// Everything the tone kernel does after the mixer is off, so a picked colour
 /// names the range that changes it, in a black and white edit too.
 pub fn before_mixer(recipe: &EditRecipe) -> EditRecipe {
-    EditRecipe {
-        mixer: Default::default(),
-        contrast: 0.0,
-        curves: Default::default(),
-        black_white: false,
-        sepia: false,
-        clarity: 0.0,
-        colour_noise: 0.0,
-        dehaze: 0.0,
-        texture: 0.0,
-        smooth: 0.0,
-        sharpen: 0.0,
-        grain: 0.0,
-        vignette: 0.0,
-        ..recipe.clone()
-    }
+    let mut before = recipe.clone();
+    super::adjustments::clear_stage(&mut before, super::adjustments::Stage::AfterMixer);
+    before.mixer = Default::default();
+    before.curves = Default::default();
+    before.black_white = false;
+    before.sepia = false;
+    before
 }
 
 /// `recipe` as the white balance picker measures it: with its Warmth and Tint,

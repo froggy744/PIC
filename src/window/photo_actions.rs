@@ -135,12 +135,6 @@ struct BulkRecipeState {
     history_event: Option<i64>,
 }
 
-/// Apply recipe changes to many photos without blocking the GTK main loop.
-///
-/// Work is sliced into small chunks; each chunk commits one SQLite
-/// transaction and does one batched gallery/lightbox refresh, then yields
-/// back to the event loop so GNOME never sees the app as hung. Progress is
-/// reported through the shared top-notification bar (throttled there).
 /// Copy Edits (the photo menu and Ctrl+C): keep `photo`'s edits for pasting.
 /// An unedited photo has none, so what was copied before stays.
 fn copy_edits(context: &PhotoActionContext, photo: &crate::photo_object::PhotoObject) {
@@ -203,6 +197,12 @@ fn show_preset_popover(
     popover
 }
 
+/// Apply recipe changes to many photos without blocking the GTK main loop.
+///
+/// Work is sliced into small chunks; each chunk commits one SQLite
+/// transaction and does one batched gallery/lightbox refresh, then yields
+/// back to the event loop so GNOME never sees the app as hung. Progress is
+/// reported through the shared top-notification bar (throttled there).
 fn start_bulk_recipe_update(
     context: &PhotoActionContext,
     plan: BulkRecipePlan,

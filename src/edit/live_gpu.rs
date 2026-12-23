@@ -19,6 +19,7 @@ use super::adjustments::Values;
 use super::detail::DetailStage;
 use super::filters::{self, FilterPreset};
 use super::model::{CropRect, EditRecipe};
+use super::recipe_parts::Part;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditRendererMode {
@@ -667,7 +668,6 @@ struct GlObjects {
 #[derive(Clone)]
 enum SourcePixels {
     Display(glib::Bytes),
-    Float(std::sync::Arc<image::Rgba32FImage>),
     Camera(RawSource),
 }
 
@@ -710,6 +710,7 @@ pub struct LiveGpuCanvas {
 }
 
 impl LiveGpuCanvas {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::new_for_mode(EditRendererMode::Gpu)
     }
@@ -984,13 +985,6 @@ impl LiveGpuCanvas {
                                         return gtk::glib::Propagation::Stop;
                                     }
                                 }
-                                SourcePixels::Float(pixels) => {
-                                    gl::TexImage2D(
-                                        gl::TEXTURE_2D, 0, gl::RGBA16F as i32,
-                                        *width, *height, 0, gl::RGBA, gl::FLOAT,
-                                        pixels.as_raw().as_ptr().cast(),
-                                    );
-                                }
                                 SourcePixels::Display(bytes) => {
                                     gl::TexImage2D(
                                         gl::TEXTURE_2D,
@@ -1106,13 +1100,7 @@ impl LiveGpuCanvas {
                     uniform_1f(objects.program, "uFilterSaturation", params.saturation);
                     uniform_1f(objects.program, "uFilterContrast", params.contrast);
                     uniform_1f(objects.program, "uFilterVignette", params.vignette);
-                    let film_grain = match tone.filter {
-                        FilterPreset::DisposableFilm => 0.035,
-                        FilterPreset::DigicamFlash => 0.012,
-                        FilterPreset::OldPhoto => 0.075,
-                        _ => 0.0,
-                    };
-                    uniform_1f(objects.program, "uNamedGrain", film_grain);
+                    uniform_1f(objects.program, "uNamedGrain", params.grain);
                     uniform_1i(objects.program, "uProcessedSource", 5);
                     uniform_1i(objects.program, "uProcessPass", 0);
                     uniform_1i(objects.program, "uUseProcessedSource", 0);
@@ -1385,25 +1373,6 @@ impl LiveGpuCanvas {
             height,
             SourcePixels::Display(pixels),
         );
-    }
-
-    /// Scene2 display RGB with the RAW look already applied, e.g. a filter tile.
-    pub fn set_float_source(
-        &self,
-        reference: &str,
-        rotation: i32,
-        recipe: &EditRecipe,
-        image: std::sync::Arc<image::Rgba32FImage>,
-    ) {
-        self.install_source(
-            reference,
-            rotation,
-            recipe,
-            image.width() as i32,
-            image.height() as i32,
-            SourcePixels::Float(image),
-        );
-        self.set_raw_stage(true, false);
     }
 
     pub fn set_camera_source(
@@ -1715,25 +1684,6 @@ impl LiveGpuCanvas {
         self.area.queue_render();
     }
 
-    /// Square filter-picker cover crop. Unlike the full editor's scroll
-    /// view, this small GLArea has no GTK scroller or adjustable margins.
-    /// It uses the same fragment shader and source geometry as live Edit.
-    pub fn set_thumbnail_cover(&self, width: i32, height: i32, tile_size: i32) {
-        let view = thumbnail_cover_view(width, height, tile_size);
-        self.area.set_margin_start(0);
-        self.area.set_margin_top(0);
-        self.area.set_size_request(tile_size, tile_size);
-        self.area.set_halign(gtk::Align::Fill);
-        self.area.set_valign(gtk::Align::Fill);
-        let mut state = self.state.borrow_mut();
-        if state.view != view {
-            state.view = view;
-            state.last_queued = Some(Instant::now());
-            drop(state);
-            self.area.queue_render();
-        }
-    }
-
     pub fn set_view(
         &self,
         scroll_x: f64,
@@ -1862,22 +1812,6 @@ impl LiveGpuCanvas {
     }
 }
 
-fn thumbnail_cover_view(width: i32, height: i32, tile_size: i32) -> GpuView {
-    let width = width.max(1) as f32;
-    let height = height.max(1) as f32;
-    let tile = tile_size.max(1) as f32;
-    let scale = (tile / width).max(tile / height);
-    GpuView {
-        width: tile,
-        height: tile,
-        scroll_x: ((width * scale - tile) * 0.5).max(0.0),
-        scroll_y: ((height * scale - tile) * 0.5).max(0.0),
-        pad_x: 0.0,
-        pad_y: 0.0,
-        scale,
-    }
-}
-
 pub fn gpu_tone_supported(recipe: &EditRecipe) -> bool {
     super::tone::gpu_unsupported_reason(recipe).is_none()
 }
@@ -1919,21 +1853,16 @@ pub fn drag_shows_drafts(session: &super::model::EditSession) -> bool {
 
 pub fn gpu_base_recipe(recipe: &EditRecipe) -> EditRecipe {
     let mut base = recipe.clone();
-    super::adjustments::reset(&mut base);
-    base.curves = Default::default();
-    base.mixer = Default::default();
-    base.filter = FilterPreset::None;
-    base.black_white = false;
-    base.sepia = false;
-    base.auto_color = false;
-    base.auto_contrast = false;
-    base.auto_brightness = false;
-    base.auto_enhance = false;
     // In LiveGPU mode geometry is applied directly to the RAW source texture.
     // Do not first straighten/crop it on the CPU and then reapply on the GPU.
-    base.crop = CropRect::default();
-    base.straighten = 0.0;
-    base.area_tone = None;
+    base.clear(&[
+        Part::Geometry,
+        Part::Light,
+        Part::Tools,
+        Part::QuickFixes,
+        Part::Look,
+        Part::AreaTone,
+    ]);
     base
 }
 
@@ -5263,7 +5192,7 @@ mod tests {
                 !gpu_tone_supported(&straighten),
                 "straightened Auto corrections require pixel-parity approval"
             );
-            for filter in FilterPreset::ALL {
+            for &filter in FilterPreset::ALL {
                 let mut filtered = plain.clone();
                 filtered.filter = filter;
                 filtered.filter_amount = 0.65;
@@ -5273,7 +5202,7 @@ mod tests {
                 );
             }
         }
-        for filter in FilterPreset::ALL {
+        for &filter in FilterPreset::ALL {
             let mut no_autos = EditRecipe::default();
             no_autos.filter = filter;
             no_autos.crop.left = 0.1;
@@ -5519,22 +5448,6 @@ mod tests {
     }
 
     #[test]
-    fn gpu_thumbnail_cover_stays_square_and_centers_photo() {
-        let landscape = thumbnail_cover_view(300, 200, 84);
-        assert_eq!(landscape.width, 84.0);
-        assert_eq!(landscape.height, 84.0);
-        assert!((landscape.scale - 0.42).abs() < 0.0001);
-        assert!((landscape.scroll_x - 21.0).abs() < 0.001);
-        assert_eq!(landscape.scroll_y, 0.0);
-        let portrait = thumbnail_cover_view(200, 300, 84);
-        assert!((portrait.scroll_y - 21.0).abs() < 0.001);
-        assert_eq!(portrait.scroll_x, 0.0);
-        let square = thumbnail_cover_view(168, 168, 84);
-        assert_eq!(square.scale, 0.5);
-        assert_eq!(square.scroll_x, 0.0);
-    }
-
-    #[test]
     fn gpu_straighten_crop_dimensions_match_cpu() {
         let image = image::RgbaImage::from_fn(101, 67, |x, y| {
             image::Rgba([x as u8, y as u8, (x + y) as u8, 255])
@@ -5578,12 +5491,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires GTK OpenGL; run under xvfb-run"]
-    fn gtk_gl_area_filter_thumbnail_cover_matches_cpu() {
+    fn gtk_gl_area_single_looks_match_cpu() {
         gtk::init().expect("GTK init");
-        const SW: u32 = 48;
-        const SH: u32 = 32;
         const TILE: u32 = 32;
-        let src = image::RgbaImage::from_fn(SW, SH, |x, y| {
+        let src = image::RgbaImage::from_fn(TILE, TILE, |x, y| {
             image::Rgba([
                 (x * 3 + y * 2 + 20) as u8,
                 (y * 5 + x + 15) as u8,
@@ -5597,15 +5508,15 @@ mod tests {
         window.set_child(Some(&gpu.widget()));
         window.present();
         gpu.set_source(
-            "test://filter-tile",
+            "test://looks",
             0,
             &EditRecipe::default(),
-            SW as i32,
-            SH as i32,
+            TILE as i32,
+            TILE as i32,
             glib::Bytes::from_owned(src.clone().into_raw()),
         );
         gpu.set_untransformed_geometry(&EditRecipe::default());
-        gpu.set_thumbnail_cover(SW as i32, SH as i32, TILE as i32);
+        gpu.set_view(0.0, 0.0, TILE as f64, TILE as f64, 1.0, 0.0, 0.0);
         let context = glib::MainContext::default();
         for (filter, black_white, sepia) in [
             (FilterPreset::None, false, false),
@@ -5629,7 +5540,7 @@ mod tests {
                 if let Some(frame) = gpu.take_readback() {
                     break frame;
                 }
-                assert!(Instant::now() < deadline, "GPU filter tile timed out");
+                assert!(Instant::now() < deadline, "GPU look timed out");
                 std::thread::sleep(std::time::Duration::from_millis(5));
             };
             let scale = gpu.widget().scale_factor().max(1) as usize;
@@ -5640,7 +5551,7 @@ mod tests {
                 .copied()
                 .collect::<Vec<_>>();
             let cpu = super::super::render::apply_tone(src.clone(), &recipe);
-            let expected = image::imageops::crop_imm(&cpu, 8, 0, TILE, TILE).to_image();
+            let expected = cpu;
             let expected = if scale == 1 {
                 expected
             } else {
@@ -5660,11 +5571,11 @@ mod tests {
                 .max()
                 .unwrap_or_default();
             eprintln!(
-                "PIC_EDIT_GPU thumbnail_parity filter={filter:?} bw={black_white} sepia={sepia} max_delta={max_delta}"
+                "PIC_EDIT_GPU look_parity filter={filter:?} bw={black_white} sepia={sepia} max_delta={max_delta}"
             );
             assert!(
                 max_delta <= 2,
-                "thumbnail GPU/CPU mismatch filter={filter:?} bw={black_white} sepia={sepia}: {max_delta}"
+                "look GPU/CPU mismatch filter={filter:?} bw={black_white} sepia={sepia}: {max_delta}"
             );
         }
         window.close();
@@ -6064,7 +5975,7 @@ mod tests {
             // Cover all presets at several filter strengths and isolate the
             // offending automatic stage. This runs only in the workflow's opt-in
             // diagnostics because it deliberately bypasses the renderer gate.
-            for filter in FilterPreset::ALL {
+            for &filter in FilterPreset::ALL {
                 for amount in [0.25, 0.65, 1.0] {
                     for (auto_color, auto_contrast) in [(true, false), (false, true), (true, true)]
                     {

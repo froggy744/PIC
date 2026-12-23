@@ -2,13 +2,11 @@
 // What a style is and how it is applied: `super::presets`. Those that came from
 // Lightroom have a section of their own, Imported, and are otherwise the same.
 
-/// Tiles drawn at a time, so the first of many do not wait for the last.
-const PRESET_TILES_AT_ONCE: usize = 12;
-
 struct PresetSection {
     connection: Rc<RefCell<Connection>>,
     session: Rc<RefCell<EditSession>>,
-    proxy: ProxyFeed,
+    /// The pictures of `tiles`.
+    pictures: Rc<StyleTiles>,
     is_raw: bool,
     grid: gtk::FlowBox,
     hint: gtk::Label,
@@ -17,10 +15,6 @@ struct PresetSection {
     imported_hint: gtk::Label,
     import: gtk::Button,
     tiles: RefCell<Vec<PresetTile>>,
-    /// The edit the tiles were last drawn for.
-    drawn: RefCell<Option<EditRecipe>>,
-    /// Changes with every drawing, so a late one is dropped.
-    drawing: Cell<u32>,
     /// What the editor does after an edit; emptied when it closes.
     edited: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
@@ -28,7 +22,6 @@ struct PresetSection {
 struct PresetTile {
     preset: crate::db::EditPreset,
     button: gtk::ToggleButton,
-    picture: gtk::Picture,
 }
 
 impl PresetSection {
@@ -49,7 +42,7 @@ impl PresetSection {
             hint.set_wrap(true);
             hint.add_css_class("dim-label");
             parent.append(&hint);
-            let grid = filter_grid();
+            let grid = style_tiles::grid();
             parent.append(&grid);
             (hint, grid)
         };
@@ -66,7 +59,7 @@ impl PresetSection {
         let section = Rc::new(Self {
             connection,
             session,
-            proxy,
+            pictures: StyleTiles::new(proxy, &save),
             is_raw,
             grid,
             hint,
@@ -75,8 +68,6 @@ impl PresetSection {
             imported_hint,
             import,
             tiles: RefCell::new(Vec::new()),
-            drawn: RefCell::new(None),
-            drawing: Cell::new(0),
             edited: Rc::new(RefCell::new(None)),
         });
         let weak = Rc::downgrade(&section);
@@ -89,12 +80,6 @@ impl PresetSection {
         section.import.connect_clicked(move |_| {
             if let Some(section) = weak.upgrade() {
                 section.choose_imports();
-            }
-        });
-        let weak = Rc::downgrade(&section);
-        section.save.connect_map(move |_| {
-            if let Some(section) = weak.upgrade() {
-                section.draw();
             }
         });
         section.reload();
@@ -118,18 +103,21 @@ impl PresetSection {
             hint.set_visible(!any);
             grid.set_visible(any);
         }
+        self.pictures.clear();
         let tiles = presets
             .into_iter()
             .map(|preset| self.tile(preset))
             .collect();
         self.tiles.replace(tiles);
-        self.drawn.take();
         self.follow();
-        self.draw();
     }
 
     fn tile(self: &Rc<Self>, preset: crate::db::EditPreset) -> PresetTile {
-        let (button, picture, _) = filter_tile(&preset.name, false);
+        let (button, picture) = style_tiles::tile(&preset.name);
+        let (style, is_raw) = (preset.clone(), self.is_raw);
+        self.pictures.add(picture, move |edit| {
+            super::presets::apply(edit, &style, is_raw)
+        });
         let grid = if preset.imported {
             &self.imported_grid
         } else {
@@ -156,7 +144,6 @@ impl PresetSection {
         PresetTile {
             preset,
             button,
-            picture,
         }
     }
 
@@ -166,7 +153,8 @@ impl PresetSection {
         Some(tile.preset.clone())
     }
 
-    /// Mark the preset the photo has now. Call after every edit.
+    /// Mark the preset the photo has now and draw the tiles that changed. Call
+    /// after every edit.
     fn follow(&self) {
         let recipe = self.session.borrow().recipe.clone();
         self.save
@@ -177,6 +165,7 @@ impl PresetSection {
             let styled = super::presets::apply(&recipe, &tile.preset, self.is_raw).encode();
             tile.button.set_active(styled == now);
         }
+        self.pictures.draw();
     }
 
     fn apply(&self, id: i64) {
@@ -194,94 +183,6 @@ impl PresetSection {
         if let Some(edited) = edited {
             edited();
         }
-    }
-
-    /// Draw the open photo in every style, while the tab is on screen.
-    fn draw(self: &Rc<Self>) {
-        if !self.save.is_mapped() || self.tiles.borrow().is_empty() {
-            return;
-        }
-        let recipe = self.session.borrow().recipe.clone();
-        if self.drawn.borrow().as_ref() == Some(&recipe) {
-            return;
-        }
-        let drawing = self.drawing.get().wrapping_add(1);
-        self.drawing.set(drawing);
-        if self.draw_from(0, drawing, &recipe) {
-            self.drawn.replace(Some(recipe));
-        } else {
-            // The photo is still opening.
-            let weak = Rc::downgrade(self);
-            glib::timeout_add_local_once(Duration::from_millis(150), move || {
-                if let Some(section) = weak.upgrade() {
-                    if section.drawing.get() == drawing {
-                        section.draw();
-                    }
-                }
-            });
-        }
-    }
-
-    /// Draw the tiles from `first` on, a few at a time. `false`: the photo is
-    /// not open yet.
-    fn draw_from(self: &Rc<Self>, first: usize, drawing: u32, recipe: &EditRecipe) -> bool {
-        let styles: Vec<EditRecipe> = self
-            .tiles
-            .borrow()
-            .iter()
-            .skip(first)
-            .take(PRESET_TILES_AT_ONCE)
-            .map(|tile| super::presets::apply(recipe, &tile.preset, self.is_raw))
-            .collect();
-        if styles.is_empty() {
-            return true;
-        }
-        let recipe = recipe.clone();
-        let edge = FILTER_TILE_PREVIEW_WIDTH as u32 * FILTER_TILE_SUPERSAMPLE;
-        let weak = Rc::downgrade(self);
-        self.proxy.styles(styles, edge, move |images| {
-            let Some(section) = weak.upgrade() else {
-                return;
-            };
-            if section.drawing.get() != drawing {
-                return;
-            }
-            for (tile, image) in section.tiles.borrow().iter().skip(first).zip(images) {
-                let Some(image) = image else {
-                    continue;
-                };
-                let (width, height) = image.dimensions();
-                let side = width.min(height);
-                let square = image::imageops::crop_imm(
-                    &image,
-                    (width - side) / 2,
-                    (height - side) / 2,
-                    side,
-                    side,
-                )
-                .to_image();
-                let texture = gtk::gdk::MemoryTexture::new(
-                    side as i32,
-                    side as i32,
-                    gtk::gdk::MemoryFormat::R8g8b8a8,
-                    &glib::Bytes::from_owned(square.into_raw()),
-                    side as usize * 4,
-                );
-                // At the tile's own size, or the sharper picture widens it.
-                let edge = FILTER_TILE_PREVIEW_WIDTH as f32;
-                let snapshot = gtk::Snapshot::new();
-                snapshot.append_texture(&texture, &gtk::graphene::Rect::new(0.0, 0.0, edge, edge));
-                let size = gtk::graphene::Size::new(edge, edge);
-                tile.picture
-                    .set_paintable(snapshot.to_paintable(Some(&size)).as_ref());
-            }
-            // The rest waits while the tab is away.
-            if section.save.is_mapped() {
-                section.draw_from(first + PRESET_TILES_AT_ONCE, drawing, &recipe);
-            } else {
-                section.drawn.take();
-            }
-        })
     }
 
     fn choose_imports(self: &Rc<Self>) {

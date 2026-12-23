@@ -17,6 +17,7 @@
 //! reads or writes the marker, so it cannot reach a saved edit.
 
 use super::model::EditRecipe;
+use super::recipe_parts::Part;
 
 /// A press at least this long (ms) is a hold: its release goes back to the
 /// edit.
@@ -26,11 +27,9 @@ const DEVELOP_MARKER: &str = "|view=develop";
 
 /// The recipe of `edit`'s original: its geometry and nothing else.
 pub fn original_of(edit: &EditRecipe) -> EditRecipe {
-    EditRecipe {
-        crop: edit.crop,
-        straighten: edit.straighten,
-        ..EditRecipe::default()
-    }
+    let mut original = EditRecipe::default();
+    original.take(&[Part::Geometry], edit);
+    original
 }
 
 /// The recipe texts (original, edited) with which the viewer shows a photo

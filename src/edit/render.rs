@@ -95,13 +95,9 @@ pub fn remap_drawings_for_straighten(
     }
 }
 
-/// Apply a recipe end-to-end: geometry (straighten, crop), tone, then image
-/// overlays. This is the single chokepoint used by thumbnails, the lightbox,
-/// the main viewer, export, printing, collage and filter preview tiles, so an
-/// overlay appears identically everywhere the photo is rendered.
-///
-/// The editor's live preview intentionally skips the overlay step and draws
-/// overlays on a dedicated canvas layer instead, so dragging stays smooth.
+/// [`render_decoded`] in one call, for tests: no rotation, tracing or
+/// cancellation.
+#[cfg(test)]
 pub fn apply_recipe(image: impl Into<RenderFrame>, recipe: &EditRecipe) -> RgbaImage {
     render_decoded(image, 0, recipe, &mut NoObserver)
         .expect("a render nobody cancels always completes")
@@ -143,6 +139,12 @@ impl RenderObserver for NoObserver {}
 /// Render decoded pixels (EXIF orientation already applied) the one way every
 /// surface shows them: PIC library rotation, geometry, tone, then image, text
 /// and drawing overlays. Returns `None` only when the observer cancelled.
+///
+/// This is the single chokepoint used by thumbnails, the lightbox, the main
+/// viewer, export, printing, collage and the Filters tab's tiles, so an edit
+/// appears identically everywhere the photo is rendered. The editor's live
+/// preview intentionally skips the overlay step and draws overlays on a
+/// dedicated canvas layer instead, so dragging stays smooth.
 pub fn render_decoded(
     image: impl Into<RenderFrame>,
     rotation: i32,
@@ -347,39 +349,6 @@ pub fn decode_edit_base(
         width,
         height,
     )
-}
-
-/// [`decode_edit_base`] for the filter tiles. The pixel stages run on a small
-/// copy of a Scene2 RAW: at full size they would take their time from the
-/// photo that is being opened.
-pub fn decode_tile_base(
-    reference: &str,
-    rotation: i32,
-    recipe: &EditRecipe,
-    width: u32,
-    height: u32,
-) -> Result<EditBase> {
-    let path = std::path::Path::new(reference);
-    let is_raw = crate::image_format::uses(path, crate::image_format::DecoderKind::Raw);
-    if let Some(settings) = recipe.scene2_settings(is_raw) {
-        // The developer returns at least eight times the edge asked for.
-        let edge = width.max(height) / 4;
-        // A RAW that cannot be developed is decoded below.
-        if let Ok(image) = crate::develop::scene2_tile_float(path, &settings, edge) {
-            let image = crate::thumbnail::apply_orientation(
-                image::DynamicImage::ImageRgba32F(image),
-                crate::thumbnail::exif_orientation(reference),
-            )
-            .resize(width, height, image::imageops::FilterType::Lanczos3)
-            .into_rgba32f();
-            return Ok(EditBase {
-                image: apply_library_rotation(image, rotation).into(),
-                provenance: crate::thumbnail::SourceProvenance::Decoded,
-                raw_stage_applied: true,
-            });
-        }
-    }
-    decode_edit_base(reference, rotation, recipe, width, height)
 }
 
 /// [`decode_edit_base`] from the RAW-stage settings alone (`None`: no RAW

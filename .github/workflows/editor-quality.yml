@@ -80,7 +80,7 @@ jobs:
         run: |
           xvfb-run -a env GDK_BACKEND=x11 GSK_RENDERER=gl \
             LIBGL_ALWAYS_SOFTWARE=1 \
-            cargo test --locked gtk_gl_area_filter_thumbnail_cover_matches_cpu -- \
+            cargo test --locked gtk_gl_area_single_looks_match_cpu -- \
             --ignored --test-threads=1 --nocapture
       - name: Diagnose GPU combined Auto Colour and Auto Contrast on filtered crops
         run: |

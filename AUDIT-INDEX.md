@@ -201,22 +201,25 @@
 | `model.rs` | 2202 | `EditRecipe` - the recipe data model (crop, straighten, overlays, text, drawings, filters). The non-destructive unit of truth, stored in `photos.edit_recipe`. |
 | `original_pane.rs` | 447 | **Original pane**: Edit's side by side. Draws the original where the canvas's photo lies, so zoom, 1:1 and pan cannot differ; rendered off the GTK thread at screen size, full size only when zoomed past it, again only when the geometry changes. Wired in `editor.rs` (`sync_beside`); test `side_by_side_keeps_both_pictures_in_the_same_place`. |
 | `original_view.rs` | 200 | **Original view** (pure): `original_of` (geometry only, Scene2), `OriginalView` (Edit's hold/click button; a changed edit ends it), `viewer_recipes` / `always_develops` (Compare's view-only recipe texts, with a marker `EditRecipe` never reads or writes). Wired in `editor.rs` (`connect_original_button`, `sync_original`) and `window/compare_widgets.rs` (`version_of`). |
-| `render.rs` | 2363 | **The rendering chokepoint.** `apply_recipe` / `apply_geometry` / `render_thumbnail` / `render_for_viewer` / `render_for_export` - every CPU surface (thumb, lightbox, export, print, collage) renders through here. Add rendering here. |
+| `render.rs` | 2363 | **The rendering chokepoint.** `render_decoded` (`apply_recipe` in tests) / `apply_geometry` / `render_thumbnail` / `render_for_viewer` / `render_for_export` - every CPU surface (thumb, lightbox, export, print, collage) renders through here. Add rendering here. |
 | `editor.rs` | 3560 | `EditEditor` - the editor window UI: canvas, pan/zoom, tool wiring, live preview. |
 | `live_gpu.rs` | 5960 | GPU live-preview renderer: `EditRendererMode` (env `PIC_EDIT_RENDERER` = auto/gpu/cpu), auto GPU decision with retry, shaders on a `gtk::GLArea` (`LiveGpuCanvas`), CPU `Picture` kept behind the GLArea as fallback. Largest editor file. Doc: `docs/experimental-live-gpu.md`. |
 | `overlays_ui.rs` | 1865 | Overlay layer UI: drag/resize/move, layer selection. |
 | `export_batch.rs` | 1865 | Batch export: `ExportFormat`, unique naming, per-file export on `std::thread`. |
 | `overlays.rs` | 1081 | Overlay loading and compositing: `overlay_file` draws the original while readable, else the copy; decode/scale caches keyed by file identity, so an edited original is decoded anew. `PreparedOverlay` validation. |
 | `overlay_store.rs` | 628 | **Overlay store**: `import` (copy a chosen image), `CopyPass::refresh` (copies follow originals; link-only and legacy-cache recipes gain a managed copy), `copy_library_overlays` (startup and library switch, no History event), `remove_unused_copies` (Settings > Clean Overlays; checks every known library, removes nothing if one is unreadable). Trace `PIC_OVERLAY_TRACE=1`. |
-| `filters.rs` | 968 | `FilterPreset` enum + CPU filter implementations. |
+| `filters.rs` | 898 | The `filters!` table: every built-in filter once (stored key, label, picker section, settings); `FilterPreset` and `params` follow it. CPU filter code; the shader is in `live_gpu.rs`. |
+| `look.rs` | 116 | **Look** (pure): the one tile chosen in the Filters tab (Original, a filter, B&W or Sepia): the picker's `sections`, `put_on`, `is_on`. |
+| `recipe_parts.rs` | 83 | **Recipe parts** (pure): which `EditRecipe` fields belong together (`Part`), each in exactly one part. `take` / `clear` / `for_photo`; used by presets, Paste, Original view, Reset adjustments, the photo proxy and `gpu_base_recipe`. |
+| `style_tiles.rs` | 288 | **Style tiles**: `StyleTiles` draws the open photo in every look and preset through `ProxyFeed::styles`; a tile is drawn again only when what it would show changed. Display test `tiles_follow_the_edit_and_the_rotation_and_a_failed_one_is_tried_again`. |
 | `presets.rs` | 316 | **Presets**: `style_of` takes the style out of an edit, `apply` puts it on another photo's, `import_lightroom` saves preset files and reports what was left out. Used by the editor and the photo menu (`BulkRecipePlan::Preset`). Rows: `db/presets.rs`. |
 | `lightroom.rs` | 541 | Reads a Lightroom develop preset (`.xmp`, `.lrtemplate`) as a style: `read`. Text in, no GTK or database. |
-| `presets_ui.rs` | 587 | My Presets and Imported in the Filters tab (included in `editor.rs`): tiles, dialogs, tile menu. Pictures: `ProxyFeed::styles`. |
+| `presets_ui.rs` | 587 | My Presets and Imported in the Filters tab (included in `editor.rs`): tiles, dialogs, tile menu. Pictures: `style_tiles.rs`. |
 | `panel_ui.rs` | 240 | Shared inspector panel components (section heading/divider, collapsible Tools section `editor_collapsible_section` with its saved `editor-section-*` setting, equal-width button group, colour palette, side-by-side slider columns, offset row and position buttons, bottom action row, destructive button) used by Draw, Text and Overlays; styled in `src/css/edit_mode.css` under `.pic-editor-panel`. |
 | `draw_ui.rs` | 1125 | Drawing tools panel UI. |
 | `text_ui.rs` | 931 | Text layer panel UI (position grid, fonts). |
 | `auto_develop.rs` | 668 | Auto-correct: region analysis, challenge scoring, auto plan. |
-| `controls.rs` | 622 | Sliders/filter-tile controls, filter thumbnail rendering. |
+| `controls.rs` | 426 | Tools and Filters controls (`Controls::sync`) and slider wiring. |
 | `export_benchmark.rs` | 658 | `PIC_EXPORT_BENCH_ALBUM` resize-method benchmark (debug builds). |
 | `preview.rs` | 574 | Preview base caching for the editor. |
 | `zoom.rs` | 304 | Zoom fit/1:1 math for the canvas. |
@@ -225,7 +228,7 @@
 | `crop.rs` | 220 | Crop overlay + aspect presets. |
 | `undo.rs` | 46 | History/undo button wiring. |
 | `continuous_edit.rs` | 348 | **Continuous edit**: a slider drag or typing burst is one Undo step (`ContinuousEdit`, pure, table tests) and `bind_scale`, its GTK adapter (press, physical release, cancel) used by every editor slider (Adjust, Text size/opacity, Overlay opacity, Draw width/opacity). |
-| `adjustments.rs` | 230 | **Adjustments**: the one list of Tools sliders (`ALL`: stored key, label, section, range, GLSL uniform). Storage, neutral, Reset adjustments, the panel's sections and the GPU upload all follow it. A new slider: one entry, its `EditRecipe` field, and its maths in `render::apply_tone_scaled` and the `live_gpu` shader. |
+| `adjustments.rs` | 230 | **Adjustments**: the one list of Tools sliders (`ALL`: stored key, label, section, range, stage, GLSL uniform). Storage, neutral, the stages (`tone::before_mixer`, `display_stage`), the panel's sections and the GPU upload all follow it. A new slider: one entry, its `EditRecipe` field, and its maths in `render::apply_tone_scaled` and the `live_gpu` shader. |
 | `tone_curve.rs` | 330 | **Tone curves** (#307, pure): one shared and one each for red, green and blue (`ToneCurves`; a colour's curve runs before the shared one): points and their rules, monotone interpolation (`CurveNodes::eval`), stored form (`curve=`, `curver=`, `curveg=`, `curveb=` in the recipe) and the same formula as GLSL for `live_gpu`. Applied after Contrast, before B&W/Sepia. |
 | `photo_proxy.rs` | 390 | **Photo proxy** (#307): `ProxyFeed` renders a 512 px copy of the edited photo through `render::render_sized` on its own thread, only while a viewer is looking (GPU and CPU mode alike, layers left out). Feeds the histogram and Edit's navigator. `colour_at` gives the colour at a point as a `PickStage` sees it; `neutral_at` the Warmth and Tint that make it grey. |
 | `../navigator.rs` | 400 | **Navigator** (#307): the small preview with a draggable view box over a zoomed photo, shared by Edit (`editor.rs`) and the viewer (`lightbox/pane.rs::viewer_navigator`). Off in Crop and Compare. |
@@ -328,7 +331,7 @@
 
 1. **Data spine:** `db.rs` (SCHEMA + row structs) -> all `db/*` query files -> consumed by
    `scanner` (writes), `grid`/`lightbox` (reads via `PhotoObject`), `sidebar` (counts/folders/albums).
-2. **Render spine:** `edit::render::apply_recipe` (`render.rs`) is the canonical committed CPU
+2. **Render spine:** `edit::render::render_decoded` (`render.rs`) is the canonical committed CPU
    path, shared by thumbnails, lightbox, export, print, collage, and filter tiles.
    The editor's **live GPU preview is a distinct implementation**: `LiveGpuCanvas` on a
    `gtk::GLArea` in `edit/live_gpu.rs`, gated by `EditRendererMode` (env `PIC_EDIT_RENDERER`,
@@ -428,7 +431,7 @@ After a Folder scroll settles, a 16 ms timer prefetches ahead, capped by `Galler
 | Editor UI | `src/edit/editor.rs` (`EditEditor`, `build`) | panels in `edit/controls.rs`, `draw_ui.rs`, `text_ui.rs` (shared pieces in `panel_ui.rs`), `overlays_ui.rs`, `crop.rs` (all `include!`d into `editor.rs`) |
 | What an outside photo may do (InfoBar buttons, context menu items) | `src/photo_capabilities.rs` (`PhotoKind::capabilities`, table tests) | `InfoBar::shown_photo` (any kind: Edit, Draw, Export, Print) vs `current_photo` (library only); display test `infobar_exports_and_prints_an_outside_photo`; guard `scripts/check-presentation-owners.sh` (`outside-capabilities`) |
 | Editor slider or typing → Undo steps | `src/edit/continuous_edit.rs` (`bind_scale` for a `gtk::Scale`, `ContinuousEdit::type_change` + `settle` for typing) | `EditSession::begin_action`/`mutate_active`/`end_action` in `edit/model.rs`; panels never keep their own `dragging` cell; tests: `edit::continuous_edit` unit tests, display `a_scale_drag_cancelled_by_gtk_is_one_undo_step` |
-| A new edit effect / recipe field | `src/edit/model.rs` (`EditRecipe`), `src/edit/render.rs` | a Tools slider: one line in `edit/adjustments.rs` + the recipe field, then both kernels; one that reads neighbours is a stage in `edit/detail.rs`. Otherwise add to model + `render::apply_recipe`; GPU path in `edit/live_gpu.rs` |
+| A new edit effect / recipe field | `src/edit/model.rs` (`EditRecipe`), `src/edit/render.rs` | every field: a part in `edit/recipe_parts.rs` (does not compile without). A Tools slider: one line in `edit/adjustments.rs` + the recipe field, then both kernels; one that reads neighbours is a stage in `edit/detail.rs`. A filter: one entry in `edit/filters.rs` (`filters!`). Otherwise add to model + `render::render_decoded`; GPU path in `edit/live_gpu.rs` |
 | Export | `src/edit/export_batch.rs`, `src/edit/export_metadata.rs` | + dialogs in `window/build.rs` (`show_photo_export_dialog`) |
 | Thumbnails / decode | `src/thumbnail.rs`, `src/thumbnail/viewer.rs` | format decoders in `thumbnail/*.rs`; display workers `thumbnail_display.rs`; CI `nef-quality-harness.yml` for NEF paths |
 | Folder scanning / import | `src/scanner.rs` (`ScanEvent`, `ScanControl`), `scanner/progressive.rs` | how the window shows a scan: `window/scan_view.rs` (reducer), `window/scan_view_widgets.rs` (timer); SD import `sd_import.rs`; network `scanner/network_raw.rs` |

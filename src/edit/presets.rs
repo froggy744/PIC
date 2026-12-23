@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use rusqlite::Connection;
 
 use super::model::EditRecipe;
+use super::recipe_parts::{Part, STYLE};
 use crate::db::EditPreset;
 
 /// The style of `edit` as recipe text; empty when it has none.
@@ -26,22 +27,12 @@ pub fn apply(photo: &EditRecipe, preset: &EditPreset, is_raw: bool) -> EditRecip
 }
 
 fn styled(photo: &EditRecipe, style: &EditRecipe, with_light: bool, is_raw: bool) -> EditRecipe {
-    let light = if with_light { style } else { photo };
-    EditRecipe {
-        crop: photo.crop,
-        straighten: photo.straighten,
-        overlays: photo.overlays.clone(),
-        text_layers: photo.text_layers.clone(),
-        drawings: photo.drawings.clone(),
-        raw_process: photo.raw_process,
-        area_tone: photo.area_tone,
-        exposure: light.exposure,
-        temperature: light.temperature,
-        tint: light.tint,
-        // Only a RAW photo has the stage that uses it.
-        raw_noise: if is_raw { style.raw_noise } else { 0.0 },
-        ..style.clone()
+    let mut styled = photo.clone();
+    styled.take(&STYLE, style);
+    if with_light {
+        styled.take(&[Part::Light], style);
     }
+    styled.for_photo(is_raw)
 }
 
 /// What importing Lightroom presets came to.

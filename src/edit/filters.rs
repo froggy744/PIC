@@ -1,6 +1,7 @@
 //! Instagram/Picasa-style one-tap filters.
 //!
-//! Each preset is a table of tuning constants run through one shared pipeline.
+//! Each preset is one entry of the `filters!` table: its names, its place in the
+//! picker and its tuning constants, run through one shared pipeline.
 //! The pipeline is deliberately independent from the editor UI and renderer so
 //! the look of each preset can be tuned without changing recipe plumbing.
 
@@ -10,208 +11,21 @@ use image::Rgba;
 use image::RgbaImage;
 use rayon::prelude::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum FilterPreset {
-    #[default]
-    None,
-    Clarendon,
-    Gingham,
-    Juno,
-    Lark,
-    Valencia,
-    Walden,
-    PencilSketch,
-    DisposableFilm,
-    DigicamFlash,
-    DreamGlow,
-    Cinematic,
-    GoldenHour,
-    OldPhoto,
-    Newspaper,
-    Noir,
-    Duotone,
-    BleachBypass,
-    InfraredBw,
-    Kodachrome,
-    FadedMatte,
-    CoolNordic,
-    CrossProcess,
-    HighKey,
-    LowKey,
-    ClassicSilver,
-    SplitTone,
-    CopperGlow,
-    RoseFade,
-    PopColour,
-    Twilight,
-    Posterize,
-    Solarize,
-    NeonGradient,
-    Wow,
-}
-
-impl FilterPreset {
-    #[cfg(test)]
-    pub const ALL: [FilterPreset; 34] = [
-        FilterPreset::Clarendon,
-        FilterPreset::Gingham,
-        FilterPreset::Juno,
-        FilterPreset::Lark,
-        FilterPreset::Valencia,
-        FilterPreset::Walden,
-        Self::PencilSketch,
-        Self::DisposableFilm,
-        Self::DigicamFlash,
-        Self::DreamGlow,
-        Self::Cinematic,
-        Self::GoldenHour,
-        Self::OldPhoto,
-        Self::Newspaper,
-        Self::Noir,
-        Self::Duotone,
-        Self::BleachBypass,
-        Self::InfraredBw,
-        Self::Kodachrome,
-        Self::FadedMatte,
-        Self::CoolNordic,
-        Self::CrossProcess,
-        Self::HighKey,
-        Self::LowKey,
-        Self::ClassicSilver,
-        Self::SplitTone,
-        Self::CopperGlow,
-        Self::RoseFade,
-        Self::PopColour,
-        Self::Twilight,
-        Self::Posterize,
-        Self::Solarize,
-        Self::NeonGradient,
-        Self::Wow,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            FilterPreset::None => "None",
-            FilterPreset::Clarendon => "Clarendon",
-            FilterPreset::Gingham => "Gingham",
-            FilterPreset::Juno => "Juno",
-            FilterPreset::Lark => "Lark",
-            FilterPreset::Valencia => "Valencia",
-            FilterPreset::Walden => "Walden",
-            Self::PencilSketch => "Pencil Sketch",
-            Self::DisposableFilm => "Disposable",
-            Self::DigicamFlash => "Digicam",
-            Self::DreamGlow => "Dream Glow",
-            Self::Cinematic => "Cinematic",
-            Self::GoldenHour => "Golden Hour",
-            Self::OldPhoto => "Old Photo",
-            Self::Newspaper => "Newspaper",
-            Self::Noir => "Noir",
-            Self::Duotone => "Duotone",
-            Self::BleachBypass => "Bleach",
-            Self::InfraredBw => "Infrared B&W",
-            Self::Kodachrome => "Kodachrome",
-            Self::FadedMatte => "Faded Matte",
-            Self::CoolNordic => "Cool Nordic",
-            Self::CrossProcess => "Cross",
-            Self::HighKey => "High-key",
-            Self::LowKey => "Low-key",
-            Self::ClassicSilver => "Classic Silver",
-            Self::SplitTone => "Split Tone",
-            Self::CopperGlow => "Copper Glow",
-            Self::RoseFade => "Rose Fade",
-            Self::PopColour => "Pop Colour",
-            Self::Twilight => "Twilight",
-            Self::Posterize => "Posterize",
-            Self::Solarize => "Solarize",
-            Self::NeonGradient => "Neon Gradient",
-            Self::Wow => "Wow",
-        }
-    }
-
-    pub fn key(self) -> &'static str {
-        match self {
-            FilterPreset::None => "none",
-            FilterPreset::Clarendon => "clarendon",
-            FilterPreset::Gingham => "gingham",
-            FilterPreset::Juno => "juno",
-            FilterPreset::Lark => "lark",
-            FilterPreset::Valencia => "valencia",
-            FilterPreset::Walden => "walden",
-            Self::PencilSketch => "pencil_sketch",
-            Self::DisposableFilm => "disposable_film",
-            Self::DigicamFlash => "digicam_flash",
-            Self::DreamGlow => "dream_glow",
-            Self::Cinematic => "cinematic",
-            Self::GoldenHour => "golden_hour",
-            Self::OldPhoto => "old_photo",
-            Self::Newspaper => "newspaper",
-            Self::Noir => "noir",
-            Self::Duotone => "duotone",
-            Self::BleachBypass => "bleach_bypass",
-            Self::InfraredBw => "infrared_bw",
-            Self::Kodachrome => "kodachrome",
-            Self::FadedMatte => "faded_matte",
-            Self::CoolNordic => "cool_nordic",
-            Self::CrossProcess => "cross_process",
-            Self::HighKey => "high_key",
-            Self::LowKey => "low_key",
-            Self::ClassicSilver => "classic_silver",
-            Self::SplitTone => "split_tone",
-            Self::CopperGlow => "copper_glow",
-            Self::RoseFade => "rose_fade",
-            Self::PopColour => "pop_colour",
-            Self::Twilight => "twilight",
-            Self::Posterize => "posterize",
-            Self::Solarize => "solarize",
-            Self::NeonGradient => "neon_gradient",
-            Self::Wow => "wow",
-        }
-    }
-
-    pub fn decode(key: &str) -> Self {
-        match key {
-            "clarendon" => Self::Clarendon,
-            "gingham" => Self::Gingham,
-            "juno" => Self::Juno,
-            "lark" => Self::Lark,
-            "valencia" => Self::Valencia,
-            "walden" => Self::Walden,
-            "pencil_sketch" => Self::PencilSketch,
-            "disposable_film" => Self::DisposableFilm,
-            "digicam_flash" => Self::DigicamFlash,
-            "dream_glow" => Self::DreamGlow,
-            "cinematic" => Self::Cinematic,
-            "golden_hour" => Self::GoldenHour,
-            "old_photo" => Self::OldPhoto,
-            "newspaper" => Self::Newspaper,
-            "noir" => Self::Noir,
-            "duotone" => Self::Duotone,
-            "bleach_bypass" => Self::BleachBypass,
-            "infrared_bw" => Self::InfraredBw,
-            "kodachrome" => Self::Kodachrome,
-            "faded_matte" => Self::FadedMatte,
-            "cool_nordic" => Self::CoolNordic,
-            "cross_process" => Self::CrossProcess,
-            "high_key" => Self::HighKey,
-            "low_key" => Self::LowKey,
-            "classic_silver" => Self::ClassicSilver,
-            "split_tone" => Self::SplitTone,
-            "copper_glow" => Self::CopperGlow,
-            "rose_fade" => Self::RoseFade,
-            "pop_colour" => Self::PopColour,
-            "twilight" => Self::Twilight,
-            "posterize" => Self::Posterize,
-            "solarize" => Self::Solarize,
-            "neon_gradient" => Self::NeonGradient,
-            "wow" => Self::Wow,
-            _ => Self::None,
-        }
-    }
+/// The heading of the picker a filter is under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterSection {
+    Colour,
+    Film,
+    BlackWhite,
+    Creative,
+    /// No longer offered; edits saved with it still show it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Saved,
 }
 
 type Rgb = (f32, f32, f32);
 
+/// The shared pipeline's settings, which the CPU and the shader both take.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FilterParams {
     pub(crate) exposure: f32,
@@ -223,241 +37,88 @@ pub(crate) struct FilterParams {
     pub(crate) saturation: f32,
     pub(crate) contrast: f32,
     pub(crate) vignette: f32,
+    pub(crate) grain: f32,
 }
 
-pub(crate) fn params(preset: FilterPreset) -> FilterParams {
-    match preset {
-        FilterPreset::Clarendon => FilterParams {
-            exposure: 1.05,
-            shadow_lift: 0.02,
-            tint: (0.99, 1.01, 1.04),
-            shadow_tone: (0.85, 0.92, 1.05),
-            highlight_tone: (1.02, 1.02, 1.00),
-            split_strength: 0.35,
-            saturation: 1.25,
-            contrast: 0.20,
-            vignette: 0.10,
-        },
-        FilterPreset::Gingham => FilterParams {
-            exposure: 1.02,
-            shadow_lift: 0.12,
-            tint: (1.03, 1.00, 0.94),
-            shadow_tone: (1.05, 1.00, 0.92),
-            highlight_tone: (1.00, 0.99, 0.95),
-            split_strength: 0.25,
-            saturation: 0.85,
-            contrast: -0.10,
-            vignette: 0.12,
-        },
-        FilterPreset::Juno => FilterParams {
-            exposure: 1.03,
-            shadow_lift: 0.03,
-            tint: (1.08, 1.00, 0.92),
-            shadow_tone: (1.02, 0.95, 0.85),
-            highlight_tone: (1.05, 1.00, 0.90),
-            split_strength: 0.30,
-            saturation: 1.30,
-            contrast: 0.15,
-            vignette: 0.18,
-        },
-        FilterPreset::Lark => FilterParams {
-            exposure: 1.08,
-            shadow_lift: 0.05,
-            tint: (0.97, 1.00, 1.03),
-            shadow_tone: (0.90, 0.97, 1.05),
-            highlight_tone: (0.98, 1.00, 1.02),
-            split_strength: 0.20,
-            saturation: 0.90,
-            contrast: 0.05,
-            vignette: 0.08,
-        },
-        FilterPreset::Valencia => FilterParams {
-            exposure: 1.06,
-            shadow_lift: 0.10,
-            tint: (1.10, 1.00, 0.92),
-            shadow_tone: (1.05, 0.95, 0.95),
-            highlight_tone: (1.08, 1.00, 0.90),
-            split_strength: 0.30,
-            saturation: 1.10,
-            contrast: -0.05,
-            vignette: 0.15,
-        },
-        FilterPreset::Walden => FilterParams {
-            exposure: 1.12,
-            shadow_lift: 0.08,
-            tint: (1.05, 1.02, 0.85),
-            shadow_tone: (1.00, 0.98, 0.90),
-            highlight_tone: (1.05, 1.02, 0.85),
-            split_strength: 0.25,
-            saturation: 1.05,
-            contrast: -0.08,
-            vignette: 0.20,
-        },
-        FilterPreset::DisposableFilm => FilterParams {
-            exposure: 1.04,
-            shadow_lift: 0.065,
-            tint: (1.05, 1.015, 0.93),
-            saturation: 0.88,
-            contrast: 0.12,
-            vignette: 0.28,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::DigicamFlash => FilterParams {
-            exposure: 1.16,
-            tint: (0.98, 1.01, 1.055),
-            saturation: 1.17,
-            contrast: 0.38,
-            vignette: 0.22,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::DreamGlow => FilterParams {
-            exposure: 1.035,
-            shadow_lift: 0.035,
-            tint: (1.025, 0.99, 1.025),
-            saturation: 0.84,
-            contrast: -0.18,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::Cinematic => FilterParams {
-            exposure: 0.96,
-            shadow_lift: 0.025,
-            shadow_tone: (0.72, 1.06, 1.12),
-            highlight_tone: (1.12, 1.025, 0.86),
-            split_strength: 0.65,
-            saturation: 0.85,
-            contrast: 0.28,
-            vignette: 0.18,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::GoldenHour => FilterParams {
-            exposure: 1.055,
-            shadow_lift: 0.025,
-            tint: (1.10, 1.025, 0.88),
-            shadow_tone: (1.03, 0.96, 1.025),
-            highlight_tone: (1.10, 1.025, 0.86),
-            split_strength: 0.40,
-            saturation: 1.08,
-            contrast: 0.06,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::OldPhoto => FilterParams {
-            exposure: 1.04,
-            shadow_lift: 0.09,
-            tint: (1.10, 1.035, 0.88),
-            shadow_tone: (1.03, 0.97, 0.83),
-            highlight_tone: (1.08, 1.03, 0.89),
-            split_strength: 0.42,
-            saturation: 0.34,
-            contrast: -0.20,
-            vignette: 0.24,
-        },
-        FilterPreset::Noir => FilterParams {
-            exposure: 1.02,
-            saturation: 0.0,
-            contrast: 0.78,
-            vignette: 0.17,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::BleachBypass => FilterParams {
-            exposure: 1.015,
-            tint: (1.015, 1.01, 0.99),
-            saturation: 0.28,
-            contrast: 0.65,
-            vignette: 0.10,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::Kodachrome => FilterParams {
-            exposure: 1.02,
-            tint: (1.07, 0.99, 1.04),
-            saturation: 1.18,
-            contrast: 0.18,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::FadedMatte => FilterParams {
-            shadow_lift: 0.14,
-            saturation: 0.78,
-            contrast: -0.12,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::CoolNordic => FilterParams {
-            tint: (0.94, 1.0, 1.08),
-            shadow_tone: (0.86, 0.96, 1.12),
-            split_strength: 0.35,
-            saturation: 0.78,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::CrossProcess => FilterParams {
-            tint: (1.08, 1.04, 0.88),
-            shadow_tone: (0.80, 1.08, 1.18),
-            highlight_tone: (1.15, 1.03, 0.82),
-            split_strength: 0.75,
-            saturation: 1.15,
-            contrast: 0.25,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::HighKey => FilterParams {
-            exposure: 1.20,
-            shadow_lift: 0.08,
-            saturation: 0.88,
-            contrast: -0.12,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::LowKey => FilterParams {
-            exposure: 0.76,
-            saturation: 0.90,
-            contrast: 0.24,
-            vignette: 0.12,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::ClassicSilver => FilterParams {
-            saturation: 0.0,
-            contrast: 0.16,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::SplitTone => FilterParams {
-            shadow_tone: (0.78, 0.96, 1.14),
-            highlight_tone: (1.12, 1.03, 0.88),
-            split_strength: 0.55,
-            saturation: 0.95,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::CopperGlow => FilterParams {
-            tint: (1.20, 0.98, 0.74),
-            shadow_tone: (1.12, 0.91, 0.80),
-            highlight_tone: (1.12, 1.04, 0.84),
-            split_strength: 0.6,
-            saturation: 0.72,
-            contrast: 0.12,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::RoseFade => FilterParams {
-            exposure: 1.04,
-            shadow_lift: 0.13,
-            tint: (1.12, 0.94, 1.02),
-            saturation: 0.72,
-            contrast: -0.15,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::PopColour => FilterParams {
-            exposure: 1.03,
-            tint: (1.06, 1.0, 1.06),
-            saturation: 1.65,
-            contrast: 0.38,
-            ..params(FilterPreset::None)
-        },
-        FilterPreset::Twilight => FilterParams {
-            exposure: 0.91,
-            tint: (0.95, 0.94, 1.15),
-            shadow_tone: (0.85, 0.84, 1.25),
-            highlight_tone: (1.14, 0.92, 1.10),
-            split_strength: 0.7,
-            saturation: 1.12,
-            contrast: 0.16,
-            ..params(FilterPreset::None)
-        },
-        // Signature "wow factor" look: deep blacks, punchy contrast, vivid
-        // colour and a teal-shadow/orange-highlight split tone.
-        FilterPreset::Wow => FilterParams {
+const NEUTRAL: FilterParams = FilterParams {
+    exposure: 1.0,
+    shadow_lift: 0.0,
+    tint: (1.0, 1.0, 1.0),
+    shadow_tone: (1.0, 1.0, 1.0),
+    highlight_tone: (1.0, 1.0, 1.0),
+    split_strength: 0.0,
+    saturation: 1.0,
+    contrast: 0.0,
+    vignette: 0.0,
+    grain: 0.0,
+};
+
+macro_rules! filters {
+    ($($section:ident { $(
+        $(#[$about:meta])*
+        $name:ident: $key:literal, $label:literal, { $($field:ident: $value:expr,)* };
+    )* })*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+        pub enum FilterPreset {
+            #[default]
+            None,
+            $($($(#[$about])* $name,)*)*
+        }
+
+        impl FilterPreset {
+            /// Every filter, in picker order.
+            #[cfg(test)]
+            pub const ALL: &[Self] = &[$($(Self::$name,)*)*];
+
+            pub fn label(self) -> &'static str {
+                match self {
+                    Self::None => "None",
+                    $($(Self::$name => $label,)*)*
+                }
+            }
+
+            /// The name in stored recipes. Never change it: saved edits use it.
+            pub fn key(self) -> &'static str {
+                match self {
+                    Self::None => "none",
+                    $($(Self::$name => $key,)*)*
+                }
+            }
+
+            pub fn decode(key: &str) -> Self {
+                match key {
+                    $($($key => Self::$name,)*)*
+                    _ => Self::None,
+                }
+            }
+
+            /// The filters under `section`, in picker order.
+            pub fn in_section(section: FilterSection) -> &'static [Self] {
+                match section {
+                    $(FilterSection::$section => &[$(Self::$name,)*],)*
+                }
+            }
+        }
+
+        pub(crate) fn params(preset: FilterPreset) -> FilterParams {
+            match preset {
+                FilterPreset::None => NEUTRAL,
+                $($(FilterPreset::$name => FilterParams {
+                    $($field: $value,)*
+                    ..NEUTRAL
+                },)*)*
+            }
+        }
+    };
+}
+
+// Every filter once: its variant, stored name, label and settings. One without
+// settings has its own code in `apply_filter_scaled` and in the shader.
+filters! {
+    Colour {
+        /// Signature "wow factor" look: deep blacks, punchy contrast, vivid
+        /// colour and a teal-shadow/orange-highlight split tone.
+        Wow: "wow", "Wow", {
             exposure: 1.03,
             shadow_lift: 0.012,
             tint: (0.99, 1.0, 1.03),
@@ -467,25 +128,234 @@ pub(crate) fn params(preset: FilterPreset) -> FilterParams {
             saturation: 1.50,
             contrast: 0.48,
             vignette: 0.14,
-        },
-        FilterPreset::None
-        | FilterPreset::PencilSketch
-        | FilterPreset::Newspaper
-        | FilterPreset::Duotone
-        | FilterPreset::InfraredBw
-        | FilterPreset::Posterize
-        | FilterPreset::Solarize
-        | FilterPreset::NeonGradient => FilterParams {
-            exposure: 1.0,
-            shadow_lift: 0.0,
-            tint: (1.0, 1.0, 1.0),
-            shadow_tone: (1.0, 1.0, 1.0),
-            highlight_tone: (1.0, 1.0, 1.0),
-            split_strength: 0.0,
-            saturation: 1.0,
-            contrast: 0.0,
-            vignette: 0.0,
-        },
+        };
+        Clarendon: "clarendon", "Clarendon", {
+            exposure: 1.05,
+            shadow_lift: 0.02,
+            tint: (0.99, 1.01, 1.04),
+            shadow_tone: (0.85, 0.92, 1.05),
+            highlight_tone: (1.02, 1.02, 1.00),
+            split_strength: 0.35,
+            saturation: 1.25,
+            contrast: 0.20,
+            vignette: 0.10,
+        };
+        Juno: "juno", "Juno", {
+            exposure: 1.03,
+            shadow_lift: 0.03,
+            tint: (1.08, 1.00, 0.92),
+            shadow_tone: (1.02, 0.95, 0.85),
+            highlight_tone: (1.05, 1.00, 0.90),
+            split_strength: 0.30,
+            saturation: 1.30,
+            contrast: 0.15,
+            vignette: 0.18,
+        };
+        Cinematic: "cinematic", "Cinematic", {
+            exposure: 0.96,
+            shadow_lift: 0.025,
+            shadow_tone: (0.72, 1.06, 1.12),
+            highlight_tone: (1.12, 1.025, 0.86),
+            split_strength: 0.65,
+            saturation: 0.85,
+            contrast: 0.28,
+            vignette: 0.18,
+        };
+        CoolNordic: "cool_nordic", "Cool Nordic", {
+            tint: (0.94, 1.0, 1.08),
+            shadow_tone: (0.86, 0.96, 1.12),
+            split_strength: 0.35,
+            saturation: 0.78,
+        };
+        LowKey: "low_key", "Low-key", {
+            exposure: 0.76,
+            saturation: 0.90,
+            contrast: 0.24,
+            vignette: 0.12,
+        };
+        Twilight: "twilight", "Twilight", {
+            exposure: 0.91,
+            tint: (0.95, 0.94, 1.15),
+            shadow_tone: (0.85, 0.84, 1.25),
+            highlight_tone: (1.14, 0.92, 1.10),
+            split_strength: 0.7,
+            saturation: 1.12,
+            contrast: 0.16,
+        };
+    }
+    Film {
+        Gingham: "gingham", "Gingham", {
+            exposure: 1.02,
+            shadow_lift: 0.12,
+            tint: (1.03, 1.00, 0.94),
+            shadow_tone: (1.05, 1.00, 0.92),
+            highlight_tone: (1.00, 0.99, 0.95),
+            split_strength: 0.25,
+            saturation: 0.85,
+            contrast: -0.10,
+            vignette: 0.12,
+        };
+        Kodachrome: "kodachrome", "Kodachrome", {
+            exposure: 1.02,
+            tint: (1.07, 0.99, 1.04),
+            saturation: 1.18,
+            contrast: 0.18,
+        };
+        DisposableFilm: "disposable_film", "Disposable", {
+            exposure: 1.04,
+            shadow_lift: 0.065,
+            tint: (1.05, 1.015, 0.93),
+            saturation: 0.88,
+            contrast: 0.12,
+            vignette: 0.28,
+            grain: 0.035,
+        };
+        DigicamFlash: "digicam_flash", "Digicam", {
+            exposure: 1.16,
+            tint: (0.98, 1.01, 1.055),
+            saturation: 1.17,
+            contrast: 0.38,
+            vignette: 0.22,
+            grain: 0.012,
+        };
+        OldPhoto: "old_photo", "Old Photo", {
+            exposure: 1.04,
+            shadow_lift: 0.09,
+            tint: (1.10, 1.035, 0.88),
+            shadow_tone: (1.03, 0.97, 0.83),
+            highlight_tone: (1.08, 1.03, 0.89),
+            split_strength: 0.42,
+            saturation: 0.34,
+            contrast: -0.20,
+            vignette: 0.24,
+            grain: 0.075,
+        };
+        CrossProcess: "cross_process", "Cross", {
+            tint: (1.08, 1.04, 0.88),
+            shadow_tone: (0.80, 1.08, 1.18),
+            highlight_tone: (1.15, 1.03, 0.82),
+            split_strength: 0.75,
+            saturation: 1.15,
+            contrast: 0.25,
+        };
+        BleachBypass: "bleach_bypass", "Bleach", {
+            exposure: 1.015,
+            tint: (1.015, 1.01, 0.99),
+            saturation: 0.28,
+            contrast: 0.65,
+            vignette: 0.10,
+        };
+        RoseFade: "rose_fade", "Rose Fade", {
+            exposure: 1.04,
+            shadow_lift: 0.13,
+            tint: (1.12, 0.94, 1.02),
+            saturation: 0.72,
+            contrast: -0.15,
+        };
+    }
+    BlackWhite {
+        Noir: "noir", "Noir", {
+            exposure: 1.02,
+            saturation: 0.0,
+            contrast: 0.78,
+            vignette: 0.17,
+        };
+    }
+    Creative {
+        PencilSketch: "pencil_sketch", "Pencil Sketch", {};
+        DreamGlow: "dream_glow", "Dream Glow", {
+            exposure: 1.035,
+            shadow_lift: 0.035,
+            tint: (1.025, 0.99, 1.025),
+            saturation: 0.84,
+            contrast: -0.18,
+        };
+        Newspaper: "newspaper", "Newspaper", {};
+        Duotone: "duotone", "Duotone", {};
+        PopColour: "pop_colour", "Pop Colour", {
+            exposure: 1.03,
+            tint: (1.06, 1.0, 1.06),
+            saturation: 1.65,
+            contrast: 0.38,
+        };
+        NeonGradient: "neon_gradient", "Neon Gradient", {};
+        Posterize: "posterize", "Posterize", {};
+        Solarize: "solarize", "Solarize", {};
+    }
+    Saved {
+        Lark: "lark", "Lark", {
+            exposure: 1.08,
+            shadow_lift: 0.05,
+            tint: (0.97, 1.00, 1.03),
+            shadow_tone: (0.90, 0.97, 1.05),
+            highlight_tone: (0.98, 1.00, 1.02),
+            split_strength: 0.20,
+            saturation: 0.90,
+            contrast: 0.05,
+            vignette: 0.08,
+        };
+        Valencia: "valencia", "Valencia", {
+            exposure: 1.06,
+            shadow_lift: 0.10,
+            tint: (1.10, 1.00, 0.92),
+            shadow_tone: (1.05, 0.95, 0.95),
+            highlight_tone: (1.08, 1.00, 0.90),
+            split_strength: 0.30,
+            saturation: 1.10,
+            contrast: -0.05,
+            vignette: 0.15,
+        };
+        Walden: "walden", "Walden", {
+            exposure: 1.12,
+            shadow_lift: 0.08,
+            tint: (1.05, 1.02, 0.85),
+            shadow_tone: (1.00, 0.98, 0.90),
+            highlight_tone: (1.05, 1.02, 0.85),
+            split_strength: 0.25,
+            saturation: 1.05,
+            contrast: -0.08,
+            vignette: 0.20,
+        };
+        GoldenHour: "golden_hour", "Golden Hour", {
+            exposure: 1.055,
+            shadow_lift: 0.025,
+            tint: (1.10, 1.025, 0.88),
+            shadow_tone: (1.03, 0.96, 1.025),
+            highlight_tone: (1.10, 1.025, 0.86),
+            split_strength: 0.40,
+            saturation: 1.08,
+            contrast: 0.06,
+        };
+        InfraredBw: "infrared_bw", "Infrared B&W", {};
+        FadedMatte: "faded_matte", "Faded Matte", {
+            shadow_lift: 0.14,
+            saturation: 0.78,
+            contrast: -0.12,
+        };
+        HighKey: "high_key", "High-key", {
+            exposure: 1.20,
+            shadow_lift: 0.08,
+            saturation: 0.88,
+            contrast: -0.12,
+        };
+        ClassicSilver: "classic_silver", "Classic Silver", {
+            saturation: 0.0,
+            contrast: 0.16,
+        };
+        SplitTone: "split_tone", "Split Tone", {
+            shadow_tone: (0.78, 0.96, 1.14),
+            highlight_tone: (1.12, 1.03, 0.88),
+            split_strength: 0.55,
+            saturation: 0.95,
+        };
+        CopperGlow: "copper_glow", "Copper Glow", {
+            tint: (1.20, 0.98, 0.74),
+            shadow_tone: (1.12, 0.91, 0.80),
+            highlight_tone: (1.12, 1.04, 0.84),
+            split_strength: 0.6,
+            saturation: 0.72,
+            contrast: 0.12,
+        };
     }
 }
 
@@ -622,12 +492,11 @@ pub(crate) fn apply_filter_scaled<T: ToneSample>(
         b *= falloff;
         *pixel = Rgba([T::from_unit(r), T::from_unit(g), T::from_unit(b), alpha]);
     }
-    match preset {
-        FilterPreset::DisposableFilm => apply_grain(image, 0.035 * grain_scale(scale)),
-        FilterPreset::DigicamFlash => apply_grain(image, 0.012 * grain_scale(scale)),
-        FilterPreset::DreamGlow => apply_glow(image),
-        FilterPreset::OldPhoto => apply_grain(image, 0.075 * grain_scale(scale)),
-        _ => {}
+    if p.grain > 0.0 {
+        apply_grain(image, p.grain * grain_scale(scale));
+    }
+    if preset == FilterPreset::DreamGlow {
+        apply_glow(image);
     }
 }
 
@@ -897,7 +766,7 @@ mod tests {
 
     #[test]
     fn every_named_preset_changes_the_image() {
-        for preset in FilterPreset::ALL {
+        for &preset in FilterPreset::ALL {
             let mut image = RgbaImage::from_pixel(6, 6, Rgba([120, 130, 140, 255]));
             let before = image.clone();
             apply_filter(&mut image, preset);
@@ -935,7 +804,7 @@ mod tests {
 
     #[test]
     fn alpha_is_preserved() {
-        for preset in FilterPreset::ALL {
+        for &preset in FilterPreset::ALL {
             let mut image =
                 RgbaImage::from_fn(8, 8, |x, y| Rgba([10, 200, 90, (x * 31 + y) as u8]));
             let before = image.clone();
@@ -988,7 +857,7 @@ mod tests {
             Rgba([(x * 8) as u8, (y * 8) as u8, ((x + y) * 4) as u8, 255])
         });
         let mut outputs = Vec::new();
-        for preset in FilterPreset::ALL {
+        for &preset in FilterPreset::ALL {
             let recipe = crate::edit::EditRecipe {
                 filter: preset,
                 ..Default::default()
@@ -1007,7 +876,7 @@ mod tests {
 
     #[test]
     fn presets_handle_empty_and_single_pixel_images() {
-        for preset in FilterPreset::ALL {
+        for &preset in FilterPreset::ALL {
             for (width, height) in [(0, 0), (0, 2), (1, 1), (1, 8), (8, 1)] {
                 let mut image = RgbaImage::from_pixel(width, height, Rgba([80, 120, 160, 255]));
                 apply_filter(&mut image, preset);
@@ -1018,7 +887,7 @@ mod tests {
 
     #[test]
     fn key_round_trips_through_decode() {
-        for preset in FilterPreset::ALL {
+        for &preset in FilterPreset::ALL {
             assert_eq!(FilterPreset::decode(preset.key()), preset);
         }
         assert_eq!(

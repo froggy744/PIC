@@ -17,6 +17,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use gtk4::glib;
 
 use super::model::EditRecipe;
+use super::recipe_parts::PAINTED;
 use super::render::{EditBase, NoObserver, RenderSize};
 
 /// Long edge of the small copy.
@@ -169,7 +170,7 @@ impl ProxyWorker {
 
     /// Ask for a frame. Asking again for the same edit does nothing.
     fn request(&mut self, mut request: ProxyRequest) {
-        without_layers(&mut request.recipe);
+        request.recipe.clear(&PAINTED);
         if self.wanted.as_ref() == Some(&request) {
             return;
         }
@@ -201,12 +202,6 @@ impl ProxyWorker {
     }
 }
 
-fn without_layers(recipe: &mut EditRecipe) {
-    recipe.overlays.clear();
-    recipe.text_layers.clear();
-    recipe.drawings.clear();
-}
-
 /// Where in the edit a colour is picked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickStage {
@@ -223,7 +218,7 @@ impl PickStage {
             Self::Mixer => super::tone::before_mixer(&request.recipe),
             Self::WhiteBalance => super::tone::white_balance_only(&request.recipe),
         };
-        without_layers(&mut request.recipe);
+        request.recipe.clear(&PAINTED);
         request
     }
 
@@ -433,9 +428,15 @@ impl ProxyFeed {
         });
     }
 
+    /// The edit and the library rotation on screen; `None` while the photo is
+    /// still opening.
+    pub fn on_screen(&self) -> Option<(EditRecipe, i32)> {
+        (self.0.current)().map(|request| (request.recipe, request.rotation))
+    }
+
     /// The small photo with each of `edits` (crop included), its short side
-    /// `edge` pixels, passed to `drawn` when all are ready; `None` for one
-    /// that failed. On a thread of its own, so the histogram does not wait.
+    /// `edge` pixels, passed to `drawn` when all are ready; `None` or missing
+    /// for one that failed. On a thread of its own, so the histogram does not wait.
     /// `false`: the photo is not open yet, ask again.
     pub fn styles(
         &self,
@@ -450,7 +451,7 @@ impl ProxyFeed {
         std::thread::spawn(move || {
             let mut base = None;
             let images = edits.into_iter().map(|mut recipe| {
-                without_layers(&mut recipe);
+                recipe.clear(&PAINTED);
                 let raw = recipe.scene2_settings(request.raw.is_some()).map(|raw| {
                     // Not worth its time on a picture this small.
                     crate::develop::Scene2Settings { noise: 0.0, ..raw }
@@ -477,9 +478,7 @@ impl ProxyFeed {
             let _ = reply.send(Some(images.collect()));
         });
         when_answered(answer, move |images| {
-            if let Some(images) = images {
-                drawn(images);
-            }
+            drawn(images.unwrap_or_default());
         });
         true
     }

@@ -115,6 +115,9 @@ def seed_isolated_database() -> None:
                            (folder, SAMPLE_DIR.name))
         folder_id = connection.execute("SELECT id FROM folders WHERE path=?", (folder,)).fetchone()[0]
         settings = [
+            # The photostrip repeats the photo's colours, which this script
+            # measures, and moves the photo area.
+            ("show-photostrip", "false"),
             ("screensaver-source", "all"),
             ("screensaver-style", "fade"),
             ("screensaver-duration", "3"),
@@ -224,6 +227,35 @@ def click_accessible(role: str, name: str, timeout: float = 5):
                 continue
         time.sleep(0.2)
     return None
+
+
+def open_rating_filter(timeout: float = 5) -> bool:
+    """Open the toolbar's rating filter. Its name is on the menu button; the
+    toggle button inside, which takes the click, may have only a tooltip or
+    no name of its own."""
+    names = {"rating filter", "filter by rating", "filter by rating (clear)"}
+    deadline = time.monotonic() + timeout
+    seen = set()
+    while time.monotonic() < deadline:
+        for node in accessible_nodes() or ():
+            try:
+                if (node.getRoleName() != "toggle button"
+                        or not node.getState().contains(pyatspi.STATE_SHOWING)):
+                    continue
+                own = {(node.name or "").casefold(), (node.description or "").casefold()}
+                outer = (node.parent.name or "").casefold() if node.parent else ""
+                seen.add((node.name, node.description, outer))
+                if names & (own | {outer}):
+                    actions = node.queryAction()
+                    for index in range(actions.nActions):
+                        if (actions.getName(index) in {"click", "press", "toggle"}
+                                and actions.doAction(index)):
+                            return True
+            except Exception:
+                continue
+        time.sleep(0.2)
+    print(f"toggle buttons seen: {sorted(map(str, seen))}")
+    return False
 
 
 def find_accessible(role: str, name: str):
@@ -638,14 +670,6 @@ def check_editor_navigation(editor_shot: Path, editor_crop, source_bounds) -> No
     record(add_case("Editor native mouse drag", "Dragging left moves source pixels left by the same distance"),
            pan_dx is not None and abs(pan_dx - 80) <= 2,
            f"native marker={native_marker}; panned marker={panned_marker}; horizontal shift={pan_dx}")
-    command(["xdotool", "click", "4"])
-    time.sleep(0.4)
-    wheel_shot = screenshot("10a-editor-native-wheel.png")
-    wheel_marker = matching_color_bounds(wheel_shot, (255, 255, 0), crop=editor_crop)
-    wheel_dy = wheel_marker[1] - panned_marker[1] if wheel_marker and panned_marker else None
-    record(add_case("Editor native mouse wheel", "Wheel up scrolls source pixels down"),
-           wheel_dy is not None and wheel_dy > 0,
-           f"panned marker={panned_marker}; wheel marker={wheel_marker}; vertical shift={wheel_dy}")
     fit_pixels = count_color_pixels(editor_shot, (45, 110, 190))
     command(["xdotool", "key", "space"])
     time.sleep(1)
@@ -667,6 +691,28 @@ def check_editor_navigation(editor_shot: Path, editor_crop, source_bounds) -> No
     zoom_pixels = count_color_pixels(ctrl_zoom, (45, 110, 190))
     record(add_case("Editor Ctrl+wheel zoom", "Ctrl+wheel enlarges the photograph from Fit"),
            zoom_pixels > fit_pixels * 1.02, f"Fit pixels={fit_pixels}; zoomed pixels={zoom_pixels}")
+    # The plain wheel needs a photo taller than the canvas. At 1:1 this one
+    # just fits, so zoom on until its marker (30 px at 1:1) is larger. The
+    # crop leaves out the overview picture, which has a marker too.
+    wheel_crop = (*editor_crop[:2], editor_crop[0] + 500, editor_crop[3])
+    zoomed_marker = None
+    for _ in range(20):
+        command(["xdotool", "keydown", "ctrl"])
+        command(["xdotool", "click", "4"])
+        command(["xdotool", "keyup", "ctrl"])
+        time.sleep(0.3)
+        zoomed_shot = screenshot("10a-editor-zoomed.png")
+        zoomed_marker = matching_color_bounds(zoomed_shot, (255, 255, 0), crop=wheel_crop)
+        if zoomed_marker and zoomed_marker[2] - zoomed_marker[0] >= 35:
+            break
+    command(["xdotool", "click", "4"])
+    time.sleep(0.4)
+    wheel_shot = screenshot("10a-editor-wheel.png")
+    wheel_marker = matching_color_bounds(wheel_shot, (255, 255, 0), crop=wheel_crop)
+    wheel_dy = wheel_marker[1] - zoomed_marker[1] if wheel_marker and zoomed_marker else None
+    record(add_case("Editor native mouse wheel", "Wheel up scrolls source pixels down"),
+           wheel_dy is not None and wheel_dy > 0,
+           f"zoomed marker={zoomed_marker}; wheel marker={wheel_marker}; vertical shift={wheel_dy}")
     command(["xdotool", "key", "space"])
     time.sleep(0.3)
     command(["xdotool", "key", "space"])
@@ -947,7 +993,7 @@ def smoke_test() -> None:
 
         # The Exposure track is at this stable position in the 1600x1000
         # test window. Verify the context click resets the active slider.
-        click_slider("Exposure", 0.9)
+        click_slider("Exposure", 0.65)
         try:
             wait_for(lambda: center_delta(editor_center(
                 screenshot("edit-slider-change-wait.png"))) > 20,
@@ -1034,7 +1080,7 @@ def smoke_test() -> None:
     record(add_case("Folder navigation and photo membership", "Opening the generated folder shows its 15 catalogued photos"),
            folder_photo_count == 15 and len(matching_generated_tiles(folder_shot)) >= 12,
            f"folder database count={folder_photo_count}; visible generated tiles={len(matching_generated_tiles(folder_shot))}; screenshot={folder_shot.name}")
-    if click_accessible("toggle button", "Filter by rating (clear)") is None:
+    if not open_rating_filter():
         raise RuntimeError("Could not open the folder rating filter through AT-SPI")
     wait_for(lambda: accessible_exists("radio button", "Clear"),
              "rating filter popover to open", timeout=4)
@@ -1064,7 +1110,7 @@ def smoke_test() -> None:
     # the first captured GUI frame containing exactly both rated fixture
     # photos. The visual time includes screenshot capture and polling cadence.
     # Clear closes the popover; reopen it before selecting All Stars.
-    if click_accessible("toggle button", "Filter by rating (clear)") is None:
+    if not open_rating_filter():
         raise RuntimeError("Could not reopen the folder rating filter through AT-SPI")
     wait_for(lambda: accessible_exists("radio button", "Clear"),
              "rating filter popover to reopen", timeout=4)
@@ -1254,8 +1300,9 @@ def smoke_test() -> None:
     record(viewer_case, portrait_pixels > 200_000,
            f"Arrow Right displayed portrait.jpg color in {portrait_pixels} pixels; screenshot={next_shot.name}")
     zoom_case = add_case("Lightbox zoom and 1:1", "Zoom slider enlarges the image and Space selects native 1:1 scale")
+    # Up to the overview picture in the corner of a zoomed photo.
     viewer_crop = (319 + MOUSE_OFFSET_X, 52 + MOUSE_OFFSET_Y,
-                   1434 + MOUSE_OFFSET_X, 836 + MOUSE_OFFSET_Y)
+                   1300 + MOUSE_OFFSET_X, 836 + MOUSE_OFFSET_Y)
     fit_bounds = matching_color_bounds(next_shot, (180, 75, 95), crop=viewer_crop)
     # Move the actual shared zoom slider between Fit (0) and 100% (50).
     slider_value = set_accessible_slider(25)
@@ -1349,7 +1396,7 @@ def smoke_test() -> None:
 
         empty_undo_ink = toolbar_ink(empty_undo_shot, "Undo")
         empty_redo_ink = toolbar_ink(empty_redo_shot, "Redo")
-        click_slider("Exposure", 0.9)
+        click_slider("Exposure", 0.65)
         wait_for(lambda: sum(abs(a - b) for a, b in zip(
             Image.open(screenshot("11-editor-exposure-wait.png")).convert("RGB").getpixel((1050 + MOUSE_OFFSET_X, 450 + MOUSE_OFFSET_Y)),
             center_before)) > 20,
@@ -1396,7 +1443,13 @@ def smoke_test() -> None:
 
         # Contrast is a separate edit tool. Undo must step back through it and
         # Exposure independently, then Redo must replay both in order.
-        click_at(650, 263)
+        click_slider("Contrast", 0.9)
+        try:
+            wait_for(lambda: sum(abs(a - b) for a, b in zip(
+                preview_center(screenshot("11a-editor-contrast-wait.png")), center_after)) > 20,
+                "Contrast change to render", timeout=10)
+        except TimeoutError:
+            pass  # Recorded below.
         multi_shot = screenshot("11a-editor-multiple-adjustments.png")
         multi_center = preview_center(multi_shot)
         if sum(abs(a - b) for a, b in zip(center_after, multi_center)) <= 20:
@@ -1443,7 +1496,7 @@ def smoke_test() -> None:
             sequence_errors.append(str(error))
         branch_undo = screenshot("11a-editor-undo-before-branch.png")
         branch_undo_delta = sum(abs(a - b) for a, b in zip(center_after, preview_center(branch_undo)))
-        click_at(650, 327)
+        click_slider("Fill Light", 0.9)
         try:
             wait_for(lambda: sum(abs(a - b) for a, b in zip(
                 preview_center(screenshot("11a-editor-new-branch-wait.png")), center_after)) > 8,
@@ -1492,7 +1545,7 @@ def smoke_test() -> None:
                f"discarded-branch={branch_redo_ink}; "
                f"screenshots={undo_shot.name}, {redo_shot.name}, {multi_shot.name}, "
                f"{multi_undo_one.name}, {multi_undo_two.name}, {multi_redo.name}")
-        click_slider("Exposure", 0.9)
+        click_slider("Exposure", 0.65)
         wait_for(lambda: sum(abs(a - b) for a, b in zip(
             Image.open(screenshot("11b-editor-reset-adjusted-wait.png")).convert("RGB").getpixel((1050 + MOUSE_OFFSET_X, 450 + MOUSE_OFFSET_Y)),
             center_before)) > 20, "second Exposure change to render", timeout=10)
@@ -1508,11 +1561,13 @@ def smoke_test() -> None:
         reset_delta = sum(abs(center_before[i] - reset_center[i]) for i in range(3))
         record(add_case("Editor Reset", "Reset all edits restores the original rendered pixels"),
                reset_delta <= 16, f"preview center RGB delta from original={reset_delta}; screenshot={reset_shot.name}")
+        # Strong: a little lighter, the photo is as blue as a selection badge.
         click_slider("Exposure", 0.9)
         wait_for(lambda: sum(abs(a - b) for a, b in zip(
             Image.open(screenshot("11c-editor-saved-adjustment-wait.png")).convert("RGB").getpixel((1050 + MOUSE_OFFSET_X, 450 + MOUSE_OFFSET_Y)),
             center_before)) > 20, "saved Exposure change to render", timeout=10)
         exposure_shot = screenshot("11c-editor-saved-adjustment.png")
+        saved_center = preview_center(exposure_shot)
         click_at(438, 86)
         filters_shot = screenshot("12-editor-filters.png")
         record(add_case("Editor filters panel", "Filters tab displays filter controls"),
@@ -1527,7 +1582,7 @@ def smoke_test() -> None:
                f"saved recipe={saved_recipe[:120]!r}; original SHA-256 unchanged={source_digest_after == original_digest}; screenshot={gallery_after_editor.name}")
         click_at(518, 178, button=3)
         click_at(480, 109)
-        wait_for(lambda: count_color_pixels(screenshot("13a-editor-reopen-wait.png"), (85, 208, 255)) > 200_000,
+        wait_for(lambda: count_color_pixels(screenshot("13a-editor-reopen-wait.png"), saved_center) > 200_000,
                  "saved edit preview to render after reopening", timeout=12)
         persisted_editor = screenshot("13a-editor-reopened-persisted.png")
         persisted_center = Image.open(persisted_editor).convert("RGB").getpixel((1050 + MOUSE_OFFSET_X, 450 + MOUSE_OFFSET_Y))
@@ -1553,7 +1608,7 @@ def smoke_test() -> None:
         collage_menu = screenshot("15-collage-context-menu.png")
         record(add_case("Collage action from context menu", "Multiple selection enables Create Collage"),
                screenshot_changed(multiselect_shot, collage_menu), f"Context menu screenshot={collage_menu.name}")
-        click_at(840, 251)
+        click_at(840, 297)  # Create Collage…
         collage_shot = screenshot("16-collage-preview.png")
         collage_open = screenshot_changed(collage_menu, collage_shot)
         record(add_case("Collage preview opens", "Create Collage opens the collage preview/editor"),
@@ -1662,7 +1717,8 @@ def smoke_test() -> None:
             case.result = "NOT TESTED"
     if SUITE == "editing":
         return
-    click_at(1360, 866)
+    press_button("Screensaver")
+    time.sleep(0.5)
     saver_setup = screenshot("20-screensaver-setup.png")
     setup_open = screenshot_changed(editor_shot, saver_setup)
     record(add_case("Screensaver setup", "Play control opens screensaver style settings"),
@@ -1717,7 +1773,8 @@ def smoke_test() -> None:
            main_return.exists() and app_alive(), f"Returned to PIC; screenshot={main_return.name}")
     mouse_case = add_case("Screensaver mouse exit", "Mouse input exits screensaver and returns to PIC")
     # Relaunch separately so Escape and mouse dismissal are independent actions.
-    click_at(1360, 866)
+    press_button("Screensaver")
+    time.sleep(0.5)
     saver_setup_again = wait_for_screen_change(main_return, "23-screensaver-setup-again.png",
                                                "reopen screensaver setup after keyboard dismissal")
     press_button("Start")

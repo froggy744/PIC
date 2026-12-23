@@ -73,7 +73,7 @@ impl ToolsRawAuto {
         chosen.add_css_class("dim-label");
         chosen.add_css_class("caption");
         chosen.set_tooltip_text(Some(
-            "What RAW Auto chose for this photo. It works by area, so these are not slider values",
+            "What RAW Auto chose for this photo, at 100%. These are not slider values",
         ));
         row.append(&chosen);
         row.set_margin_bottom(8);
@@ -106,7 +106,7 @@ fn raw_auto_choice(area: &crate::develop::AreaTone) -> String {
         }
     };
     format!(
-        "At 100%: Exposure {} EV, Shadows {} EV, Highlights {} EV, Black point {:.0}%, Detail +{:.0}%",
+        "Chosen by area, on top of your sliders: Exposure {} EV, Shadows {} EV, Highlights {} EV, Black point {:.0}%, Detail +{:.0}%",
         ev(area.exposure),
         ev(area.shadows),
         ev(-area.highlights),

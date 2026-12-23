@@ -6104,7 +6104,7 @@ mod panel_tests {
         assert!(widgets.iter().any(|widget| {
             widget.downcast_ref::<gtk::Label>().is_some_and(|label| {
                 label.text()
-                    == "At 100%: Exposure +0.4 EV, Shadows +1.2 EV, Highlights \u{2212}1.3 EV, \
+                    == "Chosen by area, on top of your sliders: Exposure +0.4 EV, Shadows +1.2 EV, Highlights \u{2212}1.3 EV, \
                         Black point 3%, Detail +12%"
             })
         }));

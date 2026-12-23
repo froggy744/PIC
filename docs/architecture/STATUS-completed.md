@@ -10,6 +10,19 @@ Contact sheet (owner feature request): a photographer's contact sheet of the sel
 
 State: saved for later (owner, 2026-12-14), not started. Open decisions: (1) entry point: a "Contact Sheet…" Info bar button beside Print (proposed), a layout inside the Print dialog, or another menu; (2) output: Print/PDF only, or also save pages as JPEG/PNG through the collage export encoder; (3) the caption fields. About half a day to a day.
 
+### On `main` after v1.0.8: similar photos, duplicates, presets, RAW noise (2026-12-23)
+
+Owner requests, committed straight to `main`. What is still open is in `STATUS.md` under "Saved for later".
+
+- **Find Similar Photos** (`47b0b9dc`, `1204f64b`; `src/similar.rs`): in the photo menu. Versions (same camera, capture second and file number) first, then look-alikes (a 512-bit fingerprint of the cached thumbnail; on real thumbnails 99.9 % of 1,246 version pairs matched, against about 1 in 28,000 unrelated pairs). Shown as a search that no filter narrows, in Grid with the whole photo, in two sections, with name, type, size, save date and location under each.
+- **Duplicates** (`47b0b9dc`, `ac207d7b`; `src/duplicate_files.rs`): a Files choice. Files are read in full before they count as the same; a JPEG is compared without its embedded text, so one exported twice matches. Share files are compared with each other only. **Select Extra Copies** leaves the copy worked with (edited, favourite, rated, in an album), otherwise the oldest, and never selects one with its own edits or in an album the kept one is not in.
+- **Heading above the grid** for both (`src/window/result_heading.rs`): looking, what was found, what could not be compared.
+- **Fixed on the way:** a reused tile's tooltip named the photo it held before, or was missing; captions stayed hidden on tiles last used in a wall layout (also History's edit dates); selecting many photos at once scrolled the grid to the last one.
+- **My Presets (2026-12-23; owner tried it: worked):** save, apply, rename, update and delete styles in Edit > Filters; Apply Preset in the photo menu.
+- **RAW Noise Reduction (2026-12-23; owner tried it: very good):** new Detail slider for Scene2 RAWs (`develop/denoise.rs`); 0.40 is the strength the owner tuned. A cleaned and a plain frame are kept together up to 640 MiB (`cache::PAIR_BYTES`); larger photos demosaic again when the slider moves.
+- **Edited RAW thumbnails (2026-12-23, on `main`; owner tried it: works):** the photostrip, Home, album covers, Coverflow, collage placeholders and the screensaver put a Scene2 edit's RAW stage on the camera JPEG (blown out). They now ask `thumbnail::edited_source`, as the gallery does; `photostrip::thumbnails_landed` reloads the strips. Home keeps the stored thumbnail (at most 640 px) for these photos instead of a sharp preview.
+- **Updates (#309):** closed by the owner (2026-12-22). The notice was seen in the AppImage and the `.rpm`; AppManager, Flatpak, `.deb` and Arch were not tried separately. Test packages of an unreleased version must not use the coming release's number: `1.0.8-alpha` was packaged as `1.0.8-1`, so the real 1.0.8 did not count as newer.
+
 ### On `main` after v1.0.8: sidebar switch, search field (2026-12-22)
 
 Owner requests, `db25292d`..`d6fe936f`, straight to `main`.

@@ -23,24 +23,12 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 - **Merged:** set the state to `merged` and give the merge commit (or the commit range if it went straight to `main`), the owning modules, and any follow-up work that is still open.
 - **Owner rule added:** a merged candidate whose adapter must be the only writer of some widgets gets a rule in `scripts/check-presentation-owners.sh` in the same change.
 
-## State (2026-12-22)
+## State (2026-12-23)
 
 - **v1.0.8 released 2026-12-20** (tag on `61e52df2`). `main` carries the development version 1.0.8.1 (`1.0.8+1` in Cargo), so test packages install over 1.0.8 and 1.0.9 installs over them.
-- **v1.0.9: prepared, not released.** Draft notes [`v1.0.9.md`](../releases/v1.0.9.md) and `screenshots/v1.09/` are on `main` (`be8b9fc1`). The owner plans the release for the week of 2026-12-28: no version change, tag, packages or GitHub release before the owner asks. The notes cover `main` up to Dehaze (2026-12-22). Add anything merged later to them, and the "New in v1.0.9" line to the README, first.
+- **v1.0.9: prepared, not released.** Draft notes [`v1.0.9.md`](../releases/v1.0.9.md) and `screenshots/v1.09/` are on `main` (`be8b9fc1`). The owner plans the release for the week of 2026-12-28: no version change, tag, packages or GitHub release before the owner asks. The notes cover `main` up to Select Extra Copies (`ac207d7b`, 2026-12-23). Add anything merged later to them, and the "New in v1.0.9" line to the README, first.
 - **GitHub issues (2026-12-22):** #309 to #316 are closed; #313 (slider colours) by decision, the sliders keep their thin strokes, no code change. Open: #240 (video and plugins, a request for later).
-- **On `main` for the release after v1.0.8** (write-ups in [`STATUS-completed.md`](STATUS-completed.md) under "On `main` after v1.0.8"):
-  - Update notice at the bell (2026-12-20).
-  - New RAW Auto with **Auto strength** (`3791bece`; owner tried it: good).
-  - Original view and side by side in Edit, Compare zoom fix, offline photo fix (`f2528769`..`b99527b8`).
-  - Loading dots and the calmer Compare bar (`c37ffcdd`..`6501eadb`).
-  - Photostrip in the viewer, Compare and Edit, with the filter panel fixes (#312, #314, #315; `674198a3`..`441c58b1`); it slides and glides since `502e4dcb` (owner tried it).
-  - Keyboard shortcuts (#316; `27466042`).
-  - Navigator stays at the bottom right (`c4770545`), always solid, with no tooltip over it.
-  - Full and compact sidebar trade places in one smooth movement (`db25292d`; owner tried it: smooth).
-  - Search field: sidebar buttons no longer hand it the keyboard (`8a3e6277`; owner: fixed), it rests in Edit and Collage, and one Escape leaves it (`ab2fd393`).
-  - Window buttons on the left stand still during the sidebar switch (`66ce41e1`), and the compact titles fold away when dragged narrow (`d6fe936f`).
-  - Edit Tools round: new sections, Histogram with clipping, Colour Mixer, Colour Noise Reduction, Texture and Dehaze (`ad7e1e7e`, `ca47247c` onwards; in the v1.0.9 notes; write-up in `STATUS-completed.md`). Its commits say candidates 98 to 101, numbers other work already had: refer to it by name.
-  - **Find Similar Photos** in the photo menu (`similar.rs`) and the **Duplicates** filter (`duplicate_files.rs`), 2026-12-23; in the v1.0.9 notes.
+- **On `main` for the release after v1.0.8:** all finished and in the v1.0.9 notes. Write-ups in [`STATUS-completed.md`](STATUS-completed.md): `grep -n "after v1.0.8\|Edit Tools round"`. The Edit Tools commits say candidates 98 to 101, numbers other work already had: refer to that round by name.
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
 - **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for. Lifted once for the new RAW Auto; back in force since its merge.
 
@@ -80,12 +68,20 @@ None is started unless its row says so; each waits for the owner to ask for it b
 | 91 | Properties inspector content leaves `photo_actions.rs` (move only, ~1,150 lines, plus a pure EXIF formatter) | Speculative | parked 2026-12-13 | `src/window/photo_actions.rs` → `src/window/properties_content.rs` |
 | 92 | Contact sheet (owner feature request): captioned grid of photos over several pages, built on Print | Worth exploring | saved for later 2026-12-14; three open decisions in the write-up | new `src/contact_sheet/`, `src/window/print.rs` (page setup, preview), `src/collage/tile_plan.rs` + `render.rs` (border and gap), `src/infobar.rs` |
 
+## Saved for later (owner, 2026-12-23)
+
+Ideas and open checks after Find Similar Photos and Duplicates. None is started; each waits for the owner to ask.
+
+- **Stack versions:** show a photo's versions as one thumbnail in the gallery, opened on request.
+- **Mark the best version:** choose one version as the one to show and keep.
+- **Delete on a network share:** the owner's duplicates checked are on `nfs://DietPi.local`, and Delete goes through GIO's Trash, which reported that share as not mounted. Expected to fail with an error and leave the photos; not tried on real files. Overlaps parked 89.
+- **Find Similar in a large library:** 0.2-0.5 s per comparison, two or three per search, with 212,932 photos of which about 2,700 had thumbnails. The first search of a session with many more thumbnails is not measured.
+- **Folder count after Delete:** in a made-up test library the sidebar's folder row still said 8 after 4 of 8 photos were trashed, while All Photos said 4. Seen once, not investigated.
+- **Leaving a search:** clicking the sidebar row that is already selected does not end a search (any search, not only similar photos); Escape does.
+- **My Presets:** sharing as files, Lightroom presets, strength of a whole preset.
+
 ## Open follow-ups (not release blockers)
 
-- **My Presets (2026-12-23; owner tried it: worked):** save, apply, rename, update and delete styles in Edit > Filters; Apply Preset in the photo menu. Not included: sharing as files, Lightroom presets, strength of a whole preset.
-- **RAW Noise Reduction (2026-12-23; owner tried it: very good):** new Detail slider for Scene2 RAWs (`develop/denoise.rs`); 0.40 is the strength the owner tuned. A cleaned and a plain frame are kept together up to 640 MiB (`cache::PAIR_BYTES`); larger photos demosaic again when the slider moves.
-- **Edited RAW thumbnails (2026-12-23, on `main`; owner tried it: works):** the photostrip, Home, album covers, Coverflow, collage placeholders and the screensaver put a Scene2 edit's RAW stage on the camera JPEG (blown out). They now ask `thumbnail::edited_source`, as the gallery does; `photostrip::thumbnails_landed` reloads the strips. Home keeps the stored thumbnail (at most 640 px) for these photos instead of a sharp preview.
-- **Updates (#309):** closed by the owner (2026-12-22). The notice was seen in the AppImage and the `.rpm`; AppManager, Flatpak, `.deb` and Arch were not tried separately. Test packages of an unreleased version must not use the coming release's number: `1.0.8-alpha` was packaged as `1.0.8-1`, so the real 1.0.8 did not count as newer.
 - **Original view and side by side (2026-12-21):** a click on Original while a large RAW is still loading does nothing.
 - **RAW Auto:** only fix reported problems. Drag smoothness, a 50-photo batch and night photos checked by the owner (2026-12-22): good. Known: some indoor faces slightly too bright, noise in lifted very dark photos. Later, on request: richer skin, brighter greens. Details in [`RAW-AUTO.md`](../../scripts/raw-fixtures/RAW-AUTO.md).
 - **RAW (#282), open limitations** (debug build, 24 MP Z 5 NEF unless noted):

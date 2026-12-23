@@ -93,6 +93,7 @@ Owner requests (#312, #314, #315), `c37ffcdd`..`441c58b1`; branch `feature/photo
 
 Owner asked for the Tools tab to read Histogram, Light, Curve, Colour, Colour Mixer, Detail, Presence, Effects, with the missing controls. Fill Light stays in Light. Built on `main`, one part at a time, each pushed on the owner's word. The numbers below are the ones in the commit messages; they repeat numbers of other work (98-100 are also in this file, 101 is also a proposed Library Manager candidate in `STATUS.md`).
 
+- **Order changed by the owner (2026-12-23):** Presence now comes before Detail; Colour reads Warmth, Tint, Vibrance, Saturation; Effects reads Vignette, Grain. Panel only: the order of processing and of saved text is unchanged.
 - **Panel** (`ad7e1e7e`): sliders stack in a narrow panel, sections open and close, the curve shrinks.
 
 - **98 · One list of adjustments** (`ca47247c`): `src/edit/adjustments.rs` describes each slider once; storage, neutral, Reset adjustments, the panel and the GPU upload follow it. Stored text of earlier edits is unchanged (test). Smooth is labelled Noise Reduction, key `smooth`.

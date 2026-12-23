@@ -53,11 +53,11 @@ Since v1.0.5 the sliders sit two per row:
 - **Fill Light** — broadly lift lower midtones using a luminance-preserving curve
 
 **Colour:**
-- **Saturation** — from gentle to vivid
-- **Vibrance** — boost muted colours more than already vivid ones
+- **Pick white balance** — click something that should be grey or white, and PIC sets Warmth and Tint to make it neutral. The ring shows red, green and blue in percent; equal values are neutral. Right-click the photo or press Esc to stop
 - **Warmth** — cooler blues or golden warmth
 - **Tint** — shift between green and magenta
-- **Pick white balance** — click something that should be grey or white, and PIC sets Warmth and Tint to make it neutral. The ring shows red, green and blue in percent; equal values are neutral. Right-click the photo or press Esc to stop
+- **Vibrance** — boost muted colours more than already vivid ones
+- **Saturation** — from gentle to vivid
 
 **Colour Mixer:** choose one of the eight colours, then change only that colour in the photo. Or click **Pick from photo** and click a colour in the photo. A ring round the pointer shows the colour there and which of the eight a click chooses. It stays on until you right-click the photo, press Esc or click the button again, and dragging still moves a zoomed photo. The dot before the name, and the sliders, then show the colour you picked; the sliders still change every colour of that name in the photo. **Blacks**, **Greys** and **Whites**, at the end of the row, have no colour of their own, so their sliders add one: **Colour** chooses it, **Amount** sets how much, and **Luminance** makes that tone darker or lighter. They change that tone in the whole photo, so dark hair can change with a black jacket. A dot under a button marks the colours you have changed. **Reset oranges** (or the colour you chose) clears that colour.
 - **Hue** — turn it towards its neighbours, for example green towards yellow or aqua
@@ -77,23 +77,23 @@ Every shape starts with its own colours, whatever you chose before, and clicking
 
 ![Colour Grading with the Y shape on the wheel, the edited photo beside the original](../../screenshots/v1.09/colour-grading.jpg)
 
-**Detail:**
-- **Sharpen** — enhance small-scale image edges
-- **Noise Reduction** — soften noise and fine texture while keeping edges (called Smooth up to v1.0.8)
-- **Colour Noise Reduction** — even out coloured speckles in dark or high-ISO photos, without softening detail
-
 **Presence:**
 - **Texture** — bring out medium detail such as bark, fabric and skin, or soften it, without halos or extra noise
 - **Clarity** — increase or soften midtone local contrast without pushing all colours
 - **Dehaze** — clear mist, haze and glare, estimated from the whole photo, or add a misty look
 
+**Detail:**
+- **Sharpen** — enhance small-scale image edges
+- **Noise Reduction** — soften noise and fine texture while keeping edges (called Smooth up to v1.0.8)
+- **Colour Noise Reduction** — even out coloured speckles in dark or high-ISO photos, without softening detail
+
 **Effects:**
-- **Grain** — add deterministic monochrome film texture; zero leaves the image unchanged
 - **Vignette** — darken or lighten the corners
+- **Grain** — add deterministic monochrome film texture; zero leaves the image unchanged
 
 Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign and fill from the middle, so a slider at 0 is empty. The mouse wheel scrolls the panel. Click a slider first and the wheel changes that slider until the pointer leaves it (or hold Ctrl over any slider). **Reset adjustments** returns every Tools slider, the colour mixer, the colour grading and the tone curves to neutral in one undo step and leaves filters, crop and layers alone. **Straighten** is on the Crop tab.
 
-Drag the divider beside the panel to make it narrower: the sliders then go under each other. Click a section heading (**Histogram**, **Light**, **Curve**, **Colour**, **Colour Mixer**, **Colour Grading**, **Detail**, **Presence**, **Effects**) to hide or show that section; PIC remembers your choice. A section you changed has a dot and a small reset arrow in its heading: the arrow puts only that section back to neutral, in one undo step.
+Drag the divider beside the panel to make it narrower: the sliders then go under each other. Click a section heading (**Histogram**, **Light**, **Curve**, **Colour**, **Colour Mixer**, **Colour Grading**, **Presence**, **Detail**, **Effects**) to hide or show that section; PIC remembers your choice. A section you changed has a dot and a small reset arrow in its heading: the arrow puts only that section back to neutral, in one undo step.
 
 **Histogram:** the graph at the top shows how many pixels of your edited photo have each level: shadows on the left, highlights on the right. Under it, **Shadows** and **Highlights** say how much of the photo is pure black or pure white in at least one colour. The arrow lights up when it matters, in the colour that is lost (or plain when all of them are). It is measured on a small copy, so tiny spots are not counted.
 

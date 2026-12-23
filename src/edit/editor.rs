@@ -5675,6 +5675,130 @@ mod panel_tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// Wide and narrow, with the curve in each of its places, for a RAW photo.
+    #[test]
+    #[ignore = "requires a display"]
+    fn tab_follows_the_order_of_the_tools_panel() {
+        adw::init().unwrap();
+        crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(crate::db::SCHEMA).unwrap();
+        let connection = Rc::new(RefCell::new(connection));
+        let window = gtk::Window::new();
+        window.set_default_size(1300, 1000);
+        // The name of a section heading or a slider.
+        let name = |widget: &gtk::Widget| {
+            let named = if widget.has_css_class("editor-section-toggle") {
+                widget.clone()
+            } else if widget.is::<gtk::Scale>() {
+                widget
+                    .parent()
+                    .filter(|row| row.has_css_class("edit-adjustment-row"))?
+            } else {
+                return None;
+            };
+            descendants(&named)
+                .iter()
+                .find_map(|part| part.downcast_ref::<gtk::Label>())
+                .map(|label| label.text().to_string())
+        };
+        let below_curve = [
+            "COLOUR",
+            "Warmth",
+            "Tint",
+            "Vibrance",
+            "Saturation",
+            "COLOUR MIXER",
+            "Hue",
+            "Saturation",
+            "Luminance",
+            "COLOUR GRADING",
+            "Strength",
+            "Balance",
+            "PRESENCE",
+            "Texture",
+            "Clarity",
+            "Dehaze",
+            "DETAIL",
+            "Sharpen",
+            "Noise Reduction",
+            "Colour Noise Reduction",
+            "RAW Noise Reduction",
+            "EFFECTS",
+            "Vignette",
+            "Grain",
+        ];
+        let light = [
+            "LIGHT",
+            "Exposure",
+            "Contrast",
+            "Highlights",
+            "Shadows",
+            "Whites",
+            "Blacks",
+            "Fill Light",
+        ];
+        for place in ["light", "top", "bottom"] {
+            crate::db::set_setting(&connection.borrow(), "editor-curve-place", place).unwrap();
+            let mut expected = vec!["HISTOGRAM"];
+            expected.extend(light);
+            expected.extend(below_curve);
+            let curve_at = match place {
+                "top" => 1,
+                "bottom" => expected.len(),
+                _ => 1 + light.len(),
+            };
+            expected.insert(curve_at, "CURVE");
+
+            let photo: crate::photo_object::PhotoObject = glib::Object::new();
+            photo.set_path("missing.nef");
+            let editor = build(
+                &window,
+                connection.clone(),
+                photo,
+                Rc::new(|| {}),
+                Rc::new(|_| {}),
+                Rc::new(|_| {}),
+            );
+            window.set_child(Some(&editor.root));
+            window.present();
+            for width in [360, 100] {
+                editor.panes.set_position(width);
+                for _ in 0..10 {
+                    settle_gtk();
+                }
+                let mut seen: Vec<_> = descendants(&editor.root)
+                    .into_iter()
+                    .filter(|widget| widget.is_mapped())
+                    .filter_map(|widget| {
+                        let name = name(&widget)?;
+                        let origin = gtk::graphene::Point::new(0.0, 0.0);
+                        let at = widget.compute_point(&editor.root, &origin)?;
+                        Some((at.y(), at.x(), name))
+                    })
+                    .collect();
+                seen.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let seen: Vec<_> = seen.into_iter().map(|row| row.2).collect();
+                assert_eq!(seen, expected, "seen, curve {place}, width {width}");
+
+                let panel = descendants(&editor.root)
+                    .into_iter()
+                    .find(|widget| widget.has_css_class("pic-editor-panel") && widget.is_mapped())
+                    .unwrap();
+                gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+                let mut tabbed = Vec::new();
+                for _ in 0..200 {
+                    if !panel.child_focus(gtk::DirectionType::TabForward) {
+                        break;
+                    }
+                    let focus = gtk::prelude::GtkWindowExt::focus(&window).unwrap();
+                    tabbed.extend(name(&focus));
+                }
+                assert_eq!(tabbed, expected, "Tab, curve {place}, width {width}");
+            }
+        }
+    }
+
     #[test]
     #[ignore = "requires a display"]
     fn tools_sections_show_the_saved_edit_and_reset_clears_it() {
@@ -5749,10 +5873,10 @@ mod panel_tests {
                 "Fill Light 0.12",
                 "CURVE",
                 "COLOUR",
-                "Saturation 0.14",
-                "Vibrance 0.16",
                 "Warmth 0.18",
                 "Tint 0.20",
+                "Vibrance 0.16",
+                "Saturation 0.14",
                 "COLOUR MIXER",
                 "Hue 0.10",
                 "Saturation -0.20",
@@ -5760,17 +5884,17 @@ mod panel_tests {
                 "COLOUR GRADING",
                 "Strength 0.42",
                 "Balance 0.44",
-                "DETAIL",
-                "Sharpen 0.22",
-                "Noise Reduction 0.24",
-                "Colour Noise Reduction 0.32",
                 "PRESENCE",
                 "Texture 0.34",
                 "Clarity 0.26",
                 "Dehaze 0.36",
+                "DETAIL",
+                "Sharpen 0.22",
+                "Noise Reduction 0.24",
+                "Colour Noise Reduction 0.32",
                 "EFFECTS",
-                "Grain 0.28",
                 "Vignette 0.30",
+                "Grain 0.28",
             ]
         );
         let blue = descendants(&editor.root)
@@ -5815,8 +5939,8 @@ mod panel_tests {
             ("Reset colour", 11..15),
             ("Reset colour mixer", 16..19),
             ("Reset colour grading", 20..22),
-            ("Reset detail", 23..26),
-            ("Reset presence", 27..30),
+            ("Reset presence", 23..26),
+            ("Reset detail", 27..30),
             ("Reset effects", 31..33),
         ] {
             let arrow = arrow(name);

@@ -26,8 +26,8 @@ impl Section {
     pub const ALL: [Self; 5] = [
         Self::Light,
         Self::Colour,
-        Self::Detail,
         Self::Presence,
+        Self::Detail,
         Self::Effects,
     ];
 
@@ -101,7 +101,10 @@ macro_rules! adjustments {
         $($field:ident: $key:literal, $label:literal, $uniform:literal,
             $min:literal..$max:literal, step $step:literal, $stage:ident;)*
     })*) => {
-        /// Every slider, section by section in panel order.
+        /// Every slider. Within a section this is the panel's order; the order of
+        /// the sections is [`Section::ALL`]. Saved edits name the newer sliders
+        /// (`EditRecipe::encode`) in the order of this list, so moving those
+        /// changes the text of edits already made.
         pub static ALL: [Adjustment; UNIFORMS.len()] = [$($(Adjustment {
             key: $key,
             label: $label,
@@ -147,10 +150,10 @@ adjustments! {
         fill_light: "fill", "Fill Light", "uFillLight", -1.0..1.0, step 0.02, BeforeMixer;
     }
     Colour {
-        saturation: "sat", "Saturation", "uSaturation", -1.0..1.0, step 0.02, BeforeMixer;
-        vibrance: "vibrance", "Vibrance", "uVibrance", -1.0..1.0, step 0.02, BeforeMixer;
         temperature: "temp", "Warmth", "uTemperature", -1.0..1.0, step 0.02, Raw;
         tint: "tint", "Tint", "uTint", -1.0..1.0, step 0.02, Raw;
+        vibrance: "vibrance", "Vibrance", "uVibrance", -1.0..1.0, step 0.02, BeforeMixer;
+        saturation: "sat", "Saturation", "uSaturation", -1.0..1.0, step 0.02, BeforeMixer;
     }
     Detail {
         sharpen: "sharpen", "Sharpen", "uSharpen", 0.0..1.0, step 0.02, AfterMixer;
@@ -164,8 +167,8 @@ adjustments! {
         dehaze: "dehaze", "Dehaze", "uDehaze", -1.0..1.0, step 0.02, AfterMixer;
     }
     Effects {
-        grain: "grain", "Grain", "uGrain", 0.0..1.0, step 0.02, AfterMixer;
         vignette: "vignette", "Vignette", "uVignette", -1.0..1.0, step 0.02, AfterMixer;
+        grain: "grain", "Grain", "uGrain", 0.0..1.0, step 0.02, AfterMixer;
     }
 }
 
@@ -218,6 +221,10 @@ mod tests {
         assert_eq!((recipe.temperature, recipe.saturation), (0.22, 0.26));
         assert_eq!((recipe.smooth, recipe.clarity), (0.34, -0.32));
         assert_eq!(recipe.encode(), text);
+        // The sliders added since then follow at the end, in this order.
+        let newer =
+            format!("{text}|colournoise=0.1000|rawnoise=0.2000|texture=0.3000|dehaze=0.4000");
+        assert_eq!(EditRecipe::decode(&newer).encode(), newer);
     }
 
     #[test]

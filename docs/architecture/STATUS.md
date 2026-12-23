@@ -72,6 +72,7 @@ None is started unless its row says so; each waits for the owner to ask for it b
 
 Ideas and open checks after Find Similar Photos and Duplicates. None is started; each waits for the owner to ask.
 
+- **Auto white balance (after v1.0.9):** an Auto button beside Pick in Tools > Colour > White balance. It measures the nearly grey parts of the photo (as `apply_auto_color` in `edit/render.rs` does) and moves the Warmth and Tint sliders, in one Undo step; with almost nothing grey it says so and changes nothing. Not a match of the R, G and B histograms: that removes real colour from sunsets, skin and grass. Test on real portraits first. Then decide whether Filters > Auto Colour should do the same; old edits that use it must stay as they are.
 - **Stack versions:** show a photo's versions as one thumbnail in the gallery, opened on request.
 - **Mark the best version:** choose one version as the one to show and keep.
 - **Delete on a network share:** the owner's duplicates checked are on `nfs://DietPi.local`, and Delete goes through GIO's Trash, which reported that share as not mounted. Expected to fail with an error and leave the photos; not tried on real files. Overlaps parked 89.

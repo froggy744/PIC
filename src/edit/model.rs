@@ -987,6 +987,7 @@ pub fn paste_all(destination: &str, clipboard: &str, destination_is_raw: bool) -
     if !destination_is_raw {
         // Only a RAW photo has the stage that draws it.
         pasted.area_tone = None;
+        pasted.raw_noise = 0.0;
     }
     pasted.encode()
 }
@@ -1032,6 +1033,8 @@ pub struct EditRecipe {
     pub clarity: f32,
     pub smooth: f32,
     pub colour_noise: f32,
+    /// Noise reduction on the sensor data: a RAW-stage setting of Scene2.
+    pub raw_noise: f32,
     pub texture: f32,
     pub dehaze: f32,
     pub grain: f32,
@@ -1085,6 +1088,7 @@ impl Default for EditRecipe {
             clarity: 0.0,
             smooth: 0.0,
             colour_noise: 0.0,
+            raw_noise: 0.0,
             texture: 0.0,
             dehaze: 0.0,
             grain: 0.0,
@@ -1291,6 +1295,7 @@ impl EditRecipe {
             recipe.tint = 0.0;
             recipe.highlights = recipe.highlights.max(0.0);
             recipe.area_tone = None;
+            recipe.raw_noise = 0.0;
         }
         recipe
     }
@@ -1308,6 +1313,8 @@ impl EditRecipe {
                 tint: self.tint,
                 recovery: (-self.highlights).max(0.0),
                 area: self.area_tone,
+                // In hundredths: each value is a developed frame of its own.
+                noise: (self.raw_noise * 100.0).round() / 100.0,
             }
         })
     }
@@ -2218,6 +2225,24 @@ mod tests {
 
     /// 45.5 step d: the button shows only on an edited RAW photo still on
     /// the old process; using it switches the process and Undo reverts it.
+    #[test]
+    fn raw_noise_reduction_acts_on_the_sensor_data_only() {
+        let recipe = EditRecipe {
+            raw_noise: 0.4,
+            ..Default::default()
+        };
+        assert!(recipe.encode().contains("|rawnoise=0.4000"));
+        let plain = EditRecipe {
+            exposure: 0.5,
+            ..Default::default()
+        };
+        assert!(!plain.encode().contains("rawnoise"), "old text is unchanged");
+        assert_eq!(recipe.scene2_settings(true).unwrap().noise, 0.4);
+        assert_eq!(recipe.display_stage().raw_noise, 0.0, "never twice");
+        let pasted = |raw| EditRecipe::decode(&paste_all("", &recipe.encode(), raw)).raw_noise;
+        assert_eq!((pasted(true), pasted(false)), (0.4, 0.0));
+    }
+
     #[test]
     fn use_current_raw_processing_is_offered_once_and_undoable() {
         use crate::develop::RawProcess;

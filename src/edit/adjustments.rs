@@ -143,6 +143,7 @@ adjustments! {
         sharpen: "sharpen", "Sharpen", "uSharpen", 0.0..1.0, step 0.02;
         smooth: "smooth", "Noise Reduction", "uSmooth", 0.0..1.0, step 0.02;
         colour_noise: "colournoise", "Colour Noise Reduction", "uColourNoise", 0.0..1.0, step 0.02;
+        raw_noise: "rawnoise", "RAW Noise Reduction", "uRawNoise", 0.0..1.0, step 0.02;
     }
     Presence {
         texture: "texture", "Texture", "uTexture", -1.0..1.0, step 0.02;

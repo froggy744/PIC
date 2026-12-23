@@ -6,6 +6,7 @@
 
 mod area_tone;
 mod cache;
+mod denoise;
 mod frame;
 mod highlights;
 mod legacy;
@@ -94,6 +95,9 @@ pub struct Scene2Settings {
     pub tint: f32,
     /// Highlight recovery, 0..=1.
     pub recovery: f32,
+    /// RAW noise reduction, 0..=1. It cleans the developed frame itself, so
+    /// it chooses the frame ([`CameraImage::noise`]), not a pixel stage.
+    pub noise: f32,
     /// Area tone chosen for this photo; `None` renders without that stage.
     pub area: Option<AreaTone>,
 }
@@ -128,20 +132,40 @@ pub enum DevelopIntent {
 /// The developed sensor frame of a RAW file (Scene2 sensor stages) for the
 /// photo on screen, from the cache when the file, decoder, stages and size
 /// are unchanged. Slider changes reuse it: they never demosaic again.
+#[cfg(test)]
 pub(crate) fn camera_image(
     path: &std::path::Path,
     cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<std::sync::Arc<sensor::CameraImage>> {
-    camera_frame(path, DevelopIntent::Foreground, cancelled)
+    camera_frame(path, 0.0, DevelopIntent::Foreground, cancelled)
 }
 
-/// [`camera_image`] for `intent`.
+/// [`camera_image`] with the noise reduction of `settings`.
+pub(crate) fn camera_image_for(
+    path: &std::path::Path,
+    settings: &Scene2Settings,
+    cancelled: &dyn Fn() -> bool,
+) -> anyhow::Result<std::sync::Arc<sensor::CameraImage>> {
+    camera_frame(path, settings.noise, DevelopIntent::Foreground, cancelled)
+}
+
+/// The frame with `noise` reduction for `intent`. A cleaned frame is made
+/// from the plain one, so moving the slider does not demosaic again.
 fn camera_frame(
     path: &std::path::Path,
+    noise: f32,
     intent: DevelopIntent,
     cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<std::sync::Arc<sensor::CameraImage>> {
     let key = cache::DevelopKey::for_file(path, DevelopSize::Full, None)?;
+    if noise > 0.0 {
+        return cache::get_or_develop(
+            key.with_noise(noise),
+            intent,
+            || camera_frame(path, 0.0, intent, cancelled)?.cleaned(noise, cancelled),
+            cancelled,
+        );
+    }
     cache::get_or_develop(
         key,
         intent,
@@ -272,7 +296,7 @@ pub fn scene2_float(
 ) -> anyhow::Result<image::Rgba32FImage> {
     // Half renders from the full-size frame (gate A8), which the editor
     // and 1:1 viewer share through the develop cache.
-    let camera = camera_frame(path, intent, cancelled)?;
+    let camera = camera_frame(path, settings.noise, intent, cancelled)?;
     let pixel_params = pixel::PixelParams::new(&camera, &settings.raw_params())?;
     match size {
         DevelopSize::Full => pixel::render_float(&camera, &pixel_params, cancelled),
@@ -291,7 +315,8 @@ pub struct Scene2Draft {
 /// A drag draft (owner decision, 45.5): the pixel stages with `settings`
 /// on a `step`×`step` grid of the photo's full-size frame. Only a frame
 /// that is already developed is used: `None` when there is none, so a drag
-/// never demosaics.
+/// never demosaics. Nor does it clean noise: a frame with another noise
+/// reduction stands in until the drag ends.
 pub fn scene2_draft_float(
     path: &std::path::Path,
     settings: &Scene2Settings,
@@ -299,7 +324,7 @@ pub fn scene2_draft_float(
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> anyhow::Result<Option<Scene2Draft>> {
     let key = cache::DevelopKey::for_file(path, DevelopSize::Full, None)?;
-    let Some(camera) = cache::cached(&key) else {
+    let Some(camera) = cache::cached_near(&key.with_noise(settings.noise)) else {
         return Ok(None);
     };
     let pixel_params = pixel::PixelParams::new(&camera, &settings.raw_params())?;
@@ -335,20 +360,44 @@ pub fn scene2_thumbnail_float(
 ) -> anyhow::Result<Option<image::Rgba32FImage>> {
     let camera = if cached_only {
         let key = cache::DevelopKey::for_file(path, DevelopSize::Full, None)?;
-        match cache::cached(&key) {
+        match cache::cached(&key.with_noise(settings.noise)) {
             Some(camera) => camera,
             None => return Ok(None),
         }
     } else {
         // The background thumbnail worker: never keeps its frame.
-        crate::background_compute::run(|| camera_frame(path, DevelopIntent::Background, cancelled))?
+        crate::background_compute::run(|| {
+            camera_frame(path, settings.noise, DevelopIntent::Background, cancelled)
+        })?
     };
+    small_float(&camera, settings, long_edge, cancelled).map(Some)
+}
+
+/// [`scene2_thumbnail_float`] for reading colours while editing: only from a
+/// frame already developed, whatever its noise reduction, which hardly
+/// changes a picture this small. Never store it.
+pub fn scene2_proxy_float(
+    path: &std::path::Path,
+    settings: &Scene2Settings,
+    long_edge: u32,
+) -> anyhow::Result<Option<image::Rgba32FImage>> {
+    let key = cache::DevelopKey::for_file(path, DevelopSize::Full, None)?;
+    cache::cached_near(&key.with_noise(settings.noise))
+        .map(|camera| small_float(&camera, settings, long_edge, &|| false))
+        .transpose()
+}
+
+fn small_float(
+    camera: &CameraImage,
+    settings: &Scene2Settings,
+    long_edge: u32,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> anyhow::Result<image::Rgba32FImage> {
     let step = (camera.width.max(camera.height) / (8 * long_edge.max(1))).max(1);
-    let pixel_params = pixel::PixelParams::new(&camera, &settings.raw_params())?;
+    let pixel_params = pixel::PixelParams::new(camera, &settings.raw_params())?;
     crate::background_compute::run(|| {
-        pixel::render_float_draft(&camera, &pixel_params, step, cancelled)
+        pixel::render_float_draft(camera, &pixel_params, step, cancelled)
     })
-    .map(Some)
 }
 
 // Existing fixture gates compare the final 8-bit display output.

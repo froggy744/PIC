@@ -1664,6 +1664,7 @@ pub fn build(
     editor_action_row(&tools_box, &[&reset_adjustments]);
 
     let controls = Controls {
+        is_raw: photo_is_raw,
         straighten,
         adjustments,
         mixer: mixer.expect("built below COLOUR"),
@@ -2350,6 +2351,12 @@ pub fn build(
                 }
             };
             if let Some(gpu_canvas) = &gpu_canvas {
+                // Cleaning a RAW takes too long to follow the pointer: a drag
+                // keeps the frame on screen, its end queues the cleaned one.
+                let mut recipe = recipe.clone();
+                if session.borrow().action_active() {
+                    recipe.raw_noise = gpu_canvas.raw_noise().unwrap_or(recipe.raw_noise);
+                }
                 if !gpu_failed.get()
                     && gpu_draws_preview(
                         &recipe,

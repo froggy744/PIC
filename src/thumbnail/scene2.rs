@@ -66,6 +66,10 @@ pub fn scene2_cache_file_name(
     for value in settings.area.iter().flat_map(|area| area.values()) {
         hasher.update(&value.to_bits().to_le_bytes());
     }
+    if settings.noise != 0.0 {
+        hasher.update(b"noise");
+        hasher.update(&settings.noise.to_bits().to_le_bytes());
+    }
     hasher.update(&max_edge.to_le_bytes());
     hasher.update(crate::develop::scene2_thumbnail_version().as_bytes());
     // Lossless: on detailed photos even a quality-98 JPEG moved p99 ΔE00

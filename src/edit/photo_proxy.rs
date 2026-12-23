@@ -538,12 +538,10 @@ fn render_image(request: &ProxyRequest, proxy: &mut Option<Base>) -> Option<imag
 fn decode(request: &ProxyRequest) -> Option<EditBase> {
     if let Some(settings) = &request.raw {
         // The developer returns at least eight times the edge asked for.
-        if let Ok(Some(image)) = crate::develop::scene2_thumbnail_float(
+        if let Ok(Some(image)) = crate::develop::scene2_proxy_float(
             std::path::Path::new(&request.path),
             settings,
             PROXY_EDGE / 8,
-            true,
-            &|| false,
         ) {
             let oriented = crate::thumbnail::apply_orientation(
                 image::DynamicImage::ImageRgba32F(image),

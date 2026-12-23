@@ -1338,13 +1338,24 @@ impl LiveGpuCanvas {
         self.state.borrow_mut().on_frame_presented = Some(Box::new(handler));
     }
 
+    /// The RAW noise reduction in the camera frame on the canvas.
+    pub fn raw_noise(&self) -> Option<f32> {
+        match &self.state.borrow().source {
+            Some((_, _, SourcePixels::Camera(raw))) => Some(raw.frame.noise),
+            _ => None,
+        }
+    }
+
     pub fn has_source_for(&self, reference: &str, rotation: i32, recipe: &EditRecipe) -> bool {
         let state = self.state.borrow();
         state.source.is_some()
             && state.key.as_ref().is_some_and(|key| {
                 let settings = recipe.scene2_settings(is_raw_reference(reference));
                 let serves = match state.source.as_ref().map(|source| &source.2) {
-                    Some(SourcePixels::Camera(_)) => settings.is_some(),
+                    // The noise reduction is in the frame, the rest are uniforms.
+                    Some(SourcePixels::Camera(raw)) => {
+                        settings.is_some_and(|wanted| wanted.noise == raw.frame.noise)
+                    }
                     _ => key.raw.serves(settings),
                 };
                 key.reference == reference

@@ -151,6 +151,7 @@ fn raw_auto_comparison() -> anyhow::Result<()> {
         let id = index + 1;
         let camera = camera_frame(
             std::path::Path::new(path),
+            0.0,
             DevelopIntent::Background,
             &|| false,
         )?;
@@ -231,7 +232,7 @@ pub(crate) async fn analyze(
             }
             let path = std::path::Path::new(&path);
             let before = DevelopKey::for_file(path, DevelopSize::Full, None)?;
-            let frame = match camera_frame(path, DevelopIntent::Background, &cancelled) {
+            let frame = match camera_frame(path, 0.0, DevelopIntent::Background, &cancelled) {
                 Ok(frame) => frame,
                 Err(e)
                     if e.is::<super::UnsupportedLayout>()
@@ -297,12 +298,16 @@ fn raw_auto_native_export_matches_editor() -> anyhow::Result<()> {
     let path = std::env::var("PIC_TEST_EDIT_REFERENCE")?;
     let _guard = crate::full_resolution::FullResolutionUse::acquire();
     let frame = super::camera_image(std::path::Path::new(&path), &|| false)?;
-    let recipe = suggest(&frame)?.expect("fixture must have sufficient contrast");
+    let mut recipe = suggest(&frame)?.expect("fixture must have sufficient contrast");
     drop(frame);
+    let noisy = render::decode_edit_base(&path, 0, &recipe, u32::MAX, u32::MAX)?;
+    recipe.raw_noise = 0.4;
     let base = render::decode_edit_base(&path, 0, &recipe, u32::MAX, u32::MAX)?;
     assert!(base.raw_stage_applied);
     let display = base.display_recipe(&recipe);
     let editor = render::apply_recipe(base.image, &display);
+    let noisy = render::apply_recipe(noisy.image, &display);
+    assert!(editor != noisy, "the noise reduction is in the pixels");
     let (export, source) = render::render_for_export_sourced(&path, 0, &recipe.encode(), 0, 0, 0)?;
     assert!(!source.is_camera_jpeg_fallback());
     assert!(editor == export, "native editor and export pixels differ");

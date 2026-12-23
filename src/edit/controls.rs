@@ -149,6 +149,8 @@ fn cover_crop_to_tile_size(image: image::RgbaImage) -> image::RgbaImage {
 
 #[derive(Clone)]
 struct Controls {
+    /// A RAW photo, which alone has RAW Noise Reduction.
+    is_raw: bool,
     straighten: gtk::Scale,
     /// The Tools tab's sliders, in panel order.
     adjustments: Vec<(&'static Adjustment, gtk::Scale)>,
@@ -171,6 +173,11 @@ impl Controls {
         self.straighten.set_value(recipe.straighten as f64);
         for (adjustment, scale) in &self.adjustments {
             scale.set_value((adjustment.get)(recipe) as f64);
+            if adjustment.key == "rawnoise" {
+                if let Some(row) = scale.parent() {
+                    row.set_visible(recipe.scene2_settings(self.is_raw).is_some());
+                }
+            }
         }
         self.mixer.sync(recipe);
         self.auto_contrast.set_active(recipe.auto_contrast);

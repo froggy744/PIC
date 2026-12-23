@@ -37,6 +37,8 @@ pub(crate) struct CameraImage {
     pub(super) summary: Vec<[f32; 3]>,
     /// ISO the photo was taken at; [`BASE_ISO`] when the file has none.
     pub(super) iso: f32,
+    /// The RAW noise reduction in `pixels`, 0 = none.
+    pub(crate) noise: f32,
     /// Built on first use ([`CameraImage::area_map`]).
     pub(super) area: std::sync::OnceLock<AreaMap>,
 }
@@ -82,6 +84,35 @@ impl CameraImage {
             let _ = self.area.set(AreaMap::build(self)?);
         }
         self.area.get().context("area map")
+    }
+
+    /// This frame with its noise reduced by `noise` (0..=1).
+    pub(super) fn cleaned(&self, noise: f32, cancelled: &dyn Fn() -> bool) -> Result<Self> {
+        let started = std::time::Instant::now();
+        let mut pixels = self.pixels.clone();
+        let width = self.width as usize;
+        if !super::denoise::denoise(&mut pixels, width, self.as_shot_neutral, noise, cancelled) {
+            bail!("cancelled at develop_denoise");
+        }
+        if trace() {
+            eprintln!(
+                "PIC_DECODE stage=develop_denoise noise={noise} elapsed_ms={:.3}",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        Ok(Self {
+            width: self.width,
+            height: self.height,
+            pixels,
+            as_shot_neutral: self.as_shot_neutral,
+            profile: self.profile.clone(),
+            reconstructed: self.reconstructed,
+            // Means of large blocks, which noise does not change.
+            summary: self.summary.clone(),
+            iso: self.iso,
+            noise,
+            area: Default::default(),
+        })
     }
 
     pub(super) fn bytes(&self) -> usize {
@@ -222,6 +253,7 @@ pub(super) fn develop_camera(
         profile,
         reconstructed,
         iso: BASE_ISO,
+        noise: 0.0,
         area: Default::default(),
     })
 }

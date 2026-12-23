@@ -206,10 +206,10 @@ fn preview_worker_result(
     base_cache: &Arc<Mutex<Vec<PreviewBase>>>,
     geometry_cache: &mut Option<PreviewGeometry>,
 ) -> anyhow::Result<PreviewResult> {
-    if job.gpu_raw && job.raw.is_some() {
-        if let Ok(frame) = crate::develop::camera_image(std::path::Path::new(&job.path), &|| false)
-        {
-            if job.raw.is_some_and(|raw| raw.area.is_some()) {
+    if let Some(raw) = job.raw.filter(|_| job.gpu_raw) {
+        let path = std::path::Path::new(&job.path);
+        if let Ok(frame) = crate::develop::camera_image_for(path, &raw, &|| false) {
+            if raw.area.is_some() {
                 // Built here, not by the GTK thread when it uploads the map.
                 frame.area_map()?;
             }

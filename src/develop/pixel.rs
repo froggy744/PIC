@@ -337,6 +337,7 @@ pub(crate) mod tests {
             reconstructed: 0,
             summary: Vec::new(),
             iso: 100.0,
+            noise: 0.0,
             area: Default::default(),
         }
     }

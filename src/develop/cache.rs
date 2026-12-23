@@ -2,8 +2,9 @@
 //! sensor-stage output ([`CameraImage`]) so slider changes, re-renders and
 //! Compare reuse it instead of demosaicing again.
 //!
-//! Recipe values are not in the key (every slider applies after this cache).
-//! The key changes when the file, the decoder, the sensor-stage arithmetic,
+//! Of the recipe only the RAW noise reduction is in the key: it changes the
+//! frame itself, every other slider applies after this cache. The key also
+//! changes when the file, the decoder, the sensor-stage arithmetic,
 //! the develop size or the colour profile changes. Bytes are budgeted (LRU),
 //! except that the newest frame is always kept, alone if it is larger than
 //! the whole budget (45.8: 36–45 MP cameras); a
@@ -25,6 +26,11 @@ use super::{DevelopIntent, DevelopSize};
 /// 293 MB) and a smaller one. Half size renders from the full frame (45.8),
 /// so a photo has one frame; a larger frame is kept alone (see `insert`).
 pub(super) const BUDGET_BYTES: usize = 384 * 1024 * 1024;
+
+/// A photo's cleaned frame and the plain one it was made from may stay
+/// together up to this size (two 24-26 MP frames), so moving the RAW noise
+/// slider does not demosaic again. Larger pairs keep only the newest.
+const PAIR_BYTES: usize = 640 * 1024 * 1024;
 
 /// Version of the decoder: rawler's crate version and PIC's patch revision
 /// (`third-party/rawler/PIC-PATCH.md`). Bump the revision when the patch
@@ -51,6 +57,8 @@ pub(super) struct DevelopKey {
     /// `None`: the file's own calibration (covered by the file fingerprint).
     /// `Some`: an explicit profile chosen instead of it.
     profile: Option<ProfileId>,
+    /// The bits of `Scene2Settings::noise`; 0 for the plain frame.
+    noise: u32,
 }
 
 /// Modification time and length of a RAW file: a local path, or a remote
@@ -102,7 +110,25 @@ impl DevelopKey {
             sensor_stages: SENSOR_STAGES_VERSION,
             size,
             profile,
+            noise: 0,
         })
+    }
+
+    /// The key of this photo's frame with `noise` reduction.
+    pub(super) fn with_noise(&self, noise: f32) -> Self {
+        Self {
+            noise: noise.to_bits(),
+            ..self.clone()
+        }
+    }
+
+    /// The same photo's frame, whatever its noise reduction.
+    fn same_photo(&self, other: &Self) -> bool {
+        *self
+            == Self {
+                noise: self.noise,
+                ..other.clone()
+            }
     }
 }
 
@@ -172,13 +198,24 @@ impl DevelopCache {
 
     fn insert(&mut self, key: DevelopKey, image: Arc<CameraImage>) {
         self.entries.retain(|e| e.key != key);
+        let partner = self
+            .entries
+            .iter()
+            .rposition(|e| {
+                e.key.same_photo(&key)
+                    && (e.key.noise == 0) != (key.noise == 0)
+                    && e.image.bytes() + image.bytes() <= PAIR_BYTES
+            })
+            .map(|at| self.entries.remove(at));
+        let wanted = image.bytes() + partner.as_ref().map_or(0, |e| e.image.bytes());
         // The newest frame is always kept, even past the budget (a 36–45 MP
         // frame is 418–523 MiB): it is the one being viewed or edited, and
         // dropping it would demosaic again on every slider change. Older
         // frames give way, so at most one frame ever exceeds the budget.
-        while !self.entries.is_empty() && self.bytes() + image.bytes() > self.budget {
+        while !self.entries.is_empty() && self.bytes() + wanted > self.budget {
             self.entries.remove(0);
         }
+        self.entries.extend(partner);
         self.entries.push(Entry { key, image });
     }
 }
@@ -228,6 +265,16 @@ pub(super) fn kept_paths() -> Vec<PathBuf> {
 /// The cached frame for `key`, never developing one.
 pub(super) fn cached(key: &DevelopKey) -> Option<Arc<CameraImage>> {
     CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(key)
+}
+
+/// The cached frame for `key`, or else the same photo's newest one with
+/// another noise reduction. For pictures that are not kept.
+pub(super) fn cached_near(key: &DevelopKey) -> Option<Arc<CameraImage>> {
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.get(key).or_else(|| {
+        let near = cache.entries.iter().rfind(|e| e.key.same_photo(key))?;
+        Some(Arc::clone(&near.image))
+    })
 }
 
 fn trace() -> bool {
@@ -368,6 +415,7 @@ mod tests {
             reconstructed: 0,
             summary: Vec::new(),
             iso: 100.0,
+            noise: 0.0,
             area: Default::default(),
         }
     }
@@ -413,7 +461,31 @@ mod tests {
             sensor_stages: SENSOR_STAGES_VERSION,
             size: DevelopSize::Full,
             profile: None,
+            noise: 0,
         }
+    }
+
+    #[test]
+    fn a_cleaned_frame_keeps_the_plain_one_it_was_made_from() {
+        // Room for one of these frames, as with a 24 MP photo.
+        let cache = Mutex::new(DevelopCache::new(200));
+        let develops = std::cell::Cell::new(0);
+        let develop = || {
+            develops.set(develops.get() + 1);
+            Ok(frame(10))
+        };
+        let plain = key("photo.nef");
+        viewing(&cache, key("other.nef"), develop).unwrap();
+        viewing(&cache, plain.clone(), develop).unwrap();
+        viewing(&cache, plain.with_noise(0.4), develop).unwrap();
+        viewing(&cache, plain.with_noise(0.6), develop).unwrap();
+        assert_eq!(develops.get(), 4, "each amount is its own frame");
+        viewing(&cache, plain.clone(), develop).unwrap();
+        viewing(&cache, plain.with_noise(0.6), develop).unwrap();
+        assert_eq!(develops.get(), 4, "both stayed");
+        assert_eq!(cache.lock().unwrap().entries.len(), 2, "only this pair");
+        viewing(&cache, key("other.nef"), develop).unwrap();
+        assert_eq!(cache.lock().unwrap().entries.len(), 1, "back in the budget");
     }
 
     #[test]

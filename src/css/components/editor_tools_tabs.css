@@ -7,7 +7,8 @@
 
 .pic-editor-panel .editor-auto { color: @pic_auto; }
 
-/* Tabs */
+/* Tabs: the text size of the row above, and the accent as text for the open
+ * one (`editor_selected_fg` is for a solid button in some themes). */
 .pic-editor-panel .tools-tabs {
   border-bottom: 2px solid alpha(@theme_fg_color, 0.12);
 }
@@ -25,15 +26,15 @@
   box-shadow: none;
   text-shadow: none;
 }
-.pic-editor-panel button.tools-tab label { font-size: 16px; font-weight: 600; }
+.pic-editor-panel button.tools-tab label { font-size: inherit; font-weight: 600; }
 .pic-editor-panel button.tools-tab label.tools-tab-count { font-size: 11px; font-weight: 600; }
 .pic-editor-panel button.tools-tab:hover { color: @theme_fg_color; }
 .pic-editor-panel button.tools-tab:checked,
 .pic-editor-panel button.tools-tab:checked:hover {
-  color: @theme_fg_color;
+  color: @accent_color;
   background-color: transparent;
   background-image: none;
-  border-bottom-color: @theme_fg_color;
+  border-bottom-color: @accent_color;
 }
 .pic-editor-panel button.tools-tab:focus-visible {
   outline: 2px solid @accent_bg_color;
@@ -64,43 +65,19 @@
   border-top: 1px solid alpha(@theme_fg_color, 0.24);
 }
 
-/* Adjust | Grading, and the shapes */
-.pic-editor-panel .editor-segments {
-  padding: 2px;
-  background-color: alpha(@theme_fg_color, 0.08);
-  border-radius: 8px;
-}
-.pic-editor-panel .editor-segments > button {
+/* Adjust and Grading, and the five shapes in one row, also in the narrowest
+ * panel. The look is that of every editor button (editor_buttons.css). */
+.pic-editor-panel .editor-segments > button.editor-neutral-button {
   min-width: 0;
-  min-height: 24px;
-  padding: 0 11px;
-  color: alpha(@theme_fg_color, 0.8);
-  background-color: transparent;
-  background-image: none;
-  border: none;
-  border-radius: 6px;
-  box-shadow: none;
-  text-shadow: none;
-  font-size: 12px;
-  font-weight: 500;
+  padding: 0 6px;
 }
-.pic-editor-panel .editor-segments > button:hover { color: @theme_fg_color; }
-.pic-editor-panel .editor-segments > button:checked,
-.pic-editor-panel .editor-segments > button:checked:hover {
-  color: @window_bg_color;
-  background-color: @theme_fg_color;
+.pic-editor-panel .editor-segments > button.editor-neutral-button.grade-shape {
+  padding: 0 2px;
+  font-size: 13px;
 }
-.pic-editor-panel .editor-segments > button:checked label { color: @window_bg_color; }
-.pic-editor-panel .editor-segments > button:focus-visible {
-  outline: 2px solid @accent_bg_color;
-  outline-offset: 1px;
-}
-
-/* Five shapes in one row, also in the narrowest panel. */
-.pic-editor-panel .editor-segments > button.grade-shape { padding: 0 2px; }
 /* A dot: this screen holds changes. */
-.pic-editor-panel .editor-segments > button.has-changes,
-.pic-editor-panel .editor-segments > button.has-changes:hover {
+.pic-editor-panel .editor-segments > button.editor-neutral-button.has-changes,
+.pic-editor-panel .editor-segments > button.editor-neutral-button.has-changes:hover {
   background-image: radial-gradient(circle closest-side, currentColor 80%, transparent);
   background-size: 5px 5px;
   background-position: 94% 50%;
@@ -108,8 +85,9 @@
 }
 
 /* Headings in a tab */
-.pic-editor-panel .tools-group-heading { min-height: 32px; }
-.pic-editor-panel .tools-group-title { font-size: 14px; font-weight: 600; }
+.pic-editor-panel .tools-group-heading { min-height: 28px; }
+/* Capitals as in Filters and Crop; screen readers get the plain words. */
+.pic-editor-panel .tools-group-title { text-transform: uppercase; }
 .pic-editor-panel .tools-group-heading button.editor-pick-button {
   min-height: 28px;
   padding: 0 10px;

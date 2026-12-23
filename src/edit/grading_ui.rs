@@ -109,7 +109,7 @@ impl GradingControls {
         let content = tools_group(parent, "Shape", reset, None);
         content.set_spacing(8);
         // Like `editor_segments`, but the chosen shape can be clicked off.
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         row.set_homogeneous(true);
         row.add_css_class("editor-segments");
         content.append(&row);
@@ -118,7 +118,7 @@ impl GradingControls {
             let button = gtk::ToggleButton::with_label(text);
             button.set_tooltip_text(Some(&format!("{name}. Click again to clear.")));
             button.update_property(&[gtk::accessible::Property::Label(name)]);
-            button.add_css_class("flat");
+            editor_neutral_button(&button);
             button.add_css_class("grade-shape");
             row.append(&button);
             button.downgrade()

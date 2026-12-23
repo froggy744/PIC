@@ -287,7 +287,7 @@ impl ToolsTabs {
 
 /// Two or more choices in one row, one of them on.
 fn editor_segments(names: &[&str]) -> (gtk::Box, Vec<gtk::ToggleButton>) {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     row.set_homogeneous(true);
     row.set_valign(gtk::Align::Center);
     row.add_css_class("editor-segments");
@@ -295,7 +295,7 @@ fn editor_segments(names: &[&str]) -> (gtk::Box, Vec<gtk::ToggleButton>) {
         .iter()
         .map(|name| {
             let button = gtk::ToggleButton::with_label(name);
-            button.add_css_class("flat");
+            editor_neutral_button(&button);
             row.append(&button);
             button
         })
@@ -389,6 +389,7 @@ fn tools_group(
 ) -> gtk::Box {
     let title = gtk::Label::new(Some(heading));
     title.set_xalign(0.0);
+    title.add_css_class("editor-section-heading");
     title.add_css_class("tools-group-title");
     let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     space.set_hexpand(true);

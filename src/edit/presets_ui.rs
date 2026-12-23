@@ -1,5 +1,9 @@
 // My Presets (Edit > Filters): saved styles as tiles that show the open photo.
-// What a style is and how it is applied: `super::presets`.
+// What a style is and how it is applied: `super::presets`. Those that came from
+// Lightroom have a section of their own, Imported, and are otherwise the same.
+
+/// Tiles drawn at a time, so the first of many do not wait for the last.
+const PRESET_TILES_AT_ONCE: usize = 12;
 
 struct PresetSection {
     connection: Rc<RefCell<Connection>>,
@@ -9,6 +13,9 @@ struct PresetSection {
     grid: gtk::FlowBox,
     hint: gtk::Label,
     save: gtk::Button,
+    imported_grid: gtk::FlowBox,
+    imported_hint: gtk::Label,
+    import: gtk::Button,
     tiles: RefCell<Vec<PresetTile>>,
     /// The edit the tiles were last drawn for.
     drawn: RefCell<Option<EditRecipe>>,
@@ -36,15 +43,25 @@ impl PresetSection {
         let save = gtk::Button::with_label("Save as preset…");
         save.set_tooltip_text(Some("Save this photo's style to use on other photos"));
         editor_heading_with_actions(parent, "MY PRESETS", &[save.upcast_ref()]);
-        let hint = gtk::Label::new(Some(
-            "Save the style of this photo and use it on others with one click.",
-        ));
-        hint.set_xalign(0.0);
-        hint.set_wrap(true);
-        hint.add_css_class("dim-label");
-        parent.append(&hint);
-        let grid = filter_grid();
-        parent.append(&grid);
+        let hinted_grid = |text| {
+            let hint = gtk::Label::new(Some(text));
+            hint.set_xalign(0.0);
+            hint.set_wrap(true);
+            hint.add_css_class("dim-label");
+            parent.append(&hint);
+            let grid = filter_grid();
+            parent.append(&grid);
+            (hint, grid)
+        };
+        let (hint, grid) =
+            hinted_grid("Save the style of this photo and use it on others with one click.");
+        editor_section_divider(parent);
+        let import = gtk::Button::with_label("Import…");
+        import.set_tooltip_text(Some("Import Lightroom presets (.xmp, .lrtemplate)"));
+        editor_heading_with_actions(parent, "IMPORTED", &[import.upcast_ref()]);
+        let (imported_hint, imported_grid) = hinted_grid(
+            "Use your Lightroom presets here: choose one or more .xmp or .lrtemplate files.",
+        );
 
         let section = Rc::new(Self {
             connection,
@@ -54,6 +71,9 @@ impl PresetSection {
             grid,
             hint,
             save,
+            imported_grid,
+            imported_hint,
+            import,
             tiles: RefCell::new(Vec::new()),
             drawn: RefCell::new(None),
             drawing: Cell::new(0),
@@ -63,6 +83,12 @@ impl PresetSection {
         section.save.connect_clicked(move |_| {
             if let Some(section) = weak.upgrade() {
                 section.ask_to_save();
+            }
+        });
+        let weak = Rc::downgrade(&section);
+        section.import.connect_clicked(move |_| {
+            if let Some(section) = weak.upgrade() {
+                section.choose_imports();
             }
         });
         let weak = Rc::downgrade(&section);
@@ -81,12 +107,21 @@ impl PresetSection {
             eprintln!("PIC_EDIT presets: {error}");
             Vec::new()
         });
-        while let Some(child) = self.grid.first_child() {
-            self.grid.remove(&child);
+        for (grid, hint, imported) in [
+            (&self.grid, &self.hint, false),
+            (&self.imported_grid, &self.imported_hint, true),
+        ] {
+            while let Some(child) = grid.first_child() {
+                grid.remove(&child);
+            }
+            let any = presets.iter().any(|preset| preset.imported == imported);
+            hint.set_visible(!any);
+            grid.set_visible(any);
         }
-        self.hint.set_visible(presets.is_empty());
-        self.grid.set_visible(!presets.is_empty());
-        let tiles = presets.into_iter().map(|preset| self.tile(preset)).collect();
+        let tiles = presets
+            .into_iter()
+            .map(|preset| self.tile(preset))
+            .collect();
         self.tiles.replace(tiles);
         self.drawn.take();
         self.follow();
@@ -95,7 +130,12 @@ impl PresetSection {
 
     fn tile(self: &Rc<Self>, preset: crate::db::EditPreset) -> PresetTile {
         let (button, picture, _) = filter_tile(&preset.name, false);
-        self.grid.insert(&button, -1);
+        let grid = if preset.imported {
+            &self.imported_grid
+        } else {
+            &self.grid
+        };
+        grid.insert(&button, -1);
         let (weak, id) = (Rc::downgrade(self), preset.id);
         // Only a click by the user: `follow` sets the tile itself.
         button.connect_clicked(move |_| {
@@ -167,22 +207,46 @@ impl PresetSection {
         }
         let drawing = self.drawing.get().wrapping_add(1);
         self.drawing.set(drawing);
-        let styles = self
+        if self.draw_from(0, drawing, &recipe) {
+            self.drawn.replace(Some(recipe));
+        } else {
+            // The photo is still opening.
+            let weak = Rc::downgrade(self);
+            glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                if let Some(section) = weak.upgrade() {
+                    if section.drawing.get() == drawing {
+                        section.draw();
+                    }
+                }
+            });
+        }
+    }
+
+    /// Draw the tiles from `first` on, a few at a time. `false`: the photo is
+    /// not open yet.
+    fn draw_from(self: &Rc<Self>, first: usize, drawing: u32, recipe: &EditRecipe) -> bool {
+        let styles: Vec<EditRecipe> = self
             .tiles
             .borrow()
             .iter()
-            .map(|tile| super::presets::apply(&recipe, &tile.preset, self.is_raw))
+            .skip(first)
+            .take(PRESET_TILES_AT_ONCE)
+            .map(|tile| super::presets::apply(recipe, &tile.preset, self.is_raw))
             .collect();
+        if styles.is_empty() {
+            return true;
+        }
+        let recipe = recipe.clone();
         let edge = FILTER_TILE_PREVIEW_WIDTH as u32 * FILTER_TILE_SUPERSAMPLE;
         let weak = Rc::downgrade(self);
-        let asked = self.proxy.styles(styles, edge, move |images| {
+        self.proxy.styles(styles, edge, move |images| {
             let Some(section) = weak.upgrade() else {
                 return;
             };
             if section.drawing.get() != drawing {
                 return;
             }
-            for (tile, image) in section.tiles.borrow().iter().zip(images) {
+            for (tile, image) in section.tiles.borrow().iter().skip(first).zip(images) {
                 let Some(image) = image else {
                     continue;
                 };
@@ -206,28 +270,94 @@ impl PresetSection {
                 // At the tile's own size, or the sharper picture widens it.
                 let edge = FILTER_TILE_PREVIEW_WIDTH as f32;
                 let snapshot = gtk::Snapshot::new();
-                snapshot.append_texture(
-                    &texture,
-                    &gtk::graphene::Rect::new(0.0, 0.0, edge, edge),
-                );
+                snapshot.append_texture(&texture, &gtk::graphene::Rect::new(0.0, 0.0, edge, edge));
                 let size = gtk::graphene::Size::new(edge, edge);
                 tile.picture
                     .set_paintable(snapshot.to_paintable(Some(&size)).as_ref());
             }
-        });
-        if asked {
-            self.drawn.replace(Some(recipe));
-        } else {
-            // The photo is still opening.
-            let weak = Rc::downgrade(self);
-            glib::timeout_add_local_once(Duration::from_millis(150), move || {
-                if let Some(section) = weak.upgrade() {
-                    if section.drawing.get() == drawing {
-                        section.draw();
-                    }
+            // The rest waits while the tab is away.
+            if section.save.is_mapped() {
+                section.draw_from(first + PRESET_TILES_AT_ONCE, drawing, &recipe);
+            } else {
+                section.drawn.take();
+            }
+        })
+    }
+
+    fn choose_imports(self: &Rc<Self>) {
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("Lightroom presets"));
+        filter.add_suffix("xmp");
+        filter.add_suffix("lrtemplate");
+        let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        let dialog = gtk::FileDialog::builder()
+            .title("Import Lightroom Presets")
+            .accept_label("Import")
+            .filters(&filters)
+            .modal(true)
+            .build();
+        let window = self.import.root().and_downcast::<gtk::Window>();
+        let weak = Rc::downgrade(self);
+        dialog.open_multiple(
+            window.as_ref(),
+            None::<&gtk::gio::Cancellable>,
+            move |chosen| {
+                // An error: nothing was chosen.
+                let (Some(section), Ok(chosen)) = (weak.upgrade(), chosen) else {
+                    return;
+                };
+                let files = (0..chosen.n_items())
+                    .filter_map(|index| chosen.item(index).and_downcast::<gtk::gio::File>())
+                    .collect();
+                section.import_files(files);
+            },
+        );
+    }
+
+    /// Read `files` off the main thread, as they may be on a share, and save
+    /// them as imported presets.
+    fn import_files(self: &Rc<Self>, files: Vec<gtk::gio::File>) {
+        self.import.set_sensitive(false);
+        let files: Vec<String> = files.iter().map(|file| file.uri().into()).collect();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let read = gtk::gio::spawn_blocking(move || {
+                files
+                    .iter()
+                    .map(|uri| {
+                        let file = gtk::gio::File::for_uri(uri);
+                        let name = file.basename().unwrap_or_default();
+                        let content = file.load_contents(None::<&gtk::gio::Cancellable>);
+                        (
+                            name.to_string_lossy().into_owned(),
+                            content.ok().map(|(bytes, _)| bytes.to_vec()),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            let Some(section) = weak.upgrade() else {
+                return;
+            };
+            section.import.set_sensitive(true);
+            let report = super::presets::import_lightroom(&section.connection.borrow(), &read);
+            let (heading, body) = match report {
+                Ok(report) => {
+                    section.reload();
+                    report.message()
                 }
-            });
-        }
+                Err(error) => ("Could not import the presets".to_owned(), error.to_string()),
+            };
+            let dialog = adw::AlertDialog::builder()
+                .heading(heading)
+                .body(body)
+                .close_response("close")
+                .build();
+            dialog.add_response("close", "Close");
+            dialog.present(Some(&section.import));
+        });
     }
 
     fn show_menu(self: &Rc<Self>, id: i64) {
@@ -294,12 +424,8 @@ impl PresetSection {
             };
             let with_light = include.is_active();
             let style = super::presets::style_of(&section.session.borrow().recipe, with_light);
-            let saved = crate::db::add_edit_preset(
-                &section.connection.borrow(),
-                name,
-                &style,
-                with_light,
-            );
+            let saved =
+                crate::db::add_edit_preset(&section.connection.borrow(), name, &style, with_light);
             section.stored(saved.map(|_| ()));
         });
     }
@@ -310,22 +436,27 @@ impl PresetSection {
         };
         let weak = Rc::downgrade(self);
         let current = preset.clone();
-        self.ask_name("Rename Preset", "Rename", Some(&current), None, move |name| {
-            if let Some(section) = weak.upgrade() {
-                section.store(&crate::db::EditPreset {
-                    name: name.to_owned(),
-                    ..preset.clone()
-                });
-            }
-        });
+        self.ask_name(
+            "Rename Preset",
+            "Rename",
+            Some(&current),
+            None,
+            move |name| {
+                if let Some(section) = weak.upgrade() {
+                    section.store(&crate::db::EditPreset {
+                        name: name.to_owned(),
+                        ..preset.clone()
+                    });
+                }
+            },
+        );
     }
 
     fn update(self: &Rc<Self>, id: i64) {
         let Some(mut preset) = self.preset(id) else {
             return;
         };
-        preset.recipe =
-            super::presets::style_of(&self.session.borrow().recipe, preset.with_light);
+        preset.recipe = super::presets::style_of(&self.session.borrow().recipe, preset.with_light);
         self.store(&preset);
     }
 

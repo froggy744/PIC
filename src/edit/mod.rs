@@ -10,6 +10,7 @@ pub mod export_batch;
 pub mod export_benchmark;
 mod export_metadata;
 pub mod filters;
+pub mod lightroom;
 pub mod live_gpu;
 pub mod model;
 mod original_pane;

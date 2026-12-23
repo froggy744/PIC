@@ -26,7 +26,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 ## State (2026-12-23)
 
 - **v1.0.8 released 2026-12-20** (tag on `61e52df2`). `main` carries the development version 1.0.8.1 (`1.0.8+1` in Cargo), so test packages install over 1.0.8 and 1.0.9 installs over them.
-- **v1.0.9: prepared, not released.** Draft notes [`v1.0.9.md`](../releases/v1.0.9.md) and `screenshots/v1.09/` are on `main` (`be8b9fc1`). The owner plans the release for the week of 2026-12-28: no version change, tag, packages or GitHub release before the owner asks. The notes cover `main` up to Select Extra Copies (`ac207d7b`, 2026-12-23). Add anything merged later to them, and the "New in v1.0.9" line to the README, first.
+- **v1.0.9: prepared, not released.** Draft notes [`v1.0.9.md`](../releases/v1.0.9.md) and `screenshots/v1.09/` are on `main` (`be8b9fc1`). The owner plans the release for the week of 2026-12-28: no version change, tag, packages or GitHub release before the owner asks. The notes cover `main` up to Import Lightroom presets (2026-12-23). Add anything merged later to them, and the "New in v1.0.9" line to the README, first.
 - **GitHub issues (2026-12-22):** #309 to #316 are closed; #313 (slider colours) by decision, the sliders keep their thin strokes, no code change. Open: #240 (video and plugins, a request for later).
 - **On `main` for the release after v1.0.8:** all finished and in the v1.0.9 notes. Write-ups in [`STATUS-completed.md`](STATUS-completed.md): `grep -n "after v1.0.8\|Edit Tools round"`. The Edit Tools commits say candidates 98 to 101, numbers other work already had: refer to that round by name.
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
@@ -78,7 +78,7 @@ Ideas and open checks after Find Similar Photos and Duplicates. None is started;
 - **Find Similar in a large library:** 0.2-0.5 s per comparison, two or three per search, with 212,932 photos of which about 2,700 had thumbnails. The first search of a session with many more thumbnails is not measured.
 - **Folder count after Delete:** in a made-up test library the sidebar's folder row still said 8 after 4 of 8 photos were trashed, while All Photos said 4. Seen once, not investigated.
 - **Leaving a search:** clicking the sidebar row that is already selected does not end a search (any search, not only similar photos); Escape does.
-- **My Presets:** sharing as files, Lightroom presets, strength of a whole preset.
+- **My Presets:** sharing as files, strength of a whole preset. For imported Lightroom presets: colour grading, the parametric curve, deleting many at once.
 
 ## Open follow-ups (not release blockers)
 

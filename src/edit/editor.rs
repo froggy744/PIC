@@ -5896,6 +5896,9 @@ mod panel_tests {
         let faded = EditRecipe::decode("v=1|filter=kodachrome|bw=0|sat=-0.6");
         let style = crate::edit::presets::style_of(&faded, false);
         crate::db::add_edit_preset(&connection, "Faded film", &style, false).unwrap();
+        let lightroom = br#"<rdf:RDF><rdf:Description crs:Contrast2012="-70"/></rdf:RDF>"#;
+        let files = [("From Lightroom.xmp".to_owned(), Some(lightroom.to_vec()))];
+        crate::edit::presets::import_lightroom(&connection, &files).unwrap();
         let connection = Rc::new(RefCell::new(connection));
         let editor = build(
             window.upcast_ref::<gtk::Window>(),
@@ -5957,8 +5960,8 @@ mod panel_tests {
             .emit_clicked();
         settle_gtk();
         let saved = crate::db::edit_presets(&connection.borrow()).unwrap();
-        assert_eq!(saved.len(), 2);
-        assert!(!saved[1].with_light && !saved[1].recipe.contains("exposure=0.5"));
+        assert_eq!(saved.len(), 3);
+        assert!(!saved[2].with_light && !saved[2].recipe.contains("exposure=0.5"));
         assert!(tile("Studio portrait").unwrap().is_active(), "marked");
 
         let drawn = |name: &str| {
@@ -5967,9 +5970,14 @@ mod panel_tests {
                 .find_map(|widget| widget.downcast::<gtk::Picture>().ok())
                 .is_some_and(|picture| picture.paintable().is_some())
         };
-        wait_for("both tiles show the photo", &|| {
-            drawn("Studio portrait") && drawn("Faded film")
+        wait_for("every tile shows the photo", &|| {
+            ["Studio portrait", "Faded film", "From Lightroom"]
+                .into_iter()
+                .all(drawn)
         });
+        let grid = |name: &str| tile(name).unwrap().ancestor(gtk::FlowBox::static_type());
+        assert_eq!(grid("Studio portrait"), grid("Faded film"));
+        assert_ne!(grid("From Lightroom"), grid("Faded film"), "its own section");
         settle_gtk();
         let widths = ["Studio portrait", "Wow"].map(|name| tile(name).unwrap().width());
         assert_eq!(widths[0], widths[1], "as large as a built-in filter");

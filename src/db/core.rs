@@ -19,6 +19,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     connection.pragma_update(None, "journal_mode", "WAL")?;
     connection.execute_batch(SCHEMA)?;
     migrate_photo_schema(&connection)?;
+    migrate_edit_preset_schema(&connection)?;
     migrate_activity_failure_schema(&connection)?;
     metadata::seed_existing(&connection)?;
     migrate_folder_schema(&connection)?;
@@ -67,6 +68,21 @@ pub fn connection_path(connection: &Connection) -> Result<PathBuf> {
         anyhow::bail!("connection does not have a file-backed main database");
     }
     Ok(PathBuf::from(path))
+}
+
+fn migrate_edit_preset_schema(connection: &Connection) -> Result<()> {
+    let imported_presets: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('edit_presets') WHERE name = 'imported')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !imported_presets {
+        connection.execute(
+            "ALTER TABLE edit_presets ADD COLUMN imported INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    Ok(())
 }
 
 fn migrate_photo_schema(connection: &Connection) -> Result<()> {

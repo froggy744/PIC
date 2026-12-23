@@ -101,6 +101,8 @@ The Filters tab shows your photo as a grid of **live preview tiles** — every f
 
 Filter looks, Clarity, Grain, Auto Contrast, Auto Colour, Auto Brightness and Auto Enhance all use the same non-destructive recipe for editing and export. Auto Contrast protects against extreme percentile stretches; Auto Colour uses near-neutral areas rather than neutralising intentional sunsets or colourful subjects. Auto Enhance uses the CPU reference path while active; other GPU-supported edits retain GPU acceleration.
 
+**Imported** holds your Lightroom presets. Press **Import…** and choose one or more `.xmp` files (or `.lrtemplate`, from older versions of Lightroom). They work like My Presets: click one to use it, right-click to rename, update or delete it, or use **Apply Preset** in the photo menu for many photos. The `.xmp` file Lightroom saved beside a photo works too, so you can bring in a look you never saved as a preset. PIC takes over the sliders, tone curves, colour mixer, black and white, grain and vignette. It leaves out masks, colour grading, the parametric curve, camera profiles and a fixed white balance, and tells you so after the import. PIC develops photos differently from Lightroom, so brightness and colours can differ: adjust the photo, then choose **Update From This Photo**.
+
 ![PIC V1 — edit mode - filters](../../screenshots/screenshots-V1/edit%20mode%20-%20filters.jpg)
 
 ### ✂️ Crop — trim and straighten

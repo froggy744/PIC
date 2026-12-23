@@ -7,12 +7,14 @@ pub struct EditPreset {
     pub recipe: String,
     /// Whether it also sets Exposure, Warmth and Tint.
     pub with_light: bool,
+    /// It came from a Lightroom preset (Imported in Edit > Filters).
+    pub imported: bool,
 }
 
 /// Every preset, oldest first.
 pub fn edit_presets(connection: &Connection) -> Result<Vec<EditPreset>> {
-    let mut statement =
-        connection.prepare("SELECT id, name, recipe, with_light FROM edit_presets ORDER BY id")?;
+    let mut statement = connection
+        .prepare("SELECT id, name, recipe, with_light, imported FROM edit_presets ORDER BY id")?;
     let presets = statement
         .query_map([], |row| {
             Ok(EditPreset {
@@ -20,6 +22,7 @@ pub fn edit_presets(connection: &Connection) -> Result<Vec<EditPreset>> {
                 name: row.get(1)?,
                 recipe: row.get(2)?,
                 with_light: row.get(3)?,
+                imported: row.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -38,6 +41,12 @@ pub fn add_edit_preset(
         params![name, recipe, with_light],
     )?;
     Ok(connection.last_insert_rowid())
+}
+
+/// Mark a preset as one that came from a Lightroom preset.
+pub fn set_edit_preset_imported(connection: &Connection, id: i64) -> Result<()> {
+    connection.execute("UPDATE edit_presets SET imported = 1 WHERE id = ?1", [id])?;
+    Ok(())
 }
 
 /// Store the name and style of a preset that exists.

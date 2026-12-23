@@ -736,7 +736,7 @@ fn show_photo_context_menu(
     let presets = db::edit_presets(&context.connection.borrow()).unwrap_or_default();
     if presets.is_empty() {
         apply_preset.set_sensitive(false);
-        apply_preset.set_tooltip_text(Some("Save one in Edit > Filters > My Presets"));
+        apply_preset.set_tooltip_text(Some("Save or import one in Edit > Filters"));
     }
     let reset_edits = add_action("Reset Edits");
     let raw_auto = add_action("RAW Auto");

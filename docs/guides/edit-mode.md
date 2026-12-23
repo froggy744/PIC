@@ -83,23 +83,23 @@ Every shape starts with its own colours, whatever you chose before, and clicking
 
 ![Colour Grading with the Split shape on the wheel, the edited photo beside the original](../../screenshots/v1.09/colour-grading.jpg)
 
-**Presence:**
+**Detail** has three groups. Presence:
 - **Texture** — bring out medium detail such as bark, fabric and skin, or soften it, without halos or extra noise
 - **Clarity** — increase or soften midtone local contrast without pushing all colours
 - **Dehaze** — clear mist, haze and glare, estimated from the whole photo, or add a misty look
 
-**Detail:**
+Sharpen and noise:
 - **Sharpen** — enhance small-scale image edges
-- **Noise Reduction** — soften noise and fine texture while keeping edges (called Smooth up to v1.0.8)
-- **Colour Noise Reduction** — even out coloured speckles in dark or high-ISO photos, without softening detail
+- **Noise** — soften noise and fine texture while keeping edges (called Smooth up to v1.0.8)
+- **Colour Noise** — even out coloured speckles in dark or high-ISO photos, without softening detail
 
-**Effects:**
+Effects:
 - **Vignette** — darken or lighten the corners
 - **Grain** — add deterministic monochrome film texture; zero leaves the image unchanged
 
 Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign and fill from the middle, so a slider at 0 is empty. The mouse wheel scrolls the panel. Click a slider first and the wheel changes that slider until the pointer leaves it (or hold Ctrl over any slider). **Reset light**, **Reset colour** or **Reset detail**, at the bottom, returns the open tab to neutral and leaves RAW Auto. **Reset adjustments** does all three tabs and takes RAW Auto off too; filters, crop and layers stay. Each is one undo step. **Straighten** is on the Crop tab.
 
-Drag the divider beside the panel to make it narrower. In Detail, click a section heading (**Presence**, **Detail**, **Effects**) to hide or show that section; PIC remembers your choice. A section you changed, in Colour too, has a dot and a small reset arrow in its heading: the arrow puts only that section back to neutral, in one undo step.
+Drag the divider beside the panel to make it narrower. In Colour and Detail, a group you changed has a dot and a small reset arrow in its heading: the arrow puts only that group back to neutral, in one undo step.
 
 **Curve** in the Light tab shows the tone curve over the histogram of your photo with its edits (red, green and blue). Shadows are on the left, highlights on the right.
 - **Drag** anywhere to bend the curve there: up is brighter, down is darker. Drag a point to move it, or an end to set the black or white point.

@@ -1,7 +1,8 @@
 // Editor fragment included by editor.rs: the Tools page's three tabs with
 // their counts and resets (`ToolsTabs`), and what the Light tab holds
 // (`LightPanel`): the faders over the histogram or the tone curve, Contrast,
-// Fill Light, and what RAW Auto chose.
+// Fill Light, and what RAW Auto chose. Also the rows and groups all tabs use,
+// and the Detail tab (`detail_panel`).
 
 use super::adjustments::by_key;
 
@@ -371,6 +372,112 @@ fn tools_row(parent: &gtk::Box, label: &str, min: f64, max: f64, step: f64) -> g
     row.append(&value);
     parent.append(&row);
     scale
+}
+
+/// A heading with its reset and, at its end, a button; the group's controls go
+/// in the returned box.
+fn tools_group(
+    parent: &gtk::Box,
+    heading: &str,
+    reset: &SectionReset,
+    action: Option<&gtk::ToggleButton>,
+) -> gtk::Box {
+    let title = gtk::Label::new(Some(heading));
+    title.set_xalign(0.0);
+    title.add_css_class("tools-group-title");
+    let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    space.set_hexpand(true);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row.add_css_class("tools-group-heading");
+    row.append(&title);
+    row.append(&reset.dot);
+    row.append(&space);
+    row.append(&reset.button);
+    if let Some(action) = action {
+        row.append(action);
+    }
+    let group = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    group.append(&row);
+    parent.append(&group);
+    group
+}
+
+/// A group of Tools sliders, added to `sliders`. Returns its reset.
+fn slider_group(
+    parent: &gtk::Box,
+    heading: &str,
+    own: Vec<&'static Adjustment>,
+    action: Option<&gtk::ToggleButton>,
+    sliders: &mut Vec<(&'static Adjustment, gtk::Scale)>,
+) -> SectionReset {
+    let (checked, cleared) = (own.clone(), own.clone());
+    let reset = SectionReset::new(
+        heading,
+        move |recipe| {
+            let on = |value: f32| value.abs() >= super::tone::NEUTRAL_EPSILON;
+            checked.iter().any(|own| on((own.get)(recipe)))
+        },
+        move |recipe| cleared.iter().for_each(|own| (own.set)(recipe, 0.0)),
+    );
+    let group = tools_group(parent, heading, &reset, action);
+    for adjustment in own {
+        let Adjustment {
+            label,
+            min,
+            max,
+            step,
+            ..
+        } = *adjustment;
+        sliders.push((adjustment, tools_row(&group, label, min, max, step)));
+    }
+    reset
+}
+
+/// What the sliders of the Detail tab do, where the name does not say it.
+fn detail_hint(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "texture" => "Brings out or softens medium detail such as bark, fabric and skin",
+        "clarity" => "Contrast between neighbouring areas",
+        "dehaze" => "Clears mist and haze, or adds it",
+        "smooth" => "Smooths noise and fine texture",
+        "colournoise" => "Evens out coloured speckles and keeps the detail",
+        "rawnoise" => "Cleans the RAW file before anything else is done to it",
+        _ => return None,
+    })
+}
+
+/// Fill the Detail page. Returns the resets of its groups.
+fn detail_panel(
+    page: &gtk::Box,
+    sliders: &mut Vec<(&'static Adjustment, gtk::Scale)>,
+) -> Vec<SectionReset> {
+    let first = sliders.len();
+    let resets = ToolsTab::Detail
+        .sections()
+        .iter()
+        .map(|section| {
+            slider_group(
+                page,
+                section.heading(),
+                section.adjustments(),
+                None,
+                sliders,
+            )
+        })
+        .collect();
+    // All sliders start in one line, also after the longest name.
+    let names = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+    for (adjustment, scale) in &sliders[first..] {
+        let Some(name) = scale.prev_sibling() else {
+            continue;
+        };
+        names.add_widget(&name);
+        if let Some(hint) = detail_hint(adjustment.key) {
+            name.set_tooltip_text(Some(hint));
+            scale.update_property(&[gtk::accessible::Property::Description(hint)]);
+        }
+    }
+    resets
 }
 
 /// What RAW Auto does to a fader's tone at its present strength: the text

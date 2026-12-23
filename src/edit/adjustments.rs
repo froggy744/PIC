@@ -26,22 +26,12 @@ pub enum Section {
 impl Section {
     pub fn heading(self) -> &'static str {
         match self {
-            Self::Light => "LIGHT",
-            Self::Colour => "COLOUR",
-            Self::Detail => "DETAIL",
-            Self::Presence => "PRESENCE",
-            Self::Effects => "EFFECTS",
-        }
-    }
-
-    /// The library setting that remembers whether the section is open.
-    pub fn setting(self) -> &'static str {
-        match self {
-            Self::Light => "editor-section-light",
-            Self::Colour => "editor-section-colour",
-            Self::Detail => "editor-section-detail",
-            Self::Presence => "editor-section-presence",
-            Self::Effects => "editor-section-effects",
+            Self::Light => "Light",
+            Self::Colour => "Colour",
+            // Not "Detail": the whole tab has that name.
+            Self::Detail => "Sharpen and noise",
+            Self::Presence => "Presence",
+            Self::Effects => "Effects",
         }
     }
 
@@ -150,9 +140,9 @@ adjustments! {
     }
     Detail {
         sharpen: "sharpen", "Sharpen", "uSharpen", 0.0..1.0, step 0.02, AfterMixer;
-        smooth: "smooth", "Noise Reduction", "uSmooth", 0.0..1.0, step 0.02, AfterMixer;
-        colour_noise: "colournoise", "Colour Noise Reduction", "uColourNoise", 0.0..1.0, step 0.02, AfterMixer;
-        raw_noise: "rawnoise", "RAW Noise Reduction", "uRawNoise", 0.0..1.0, step 0.02, Raw;
+        smooth: "smooth", "Noise", "uSmooth", 0.0..1.0, step 0.02, AfterMixer;
+        colour_noise: "colournoise", "Colour Noise", "uColourNoise", 0.0..1.0, step 0.02, AfterMixer;
+        raw_noise: "rawnoise", "RAW Noise", "uRawNoise", 0.0..1.0, step 0.02, Raw;
     }
     Presence {
         texture: "texture", "Texture", "uTexture", -1.0..1.0, step 0.02, AfterMixer;

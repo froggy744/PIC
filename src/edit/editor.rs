@@ -769,16 +769,6 @@ pub fn build(
     tools_box.append(&tools_tabs.bar);
     tools_box.append(&tools_scroll);
     tools_box.append(&tools_tabs.footer);
-    // Below this panel width the paired Tools sliders go under each other
-    // (each pair adds its setter below). `sp`: larger text stacks sooner.
-    let tools_page = adw::BreakpointBin::new();
-    tools_page.set_size_request(1, 1);
-    tools_page.set_child(Some(&tools_box));
-    let narrow_tools = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
-        adw::BreakpointConditionLengthType::MaxWidth,
-        335.0,
-        adw::LengthUnit::Sp,
-    ));
     let filters_scroll = gtk::ScrolledWindow::new();
     filters_scroll.set_hexpand(true);
     filters_scroll.set_halign(gtk::Align::Fill);
@@ -848,13 +838,13 @@ pub fn build(
     // must not impose their minimum width on the visible Tools page.
     panel_stack.set_hhomogeneous(false);
     panel_stack.add_css_class("edit-panel-pages");
-    panel_stack.add_named(&tools_page, Some("tools"));
+    panel_stack.add_named(&tools_box, Some("tools"));
     panel_stack.add_named(&filters_scroll, Some("filters"));
     panel_stack.add_named(&crop_scroll, Some("crop"));
     panel_stack.add_named(&overlays_scroll, Some("overlays"));
     panel_stack.add_named(&text_scroll, Some("text"));
     panel_stack.add_named(&draw_scroll, Some("draw"));
-    panel_stack.set_visible_child(&tools_page);
+    panel_stack.set_visible_child(&tools_box);
     sidebar.append(&panel_stack);
     body.set_start_child(Some(&sidebar));
 
@@ -1548,21 +1538,6 @@ pub fn build(
     apply_crop_button.add_css_class("crop-apply-button");
     editor_action_row(&crop_box, &[&reset_crop, &apply_crop_button]);
 
-    // Sliders sit two per row, or under each other in a narrow panel; a
-    // single slider spans the full width.
-    let slider_pair = |parent: &gtk::Box| {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        row.set_homogeneous(true);
-        narrow_tools.add_setter(
-            &row,
-            "orientation",
-            Some(&gtk::Orientation::Vertical.to_value()),
-        );
-        narrow_tools.add_setter(&row, "spacing", Some(&8.to_value()));
-        parent.append(&row);
-        row
-    };
-
     // "Use current RAW processing" (candidate 45, owner decision Q1): only on
     // a RAW photo edited with an older process; one Undo step.
     let use_current_raw = gtk::Button::with_label("Use current RAW processing");
@@ -1584,47 +1559,7 @@ pub fn build(
     let light = LightPanel::new(light_page, detail_page, &connection, &proxy, &mut adjustments);
     let colour = ColourPanel::new(colour_page, &connection, &mut adjustments);
     let mut resets = colour.resets.clone();
-    for &section in ToolsTab::Detail.sections() {
-        let reset = SectionReset::new(
-            section.heading(),
-            move |recipe| {
-                let on = |value: f32| value.abs() >= super::tone::NEUTRAL_EPSILON;
-                section.adjustments().iter().any(|own| on((own.get)(recipe)))
-            },
-            move |recipe| {
-                for adjustment in section.adjustments() {
-                    (adjustment.set)(recipe, 0.0);
-                }
-            },
-        );
-        editor_section_divider(detail_page);
-        let content = editor_collapsible_section(
-            detail_page,
-            &connection,
-            section.setting(),
-            section.heading(),
-            Some(&reset),
-        );
-        resets.push(reset);
-        // Two long names side by side do not fit the panel's default width.
-        let long = |adjustment: &Adjustment| adjustment.label.len() > 16;
-        for row in section
-            .adjustments()
-            .chunk_by(|a, b| !long(a) && !long(b))
-            .flat_map(|names| names.chunks(2))
-        {
-            let parent = if row.len() == 2 {
-                slider_pair(&content)
-            } else {
-                content.clone()
-            };
-            for &adjustment in row {
-                let Adjustment { label, min, max, step, .. } = *adjustment;
-                adjustments.push((adjustment, add_slider(&parent, label, min, max, step, 2)));
-            }
-        }
-    }
-    tools_page.add_breakpoint(narrow_tools);
+    resets.extend(detail_panel(detail_page, &mut adjustments));
     let controls = Rc::new(Controls {
         is_raw: photo_is_raw,
         straighten,
@@ -4758,15 +4693,10 @@ mod panel_tests {
             let key = FADERS[before.count()];
             return Some(by_key(key).unwrap().label.to_string());
         }
-        let named = if widget.has_css_class("editor-section-toggle") {
-            widget.clone()
-        } else if widget.is::<gtk::Scale>() {
-            widget
-                .parent()
-                .filter(|row| row.has_css_class("edit-adjustment-row"))?
-        } else {
-            return None;
-        };
+        let named = widget
+            .downcast_ref::<gtk::Scale>()?
+            .parent()
+            .filter(|row| row.has_css_class("edit-adjustment-row"))?;
         descendants(&named)
             .iter()
             .find_map(|part| part.downcast_ref::<gtk::Label>())
@@ -4809,7 +4739,7 @@ mod panel_tests {
 
     #[test]
     #[ignore = "requires a display"]
-    fn every_tools_tab_fits_a_narrow_panel_and_sections_stay_closed() {
+    fn every_tools_tab_fits_a_narrow_panel() {
         adw::init().unwrap();
         crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
         let connection = Connection::open_in_memory().unwrap();
@@ -4833,19 +4763,6 @@ mod panel_tests {
             window.set_child(Some(&editor.root));
             window.present();
             editor
-        };
-        let label = |editor: &EditEditor, text: &str| {
-            descendants(&editor.root)
-                .into_iter()
-                .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
-                .find(|label| label.text() == text)
-                .unwrap_or_else(|| panic!("no label {text}"))
-        };
-        let place = |editor: &EditEditor, text: &str| {
-            let at = label(editor, text)
-                .compute_point(&editor.panes, &gtk::graphene::Point::new(0.0, 0.0))
-                .unwrap();
-            (at.x(), at.y())
         };
         let settle_at = |editor: &EditEditor, width: i32| {
             editor.panes.set_position(width);
@@ -4899,26 +4816,6 @@ mod panel_tests {
                 }
             }
         }
-
-        settle_at(&editor, 360);
-        let (texture, clarity) = (place(&editor, "Texture"), place(&editor, "Clarity"));
-        assert_eq!(texture.1, clarity.1, "side by side at the default width");
-        settle_at(&editor, 100);
-        let (texture, clarity) = (place(&editor, "Texture"), place(&editor, "Clarity"));
-        assert_eq!(texture.0, clarity.0, "under each other when narrow");
-        assert!(clarity.1 > texture.1);
-
-        label(&editor, "PRESENCE")
-            .ancestor(gtk::Button::static_type())
-            .and_downcast::<gtk::Button>()
-            .unwrap()
-            .emit_clicked();
-        settle_gtk();
-        assert!(!label(&editor, "Texture").is_mapped());
-        let next = open_editor();
-        settle_at(&next, 360);
-        assert!(label(&next, "PRESENCE").is_mapped(), "the same tab");
-        assert!(!label(&next, "Texture").is_mapped(), "remembered");
     }
 
     #[test]
@@ -5804,7 +5701,7 @@ mod panel_tests {
         for (key, value) in [
             ("editor-curve-place", "bottom"),
             ("editor-histogram", "false"),
-            ("editor-section-light", "closed"),
+            ("editor-section-presence", "closed"),
             ("editor-section-curve", "closed"),
             ("editor-section-colour", "closed"),
             ("editor-section-mixer", "closed"),
@@ -5823,8 +5720,8 @@ mod panel_tests {
         ];
         let grading = ["Strength", "Balance"];
         let detail = [
-            "PRESENCE", "Texture", "Clarity", "Dehaze", "DETAIL", "Sharpen", "Noise Reduction",
-            "Colour Noise Reduction", "RAW Noise Reduction", "EFFECTS", "Vignette", "Grain",
+            "Texture", "Clarity", "Dehaze", "Sharpen", "Noise", "Colour Noise", "RAW Noise",
+            "Vignette", "Grain",
         ];
         for (step, expected) in [&faders[..], &faders[5..], &adjust, &grading, &detail]
             .into_iter()
@@ -5937,15 +5834,12 @@ mod panel_tests {
         ];
         let grading = ["Strength 0.42", "Balance 0.44"];
         let detail = [
-            "PRESENCE",
             "Texture 0.34",
             "Clarity 0.26",
             "Dehaze 0.36",
-            "DETAIL",
             "Sharpen 0.22",
-            "Noise Reduction 0.24",
-            "Colour Noise Reduction 0.32",
-            "EFFECTS",
+            "Noise 0.24",
+            "Colour Noise 0.32",
             "Vignette 0.30",
             "Grain 0.28",
         ];
@@ -6030,9 +5924,9 @@ mod panel_tests {
             ("Colour", "Reset strength of colour", 2..4),
             ("Colour", "Reset colour mixer", 4..7),
             ("Colour", "Reset colour grading", 0..2),
-            ("Detail", "Reset presence", 1..4),
-            ("Detail", "Reset detail", 5..8),
-            ("Detail", "Reset effects", 9..11),
+            ("Detail", "Reset presence", 0..3),
+            ("Detail", "Reset sharpen and noise", 3..6),
+            ("Detail", "Reset effects", 6..8),
         ] {
             click_tools(&editor, "tools-tabs", tab);
             let grading = name == "Reset colour grading";

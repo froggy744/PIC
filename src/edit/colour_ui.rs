@@ -51,27 +51,8 @@ impl ColourPanel {
         let mut resets = Vec::new();
         for (heading, keys) in COLOUR_GROUPS {
             let own = keys.map(|key| by_key(key).expect("a Tools slider"));
-            let reset = SectionReset::new(
-                heading,
-                move |recipe| {
-                    let on = |value: f32| value.abs() >= super::tone::NEUTRAL_EPSILON;
-                    own.iter().any(|own| on((own.get)(recipe)))
-                },
-                move |recipe| own.iter().for_each(|own| (own.set)(recipe, 0.0)),
-            );
             let pick = keys.contains(&"temp").then_some(&white_balance);
-            let group = tools_group(&adjust, heading, &reset, pick);
-            for adjustment in own {
-                let Adjustment {
-                    label,
-                    min,
-                    max,
-                    step,
-                    ..
-                } = *adjustment;
-                sliders.push((adjustment, tools_row(&group, label, min, max, step)));
-            }
-            resets.push(reset);
+            resets.push(slider_group(&adjust, heading, own.into(), pick, sliders));
         }
 
         let reset = SectionReset::new(
@@ -130,33 +111,4 @@ impl ColourPanel {
             }
         }
     }
-}
-
-/// A heading with its reset and, at its end, a button; the group's controls go
-/// in the returned box.
-fn tools_group(
-    parent: &gtk::Box,
-    heading: &str,
-    reset: &SectionReset,
-    action: Option<&gtk::ToggleButton>,
-) -> gtk::Box {
-    let title = gtk::Label::new(Some(heading));
-    title.set_xalign(0.0);
-    title.add_css_class("tools-group-title");
-    let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    space.set_hexpand(true);
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    row.add_css_class("tools-group-heading");
-    row.append(&title);
-    row.append(&reset.dot);
-    row.append(&space);
-    reset.button.set_margin_end(0);
-    row.append(&reset.button);
-    if let Some(action) = action {
-        row.append(action);
-    }
-    let group = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    group.append(&row);
-    parent.append(&group);
-    group
 }

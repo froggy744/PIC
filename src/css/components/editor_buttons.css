@@ -81,11 +81,11 @@
 }
 .pic-editor-panel button.editor-neutral-button.grade-shape:checked,
 .pic-editor-panel button.editor-neutral-button.grade-shape:checked:hover {
-  color: @accent_fg_color;
-  background-color: @accent_bg_color;
+  color: @window_bg_color;
+  background-color: @theme_fg_color;
 }
 .pic-editor-panel button.editor-neutral-button.grade-shape:checked label {
-  color: @accent_fg_color;
+  color: @window_bg_color;
 }
 .pic-editor-panel .editor-grade-wheel:focus-visible {
   outline: 2px solid @accent_bg_color;

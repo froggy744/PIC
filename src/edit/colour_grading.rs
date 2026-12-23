@@ -14,13 +14,13 @@ use super::tone::NEUTRAL_EPSILON;
 /// How the three tints lie on the wheel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Harmony {
-    /// "3": neighbouring colours.
+    /// "Near": neighbouring colours.
     Analogous,
-    /// "Y": the shadows opposite the midtones and highlights.
+    /// "Split": the shadows opposite the midtones and highlights.
     SplitComplementary,
-    /// "Line": one colour, strongest in the highlights.
+    /// "One": one colour, strongest in the highlights.
     Single,
-    /// "Tri": evenly spread.
+    /// "Triad": evenly spread.
     Triad,
     /// Every tint by itself.
     Free,

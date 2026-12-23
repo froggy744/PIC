@@ -1,4 +1,5 @@
-/* The Tools page's tabs, and its Light tab (src/edit/light_ui.rs).
+/* The Tools page's tabs, and its Light and Colour tabs
+ * (src/edit/light_ui.rs, src/edit/colour_ui.rs).
  * Installed at APPLICATION + 8, above every theme layer. Colours come from
  * the active theme: "you" is its text colour, and RAW Auto is amber mixed
  * with that text colour, which makes it darker on a light panel. */
@@ -49,7 +50,7 @@
   font-size: 12px;
 }
 
-/* Faders | Curve */
+/* Faders | Curve, Adjust | Grading */
 .pic-editor-panel .editor-segments {
   padding: 2px;
   background-color: alpha(@theme_fg_color, 0.08);
@@ -80,6 +81,28 @@
   outline: 2px solid @accent_bg_color;
   outline-offset: 1px;
 }
+
+/* A dot: this screen holds changes. */
+.pic-editor-panel .editor-segments > button.has-changes,
+.pic-editor-panel .editor-segments > button.has-changes:hover {
+  background-image: radial-gradient(circle closest-side, currentColor 80%, transparent);
+  background-size: 5px 5px;
+  background-position: 94% 50%;
+  background-repeat: no-repeat;
+}
+
+/* Headings in a tab */
+.pic-editor-panel .tools-group-heading { min-height: 32px; }
+.pic-editor-panel .tools-group-title { font-size: 14px; font-weight: 600; }
+.pic-editor-panel .tools-group-heading button.editor-pick-button {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+/* Marks and resets in the text colour: a gold accent would read as Auto. */
+.pic-editor-panel .tools-pages label.editor-change-dot,
+.pic-editor-panel .tools-pages button.editor-link-button { color: @theme_fg_color; }
 
 /* Words and numbers */
 .pic-editor-panel .tools-caption { font-size: 12px; }
@@ -121,6 +144,14 @@
 .pic-editor-panel scale.neutral-slider:focus-visible > trough > slider,
 .pic-editor-panel scale.neutral-slider.has-wheel > trough > slider {
   box-shadow: 0 0 0 2px @window_bg_color, 0 0 0 4px @accent_bg_color;
+}
+.pic-editor-panel scale.neutral-slider.from-zero > trough > highlight {
+  min-height: 4px;
+  background-color: @theme_fg_color;
+  background-image: none;
+  border: none;
+  border-radius: 2px;
+  box-shadow: none;
 }
 .pic-editor-panel scale.auto-strength > trough > highlight {
   min-height: 4px;

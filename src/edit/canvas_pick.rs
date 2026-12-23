@@ -41,16 +41,19 @@ impl ActivePicker {
     }
 }
 
-/// A button that starts picking; see [`CanvasPick::connect`].
-fn pick_button(label: &str, tooltip: &str) -> gtk::ToggleButton {
+const PICK: &str = "Pick";
+
+/// A button that starts picking; see [`CanvasPick::connect`]. It stands in a
+/// heading and says only "Pick"; `name` is for assistive technology.
+fn pick_button(name: &str, tooltip: &str) -> gtk::ToggleButton {
     let button = gtk::ToggleButton::new();
     editor_neutral_button(&button);
     button.add_css_class("editor-pick-button");
     button.set_tooltip_text(Some(tooltip));
+    button.update_property(&[gtk::accessible::Property::Label(name)]);
     let icon = gtk::Image::from_icon_name("color-select-symbolic");
     icon.set_pixel_size(16);
-    let label = gtk::Label::new(Some(label));
-    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    let label = gtk::Label::new(Some(PICK));
     let face = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     face.set_halign(gtk::Align::Center);
     face.append(&icon);
@@ -131,22 +134,15 @@ impl CanvasPick {
 
     /// While `button` (from [`pick_button`]) is on, `picked` gets the pointer
     /// over the photo. Turning one button on turns the last one off, and so do
-    /// a right-click on the photo, another tab, a closed section and a closed editor. The button says
-    /// `idle` or `picking`.
-    fn connect(
-        &self,
-        button: &gtk::ToggleButton,
-        idle: &'static str,
-        picking: &'static str,
-        picked: impl Fn(PickPoint) + 'static,
-    ) {
+    /// a right-click on the photo, another tab or screen and a closed editor.
+    fn connect(&self, button: &gtk::ToggleButton, picked: impl Fn(PickPoint) + 'static) {
         let picked: Rc<dyn Fn(PickPoint)> = Rc::new(picked);
         let pick = self.clone();
         button.connect_toggled(move |button| {
             let on = button.is_active();
             let label = button.child().and_then(|face| face.last_child());
             if let Some(label) = label.and_downcast::<gtk::Label>() {
-                label.set_text(if on { picking } else { idle });
+                label.set_text(if on { "Picking" } else { PICK });
             }
             let next = on.then(|| ActivePicker {
                 button: button.clone(),
@@ -159,8 +155,7 @@ impl CanvasPick {
             }
             pick.picker.replace(next);
             pick.loupe.move_to(None);
-            pick.stage
-                .set_cursor_from_name(on.then_some("crosshair"));
+            pick.stage.set_cursor_from_name(on.then_some("crosshair"));
             if let Some(other) = other {
                 other.button.set_active(false);
             }

@@ -1,11 +1,9 @@
 // Editor fragment included by editor.rs: the white balance picker at the top
-// of the COLOUR section. It sets Warmth and Tint.
-
-const PICK_WHITE: &str = "Pick white balance";
+// of the Colour tab. It sets Warmth and Tint.
 
 fn white_balance_button() -> gtk::ToggleButton {
     pick_button(
-        PICK_WHITE,
+        "Pick white balance",
         "Click something in the photo that should be grey or white",
     )
 }
@@ -39,5 +37,5 @@ fn connect_white_balance(
             }
         });
     };
-    canvas.connect(button, PICK_WHITE, "Picking white balance", picker);
+    canvas.connect(button, picker);
 }

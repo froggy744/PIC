@@ -1,5 +1,5 @@
-// Editor fragment included by editor.rs: the COLOUR MIXER section of the
-// Tools tab. A colour, chosen from the row or picked from the photo, decides
+// Editor fragment included by editor.rs: the colour mixer on the Colour
+// tab's Adjust screen. A colour, chosen from the row or picked from the photo, decides
 // what the three sliders change.
 
 use super::colour_mixer::{Mix, MixerColour};
@@ -26,8 +26,6 @@ const NEUTRAL_SLIDERS: [MixerSlider; 3] = [
 /// Choosing a tint while its amount is 0 gives it this much, or nothing would
 /// be seen to happen.
 const FIRST_AMOUNT: f32 = 0.4;
-
-const PICK: &str = "Pick from photo";
 
 /// Paint the picked colour's dot and slider tracks (`mixer-of-picked`).
 fn paint_picked(rgb: [f32; 3]) {
@@ -80,19 +78,14 @@ struct MixerControls {
 }
 
 impl MixerControls {
-    /// Build the section at the end of `parent`, with `reset` in its heading.
-    fn new(parent: &gtk::Box, connection: &Rc<RefCell<Connection>>, reset: &SectionReset) -> Self {
-        let content = editor_collapsible_section(
-            parent,
-            connection,
-            "editor-section-mixer",
-            "COLOUR MIXER",
-            Some(reset),
+    /// Build the mixer at the end of `parent`, with `reset` in its heading.
+    fn new(parent: &gtk::Box, reset: &SectionReset) -> Self {
+        let pick = pick_button(
+            "Pick from photo",
+            "Click a colour in the photo to choose it here",
         );
-
-        let pick = pick_button(PICK, "Click a colour in the photo to choose it here");
         pick.add_css_class("mixer-pick");
-        content.append(&pick);
+        let content = tools_group(parent, "Colour mixer", reset, Some(&pick));
 
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.set_homogeneous(true);
@@ -131,12 +124,12 @@ impl MixerControls {
         content.append(&heading);
 
         let build = |table: &[MixerSlider]| {
-            let sliders = gtk::Box::new(gtk::Orientation::Vertical, 8);
+            let sliders = gtk::Box::new(gtk::Orientation::Vertical, 4);
             content.append(&sliders);
             let scales: Vec<_> = table
                 .iter()
                 .map(|(label, class, min, _)| {
-                    let scale = add_slider(&sliders, label, *min, 1.0, 0.02, 2);
+                    let scale = tools_row(&sliders, label, *min, 1.0, 0.02);
                     scale.add_css_class(class);
                     scale.downgrade()
                 })
@@ -305,7 +298,7 @@ impl MixerControls {
 
         let pick = self.pick.upgrade().expect("built with the section");
         let (loupe, proxy) = (canvas.loupe.clone(), proxy.clone());
-        canvas.connect(&pick, PICK, "Picking from photo", move |point| {
+        canvas.connect(&pick, move |point| {
             let (loupe, choose) = (loupe.clone(), choose.clone());
             proxy.colour_at(PickStage::Mixer, point.at, move |rgb| {
                 let colour = MixerColour::of(rgb);

@@ -6,7 +6,7 @@ This page preserves the earlier V1 captures in `screenshots-V1/` and the [OS tes
 
 ## Coming in v1.0.9
 
-![PIC editor: Colour Grading with the Y shape on the wheel, the edited photo beside the original](v1.09/colour-grading.jpg)
+![PIC editor: Colour Grading with the Split shape on the wheel, the edited photo beside the original](v1.09/colour-grading.jpg)
 
 The other v1.0.9 screenshots are in [`v1.09/`](v1.09/) and in the [draft release notes](../docs/releases/v1.0.9.md).
 

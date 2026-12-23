@@ -144,6 +144,7 @@ impl ToolsTabs {
 
         let stack = gtk::Stack::new();
         // A short tab does not scroll because another one is long.
+        stack.add_css_class("tools-pages");
         stack.set_vhomogeneous(false);
         stack.set_hhomogeneous(false);
         let pages = ToolsTab::ALL.map(|tab| {
@@ -296,9 +297,39 @@ fn editor_segments(names: &[&str]) -> (gtk::Box, Vec<gtk::ToggleButton>) {
     (row, buttons)
 }
 
+/// Let `choices` show the pages `names` of `views`. The open one is saved under
+/// `setting`; `shown` also hears of a change.
+fn connect_views(
+    views: &gtk::Stack,
+    choices: &[gtk::ToggleButton],
+    names: [&'static str; 2],
+    connection: &Rc<RefCell<Connection>>,
+    setting: &'static str,
+    shown: impl Fn(&str) + Clone + 'static,
+) {
+    let saved = panel_setting(connection, setting);
+    let open = usize::from(saved.as_deref() == Some(names[1]));
+    choices[open].set_active(true);
+    views.set_visible_child_name(names[open]);
+    for (button, name) in choices.iter().zip(names) {
+        let (views, connection) = (views.downgrade(), connection.clone());
+        let shown = shown.clone();
+        button.connect_toggled(move |button| {
+            if !button.is_active() {
+                return;
+            }
+            if let Some(views) = views.upgrade() {
+                views.set_visible_child_name(name);
+            }
+            shown(name);
+            save_panel_setting(&connection, setting, name);
+        });
+    }
+}
+
 /// A slider's value in a label, dim while it is 0.
-fn show_light_value(label: &gtk::Label, scale: &gtk::Scale) {
-    let text = slider_value_text(2, true);
+fn show_tools_value(label: &gtk::Label, scale: &gtk::Scale) {
+    let text = slider_value_text(2, scale.adjustment().lower() < 0.0);
     let show = move |label: &gtk::Label, value: f64| {
         let text = text(value);
         if text.contains(|c: char| ('1'..='9').contains(&c)) {
@@ -314,29 +345,27 @@ fn show_light_value(label: &gtk::Label, scale: &gtk::Scale) {
 }
 
 /// One slider in a row: its name, the slider, its value.
-fn light_row(parent: &gtk::Box, adjustment: &Adjustment) -> gtk::Scale {
+fn tools_row(parent: &gtk::Box, label: &str, min: f64, max: f64, step: f64) -> gtk::Scale {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.add_css_class("edit-adjustment-row");
     row.add_css_class("tools-row");
-    let name = gtk::Label::new(Some(adjustment.label));
+    let name = gtk::Label::new(Some(label));
     name.set_xalign(0.0);
     name.set_size_request(76, -1);
-    let scale = gtk::Scale::with_range(
-        gtk::Orientation::Horizontal,
-        adjustment.min,
-        adjustment.max,
-        adjustment.step,
-    );
+    let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, min, max, step);
     scale.set_draw_value(false);
     scale.set_hexpand(true);
     scale.add_css_class("edit-adjustment-scale");
     scale.add_css_class("neutral-slider");
+    if min >= 0.0 {
+        scale.add_css_class("from-zero");
+    }
     scale.update_relation(&[gtk::accessible::Relation::LabelledBy(&[name.upcast_ref()])]);
     let value = gtk::Label::new(None);
     value.set_xalign(1.0);
     value.set_size_request(40, -1);
     value.add_css_class("tools-value");
-    show_light_value(&value, &scale);
+    show_tools_value(&value, &scale);
     row.append(&name);
     row.append(&scale);
     row.append(&value);
@@ -488,7 +517,7 @@ impl LightPanel {
             name.add_css_class("fader-name");
             let value = gtk::Label::new(None);
             value.add_css_class("fader-value");
-            show_light_value(&value, &scale);
+            show_tools_value(&value, &scale);
             let chosen = gtk::Label::new(None);
             chosen.add_css_class("fader-auto");
             chosen.add_css_class("editor-auto");
@@ -520,7 +549,14 @@ impl LightPanel {
 
         for key in LIGHT_ROWS {
             let adjustment = by_key(key).expect("a Light slider");
-            sliders.push((adjustment, light_row(page, adjustment)));
+            let Adjustment {
+                label,
+                min,
+                max,
+                step,
+                ..
+            } = *adjustment;
+            sliders.push((adjustment, tools_row(page, label, min, max, step)));
         }
 
         let detail_note = gtk::Label::new(None);
@@ -531,28 +567,21 @@ impl LightPanel {
         detail_note.set_tooltip_text(Some("What RAW Auto chose for this photo"));
         detail.append(&detail_note);
 
-        let saved = panel_setting(connection, LIGHT_VIEW_SETTING);
-        let view = if saved.as_deref() == Some("curve") {
-            1
-        } else {
-            0
-        };
-        choices[view].set_active(true);
-        views.set_visible_child_name(["faders", "curve"][view]);
-        for (button, name) in choices.iter().zip(["faders", "curve"]) {
-            let (views, legend) = (views.downgrade(), legend.downgrade());
-            let (connection, auto) = (connection.clone(), auto.clone());
-            button.connect_toggled(move |button| {
-                if !button.is_active() {
-                    return;
+        connect_views(
+            &views,
+            &choices,
+            ["faders", "curve"],
+            connection,
+            LIGHT_VIEW_SETTING,
+            {
+                let (legend, auto) = (legend.downgrade(), auto.clone());
+                move |view| {
+                    if let Some(legend) = legend.upgrade() {
+                        legend.set_visible(auto.get().is_some() && view == "faders");
+                    }
                 }
-                if let (Some(views), Some(legend)) = (views.upgrade(), legend.upgrade()) {
-                    views.set_visible_child_name(name);
-                    legend.set_visible(auto.get().is_some() && name == "faders");
-                }
-                save_panel_setting(&connection, LIGHT_VIEW_SETTING, name);
-            });
-        }
+            },
+        );
         Self {
             strength,
             auto_row,

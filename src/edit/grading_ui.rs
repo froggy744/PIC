@@ -1,5 +1,5 @@
-// Editor fragment included by editor.rs: the COLOUR GRADING section of the
-// Tools tab. A shape on the wheel gives the shadows, midtones and highlights
+// Editor fragment included by editor.rs: the colour grading, the Colour
+// tab's Grading screen. A shape on the wheel gives the shadows, midtones and highlights
 // colours that go together; dragging one of its dots turns the whole shape.
 
 use super::colour_grading::{full_colour, ColourGrading, Harmony, Tint};
@@ -8,22 +8,22 @@ use super::colour_grading::{full_colour, ColourGrading, Harmony, Tint};
 fn harmony_text(harmony: Harmony) -> (&'static str, &'static str, &'static str) {
     match harmony {
         Harmony::Analogous => (
-            "3",
+            "Near",
             "Neighbouring colours",
             "Three neighbouring colours: calm and natural.",
         ),
         Harmony::SplitComplementary => (
-            "Y",
+            "Split",
             "Split complementary",
             "Shadows opposite midtones and highlights: the film look.",
         ),
         Harmony::Single => (
-            "Line",
+            "One",
             "One colour",
             "One colour, strongest in the highlights.",
         ),
         Harmony::Triad => (
-            "Tri",
+            "Triad",
             "Triad",
             "Three colours evenly spread: bold, so keep it weak.",
         ),
@@ -104,15 +104,10 @@ struct GradingControls {
 }
 
 impl GradingControls {
-    /// Build the section at the end of `parent`, with `reset` in its heading.
-    fn new(parent: &gtk::Box, connection: &Rc<RefCell<Connection>>, reset: &SectionReset) -> Self {
-        let content = editor_collapsible_section(
-            parent,
-            connection,
-            "editor-section-grading",
-            "COLOUR GRADING",
-            Some(reset),
-        );
+    /// Build the grading at the end of `parent`, with `reset` in its heading.
+    fn new(parent: &gtk::Box, reset: &SectionReset) -> Self {
+        let content = tools_group(parent, "Shape", reset, None);
+        content.set_spacing(8);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         row.set_homogeneous(true);
         content.append(&row);
@@ -205,11 +200,11 @@ impl GradingControls {
         }
         content.append(&key);
 
-        let sliders = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let sliders = gtk::Box::new(gtk::Orientation::Vertical, 4);
         sliders.set_margin_top(8);
         content.append(&sliders);
-        let strength = add_slider(&sliders, "Strength", 0.0, 1.0, 0.01, 2);
-        let balance = add_slider(&sliders, "Balance", -1.0, 1.0, 0.02, 2);
+        let strength = tools_row(&sliders, "Strength", 0.0, 1.0, 0.01);
+        let balance = tools_row(&sliders, "Balance", -1.0, 1.0, 0.02);
         fill_from_middle(&balance);
         Self {
             shown,

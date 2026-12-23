@@ -10,6 +10,10 @@ Contact sheet (owner feature request): a photographer's contact sheet of the sel
 
 State: saved for later (owner, 2026-12-14), not started. Open decisions: (1) entry point: a "Contact Sheet…" Info bar button beside Print (proposed), a layout inside the Print dialog, or another menu; (2) output: Print/PDF only, or also save pages as JPEG/PNG through the collage export encoder; (3) the caption fields. About half a day to a day.
 
+### RAW Auto shown in Tools (2026-12-23, owner request)
+
+RAW Auto leaves the sliders at zero, so Tools gave no sign that it was on, while Reset adjustments removed it. LIGHT now starts with its strength (the same value as Auto strength in Filters) and a read-only line with what it chose (`controls.rs`, `ToolsRawAuto`); both show only while the edit has an area tone. The chosen values are not slider values: they act by area.
+
 ### 102-106 · Edit > Filters: styles, tiles, looks and stages (2026-12-23)
 
 Review round of 2026-12-23, scoped by the owner to Edit > Filters; the owner asked for all five.

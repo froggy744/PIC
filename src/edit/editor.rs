@@ -1604,6 +1604,7 @@ pub fn build(
         |recipe| recipe.curves = Default::default(),
     );
     let mut mixer = None;
+    let mut tools_auto = None;
     for (section, reset) in Section::ALL.into_iter().zip(&section_resets) {
         if section != Section::ALL[0] {
             editor_section_divider(&tools_box);
@@ -1618,6 +1619,9 @@ pub fn build(
             section.heading(),
             Some(reset),
         );
+        if section == Section::Light {
+            tools_auto = Some(ToolsRawAuto::new(&content));
+        }
         if section == Section::Colour {
             content.append(&white_balance);
         }
@@ -1663,6 +1667,7 @@ pub fn build(
         filter_amount,
         auto_strength,
         auto_strength_row,
+        tools_auto: tools_auto.expect("built in LIGHT"),
         looks,
     });
     controls.sync(&session.borrow().recipe);
@@ -1679,6 +1684,7 @@ pub fn build(
     let filters_wheel = PanelWheel::install(&filters_scroll);
     filters_wheel.add(&controls.filter_amount);
     filters_wheel.add(&controls.auto_strength);
+    tools_wheel.add(&controls.tools_auto.strength);
 
     let active_rotation_for_queue = active_rotation.clone();
     // The last finished CPU frame of the edit, so leaving the original does
@@ -2465,19 +2471,31 @@ pub fn build(
         100.0,
         |recipe, percentage| recipe.filter_amount = (percentage / 100.0).clamp(0.0, 1.0),
     );
-    connect_scale(
-        &controls.auto_strength,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-        100.0,
-        |recipe, percentage| {
-            if let Some(area) = recipe.area_tone.as_mut() {
-                area.strength = (percentage / 100.0).clamp(0.0, 1.0);
+    // The strength is in Filters and in Tools: each moves the other.
+    let strengths = [&controls.auto_strength, &controls.tools_auto.strength];
+    for (scale, other) in [(strengths[0], strengths[1]), (strengths[1], strengths[0])] {
+        connect_scale(
+            scale,
+            session.clone(),
+            syncing.clone(),
+            queue_preview.clone(),
+            update_history_buttons.clone(),
+            100.0,
+            |recipe, percentage| {
+                if let Some(area) = recipe.area_tone.as_mut() {
+                    area.strength = (percentage / 100.0).clamp(0.0, 1.0);
+                }
+            },
+        );
+        let (other, syncing) = (other.downgrade(), syncing.clone());
+        scale.connect_value_changed(move |scale| {
+            if let Some(other) = other.upgrade().filter(|_| !syncing.get()) {
+                syncing.set(true);
+                other.set_value(scale.value());
+                syncing.set(false);
             }
-        },
-    );
+        });
+    }
 
     connect_toggle(
         &controls.auto_contrast,
@@ -6050,26 +6068,46 @@ mod panel_tests {
         parent.present();
         settle_gtk();
         let widgets = descendants(&editor.root);
-        let label = widgets
-            .iter()
-            .filter_map(|widget| widget.clone().downcast::<gtk::Label>().ok())
-            .find(|label| label.text() == "Auto strength")
-            .unwrap();
-        let row = std::iter::successors(label.parent(), |widget| widget.parent())
-            .find(|widget| {
-                descendants(widget)
-                    .iter()
-                    .any(|child| child.is::<gtk::Scale>())
+        // Its slider and the row around it, which is what hides.
+        let strength = |name: &str| {
+            let label = widgets
+                .iter()
+                .filter_map(|widget| widget.clone().downcast::<gtk::Label>().ok())
+                .find(|label| label.text() == name)
+                .unwrap();
+            std::iter::successors(label.parent(), |widget| widget.parent())
+                .find_map(|row| {
+                    let scale = descendants(&row)
+                        .into_iter()
+                        .find_map(|child| child.downcast::<gtk::Scale>().ok())?;
+                    Some((scale, row))
+                })
+                .unwrap()
+        };
+        let (in_filters, in_tools) = (strength("Auto strength"), strength("RAW Auto"));
+        let shown = || {
+            [&in_filters, &in_tools]
+                .map(|(_, row)| row.get_visible() && row.parent().unwrap().get_visible())
+        };
+        let values = || [&in_filters, &in_tools].map(|(scale, _)| scale.value().round());
+        assert_eq!(shown(), [true, true]);
+        assert_eq!(values(), [60.0, 60.0]);
+        in_tools.0.set_value(30.0);
+        assert_eq!(values(), [30.0, 30.0], "Filters follows Tools");
+        in_filters.0.set_value(80.0);
+        assert_eq!(values(), [80.0, 80.0], "Tools follows Filters");
+        for before in [30.0, 60.0] {
+            editor.undo_button().emit_clicked();
+            settle_gtk();
+            assert_eq!(values(), [before, before], "one Undo step each");
+        }
+        assert!(widgets.iter().any(|widget| {
+            widget.downcast_ref::<gtk::Label>().is_some_and(|label| {
+                label.text()
+                    == "At 100%: Exposure +0.4 EV, Shadows +1.2 EV, Highlights \u{2212}1.3 EV, \
+                        Black point 3%, Detail +12%"
             })
-            .unwrap();
-        let strength = descendants(&row)
-            .into_iter()
-            .find_map(|widget| widget.downcast::<gtk::Scale>().ok())
-            .unwrap();
-        // The row around the slider is what hides.
-        let shown = || row.get_visible() && row.parent().unwrap().get_visible();
-        assert!(shown());
-        assert_eq!(strength.value().round(), 60.0);
+        }));
         widgets
             .iter()
             .filter_map(|widget| widget.clone().downcast::<gtk::Button>().ok())
@@ -6077,7 +6115,7 @@ mod panel_tests {
             .unwrap()
             .emit_clicked();
         settle_gtk();
-        assert!(!shown());
+        assert_eq!(shown(), [false, false]);
     }
 
     #[test]

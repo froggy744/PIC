@@ -13,6 +13,8 @@ struct Controls {
     /// RAW Auto's strength; its row shows only while the edit has one.
     auto_strength: gtk::Scale,
     auto_strength_row: gtk::Box,
+    /// The same strength in Tools, with what RAW Auto chose.
+    tools_auto: ToolsRawAuto,
     looks: Vec<(Look, gtk::ToggleButton)>,
 }
 
@@ -42,10 +44,75 @@ impl Controls {
             self.auto_strength
                 .set_value(f64::from(area.strength) * 100.0);
         }
+        self.tools_auto.sync(recipe.area_tone.as_ref());
         for (look, button) in &self.looks {
             button.set_active(look.is_on(recipe));
         }
     }
+}
+
+/// RAW Auto at the top of LIGHT, only while the edit has one: it works by
+/// area, so the sliders below cannot show it.
+struct ToolsRawAuto {
+    row: gtk::Box,
+    strength: gtk::Scale,
+    chosen: gtk::Label,
+}
+
+impl ToolsRawAuto {
+    fn new(parent: &gtk::Box) -> Self {
+        let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let (strength, _) = editor_slider_column(&row, "RAW Auto", (0.0, 100.0, 1.0), 100.0, |n| {
+            format!("{n:.0}%")
+        });
+        strength.set_digits(0);
+        strength.set_tooltip_text(Some("RAW Auto strength"));
+        let chosen = gtk::Label::new(None);
+        chosen.set_xalign(0.0);
+        chosen.set_wrap(true);
+        chosen.add_css_class("dim-label");
+        chosen.add_css_class("caption");
+        chosen.set_tooltip_text(Some(
+            "What RAW Auto chose for this photo. It works by area, so these are not slider values",
+        ));
+        row.append(&chosen);
+        row.set_margin_bottom(8);
+        parent.append(&row);
+        Self {
+            row,
+            strength,
+            chosen,
+        }
+    }
+
+    fn sync(&self, area: Option<&crate::develop::AreaTone>) {
+        self.row.set_visible(area.is_some());
+        if let Some(area) = area {
+            self.strength.set_value(f64::from(area.strength) * 100.0);
+            self.chosen.set_text(&raw_auto_choice(area));
+        }
+    }
+}
+
+/// What RAW Auto chose, at full strength.
+fn raw_auto_choice(area: &crate::develop::AreaTone) -> String {
+    // No "-0.0", and a real minus sign.
+    let ev = |value: f32| {
+        let tenths = (value * 10.0).round() / 10.0;
+        if tenths == 0.0 {
+            "0".to_owned()
+        } else {
+            format!("{tenths:+.1}").replace('-', "\u{2212}")
+        }
+    };
+    format!(
+        "At 100%: Exposure {} EV, Shadows {} EV, Highlights {} EV, Black point {:.0}%, Detail +{:.0}%",
+        ev(area.exposure),
+        ev(area.shadows),
+        ev(-area.highlights),
+        area.black * 100.0,
+        area.detail * 100.0,
+    )
 }
 
 fn add_slider(

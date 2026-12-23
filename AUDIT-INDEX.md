@@ -219,7 +219,7 @@
 | `draw_ui.rs` | 1125 | Drawing tools panel UI. |
 | `text_ui.rs` | 931 | Text layer panel UI (position grid, fonts). |
 | `auto_develop.rs` | 668 | Auto-correct: region analysis, challenge scoring, auto plan. |
-| `controls.rs` | 426 | Tools and Filters controls (`Controls::sync`) and slider wiring. |
+| `controls.rs` | 426 | Tools and Filters controls (`Controls::sync`), RAW Auto's row in LIGHT (`ToolsRawAuto`) and slider wiring. |
 | `export_benchmark.rs` | 658 | `PIC_EXPORT_BENCH_ALBUM` resize-method benchmark (debug builds). |
 | `preview.rs` | 574 | Preview base caching for the editor. |
 | `zoom.rs` | 304 | Zoom fit/1:1 math for the canvas. |

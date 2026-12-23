@@ -22,6 +22,7 @@ use std::sync::Mutex;
 
 use anyhow::{ensure, Result};
 use rayon::prelude::*;
+use rusqlite::Connection;
 
 use crate::db::Photo;
 
@@ -91,22 +92,113 @@ struct Entry {
     state: FileState,
 }
 
+/// What [`retain`] found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    /// The photos with one picture, a set for each picture (two or more).
+    pub sets: Vec<Vec<i64>>,
+    /// How many photos could not be checked (offline or unreadable).
+    pub unchecked: usize,
+}
+
 /// Keep only the photos whose picture is in another file among `photos` too.
-/// Returns how many photos could not be checked (offline or unreadable).
 /// Reads files: call it off the GTK thread.
-pub fn retain(photos: &mut Vec<Photo>) -> usize {
+pub fn retain(photos: &mut Vec<Photo>) -> Found {
     let unchecked = AtomicUsize::new(0);
     let copies = crate::background_compute::run(|| copies(photos, &unchecked));
+    let sets = copies
+        .iter()
+        .map(|set| set.iter().map(|index| photos[*index].id).collect())
+        .collect();
+    let copies = copies.into_iter().flatten().collect::<HashSet<_>>();
     let mut index = 0;
     photos.retain(|_| {
         index += 1;
         copies.contains(&(index - 1))
     });
-    unchecked.into_inner()
+    Found {
+        sets,
+        unchecked: unchecked.into_inner(),
+    }
 }
 
-/// The positions in `photos` that have a copy.
-fn copies(photos: &[Photo], unchecked: &AtomicUsize) -> HashSet<usize> {
+/// One file of a set, in the order [`rank`] gives them: the best to keep
+/// first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Copy {
+    pub id: i64,
+    /// Holds something the best one does not: its own edits, or a place in
+    /// another album. Never an extra copy.
+    pub own_work: bool,
+}
+
+/// `sets` with the copy to keep first: the one the photographer worked with
+/// (edited, a favourite, rated, in an album), otherwise the oldest file.
+pub fn rank(
+    connection: &Connection,
+    photos: &[Photo],
+    sets: &[Vec<i64>],
+) -> Result<Vec<Vec<Copy>>> {
+    let mut albums = HashMap::<i64, HashSet<i64>>::new();
+    let mut statement = connection.prepare("SELECT photo_id, album_id FROM album_photos")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        albums.entry(row.get(0)?).or_default().insert(row.get(1)?);
+    }
+    let none = HashSet::new();
+    let albums = |id: i64| albums.get(&id).unwrap_or(&none);
+    let by_id = photos
+        .iter()
+        .map(|photo| (photo.id, photo))
+        .collect::<HashMap<_, _>>();
+    let edited = |photo: &Photo| {
+        crate::edit::export_batch::recipe_is_edited(&photo.edit_recipe, &photo.path)
+    };
+    Ok(sets
+        .iter()
+        .map(|set| {
+            let mut set = set
+                .iter()
+                .filter_map(|id| by_id.get(id).copied())
+                .collect::<Vec<_>>();
+            set.sort_by_key(|photo| {
+                (
+                    std::cmp::Reverse((
+                        edited(photo),
+                        photo.favorite,
+                        photo.rating,
+                        albums(photo.id).len(),
+                    )),
+                    photo.mtime.unwrap_or(i64::MAX),
+                    // `a.jpg` before `a-2.jpg`.
+                    photo.path.len(),
+                    &photo.path,
+                )
+            });
+            let kept = set.first().map_or(&none, |photo| albums(photo.id));
+            set.iter()
+                .map(|photo| Copy {
+                    id: photo.id,
+                    own_work: edited(photo) || !albums(photo.id).is_subset(kept),
+                })
+                .collect()
+        })
+        .collect())
+}
+
+/// The copies that can go while every set keeps at least one file that is
+/// still `there`: a photo removed since the search must not count as the one
+/// that stays.
+pub fn extras(sets: &[Vec<Copy>], there: impl Fn(i64) -> bool) -> Vec<i64> {
+    sets.iter()
+        .flat_map(|set| set.iter().filter(|copy| there(copy.id)).skip(1))
+        .filter(|copy| !copy.own_work)
+        .map(|copy| copy.id)
+        .collect()
+}
+
+/// The positions in `photos` that have a copy, a set for each picture.
+fn copies(photos: &[Photo], unchecked: &AtomicUsize) -> Vec<Vec<usize>> {
     // Cheapest question first, so nearly every file is ruled out unread: only
     // files of one size, or JPEGs of one shot at one pixel size, can match.
     let reachable = photos.iter().enumerate().filter(|(_, photo)| {
@@ -126,8 +218,11 @@ fn copies(photos: &[Photo], unchecked: &AtomicUsize) -> HashSet<usize> {
         let pixels = (photo.width?, photo.height?);
         is_jpeg(photo).then_some(((shared(photo), shot, pixels), *index))
     }));
-    let mut candidates = same_size;
-    candidates.extend(same_shot);
+    let mut candidates = same_size
+        .into_iter()
+        .chain(same_shot)
+        .flatten()
+        .collect::<Vec<_>>();
     candidates.sort_unstable();
     candidates.dedup();
     let entries = candidates
@@ -156,23 +251,27 @@ fn copies(photos: &[Photo], unchecked: &AtomicUsize) -> HashSet<usize> {
         .filter_map(|(entry, once)| once.then_some(entry))
         .collect();
     let sampled = matching(entries, unchecked, sample_hash);
-    matching(sampled, unchecked, content_hash)
-        .into_iter()
-        .map(|entry| entry.index)
-        .collect()
+    matching(
+        sampled.into_iter().flatten().collect(),
+        unchecked,
+        content_hash,
+    )
+    .into_iter()
+    .map(|set| set.into_iter().map(|entry| entry.index).collect())
+    .collect()
 }
 
 fn is_jpeg(photo: &Photo) -> bool {
     crate::image_format::uses(&photo.path, crate::image_format::DecoderKind::TurboJpeg)
 }
 
-/// The entries that share their `hash` with another one of the same kind. A
+/// The sets of entries of one kind that share their `hash`. A
 /// file that cannot be read matches nothing and is counted.
 fn matching(
     entries: Vec<Entry>,
     unchecked: &AtomicUsize,
     hash: impl Fn(&Entry) -> Result<blake3::Hash> + Sync,
-) -> Vec<Entry> {
+) -> Vec<Vec<Entry>> {
     let keys = entries
         .par_iter()
         .map(|entry| match hash(entry) {
@@ -186,31 +285,22 @@ fn matching(
             }
         })
         .collect::<Vec<_>>();
-    let keep = groups(
+    groups(
         keys.into_iter()
-            .enumerate()
-            .filter_map(|(position, key)| Some((key?, position))),
+            .zip(entries)
+            .filter_map(|(key, entry)| Some((key?, entry))),
     )
-    .into_iter()
-    .collect::<HashSet<_>>();
-    entries
-        .into_iter()
-        .enumerate()
-        .filter(|(position, _)| keep.contains(position))
-        .map(|(_, entry)| entry)
-        .collect()
 }
 
-/// The items whose key occurs more than once.
-fn groups<K: Eq + Hash>(items: impl Iterator<Item = (K, usize)>) -> Vec<usize> {
-    let mut by_key = HashMap::<K, Vec<usize>>::new();
+/// The items whose key occurs more than once, by key.
+fn groups<K: Eq + Hash, T>(items: impl Iterator<Item = (K, T)>) -> Vec<Vec<T>> {
+    let mut by_key = HashMap::<K, Vec<T>>::new();
     for (key, item) in items {
         by_key.entry(key).or_default().push(item);
     }
     by_key
         .into_values()
         .filter(|items| items.len() > 1)
-        .flatten()
         .collect()
 }
 
@@ -335,13 +425,60 @@ mod tests {
         })
         .to_vec();
         // Only the file that is gone could not be checked.
-        assert_eq!(retain(&mut photos), 1);
+        for (photo, id) in photos.iter_mut().zip(1..) {
+            photo.id = id;
+        }
+        let found = retain(&mut photos);
+        assert_eq!((found.sets, found.unchecked), (vec![vec![1, 2]], 1));
         let names = photos
             .iter()
             .map(|photo| crate::source::filename(&photo.path))
             .collect::<Vec<_>>();
         std::fs::remove_dir_all(&folder).unwrap();
         assert_eq!(names, ["a.png", "copy of a.png"]);
+    }
+
+    #[test]
+    fn extra_copies_leave_the_one_worked_with_and_never_the_last() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE album_photos (album_id INTEGER, photo_id INTEGER);
+                 INSERT INTO album_photos VALUES (1, 5), (1, 6), (2, 6), (3, 7);",
+            )
+            .unwrap();
+        let photo = |id, path: &str, mtime| Photo {
+            id,
+            path: path.into(),
+            mtime: Some(mtime),
+            ..Default::default()
+        };
+        let mut photos = vec![
+            // The oldest stays, then the shortest name.
+            photo(1, "/a-2.jpg", 20),
+            photo(2, "/a-3.jpg", 10),
+            photo(3, "/a.jpg", 10),
+            // The rated one stays though it is newer.
+            photo(4, "/b.jpg", 10),
+            photo(5, "/b-2.jpg", 20),
+            // Album 3 has only the second one: that one stays as well.
+            photo(6, "/c.jpg", 10),
+            photo(7, "/c-2.jpg", 20),
+            // Both edited: two pieces of work.
+            photo(8, "/d.jpg", 10),
+            photo(9, "/d-2.jpg", 20),
+        ];
+        photos[4].rating = 3;
+        let mut recipe = crate::edit::EditRecipe::default();
+        recipe.exposure = 1.0;
+        for index in [7, 8] {
+            photos[index].edit_recipe = recipe.encode();
+        }
+        let sets = [vec![1, 2, 3], vec![4, 5], vec![6, 7], vec![8, 9]];
+        let sets = rank(&connection, &photos, &sets).unwrap();
+        assert_eq!(extras(&sets, |_| true), [2, 1, 4]);
+        // The file to keep was deleted meanwhile: the next one stays.
+        assert_eq!(extras(&sets, |id| id != 3 && id != 5), [1]);
     }
 
     #[test]

@@ -2210,7 +2210,28 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let gallery = gallery.clone();
         // Each kind keeps its own scroll position for the session.
         let scrolled = Rc::new(RefCell::new(std::collections::HashMap::<db::HistoryKind, f64>::new()));
-        photo_page.append(&result_heading::build());
+        photo_page.append(&result_heading::build({
+            let gallery = gallery.clone();
+            move |sets| {
+                // As the grid is now: a copy trashed or edited since the
+                // search is neither the one that stays nor an extra.
+                let shown = gallery
+                    .photo_objects()
+                    .into_iter()
+                    .map(|photo| (photo.id(), photo))
+                    .collect::<std::collections::HashMap<_, _>>();
+                let mut extras =
+                    crate::duplicate_files::extras(sets, |id| shown.contains_key(&id));
+                extras.retain(|id| {
+                    let photo = &shown[id];
+                    !crate::edit::export_batch::recipe_is_edited(
+                        &photo.edit_recipe(),
+                        &photo.path(),
+                    )
+                });
+                gallery.set_selected_photo_ids(&extras);
+            }
+        }));
         photo_page.append(&history_switch::build(Rc::new(move |kind: db::HistoryKind| {
             let previous = db::HistoryKind::from_key(
                 &db::setting(&connection.borrow(), db::browse_scope::HISTORY_KIND_SETTING)

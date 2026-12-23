@@ -4,9 +4,12 @@
 //! itself.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk4 as gtk;
+
+use crate::duplicate_files::{extras, Copy};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum ResultHeading {
@@ -16,6 +19,8 @@ pub(super) enum ResultHeading {
     LookingForDuplicates,
     Duplicates {
         copies: usize,
+        /// The copies of each picture, the one to keep first.
+        sets: Vec<Vec<Copy>>,
         unchecked: usize,
     },
     LookingForSimilar,
@@ -42,6 +47,8 @@ struct Content {
     /// A quieter line below: what to do, or what could not be checked.
     note: Option<String>,
     looking: bool,
+    /// Copies Select Extra Copies would select; no button without any.
+    extras: usize,
 }
 
 struct Heading {
@@ -50,13 +57,18 @@ struct Heading {
     title: gtk::Label,
     facts: gtk::Box,
     note: gtk::Label,
+    select: gtk::Button,
+    /// What the button chooses from.
+    sets: Rc<RefCell<Vec<Vec<Copy>>>>,
 }
 
 thread_local! {
     static HEADING: RefCell<Option<Heading>> = const { RefCell::new(None) };
 }
 
-pub(super) fn build() -> gtk::Widget {
+/// Build the heading. `select` gets the sets of copies when the user asks
+/// for the extra ones.
+pub(super) fn build(select: impl Fn(&[Vec<Copy>]) + 'static) -> gtk::Widget {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     root.add_css_class("result-heading");
     root.set_margin_top(12);
@@ -75,6 +87,18 @@ pub(super) fn build() -> gtk::Widget {
     let facts = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     facts.set_valign(gtk::Align::Center);
     row.append(&facts);
+    let sets = Rc::new(RefCell::new(Vec::new()));
+    let button = gtk::Button::new();
+    button.set_hexpand(true);
+    button.set_halign(gtk::Align::End);
+    button.set_valign(gtk::Align::Center);
+    // Keys keep going to the photos.
+    button.set_focus_on_click(false);
+    button.connect_clicked({
+        let sets = sets.clone();
+        move |_| select(&sets.borrow())
+    });
+    row.append(&button);
     root.append(&row);
 
     let note = gtk::Label::new(None);
@@ -90,6 +114,8 @@ pub(super) fn build() -> gtk::Widget {
             title,
             facts,
             note,
+            select: button,
+            sets,
         }))
     });
     root.upcast()
@@ -117,6 +143,15 @@ pub(super) fn show(heading: &ResultHeading) {
             widgets.facts.append(&label);
         }
         widgets.facts.set_visible(!content.facts.is_empty());
+        widgets.sets.replace(match heading {
+            ResultHeading::Duplicates { sets, .. } => sets.clone(),
+            _ => Vec::new(),
+        });
+        widgets.select.set_visible(content.extras > 0);
+        widgets.select.set_label(&match content.extras {
+            1 => "Select Extra Copy".to_owned(),
+            extras => format!("Select {} Extra Copies", super::format_count(extras)),
+        });
         widgets.note.set_visible(content.note.is_some());
         widgets.note.set_text(&content.note.unwrap_or_default());
     });
@@ -137,7 +172,12 @@ fn content(heading: &ResultHeading) -> Option<Content> {
         ResultHeading::Off => return None,
         ResultHeading::LookingForDuplicates => looking("Looking for duplicates…"),
         ResultHeading::LookingForSimilar => looking("Looking for similar photos…"),
-        ResultHeading::Duplicates { copies, unchecked } => {
+        ResultHeading::Duplicates {
+            copies,
+            sets,
+            unchecked,
+        } => {
+            let extras = extras(sets, |_| true).len();
             let (title, facts, mut note) = if *copies == 0 {
                 (
                     "No duplicates in this view",
@@ -150,8 +190,9 @@ fn content(heading: &ResultHeading) -> Option<Content> {
                 (
                     "Duplicates",
                     vec![counted(*copies, "file", "files")],
-                    "Each file has the same picture as another one. Every copy is shown, so \
-                     keep one of each."
+                    "Each file has the same picture as another one. Selecting the extra copies \
+                     leaves one of each: the one you edited, rated or put in an album, \
+                     otherwise the oldest."
                         .to_owned(),
                 )
             };
@@ -164,6 +205,7 @@ fn content(heading: &ResultHeading) -> Option<Content> {
                 facts,
                 note: Some(note),
                 looking: false,
+                extras,
             }
         }
         ResultHeading::Similar {
@@ -204,6 +246,7 @@ fn content(heading: &ResultHeading) -> Option<Content> {
                 facts,
                 note,
                 looking: false,
+                extras: 0,
             }
         }
     })
@@ -215,10 +258,25 @@ mod tests {
 
     #[test]
     fn duplicates_say_an_empty_result_and_unchecked_photos() {
-        let found =
-            |copies, unchecked| content(&ResultHeading::Duplicates { copies, unchecked }).unwrap();
+        let found = |copies, unchecked| {
+            let copy = |id| Copy {
+                id,
+                own_work: false,
+            };
+            content(&ResultHeading::Duplicates {
+                copies,
+                sets: if copies == 0 {
+                    vec![]
+                } else {
+                    vec![vec![copy(1), copy(2)]]
+                },
+                unchecked,
+            })
+            .unwrap()
+        };
         assert_eq!(content(&ResultHeading::Off), None);
         assert!(found(0, 0).title.starts_with("No duplicates"));
+        assert_eq!((found(0, 0).extras, found(38, 0).extras), (0, 1));
         assert_eq!(found(38, 0).facts, ["38 files"]);
         assert!(!found(38, 0).note.unwrap().contains("checked"));
         assert!(found(0, 7)

@@ -17,6 +17,7 @@ use super::result_heading::ResultHeading;
 use super::{browse_scope, retain_enabled_formats, sort_folder_stream, sort_photos};
 use super::{PhotoSort, SortDirection, SortField};
 use crate::db;
+use crate::duplicate_files::Found;
 use crate::image_format::RawJpegPairMode;
 use crate::sidebar::{self, SidebarFilter};
 
@@ -108,12 +109,12 @@ impl Default for PhotoList {
 /// edited).
 pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) -> Option<PhotoList> {
     let history_switch = request.filter == SidebarFilter::History && request.search_is_empty();
-    let (mut photos, pair_mode, unchecked, history) = if history_switch {
+    let (mut photos, pair_mode, copies, history) = if history_switch {
         // Every kind, counted, then the chosen kind kept.
         let kind = request.scope.history_kind;
         let mut every_kind = request.clone();
         every_kind.scope.history_kind = db::HistoryKind::All;
-        let (mut photos, pair_mode, unchecked) = members(connection, &every_kind)?;
+        let (mut photos, pair_mode, copies) = members(connection, &every_kind)?;
         let collages = photos
             .iter()
             .filter(|photo| photo.is_history_collage())
@@ -129,10 +130,10 @@ pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) ->
             db::HistoryKind::Collages => photos.retain(db::Photo::is_history_collage),
             db::HistoryKind::Photos => photos.retain(|photo| !photo.is_history_collage()),
         }
-        (photos, pair_mode, unchecked, Some(state))
+        (photos, pair_mode, copies, Some(state))
     } else {
-        let (photos, pair_mode, unchecked) = members(connection, request)?;
-        (photos, pair_mode, unchecked, None)
+        let (photos, pair_mode, copies) = members(connection, request)?;
+        (photos, pair_mode, copies, None)
     };
     let stream = request.folder_stream();
     let mut heading = ResultHeading::Off;
@@ -159,7 +160,10 @@ pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) ->
     if request.scope.files_check() == Some(db::FilesChoice::Duplicates) {
         heading = ResultHeading::Duplicates {
             copies: photos.len(),
-            unchecked,
+            // Without a ranking nothing is offered as an extra copy.
+            sets: crate::duplicate_files::rank(connection, &photos, &copies.sets)
+                .unwrap_or_default(),
+            unchecked: copies.unchecked,
         };
     }
     Some(PhotoList {
@@ -290,11 +294,11 @@ pub(super) fn photo_list_has_photos(connection: &Connection, request: &PhotoList
     members(connection, request).is_some_and(|(photos, ..)| !photos.is_empty())
 }
 
-/// The photos, their pairing mode, and how many the Files check could not check.
+/// The photos, their pairing mode, and what the Files check found.
 fn members(
     connection: &Connection,
     request: &PhotoListRequest,
-) -> Option<(Vec<db::Photo>, RawJpegPairMode, usize)> {
+) -> Option<(Vec<db::Photo>, RawJpegPairMode, Found)> {
     let mut photos = collection_photos(connection, request.filter, &request.scope)?;
     if request.favorites_only {
         photos.retain(|photo| photo.favorite);
@@ -310,8 +314,8 @@ fn members(
     if request.search_is_empty() {
         limit_recently_added(connection, request.filter, &mut photos);
     }
-    let unchecked = apply_files_check(&mut photos, &request.scope);
-    Some((photos, pair_mode, unchecked))
+    let found = apply_files_check(&mut photos, &request.scope);
+    Some((photos, pair_mode, found))
 }
 
 /// The photos the database returns for `scope` (taken for `filter`), before
@@ -350,10 +354,10 @@ fn limit_recently_added(
 /// The Files choice SQL cannot express, checked on the loaded photos
 /// ([`db::FilesChoice::retain`]). Stored ratings are already in the query.
 /// Runs on the list's worker thread: Missing and Corrupt touch the disk.
-fn apply_files_check(photos: &mut Vec<db::Photo>, scope: &db::BrowseScope) -> usize {
+fn apply_files_check(photos: &mut Vec<db::Photo>, scope: &db::BrowseScope) -> Found {
     scope
         .files_check()
-        .map_or(0, |choice| choice.retain(photos))
+        .map_or_else(Found::default, |choice| choice.retain(photos))
 }
 
 #[cfg(test)]

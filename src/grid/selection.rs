@@ -1365,16 +1365,19 @@ impl Gallery {
         self.collage_selected_ids
             .borrow_mut()
             .retain(|id| ids.contains(id));
-        self.selection.unselect_all();
         let wanted = ids.iter().copied().collect::<HashSet<_>>();
+        let selected = gtk::Bitset::new_empty();
         for position in 0..self.store.n_items() {
             let Some(photo) = self.store.item(position).and_downcast::<PhotoObject>() else {
                 continue;
             };
             if wanted.contains(&photo.id()) {
-                self.selection.select_item(position, false);
+                selected.add(position);
             }
         }
+        // One change, however many photos: every change redraws the marks.
+        let every = gtk::Bitset::new_range(0, self.selection.n_items());
+        self.selection.set_selection(&selected, &every);
     }
 
     fn restore_collage_selection(&self) {

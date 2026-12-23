@@ -129,17 +129,17 @@ impl FilesChoice {
 
     /// Keep the photos this choice keeps. Missing reads each folder's file
     /// list once (`OriginalBatch`) instead of checking every file.
-    /// Returns how many photos could not be checked (Duplicates only; an
-    /// availability is an answer in itself).
-    pub fn retain(self, photos: &mut Vec<super::Photo>) -> usize {
+    /// Returns the sets of copies and how many photos could not be checked
+    /// (Duplicates only; an availability is an answer in itself).
+    pub fn retain(self, photos: &mut Vec<super::Photo>) -> crate::duplicate_files::Found {
         let started = std::time::Instant::now();
         let before = photos.len();
-        let unchecked = if self == Self::Duplicates {
+        let found = if self == Self::Duplicates {
             crate::duplicate_files::retain(photos)
         } else {
             let mut batch = OriginalProbe::shared().batch();
             photos.retain(|photo| self.keeps_with(photo, &mut batch));
-            0
+            Default::default()
         };
         crate::source::original_probe::trace(|| {
             format!(
@@ -149,7 +149,7 @@ impl FilesChoice {
                 started.elapsed().as_millis()
             )
         });
-        unchecked
+        found
     }
 
     fn keeps_with(self, photo: &super::Photo, batch: &mut OriginalBatch) -> bool {

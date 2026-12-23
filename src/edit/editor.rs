@@ -1640,7 +1640,13 @@ pub fn build(
         if section == Section::Colour {
             content.append(&white_balance);
         }
-        for row in section.adjustments().chunks(2) {
+        // Two long names side by side do not fit the panel's default width.
+        let long = |adjustment: &Adjustment| adjustment.label.len() > 16;
+        for row in section
+            .adjustments()
+            .chunk_by(|a, b| !long(a) && !long(b))
+            .flat_map(|names| names.chunks(2))
+        {
             let parent = if row.len() == 2 {
                 slider_pair(&content)
             } else {
@@ -4948,6 +4954,8 @@ mod panel_tests {
         window.set_default_size(1300, 1000);
         let open_editor = || {
             let photo: crate::photo_object::PhotoObject = glib::Object::new();
+            // A RAW: it has the most sliders.
+            photo.set_path("missing.nef");
             let editor = build(
                 &window,
                 connection.clone(),

@@ -1633,6 +1633,7 @@ fn photo_wall_progressive_folder_batches_publish_matching_sections() {
             rating: 0,
             trashed: false,
             history_caption: None,
+            section: None,
             edited_at: 0,
         })
         .collect::<Vec<_>>();

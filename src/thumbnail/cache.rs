@@ -125,6 +125,16 @@ fn remote_nef(path: &str) -> bool {
     }
 }
 
+/// `existing_cache_path` without its trace line, for looking up a whole
+/// library at once.
+pub fn existing_cache_path_untraced(
+    path: &str,
+    mtime: Option<i64>,
+    size_bytes: Option<i64>,
+) -> Result<Option<PathBuf>> {
+    existing_cache_path_in(&cache_dir()?, path, mtime, size_bytes)
+}
+
 pub fn existing_cache_path(
     path: &str,
     mtime: Option<i64>,

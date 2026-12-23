@@ -1828,6 +1828,7 @@ mod browser_navigation_tests {
             rating: 0,
             trashed: false,
             history_caption: None,
+            section: None,
             edited_at: 0,
         };
         PhotoObject::from_photo(&photo)

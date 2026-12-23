@@ -491,3 +491,21 @@ button.properties-action {
   70% { opacity: 0.3; transform: scale(0.88); }
   100% { opacity: 0.3; transform: scale(0.88); }
 }
+
+/* Duplicates and Find Similar Photos: the heading above the grid. Colours come
+   from currentColor, so it follows every theme. */
+.result-heading {
+    padding: 14px 18px;
+    border-radius: 12px;
+    background-color: alpha(currentColor, 0.05);
+}
+.result-heading-fact {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background-color: alpha(currentColor, 0.09);
+    font-size: 12px;
+    font-weight: 600;
+}
+.result-heading-note { color: alpha(currentColor, 0.7); font-size: 12px; }
+.square-corners .result-heading,
+.square-corners .result-heading-fact { border-radius: 0; }

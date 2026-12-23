@@ -832,13 +832,17 @@ impl Gallery {
         let mut tiles = Vec::new();
         collect_tiles(self.root.upcast_ref(), &mut tiles);
         collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut tiles);
+        let mut sectioned = Vec::new();
+        collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut sectioned);
         crate::window::debug_log(&format!(
             "GALLERY: set_fit_whole_photo({fit}) applying to {} realized tiles",
-            tiles.len()
+            tiles.len() + sectioned.len()
         ));
         for tile in tiles {
             tile.set_content_fit(content_fit);
+        }
+        for tile in sectioned {
+            tile.set_content_fit(self.sectioned_folder.content_fit());
         }
         if self.layout() != PhotoLayout::Grid {
             self.sectioned_folder.refresh();
@@ -1379,7 +1383,7 @@ impl Gallery {
         let row_pitch = gallery_tile_block_height(
             self.tile_height.get(),
             self.show_file_names.get(),
-            photos_show_history_captions(&self.current_photos),
+            photos_caption_lines(&self.current_photos),
         )
             as f64
             + ITEM_PADDING * 2.0;
@@ -1549,7 +1553,7 @@ impl Gallery {
         // History rows also carry the edit caption.
         let photo_row_height = f64::from(
             folder_model_row_height(FolderRowKind::Photos, tile_height, filename_visible)
-                + history_caption_height(photos_show_history_captions(&self.current_photos)),
+                + history_caption_height(photos_caption_lines(&self.current_photos)),
         );
         let smallest_row_height = header_height.min(photo_row_height).max(1.0);
         let view_start = scroll_y.max(0.0);
@@ -2454,7 +2458,7 @@ impl Gallery {
                                     gallery_tile_block_height(
                                     tile_height.get(),
                                     show_file_names.get(),
-                                    photos_show_history_captions(&current_photos),
+                                    photos_caption_lines(&current_photos),
                                 )
                                         + TILE_ROW_SPACING,
                                 ))
@@ -2484,7 +2488,7 @@ impl Gallery {
                                 gallery_tile_block_height(
                                     tile_height.get(),
                                     show_file_names.get(),
-                                    photos_show_history_captions(&current_photos),
+                                    photos_caption_lines(&current_photos),
                                 )
                                     + TILE_ROW_SPACING,
                             ))

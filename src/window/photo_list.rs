@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
 
-use super::duplicates_heading::DuplicatesState;
+use super::result_heading::ResultHeading;
 use super::{browse_scope, retain_enabled_formats, sort_folder_stream, sort_photos};
 use super::{PhotoSort, SortDirection, SortField};
 use crate::db;
@@ -75,8 +75,8 @@ pub(super) struct PhotoList {
     pub(super) pair_folders: HashSet<i64>,
     /// History's All | Collages | Photos switch, without a search only.
     pub(super) history: Option<HistorySwitchState>,
-    /// What the Duplicates filter's heading says.
-    pub(super) duplicates: DuplicatesState,
+    /// What the line above the grid says (Duplicates, similar photos).
+    pub(super) heading: ResultHeading,
 }
 
 /// What History's switch shows: the chosen kind and each kind's count, taken
@@ -96,7 +96,7 @@ impl Default for PhotoList {
             pair_mode: RawJpegPairMode::Both,
             pair_folders: HashSet::new(),
             history: None,
-            duplicates: DuplicatesState::Off,
+            heading: ResultHeading::Off,
         }
     }
 }
@@ -135,11 +135,10 @@ pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) ->
         (photos, pair_mode, unchecked, None)
     };
     let stream = request.folder_stream();
+    let mut heading = ResultHeading::Off;
     if let Some(photo) = crate::similar::queried_photo(&request.scope.search) {
-        // Closest first, whatever the gallery's own sort is.
-        let ranked = crate::similar::find(connection, photo).unwrap_or_default();
-        let rank = ranked.iter().zip(0..).collect::<HashMap<_, usize>>();
-        photos.sort_by_key(|photo| rank.get(&photo.id).copied().unwrap_or(usize::MAX));
+        let found = crate::similar::find(connection, photo).unwrap_or_default();
+        heading = present_similar(connection, &mut photos, &found);
     } else if stream {
         let folders = db::folders(connection).unwrap_or_default();
         let display_mode = sidebar::FolderDisplayMode::from_setting(
@@ -157,21 +156,109 @@ pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) ->
     } else {
         HashSet::new()
     };
-    let duplicates = if request.scope.files_check() == Some(db::FilesChoice::Duplicates) {
-        DuplicatesState::Found {
+    if request.scope.files_check() == Some(db::FilesChoice::Duplicates) {
+        heading = ResultHeading::Duplicates {
             copies: photos.len(),
             unchecked,
-        }
-    } else {
-        DuplicatesState::Off
-    };
+        };
+    }
     Some(PhotoList {
         photos,
         pair_mode,
         pair_folders,
         history,
-        duplicates,
+        heading,
     })
+}
+
+/// Put `photos` in the order `found` them, whatever the gallery's own sort
+/// is, each with its section and a line of what tells versions apart.
+fn present_similar(
+    connection: &Connection,
+    photos: &mut [db::Photo],
+    found: &crate::similar::Similar,
+) -> ResultHeading {
+    let rank = found.ids().zip(0..).collect::<HashMap<_, usize>>();
+    photos.sort_by_key(|photo| rank.get(&photo.id).copied().unwrap_or(usize::MAX));
+    let names_shown = crate::settings::saved_bool(connection, db::THUMBNAIL_FILE_NAMES_SETTING_KEY)
+        .unwrap_or_default();
+    let is_version = |photo: &db::Photo| found.versions.contains(&photo.id);
+    let versions = photos.iter().filter(|photo| is_version(photo)).count();
+    let asked = found.versions.first().copied();
+    let (mut name, mut raws) = (String::new(), 0);
+    for photo in photos.iter_mut() {
+        let filename = crate::source::filename(&photo.path);
+        let raw = crate::image_format::uses(&photo.path, crate::image_format::DecoderKind::Raw);
+        photo.history_caption = Some(similar_caption(photo, &filename, names_shown));
+        photo.section = Some(match (is_version(photo), versions) {
+            (true, 1) => "This photo",
+            (true, _) => "Versions of this photo",
+            (false, _) => "Looks similar",
+        });
+        if Some(photo.id) == asked {
+            name = filename;
+        } else if raw && is_version(photo) {
+            raws += 1;
+        }
+    }
+    ResultHeading::Similar {
+        name,
+        raws,
+        others: versions.saturating_sub(1 + raws),
+        look_alikes: photos.len() - versions,
+        no_thumbnail: found.no_thumbnail,
+        uncompared: found.uncompared,
+    }
+}
+
+/// What tells versions apart, a line each: file name (unless thumbnails show
+/// it already), type with dimensions and size, when it was saved, location.
+/// Every photo gets the same lines, so rows stay level.
+fn similar_caption(photo: &db::Photo, filename: &str, names_shown: bool) -> String {
+    let mut file = vec![crate::image_format::for_path(&photo.path)
+        .map_or("Unknown type", |format| format.name)
+        .to_owned()];
+    if let (Some(width @ 1..), Some(height @ 1..)) = (photo.width, photo.height) {
+        file.push(format!("{width} × {height}"));
+    }
+    if let Some(size @ 1..) = photo.size_bytes {
+        file.push(crate::infobar::format_size(size));
+    }
+    let saved = photo
+        .mtime
+        .and_then(|time| chrono::DateTime::from_timestamp(time, 0))
+        .map_or("Saved: unknown".to_owned(), |time| {
+            let time = time.with_timezone(&chrono::Local);
+            time.format("Saved %d %b %Y, %H:%M").to_string()
+        });
+    let mut lines = vec![
+        file.join(" · "),
+        saved,
+        short_location(photo.folder_path.as_deref().unwrap_or_default()),
+    ];
+    if !names_shown {
+        lines.insert(0, filename.to_owned());
+    }
+    lines.join("\n")
+}
+
+/// The end of a folder's path, where versions differ: `…/2026/Shoot/export`.
+/// The whole path is in the thumbnail's tooltip.
+fn short_location(folder: &str) -> String {
+    const SHOWN: usize = 3;
+    let (share, path) = match folder.split_once("://") {
+        // A share's first part is its server, not a folder.
+        Some((_, path)) => (true, path),
+        None => (false, folder),
+    };
+    let names = path
+        .split('/')
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>();
+    if names.len() <= SHOWN && !share {
+        return folder.to_owned();
+    }
+    format!("…/{}", names[names.len().saturating_sub(SHOWN)..].join("/"))
 }
 
 /// The photos Export Album writes: the whole album under the library's
@@ -334,6 +421,37 @@ mod tests {
         let search = crate::similar::query(4, "DSC_0044_edit.jpg");
         let request = PhotoListRequest::for_view(&c, SidebarFilter::Favorites, &search, BY_NAME);
         assert_eq!(ids(&c, &request), [4, 1, 2]);
+        let list = photo_list(&c, &request).unwrap();
+        assert!(list
+            .photos
+            .iter()
+            .all(|photo| photo.section == Some("Versions of this photo")));
+        // The other photos of the library have no thumbnails here.
+        assert_eq!(
+            list.heading,
+            ResultHeading::Similar {
+                name: "DSC_0044_edit.jpg".into(),
+                raws: 1,
+                others: 1,
+                look_alikes: 0,
+                no_thumbnail: true,
+                uncompared: 2,
+            }
+        );
+        let mut photo = list.photos[0].clone();
+        photo.width = Some(4000);
+        photo.height = Some(2500);
+        photo.size_bytes = Some(1_300_000);
+        photo.mtime = None;
+        assert_eq!(
+            similar_caption(&photo, "a.jpg", false),
+            "a.jpg\nJPEG · 4000 × 2500 · 1.3 MB\nSaved: unknown\n/lib/sub"
+        );
+        assert!(similar_caption(&photo, "a.jpg", true).starts_with("JPEG"));
+        assert_eq!(
+            short_location("nfs://nas/mnt/2026/Shoot/export"),
+            "…/2026/Shoot/export"
+        );
     }
 
     fn ids(connection: &Connection, request: &PhotoListRequest) -> Vec<i64> {

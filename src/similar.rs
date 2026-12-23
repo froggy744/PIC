@@ -28,7 +28,9 @@ use anyhow::Result;
 use rayon::prelude::*;
 use rusqlite::Connection;
 
-const PREFIX: &str = "similar:";
+const PREFIX: &str = "Similar to ";
+/// Comes before the photo's id: a name alone may belong to several photos.
+const ID: &str = " #";
 
 /// Cells per side of a fingerprint.
 const SIDE: u32 = 16;
@@ -41,13 +43,13 @@ const LOOK_ALIKE: u32 = 102;
 
 /// The search that shows the photos similar to `id`; `name` is for the reader.
 pub fn query(id: i64, name: &str) -> String {
-    format!("{PREFIX}{id} {name}")
+    format!("{PREFIX}{name}{ID}{id}")
 }
 
 /// The photo a search written by [`query`] asks about; `None` for any other
 /// search text.
 pub fn queried_photo(search: &str) -> Option<i64> {
-    search.strip_prefix(PREFIX)?.split(' ').next()?.parse().ok()
+    search.strip_prefix(PREFIX)?.rsplit_once(ID)?.1.parse().ok()
 }
 
 /// Which way the brightness goes between neighbouring cells, sideways and
@@ -137,10 +139,28 @@ fn shot_name(path: &str) -> String {
     stem
 }
 
-/// The photo `id`, its versions, then its look-alikes, closest first. Empty
-/// when `id` is not in the library. Reads thumbnails: call it off the GTK
-/// thread.
-pub fn find(connection: &Connection, id: i64) -> Result<Vec<i64>> {
+/// What [`find`] found, each list closest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Similar {
+    /// The photo asked about, then its other versions.
+    pub versions: Vec<i64>,
+    pub look_alikes: Vec<i64>,
+    /// The photo asked about has no thumbnail yet, so no look-alikes could be
+    /// searched for. Versions are found without one.
+    pub no_thumbnail: bool,
+    /// Other photos not compared because they have no thumbnail yet.
+    pub uncompared: usize,
+}
+
+impl Similar {
+    pub fn ids(&self) -> impl Iterator<Item = i64> + '_ {
+        self.versions.iter().chain(&self.look_alikes).copied()
+    }
+}
+
+/// The photo `id`, its versions and its look-alikes. Empty when `id` is not
+/// in the library. Reads thumbnails: call it off the GTK thread.
+pub fn find(connection: &Connection, id: i64) -> Result<Similar> {
     let mut statement = connection
         .prepare("SELECT id,path,mtime,size_bytes,taken_at,camera FROM photos WHERE trashed=0")?;
     let candidates = statement
@@ -162,24 +182,26 @@ pub fn find(connection: &Connection, id: i64) -> Result<Vec<i64>> {
         eprintln!(
             "PIC_SIMILAR photo={id} candidates={} compared={} found={} elapsed_ms={}",
             candidates.len(),
-            fingerprints.iter().flatten().count(),
-            found.len(),
+            fingerprints.iter().flatten().flatten().count(),
+            found.ids().count(),
             started.elapsed().as_millis()
         );
     }
     Ok(found)
 }
 
-fn rank(candidates: &[Candidate], prints: &[Option<Fingerprint>], id: i64) -> Vec<i64> {
+fn rank(candidates: &[Candidate], thumbnails: &[Thumbnail], id: i64) -> Similar {
     let Some(asked) = candidates.iter().position(|candidate| candidate.id == id) else {
-        return Vec::new();
+        return Similar::default();
     };
+    let mut uncompared = 0;
     let mut found = candidates
         .iter()
-        .zip(prints)
-        .filter_map(|(candidate, print)| {
-            let distance = prints[asked]
-                .zip(*print)
+        .zip(thumbnails)
+        .filter_map(|(candidate, thumbnail)| {
+            let distance = thumbnails[asked]
+                .flatten()
+                .zip(thumbnail.flatten())
                 .map(|(left, right)| left.distance(&right));
             let tier = if candidate.id == id {
                 0
@@ -188,6 +210,9 @@ fn rank(candidates: &[Candidate], prints: &[Option<Fingerprint>], id: i64) -> Ve
             } else if distance.is_some_and(|distance| distance <= LOOK_ALIKE) {
                 2
             } else {
+                if thumbnail.is_none() {
+                    uncompared += 1;
+                }
                 return None;
             };
             Some((
@@ -199,12 +224,28 @@ fn rank(candidates: &[Candidate], prints: &[Option<Fingerprint>], id: i64) -> Ve
         })
         .collect::<Vec<_>>();
     found.sort();
-    found.into_iter().map(|(_, _, _, id)| id).collect()
+    let tier = |wanted: fn(i32) -> bool| {
+        found
+            .iter()
+            .filter(|(tier, ..)| wanted(*tier))
+            .map(|(.., id)| *id)
+            .collect()
+    };
+    Similar {
+        versions: tier(|tier| tier < 2),
+        look_alikes: tier(|tier| tier == 2),
+        no_thumbnail: thumbnails[asked].is_none(),
+        uncompared,
+    }
 }
+
+/// A photo's cached thumbnail, if it has one, and its fingerprint, if it has
+/// enough structure for one.
+type Thumbnail = Option<Option<Fingerprint>>;
 
 /// The cached thumbnails' fingerprints, one per candidate. Remembered for the
 /// session by thumbnail file, whose name changes with the original.
-fn fingerprints(candidates: &[Candidate]) -> Vec<Option<Fingerprint>> {
+fn fingerprints(candidates: &[Candidate]) -> Vec<Thumbnail> {
     static KNOWN: Mutex<Option<HashMap<PathBuf, Option<Fingerprint>>>> = Mutex::new(None);
     // Held throughout: the grid and the filter panel ask at the same time,
     // and the second should wait for the first one's work, not repeat it.
@@ -216,7 +257,7 @@ fn fingerprints(candidates: &[Candidate]) -> Vec<Option<Fingerprint>> {
         candidates
             .par_iter()
             .map(|candidate| {
-                let thumbnail = crate::thumbnail::existing_cache_path(
+                let thumbnail = crate::thumbnail::existing_cache_path_untraced(
                     &candidate.path,
                     candidate.mtime,
                     candidate.size_bytes,
@@ -235,7 +276,7 @@ fn fingerprints(candidates: &[Candidate]) -> Vec<Option<Fingerprint>> {
         .map(|entry| {
             let (thumbnail, print) = entry?;
             known.insert(thumbnail, print);
-            print
+            Some(print)
         })
         .collect()
 }
@@ -282,10 +323,11 @@ mod tests {
         assert_eq!(queried_photo(&query(42, "DSC_0044 a.NEF")), Some(42));
         for text in [
             "",
-            "similar",
-            "similar:",
-            "similar: 42",
-            "similar:cat",
+            "Similar to",
+            "Similar to a.jpg",
+            "Similar to a.jpg #",
+            "Similar to #cat",
+            "a.jpg #42",
             "DSC_0044",
         ] {
             assert_eq!(queried_photo(text), None, "{text:?}");
@@ -321,10 +363,16 @@ mod tests {
         ];
         let (shot, other) = (print(&scene(1.0)), print(&scene(2.3)));
         let prints = [shot, other, other, other, None, shot];
-        assert_eq!(rank(&candidates, &prints, 1), [1, 2, 6]);
+        let prints = prints.map(Some);
+        let found = rank(&candidates, &prints, 1);
+        assert_eq!((found.versions, found.look_alikes), (vec![1, 2], vec![6]));
+        // Photo 5's thumbnail has no structure: compared, nothing missing.
+        assert_eq!((found.no_thumbnail, found.uncompared), (false, 0));
         // Without thumbnails the versions are still found.
-        assert_eq!(rank(&candidates, &[None; 6], 1), [1, 2]);
-        assert!(rank(&candidates, &prints, 99).is_empty());
+        let found = rank(&candidates, &[None; 6], 1);
+        assert_eq!((found.versions, found.look_alikes), (vec![1, 2], vec![]));
+        assert!(found.no_thumbnail);
+        assert_eq!(rank(&candidates, &prints, 99), Similar::default());
     }
 
     #[test]

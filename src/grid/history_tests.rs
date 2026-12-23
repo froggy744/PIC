@@ -181,6 +181,7 @@ fn history_photo(id: i64, days_before: i64) -> crate::db::Photo {
         rating: 0,
         trashed: false,
         history_caption: None,
+        section: None,
         edited_at: millis,
     };
     photo.history_caption = Some(format!("Photo · {millis}"));
@@ -263,6 +264,7 @@ fn grouped_grid_gives_every_group_its_own_heading_and_rows() {
     let taken = |id: i64, month: u32| crate::db::Photo {
         taken_at: Some(format!("2024-{month:02}-10 12:00:00")),
         history_caption: None,
+        section: None,
         edited_at: 0,
         ..history_photo(id, 0)
     };
@@ -283,6 +285,10 @@ fn grouped_grid_gives_every_group_its_own_heading_and_rows() {
         gallery.replace(&photos);
         gallery.set_grouping(mode, GroupDate::Taken);
         assert!(gallery.using_virtual_photo_surface(), "{mode:?}");
+        // Tiles come back from a wall layout, which hides captions.
+        gallery.set_layout(PhotoLayout::PhotoWall);
+        settle();
+        gallery.set_layout(PhotoLayout::Grid);
         settle();
         gallery.sectioned_folder.refresh_model();
 

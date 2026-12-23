@@ -22,6 +22,8 @@ mod imp {
         pub filename: RefCell<String>,
         #[property(get, set)]
         pub history_caption: RefCell<Option<String>>,
+        /// `Photo::section`. Not a GObject property: nothing binds to it.
+        pub section: Cell<Option<&'static str>>,
         #[property(get, set)]
         pub edited_at: Cell<i64>,
         #[property(get, set)]
@@ -164,6 +166,11 @@ impl PhotoObject {
         Some(key)
     }
 
+    /// The Find Similar Photos section this photo is shown under.
+    pub(crate) fn section(&self) -> Option<&'static str> {
+        self.imp().section.get()
+    }
+
     /// Compare catalog state through backing fields during cooperative refresh.
     /// Availability and decoded-preview state are maintained independently.
     pub(crate) fn matches_catalog(&self, photo: &Photo) -> bool {
@@ -171,6 +178,7 @@ impl PhotoObject {
         imp.id.get() == photo.id
             && *imp.path.borrow() == photo.path
             && *imp.history_caption.borrow() == photo.history_caption
+            && imp.section.get() == photo.section
             && imp.edited_at.get() == photo.edited_at
             && *imp.taken_at.borrow() == photo.taken_at
             && *imp.camera.borrow() == photo.camera
@@ -317,6 +325,7 @@ impl PhotoObject {
         *imp.path.borrow_mut() = photo.path.clone();
         *imp.filename.borrow_mut() = crate::source::filename(&photo.path);
         *imp.history_caption.borrow_mut() = photo.history_caption.clone();
+        imp.section.set(photo.section);
         imp.edited_at.set(photo.edited_at);
         *imp.taken_at.borrow_mut() = photo.taken_at.clone();
         *imp.camera.borrow_mut() = photo.camera.clone();

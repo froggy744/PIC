@@ -406,6 +406,7 @@ mod folder_stream_tests {
                 rating: 0,
                 trashed: false,
                 history_caption: None,
+                section: None,
                 edited_at: 0,
             })
             .collect::<Vec<_>>();

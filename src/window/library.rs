@@ -242,13 +242,13 @@ fn refresh_grid_inner(
     // An immutable snapshot for the worker; a later refresh (any scope or
     // library change) bumps the generation and this result is dropped.
     let request = PhotoListRequest::for_view(&connection.borrow(), filter, search, sort);
-    duplicates_heading::show(
-        if request.scope.files_check() == Some(db::FilesChoice::Duplicates) {
-            duplicates_heading::DuplicatesState::Looking
-        } else {
-            duplicates_heading::DuplicatesState::Off
-        },
-    );
+    result_heading::show(&if crate::similar::queried_photo(search).is_some() {
+        ResultHeading::LookingForSimilar
+    } else if request.scope.files_check() == Some(db::FilesChoice::Duplicates) {
+        ResultHeading::LookingForDuplicates
+    } else {
+        ResultHeading::Off
+    });
     let (sender, receiver) = std::sync::mpsc::channel();
     let database = db::connection_path(&connection.borrow()).ok();
 
@@ -630,18 +630,24 @@ fn albums_home_scope(connection: &Connection) -> db::BrowseScope {
 
 /// Give the gallery a pipeline result's RAW+JPEG pairing state (GTK side)
 /// and hand back its photos to show. Call it only for a current result.
-fn apply_photo_list_pairing(gallery: &grid::Gallery, list: PhotoList) -> Vec<db::Photo> {
+fn apply_photo_list_pairing(gallery: &Rc<grid::Gallery>, list: PhotoList) -> Vec<db::Photo> {
     gallery.set_raw_jpeg_mode(list.pair_mode);
     gallery.set_raw_jpeg_pair_folders(list.pair_folders);
     history_switch::show(list.history);
-    duplicates_heading::show(list.duplicates);
+    if matches!(list.heading, ResultHeading::Similar { .. }) && !gallery.shows_similar() {
+        // With the photos, not before them: the old ones never jump. Only
+        // Grid has room for the details under each photo.
+        gallery.set_layout(grid::PhotoLayout::Grid);
+        gallery.set_grouping(grid::GroupMode::Similar, grid::GroupDate::Taken);
+    }
+    result_heading::show(&list.heading);
     list.photos
 }
 
 /// Show a list built on the GTK thread (library switch, collection
 /// navigation) at once: its pairing state, then its photos. Any refresh
 /// still running is invalidated first, so it cannot replace them later.
-fn show_photo_list_now(gallery: &grid::Gallery, list: PhotoList) -> Vec<db::Photo> {
+fn show_photo_list_now(gallery: &Rc<grid::Gallery>, list: PhotoList) -> Vec<db::Photo> {
     invalidate_pending_grid_navigation();
     let photos = apply_photo_list_pairing(gallery, list);
     gallery.replace(&photos);
@@ -1298,6 +1304,7 @@ mod photo_action_tests {
             rating: 0,
             trashed: false,
             history_caption: None,
+            section: None,
             edited_at: 0,
         }
     }

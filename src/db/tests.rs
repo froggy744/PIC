@@ -23,6 +23,7 @@ fn photo_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Photo> {
         trashed: row.get(15)?,
         folder_path: row.get(16)?,
         history_caption: None,
+        section: None,
         edited_at: 0,
     })
 }

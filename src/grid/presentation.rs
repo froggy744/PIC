@@ -828,13 +828,6 @@ impl Gallery {
             }
             if let Some(paintable) = loaded.get(key) {
                 tile.apply_presentation_paintable(key, paintable);
-                if let Some(frame) = tile.first_child().and_downcast::<gtk::Overlay>() {
-                    if let Some(picture) = frame.child().and_downcast::<gtk::Picture>() {
-                        if picture.tooltip_text().is_none() && tile.is_mapped() {
-                            picture.set_tooltip_text(Some(&photo.filename()));
-                        }
-                    }
-                }
             } else if missing.contains(key) {
                 // A missing outcome can arrive after the thumbnail was already
                 // delivered and applied. Marking the tile missing then would

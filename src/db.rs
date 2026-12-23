@@ -260,8 +260,11 @@ pub struct Photo {
     pub favorite: bool,
     pub rating: i32,
     pub trashed: bool,
-    /// Presentation metadata populated only by the History query.
+    /// The second line under a Grid thumbnail: the History query's edit line,
+    /// or a similar photo's details. `None` in every other view.
     pub history_caption: Option<String>,
+    /// The section heading this photo is shown under in Find Similar Photos.
+    pub section: Option<&'static str>,
     /// Last edit time (epoch millis) from `recently_edited`. 0 for ordinary
     /// library rows that have never been edited.
     pub edited_at: i64,

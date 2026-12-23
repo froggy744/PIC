@@ -12,6 +12,9 @@ pub enum GroupMode {
     /// Today / Yesterday / Earlier This Week / Earlier This Month / month-year
     /// from `edited_at`, not EXIF or import dates. Not a user preference.
     History,
+    /// Find Similar Photos: versions, then look-alikes, as the photo list
+    /// marked them (`PhotoObject::section`). Not a user preference.
+    Similar,
 }
 
 impl GroupMode {
@@ -46,6 +49,11 @@ struct GroupRange {
 }
 
 impl Gallery {
+    /// Whether the gallery shows Find Similar Photos' sections.
+    pub fn shows_similar(&self) -> bool {
+        self.group_mode.get() == GroupMode::Similar
+    }
+
     pub fn set_grouping(&self, mode: GroupMode, date: GroupDate) {
         let old_mode = self.group_mode.replace(mode);
         let old_date = self.group_date.replace(date);
@@ -229,7 +237,7 @@ impl Gallery {
         let row_pitch = gallery_tile_block_height(
             self.tile_height.get(),
             self.show_file_names.get(),
-            photos_show_history_captions(&self.current_photos),
+            photos_caption_lines(&self.current_photos),
         )
             as f64
             + ITEM_PADDING * 2.0;
@@ -513,6 +521,9 @@ fn group_label(photo: &PhotoObject, mode: GroupMode, date: GroupDate) -> String 
     if mode == GroupMode::History {
         return history_group_label(photo.edited_at());
     }
+    if mode == GroupMode::Similar {
+        return photo.section().unwrap_or_default().to_owned();
+    }
     if mode == GroupMode::Folder {
         let folder_path = photo.folder_path().unwrap_or_default();
         if folder_path.is_empty() {
@@ -539,6 +550,7 @@ fn group_label(photo: &PhotoObject, mode: GroupMode, date: GroupDate) -> String 
         GroupMode::None => String::new(),
         GroupMode::Folder => unreachable!("folder grouping returns before date grouping"),
         GroupMode::History => unreachable!("history grouping returns before date grouping"),
+        GroupMode::Similar => unreachable!("similar grouping returns before date grouping"),
         GroupMode::Year => value.format("%Y").to_string(),
         GroupMode::Month => value.format("%b %Y").to_string(),
         GroupMode::Day => {

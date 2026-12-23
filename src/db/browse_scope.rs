@@ -301,8 +301,8 @@ impl BrowseScope {
     pub fn predicate(&self, connection: &Connection, params: &mut Vec<Value>) -> Result<String> {
         if let Some(photo) = crate::similar::queried_photo(&self.search) {
             let ids = crate::similar::find(connection, photo)?
-                .iter()
-                .map(i64::to_string)
+                .ids()
+                .map(|id| id.to_string())
                 .collect::<Vec<_>>();
             return Ok(format!("p.id IN ({})", ids.join(",")));
         }

@@ -2730,6 +2730,7 @@
     }
 
     let gallery_for_search = gallery.clone();
+    let info_for_search = info.clone();
     let connection_for_search = connection.clone();
     let filter_for_search = filter.clone();
     let search_text_for_search = search_text.clone();
@@ -2780,7 +2781,19 @@
                 24,
             )
             .unwrap_or_default();
-            search_text_for_search.replace(query.clone());
+            let similar = crate::similar::queried_photo(&query).is_some();
+            let previous = search_text_for_search.replace(query.clone());
+            if similar {
+                info_for_search.set_photo_layout(grid::PhotoLayout::Grid);
+            } else if crate::similar::queried_photo(&previous).is_some() {
+                // Similar photos were shown in Grid.
+                restore_section_layout(
+                    &connection_for_search.borrow(),
+                    &gallery_for_search,
+                    &info_for_search,
+                    filter_for_search.get(),
+                );
+            }
             if filter_for_search.get() == sidebar::SidebarFilter::Library {
                 stack_for_home_search.set_visible_child_name(
                     if query.is_empty() { "library" } else { "photos" },
@@ -2791,13 +2804,16 @@
             }
             // Active search presents one global result stream, regardless of
             // the sidebar destination where the query was entered.
-            apply_gallery_grouping(
-                &gallery_for_search,
-                filter_for_search.get(),
-                sort_for_search.get(),
-                group_mode_for_search.get(),
-                query.is_empty(),
-            );
+            // Similar photos bring their own sections with the result.
+            if !similar {
+                apply_gallery_grouping(
+                    &gallery_for_search,
+                    filter_for_search.get(),
+                    sort_for_search.get(),
+                    group_mode_for_search.get(),
+                    query.is_empty(),
+                );
+            }
             if !query.is_empty()
                 && matches!(filter_for_search.get(), sidebar::SidebarFilter::Folder(_))
             {

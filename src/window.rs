@@ -30,6 +30,7 @@ mod local_import;
 mod photo_layout;
 #[cfg(target_os = "linux")]
 mod screenshot;
+use result_heading::ResultHeading;
 use photo_layout::{clear_saved_layouts, restore_section_layout, save_section_layout};
 
 mod layout_settle;
@@ -43,9 +44,9 @@ use collection_navigation_widgets::{CollectionNavigation, CollectionNavigationPa
 mod activity;
 pub(crate) use activity::OperationKind;
 mod failure_actions;
-mod duplicates_heading;
 mod history_switch;
 mod operation_report;
+mod result_heading;
 mod photo_change;
 mod photo_change_widgets;
 mod photo_list;
@@ -215,9 +216,9 @@ fn group_mode_key(mode: grid::GroupMode) -> &'static str {
         grid::GroupMode::Day => "day",
         grid::GroupMode::Month => "month",
         grid::GroupMode::Year => "year",
-        // Folder and History are internal presentation modes and are never
+        // Folder, History and Similar are internal presentation modes and are never
         // persisted as the user's Library grouping preference.
-        grid::GroupMode::Folder | grid::GroupMode::History => "none",
+        grid::GroupMode::Folder | grid::GroupMode::History | grid::GroupMode::Similar => "none",
     }
 }
 

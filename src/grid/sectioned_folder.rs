@@ -780,6 +780,32 @@ impl SectionedFolderView {
         self.total_height.set(y.max(1.0));
     }
 
+    fn apply_layout_class(&self, tile: &SquareTile) {
+        if self.layout_mode.get() == PhotoLayout::Masonry {
+            tile.add_css_class("masonry-tile");
+        } else {
+            tile.remove_css_class("masonry-tile");
+        }
+        if self.is_wall() {
+            tile.add_css_class("photo-wall-tile");
+            tile.set_overflow(gtk::Overflow::Hidden);
+        } else {
+            tile.remove_css_class("photo-wall-tile");
+            tile.set_overflow(gtk::Overflow::Visible);
+        }
+    }
+
+    /// Whether Grid tiles show the whole photo or fill the tile. Similar
+    /// photos are always whole: versions are told apart by crop and shape.
+    pub(crate) fn content_fit(&self) -> gtk::ContentFit {
+        let whole = self.fit_whole_photo.get() || self.group_mode.get() == GroupMode::Similar;
+        if whole && !self.is_wall() {
+            gtk::ContentFit::Contain
+        } else {
+            gtk::ContentFit::Cover
+        }
+    }
+
     fn make_tile(self: &Rc<Self>) -> SectionedFolderTile {
         let tile = make_folder_tile(
             self.tile_width.get(),
@@ -787,11 +813,7 @@ impl SectionedFolderView {
             &self.unavailable,
         );
         tile.set_filename_visible(self.show_file_names.get() && !self.is_wall());
-        tile.set_content_fit(if !self.is_wall() && self.fit_whole_photo.get() {
-            gtk::ContentFit::Contain
-        } else {
-            gtk::ContentFit::Cover
-        });
+        tile.set_content_fit(self.content_fit());
 
         let index = Rc::new(Cell::new(None::<u32>));
 
@@ -1096,13 +1118,11 @@ impl SectionedFolderView {
                     .set_tile_size(self.tile_width.get(), self.tile_height.get());
                 tile.tile
                     .set_filename_visible(self.show_file_names.get() && !self.is_wall());
-                tile.tile
-                    .set_content_fit(if !self.is_wall() && self.fit_whole_photo.get() {
-                        gtk::ContentFit::Contain
-                    } else {
-                        gtk::ContentFit::Cover
-                    });
+                tile.tile.set_content_fit(self.content_fit());
                 tile.tile.set_favorite_indicator_visible(self.favorite_indicators_visible.get());
+                // Before the photo: a tile last used in a wall layout would
+                // otherwise still hide the caption it gets here.
+                self.apply_layout_class(&tile.tile);
                 tile.tile.bind_photo_folder_fast(photo, index as usize);
                 tile.tile
                     .set_manual_selected(self.selection.is_selected(index));
@@ -1114,18 +1134,7 @@ impl SectionedFolderView {
 
             tile.tile
                 .set_honeycomb(self.layout_mode.get() == PhotoLayout::Honeycomb);
-            if self.layout_mode.get() == PhotoLayout::Masonry {
-                tile.tile.add_css_class("masonry-tile");
-            } else {
-                tile.tile.remove_css_class("masonry-tile");
-            }
-            if self.is_wall() {
-                tile.tile.add_css_class("photo-wall-tile");
-                tile.tile.set_overflow(gtk::Overflow::Hidden);
-            } else {
-                tile.tile.remove_css_class("photo-wall-tile");
-                tile.tile.set_overflow(gtk::Overflow::Visible);
-            }
+            self.apply_layout_class(&tile.tile);
             tile.tile
                 .set_filename_visible(self.show_file_names.get() && !self.is_wall());
             tile.tile
@@ -1398,7 +1407,7 @@ impl SectionedFolderView {
     /// row position on the surface uses it, so rows and tiles never overlap.
     pub(super) fn line_height(&self) -> i32 {
         folder_line_height(self.tile_height.get(), self.show_file_names.get())
-            + history_caption_height(photos_show_history_captions(&self.current_photos))
+            + history_caption_height(photos_caption_lines(&self.current_photos))
     }
 
     fn refresh_model(self: &Rc<Self>) {

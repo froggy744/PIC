@@ -2210,7 +2210,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let gallery = gallery.clone();
         // Each kind keeps its own scroll position for the session.
         let scrolled = Rc::new(RefCell::new(std::collections::HashMap::<db::HistoryKind, f64>::new()));
-        photo_page.append(&duplicates_heading::build());
+        photo_page.append(&result_heading::build());
         photo_page.append(&history_switch::build(Rc::new(move |kind: db::HistoryKind| {
             let previous = db::HistoryKind::from_key(
                 &db::setting(&connection.borrow(), db::browse_scope::HISTORY_KIND_SETTING)
@@ -2694,6 +2694,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     fade(false, false, true, false);
                 }
                 gallery_for_mode.set_layout(mode);
+            }
+            // Similar photos open in Grid for their details; a layout tried
+            // there is not a choice for the view they were asked from.
+            if gallery_for_mode.shows_similar() {
+                return;
             }
             if let Err(error) = save_section_layout(
                 &connection_for_mode.borrow(),

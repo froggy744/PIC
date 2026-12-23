@@ -105,7 +105,10 @@
     group_day.set_group(Some(&group_none));
     group_month.set_group(Some(&group_none));
     match group_mode.get() {
-        grid::GroupMode::None | grid::GroupMode::Folder | grid::GroupMode::History => {
+        grid::GroupMode::None
+        | grid::GroupMode::Folder
+        | grid::GroupMode::History
+        | grid::GroupMode::Similar => {
             group_none.set_active(true)
         }
         grid::GroupMode::Day => group_day.set_active(true),

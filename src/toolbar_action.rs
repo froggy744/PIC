@@ -55,6 +55,7 @@ pub(crate) mod icons {
     pub(crate) const SCREENSAVER: &str = "media-playback-start-symbolic";
     pub(crate) const MISSING: &str = "pic-photo-missing-symbolic";
     pub(crate) const CORRUPT: &str = "dialog-warning-symbolic";
+    pub(crate) const DUPLICATES: &str = "edit-copy-symbolic";
 
     /// The layout button's icon represents the layout currently on screen.
     pub(crate) fn current_layout_icon(layout: PhotoLayout) -> &'static str {

@@ -9,10 +9,11 @@
 //! worker thread can run it; the window applies a [`PhotoList`] to the
 //! gallery (pairing state, then the photos) only while its refresh is still
 //! current.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
 
+use super::duplicates_heading::DuplicatesState;
 use super::{browse_scope, retain_enabled_formats, sort_folder_stream, sort_photos};
 use super::{PhotoSort, SortDirection, SortField};
 use crate::db;
@@ -74,6 +75,8 @@ pub(super) struct PhotoList {
     pub(super) pair_folders: HashSet<i64>,
     /// History's All | Collages | Photos switch, without a search only.
     pub(super) history: Option<HistorySwitchState>,
+    /// What the Duplicates filter's heading says.
+    pub(super) duplicates: DuplicatesState,
 }
 
 /// What History's switch shows: the chosen kind and each kind's count, taken
@@ -93,6 +96,7 @@ impl Default for PhotoList {
             pair_mode: RawJpegPairMode::Both,
             pair_folders: HashSet::new(),
             history: None,
+            duplicates: DuplicatesState::Off,
         }
     }
 }
@@ -104,12 +108,12 @@ impl Default for PhotoList {
 /// edited).
 pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) -> Option<PhotoList> {
     let history_switch = request.filter == SidebarFilter::History && request.search_is_empty();
-    let (mut photos, pair_mode, history) = if history_switch {
+    let (mut photos, pair_mode, unchecked, history) = if history_switch {
         // Every kind, counted, then the chosen kind kept.
         let kind = request.scope.history_kind;
         let mut every_kind = request.clone();
         every_kind.scope.history_kind = db::HistoryKind::All;
-        let (mut photos, pair_mode) = members(connection, &every_kind)?;
+        let (mut photos, pair_mode, unchecked) = members(connection, &every_kind)?;
         let collages = photos
             .iter()
             .filter(|photo| photo.is_history_collage())
@@ -125,13 +129,18 @@ pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) ->
             db::HistoryKind::Collages => photos.retain(db::Photo::is_history_collage),
             db::HistoryKind::Photos => photos.retain(|photo| !photo.is_history_collage()),
         }
-        (photos, pair_mode, Some(state))
+        (photos, pair_mode, unchecked, Some(state))
     } else {
-        let (photos, pair_mode) = members(connection, request)?;
-        (photos, pair_mode, None)
+        let (photos, pair_mode, unchecked) = members(connection, request)?;
+        (photos, pair_mode, unchecked, None)
     };
     let stream = request.folder_stream();
-    if stream {
+    if let Some(photo) = crate::similar::queried_photo(&request.scope.search) {
+        // Closest first, whatever the gallery's own sort is.
+        let ranked = crate::similar::find(connection, photo).unwrap_or_default();
+        let rank = ranked.iter().zip(0..).collect::<HashMap<_, usize>>();
+        photos.sort_by_key(|photo| rank.get(&photo.id).copied().unwrap_or(usize::MAX));
+    } else if stream {
         let folders = db::folders(connection).unwrap_or_default();
         let display_mode = sidebar::FolderDisplayMode::from_setting(
             db::setting(connection, sidebar::FOLDER_DISPLAY_MODE_SETTING_KEY)
@@ -148,11 +157,20 @@ pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) ->
     } else {
         HashSet::new()
     };
+    let duplicates = if request.scope.files_check() == Some(db::FilesChoice::Duplicates) {
+        DuplicatesState::Found {
+            copies: photos.len(),
+            unchecked,
+        }
+    } else {
+        DuplicatesState::Off
+    };
     Some(PhotoList {
         photos,
         pair_mode,
         pair_folders,
         history,
+        duplicates,
     })
 }
 
@@ -182,25 +200,31 @@ pub(super) fn album_export_photos(connection: &Connection, album_id: i64) -> Vec
 /// without ordering it (collection navigation's search for the next
 /// non-empty page).
 pub(super) fn photo_list_has_photos(connection: &Connection, request: &PhotoListRequest) -> bool {
-    members(connection, request).is_some_and(|(photos, _)| !photos.is_empty())
+    members(connection, request).is_some_and(|(photos, ..)| !photos.is_empty())
 }
 
+/// The photos, their pairing mode, and how many the Files check could not check.
 fn members(
     connection: &Connection,
     request: &PhotoListRequest,
-) -> Option<(Vec<db::Photo>, RawJpegPairMode)> {
+) -> Option<(Vec<db::Photo>, RawJpegPairMode, usize)> {
     let mut photos = collection_photos(connection, request.filter, &request.scope)?;
     if request.favorites_only {
         photos.retain(|photo| photo.favorite);
     }
     retain_enabled_formats(connection, &mut photos);
-    let pair_mode = crate::image_format::raw_jpeg_pair_mode(connection);
+    // The RAW and the JPEG of one shot are what a similar search is for.
+    let pair_mode = if crate::similar::queried_photo(&request.scope.search).is_some() {
+        RawJpegPairMode::Both
+    } else {
+        crate::image_format::raw_jpeg_pair_mode(connection)
+    };
     crate::image_format::retain_raw_jpeg_pair_mode(&mut photos, pair_mode);
     if request.search_is_empty() {
         limit_recently_added(connection, request.filter, &mut photos);
     }
-    apply_files_check(&mut photos, &request.scope);
-    Some((photos, pair_mode))
+    let unchecked = apply_files_check(&mut photos, &request.scope);
+    Some((photos, pair_mode, unchecked))
 }
 
 /// The photos the database returns for `scope` (taken for `filter`), before
@@ -239,10 +263,10 @@ fn limit_recently_added(
 /// The Files choice SQL cannot express, checked on the loaded photos
 /// ([`db::FilesChoice::retain`]). Stored ratings are already in the query.
 /// Runs on the list's worker thread: Missing and Corrupt touch the disk.
-fn apply_files_check(photos: &mut Vec<db::Photo>, scope: &db::BrowseScope) {
-    if let Some(choice) = scope.files_check() {
-        choice.retain(photos);
-    }
+fn apply_files_check(photos: &mut Vec<db::Photo>, scope: &db::BrowseScope) -> usize {
+    scope
+        .files_check()
+        .map_or(0, |choice| choice.retain(photos))
 }
 
 #[cfg(test)]
@@ -289,6 +313,27 @@ mod tests {
         )
         .unwrap();
         c
+    }
+
+    #[test]
+    fn similar_photos_are_the_whole_set_closest_first_whatever_filter_is_on() {
+        let c = library();
+        c.execute_batch(
+            "UPDATE photos SET camera='NIKON Z 5', taken_at='2024-01-05 10-00-00' WHERE id IN (1,2,4);
+             UPDATE photos SET path='/lib/DSC_0044.NEF' WHERE id=1;
+             UPDATE photos SET path='/lib/DSC_0044.jpg' WHERE id=2;
+             UPDATE photos SET path='/lib/sub/DSC_0044_edit.jpg' WHERE id=4;",
+        )
+        .unwrap();
+        // Filters that keep none of them, and pairing that hides the RAW.
+        db::set_setting(&c, RATING_FILTER_SETTING_KEY, "duplicates").unwrap();
+        let mut filters = db::filters::Filters::default();
+        filters.toggle(db::filters::Field::Camera, "Canon".into(), true);
+        filters.save(&c).unwrap();
+        crate::image_format::set_raw_jpeg_pair_mode(&c, RawJpegPairMode::PreferJpeg).unwrap();
+        let search = crate::similar::query(4, "DSC_0044_edit.jpg");
+        let request = PhotoListRequest::for_view(&c, SidebarFilter::Favorites, &search, BY_NAME);
+        assert_eq!(ids(&c, &request), [4, 1, 2]);
     }
 
     fn ids(connection: &Connection, request: &PhotoListRequest) -> Vec<i64> {

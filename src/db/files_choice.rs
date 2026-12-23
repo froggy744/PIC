@@ -1,5 +1,5 @@
-//! Files choice: one of the toolbar's availability filters (Online, Offline,
-//! Missing, Corrupt). Unlike a star rating it is not stored and SQL cannot
+//! Files choice: one of the toolbar's file filters (Online, Offline, Missing,
+//! Corrupt, Duplicates). Unlike a star rating it is not stored and SQL cannot
 //! express it; it is checked on the loaded photos.
 //!
 //! The deep part is the table ([`FilesChoice::row`]) and the check
@@ -22,6 +22,8 @@ pub enum FilesChoice {
     Missing,
     /// A local JPEG the decoder confirms broken (the gallery's corrupt badge).
     Corrupt,
+    /// Another file in the list holds the same picture.
+    Duplicates,
 }
 
 /// Everything the UI and the Smart Album notice know about one choice.
@@ -43,12 +45,23 @@ pub struct FilesChoiceRow {
 
 impl FilesChoice {
     /// Every choice, in the filter panel's order.
-    pub const ALL: [Self; 4] = [Self::Online, Self::Offline, Self::Missing, Self::Corrupt];
+    pub const ALL: [Self; 5] = [
+        Self::Online,
+        Self::Offline,
+        Self::Missing,
+        Self::Corrupt,
+        Self::Duplicates,
+    ];
 
     /// Every choice, in the toolbar menu's order (as the menu has always
     /// listed them; the test keeps it a reordering of [`Self::ALL`]).
-    pub const TOOLBAR_ORDER: [Self; 4] =
-        [Self::Corrupt, Self::Offline, Self::Missing, Self::Online];
+    pub const TOOLBAR_ORDER: [Self; 5] = [
+        Self::Corrupt,
+        Self::Offline,
+        Self::Missing,
+        Self::Online,
+        Self::Duplicates,
+    ];
 
     /// The table: one row per choice.
     pub const fn row(self) -> FilesChoiceRow {
@@ -85,6 +98,14 @@ impl FilesChoice {
                 icon: crate::toolbar_action::icons::CORRUPT,
                 follows_availability: false,
             },
+            Self::Duplicates => FilesChoiceRow {
+                key: "duplicates",
+                toolbar_label: "Duplicates",
+                name: "Duplicate files",
+                tooltip: "Filter: Duplicates (the same picture saved again)",
+                icon: crate::toolbar_action::icons::DUPLICATES,
+                follows_availability: false,
+            },
         }
     }
 
@@ -108,11 +129,18 @@ impl FilesChoice {
 
     /// Keep the photos this choice keeps. Missing reads each folder's file
     /// list once (`OriginalBatch`) instead of checking every file.
-    pub fn retain(self, photos: &mut Vec<super::Photo>) {
+    /// Returns how many photos could not be checked (Duplicates only; an
+    /// availability is an answer in itself).
+    pub fn retain(self, photos: &mut Vec<super::Photo>) -> usize {
         let started = std::time::Instant::now();
         let before = photos.len();
-        let mut batch = OriginalProbe::shared().batch();
-        photos.retain(|photo| self.keeps_with(photo, &mut batch));
+        let unchecked = if self == Self::Duplicates {
+            crate::duplicate_files::retain(photos)
+        } else {
+            let mut batch = OriginalProbe::shared().batch();
+            photos.retain(|photo| self.keeps_with(photo, &mut batch));
+            0
+        };
         crate::source::original_probe::trace(|| {
             format!(
                 "files_check choice={} photos={before} kept={} elapsed_ms={}",
@@ -121,6 +149,7 @@ impl FilesChoice {
                 started.elapsed().as_millis()
             )
         });
+        unchecked
     }
 
     fn keeps_with(self, photo: &super::Photo, batch: &mut OriginalBatch) -> bool {
@@ -155,6 +184,8 @@ impl FilesChoice {
                     ),
                 ) == Availability::Corrupt
             }
+            // A question about the whole list, not one photo: see `retain`.
+            Self::Duplicates => false,
         }
     }
 }
@@ -166,7 +197,10 @@ mod tests {
 
     #[test]
     fn every_files_choice_has_one_row_with_its_key_labels_icon_and_refresh() {
-        assert_eq!(FilesChoice::ALL, [Online, Offline, Missing, Corrupt]);
+        assert_eq!(
+            FilesChoice::ALL,
+            [Online, Offline, Missing, Corrupt, Duplicates]
+        );
         // The toolbar's own order still offers every choice exactly once.
         let mut toolbar = FilesChoice::TOOLBAR_ORDER.to_vec();
         toolbar.sort_by_key(|choice| FilesChoice::ALL.iter().position(|c| c == choice));
@@ -206,6 +240,15 @@ mod tests {
                 "Corrupt photos",
                 "Filter: Corrupt photos",
                 "dialog-warning-symbolic",
+                false,
+            ),
+            (
+                Duplicates,
+                "duplicates",
+                "Duplicates",
+                "Duplicate files",
+                "Filter: Duplicates (the same picture saved again)",
+                "edit-copy-symbolic",
                 false,
             ),
         ] {

@@ -40,6 +40,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
   - Search field: sidebar buttons no longer hand it the keyboard (`8a3e6277`; owner: fixed), it rests in Edit and Collage, and one Escape leaves it (`ab2fd393`).
   - Window buttons on the left stand still during the sidebar switch (`66ce41e1`), and the compact titles fold away when dragged narrow (`d6fe936f`).
   - Edit Tools round: new sections, Histogram with clipping, Colour Mixer, Colour Noise Reduction, Texture and Dehaze (`ad7e1e7e`, `ca47247c` onwards; in the v1.0.9 notes; write-up in `STATUS-completed.md`). Its commits say candidates 98 to 101, numbers other work already had: refer to it by name.
+  - **Find Similar Photos** in the photo menu (`similar.rs`) and the **Duplicates** filter (`duplicate_files.rs`), 2026-12-23; in the v1.0.9 notes.
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
 - **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for. Lifted once for the new RAW Auto; back in force since its merge.
 

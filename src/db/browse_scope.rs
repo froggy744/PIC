@@ -262,8 +262,12 @@ impl BrowseScope {
     }
 
     /// The one rating rule: the destination's for Ratings and Rating(n),
-    /// otherwise the toolbar's.
+    /// otherwise the toolbar's. Similar photos are always the whole set: a
+    /// filter left on would hide the very version being looked for.
     pub fn effective_rating(&self) -> RatingFilter {
+        if crate::similar::queried_photo(&self.search).is_some() {
+            return RatingFilter::All;
+        }
         match self.destination {
             Destination::Ratings => RatingFilter::AllStars,
             Destination::Rating(stars) => RatingFilter::from_key(&stars.min(5).to_string()),
@@ -293,7 +297,15 @@ impl BrowseScope {
 
     /// Full membership in terms of `p` (destination, search, effective rating,
     /// metadata filters), appending parameters to `params`. Not `trashed`.
+    /// Similar photos are not narrowed (see [`Self::effective_rating`]).
     pub fn predicate(&self, connection: &Connection, params: &mut Vec<Value>) -> Result<String> {
+        if let Some(photo) = crate::similar::queried_photo(&self.search) {
+            let ids = crate::similar::find(connection, photo)?
+                .iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>();
+            return Ok(format!("p.id IN ({})", ids.join(",")));
+        }
         let destination = match self.destination {
             Destination::AllPhotos
             | Destination::Albums

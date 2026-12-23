@@ -43,6 +43,7 @@ use collection_navigation_widgets::{CollectionNavigation, CollectionNavigationPa
 mod activity;
 pub(crate) use activity::OperationKind;
 mod failure_actions;
+mod duplicates_heading;
 mod history_switch;
 mod operation_report;
 mod photo_change;
@@ -353,6 +354,8 @@ struct PhotoActionContext {
     navigate_to_folder: Rc<dyn Fn(i64, i64)>,
     open_collage: Rc<dyn Fn(Vec<i64>)>,
     open_edit: Rc<dyn Fn(i64)>,
+    /// Show the photos similar to this one in the gallery (`crate::similar`).
+    find_similar: Rc<dyn Fn(&crate::photo_object::PhotoObject)>,
     edit_clipboard: Rc<RefCell<Option<String>>>,
     raw_auto: Rc<raw_auto::Batch>,
     /// Same pipeline as the info-bar Export button (size + file type + Stop bar).
@@ -396,6 +399,7 @@ impl PhotoActionContext {
             navigate_to_folder: Rc::new(|_, _| {}),
             open_collage: Rc::new(|_| {}),
             open_edit: Rc::new(|_| {}),
+            find_similar: Rc::new(|_| {}),
             edit_clipboard: Rc::new(RefCell::new(None)),
             raw_auto: Rc::default(),
             export: Rc::new(|_| {}),

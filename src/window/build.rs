@@ -464,6 +464,31 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             glib::ControlFlow::Continue
         });
     }
+    // Similar photos are shown as a search: the entry's own handler runs it,
+    // and clearing it goes back to the view it was asked from.
+    let find_similar: Rc<dyn Fn(&crate::photo_object::PhotoObject)> = {
+        let search_entry = search_entry_slot.clone();
+        let reveal_search = immersive_reveal_search_slot.clone();
+        let viewer_return = viewer_return.clone();
+        let lightbox = Rc::downgrade(&lightbox);
+        let compare = Rc::downgrade(&compare);
+        Rc::new(move |photo| {
+            if let Some(compare) = compare.upgrade().filter(|compare| compare.is_open()) {
+                compare.close();
+            }
+            if let Some(lightbox) = lightbox.upgrade() {
+                // The gallery goes to the results, not to the viewed photo.
+                viewer_return.borrow_mut().navigation_started();
+                lightbox.close();
+            }
+            if let Some(reveal) = reveal_search.borrow().as_ref() {
+                reveal();
+            }
+            if let Some(entry) = search_entry.borrow().as_ref() {
+                entry.set_text(&crate::similar::query(photo.id(), &photo.filename()));
+            }
+        })
+    };
     let action_context = PhotoActionContext {
         connection: connection.clone(),
         gallery: gallery_for_actions.clone(),
@@ -480,6 +505,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         navigate_to_folder: navigate_to_folder.clone(),
         open_collage: open_collage.clone(),
         open_edit: open_edit.clone(),
+        find_similar,
         edit_clipboard: edit_clipboard.clone(),
         raw_auto: Rc::default(),
         export: export_photos.clone(),
@@ -511,6 +537,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let cleared_query = cleared_search_query.clone();
         let hide_search = immersive_hide_search_slot.clone();
         Rc::new(move || {
+            // Versions are looked at one after the other: opening one keeps
+            // the set, and closing the viewer comes back to it.
+            if crate::similar::queried_photo(&search_text.borrow()).is_some() {
+                return;
+            }
             if let Some(source) = debounce.borrow_mut().take() {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| source.remove()));
             }
@@ -2179,6 +2210,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let gallery = gallery.clone();
         // Each kind keeps its own scroll position for the session.
         let scrolled = Rc::new(RefCell::new(std::collections::HashMap::<db::HistoryKind, f64>::new()));
+        photo_page.append(&duplicates_heading::build());
         photo_page.append(&history_switch::build(Rc::new(move |kind: db::HistoryKind| {
             let previous = db::HistoryKind::from_key(
                 &db::setting(&connection.borrow(), db::browse_scope::HISTORY_KIND_SETTING)

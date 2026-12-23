@@ -520,6 +520,17 @@ fn show_photo_context_menu(
     let open_with = add_action("Open With…");
     let open_in_folder = (!matches!(context.filter.get(), sidebar::SidebarFilter::Albums))
         .then(|| add_action("Open in Folder"));
+    let find_similar = add_action("Find Similar Photos");
+    find_similar.set_tooltip_text(Some("Other versions of this photo, then look-alikes"));
+    {
+        let context = context.clone();
+        let photo = photo.clone();
+        let dismiss = dismiss_menu.clone();
+        find_similar.connect_clicked(move |_| {
+            dismiss();
+            (context.find_similar)(&photo);
+        });
+    }
     {
         let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
         separator.add_css_class("photo-context-separator");
@@ -1174,6 +1185,8 @@ fn show_photo_context_menu(
 
     let allowed = [
         (Some(&add_to_album), can.albums),
+        // Versions are looked up from the photo's own catalogue row.
+        (Some(&find_similar), can.albums),
         // The hero needs a catalogue photo of this library.
         (Some(&add_to_hero), can.albums),
         (Some(&hero), can.albums),

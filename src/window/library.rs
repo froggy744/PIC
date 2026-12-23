@@ -242,6 +242,13 @@ fn refresh_grid_inner(
     // An immutable snapshot for the worker; a later refresh (any scope or
     // library change) bumps the generation and this result is dropped.
     let request = PhotoListRequest::for_view(&connection.borrow(), filter, search, sort);
+    duplicates_heading::show(
+        if request.scope.files_check() == Some(db::FilesChoice::Duplicates) {
+            duplicates_heading::DuplicatesState::Looking
+        } else {
+            duplicates_heading::DuplicatesState::Off
+        },
+    );
     let (sender, receiver) = std::sync::mpsc::channel();
     let database = db::connection_path(&connection.borrow()).ok();
 
@@ -627,6 +634,7 @@ fn apply_photo_list_pairing(gallery: &grid::Gallery, list: PhotoList) -> Vec<db:
     gallery.set_raw_jpeg_mode(list.pair_mode);
     gallery.set_raw_jpeg_pair_folders(list.pair_folders);
     history_switch::show(list.history);
+    duplicates_heading::show(list.duplicates);
     list.photos
 }
 
@@ -1487,7 +1495,7 @@ mod photo_action_tests {
             menu.iter().map(|(_, label)| *label).collect::<Vec<_>>(),
             [
                 "Clear", "All Stars", "Unrated", "★ 1", "★★ 2", "★★★ 3", "★★★★ 4", "★★★★★ 5",
-                "Corrupt", "Offline", "Missing", "Online",
+                "Corrupt", "Offline", "Missing", "Online", "Duplicates",
             ]
         );
         assert_eq!(menu[0].0, RatingFilter::All);

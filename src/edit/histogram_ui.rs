@@ -1,11 +1,11 @@
-// Editor fragment included by editor.rs: the HISTOGRAM section at the top of
-// the Tools tab. It shows the edited photo's levels, and under them how much
+// Editor fragment included by editor.rs: the histogram strip at the top of
+// the Colour and Detail tabs, and the clipping marks. It shows the edited photo's levels, and under them how much
 // of the photo is clipped: shadows that are pure black, highlights that are
 // pure white, and in which colours.
 
 use super::photo_proxy::{Clipping, Histogram};
 
-const HISTOGRAM_GRAPH_HEIGHT: i32 = 92;
+const HISTOGRAM_STRIP_HEIGHT: i32 = 40;
 
 /// Fill the levels of the colours `shown` covers.
 fn fill_histogram(
@@ -47,20 +47,120 @@ fn clipping_colour(clipping: &Clipping) -> Option<&'static str> {
     }
 }
 
-/// Build the section at the end of `parent`.
-fn histogram_panel(
-    parent: &gtk::Box,
-    connection: &Rc<RefCell<Connection>>,
-    proxy: &super::photo_proxy::ProxyFeed,
+/// Two labels that say how much of the photo is clipped, and what shows them.
+/// `named` writes "Shadows" and "Highlights" beside the numbers.
+fn clipping_marks(
+    named: bool,
+) -> (
+    gtk::Label,
+    gtk::Label,
+    impl Fn(Option<&super::photo_proxy::ProxyFrame>) + 'static,
 ) {
-    let content =
-        editor_collapsible_section(parent, connection, "editor-section-histogram", "HISTOGRAM");
+    let mark = |tooltip: &str| {
+        let label = gtk::Label::new(None);
+        label.add_css_class("editor-clipping");
+        label.set_tooltip_text(Some(tooltip));
+        label
+    };
+    let shadows = mark("Pure black: no shadow detail left");
+    let highlights = mark("Pure white: no highlight detail left");
+    let labels = [&shadows, &highlights].map(|label| label.downgrade());
+    let show = move |frame: Option<&super::photo_proxy::ProxyFrame>| {
+        let (dark, light) = frame
+            .map(|frame| (frame.histogram.shadows, frame.histogram.highlights))
+            .unwrap_or_default();
+        for (label, clipping, name, arrow) in [
+            (&labels[0], dark, "Shadows", "◣"),
+            (&labels[1], light, "Highlights", "◢"),
+        ] {
+            let Some(label) = label.upgrade() else {
+                return;
+            };
+            let arrow = match clipping_colour(&clipping) {
+                Some(colour) => format!("<span foreground=\"{colour}\">{arrow}</span>"),
+                None => arrow.to_string(),
+            };
+            let share = format!("{:.1}%", clipping.share * 100.0);
+            let spoken = format!("{name} clipped {share}");
+            let text = if named {
+                format!("{name} {share}")
+            } else {
+                share
+            };
+            label.set_markup(&if name == "Shadows" {
+                format!("{arrow} {text}")
+            } else {
+                format!("{text} {arrow}")
+            });
+            label.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+            if clipping.is_on() {
+                label.add_css_class("clipped");
+            } else {
+                label.remove_css_class("clipped");
+            }
+        }
+    };
+    show(None);
+    (shadows, highlights, show)
+}
+
+/// Redraw `graph` and call `arrived` with each new histogram. Nothing is
+/// measured while the graph is hidden.
+fn watch_histogram(
+    graph: &gtk::DrawingArea,
+    proxy: &super::photo_proxy::ProxyFeed,
+    arrived: impl Fn() + 'static,
+) {
+    let looking = graph.downgrade();
+    let drawn = graph.downgrade();
+    proxy.add_viewer(
+        move || looking.upgrade().is_some_and(|graph| graph.is_mapped()),
+        move || {
+            if let Some(graph) = drawn.upgrade() {
+                graph.queue_draw();
+                arrived();
+            }
+        },
+    );
+    let proxy = proxy.clone();
+    graph.connect_map(move |_| proxy.refresh());
+}
+
+/// The clipping marks in the corners of a graph, which is the child of
+/// `stage`: dark at the upper left and light at the right, as the histogram
+/// runs. `light_at` is the corner that the graph's own lines leave free.
+fn add_clipping_corners(
+    stage: &gtk::Overlay,
+    proxy: &super::photo_proxy::ProxyFeed,
+    light_at: gtk::Align,
+) {
+    let (shadows, highlights, show) = clipping_marks(false);
+    for (label, side, end) in [
+        (&shadows, gtk::Align::Start, gtk::Align::Start),
+        (&highlights, gtk::Align::End, light_at),
+    ] {
+        label.set_halign(side);
+        label.set_valign(end);
+        label.set_margin_top(5);
+        label.set_margin_bottom(8);
+        label.set_margin_start(8);
+        label.set_margin_end(8);
+        stage.add_overlay(label);
+    }
+    let graph = stage.child().and_downcast::<gtk::DrawingArea>();
+    let frames = proxy.clone();
+    watch_histogram(&graph.expect("a graph"), proxy, move || {
+        show(frames.frame().as_deref())
+    });
+}
+
+/// A low histogram with the clipping under it, at the end of `parent`.
+fn histogram_strip(parent: &gtk::Box, proxy: &super::photo_proxy::ProxyFeed) {
     let graph = gtk::DrawingArea::new();
     graph.add_css_class("editor-curve-graph");
-    graph.set_content_height(HISTOGRAM_GRAPH_HEIGHT);
+    graph.set_content_height(HISTOGRAM_STRIP_HEIGHT);
     graph.set_hexpand(true);
     graph.update_property(&[gtk::accessible::Property::Label("Histogram")]);
-    content.append(&graph);
     {
         let proxy = proxy.clone();
         graph.set_draw_func(move |_, cr, width, height| {
@@ -70,75 +170,28 @@ fn histogram_panel(
             }
         });
     }
-
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let mark = |tooltip: &str| {
-        let label = gtk::Label::new(None);
-        label.add_css_class("editor-clipping");
-        label.set_tooltip_text(Some(tooltip));
-        row.append(&label);
-        label
-    };
-    let shadows = mark("Pure black: no shadow detail left");
+    let (shadows, highlights, show) = clipping_marks(true);
     shadows.set_hexpand(true);
     shadows.set_xalign(0.0);
-    let highlights = mark("Pure white: no highlight detail left");
-    content.append(&row);
-
-    let show = move |frame: Option<&super::photo_proxy::ProxyFrame>| {
-        let (dark, light) = frame
-            .map(|frame| (frame.histogram.shadows, frame.histogram.highlights))
-            .unwrap_or_default();
-        for (label, clipping, name, arrow) in [
-            (&shadows, dark, "Shadows", "◣"),
-            (&highlights, light, "Highlights", "◢"),
-        ] {
-            let arrow = match clipping_colour(&clipping) {
-                Some(colour) => format!("<span foreground=\"{colour}\">{arrow}</span>"),
-                None => arrow.to_string(),
-            };
-            let text = format!("{name} {:.1}%", clipping.share * 100.0);
-            label.set_markup(&if name == "Shadows" {
-                format!("{arrow} {text}")
-            } else {
-                format!("{text} {arrow}")
-            });
-            if clipping.is_on() {
-                label.add_css_class("clipped");
-            } else {
-                label.remove_css_class("clipped");
-            }
-        }
-    };
-    show(None);
-
-    // Nothing is measured while the section is closed or another tab open.
-    let looking = graph.downgrade();
-    let drawn = graph.downgrade();
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.append(&shadows);
+    row.append(&highlights);
+    let section = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    section.append(&graph);
+    section.append(&row);
+    parent.append(&section);
     let frames = proxy.clone();
-    proxy.add_viewer(
-        move || looking.upgrade().is_some_and(|graph| graph.is_mapped()),
-        move || {
-            if let Some(graph) = drawn.upgrade() {
-                graph.queue_draw();
-                show(frames.frame().as_deref());
-            }
-        },
-    );
-    let proxy = proxy.clone();
-    graph.connect_map(move |_| proxy.refresh());
+    watch_histogram(&graph, proxy, move || show(frames.frame().as_deref()));
 }
 
 #[cfg(test)]
-mod histogram_panel_tests {
+mod histogram_strip_tests {
     use super::*;
 
     #[test]
     #[ignore = "requires a display"]
     fn the_histogram_says_which_colours_are_clipped() {
         gtk::init().unwrap();
-        let connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch(crate::db::SCHEMA).unwrap();
         // A quarter pure white; a half where only blue is gone; the rest grey.
         let path = std::env::temp_dir().join(format!("pic-clipping-{}.png", std::process::id()));
         image::RgbImage::from_fn(80, 40, |x, _| match x {
@@ -159,7 +212,7 @@ mod histogram_panel_tests {
             })
         });
         let parent = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        histogram_panel(&parent, &Rc::new(RefCell::new(connection)), &proxy);
+        histogram_strip(&parent, &proxy);
         let window = gtk::Window::new();
         window.set_child(Some(&parent));
         window.present();

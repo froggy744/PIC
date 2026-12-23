@@ -42,15 +42,21 @@ Auto Enhance processes the decoded display-referred image. For RAW files it cann
 
 ![PIC v1.0.5 — editor Tools panel](../../screenshots/v1.05/editor-tools.jpg)
 
-Since v1.0.5 the sliders sit two per row:
+The Tools panel has three tabs: **Light**, **Colour** and **Detail**. A small number beside a name counts what you changed there. PIC remembers the tab you used last.
 
-**Light:**
-- **Exposure** — brighten or darken the whole photo
-- **Contrast** — punchy or soft
-- **Highlights** — darken or brighten bright regions without affecting deep shadows
+**Light** has two views, **Faders** and **Curve**. The faders stand over the histogram of your photo, from dark to light; up is more:
+- **Blacks / Whites** — set the darkest and brightest tones
 - **Shadows** — independently open or deepen the darker tonal regions
-- **Whites / Blacks** — set the brightest and darkest tones
+- **Exposure** — brighten or darken the whole photo
+- **Highlights** — darken or brighten bright regions without affecting deep shadows
+
+Under them:
+- **Contrast** — punchy or soft
 - **Fill Light** — broadly lift lower midtones using a luminance-preserving curve
+
+After **RAW Auto**, **Auto, area by area** sets its strength, and amber marks beside the faders show what it did, in EV (Blacks in percent). It works on top of your own values, which stay where you put them. What it did to detail is on the **Detail** tab.
+
+The small percentages in the corners say how much of the photo is pure black or pure white in at least one colour. The mark lights up when it matters, in the colour that is lost (or plain when all of them are). They are measured on a small copy, so tiny spots are not counted. Colour and Detail show the same under a small histogram.
 
 **Colour:**
 - **Pick white balance** — click something that should be grey or white, and PIC sets Warmth and Tint to make it neutral. The ring shows red, green and blue in percent; equal values are neutral. Right-click the photo or press Esc to stop
@@ -91,18 +97,15 @@ Every shape starts with its own colours, whatever you chose before, and clicking
 - **Vignette** — darken or lighten the corners
 - **Grain** — add deterministic monochrome film texture; zero leaves the image unchanged
 
-Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign and fill from the middle, so a slider at 0 is empty. The mouse wheel scrolls the panel. Click a slider first and the wheel changes that slider until the pointer leaves it (or hold Ctrl over any slider). **Reset adjustments** returns every Tools slider, the colour mixer, the colour grading and the tone curves to neutral in one undo step and leaves filters, crop and layers alone. **Straighten** is on the Crop tab.
+Move any slider and the preview updates instantly. The numbers next to each slider show exactly how far you've pushed it; two-sided sliders show a sign and fill from the middle, so a slider at 0 is empty. The mouse wheel scrolls the panel. Click a slider first and the wheel changes that slider until the pointer leaves it (or hold Ctrl over any slider). **Reset light**, **Reset colour** or **Reset detail**, at the bottom, returns the open tab to neutral and leaves RAW Auto. **Reset adjustments** does all three tabs and takes RAW Auto off too; filters, crop and layers stay. Each is one undo step. **Straighten** is on the Crop tab.
 
-Drag the divider beside the panel to make it narrower: the sliders then go under each other. Click a section heading (**Histogram**, **Light**, **Curve**, **Colour**, **Colour Mixer**, **Colour Grading**, **Presence**, **Detail**, **Effects**) to hide or show that section; PIC remembers your choice. A section you changed has a dot and a small reset arrow in its heading: the arrow puts only that section back to neutral, in one undo step.
+Drag the divider beside the panel to make it narrower: the sliders then go under each other. In Colour and Detail, click a section heading (**Colour**, **Colour Mixer**, **Colour Grading**, **Presence**, **Detail**, **Effects**) to hide or show that section; PIC remembers your choice. A section you changed has a dot and a small reset arrow in its heading: the arrow puts only that section back to neutral, in one undo step.
 
-**Histogram:** the graph at the top shows how many pixels of your edited photo have each level: shadows on the left, highlights on the right. Under it, **Shadows** and **Highlights** say how much of the photo is pure black or pure white in at least one colour. The arrow lights up when it matters, in the colour that is lost (or plain when all of them are). It is measured on a small copy, so tiny spots are not counted.
-
-**Tone Curve and histogram:** below **Light**, a graph shows the histogram of your photo with its edits (red, green and blue) and the tone curve over it. Shadows are on the left, highlights on the right.
+**Curve** in the Light tab shows the tone curve over the histogram of your photo with its edits (red, green and blue). Shadows are on the left, highlights on the right.
 - **Drag** anywhere to bend the curve there: up is brighter, down is darker. Drag a point to move it, or an end to set the black or white point.
 - **RGB, R, G, B** choose what the curve changes: all colours together, or only red, green or blue. A colour shows only its own histogram.
-- **Double-click or right-click** a point to remove it. **Reset** straightens the curve you are looking at.
+- **Double-click or right-click** a point to remove it. **Reset curve** straightens the curve you are looking at.
 - With the graph focused, the **arrow keys** nudge the selected point, **Page Up/Down** select another and **Delete** removes it.
-- The **⋮** menu moves the graph to the top of the tab, below Light or to the bottom, and shows or hides the histogram. PIC remembers both.
 
 A curve has up to ten points and is saved, copied, exported and undone like every other edit.
 

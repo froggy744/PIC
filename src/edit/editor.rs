@@ -245,6 +245,7 @@ include!("zoom.rs");
 include!("crop.rs");
 include!("controls.rs");
 include!("curve_ui.rs");
+include!("light_ui.rs");
 include!("histogram_ui.rs");
 include!("canvas_pick.rs");
 include!("mixer_ui.rs");
@@ -704,15 +705,6 @@ pub fn build(
     sidebar.set_hexpand(true);
     sidebar.set_halign(gtk::Align::Fill);
 
-    let tools_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    tools_box.add_css_class("pic-editor-panel");
-    tools_box.set_valign(gtk::Align::Start);
-    tools_box.set_hexpand(true);
-    tools_box.set_halign(gtk::Align::Fill);
-    tools_box.set_margin_top(14);
-    tools_box.set_margin_bottom(16);
-    tools_box.set_margin_start(16);
-    tools_box.set_margin_end(16);
     let filters_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
     filters_box.add_css_class("pic-editor-panel");
     filters_box.set_valign(gtk::Align::Start);
@@ -766,12 +758,21 @@ pub fn build(
     tools_scroll.set_hexpand(true);
     tools_scroll.set_halign(gtk::Align::Fill);
     tools_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    tools_scroll.set_child(Some(&tools_box));
+    tools_scroll.set_vexpand(true);
+    let tools_tabs = ToolsTabs::new(&connection, &tools_scroll);
+    let [light_page, colour_page, detail_page] = &tools_tabs.pages;
+    tools_scroll.set_child(Some(&tools_tabs.stack));
+    // The tabs and the resets stay in view while a tab scrolls.
+    let tools_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    tools_box.add_css_class("pic-editor-panel");
+    tools_box.append(&tools_tabs.bar);
+    tools_box.append(&tools_scroll);
+    tools_box.append(&tools_tabs.footer);
     // Below this panel width the paired Tools sliders go under each other
     // (each pair adds its setter below). `sp`: larger text stacks sooner.
     let tools_page = adw::BreakpointBin::new();
     tools_page.set_size_request(1, 1);
-    tools_page.set_child(Some(&tools_scroll));
+    tools_page.set_child(Some(&tools_box));
     let narrow_tools = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
         adw::BreakpointConditionLengthType::MaxWidth,
         335.0,
@@ -1571,17 +1572,22 @@ pub fn build(
     let use_current_raw_row = editor_button_group(1, &[&use_current_raw]);
     use_current_raw_row.add_css_class("editor-action-row");
     use_current_raw_row.set_visible(false);
-    tools_box.append(&use_current_raw_row);
-
-    histogram_panel(&tools_box, &connection, &proxy);
-    editor_section_divider(&tools_box);
-    let below_histogram = tools_box.last_child().expect("the divider above LIGHT");
+    use_current_raw_row.set_margin_top(10);
+    use_current_raw_row.set_margin_start(16);
+    use_current_raw_row.set_margin_end(16);
+    tools_box.prepend(&use_current_raw_row);
 
     let mut adjustments = Vec::with_capacity(super::adjustments::ALL.len());
-    let mut below_light = None;
+    histogram_strip(colour_page, &proxy);
+    histogram_strip(detail_page, &proxy);
+    let light = LightPanel::new(light_page, detail_page, &connection, &proxy, &mut adjustments);
     let white_balance = white_balance_button();
-    let section_resets = Section::ALL.map(|section| {
-        SectionReset::new(
+    // The sections of Colour and Detail; Light has none.
+    let sections = [ToolsTab::Colour, ToolsTab::Detail]
+        .into_iter()
+        .flat_map(|tab| tab.sections().iter().map(move |section| (tab, *section)));
+    let sections = sections.map(|(tab, section)| {
+        let reset = SectionReset::new(
             section.heading(),
             move |recipe| {
                 let on = |value: f32| value.abs() >= super::tone::NEUTRAL_EPSILON;
@@ -1592,8 +1598,10 @@ pub fn build(
                     (adjustment.set)(recipe, 0.0);
                 }
             },
-        )
+        );
+        (tab, section, reset)
     });
+    let sections: Vec<_> = sections.collect();
     let mixer_reset = SectionReset::new(
         "colour mixer",
         |recipe| !recipe.mixer.is_neutral(),
@@ -1604,32 +1612,19 @@ pub fn build(
         |recipe| !recipe.grading.is_neutral(),
         |recipe| recipe.grading = Default::default(),
     );
-    let curve_reset = SectionReset::new(
-        "all curves",
-        |recipe| !recipe.curves.is_identity(),
-        |recipe| recipe.curves = Default::default(),
-    );
     let mut mixer = None;
     let mut grading = None;
-    let mut tools_auto = None;
-    for (section, reset) in Section::ALL.into_iter().zip(&section_resets) {
-        if section != Section::ALL[0] {
-            editor_section_divider(&tools_box);
-        }
-        if section == Section::Colour {
-            below_light = tools_box.last_child();
-        }
-        let content = editor_collapsible_section_with(
-            &tools_box,
+    for (tab, section, reset) in &sections {
+        let page = &tools_tabs.pages[*tab as usize];
+        editor_section_divider(page);
+        let content = editor_collapsible_section(
+            page,
             &connection,
             section.setting(),
             section.heading(),
             Some(reset),
         );
-        if section == Section::Light {
-            tools_auto = Some(ToolsRawAuto::new(&content));
-        }
-        if section == Section::Colour {
+        if *section == Section::Colour {
             content.append(&white_balance);
         }
         // Two long names side by side do not fit the panel's default width.
@@ -1649,21 +1644,14 @@ pub fn build(
                 adjustments.push((adjustment, add_slider(&parent, label, min, max, step, 2)));
             }
         }
-        if section == Section::Colour {
-            editor_section_divider(&tools_box);
-            mixer = Some(MixerControls::new(&tools_box, &connection, &mixer_reset));
-            editor_section_divider(&tools_box);
-            grading = Some(GradingControls::new(&tools_box, &connection, &grading_reset));
+        if *section == Section::Colour {
+            editor_section_divider(page);
+            mixer = Some(MixerControls::new(page, &connection, &mixer_reset));
+            editor_section_divider(page);
+            grading = Some(GradingControls::new(page, &connection, &grading_reset));
         }
     }
-    let below_light = below_light.expect("the divider under LIGHT");
     tools_page.add_breakpoint(narrow_tools);
-    let reset_adjustments = gtk::Button::with_label("Reset adjustments");
-    reset_adjustments.set_tooltip_text(Some(
-        "Reset sliders, mixer, grading and curves",
-    ));
-    editor_action_row(&tools_box, &[&reset_adjustments]);
-
     let controls = Rc::new(Controls {
         is_raw: photo_is_raw,
         straighten,
@@ -1677,7 +1665,7 @@ pub fn build(
         filter_amount,
         auto_strength,
         auto_strength_row,
-        tools_auto: tools_auto.expect("built in LIGHT"),
+        light,
         looks,
     });
     controls.sync(&session.borrow().recipe);
@@ -1697,7 +1685,7 @@ pub fn build(
     let filters_wheel = PanelWheel::install(&filters_scroll);
     filters_wheel.add(&controls.filter_amount);
     filters_wheel.add(&controls.auto_strength);
-    tools_wheel.add(&controls.tools_auto.strength);
+    tools_wheel.add(&controls.light.strength);
 
     let active_rotation_for_queue = active_rotation.clone();
     // The last finished CPU frame of the edit, so leaving the original does
@@ -2401,9 +2389,11 @@ pub fn build(
         let analyzing = analyzing.clone();
         let is_raw =
             crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw);
-        let resets: Vec<_> = section_resets
+        let (follow_tabs, follow_auto) = (tools_tabs.follower(), controls.light.follower());
+        let resets: Vec<_> = sections
             .iter()
-            .chain([&mixer_reset, &grading_reset, &curve_reset])
+            .map(|(_, _, reset)| reset)
+            .chain([&mixer_reset, &grading_reset])
             .map(SectionReset::follower)
             .collect();
         let presets = presets.clone();
@@ -2411,7 +2401,12 @@ pub fn build(
             update_history();
             presets.follow();
             look_tiles.draw();
-            resets.iter().for_each(|follow| follow(&session.borrow().recipe));
+            {
+                let session = session.borrow();
+                resets.iter().for_each(|follow| follow(&session.recipe));
+                follow_tabs(&session.recipe);
+                follow_auto(&session.recipe);
+            }
             if let Some(button) = auto_button.upgrade() {
                 let unedited = session.borrow().recipe.is_default();
                 if analyzing.get() && !unedited {
@@ -2488,7 +2483,7 @@ pub fn build(
         |recipe, percentage| recipe.filter_amount = (percentage / 100.0).clamp(0.0, 1.0),
     );
     // The strength is in Filters and in Tools: each moves the other.
-    let strengths = [&controls.auto_strength, &controls.tools_auto.strength];
+    let strengths = [&controls.auto_strength, &controls.light.strength];
     for (scale, other) in [(strengths[0], strengths[1]), (strengths[1], strengths[0])] {
         connect_scale(
             scale,
@@ -2752,11 +2747,8 @@ pub fn build(
     }
 
     let refresh_curve = curve_panel(
-        &tools_box,
-        &below_histogram,
-        &below_light,
+        &controls.light.curve_page,
         CurvePanelHooks {
-            connection: connection.clone(),
             session: session.clone(),
             proxy: proxy.clone(),
             changed: {
@@ -2778,7 +2770,6 @@ pub fn build(
                     }
                 })
             },
-            reset: curve_reset.clone(),
         },
     );
     refresh_curve_slot.replace(Some(refresh_curve));
@@ -2808,9 +2799,15 @@ pub fn build(
             update_history_buttons();
             queue_preview();
         });
-        for reset in section_resets.iter().chain([&mixer_reset, &grading_reset, &curve_reset]) {
+        for reset in sections.iter().map(|(_, _, reset)| reset).chain([&mixer_reset, &grading_reset]) {
             reset.connect(&session, &edited);
         }
+        // One Undo step for the open tab.
+        let (session, current) = (session.clone(), tools_tabs.current.clone());
+        tools_tabs.reset_tab.connect_clicked(move |_| {
+            session.borrow_mut().mutate(|recipe| current.get().clear(recipe));
+            edited();
+        });
     }
 
     // Reset adjustments: one undo step that returns every Tools slider and
@@ -2820,7 +2817,7 @@ pub fn build(
         let sync_controls = sync_controls.clone();
         let queue_preview = queue_preview.clone();
         let update_history_buttons = update_history_buttons.clone();
-        reset_adjustments.connect_clicked(move |_| {
+        tools_tabs.reset_all.connect_clicked(move |_| {
             session.borrow_mut().mutate(|r| {
                 r.clear(&[Part::Light, Part::Tools, Part::AreaTone]);
             });
@@ -4211,6 +4208,7 @@ mod panel_tests {
         );
         window.set_child(Some(&editor.root));
         window.present();
+        click_tools(&editor, "tools-tabs", "Colour");
         pump(2000);
         assert!(editor.preview_ready());
 
@@ -4296,7 +4294,7 @@ mod panel_tests {
             .iter()
             .find(|widget| widget.has_css_class("mixer-hue"))
             .unwrap();
-        panel.set_value(700.0);
+        panel.set_value(150.0);
         mixer_pick.set_active(true);
         point_at(&photo, 0.25, 0.9);
         mouse(&["click", "1"]);
@@ -4347,15 +4345,15 @@ mod panel_tests {
         assert_eq!(warmth.value(), value);
 
         // The wheel over a slider that was not clicked scrolls the panel.
-        panel.set_value(300.0); // Warmth starts below the window.
+        panel.set_value(0.0);
         pump(200);
         let (value, top) = (warmth.value(), panel.value());
         point_at(warmth.upcast_ref(), 0.5, 0.4);
-        mouse(&["click", "4"]);
-        mouse(&["click", "5"]);
         mouse(&["click", "5"]);
         assert_eq!(warmth.value(), value);
         assert_ne!(panel.value(), top, "the panel scrolls");
+        panel.set_value(0.0);
+        pump(200);
 
         // Clicked, it takes the wheel and the panel stays.
         point_at(warmth.upcast_ref(), 0.5, 0.4);
@@ -4372,10 +4370,94 @@ mod panel_tests {
         point_at(&photo, 0.5, 0.5);
         point_at(warmth.upcast_ref(), 0.5, 0.4);
         let value = warmth.value();
-        mouse(&["click", "4"]);
+        mouse(&["click", "5"]);
         assert_eq!(warmth.value(), value);
         assert_ne!(panel.value(), top, "the panel scrolls");
         std::fs::remove_file(file).unwrap();
+    }
+
+    /// A fader with a real pointer and keyboard, in a panel that scrolls.
+    #[test]
+    #[ignore = "moves the pointer: needs xdotool, a private Xvfb display and PIC_PRIVATE_DISPLAY=1"]
+    fn a_real_mouse_and_keys_move_a_fader_and_scrolling_does_not() {
+        assert!(std::env::var("PIC_PRIVATE_DISPLAY").is_ok_and(|value| value == "1"));
+        adw::init().unwrap();
+        crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
+        let photo: crate::photo_object::PhotoObject = glib::Object::new();
+        photo.set_path("missing.nef");
+        let window = gtk::Window::new();
+        window.set_decorated(false);
+        window.set_default_size(1500, 420);
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(crate::db::SCHEMA).unwrap();
+        let editor = build(
+            &window,
+            Rc::new(RefCell::new(connection)),
+            photo,
+            Rc::new(|| {}),
+            Rc::new(|_| {}),
+            Rc::new(|_| {}),
+        );
+        window.set_child(Some(&editor.root));
+        window.present();
+        let pump = |milliseconds: u64| {
+            let until = std::time::Instant::now() + Duration::from_millis(milliseconds);
+            while std::time::Instant::now() < until {
+                settle_gtk();
+            }
+        };
+        pump(1000);
+        let input = |arguments: &[&str]| {
+            let status = std::process::Command::new("xdotool")
+                .args(arguments)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            pump(600);
+        };
+        let faders: Vec<gtk::Scale> = descendants(&editor.root)
+            .into_iter()
+            .filter(|widget| widget.has_css_class("light-fader"))
+            .filter_map(|widget| widget.downcast().ok())
+            .collect();
+        let exposure = &faders[2];
+        let panel = exposure
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_downcast::<gtk::ScrolledWindow>()
+            .unwrap()
+            .vadjustment();
+        assert!(panel.upper() > panel.page_size(), "it can scroll");
+        let point_at = |part: f32| {
+            let bounds = exposure.compute_bounds(&window).unwrap();
+            let x = (bounds.x() + bounds.width() / 2.0).round().to_string();
+            let y = (bounds.y() + bounds.height() * part).round().to_string();
+            input(&["mousemove", &x, &y]);
+        };
+
+        point_at(0.3);
+        input(&["click", "5"]);
+        assert!(panel.value() > 0.0, "the wheel scrolls the panel");
+        assert!(faders.iter().all(|fader| fader.value() == 0.0));
+        panel.set_value(0.0);
+        pump(200);
+
+        point_at(0.25);
+        input(&["click", "1"]);
+        assert!(exposure.value() > 0.5, "up is more: {}", exposure.value());
+        input(&["click", "3"]);
+        assert_eq!(exposure.value(), 0.0, "a right-click resets");
+        editor.undo_button().emit_clicked();
+        assert!(exposure.value() > 0.5, "one Undo step");
+        editor.undo_button().emit_clicked();
+        assert_eq!(exposure.value(), 0.0);
+
+        exposure.grab_focus();
+        input(&["key", "Up"]);
+        assert!((exposure.value() - 0.05).abs() < 0.001, "{}", exposure.value());
+        input(&["key", "Down"]);
+        input(&["key", "Down"]);
+        assert!((exposure.value() + 0.05).abs() < 0.001, "{}", exposure.value());
+        assert!(faders.iter().filter(|fader| fader.value() != 0.0).count() == 1);
     }
 
     /// The Original button with a real pointer: hold and release, click and
@@ -4698,9 +4780,66 @@ mod panel_tests {
         }
     }
 
+    /// The names of the headings and sliders of the open Tools tab.
+    fn tools_row_name(widget: &gtk::Widget) -> Option<String> {
+        if widget.has_css_class("light-fader") {
+            let before =
+                std::iter::successors(widget.prev_sibling(), |widget| widget.prev_sibling());
+            let key = FADERS[before.count()];
+            return Some(by_key(key).unwrap().label.to_string());
+        }
+        let named = if widget.has_css_class("editor-section-toggle") {
+            widget.clone()
+        } else if widget.is::<gtk::Scale>() {
+            widget
+                .parent()
+                .filter(|row| row.has_css_class("edit-adjustment-row"))?
+        } else {
+            return None;
+        };
+        descendants(&named)
+            .iter()
+            .find_map(|part| part.downcast_ref::<gtk::Label>())
+            .map(|label| label.text().to_string())
+    }
+
+    /// Mapped widgets that `pick` names, read from the top left down.
+    fn seen_in(root: &gtk::Box, pick: impl Fn(&gtk::Widget) -> Option<String>) -> Vec<String> {
+        let mut seen: Vec<_> = descendants(root)
+            .into_iter()
+            .filter(|widget| widget.is_mapped())
+            .filter_map(|widget| {
+                let name = pick(&widget)?;
+                let at = widget.compute_point(root, &gtk::graphene::Point::new(0.0, 0.0))?;
+                Some((at.y().round(), at.x(), name))
+            })
+            .collect();
+        seen.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        seen.into_iter().map(|row| row.2).collect()
+    }
+
+    /// Click the button of the Tools page that shows `text`.
+    fn click_tools(editor: &EditEditor, class: &str, text: &str) {
+        descendants(&editor.root)
+            .into_iter()
+            .filter(|widget| widget.parent().is_some_and(|parent| parent.has_css_class(class)))
+            .filter_map(|widget| widget.downcast::<gtk::ToggleButton>().ok())
+            .find(|button| {
+                descendants(button).iter().any(|part| {
+                    part.downcast_ref::<gtk::Label>()
+                        .is_some_and(|label| label.text() == text)
+                })
+            })
+            .unwrap_or_else(|| panic!("no button {text}"))
+            .emit_clicked();
+        for _ in 0..4 {
+            settle_gtk();
+        }
+    }
+
     #[test]
     #[ignore = "requires a display"]
-    fn narrow_tools_panel_stacks_sliders_and_sections_stay_closed() {
+    fn every_tools_tab_fits_a_narrow_panel_and_sections_stay_closed() {
         adw::init().unwrap();
         crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
         let connection = Connection::open_in_memory().unwrap();
@@ -4710,8 +4849,9 @@ mod panel_tests {
         window.set_default_size(1300, 1000);
         let open_editor = || {
             let photo: crate::photo_object::PhotoObject = glib::Object::new();
-            // A RAW: it has the most sliders.
+            // A RAW with RAW Auto: it has the most controls.
             photo.set_path("missing.nef");
+            photo.set_edit_recipe("v=1|rawproc=2|area=1,0.6,0.4,1.2,1.3,0.03,0.12".to_string());
             let editor = build(
                 &window,
                 connection.clone(),
@@ -4743,65 +4883,72 @@ mod panel_tests {
                 settle_gtk();
             }
         };
-
         let editor = open_editor();
-        settle_at(&editor, 360);
-        let (exposure, contrast) = (place(&editor, "Exposure"), place(&editor, "Contrast"));
-        assert_eq!(exposure.1, contrast.1, "side by side at the default width");
-        assert!(contrast.0 > exposure.0);
-
-        settle_at(&editor, 100); // the divider stops at the narrowest panel
-        let (exposure, contrast) = (place(&editor, "Exposure"), place(&editor, "Contrast"));
-        assert_eq!(exposure.0, contrast.0, "under each other when narrow");
-        assert!(contrast.1 > exposure.1);
-        for text in ["LIGHT", "Exposure", "CURVE"] {
-            assert!(place(&editor, text).0 >= 16.0, "{text} is cut off");
-        }
-        let panel_width = editor.panes.position() as f32;
-        for class in ["editor-curve-graph", "editor-curve-channel", "editor-heading-action"] {
-            for widget in descendants(&editor.root)
-                .into_iter()
-                .filter(|widget| widget.has_css_class(class) && widget.is_mapped())
-            {
-                let bounds = widget.compute_bounds(&editor.panes).unwrap();
-                assert!(
-                    bounds.x() >= 15.0 && bounds.x() + bounds.width() <= panel_width - 15.0,
-                    "{class} does not fit {panel_width}: {bounds:?}"
-                );
+        for (tab, view) in [
+            ("Light", Some("Faders")),
+            ("Light", Some("Curve")),
+            ("Colour", None),
+            ("Detail", None),
+        ] {
+            click_tools(&editor, "tools-tabs", tab);
+            if let Some(view) = view {
+                click_tools(&editor, "editor-segments", view);
+            }
+            // 100: the divider stops at the narrowest panel.
+            for width in [100, 330, 340, 370] {
+                settle_at(&editor, width);
+                let panel_width = editor.panes.position() as f32;
+                for widget in descendants(&editor.panes.start_child().unwrap())
+                    .into_iter()
+                    .filter(|widget| widget.is_mapped() && !widget.is::<gtk::Stack>())
+                    .filter(|widget| {
+                        widget.is::<gtk::Label>()
+                            || widget.is::<gtk::Scale>()
+                            || widget.is::<gtk::Button>()
+                            || widget.is::<gtk::DrawingArea>()
+                    })
+                {
+                    let bounds = widget.compute_bounds(&editor.panes).unwrap();
+                    // The hover fill of "Reset reds" reaches 4 px past its text.
+                    let over = if widget.has_css_class("editor-link-button")
+                        || widget
+                            .parent()
+                            .is_some_and(|parent| parent.has_css_class("editor-link-button"))
+                    {
+                        4.0
+                    } else {
+                        0.0
+                    };
+                    assert!(
+                        bounds.x() >= 15.0
+                            && bounds.x() + bounds.width() <= panel_width - 15.0 + over,
+                        "{tab} {view:?}: {:?} does not fit {panel_width}: {bounds:?}",
+                        widget.css_classes()
+                    );
+                }
             }
         }
 
-        // No slider is cut off at any width, just before the switch either.
-        for width in (310..=370).step_by(10) {
-            settle_at(&editor, width);
-            let panel_width = editor.panes.position() as f32;
-            for scale in descendants(&editor.root).into_iter().filter(|widget| {
-                widget.has_css_class("edit-adjustment-row") && widget.is_mapped()
-            }) {
-                let bounds = scale.compute_bounds(&editor.panes).unwrap();
-                assert!(
-                    bounds.x() >= 15.0 && bounds.x() + bounds.width() <= panel_width - 15.0,
-                    "a slider does not fit {panel_width}: {bounds:?}"
-                );
-            }
-        }
-
+        click_tools(&editor, "tools-tabs", "Colour");
         settle_at(&editor, 360);
-        assert_eq!(place(&editor, "Exposure").1, place(&editor, "Contrast").1);
+        let (warmth, tint) = (place(&editor, "Warmth"), place(&editor, "Tint"));
+        assert_eq!(warmth.1, tint.1, "side by side at the default width");
+        settle_at(&editor, 100);
+        let (warmth, tint) = (place(&editor, "Warmth"), place(&editor, "Tint"));
+        assert_eq!(warmth.0, tint.0, "under each other when narrow");
+        assert!(tint.1 > warmth.1);
 
-        label(&editor, "LIGHT")
+        label(&editor, "COLOUR")
             .ancestor(gtk::Button::static_type())
             .and_downcast::<gtk::Button>()
             .unwrap()
             .emit_clicked();
         settle_gtk();
-        assert!(!label(&editor, "Exposure").is_mapped());
-        assert!(label(&editor, "Saturation").is_mapped());
-
+        assert!(!label(&editor, "Warmth").is_mapped());
         let next = open_editor();
         settle_at(&next, 360);
-        assert!(!label(&next, "Exposure").is_mapped(), "remembered");
-        assert!(label(&next, "Saturation").is_mapped());
+        assert!(label(&next, "COLOUR").is_mapped(), "the same tab");
+        assert!(!label(&next, "Warmth").is_mapped(), "remembered");
     }
 
     #[test]
@@ -5675,81 +5822,42 @@ mod panel_tests {
         std::fs::remove_file(path).unwrap();
     }
 
-    /// Wide and narrow, with the curve in each of its places, for a RAW photo.
+    /// Wide and narrow, for a RAW photo, in a library with settings of the
+    /// panel before it had tabs. The open tab and view are remembered.
     #[test]
     #[ignore = "requires a display"]
-    fn tab_follows_the_order_of_the_tools_panel() {
+    fn tab_follows_the_order_of_each_tools_tab() {
         adw::init().unwrap();
         crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
         let connection = Connection::open_in_memory().unwrap();
         connection.execute_batch(crate::db::SCHEMA).unwrap();
+        for (key, value) in [
+            ("editor-curve-place", "bottom"),
+            ("editor-histogram", "false"),
+            ("editor-section-light", "closed"),
+            ("editor-section-curve", "closed"),
+            ("editor-tools-tab", "a tab of a later version"),
+        ] {
+            crate::db::set_setting(&connection, key, value).unwrap();
+        }
         let connection = Rc::new(RefCell::new(connection));
         let window = gtk::Window::new();
         window.set_default_size(1300, 1000);
-        // The name of a section heading or a slider.
-        let name = |widget: &gtk::Widget| {
-            let named = if widget.has_css_class("editor-section-toggle") {
-                widget.clone()
-            } else if widget.is::<gtk::Scale>() {
-                widget
-                    .parent()
-                    .filter(|row| row.has_css_class("edit-adjustment-row"))?
-            } else {
-                return None;
-            };
-            descendants(&named)
-                .iter()
-                .find_map(|part| part.downcast_ref::<gtk::Label>())
-                .map(|label| label.text().to_string())
-        };
-        let below_curve = [
-            "COLOUR",
-            "Warmth",
-            "Tint",
-            "Vibrance",
-            "Saturation",
-            "COLOUR MIXER",
-            "Hue",
-            "Saturation",
-            "Luminance",
-            "COLOUR GRADING",
-            "Strength",
-            "Balance",
-            "PRESENCE",
-            "Texture",
-            "Clarity",
-            "Dehaze",
-            "DETAIL",
-            "Sharpen",
-            "Noise Reduction",
-            "Colour Noise Reduction",
-            "RAW Noise Reduction",
-            "EFFECTS",
-            "Vignette",
-            "Grain",
+        let faders = [
+            "Blacks", "Shadows", "Exposure", "Highlights", "Whites", "Contrast", "Fill Light",
         ];
-        let light = [
-            "LIGHT",
-            "Exposure",
-            "Contrast",
-            "Highlights",
-            "Shadows",
-            "Whites",
-            "Blacks",
-            "Fill Light",
+        let colour = [
+            "COLOUR", "Warmth", "Tint", "Vibrance", "Saturation", "COLOUR MIXER", "Hue",
+            "Saturation", "Luminance", "COLOUR GRADING", "Strength", "Balance",
         ];
-        for place in ["light", "top", "bottom"] {
-            crate::db::set_setting(&connection.borrow(), "editor-curve-place", place).unwrap();
-            let mut expected = vec!["HISTOGRAM"];
-            expected.extend(light);
-            expected.extend(below_curve);
-            let curve_at = match place {
-                "top" => 1,
-                "bottom" => expected.len(),
-                _ => 1 + light.len(),
-            };
-            expected.insert(curve_at, "CURVE");
-
+        let detail = [
+            "PRESENCE", "Texture", "Clarity", "Dehaze", "DETAIL", "Sharpen", "Noise Reduction",
+            "Colour Noise Reduction", "RAW Noise Reduction", "EFFECTS", "Vignette", "Grain",
+        ];
+        for (step, expected) in [&faders[..], &faders[5..], &colour, &detail]
+            .into_iter()
+            .enumerate()
+        {
             let photo: crate::photo_object::PhotoObject = glib::Object::new();
             photo.set_path("missing.nef");
             let editor = build(
@@ -5762,29 +5870,18 @@ mod panel_tests {
             );
             window.set_child(Some(&editor.root));
             window.present();
+            let panel = descendants(&editor.root)
+                .into_iter()
+                .find(|widget| widget.has_css_class("pic-editor-panel") && widget.is_mapped())
+                .and_downcast::<gtk::Box>()
+                .unwrap();
             for width in [360, 100] {
                 editor.panes.set_position(width);
                 for _ in 0..10 {
                     settle_gtk();
                 }
-                let mut seen: Vec<_> = descendants(&editor.root)
-                    .into_iter()
-                    .filter(|widget| widget.is_mapped())
-                    .filter_map(|widget| {
-                        let name = name(&widget)?;
-                        let origin = gtk::graphene::Point::new(0.0, 0.0);
-                        let at = widget.compute_point(&editor.root, &origin)?;
-                        Some((at.y(), at.x(), name))
-                    })
-                    .collect();
-                seen.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                let seen: Vec<_> = seen.into_iter().map(|row| row.2).collect();
-                assert_eq!(seen, expected, "seen, curve {place}, width {width}");
-
-                let panel = descendants(&editor.root)
-                    .into_iter()
-                    .find(|widget| widget.has_css_class("pic-editor-panel") && widget.is_mapped())
-                    .unwrap();
+                let seen = seen_in(&panel, tools_row_name);
+                assert_eq!(seen, expected, "seen, step {step}, width {width}");
                 gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
                 let mut tabbed = Vec::new();
                 for _ in 0..200 {
@@ -5792,9 +5889,16 @@ mod panel_tests {
                         break;
                     }
                     let focus = gtk::prelude::GtkWindowExt::focus(&window).unwrap();
-                    tabbed.extend(name(&focus));
+                    tabbed.extend(tools_row_name(&focus));
                 }
-                assert_eq!(tabbed, expected, "Tab, curve {place}, width {width}");
+                assert_eq!(tabbed, expected, "Tab, step {step}, width {width}");
+            }
+            // The next editor opens where this one is left.
+            match step {
+                0 => click_tools(&editor, "editor-segments", "Curve"),
+                1 => click_tools(&editor, "tools-tabs", "Colour"),
+                2 => click_tools(&editor, "tools-tabs", "Detail"),
+                _ => {}
             }
         }
     }
@@ -5832,83 +5936,50 @@ mod panel_tests {
         }
         // Headings and slider rows, read from the top of the panel down.
         let shown = || {
-            let mut rows: Vec<(f32, f32, String)> = descendants(&editor.root)
-                .into_iter()
-                .filter(|widget| widget.is_mapped())
-                .filter_map(|widget| {
-                    let parts = descendants(&widget);
-                    let label = parts
-                        .iter()
-                        .find_map(|part| part.downcast_ref::<gtk::Label>())
-                        .map(|label| label.text().to_string());
-                    let text = if widget.has_css_class("editor-section-toggle") {
-                        label?
-                    } else if widget.has_css_class("edit-adjustment-row") {
-                        let scale = parts
-                            .iter()
-                            .find_map(|part| part.downcast_ref::<gtk::Scale>())?;
-                        format!("{} {:.2}", label?, scale.value())
-                    } else {
-                        return None;
-                    };
-                    let at =
-                        widget.compute_point(&editor.root, &gtk::graphene::Point::new(0.0, 0.0))?;
-                    Some((at.y(), at.x(), text))
+            seen_in(&editor.root, |widget| {
+                let name = tools_row_name(widget)?;
+                Some(match widget.downcast_ref::<gtk::Scale>() {
+                    Some(scale) => format!("{name} {:.2}", scale.value()),
+                    None => name,
                 })
-                .collect();
-            rows.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            rows.into_iter().map(|row| row.2).collect::<Vec<_>>()
+            })
         };
-        assert_eq!(
-            shown(),
-            [
-                "HISTOGRAM",
-                "LIGHT",
-                "Exposure 1.00",
-                "Contrast 0.02",
-                "Highlights 0.04",
-                "Shadows 0.06",
-                "Whites 0.08",
-                "Blacks 0.10",
-                "Fill Light 0.12",
-                "CURVE",
-                "COLOUR",
-                "Warmth 0.18",
-                "Tint 0.20",
-                "Vibrance 0.16",
-                "Saturation 0.14",
-                "COLOUR MIXER",
-                "Hue 0.10",
-                "Saturation -0.20",
-                "Luminance 0.30",
-                "COLOUR GRADING",
-                "Strength 0.42",
-                "Balance 0.44",
-                "PRESENCE",
-                "Texture 0.34",
-                "Clarity 0.26",
-                "Dehaze 0.36",
-                "DETAIL",
-                "Sharpen 0.22",
-                "Noise Reduction 0.24",
-                "Colour Noise Reduction 0.32",
-                "EFFECTS",
-                "Vignette 0.30",
-                "Grain 0.28",
-            ]
-        );
-        let blue = descendants(&editor.root)
-            .into_iter()
-            .find(|widget| widget.has_css_class("mixer-blue"))
-            .and_downcast::<gtk::Button>()
-            .unwrap();
-        blue.emit_clicked();
-        let mixer: Vec<_> = shown().into_iter().skip(16).take(3).collect();
-        assert_eq!(mixer, ["Hue 0.00", "Saturation 0.40", "Luminance 0.00"]);
-        assert!(descendants(&editor.root)
-            .iter()
-            .filter_map(|widget| widget.downcast_ref::<gtk::Label>())
-            .any(|label| label.text() == "Blues"));
+        let light = [
+            "Blacks 0.10",
+            "Shadows 0.06",
+            "Exposure 1.00",
+            "Highlights 0.04",
+            "Whites 0.08",
+            "Contrast 0.02",
+            "Fill Light 0.12",
+        ];
+        let colour = [
+            "COLOUR",
+            "Warmth 0.18",
+            "Tint 0.20",
+            "Vibrance 0.16",
+            "Saturation 0.14",
+            "COLOUR MIXER",
+            "Hue 0.10",
+            "Saturation -0.20",
+            "Luminance 0.30",
+            "COLOUR GRADING",
+            "Strength 0.42",
+            "Balance 0.44",
+        ];
+        let detail = [
+            "PRESENCE",
+            "Texture 0.34",
+            "Clarity 0.26",
+            "Dehaze 0.36",
+            "DETAIL",
+            "Sharpen 0.22",
+            "Noise Reduction 0.24",
+            "Colour Noise Reduction 0.32",
+            "EFFECTS",
+            "Vignette 0.30",
+            "Grain 0.28",
+        ];
         let button = |text: &str| {
             descendants(&editor.root)
                 .into_iter()
@@ -5916,6 +5987,50 @@ mod panel_tests {
                 .find(|button| button.label().as_deref() == Some(text))
                 .unwrap_or_else(|| panic!("no button {text}"))
         };
+        let counts = || {
+            descendants(&editor.root)
+                .into_iter()
+                .filter(|widget| widget.has_css_class("tools-tab-count"))
+                .map(|widget| widget.downcast::<gtk::Label>().unwrap().text().to_string())
+                .collect::<Vec<_>>()
+        };
+        // A two-sided slider is filled from its middle to its handle.
+        let filled_to = |percent: &str| {
+            descendants(&editor.root)
+                .iter()
+                .any(|widget| widget.has_css_class(&format!("fill-to-{percent}")))
+        };
+        assert!(filled_to("75"), "Exposure +1 of 2");
+        // Colour: four sliders, two colours of the mixer, the grading.
+        assert_eq!(counts(), ["7", "7", "8"]);
+        for (at, (tab, rows)) in [
+            ("Light", &light[..]),
+            ("Colour", &colour[..]),
+            ("Detail", &detail[..]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            click_tools(&editor, "tools-tabs", tab);
+            assert_eq!(shown(), rows, "{tab}");
+            let reset = button(&format!("Reset {}", tab.to_lowercase()));
+            reset.emit_clicked();
+            settle_gtk();
+            let zero = shown();
+            assert!(
+                zero.iter().all(|row| !row.contains('.') || row.ends_with(" 0.00")),
+                "{zero:?}"
+            );
+            let mut left = ["7", "7", "8"];
+            left[at] = "";
+            assert_eq!(counts(), left, "only {tab}");
+            assert!(!reset.is_sensitive());
+            editor.undo_button().emit_clicked();
+            settle_gtk();
+            assert_eq!(shown(), rows, "{tab}: one Undo step");
+            assert!(reset.is_sensitive());
+        }
+
         // Each section's arrow resets its own rows, in one Undo step.
         let arrow = |name: &str| {
             descendants(&editor.root)
@@ -5925,24 +6040,16 @@ mod panel_tests {
                 .and_downcast::<gtk::Button>()
                 .unwrap_or_else(|| panic!("no arrow {name}"))
         };
-        assert!(!arrow("Reset all curves").is_visible(), "nothing to reset");
-        // A two-sided slider is filled from its middle to its handle.
-        let filled_to = |percent: &str| {
-            descendants(&editor.root)
-                .iter()
-                .any(|widget| widget.has_css_class(&format!("fill-to-{percent}")))
-        };
-        assert!(filled_to("75"), "Exposure +1 of 2");
-        let before = shown();
-        for (name, rows) in [
-            ("Reset light", 2..9),
-            ("Reset colour", 11..15),
-            ("Reset colour mixer", 16..19),
-            ("Reset colour grading", 20..22),
-            ("Reset presence", 23..26),
-            ("Reset detail", 27..30),
-            ("Reset effects", 31..33),
+        for (tab, name, rows) in [
+            ("Colour", "Reset colour", 1..5),
+            ("Colour", "Reset colour mixer", 6..9),
+            ("Colour", "Reset colour grading", 10..12),
+            ("Detail", "Reset presence", 1..4),
+            ("Detail", "Reset detail", 5..8),
+            ("Detail", "Reset effects", 9..11),
         ] {
+            click_tools(&editor, "tools-tabs", tab);
+            let before = shown();
             let arrow = arrow(name);
             assert!(arrow.is_visible(), "{name}");
             arrow.emit_clicked();
@@ -5955,13 +6062,25 @@ mod panel_tests {
                 }
             }
             assert!(!arrow.is_visible(), "{name}: done");
-            assert_eq!(filled_to("75"), name != "Reset light", "{name}");
             editor.undo_button().emit_clicked();
             settle_gtk();
             assert_eq!(shown(), before, "{name}: one Undo step");
             assert!(arrow.is_visible());
         }
 
+        click_tools(&editor, "tools-tabs", "Colour");
+        let blue = descendants(&editor.root)
+            .into_iter()
+            .find(|widget| widget.has_css_class("mixer-blue"))
+            .and_downcast::<gtk::Button>()
+            .unwrap();
+        blue.emit_clicked();
+        let mixer: Vec<_> = shown().into_iter().skip(6).take(3).collect();
+        assert_eq!(mixer, ["Hue 0.00", "Saturation 0.40", "Luminance 0.00"]);
+        assert!(descendants(&editor.root)
+            .iter()
+            .filter_map(|widget| widget.downcast_ref::<gtk::Label>())
+            .any(|label| label.text() == "Blues"));
         // The dots under red, which stays changed, and blue.
         let dots = || {
             ["mixer-red", "mixer-blue"].map(|class| {
@@ -5980,10 +6099,7 @@ mod panel_tests {
         assert_eq!(dots(), [0.0, 0.0]);
         button("Reset adjustments").emit_clicked();
         settle_gtk();
-        let rows = shown();
-        let sliders: Vec<_> = rows.iter().filter(|row| row.contains('.')).collect();
-        assert_eq!(sliders.len(), 24);
-        assert!(sliders.iter().all(|row| row.ends_with(" 0.00")), "{rows:?}");
+        assert_eq!(counts(), ["", "", ""]);
     }
 
     /// Choose a shape and turn it on the wheel in a real editor.
@@ -6353,7 +6469,7 @@ mod panel_tests {
                 })
                 .unwrap()
         };
-        let (in_filters, in_tools) = (strength("Auto strength"), strength("RAW Auto"));
+        let (in_filters, in_tools) = (strength("Auto strength"), strength("Auto, area by area"));
         let shown = || {
             [&in_filters, &in_tools]
                 .map(|(_, row)| row.get_visible() && row.parent().unwrap().get_visible())
@@ -6370,13 +6486,25 @@ mod panel_tests {
             settle_gtk();
             assert_eq!(values(), [before, before], "one Undo step each");
         }
-        assert!(widgets.iter().any(|widget| {
-            widget.downcast_ref::<gtk::Label>().is_some_and(|label| {
-                label.text()
-                    == "Chosen by area, on top of your sliders: Exposure +0.4 EV, Shadows +1.2 EV, Highlights \u{2212}1.3 EV, \
-                        Black point 3%, Detail +12%"
-            })
-        }));
+        // At 60%, beside the sliders, which stay at 0.
+        let auto = |class: &str| {
+            widgets
+                .iter()
+                .filter(|widget| widget.has_css_class(class) && widget.has_css_class("editor-auto"))
+                .filter_map(|widget| widget.downcast_ref::<gtk::Label>())
+                .filter(|label| label.get_visible())
+                .map(|label| label.text().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            auto("fader-auto"),
+            ["2%", "+0.7", "+0.2", "\u{2212}0.8", "\u{2013}"]
+        );
+        assert_eq!(auto("tools-caption"), ["Auto, area by area: Detail +7%"]);
+        assert!(widgets
+            .iter()
+            .filter(|widget| widget.has_css_class("tools-tab-count"))
+            .all(|widget| widget.downcast_ref::<gtk::Label>().unwrap().text() == ""));
         widgets
             .iter()
             .filter_map(|widget| widget.clone().downcast::<gtk::Button>().ok())
@@ -6385,6 +6513,14 @@ mod panel_tests {
             .emit_clicked();
         settle_gtk();
         assert_eq!(shown(), [false, false]);
+        assert!(auto("fader-auto").is_empty() && auto("tools-caption").is_empty());
+        assert!(!widgets
+            .iter()
+            .find(|widget| widget.has_css_class("legend-auto"))
+            .unwrap()
+            .parent()
+            .unwrap()
+            .get_visible());
     }
 
     #[test]

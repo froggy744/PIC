@@ -354,9 +354,9 @@ def set_accessible_slider(value: float, timeout: float = 5) -> float:
     raise TimeoutError("Could not find exactly one showing slider through AT-SPI")
 
 
-def slider_track(name: str, timeout: float = 5) -> tuple[int, int, int]:
-    """Window geometry (left, right, centre y) of the slider labelled `name`
-    (an editor adjustment), read through AT-SPI so a gesture lands on the
+def slider_point(name: str, fraction: float, timeout: float = 5) -> tuple[int, int]:
+    """Window point at `fraction` of the way from the low to the high end of
+    the slider labelled `name` (an editor adjustment; the faders are upright), read through AT-SPI so a gesture lands on the
     real track wherever the window manager placed the window and whatever
     sits above it. Replaces fixed screen points that drifted."""
     if pyatspi is None:
@@ -371,7 +371,11 @@ def slider_track(name: str, timeout: float = 5) -> tuple[int, int, int]:
                 # manager's offset to each mousemove.
                 extents = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
                 if extents.width > 0 and extents.height > 0:
-                    return extents.x, extents.x + extents.width, extents.y + extents.height // 2
+                    if extents.height > extents.width:
+                        return (extents.x + extents.width // 2,
+                                round(extents.y + (1 - fraction) * extents.height))
+                    return (round(extents.x + fraction * extents.width),
+                            extents.y + extents.height // 2)
             except Exception:
                 pass
         time.sleep(0.2)
@@ -379,9 +383,9 @@ def slider_track(name: str, timeout: float = 5) -> tuple[int, int, int]:
 
 
 def click_slider(name: str, fraction: float, button: int = 1) -> None:
-    """Click the `name` slider's track at `fraction` of its width."""
-    left, right, y = slider_track(name)
-    click_at(round(left + fraction * (right - left)), y, button=button)
+    """Click the `name` slider's track at `fraction` of its length."""
+    x, y = slider_point(name, fraction)
+    click_at(x, y, button=button)
 
 
 def accessible_exists(role: str, name: str) -> bool:
@@ -973,13 +977,14 @@ def smoke_test() -> None:
 
         # Drag through the zero detent and release within one screen pixel of
         # its marker. The preview must settle back to the neutral rendering.
-        left, right, track_y = slider_track("Exposure")
-        centre = (left + right) // 2
-        command(["xdotool", "mousemove", str(left + (right - left) // 5), str(track_y)])
+        start = slider_point("Exposure", 0.2)
+        centre = slider_point("Exposure", 0.5)
+        command(["xdotool", "mousemove", *map(str, start)])
         command(["xdotool", "mousedown", "1"])
-        for x in range(left + (right - left) // 5, centre + 1, 15):
-            command(["xdotool", "mousemove", str(x), str(track_y)])
-        command(["xdotool", "mousemove", str(centre), str(track_y)])
+        for step in range(1, 9):
+            point = [a + (b - a) * step // 8 for a, b in zip(start, centre)]
+            command(["xdotool", "mousemove", *map(str, point)])
+        command(["xdotool", "mousemove", *map(str, centre)])
         command(["xdotool", "mouseup", "1"])
         try:
             wait_for(lambda: center_delta(editor_center(

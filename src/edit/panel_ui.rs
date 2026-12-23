@@ -41,19 +41,9 @@ fn editor_section(parent: &gtk::Box, heading: &str) -> gtk::Box {
 
 /// A section whose heading opens and closes it, with the sidebar's arrow.
 /// The choice is saved under `setting`, so it holds for the next photo too.
-/// Returns the box for its controls.
-fn editor_collapsible_section(
-    parent: &gtk::Box,
-    connection: &Rc<RefCell<Connection>>,
-    setting: &'static str,
-    heading: &str,
-) -> gtk::Box {
-    editor_collapsible_section_with(parent, connection, setting, heading, None)
-}
-
-/// [`editor_collapsible_section`] with its reset in the heading, which also
+/// Returns the box for its controls. `reset` goes in the heading, where it also
 /// shows while the section is closed.
-fn editor_collapsible_section_with(
+fn editor_collapsible_section(
     parent: &gtk::Box,
     connection: &Rc<RefCell<Connection>>,
     setting: &'static str,

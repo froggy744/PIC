@@ -219,7 +219,7 @@
 | `draw_ui.rs` | 1125 | Drawing tools panel UI. |
 | `text_ui.rs` | 931 | Text layer panel UI (position grid, fonts). |
 | `auto_develop.rs` | 668 | Auto-correct: region analysis, challenge scoring, auto plan. |
-| `controls.rs` | 426 | Tools and Filters controls (`Controls::sync`), RAW Auto's row in LIGHT (`ToolsRawAuto`) and slider wiring. |
+| `controls.rs` | 426 | Tools and Filters controls (`Controls::sync`) and slider wiring. |
 | `export_benchmark.rs` | 658 | `PIC_EXPORT_BENCH_ALBUM` resize-method benchmark (debug builds). |
 | `preview.rs` | 574 | Preview base caching for the editor. |
 | `zoom.rs` | 304 | Zoom fit/1:1 math for the canvas. |
@@ -238,8 +238,9 @@
 | `white_balance.rs`, `white_balance_ui.rs` | 180 | **White balance picker** in COLOUR: `neutralise` finds Warmth and Tint by measuring the clicked spot through the real rendering (RAW and other photos apply them differently). Tests `a_picked_grey_is_neutral_afterwards` and, with `PIC_TEST_RAW`, `a_picked_grey_in_a_raw_is_neutral_afterwards`. |
 | `grading_ui.rs` | 520 | COLOUR GRADING section of the Tools tab (`GradingControls`): shape buttons, the wheel (`GradeWheel` maps tints to the widget), drag as one Undo step, arrow keys, Strength and Balance. |
 | `mixer_ui.rs` | 140 | COLOUR MIXER section of the Tools tab (`MixerControls`): colour buttons, picking a colour from the photo, three sliders with coloured tracks, and the resets. Pointer and click come from `CanvasPick` (`canvas_pick.rs`), which shows `colour_loupe.rs` (ring in the colour under the pointer, with its name), the colour from `ProxyFeed::colour_at`, its range from `MixerColour::of`. Display test `the_colour_mixer_changes_the_photo_on_screen`. |
-| `histogram_ui.rs` | 190 | HISTOGRAM section at the top of the Tools tab (`histogram_panel`): the levels and the clipping marks (`photo_proxy::Clipping`). Display test `the_histogram_says_which_colours_are_clipped`. |
-| `curve_ui.rs` | 600 | Tools tab graph (`curve_panel`): the curve over the histogram, the RGB/R/G/B choice, its pointer and keyboard gestures, and the top/bottom and histogram options (settings `editor-curve-place`, `editor-histogram`). Display test `a_blue_curve_drag_is_one_undo_step_and_the_graph_moves_to_the_top`. |
+| `histogram_ui.rs` | 260 | The histogram strip of the Colour and Detail tabs (`histogram_strip`) and the clipping marks (`clipping_marks`, `add_clipping_corners`; `photo_proxy::Clipping`). Display test `the_histogram_says_which_colours_are_clipped`. |
+| `light_ui.rs` | 750 | **Tools tabs** (`ToolsTabs`: Light, Colour, Detail; `ToolsTab::changes` is the count, `clear` the reset, settings `editor-tools-tab`, `editor-light-view`) and the Light tab (`LightPanel`: faders over the histogram, Contrast, Fill Light, RAW Auto's amber marks). Styles in `css/components/editor_tools_tabs.css`. Display tests `tab_follows_the_order_of_each_tools_tab`, `every_tools_tab_fits_a_narrow_panel_and_sections_stay_closed`, `a_real_mouse_and_keys_move_a_fader_and_scrolling_does_not`. |
+| `curve_ui.rs` | 480 | The Curve view of the Light tab (`curve_panel`): the curve over the histogram, the RGB/R/G/B choice, its pointer and keyboard gestures. Display test `a_blue_curve_drag_is_one_undo_step`. |
 | `export.rs` | 22 | Export action hookup. |
 
 ### `src/lightbox/` - full-screen viewer (root `lightbox.rs` + `include!`)

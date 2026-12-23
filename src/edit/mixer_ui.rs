@@ -82,7 +82,7 @@ struct MixerControls {
 impl MixerControls {
     /// Build the section at the end of `parent`, with `reset` in its heading.
     fn new(parent: &gtk::Box, connection: &Rc<RefCell<Connection>>, reset: &SectionReset) -> Self {
-        let content = editor_collapsible_section_with(
+        let content = editor_collapsible_section(
             parent,
             connection,
             "editor-section-mixer",

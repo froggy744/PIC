@@ -14,8 +14,8 @@ struct Controls {
     /// RAW Auto's strength; its row shows only while the edit has one.
     auto_strength: gtk::Scale,
     auto_strength_row: gtk::Box,
-    /// The same strength in Tools, with what RAW Auto chose.
-    tools_auto: ToolsRawAuto,
+    /// The Light tab, with the same strength and what RAW Auto chose.
+    light: LightPanel,
     looks: Vec<(Look, gtk::ToggleButton)>,
 }
 
@@ -46,75 +46,25 @@ impl Controls {
             self.auto_strength
                 .set_value(f64::from(area.strength) * 100.0);
         }
-        self.tools_auto.sync(recipe.area_tone.as_ref());
+        self.light.sync(recipe.area_tone.as_ref());
         for (look, button) in &self.looks {
             button.set_active(look.is_on(recipe));
         }
     }
 }
 
-/// RAW Auto at the top of LIGHT, only while the edit has one: it works by
-/// area, so the sliders below cannot show it.
-struct ToolsRawAuto {
-    row: gtk::Box,
-    strength: gtk::Scale,
-    chosen: gtk::Label,
-}
-
-impl ToolsRawAuto {
-    fn new(parent: &gtk::Box) -> Self {
-        let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        let (strength, _) = editor_slider_column(&row, "RAW Auto", (0.0, 100.0, 1.0), 100.0, |n| {
-            format!("{n:.0}%")
-        });
-        strength.set_digits(0);
-        strength.set_tooltip_text(Some("RAW Auto strength"));
-        let chosen = gtk::Label::new(None);
-        chosen.set_xalign(0.0);
-        chosen.set_wrap(true);
-        chosen.add_css_class("dim-label");
-        chosen.add_css_class("caption");
-        chosen.set_tooltip_text(Some(
-            "What RAW Auto chose for this photo, at 100%. These are not slider values",
-        ));
-        row.append(&chosen);
-        row.set_margin_bottom(8);
-        parent.append(&row);
-        Self {
-            row,
-            strength,
-            chosen,
-        }
-    }
-
-    fn sync(&self, area: Option<&crate::develop::AreaTone>) {
-        self.row.set_visible(area.is_some());
-        if let Some(area) = area {
-            self.strength.set_value(f64::from(area.strength) * 100.0);
-            self.chosen.set_text(&raw_auto_choice(area));
-        }
-    }
-}
-
-/// What RAW Auto chose, at full strength.
-fn raw_auto_choice(area: &crate::develop::AreaTone) -> String {
-    // No "-0.0", and a real minus sign.
-    let ev = |value: f32| {
-        let tenths = (value * 10.0).round() / 10.0;
-        if tenths == 0.0 {
-            "0".to_owned()
+/// A slider's value as text. Two-sided sliders show a sign so "+0.35" and
+/// "-0.35" read at a glance.
+fn slider_value_text(digits: i32, signed: bool) -> impl Fn(f64) -> String + Copy {
+    let precision = digits.max(0) as usize;
+    move |n: f64| {
+        let text = format!("{:.*}", precision, n);
+        if signed && n > 0.0 && text.trim_start_matches(['0', '.']) != "" {
+            format!("+{text}")
         } else {
-            format!("{tenths:+.1}").replace('-', "\u{2212}")
+            text
         }
-    };
-    format!(
-        "Chosen by area, on top of your sliders: Exposure {} EV, Shadows {} EV, Highlights {} EV, Black point {:.0}%, Detail +{:.0}%",
-        ev(area.exposure),
-        ev(area.shadows),
-        ev(-area.highlights),
-        area.black * 100.0,
-        area.detail * 100.0,
-    )
+    }
 }
 
 fn add_slider(
@@ -148,17 +98,7 @@ fn add_slider(
     // visible label, e.g. "Exposure", instead of a bare "slider".
     scale.update_relation(&[gtk::accessible::Relation::LabelledBy(&[label.upcast_ref()])]);
 
-    // Two-sided sliders show a sign so "+0.35" and "-0.35" read at a glance.
-    let precision = digits.max(0) as usize;
-    let signed = min < 0.0;
-    let format = move |n: f64| {
-        let text = format!("{:.*}", precision, n);
-        if signed && n > 0.0 && text.trim_start_matches(['0', '.']) != "" {
-            format!("+{text}")
-        } else {
-            text
-        }
-    };
+    let format = slider_value_text(digits, min < 0.0);
     value.set_text(&format(scale.value()));
     {
         let value = value.clone();
@@ -210,8 +150,11 @@ fn add_scale_default_affordance(scale: &gtk::Scale, default_value: f64) {
     let is_center_default =
         default_value > adjustment.lower() && default_value < adjustment.upper();
     if is_center_default {
-        // A small visible detent marks the neutral/default position.
-        scale.add_mark(default_value, gtk::PositionType::Bottom, None);
+        // A small visible detent marks the neutral/default position. On the
+        // Light tab the fill starts there instead.
+        if !scale.has_css_class("neutral-slider") {
+            scale.add_mark(default_value, gtk::PositionType::Bottom, None);
+        }
         scale.set_tooltip_text(Some("Snaps to centre. Right-click to reset."));
     } else {
         scale.set_tooltip_text(Some("Right-click to reset"));

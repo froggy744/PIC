@@ -59,7 +59,10 @@ fn centre_fill() -> String {
                  currentColor {to}%, transparent {to}%); }}\n\
                  .pic-editor-panel scale.fill-to-{at} > trough > highlight {{ \
                  background-color: transparent; background-image: none; border: none; \
-                 box-shadow: none; }}\n"
+                 box-shadow: none; }}\n\
+                 .pic-editor-panel scale.vertical.fill-to-{at} > trough {{ background-image: \
+                 linear-gradient(to top, transparent {from}%, currentColor {from}%, \
+                 currentColor {to}%, transparent {to}%); }}\n"
             )
         })
         .collect()
@@ -179,6 +182,15 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
     gtk::style_context_add_provider_for_display(
         display,
         &centre_fill_provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
+    );
+
+    // The Tools page's tabs and its Light tab.
+    let tools_tabs = gtk::CssProvider::new();
+    tools_tabs.load_from_string(include_str!("components/editor_tools_tabs.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &tools_tabs,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
     );
 

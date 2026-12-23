@@ -223,3 +223,9 @@
 .corner-style-balanced .pic-editor-text-controls .linked > button:last-child  { border-radius: 0 6px 6px 0; }
 .corner-style-square .pic-editor-text-controls .linked > button:first-child { border-radius: 2px 0 0 2px; }
 .corner-style-square .pic-editor-text-controls .linked > button:last-child  { border-radius: 0 2px 2px 0; }
+
+/* The Tools page's tabs are marked by a straight line, not a shape. */
+.corner-style-balanced .edit-panel-pages button.tools-tab,
+.corner-style-square .edit-panel-pages button.tools-tab {
+    border-radius: 0;
+}

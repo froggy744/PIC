@@ -1,17 +1,8 @@
-// Editor fragment included by editor.rs: the Tools tab's graph (#307). The
-// tone curve is drawn over the photo's histogram. The section sits below
-// Light, or above it or below Reset adjustments when the user moves it there.
+// Editor fragment included by editor.rs: the Curve view of the Light tab
+// (#307). The tone curve is drawn over the photo's histogram.
 
 use super::tone_curve::CurveChannel;
 
-/// Library settings: "top" puts the graph above Light, "bottom" under Reset
-/// adjustments (default: right under Light);
-/// "false" hides the histogram behind the curve.
-const CURVE_PLACE_SETTING: &str = "editor-curve-place";
-const HISTOGRAM_SETTING: &str = "editor-histogram";
-
-/// Fits the free space under Reset adjustments in a 1080-pixel-high window.
-const CURVE_GRAPH_HEIGHT: i32 = 134;
 /// Space round the graph, so a point in a corner is whole.
 const CURVE_GRAPH_INSET: f64 = 7.0;
 const CURVE_GRAB_RADIUS: f64 = 13.0;
@@ -62,15 +53,12 @@ impl CurveGraph {
 
 /// What the graph needs from the editor.
 struct CurvePanelHooks {
-    connection: Rc<RefCell<Connection>>,
     session: Rc<RefCell<EditSession>>,
     proxy: super::photo_proxy::ProxyFeed,
     /// After each value (history buttons, preview).
     changed: Rc<dyn Fn()>,
     /// After a drag closed its Undo step.
     settled: Rc<dyn Fn()>,
-    /// Shown in the section's heading.
-    reset: SectionReset,
 }
 
 /// Which curve the graph edits, and its selected point.
@@ -95,35 +83,17 @@ impl CurveFocus {
     }
 }
 
-/// Build the section in `parent`: right after `light_anchor`, right after
-/// `top_anchor`, or at the end.
+/// Fill `parent` with the graph and the choice of curve under it.
 /// Returns its refresh: redraw from the recipe.
-fn curve_panel(
-    parent: &gtk::Box,
-    top_anchor: &impl IsA<gtk::Widget>,
-    light_anchor: &impl IsA<gtk::Widget>,
-    hooks: CurvePanelHooks,
-) -> Rc<dyn Fn()> {
+fn curve_panel(parent: &gtk::Box, hooks: CurvePanelHooks) -> Rc<dyn Fn()> {
     let CurvePanelHooks {
-        connection,
         session,
         proxy,
         changed,
         settled,
-        reset: reset_section,
     } = hooks;
-    let setting = |key| crate::db::setting(&connection.borrow(), key).ok().flatten();
-    let saved_place = setting(CURVE_PLACE_SETTING)
-        .filter(|place| matches!(place.as_str(), "top" | "bottom"))
-        .unwrap_or_else(|| "light".to_string());
-    let show_histogram = Rc::new(Cell::new(
-        setting(HISTOGRAM_SETTING).as_deref() != Some("false"),
-    ));
-
-    let section = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    section.set_hexpand(true);
-    let reset = gtk::Button::with_label("Reset");
-    reset.set_tooltip_text(Some("Reset this curve"));
+    let reset = gtk::Button::with_label("Reset curve");
+    reset.set_tooltip_text(Some("Straighten this curve"));
     let focus = CurveFocus::default();
     let channels = CurveChannel::EACH.map(|channel| {
         let (label, name) = match channel {
@@ -142,24 +112,11 @@ fn curve_panel(
         button.set_group(Some(&channels[0]));
     }
     channels[0].set_active(true);
-    let options = gtk::MenuButton::new();
-    options.set_icon_name("view-more-symbolic");
-    options.set_tooltip_text(Some("Graph options"));
-    options.update_property(&[gtk::accessible::Property::Label("Graph options")]);
-    let content = editor_collapsible_section_with(
-        &section,
-        &connection,
-        "editor-section-curve",
-        "CURVE",
-        Some(&reset_section),
-    );
-    // A row of their own: beside the heading they were wider than the
-    // narrowest panel, which cut off the left side of the whole Tools page.
     let actions_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     for action in channels
         .iter()
         .map(|button| button.upcast_ref::<gtk::Widget>())
-        .chain([reset.upcast_ref(), options.upcast_ref()])
+        .chain([reset.upcast_ref()])
     {
         editor_neutral_button(action);
         action.add_css_class("editor-heading-action");
@@ -167,48 +124,25 @@ fn curve_panel(
     }
     reset.set_hexpand(true);
     reset.set_halign(gtk::Align::End);
-    content.append(&actions_row);
     let graph = gtk::DrawingArea::new();
     graph.add_css_class("editor-curve-graph");
-    graph.set_content_height(CURVE_GRAPH_HEIGHT);
+    graph.set_content_height(LIGHT_GRAPH_HEIGHT);
     graph.set_hexpand(true);
     graph.set_focusable(true);
     graph.set_tooltip_text(Some("Drag to bend. Double-click a point to remove."));
     graph.update_property(&[gtk::accessible::Property::Label("Tone curve")]);
-    content.append(&graph);
-    editor_section_divider(&section);
-    let divider_below = section.last_child().expect("divider below the graph");
-    parent.append(&section);
-
-    let place: Rc<dyn Fn(&str)> = {
-        let parent = parent.downgrade();
-        let section = section.downgrade();
-        let top_anchor = top_anchor.as_ref().downgrade();
-        let light_anchor = light_anchor.as_ref().downgrade();
-        Rc::new(move |place| {
-            let (Some(parent), Some(section)) = (parent.upgrade(), section.upgrade()) else {
-                return;
-            };
-            let anchor = match place {
-                "top" => top_anchor.upgrade(),
-                "bottom" => parent.last_child(),
-                _ => light_anchor.upgrade(),
-            };
-            if let Some(anchor) = anchor.filter(|anchor| *anchor != section) {
-                parent.reorder_child_after(&section, Some(&anchor));
-            }
-            divider_below.set_visible(place != "bottom");
-        })
-    };
-    place(&saved_place);
+    let stage = gtk::Overlay::new();
+    stage.set_child(Some(&graph));
+    add_clipping_corners(&stage, &proxy, gtk::Align::End);
+    parent.append(&stage);
+    parent.append(&actions_row);
 
     {
         let session = session.clone();
         let focus = focus.clone();
         let proxy = proxy.clone();
-        let show_histogram = show_histogram.clone();
         graph.set_draw_func(move |widget, cr, width, height| {
-            let frame = proxy.frame().filter(|_| show_histogram.get());
+            let frame = proxy.frame();
             draw_curve_graph(
                 cr,
                 CurveGraph::of(width, height),
@@ -219,23 +153,6 @@ fn curve_panel(
             );
         });
     }
-    {
-        // Nothing is measured while another tab hides the graph.
-        let looking = graph.downgrade();
-        let show_histogram = show_histogram.clone();
-        let graph = graph.downgrade();
-        proxy.add_viewer(
-            move || {
-                show_histogram.get() && looking.upgrade().is_some_and(|graph| graph.is_mapped())
-            },
-            move || {
-                if let Some(graph) = graph.upgrade() {
-                    graph.queue_draw();
-                }
-            },
-        );
-    }
-
     let refresh: Rc<dyn Fn()> = {
         let graph = graph.downgrade();
         let session = session.clone();
@@ -248,10 +165,6 @@ fn curve_panel(
             }
         })
     };
-    {
-        let proxy = proxy.clone();
-        graph.connect_map(move |_| proxy.refresh());
-    }
     for (button, channel) in channels.iter().zip(CurveChannel::EACH) {
         let focus = focus.clone();
         let refresh = refresh.clone();
@@ -263,50 +176,6 @@ fn curve_panel(
             }
         });
     }
-
-    let actions = gtk::gio::SimpleActionGroup::new();
-    let place_action = gtk::gio::SimpleAction::new_stateful(
-        "place",
-        Some(glib::VariantTy::STRING),
-        &saved_place.to_variant(),
-    );
-    {
-        let connection = connection.clone();
-        place_action.connect_activate(move |action, value| {
-            let Some(value) = value.and_then(|value| value.get::<String>()) else {
-                return;
-            };
-            place(&value);
-            action.set_state(&value.to_variant());
-            save_curve_setting(&connection, CURVE_PLACE_SETTING, &value);
-        });
-    }
-    actions.add_action(&place_action);
-    let histogram_action =
-        gtk::gio::SimpleAction::new_stateful("histogram", None, &show_histogram.get().to_variant());
-    {
-        let refresh = refresh.clone();
-        histogram_action.connect_activate(move |action, _| {
-            let shown = !show_histogram.get();
-            show_histogram.set(shown);
-            action.set_state(&shown.to_variant());
-            save_curve_setting(&connection, HISTOGRAM_SETTING, &shown.to_string());
-            refresh();
-            proxy.refresh();
-        });
-    }
-    actions.add_action(&histogram_action);
-    section.insert_action_group("curve", Some(&actions));
-    let menu = gtk::gio::Menu::new();
-    let places = gtk::gio::Menu::new();
-    places.append(Some("Show at top"), Some("curve.place::top"));
-    places.append(Some("Show below Light"), Some("curve.place::light"));
-    places.append(Some("Show at bottom"), Some("curve.place::bottom"));
-    menu.append_section(None, &places);
-    let shown = gtk::gio::Menu::new();
-    shown.append(Some("Histogram"), Some("curve.histogram"));
-    menu.append_section(None, &shown);
-    options.set_menu_model(Some(&menu));
 
     {
         let session = session.clone();
@@ -324,12 +193,6 @@ fn curve_panel(
     connect_curve_keys(&graph, session, focus, changed);
     refresh();
     refresh
-}
-
-fn save_curve_setting(connection: &Rc<RefCell<Connection>>, key: &str, value: &str) {
-    if let Err(error) = crate::db::set_setting(&connection.borrow(), key, value) {
-        eprintln!("PIC_EDIT could not save {key}: {error}");
-    }
 }
 
 /// Press on a point to drag it, press elsewhere to add one on the curve and
@@ -612,34 +475,19 @@ mod curve_panel_tests {
 
     #[test]
     #[ignore = "requires a display"]
-    fn a_blue_curve_drag_is_one_undo_step_and_the_graph_moves_to_the_top() {
+    fn a_blue_curve_drag_is_one_undo_step() {
         gtk::init().unwrap();
-        let connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch(crate::db::SCHEMA).unwrap();
-        let connection = Rc::new(RefCell::new(connection));
         let session = Rc::new(RefCell::new(EditSession::new(EditRecipe::default())));
         let parent = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let anchor = gtk::Label::new(Some("anchor"));
-        let sliders = gtk::Label::new(Some("sliders"));
-        parent.append(&anchor);
-        parent.append(&sliders);
-        parent.append(&gtk::Label::new(Some("more sliders")));
-        let build = |parent: &gtk::Box, anchor: &gtk::Label| {
-            curve_panel(
-                parent,
-                anchor,
-                &anchor.next_sibling().expect("the sliders"),
-                CurvePanelHooks {
-                    connection: connection.clone(),
-                    session: session.clone(),
-                    proxy: super::super::photo_proxy::ProxyFeed::new(|| None),
-                    changed: Rc::new(|| {}),
-                    settled: Rc::new(|| {}),
-                    reset: SectionReset::new("curve", |_| false, |_| {}),
-                },
-            )
-        };
-        let _panel = build(&parent, &anchor);
+        let _panel = curve_panel(
+            &parent,
+            CurvePanelHooks {
+                session: session.clone(),
+                proxy: super::super::photo_proxy::ProxyFeed::new(|| None),
+                changed: Rc::new(|| {}),
+                settled: Rc::new(|| {}),
+            },
+        );
         let window = gtk::Window::new();
         window.set_child(Some(&parent));
         window.set_default_size(340, 400);
@@ -652,24 +500,10 @@ mod curve_panel_tests {
             std::thread::sleep(Duration::from_millis(5));
         }
 
-        let section = sliders.next_sibling().expect("the graph, below Light");
-        assert!(section.is::<gtk::Box>());
-        let content = section
-            .first_child()
-            .and_then(|heading| heading.next_sibling())
-            .expect("the section's controls");
-        let mut child = content.first_child();
-        let area = loop {
-            let widget = child.expect("the graph");
-            if let Ok(area) = widget.clone().downcast::<gtk::DrawingArea>() {
-                break area;
-            }
-            child = widget.next_sibling();
-        };
-        let blue = std::iter::successors(content.first_child(), |widget| widget.next_sibling())
-            .flat_map(|row| {
-                std::iter::successors(row.first_child(), |widget| widget.next_sibling())
-            })
+        let stage = parent.first_child().and_downcast::<gtk::Overlay>().unwrap();
+        let area = stage.child().and_downcast::<gtk::DrawingArea>().unwrap();
+        let row = stage.next_sibling().expect("the choice of curve");
+        let blue = std::iter::successors(row.first_child(), |widget| widget.next_sibling())
             .filter_map(|widget| widget.downcast::<gtk::ToggleButton>().ok())
             .find(|button| button.label().as_deref() == Some("B"))
             .expect("the blue button");
@@ -700,20 +534,5 @@ mod curve_panel_tests {
         assert!(session.borrow_mut().undo());
         assert_eq!(session.borrow().recipe.curves, Default::default());
         assert!(!session.borrow().can_undo());
-
-        section
-            .activate_action("curve.place", Some(&"top".to_variant()))
-            .unwrap();
-        assert_eq!(anchor.next_sibling(), Some(section.clone()));
-        let reopened = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let anchor = gtk::Label::new(None);
-        reopened.append(&anchor);
-        reopened.append(&gtk::Label::new(None));
-        let _second = build(&reopened, &anchor);
-        assert_ne!(reopened.last_child(), anchor.next_sibling(), "remembered");
-        section
-            .activate_action("curve.place", Some(&"bottom".to_variant()))
-            .unwrap();
-        assert_eq!(parent.last_child(), Some(section));
     }
 }

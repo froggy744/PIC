@@ -12,7 +12,8 @@
 
 use super::model::EditRecipe;
 
-/// A heading of the Tools tab, in the order the panel shows them.
+/// A group of sliders. `ToolsTab::sections` (`light_ui`) says which tab shows
+/// it, and in what order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Light,
@@ -23,14 +24,6 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 5] = [
-        Self::Light,
-        Self::Colour,
-        Self::Presence,
-        Self::Detail,
-        Self::Effects,
-    ];
-
     pub fn heading(self) -> &'static str {
         match self {
             Self::Light => "LIGHT",
@@ -101,8 +94,8 @@ macro_rules! adjustments {
         $($field:ident: $key:literal, $label:literal, $uniform:literal,
             $min:literal..$max:literal, step $step:literal, $stage:ident;)*
     })*) => {
-        /// Every slider. Within a section this is the panel's order; the order of
-        /// the sections is [`Section::ALL`]. Saved edits name the newer sliders
+        /// Every slider. Within a section this is the panel's order, except that
+        /// the Light tab has its own (`light_ui::FADERS`). Saved edits name the newer sliders
         /// (`EditRecipe::encode`) in the order of this list, so moving those
         /// changes the text of edits already made.
         pub static ALL: [Adjustment; UNIFORMS.len()] = [$($(Adjustment {

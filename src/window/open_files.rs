@@ -706,6 +706,11 @@ mod window_tests {
             "Rotate writes the catalogue"
         );
 
+        let library = db::open(&directory.join("library.db")).unwrap();
+        let exports = directory.join("exports");
+        std::fs::create_dir_all(&exports).unwrap();
+        let folder = exports.to_string_lossy().into_owned();
+        db::set_setting(&library, "photo-export-folder", &folder).unwrap();
         button("Export photo (Shift+X)").emit_clicked();
         settle();
         let dialog = descendants(root)
@@ -716,8 +721,37 @@ mod window_tests {
             adw::prelude::AlertDialogExt::heading(&dialog).as_deref(),
             Some("Export Photo")
         );
+        // The save window opens in the folder of the last export, and the
+        // result names the folder.
+        let quark = glib::Quark::from_str("export");
+        dialog.emit_by_name_with_details::<()>("response", quark, &[&"export"]);
         adw::prelude::AdwDialogExt::close(&dialog);
         settle();
+        #[allow(deprecated)]
+        {
+            let chooser = gtk::Window::list_toplevels()
+                .into_iter()
+                .find_map(|window| window.downcast::<gtk::FileChooserDialog>().ok())
+                .expect("no save window; run under dbus-run-session, without a portal");
+            let opened = chooser.current_folder().and_then(|folder| folder.path());
+            assert_eq!(opened.as_deref(), Some(exports.as_path()));
+            chooser.response(gtk::ResponseType::Accept);
+        }
+        let exported = || {
+            descendants(root).into_iter().any(|widget| {
+                widget.downcast_ref::<gtk::Label>().is_some_and(|label| {
+                    label.text().contains("1 exported to \u{201c}exports\u{201d}")
+                })
+            })
+        };
+        for _ in 0..40 {
+            if exports.join("b.jpg").is_file() && exported() {
+                break;
+            }
+            settle();
+        }
+        assert!(exports.join("b.jpg").is_file(), "the file is where it was saved");
+        assert!(exported(), "Activity names the folder");
         window.close();
         settle();
         let _ = std::fs::remove_dir_all(directory);

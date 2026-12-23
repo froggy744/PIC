@@ -3,8 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gio::prelude::*;
+use adw::prelude::*;
 use gtk4 as gtk;
+use gtk4::{gio, glib};
+use libadwaita as adw;
 
 /// Opens the platform Save picker and returns the selected destination after
 /// the picker has handled any overwrite confirmation.
@@ -29,8 +31,9 @@ pub fn choose_export_save_path(
     }
     let extension = extension.map(str::to_owned);
 
+    let window = parent.clone();
     dialog.save(Some(parent), None::<&gio::Cancellable>, move |result| {
-        let Ok(file) = result else {
+        let Some(file) = chosen(&window, result) else {
             return;
         };
         let Some(path) = file.path() else {
@@ -42,6 +45,33 @@ pub fn choose_export_save_path(
         let confirmed_replace = path.is_file();
         on_selected(path, confirmed_replace);
     });
+}
+
+/// The chosen file or folder, when PIC can write to it. `None` when the user
+/// cancelled, or after saying what went wrong.
+pub fn chosen(parent: &gtk::Window, result: Result<gio::File, glib::Error>) -> Option<gio::File> {
+    let problem = match result {
+        Ok(file) if file.path().is_some() => return Some(file),
+        Ok(file) => format!(
+            "PIC cannot save to {}. Choose a folder on this computer.",
+            file.parse_name()
+        ),
+        Err(error)
+            if error.matches(gtk::DialogError::Dismissed)
+                || error.matches(gtk::DialogError::Cancelled) =>
+        {
+            return None;
+        }
+        Err(error) => error.to_string(),
+    };
+    let dialog = adw::AlertDialog::builder()
+        .heading("Nothing was exported")
+        .body(problem)
+        .close_response("close")
+        .build();
+    dialog.add_response("close", "Close");
+    dialog.present(Some(parent));
+    None
 }
 
 fn name_with_extension(name: &str, extension: Option<&str>) -> String {

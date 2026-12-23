@@ -3497,11 +3497,12 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let export_for_editor: Rc<dyn Fn(Vec<crate::edit::export_batch::ExportJob>)> = {
             let window = window.clone().upcast::<gtk::Window>();
             let progress = operation_progress.clone();
+            let connection = connection.clone();
             Rc::new(move |jobs| {
                 if jobs.is_empty() {
                     return;
                 }
-                show_photo_export_dialog(&window, jobs, progress.clone());
+                show_photo_export_dialog(&window, connection.clone(), jobs, progress.clone());
             })
         };
         edit_open_slot.replace(Some(Rc::new(move |id| {
@@ -4313,6 +4314,7 @@ fn detach_photo_editor(
 
 fn show_photo_export_dialog(
     window: &gtk::Window,
+    connection: Rc<RefCell<Connection>>,
     jobs: Vec<crate::edit::export_batch::ExportJob>,
     progress: Rc<OperationProgressUi>,
 ) {
@@ -4468,6 +4470,7 @@ fn show_photo_export_dialog(
                 .collect::<Vec<_>>();
             choose_photo_export_destination(
                 &window,
+                &connection,
                 jobs,
                 max_edge,
                 quality,
@@ -4479,8 +4482,12 @@ fn show_photo_export_dialog(
     dialog.present(Some(window));
 }
 
+/// The library setting that holds the folder of the last photo export.
+const EXPORT_FOLDER_SETTING: &str = "photo-export-folder";
+
 fn choose_photo_export_destination(
     window: &gtk::Window,
+    connection: &Rc<RefCell<Connection>>,
     jobs: Vec<crate::edit::export_batch::ExportJob>,
     max_edge: u32,
     quality: u8,
@@ -4488,16 +4495,38 @@ fn choose_photo_export_destination(
     progress: Rc<OperationProgressUi>,
 ) {
     let multiple = jobs.len() > 1;
+    // Where the last export went. Left to itself, the system picker opens in a
+    // folder of its own choice, and the photo is saved somewhere unexpected.
+    let last_folder = crate::db::setting(&connection.borrow(), EXPORT_FOLDER_SETTING)
+        .ok()
+        .flatten()
+        .map(std::path::PathBuf::from)
+        .filter(|folder| folder.is_dir());
+    let remember = {
+        let connection = connection.clone();
+        move |folder: &std::path::Path| {
+            let folder = folder.to_string_lossy();
+            if let Err(error) =
+                crate::db::set_setting(&connection.borrow(), EXPORT_FOLDER_SETTING, &folder)
+            {
+                eprintln!("Could not remember the export folder: {error}");
+            }
+        }
+    };
     if multiple {
         let dialog = gtk::FileDialog::builder()
             .title("Export Photos to Folder")
             .accept_label("Export")
             .modal(true)
             .build();
+        if let Some(folder) = &last_folder {
+            dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
+        }
         let parent = window.clone();
         dialog.select_folder(Some(window), None::<&gio::Cancellable>, move |result| {
-            if let Ok(file) = result {
+            if let Some(file) = crate::save_dialog::chosen(&parent, result) {
                 if let Some(path) = file.path() {
+                    remember(&path);
                     if jobs.iter().any(|job| path.join(&job.file_name).exists()) {
                         let confirm = adw::AlertDialog::builder()
                             .heading("Export files already exist")
@@ -4549,7 +4578,10 @@ fn choose_photo_export_destination(
             return;
         };
         let initial_name = job.file_name.clone();
-        let on_selected = Rc::new(move |path, replace_existing| {
+        let on_selected = Rc::new(move |path: std::path::PathBuf, replace_existing| {
+            if let Some(folder) = path.parent() {
+                remember(folder);
+            }
             start_photo_export_single(
                 progress.clone(),
                 job.clone(),
@@ -4566,7 +4598,7 @@ fn choose_photo_export_destination(
             "Export",
             &initial_name,
             Some(format.extension()),
-            None,
+            last_folder,
             on_selected,
         );
     }
@@ -4585,7 +4617,13 @@ fn watch_export_progress(
     operation: activity::Operation,
     receiver: std::sync::mpsc::Receiver<ExportProgressMessage>,
     total: usize,
+    folder: &std::path::Path,
 ) {
+    let folder = folder
+        .file_name()
+        .unwrap_or(folder.as_os_str())
+        .to_string_lossy()
+        .into_owned();
     let mut operation = Some(operation);
     glib::timeout_add_local(Duration::from_millis(80), move || {
         loop {
@@ -4626,10 +4664,10 @@ fn watch_export_progress(
                             outcome.failed, outcome.skipped
                         )
                     } else if outcome.failed == 0 && outcome.skipped == 0 {
-                        format!("Export complete — {} exported", outcome.exported)
+                        format!("Export complete — {} exported to “{folder}”", outcome.exported)
                     } else {
                         format!(
-                            "Export complete — {} exported · {} skipped · {} failed",
+                            "Export complete — {} exported to “{folder}” · {} skipped · {} failed",
                             outcome.exported, outcome.skipped, outcome.failed
                         )
                     };
@@ -4672,7 +4710,7 @@ fn start_photo_export_folder(
     let export = begin_export(&progress, total);
     let cancel = export.cancel_token();
     let (sender, receiver) = std::sync::mpsc::channel();
-    watch_export_progress(export, receiver, total);
+    watch_export_progress(export, receiver, total, &folder);
     std::thread::spawn(move || {
         let outcome = crate::edit::export_batch::run_batch_export_with_workers_and_overwrite_reported(
             &jobs,
@@ -4707,7 +4745,12 @@ fn start_photo_export_single(
     let export = begin_export(&progress, 1);
     let cancel = export.cancel_token();
     let (sender, receiver) = std::sync::mpsc::channel();
-    watch_export_progress(export, receiver, 1);
+    watch_export_progress(
+        export,
+        receiver,
+        1,
+        destination.parent().unwrap_or(&destination),
+    );
     std::thread::spawn(move || {
         let outcome = if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             crate::edit::export_batch::BatchExportOutcome {
@@ -4779,6 +4822,7 @@ fn start_photo_export_single(
         let parent_for_export = parent_for_export;
         let gallery_for_export = gallery_for_export;
         let progress_for_export = progress_for_export;
+        let connection_for_export = connection.clone();
         Rc::new(move |photo: &crate::photo_object::PhotoObject| {
             let ids = gallery_for_export.selected_photo_ids(Some(photo.id()));
             let jobs = anchored_export_jobs(photo, &ids, gallery_for_export.photo_objects());
@@ -4787,6 +4831,7 @@ fn start_photo_export_single(
             }
             show_photo_export_dialog(
                 parent_for_export.upcast_ref::<gtk::Window>(),
+                connection_for_export.clone(),
                 jobs,
                 progress_for_export.clone(),
             );
@@ -4838,7 +4883,7 @@ fn start_photo_export_single(
                 );
                 return;
             }
-            show_photo_export_dialog(&parent, jobs, progress.clone());
+            show_photo_export_dialog(&parent, connection.clone(), jobs, progress.clone());
         });
         window.add_action(&export_album);
     }
@@ -4861,7 +4906,7 @@ fn start_photo_export_single(
                 object.height(),
                 &object.filename(),
             );
-            show_photo_export_dialog(&parent, vec![job], progress.clone());
+            show_photo_export_dialog(&parent, connection.clone(), vec![job], progress.clone());
         }
     })));
 

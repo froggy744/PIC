@@ -376,6 +376,7 @@ impl GpuTone {
         self.sliders == Values::default()
             && self.curves.is_identity()
             && self.mixer.is_neutral()
+            && self.grading.is_neutral()
             && !self.black_white
             && !self.sepia
             && self.filter == FilterPreset::None
@@ -434,6 +435,7 @@ struct GpuTone {
     sliders: Values,
     curves: super::tone_curve::ToneCurves,
     mixer: super::colour_mixer::ColourMixer,
+    grading: super::colour_grading::ColourGrading,
     black_white: bool,
     sepia: bool,
     filter_amount: f32,
@@ -1072,6 +1074,7 @@ impl LiveGpuCanvas {
                     }
                     uniform_curves(objects.program, &tone.curves);
                     uniform_mixer(objects.program, &tone.mixer);
+                    uniform_grading(objects.program, &tone.grading);
                     uniform_1i(objects.program, "uStageSource", 6);
                     uniform_1i(objects.program, "uHazeCells", 7);
                     uniform_1i(objects.program, "uHazeColour", 8);
@@ -1660,6 +1663,7 @@ impl LiveGpuCanvas {
             sliders: Values::of(recipe),
             curves: recipe.curves,
             mixer: recipe.mixer,
+            grading: recipe.grading,
             black_white: recipe.black_white,
             sepia: recipe.sepia,
             filter_amount: recipe.filter_amount,
@@ -2136,6 +2140,7 @@ vec4 tonePixel(vec4 px) {
     }
     if (uBlackWhite > 0.5 || uSepia > 0.5)
         c = mix(preLook, c, clamp(uFilterAmount, 0.0, 1.0));
+    c = colourGraded(c);
     c = stageRgb(c);
     return vec4(c, px.a);
 }
@@ -4290,6 +4295,20 @@ unsafe fn uniform_mixer(program: u32, mixer: &super::colour_mixer::ColourMixer) 
     }
 }
 
+/// The colour grading's tints, off when they change nothing.
+unsafe fn uniform_grading(program: u32, grading: &super::colour_grading::ColourGrading) {
+    let kernel = grading.kernel();
+    uniform_1i(program, "uGradeOn", i32::from(kernel.is_some()));
+    if let Some(kernel) = kernel {
+        gl::Uniform3fv(
+            uniform_location(program, "uGradeTints"),
+            kernel.tints.len() as i32,
+            kernel.tints.as_ptr().cast(),
+        );
+        uniform_1f(program, "uGradeBalance", kernel.balance);
+    }
+}
+
 /// The tone curves' nodes; counts of 0 when they change nothing.
 unsafe fn uniform_curves(program: u32, curves: &super::tone_curve::ToneCurves) {
     let (counts, nodes) = match curves.kernel() {
@@ -5012,6 +5031,52 @@ mod tests {
                 },
             ),
         ];
+        check_against_cpu(
+            &[
+                ("wheel", wheel),
+                ("ramp", ramp),
+                ("texture", textured_photo(240, 160, 40.0, 210.0)),
+            ],
+            &cases,
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display and working OpenGL; run under xvfb-run"]
+    fn colour_grading_matches_the_cpu() {
+        use super::super::colour_grading::{ColourGrading, Harmony, Tint};
+        let shape = |harmony, strength, balance| {
+            let mut grading = ColourGrading::default();
+            grading.choose(harmony);
+            (grading.strength, grading.balance) = (strength, balance);
+            grading
+        };
+        let tints = [250.0, 330.0, 70.0].map(|hue| Tint { hue, amount: 1.0 });
+        let cases = [
+            ("Y", shape(Harmony::SplitComplementary, 0.4, 0.0), false),
+            ("triad, all the way", shape(Harmony::Triad, 1.0, 0.6), false),
+            ("free, darker balance", ColourGrading::free(tints, -0.8), false),
+            ("toned black and white", shape(Harmony::Single, 0.7, 0.0), true),
+        ]
+        .map(|(name, grading, black_white)| {
+            let recipe = EditRecipe {
+                grading,
+                black_white,
+                contrast: 0.2,
+                ..Default::default()
+            };
+            (name, recipe)
+        });
+        let wheel = image::RgbaImage::from_fn(240, 160, |x, y| {
+            let colour = super::super::colour_grading::full_colour(x as f32 * 1.5);
+            let (light, chroma) = ((y / 40) as f32 * 60.0 + 40.0, (y % 40) as f32 * 1.7);
+            let [r, g, b] = colour.map(|value| (light + chroma * (value - 0.5)) as u8);
+            image::Rgba([r, g, b, 255])
+        });
+        let ramp = image::RgbaImage::from_fn(240, 160, |x, _| {
+            let grey = (x * 255 / 239) as u8;
+            image::Rgba([grey, grey, grey, 255])
+        });
         check_against_cpu(
             &[
                 ("wheel", wheel),

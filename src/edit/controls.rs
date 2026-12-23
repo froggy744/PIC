@@ -5,6 +5,7 @@ struct Controls {
     /// The Tools tab's sliders, in panel order.
     adjustments: Vec<(&'static Adjustment, gtk::Scale)>,
     mixer: MixerControls,
+    grading: GradingControls,
     auto_contrast: gtk::ToggleButton,
     auto_color: gtk::ToggleButton,
     auto_brightness: gtk::ToggleButton,
@@ -30,6 +31,7 @@ impl Controls {
             }
         }
         self.mixer.sync(recipe);
+        self.grading.sync(recipe);
         self.auto_contrast.set_active(recipe.auto_contrast);
         self.auto_color.set_active(recipe.auto_color);
         self.auto_brightness.set_active(recipe.auto_brightness);

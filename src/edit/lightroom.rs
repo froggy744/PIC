@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use super::colour_grading::{ColourGrading, Tint};
 use super::colour_mixer::{Mix, MixerColour};
 use super::model::EditRecipe;
 use super::tone_curve::{CurveChannel, ToneCurve, MAX_POINTS, MIN_GAP};
@@ -102,6 +103,26 @@ impl Settings {
         ToneCurve::decode(&text.join(";")).unwrap_or_default()
     }
 
+    /// Its shadow, midtone and highlight tints, each with the global one.
+    /// (Lightroom still stores two of them under Split Toning's names.)
+    fn grading(&self) -> ColourGrading {
+        let tint = |hue: &str, amount: &str| {
+            let tint = Tint {
+                hue: self.number(hue).rem_euclid(360.0),
+                amount: self.part(amount).max(0.0),
+            };
+            tint.place()
+        };
+        let whole = tint("ColorGradeGlobalHue", "ColorGradeGlobalSat");
+        let tints = [
+            tint("SplitToningShadowHue", "SplitToningShadowSaturation"),
+            tint("ColorGradeMidtoneHue", "ColorGradeMidtoneSat"),
+            tint("SplitToningHighlightHue", "SplitToningHighlightSaturation"),
+        ]
+        .map(|[x, y]| Tint::at([x + whole[0], y + whole[1]]));
+        ColourGrading::free(tints, self.part("SplitToningBalance"))
+    }
+
     fn style(self) -> LightroomStyle {
         let mut left_out = Vec::new();
         let mut recipe = EditRecipe {
@@ -123,6 +144,7 @@ impl Settings {
             colour_noise: self.above("ColorNoiseReduction", 25.0, 100.0),
             grain: self.part("GrainAmount").max(0.0),
             vignette: 0.0 - self.part("PostCropVignetteAmount"),
+            grading: self.grading(),
             ..EditRecipe::default()
         };
         // Settings from before Lightroom 4 have other sliders.
@@ -170,16 +192,12 @@ impl Settings {
         leave(self.masks, "masks");
         leave(
             self.any(&[
-                "SplitToningShadowSaturation",
-                "SplitToningHighlightSaturation",
-                "ColorGradeMidtoneSat",
-                "ColorGradeGlobalSat",
                 "ColorGradeShadowLum",
                 "ColorGradeMidtoneLum",
                 "ColorGradeHighlightLum",
                 "ColorGradeGlobalLum",
             ]),
-            "colour grading",
+            "the brightness part of colour grading",
         );
         leave(
             self.any(&[
@@ -466,7 +484,10 @@ mod tests {
             r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><!-- > -->
             <rdf:Description rdf:about="" crs:Contrast2012="+16" crs:Shadows2012="-40"
               crs:Sharpness="40" crs:ColorNoiseReduction="25" crs:HueAdjustmentRed="-22"
-              crs:PostCropVignetteAmount="-30" crs:ColorGradeMidtoneSat="9">
+              crs:PostCropVignetteAmount="-30" crs:ColorGradeMidtoneSat="9"
+              crs:ColorGradeMidtoneHue="30" crs:SplitToningShadowHue="210"
+              crs:SplitToningShadowSaturation="20" crs:SplitToningBalance="-16"
+              crs:ColorGradeShadowLum="-5">
              <crs:Name><rdf:Alt><rdf:li xml:lang="x-default">Black &amp; Tan</rdf:li></rdf:Alt></crs:Name>
              <crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012>
              <crs:ToneCurvePV2012Red><rdf:Seq><rdf:li>0, 51</rdf:li><rdf:li>102, 153</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012Red>
@@ -488,9 +509,15 @@ mod tests {
         expected.mixer.get_mut(MixerColour::Red).hue = -0.22;
         *expected.curves.get_mut(CurveChannel::Red) =
             ToneCurve::decode("0,0.2;0.4,0.6;1,1").unwrap();
+        let [shadows, midtones, highlights] = style.recipe.grading.shown();
+        assert!((shadows.hue - 210.0).abs() < 0.01 && (shadows.amount - 0.2).abs() < 0.001);
+        assert!((midtones.hue - 30.0).abs() < 0.01 && (midtones.amount - 0.09).abs() < 0.001);
+        assert_eq!(highlights.amount, 0.0);
+        assert_eq!(style.recipe.grading.balance, -0.16);
+        expected.grading = style.recipe.grading;
         assert_eq!(style.recipe, expected);
         assert!(!style.with_light);
-        assert_eq!(style.left_out, ["masks", "colour grading"]);
+        assert_eq!(style.left_out, ["masks", "the brightness part of colour grading"]);
     }
 
     #[test]

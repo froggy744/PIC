@@ -248,6 +248,7 @@ include!("curve_ui.rs");
 include!("histogram_ui.rs");
 include!("canvas_pick.rs");
 include!("mixer_ui.rs");
+include!("grading_ui.rs");
 include!("white_balance_ui.rs");
 include!("undo.rs");
 include!("export.rs");
@@ -1598,12 +1599,18 @@ pub fn build(
         |recipe| !recipe.mixer.is_neutral(),
         |recipe| recipe.mixer = Default::default(),
     );
+    let grading_reset = SectionReset::new(
+        "colour grading",
+        |recipe| !recipe.grading.is_neutral(),
+        |recipe| recipe.grading = Default::default(),
+    );
     let curve_reset = SectionReset::new(
         "all curves",
         |recipe| !recipe.curves.is_identity(),
         |recipe| recipe.curves = Default::default(),
     );
     let mut mixer = None;
+    let mut grading = None;
     let mut tools_auto = None;
     for (section, reset) in Section::ALL.into_iter().zip(&section_resets) {
         if section != Section::ALL[0] {
@@ -1645,13 +1652,15 @@ pub fn build(
         if section == Section::Colour {
             editor_section_divider(&tools_box);
             mixer = Some(MixerControls::new(&tools_box, &connection, &mixer_reset));
+            editor_section_divider(&tools_box);
+            grading = Some(GradingControls::new(&tools_box, &connection, &grading_reset));
         }
     }
     let below_light = below_light.expect("the divider under LIGHT");
     tools_page.add_breakpoint(narrow_tools);
     let reset_adjustments = gtk::Button::with_label("Reset adjustments");
     reset_adjustments.set_tooltip_text(Some(
-        "Reset sliders, mixer and curves",
+        "Reset sliders, mixer, grading and curves",
     ));
     editor_action_row(&tools_box, &[&reset_adjustments]);
 
@@ -1660,6 +1669,7 @@ pub fn build(
         straighten,
         adjustments,
         mixer: mixer.expect("built below COLOUR"),
+        grading: grading.expect("built below COLOUR MIXER"),
         auto_contrast,
         auto_color,
         auto_brightness,
@@ -1679,6 +1689,9 @@ pub fn build(
         tools_wheel.add(scale);
     }
     for scale in controls.mixer.scales.iter().filter_map(|scale| scale.upgrade()) {
+        tools_wheel.add(&scale);
+    }
+    for scale in controls.grading.scales() {
         tools_wheel.add(&scale);
     }
     let filters_wheel = PanelWheel::install(&filters_scroll);
@@ -2390,7 +2403,7 @@ pub fn build(
             crate::image_format::uses(&photo.path(), crate::image_format::DecoderKind::Raw);
         let resets: Vec<_> = section_resets
             .iter()
-            .chain([&mixer_reset, &curve_reset])
+            .chain([&mixer_reset, &grading_reset, &curve_reset])
             .map(SectionReset::follower)
             .collect();
         let presets = presets.clone();
@@ -2461,6 +2474,9 @@ pub fn build(
         &canvas_pick,
         &proxy,
     );
+    controls
+        .grading
+        .connect(&session, &syncing, &queue_preview, &update_history_buttons);
 
     connect_scale(
         &controls.filter_amount,
@@ -2792,7 +2808,7 @@ pub fn build(
             update_history_buttons();
             queue_preview();
         });
-        for reset in section_resets.iter().chain([&mixer_reset, &curve_reset]) {
+        for reset in section_resets.iter().chain([&mixer_reset, &grading_reset, &curve_reset]) {
             reset.connect(&session, &edited);
         }
     }
@@ -5671,7 +5687,8 @@ mod panel_tests {
             "v=1|exposure=1|contrast=0.02|highlights=0.04|shadows=0.06|whites=0.08|blacks=0.1\
              |fill=0.12|sat=0.14|vibrance=0.16|temp=0.18|tint=0.2|sharpen=0.22|smooth=0.24\
              |clarity=0.26|grain=0.28|vignette=0.3|colournoise=0.32|texture=0.34|dehaze=0.36\
-             |mixer=0.1,-0.2,0.3;0,0,0;0,0,0;0,0,0;0,0,0;0,0.4,0;0,0,0;0,0,0"
+             |mixer=0.1,-0.2,0.3;0,0,0;0,0,0;0,0,0;0,0,0;0,0.4,0;0,0,0;0,0,0\
+             |grade=tri;0.42;0.44;270,1;30,0.67;150,0.78"
                 .to_string(),
         );
         let connection = Connection::open_in_memory().unwrap();
@@ -5740,6 +5757,9 @@ mod panel_tests {
                 "Hue 0.10",
                 "Saturation -0.20",
                 "Luminance 0.30",
+                "COLOUR GRADING",
+                "Strength 0.42",
+                "Balance 0.44",
                 "DETAIL",
                 "Sharpen 0.22",
                 "Noise Reduction 0.24",
@@ -5794,9 +5814,10 @@ mod panel_tests {
             ("Reset light", 2..9),
             ("Reset colour", 11..15),
             ("Reset colour mixer", 16..19),
-            ("Reset detail", 20..23),
-            ("Reset presence", 24..27),
-            ("Reset effects", 28..30),
+            ("Reset colour grading", 20..22),
+            ("Reset detail", 23..26),
+            ("Reset presence", 27..30),
+            ("Reset effects", 31..33),
         ] {
             let arrow = arrow(name);
             assert!(arrow.is_visible(), "{name}");
@@ -5837,8 +5858,132 @@ mod panel_tests {
         settle_gtk();
         let rows = shown();
         let sliders: Vec<_> = rows.iter().filter(|row| row.contains('.')).collect();
-        assert_eq!(sliders.len(), 22);
+        assert_eq!(sliders.len(), 24);
         assert!(sliders.iter().all(|row| row.ends_with(" 0.00")), "{rows:?}");
+    }
+
+    /// Choose a shape and turn it on the wheel in a real editor.
+    /// With `PIC_GRADING_SHOT` set, saves a picture of the window there.
+    #[test]
+    #[ignore = "requires a display"]
+    fn a_grading_shape_turns_in_one_undo_step_and_the_sliders_follow() {
+        use super::super::colour_grading::{ColourGrading, Harmony};
+        adw::init().unwrap();
+        crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
+        let path = std::env::temp_dir().join(format!("pic-grading-{}.png", std::process::id()));
+        image::RgbImage::from_pixel(300, 200, image::Rgb([90, 90, 90]))
+            .save(&path)
+            .unwrap();
+        let reference = std::env::var("PIC_TEST_EDIT_REFERENCE")
+            .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+        let (width, height) = image::image_dimensions(&reference).unwrap();
+        let window = gtk::Window::new();
+        window.set_default_size(1300, 1000);
+        let photo: crate::photo_object::PhotoObject = glib::Object::new();
+        photo.set_path(reference);
+        photo.set_width(i64::from(width));
+        photo.set_height(i64::from(height));
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(crate::db::SCHEMA).unwrap();
+        let editor = build(
+            &window,
+            Rc::new(RefCell::new(connection)),
+            photo,
+            Rc::new(|| {}),
+            Rc::new(|_| {}),
+            Rc::new(|_| {}),
+        );
+        window.set_child(Some(&editor.root));
+        window.present();
+        let wait = || {
+            for _ in 0..40 {
+                settle_gtk();
+            }
+        };
+        wait();
+        let widgets = descendants(&editor.root);
+        let wheel = widgets
+            .iter()
+            .find(|widget| widget.has_css_class("editor-grade-wheel"))
+            .and_then(|widget| widget.clone().downcast::<gtk::DrawingArea>().ok())
+            .unwrap();
+        let shapes: Vec<gtk::ToggleButton> = widgets
+            .iter()
+            .filter(|widget| widget.has_css_class("grade-shape"))
+            .filter_map(|widget| widget.clone().downcast().ok())
+            .collect();
+        let active = || shapes.iter().map(|shape| shape.is_active()).collect::<Vec<_>>();
+        let sliders = || {
+            let section = wheel.parent().unwrap();
+            descendants(&section)
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::Scale>().ok())
+                .map(|scale| (scale.value() * 100.0).round() / 100.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!((active(), sliders()), (vec![false; 5], vec![0.0, 0.0]));
+
+        shapes[1].emit_clicked();
+        assert_eq!(active(), [false, true, false, false, false]);
+        assert_eq!(sliders(), [0.25, 0.0]);
+
+        // The shadows' dot, from where Y puts it to the left, half way out.
+        let mut grade = ColourGrading::default();
+        grade.choose(Harmony::SplitComplementary);
+        let drag = (0..)
+            .map_while(|i| wheel.observe_controllers().item(i))
+            .find_map(|item| item.downcast::<gtk::GestureDrag>().ok())
+            .unwrap();
+        let place = GradeWheel::of(wheel.width(), wheel.height());
+        let from = place.to_widget(grade.shown()[0]);
+        let to = (place.centre.0 - place.radius * 0.5, place.centre.1);
+        // Taken a little off its centre: it must not jump.
+        drag.emit_by_name::<()>("drag-begin", &[&(from.0 + 4.0), &(from.1 - 3.0)]);
+        assert_eq!(sliders(), [0.25, 0.0], "a press alone");
+        for step in 1..=4 {
+            let part = f64::from(step) / 4.0;
+            let (dx, dy) = ((to.0 - from.0) * part, (to.1 - from.1) * part);
+            drag.emit_by_name::<()>("drag-update", &[&dx, &dy]);
+        }
+        drag.emit_by_name::<()>("drag-end", &[&0.0f64, &0.0f64]);
+        assert_eq!(sliders(), [0.5, 0.0]);
+        if let Ok(shot) = std::env::var("PIC_GRADING_SHOT") {
+            let mut parent = wheel.parent();
+            while let Some(widget) = parent {
+                if let Ok(scroll) = widget.clone().downcast::<gtk::ScrolledWindow>() {
+                    let point = gtk::graphene::Point::new(0.0, -210.0);
+                    let at = wheel.compute_point(&scroll, &point).unwrap().y();
+                    scroll.vadjustment().set_value(f64::from(at));
+                    break;
+                }
+                parent = widget.parent();
+            }
+            (0..4).for_each(|_| wait());
+            let snapshot = gtk::Snapshot::new();
+            gtk::WidgetPaintable::new(Some(&window)).snapshot(
+                &snapshot,
+                f64::from(window.width()),
+                f64::from(window.height()),
+            );
+            window
+                .renderer()
+                .unwrap()
+                .render_texture(snapshot.to_node().unwrap(), None)
+                .save_to_png(shot)
+                .unwrap();
+        }
+        editor.undo_button().emit_clicked();
+        assert_eq!(sliders(), [0.25, 0.0], "the whole drag is one Undo step");
+        // The chosen shape again clears it; Undo brings it back.
+        shapes[1].emit_clicked();
+        assert_eq!((active(), sliders()), (vec![false; 5], vec![0.0, 0.0]));
+        editor.undo_button().emit_clicked();
+        assert_eq!(active(), [false, true, false, false, false]);
+        assert_eq!(sliders(), [0.25, 0.0]);
+        editor.undo_button().emit_clicked();
+        assert_eq!((active(), sliders()), (vec![false; 5], vec![0.0, 0.0]));
+        assert!(!editor.undo_button().is_sensitive());
+        std::fs::remove_file(path).unwrap();
     }
 
     /// Click a colour and move its sliders in a real editor: the photo on

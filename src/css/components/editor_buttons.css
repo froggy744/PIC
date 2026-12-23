@@ -73,6 +73,26 @@
   box-shadow: inset 0 0 0 1px @accent_bg_color;
 }
 
+/* Colour grading (src/edit/grading_ui.rs). */
+.pic-editor-panel button.editor-neutral-button.grade-shape {
+  min-width: 0;
+  padding: 5px 2px 3px;
+  font-size: 12px;
+}
+.pic-editor-panel button.editor-neutral-button.grade-shape:checked,
+.pic-editor-panel button.editor-neutral-button.grade-shape:checked:hover {
+  color: @accent_fg_color;
+  background-color: @accent_bg_color;
+}
+.pic-editor-panel button.editor-neutral-button.grade-shape:checked label {
+  color: @accent_fg_color;
+}
+.pic-editor-panel .editor-grade-wheel:focus-visible {
+  outline: 2px solid @accent_bg_color;
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
 /* A small action that reads as a link ("Reset oranges"). */
 .pic-editor-panel button.editor-link-button {
   min-width: 0;

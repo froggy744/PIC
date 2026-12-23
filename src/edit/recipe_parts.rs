@@ -38,7 +38,7 @@ parts! {
     /// The Tools tab but for `Light`.
     Tools {
         contrast, highlights, shadows, whites, blacks, fill_light, curves,
-        saturation, vibrance, mixer,
+        saturation, vibrance, mixer, grading,
         sharpen, smooth, colour_noise, raw_noise,
         texture, clarity, dehaze, grain, vignette,
     }

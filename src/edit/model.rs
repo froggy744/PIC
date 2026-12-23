@@ -1002,6 +1002,9 @@ pub struct EditRecipe {
     pub contrast: f32,
     pub curves: super::tone_curve::ToneCurves,
     pub mixer: super::colour_mixer::ColourMixer,
+    /// Tints of the shadows, midtones and highlights, after every other tone
+    /// setting, so it also tones a black and white photo.
+    pub grading: super::colour_grading::ColourGrading,
     pub fill_light: f32,
     pub highlights: f32,
     pub shadows: f32,
@@ -1060,6 +1063,7 @@ impl Default for EditRecipe {
             contrast: 0.0,
             curves: super::tone_curve::ToneCurves::default(),
             mixer: super::colour_mixer::ColourMixer::default(),
+            grading: super::colour_grading::ColourGrading::default(),
             fill_light: 0.0,
             highlights: 0.0,
             shadows: 0.0,
@@ -1162,6 +1166,7 @@ impl EditRecipe {
                 "dr" => recipe.drawings = decode_draw(value),
                 "mixer" => recipe.mixer.decode_colours(value),
                 "neutrals" => recipe.mixer.decode_neutrals(value),
+                "grade" => recipe.grading = super::colour_grading::ColourGrading::decode(value),
                 "area" => recipe.area_tone = crate::develop::AreaTone::decode(value),
                 "rawproc" => {
                     if let Some(process) = crate::develop::RawProcess::from_key(value) {
@@ -1250,6 +1255,10 @@ impl EditRecipe {
             if let Some(value) = value {
                 encoded.push_str(&format!("|{key}={value}"));
             }
+        }
+        if let Some(value) = self.grading.encode() {
+            encoded.push_str("|grade=");
+            encoded.push_str(&value);
         }
         if !self.overlays.is_empty() {
             encoded.push_str("|ov=");
@@ -1524,6 +1533,9 @@ mod tests {
             .mixer
             .get_mut(super::super::colour_mixer::MixerColour::Black)
             .saturation = 0.6;
+        recipe
+            .grading
+            .choose(super::super::colour_grading::Harmony::Triad);
         recipe.whites = 0.35;
         recipe.blacks = -0.4;
         recipe.tint = -0.3;
@@ -1544,6 +1556,7 @@ mod tests {
         assert!((decoded.contrast - 0.45).abs() < 0.001);
         assert_eq!(decoded.curves, recipe.curves);
         assert_eq!(decoded.mixer, recipe.mixer);
+        assert_eq!(decoded.grading, recipe.grading);
         assert!((decoded.whites - 0.35).abs() < 0.001);
         assert!((decoded.blacks + 0.4).abs() < 0.001);
         assert!((decoded.tint + 0.3).abs() < 0.001);

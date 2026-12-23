@@ -1,6 +1,7 @@
 pub mod adjustments;
 pub mod auto_develop;
 mod colour_loupe;
+pub mod colour_grading;
 pub mod colour_mixer;
 mod continuous_edit;
 pub mod detail;

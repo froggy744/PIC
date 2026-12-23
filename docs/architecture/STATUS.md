@@ -78,7 +78,7 @@ Ideas and open checks after Find Similar Photos and Duplicates. None is started;
 - **Find Similar in a large library:** 0.2-0.5 s per comparison, two or three per search, with 212,932 photos of which about 2,700 had thumbnails. The first search of a session with many more thumbnails is not measured.
 - **Folder count after Delete:** in a made-up test library the sidebar's folder row still said 8 after 4 of 8 photos were trashed, while All Photos said 4. Seen once, not investigated.
 - **Leaving a search:** clicking the sidebar row that is already selected does not end a search (any search, not only similar photos); Escape does.
-- **My Presets:** sharing as files, strength of a whole preset. For imported Lightroom presets: colour grading, the parametric curve, deleting many at once.
+- **My Presets:** sharing as files, strength of a whole preset. For imported Lightroom presets: the brightness part of colour grading, the parametric curve, deleting many at once.
 
 ## Open follow-ups (not release blockers)
 

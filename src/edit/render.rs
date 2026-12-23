@@ -804,6 +804,7 @@ where
     let vibrance = recipe.vibrance;
     let mixer = (!recipe.mixer.is_neutral()).then_some(recipe.mixer);
     let curves = recipe.curves.kernel();
+    let grading = recipe.grading.kernel();
     let tone_map_started = std::time::Instant::now();
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
         let alpha = pixel[3];
@@ -901,6 +902,9 @@ where
             r = pre_look.0 + (r - pre_look.0) * filter_amount;
             g = pre_look.1 + (g - pre_look.1) * filter_amount;
             b = pre_look.2 + (b - pre_look.2) * filter_amount;
+        }
+        if let Some(grading) = &grading {
+            [r, g, b] = grading.apply([r, g, b]);
         }
         pixel.copy_from_slice(&[T::from_unit(r), T::from_unit(g), T::from_unit(b), alpha]);
     });

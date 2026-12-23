@@ -45,6 +45,7 @@ pub fn is_neutral(recipe: &EditRecipe) -> bool {
         && !recipe.sepia
         && recipe.curves.is_identity()
         && recipe.mixer.is_neutral()
+        && recipe.grading.is_neutral()
         && recipe.area_tone.is_none()
         && super::adjustments::ALL
             .iter()
@@ -58,6 +59,7 @@ pub fn before_mixer(recipe: &EditRecipe) -> EditRecipe {
     let mut before = recipe.clone();
     super::adjustments::clear_stage(&mut before, super::adjustments::Stage::AfterMixer);
     before.mixer = Default::default();
+    before.grading = Default::default();
     before.curves = Default::default();
     before.black_white = false;
     before.sepia = false;
@@ -146,6 +148,7 @@ pub fn with_glsl_constants(source: &str) -> String {
     }
     shader.push_str(super::tone_curve::GLSL);
     shader.push_str(&super::colour_mixer::glsl());
+    shader.push_str(&super::colour_grading::glsl());
     shader.push_str(super::auto_develop::GLSL);
     // Among the shader's own functions, some of which it calls.
     let body = source[header_end..].replace("//DETAIL_STAGES\n", &super::detail::glsl());

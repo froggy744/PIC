@@ -44,6 +44,13 @@ Import from folders and supported cameras or SD cards, and browse supported SMB/
 
 ## See PIC in action
 
+**Coming in v1.0.9:** a photostrip under the open photo, the original beside your edit, a new RAW Auto, and more editing tools such as a colour mixer, colour grading on a wheel and Dehaze. Read the [draft v1.0.9 release notes](docs/releases/v1.0.9.md).
+
+<p align="center">
+  <img src="screenshots/v1.09/colour-grading.jpg" alt="PIC editor: Colour Grading with the Y shape on the wheel, the edited photo beside the original" width="100%">
+  <br><em>Colour Grading, coming in v1.0.9</em>
+</p>
+
 **New in v1.0.8:** tone curves with a live histogram, a navigator for zoomed photos, drag and drop onto albums, and a notice when a new version is ready. Read the [v1.0.8 release notes](docs/releases/v1.0.8.md).
 
 **New in v1.0.7.1:** export photo metadata to CSV, RAW Auto, three new themes and smoother scrolling. Read the [v1.0.7.1 release notes](docs/releases/v1.0.7.1.md).

@@ -91,7 +91,12 @@ Adjust a photo while leaving its source file untouched. PIC stores changes as an
   <img src="../screenshots/v1.01/draw.jpg" alt="PIC editor drawing tools applied to a parrot photograph" width="100%">
 </p>
 
-**Highlights:** Exposure and colour adjustments · Filters · Crop and straighten · Text, overlays and drawing · Undo and redo
+<p align="center">
+  <img src="../screenshots/v1.09/colour-grading.jpg" alt="PIC editor: Colour Grading with the Y shape on the wheel, the edited photo beside the original" width="100%">
+  <br><em>Colour Grading, coming in v1.0.9</em>
+</p>
+
+**Highlights:** Exposure and colour adjustments · Colour grading · Filters · Crop and straighten · Text, overlays and drawing · Undo and redo
 
 Read the [Edit Mode guide](guides/edit-mode.md) and [Crop Mode guide](guides/crop-mode.md).
 

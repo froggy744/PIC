@@ -4,6 +4,12 @@ The [PIC V1.01 visual showcase](../docs/SHOWCASE.md) features the new colourful 
 
 This page preserves the earlier V1 captures in `screenshots-V1/` and the [OS testing gallery](testingOS/README.md). Older screenshots and the editor video are archived in `rc/` for historical release notes.
 
+## Coming in v1.0.9
+
+![PIC editor: Colour Grading with the Y shape on the wheel, the edited photo beside the original](v1.09/colour-grading.jpg)
+
+The other v1.0.9 screenshots are in [`v1.09/`](v1.09/) and in the [draft release notes](../docs/releases/v1.0.9.md).
+
 ## Walkthrough
 
 - [Normal-speed MP4](screenshots-V1/walkthrough-V1.mp4) — approximately 129 seconds.

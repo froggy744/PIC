@@ -159,19 +159,16 @@ impl ColourGrading {
         })
     }
 
-    /// Choose a shape. Each starts afresh, with nothing of the one before it;
-    /// only free tints go on from where they are.
+    /// Choose a shape. Each, `Free` too, starts afresh with its own colours:
+    /// nothing of the one before it is left.
     pub fn choose(&mut self, harmony: Harmony) {
-        if self.is_neutral() || harmony != Harmony::Free {
-            *self = Self {
-                strength: FIRST_STRENGTH,
-                ..Self::default()
-            };
-        }
-        self.harmony = harmony;
-        if let Some(tints) = harmony.tints(FIRST_HUE) {
-            self.tints = tints;
-        }
+        let fresh = Self::default();
+        *self = Self {
+            harmony,
+            tints: harmony.tints(FIRST_HUE).unwrap_or(fresh.tints),
+            strength: FIRST_STRENGTH,
+            ..fresh
+        };
     }
 
     /// [`Self::choose`], or no grading when the shape is already on.
@@ -424,12 +421,15 @@ mod tests {
         assert!((after[2].amount - 0.8).abs() < 0.001 && after[2].hue == 0.0);
         assert!((grade.strength - 0.8).abs() < 0.001);
 
-        // The next shape has nothing of this one.
-        grade.balance = 0.5;
-        let mut fresh = ColourGrading::default();
-        fresh.choose(Harmony::Single);
-        grade.choose(Harmony::Single);
-        assert_eq!(grade, fresh);
+        // Whatever was changed before, a shape always starts the same.
+        for harmony in Harmony::EACH {
+            let mut fresh = ColourGrading::default();
+            fresh.choose(harmony);
+            let mut next = grade;
+            next.balance = 0.5;
+            next.choose(harmony);
+            assert_eq!(next, fresh);
+        }
     }
 
     #[test]

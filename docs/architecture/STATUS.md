@@ -81,6 +81,7 @@ None is started unless its row says so; each waits for the owner to ask for it b
 
 ## Open follow-ups (not release blockers)
 
+- **Edited RAW thumbnails (2026-12-23, on `main`; owner tried it: works):** the photostrip, Home, album covers, Coverflow, collage placeholders and the screensaver put a Scene2 edit's RAW stage on the camera JPEG (blown out). They now ask `thumbnail::edited_source`, as the gallery does; `photostrip::thumbnails_landed` reloads the strips. Home keeps the stored thumbnail (at most 640 px) for these photos instead of a sharp preview.
 - **Updates (#309):** closed by the owner (2026-12-22). The notice was seen in the AppImage and the `.rpm`; AppManager, Flatpak, `.deb` and Arch were not tried separately. Test packages of an unreleased version must not use the coming release's number: `1.0.8-alpha` was packaged as `1.0.8-1`, so the real 1.0.8 did not count as newer.
 - **Original view and side by side (2026-12-21):** a click on Original while a large RAW is still loading does nothing.
 - **RAW Auto:** only fix reported problems. Drag smoothness, a 50-photo batch and night photos checked by the owner (2026-12-22): good. Known: some indoor faces slightly too bright, noise in lifted very dark photos. Later, on request: richer skin, brighter greens. Details in [`RAW-AUTO.md`](../../scripts/raw-fixtures/RAW-AUTO.md).

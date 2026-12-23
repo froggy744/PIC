@@ -15,7 +15,8 @@
 // cleanup removes entries no current recipe references.
 
 /// Background develops waiting at most; the newest requests win.
-const SCENE2_QUEUE_LIMIT: usize = 32;
+/// More than a photostrip asks for at once.
+const SCENE2_QUEUE_LIMIT: usize = 64;
 
 #[derive(Clone)]
 struct Scene2ThumbnailJob {
@@ -112,6 +113,67 @@ pub(crate) fn scene2_thumbnail_settings(
         return None;
     }
     recipe.scene2_settings(is_raw(path))
+}
+
+/// What the thumbnail of a photo is made from, and with which recipe. Every
+/// surface that draws an edited thumbnail asks here: a Scene2 edit's RAW
+/// stage belongs on the sensor data, and blows out the camera JPEG.
+pub(crate) enum EditedSource {
+    /// The stored develop, which has the RAW stage, and the recipe without it.
+    Developed(PathBuf, crate::edit::EditRecipe),
+    /// A Scene2 edit whose develop is not stored yet: the regular thumbnail
+    /// with the whole recipe stands in. Never keep it as the final image.
+    StandIn,
+    /// The regular thumbnail with the whole recipe.
+    Plain,
+}
+
+/// What to do about a develop that is not stored yet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DevelopMiss {
+    /// Nothing: only look.
+    Leave,
+    /// Queue it in the background. Cheap enough for the GTK thread.
+    Queue,
+    /// Make it here when the editor's frame is still in memory, else queue
+    /// it. For worker threads.
+    MakeOrQueue,
+}
+
+pub(crate) fn edited_source(
+    path: &str,
+    mtime: Option<i64>,
+    size_bytes: Option<i64>,
+    recipe: &crate::edit::EditRecipe,
+    miss: DevelopMiss,
+) -> EditedSource {
+    let Some(settings) = scene2_thumbnail_settings(path, recipe) else {
+        return EditedSource::Plain;
+    };
+    let Ok(destination) = scene2_cache_path(path, mtime, size_bytes, &settings) else {
+        return EditedSource::Plain;
+    };
+    if destination.is_file()
+        || (miss == DevelopMiss::MakeOrQueue
+            && scene2_thumbnail_ready(path, mtime, size_bytes, &settings).is_some())
+    {
+        return EditedSource::Developed(destination, recipe.display_stage());
+    }
+    // A RAW that Scene2 cannot develop: the editor, too, starts from its
+    // camera JPEG with the whole recipe.
+    let failed = SCENE2_QUEUE.get().is_some_and(|queue| {
+        queue.0.lock().is_ok_and(|state| {
+            let key = destination.to_string_lossy();
+            state.failed.contains(key.as_ref())
+        })
+    });
+    if failed {
+        return EditedSource::Plain;
+    }
+    if miss != DevelopMiss::Leave {
+        request_scene2_thumbnail(path.to_owned(), mtime, size_bytes, settings);
+    }
+    EditedSource::StandIn
 }
 
 /// The stored thumbnail, creating it from a frame already in memory when
@@ -267,8 +329,9 @@ fn scene2_thumbnail_worker(queue: &(Mutex<Scene2Queue>, Condvar)) {
             continue;
         };
         let key = destination.to_string_lossy().into_owned();
+        let available = crate::source::file_available(&job.path);
         let written = destination.is_file()
-            || match create_scene2_thumbnail(&job.path, &job.settings, &destination, false) {
+            || available && match create_scene2_thumbnail(&job.path, &job.settings, &destination, false) {
                 Ok(written) => written,
                 Err(error) => {
                     if std::env::var_os("PICASA_TRACE").is_some() {
@@ -282,7 +345,8 @@ fn scene2_thumbnail_worker(queue: &(Mutex<Scene2Queue>, Condvar)) {
             };
         if let Ok(mut state) = queue.0.lock() {
             state.queued.remove(&key);
-            if !written {
+            // An original that is offline now may develop later.
+            if !written && available {
                 state.failed.insert(key);
             }
         }
@@ -368,5 +432,33 @@ mod scene2_thumbnail_tests {
             ..edited
         };
         assert!(scene2_thumbnail_settings("/p/a.nef", &legacy).is_none());
+    }
+
+    #[test]
+    fn a_raw_edit_stands_in_until_its_develop_is_stored_and_then_loses_the_raw_stage() {
+        let path = format!("/nowhere/edited-source-{}.nef", std::process::id());
+        let recipe = crate::edit::EditRecipe {
+            exposure: 1.5,
+            contrast: 0.2,
+            ..Default::default()
+        };
+        let source =
+            |path: &str| edited_source(path, Some(1), Some(2), &recipe, DevelopMiss::Leave);
+        assert!(matches!(source("/p/a.jpg"), EditedSource::Plain));
+        assert!(matches!(source(&path), EditedSource::StandIn));
+
+        let settings = scene2_thumbnail_settings(&path, &recipe).unwrap();
+        let stored = scene2_cache_path(&path, Some(1), Some(2), &settings).unwrap();
+        fs::create_dir_all(stored.parent().unwrap()).unwrap();
+        image::RgbImage::from_pixel(6, 4, image::Rgb([90, 90, 90]))
+            .save(&stored)
+            .unwrap();
+        let developed = source(&path);
+        fs::remove_file(&stored).unwrap();
+        let EditedSource::Developed(file, display) = developed else {
+            panic!("the stored develop is used");
+        };
+        assert_eq!(file, stored);
+        assert_eq!((display.exposure, display.contrast), (0.0, 0.2));
     }
 }

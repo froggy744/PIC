@@ -2,6 +2,8 @@ use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
+use crate::thumbnail::{DevelopMiss, EditedSource};
+
 const DISPLAY_QUEUE_CAPACITY: usize = 1024;
 fn display_worker_count() -> usize {
     // Thumbnail presentation reads only PIC's small local JPEG cache. On
@@ -124,6 +126,9 @@ pub enum DisplayOutcome {
         width: i32,
         height: i32,
         pixels: Vec<u8>,
+        /// A RAW edit whose develop is still to come: show it, but ask
+        /// again. See `thumbnail::EditedSource`.
+        stand_in: bool,
     },
     Missing,
     Failed,
@@ -202,11 +207,12 @@ pub fn submit(request: DisplayRequest) -> bool {
 /// the calling thread from the caches only: a missing or unreadable entry
 /// is `None` and never queues a develop or a regeneration.
 pub fn cached_image(request: &DisplayRequest) -> Option<image::RgbaImage> {
-    match load_thumbnail_with_policy(request, false) {
+    match load_cached_display_thumbnail(request) {
         DisplayOutcome::Loaded {
             width,
             height,
             pixels,
+            ..
         } => image::RgbaImage::from_raw(width as u32, height as u32, pixels),
         DisplayOutcome::Missing | DisplayOutcome::Failed => None,
     }
@@ -544,18 +550,56 @@ fn worker_loop(queue: Arc<Queue>) {
 }
 
 fn load_display_thumbnail(request: &DisplayRequest) -> DisplayOutcome {
-    load_thumbnail_with_policy(request, true)
+    load_thumbnail_with_policy(request, DevelopMiss::MakeOrQueue, true)
 }
 
-/// Home previews must never regenerate a cache miss from an original.
+/// Read from the caches only: never regenerates a miss from an original.
 pub fn load_cached_display_thumbnail(request: &DisplayRequest) -> DisplayOutcome {
-    load_thumbnail_with_policy(request, false)
+    load_thumbnail_with_policy(request, DevelopMiss::Leave, false)
 }
 
-fn load_thumbnail_with_policy(request: &DisplayRequest, regenerate: bool) -> DisplayOutcome {
-    if let Some(outcome) = load_scene2_thumbnail(request, regenerate) {
-        return outcome;
-    }
+/// [`load_cached_display_thumbnail`] that also gets a RAW edit's develop
+/// going when it is not stored yet, as the gallery does.
+pub fn load_edited_display_thumbnail(
+    request: &DisplayRequest,
+    miss: DevelopMiss,
+) -> DisplayOutcome {
+    load_thumbnail_with_policy(request, miss, false)
+}
+
+fn edited_source(request: &DisplayRequest, miss: DevelopMiss) -> EditedSource {
+    crate::thumbnail::edited_source(
+        &request.source_path,
+        Some(request.mtime),
+        Some(request.size_bytes),
+        &crate::edit::EditRecipe::decode(&request.edit_recipe),
+        miss,
+    )
+}
+
+/// Whether the photo's thumbnail is still a stand-in; queues its develop.
+pub fn awaits_develop(request: &DisplayRequest) -> bool {
+    matches!(
+        edited_source(request, DevelopMiss::Queue),
+        EditedSource::StandIn
+    )
+}
+
+fn load_thumbnail_with_policy(
+    request: &DisplayRequest,
+    miss: DevelopMiss,
+    regenerate: bool,
+) -> DisplayOutcome {
+    let stand_in = match edited_source(request, miss) {
+        EditedSource::Developed(stored, recipe) => {
+            if let Some(outcome) = load_developed_thumbnail(request, &stored, &recipe) {
+                return outcome;
+            }
+            true
+        }
+        EditedSource::StandIn => true,
+        EditedSource::Plain => false,
+    };
     // Legacy flat-layout compatibility runs on this worker, never during GTK
     // model construction or ListView binding.
     // The request already carries the deterministic sharded path.  Probe it
@@ -674,42 +718,22 @@ fn load_thumbnail_with_policy(request: &DisplayRequest, regenerate: bool) -> Dis
         width: image.width() as i32,
         height: image.height() as i32,
         pixels: image.into_raw(),
+        stand_in,
     }
 }
 
-/// A Scene2-edited RAW (candidate 46): its stored develop with the RAW
-/// stage, then only the display stages, as the editor and Fit do. `None`
-/// while it is not stored yet: today's camera-JPEG thumbnail with the whole
-/// recipe stands in, and a background develop is queued (the tile refreshes
-/// when it lands). Right after Done the editor's frame is still in memory,
-/// so the entry is made here at once, without developing.
-fn load_scene2_thumbnail(request: &DisplayRequest, regenerate: bool) -> Option<DisplayOutcome> {
-    let recipe = crate::edit::EditRecipe::decode(&request.edit_recipe);
-    let settings = crate::thumbnail::scene2_thumbnail_settings(&request.source_path, &recipe)?;
-    let (mtime, size_bytes) = (Some(request.mtime), Some(request.size_bytes));
-    let stored = if regenerate {
-        crate::thumbnail::scene2_thumbnail_ready(&request.source_path, mtime, size_bytes, &settings)
-    } else {
-        crate::thumbnail::scene2_cache_path(&request.source_path, mtime, size_bytes, &settings)
-            .ok()
-            .filter(|path| path.is_file())
-    };
-    let Some(stored) = stored else {
-        if regenerate {
-            crate::thumbnail::request_scene2_thumbnail(
-                request.source_path.clone(),
-                mtime,
-                size_bytes,
-                settings,
-            );
-        }
-        return None;
-    };
+/// A Scene2-edited RAW (candidate 46): its stored develop, which has the
+/// RAW stage, then only the display stages, as the editor and Fit do.
+fn load_developed_thumbnail(
+    request: &DisplayRequest,
+    stored: &Path,
+    recipe: &crate::edit::EditRecipe,
+) -> Option<DisplayOutcome> {
     let DisplayImage {
         mut image,
         decoded_at_target,
         ..
-    } = open_display_image(&stored, request.target_short_edge).ok()?;
+    } = open_display_image(stored, request.target_short_edge).ok()?;
     if let Some(target) = request.target_short_edge.filter(|_| !decoded_at_target) {
         image = shrink_to_short_edge(image, target);
     }
@@ -721,7 +745,7 @@ fn load_scene2_thumbnail(request: &DisplayRequest, regenerate: bool) -> Option<D
     let image = crate::edit::render::render_sized(
         image,
         0,
-        &recipe.display_stage(),
+        recipe,
         size,
         &mut crate::edit::render::NoObserver,
     )
@@ -731,6 +755,7 @@ fn load_scene2_thumbnail(request: &DisplayRequest, regenerate: bool) -> Option<D
         width: image.width() as i32,
         height: image.height() as i32,
         pixels: image.into_raw(),
+        stand_in: false,
     })
 }
 

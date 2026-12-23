@@ -2267,22 +2267,19 @@ impl PreviewInputs {
         if !edit_recipe.is_empty() {
             let recipe = crate::edit::EditRecipe::decode(&edit_recipe);
             let source = photo.path();
-            if let Some(path) = crate::thumbnail::scene2_thumbnail_settings(&source, &recipe)
-                .and_then(|settings| {
-                    crate::thumbnail::scene2_cache_path(
-                        &source,
-                        Some(photo.mtime()),
-                        Some(photo.size_bytes()),
-                        &settings,
-                    )
-                    .ok()
-                })
-                .filter(|path| path.is_file())
+            if let crate::thumbnail::EditedSource::Developed(path, recipe) =
+                crate::thumbnail::edited_source(
+                    &source,
+                    Some(photo.mtime()),
+                    Some(photo.size_bytes()),
+                    &recipe,
+                    crate::thumbnail::DevelopMiss::Leave,
+                )
             {
                 return Self {
                     thumbnail: Some(path),
                     rotation: photo.rotation(),
-                    edit_recipe: recipe.display_stage().encode(),
+                    edit_recipe: recipe.encode(),
                 };
             }
         }

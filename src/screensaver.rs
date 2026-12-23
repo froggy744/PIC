@@ -1299,10 +1299,22 @@ fn texture_pixels(image: image::RgbaImage) -> Pixels {
 /// Remote NFS/SMB reads MUST NOT run on this worker: a reachable server with
 /// missing exports can block source reads indefinitely.
 fn decode_cached_preview(slide: &Slide) -> Option<Pixels> {
-    let path = thumbnail::existing_cache_path(&slide.path, slide.mtime, slide.size_bytes)
-        .ok()
-        .flatten()?;
     let recipe = edit::EditRecipe::decode(&slide.edit_recipe);
+    let (path, recipe) = match thumbnail::edited_source(
+        &slide.path,
+        slide.mtime,
+        slide.size_bytes,
+        &recipe,
+        thumbnail::DevelopMiss::Leave,
+    ) {
+        thumbnail::EditedSource::Developed(path, recipe) => (path, recipe),
+        _ => (
+            thumbnail::existing_cache_path(&slide.path, slide.mtime, slide.size_bytes)
+                .ok()
+                .flatten()?,
+            recipe,
+        ),
+    };
     edit::render::render_thumbnail(path.to_str()?, slide.rotation, &recipe)
         .ok()
         .map(texture_pixels)
@@ -1313,18 +1325,34 @@ fn decode_original(
     dimensions: (u32, u32),
     cancelled: &AtomicBool,
 ) -> anyhow::Result<Pixels> {
-    let decoded = thumbnail::decode_for_viewer_with_cancel(
-        &slide.path,
-        dimensions.0,
-        dimensions.1,
-        None,
-        || cancelled.load(Ordering::Relaxed),
-    )?;
+    let mut recipe = edit::EditRecipe::decode(&slide.edit_recipe);
+    let stop = || cancelled.load(Ordering::Relaxed);
+    let (width, height) = dimensions;
+    // A Scene2 edit starts from the sensor develop, as in the viewer.
+    let developed = match thumbnail::scene2_thumbnail_settings(&slide.path, &recipe) {
+        Some(settings) => thumbnail::decode_scene2_for_viewer_float(
+            &slide.path,
+            &settings,
+            true,
+            width,
+            height,
+            &stop,
+        )?,
+        None => None,
+    };
+    let decoded: edit::render::RenderFrame = match developed {
+        Some(image) => {
+            recipe = recipe.display_stage();
+            image.into()
+        }
+        None => {
+            thumbnail::decode_for_viewer_with_cancel(&slide.path, width, height, None, stop)?.into()
+        }
+    };
     anyhow::ensure!(
         !cancelled.load(Ordering::Relaxed),
         "screensaver decode cancelled"
     );
-    let recipe = edit::EditRecipe::decode(&slide.edit_recipe);
     let size = edit::render::RenderSize {
         source_long_edge: thumbnail::source_long_edge(&slide.path).unwrap_or(0),
         max_edge: 0,

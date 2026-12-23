@@ -103,7 +103,7 @@ fn album_flow_node(state: &AlbumFlowState, album: &Album) -> gsk::RenderNode {
             .unwrap_or_else(|| std::path::Path::new(photo.path.as_str()));
         let path_text = path.to_string_lossy();
         let photo_object = crate::photo_object::PhotoObject::from_photo(&photo);
-        let paintable = crate::grid::raw_cached_thumbnail(&photo_object, &path_text)
+        let paintable = crate::grid::raw_cached_thumbnail(&photo_object)
             .or_else(|| {
                 crate::photo_texture::edited_thumbnail(
                     &path_text,

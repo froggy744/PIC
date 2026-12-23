@@ -256,11 +256,15 @@ enum Thumbnail {
     Failed,
 }
 
-/// Off the GTK thread: the cached thumbnail with its edits. A photo without
+/// Off the GTK thread: the cached thumbnail with its edits. For a RAW edit
+/// not developed yet that is a stand-in; [`thumbnails_landed`] follows. A photo without
 /// one is queued for the gallery's thumbnail generator, which reads a RAW's
 /// embedded preview.
 fn load(request: DisplayRequest) -> DisplayOutcome {
-    let outcome = thumbnail_display::load_cached_display_thumbnail(&request);
+    let outcome = thumbnail_display::load_edited_display_thumbnail(
+        &request,
+        crate::thumbnail::DevelopMiss::MakeOrQueue,
+    );
     if matches!(outcome, DisplayOutcome::Missing) {
         if crate::thumbnail::known_decode_failure(
             &request.source_path,
@@ -284,6 +288,30 @@ fn load(request: DisplayRequest) -> DisplayOutcome {
         );
     }
     outcome
+}
+
+thread_local! {
+    static TRACKS: RefCell<Vec<glib::WeakRef<Track>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// New thumbnails of these photos are in the cache: every strip that shows
+/// one loads it again, now or once it is scrolled to.
+pub fn thumbnails_landed(paths: &[std::path::PathBuf]) {
+    let tracks: Vec<Track> = TRACKS.with_borrow_mut(|tracks| {
+        tracks.retain(|track| track.upgrade().is_some());
+        tracks.iter().filter_map(glib::WeakRef::upgrade).collect()
+    });
+    for track in tracks {
+        if track.imp().thumbnails.borrow().is_empty() {
+            continue;
+        }
+        track
+            .imp()
+            .landed
+            .borrow_mut()
+            .extend(paths.iter().map(|path| path.to_string_lossy().into_owned()));
+        track.pump();
+    }
 }
 
 fn request_for(photo: &PhotoObject, size: i32, scale: i32) -> Option<DisplayRequest> {
@@ -321,6 +349,8 @@ mod imp {
         pub size: Cell<i32>,
         pub(super) layout: RefCell<StripLayout>,
         pub(super) thumbnails: RefCell<HashMap<String, Thumbnail>>,
+        /// Photos with a newer thumbnail in the cache than the loaded one.
+        pub(super) landed: RefCell<HashSet<String>>,
         pub loads: Cell<usize>,
         pub retry_pending: Cell<bool>,
         pub adjustment: RefCell<Option<gtk::Adjustment>>,
@@ -345,6 +375,7 @@ mod imp {
     impl ObjectImpl for Track {
         fn constructed(&self) {
             self.parent_constructed();
+            TRACKS.with_borrow_mut(|tracks| tracks.push(self.obj().downgrade()));
             self.size.set(SIZE.get());
             self.corner.add_css_class("thumbnail");
             self.corner.set_can_target(false);
@@ -878,8 +909,13 @@ impl Track {
             if imp.loads.get() >= MAX_LOADS {
                 break;
             }
+            let landed =
+                !imp.landed.borrow().is_empty() && imp.landed.borrow().contains(&photo.path());
             let retries = match imp.thumbnails.borrow().get(&key) {
                 None => 0,
+                // Read before the new one landed: once more when it is done.
+                Some(Thumbnail::Loading(_)) => continue,
+                Some(_) if landed => 0,
                 Some(Thumbnail::Waiting(retries)) if !imp.retry_pending.get() => *retries,
                 // The strip has grown past what this one was loaded for.
                 Some(Thumbnail::Ready(_, loaded)) if *loaded < size => 0,
@@ -888,6 +924,9 @@ impl Track {
             let Some(request) = request_for(photo, size, self.scale_factor()) else {
                 continue;
             };
+            if landed {
+                imp.landed.borrow_mut().remove(&photo.path());
+            }
             {
                 let mut thumbnails = imp.thumbnails.borrow_mut();
                 let smaller = match thumbnails.remove(&key) {
@@ -937,6 +976,7 @@ impl Track {
                 width,
                 height,
                 pixels,
+                ..
             } => Thumbnail::Ready(
                 gdk::MemoryTexture::new(
                     width,

@@ -113,8 +113,11 @@ impl Picker {
                     width,
                     height,
                     pixels,
-                } = thumbnail_display::load_cached_display_thumbnail(&request)
-                {
+                    ..
+                } = thumbnail_display::load_edited_display_thumbnail(
+                    &request,
+                    thumbnail::DevelopMiss::Queue,
+                ) {
                     let texture = gtk::gdk::MemoryTexture::new(
                         width,
                         height,

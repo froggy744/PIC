@@ -543,7 +543,7 @@ fn album_card(
         // Use the same RAW/NEF crop as the normal gallery. Some embedded RAW
         // previews contain side bars that GTK's Cover mode cannot remove.
         let photo_object = crate::photo_object::PhotoObject::from_photo(photo);
-        if let Some(cropped) = crate::grid::raw_cached_thumbnail(&photo_object, &path_string) {
+        if let Some(cropped) = crate::grid::raw_cached_thumbnail(&photo_object) {
             picture.set_paintable(Some(&cropped));
         // Respect user rotation without regenerating the cached thumbnail.
         } else if let Some(rotated) =

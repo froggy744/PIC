@@ -118,6 +118,7 @@ fn home_cached_thumbnail_does_not_delete_or_regenerate_corrupt_cache() {
             width,
             height,
             pixels,
+            ..
         } => {
             assert_eq!((width, height), (2, 4));
             assert_eq!(pixels.len(), 32);
@@ -448,6 +449,7 @@ fn scrapbook_reference_capture_layout() {
             width,
             height,
             pixels,
+            stand_in: false,
         })
     };
     let mut images = HashMap::new();
@@ -672,6 +674,7 @@ fn scrapbook_refill_frees_the_replaced_photo_tiles() {
                 width: 4,
                 height: 4,
                 pixels: vec![128; 64],
+                stand_in: false,
             };
             (photo.id, Arc::new(image))
         })
@@ -743,6 +746,7 @@ fn home_upgrades_hero_and_all_four_card_stand_ins() {
                 width: 64,
                 height: 32,
                 pixels: vec![128; 64 * 32 * 4],
+                stand_in: false,
             }),
         )]),
     };

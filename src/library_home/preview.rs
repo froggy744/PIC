@@ -26,6 +26,8 @@ struct Slot {
     attempted: Cell<Size>,
     busy: Cell<bool>,
     failed_at: Cell<Option<u64>>,
+    /// Made from a stand-in: the developed thumbnail replaces it.
+    stand_in: bool,
 }
 
 impl Slot {
@@ -86,7 +88,10 @@ impl Previews {
             *entry = None;
             return;
         };
-        if let Some(slot) = entry.as_ref().filter(|s| s.matches(photo)) {
+        if let Some(slot) = entry
+            .as_ref()
+            .filter(|s| s.matches(photo) && s.stand_in == image.stand_in)
+        {
             if slot.failed_at.take().is_some() {
                 slot.attempted.set((0, 0));
             }
@@ -102,6 +107,7 @@ impl Previews {
             attempted: Cell::default(),
             busy: Cell::default(),
             failed_at: Cell::default(),
+            stand_in: image.stand_in,
         }));
     }
 
@@ -201,6 +207,20 @@ impl Previews {
 fn sharp_preview(photo: &db::Photo, box_width: u32, box_height: u32) -> Option<image::RgbaImage> {
     use crate::edit::render;
     let recipe = crate::edit::EditRecipe::decode(&photo.edit_recipe);
+    // The source below is a RAW's camera JPEG. An edit that belongs on the
+    // sensor data keeps its developed thumbnail instead.
+    if !matches!(
+        crate::thumbnail::edited_source(
+            &photo.path,
+            photo.mtime,
+            photo.size_bytes,
+            &recipe,
+            crate::thumbnail::DevelopMiss::Leave,
+        ),
+        crate::thumbnail::EditedSource::Plain
+    ) {
+        return None;
+    }
     let crop = recipe.crop.normalized();
     let target = ((box_width as f32 / (crop.right - crop.left))
         .max(box_height as f32 / (crop.bottom - crop.top)))
@@ -260,6 +280,7 @@ mod tests {
             width: 4,
             height: 2,
             pixels: vec![120; 32],
+            stand_in: true,
         };
         previews.set(0, Some((&photo, &cached)));
         let old = {
@@ -274,9 +295,18 @@ mod tests {
         previews.set(0, Some((&photo, &cached)));
         assert_eq!(old.upgrade().unwrap().attempted.get(), (0, 0));
         assert_eq!(previews.hero()[0].width(), 1200);
+        // The develop landed: it replaces the stand-in, sharpened or not.
+        let developed = PreviewImage {
+            pixels: vec![60; 32],
+            stand_in: false,
+            ..cached
+        };
+        previews.set(0, Some((&photo, &developed)));
+        assert!(old.upgrade().is_none());
+        assert_eq!(previews.hero()[0].read_pixel_bytes()[0], 60);
+        let cached = developed;
         photo.rotation = 90;
         previews.set(0, Some((&photo, &cached)));
-        assert!(old.upgrade().is_none());
         assert_eq!(previews.hero()[0].width(), 4);
     }
 

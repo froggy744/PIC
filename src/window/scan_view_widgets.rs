@@ -280,6 +280,7 @@ impl ScanTimer {
             priority_thumbnail_paths.push(path);
         }
         if !priority_thumbnail_paths.is_empty() {
+            crate::photostrip::thumbnails_landed(&priority_thumbnail_paths);
             self.record_files(
                 priority_thumbnail_paths
                     .iter()

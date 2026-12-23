@@ -258,6 +258,7 @@ fn load_cached_lightbox_preview(
         width,
         height,
         pixels,
+        ..
     } = crate::thumbnail_display::load_cached_display_thumbnail(request)
     {
         return Some(ViewerDecodeResult {

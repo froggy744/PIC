@@ -725,6 +725,7 @@ fn check_gallery_fit_and_editor(path: String, size_bytes: i64, recipe: crate::ed
         width,
         height,
         pixels,
+        ..
     } = crate::thumbnail_display::load_cached_display_thumbnail(&request)
     else {
         panic!("the stored thumbnail is shown");

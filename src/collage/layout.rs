@@ -227,6 +227,8 @@ mod tests {
                         path: String::new(),
                         filename: String::new(),
                         thumbnail_path: None,
+                        mtime: 0,
+                        size_bytes: 0,
                         library_rotation: 0,
                         edit_recipe: String::new(),
                         aspect_ratio: 1.5,

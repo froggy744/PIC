@@ -2786,7 +2786,9 @@ fn ensure_selection_badge(frame: &gtk::Overlay) -> gtk::Image {
 /// pixel aspect ratio does not match the camera image dimensions. GTK cannot
 /// crop bars that are already part of the cached pixels, so crop the small
 /// cached image before handing it to the normal Cover-rendered Picture.
-pub(crate) fn raw_cached_thumbnail(photo: &PhotoObject, path: &str) -> Option<gtk::gdk::Paintable> {
+///
+/// `None` for a photo that is not a RAW or has no cached thumbnail.
+pub(crate) fn raw_cached_thumbnail(photo: &PhotoObject) -> Option<gtk::gdk::Paintable> {
     let source_path = photo.path();
     if !crate::image_format::uses(&source_path, crate::image_format::DecoderKind::Raw) {
         return None;
@@ -2800,41 +2802,25 @@ pub(crate) fn raw_cached_thumbnail(photo: &PhotoObject, path: &str) -> Option<gt
 
     let rotation = photo.rotation().rem_euclid(360);
     let edit_recipe = photo.edit_recipe();
-    let recipe = crate::edit::EditRecipe::decode(&edit_recipe);
     if let Some(paintable) = raw_thumbnail_cache_get(&source_path, rotation, &edit_recipe) {
         return Some(paintable);
     }
 
-    let mut image = image::open(path).ok()?.to_rgba8();
-    let image_width = image.width();
-    let image_height = image.height();
-    if image_width == 0 || image_height == 0 {
+    let mut request = photo_presentation_request(photo, true)?;
+    request.target_short_edge = None;
+    let crate::thumbnail_display::DisplayOutcome::Loaded {
+        width,
+        height,
+        pixels,
+        stand_in,
+    } = crate::thumbnail_display::load_edited_display_thumbnail(
+        &request,
+        crate::thumbnail::DevelopMiss::Queue,
+    )
+    else {
         return None;
-    }
-
-    // The cached preview already has EXIF orientation applied. Its axes tell
-    // whether the sensor dimensions need swapping without reading the
-    // original RAW file (which may live on a slow network share).
-    image = crate::thumbnail_display::crop_raw_cached_preview(image, source_width, source_height);
-    image = crate::edit::render::apply_library_rotation(image, rotation);
-    if !recipe.is_default() {
-        let size = crate::edit::render::RenderSize {
-            source_long_edge: source_width.max(source_height).max(0) as u32,
-            max_edge: 0,
-        };
-        image = crate::edit::render::render_sized(
-            image,
-            0,
-            &recipe,
-            size,
-            &mut crate::edit::render::NoObserver,
-        )
-        .expect("a render nobody cancels always completes");
-    }
-
-    let width = image.width() as i32;
-    let height = image.height() as i32;
-    let bytes = glib::Bytes::from_owned(image.into_raw());
+    };
+    let bytes = glib::Bytes::from_owned(pixels);
     let texture = gtk::gdk::MemoryTexture::new(
         width,
         height,
@@ -2843,7 +2829,9 @@ pub(crate) fn raw_cached_thumbnail(photo: &PhotoObject, path: &str) -> Option<gt
         width as usize * 4,
     );
     let paintable: gtk::gdk::Paintable = texture.upcast();
-    raw_thumbnail_cache_insert(source_path, rotation, edit_recipe, paintable.clone());
+    if !stand_in {
+        raw_thumbnail_cache_insert(source_path, rotation, edit_recipe, paintable.clone());
+    }
     Some(paintable)
 }
 

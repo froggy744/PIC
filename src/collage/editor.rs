@@ -1509,8 +1509,30 @@ fn rebuild_preview(
                 ))
                 .cloned()
         });
+        let recipe = crate::edit::EditRecipe::decode(&item.photo.edit_recipe);
+        let edited = crate::thumbnail::edited_source(
+            &item.photo.path,
+            Some(item.photo.mtime),
+            Some(item.photo.size_bytes),
+            &recipe,
+            crate::thumbnail::DevelopMiss::Leave,
+        );
         if let Some(sharp) = sharp.as_ref() {
             picture.set_paintable(Some(sharp));
+        } else if let crate::thumbnail::EditedSource::Developed(path, recipe) = edited {
+            picture.set_paintable(
+                crate::photo_texture::edited_thumbnail(
+                    &path.to_string_lossy(),
+                    item.photo.library_rotation,
+                    &recipe.encode(),
+                )
+                .or_else(|| {
+                    gtk::gdk::Texture::from_filename(&path)
+                        .ok()
+                        .map(|texture| texture.upcast())
+                })
+                .as_ref(),
+            );
         } else if let Some(path) = item
             .photo
             .thumbnail_path
@@ -1931,6 +1953,8 @@ mod sizing_tests {
                     path: String::new(),
                     filename: String::new(),
                     thumbnail_path: None,
+                    mtime: 0,
+                    size_bytes: 0,
                     library_rotation: 0,
                     edit_recipe: String::new(),
                     aspect_ratio: if i % 2 == 0 { 1.5 } else { 0.65 },
@@ -2777,6 +2801,8 @@ mod command_display_tests {
                     path: String::new(),
                     filename: String::new(),
                     thumbnail_path: None,
+                    mtime: 0,
+                    size_bytes: 0,
                     library_rotation: 0,
                     edit_recipe: String::new(),
                     aspect_ratio: if i % 2 == 0 { 1.5 } else { 0.66 },
@@ -2873,6 +2899,8 @@ mod command_display_tests {
                         path: String::new(),
                         filename: String::new(),
                         thumbnail_path: None,
+                        mtime: 0,
+                        size_bytes: 0,
                         library_rotation: 0,
                         edit_recipe: String::new(),
                         aspect_ratio: if i % 2 == 0 { 1.5 } else { 0.66 },

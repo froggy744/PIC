@@ -65,6 +65,8 @@ struct PreviewImage {
     width: i32,
     height: i32,
     pixels: Vec<u8>,
+    /// A RAW edit whose develop is still to come.
+    stand_in: bool,
 }
 
 struct Snapshot {
@@ -535,19 +537,29 @@ fn worker(
                     false,
                 );
                 used.insert(request.key.clone());
+                // Replace a RAW edit's stand-in once its develop is stored.
+                if cache.get(&request.key).is_some_and(|image| image.stand_in)
+                    && !thumbnail_display::awaits_develop(&request)
+                {
+                    cache.remove(&request.key);
+                }
                 if !cache.contains_key(&request.key) {
                     if let thumbnail_display::DisplayOutcome::Loaded {
                         width,
                         height,
                         pixels,
-                    } = thumbnail_display::load_cached_display_thumbnail(&request)
-                    {
+                        stand_in,
+                    } = thumbnail_display::load_edited_display_thumbnail(
+                        &request,
+                        crate::thumbnail::DevelopMiss::MakeOrQueue,
+                    ) {
                         cache.insert(
                             request.key.clone(),
                             Arc::new(PreviewImage {
                                 width,
                                 height,
                                 pixels,
+                                stand_in,
                             }),
                         );
                         loaded = true;
@@ -556,6 +568,7 @@ fn worker(
                     }
                 }
                 if let Some(image) = cache.get(&request.key) {
+                    missing |= image.stand_in;
                     images.insert(photo.id, image.clone());
                 }
             }

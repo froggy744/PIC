@@ -774,6 +774,7 @@ impl Gallery {
                     width,
                     height,
                     pixels,
+                    ..
                 } => {
                     let bytes = glib::Bytes::from_owned(pixels);
                     let texture = gtk::gdk::MemoryTexture::new(

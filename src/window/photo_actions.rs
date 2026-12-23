@@ -1838,6 +1838,8 @@ fn trash_photos(
 ) -> Result<(), (String, String)> {
     let mut trashed = Vec::new();
     let mut failures: Vec<(String, String)> = Vec::new();
+    let mut without_trash: Vec<String> = Vec::new();
+    let mut on_network = false;
     for id in selection {
         // Resolve the on-disk path from the database instead of trusting
         // grid tiles: menu actions must not depend on tile recycling.
@@ -1858,17 +1860,36 @@ fn trash_photos(
 
         if let Err(error) = crate::source::file(&path).trash(gio::Cancellable::NONE) {
             let _ = db::set_trashed(&context.connection.borrow(), *id, false);
-            failures.push((name, error.to_string()));
+            let network = path.contains("://");
+            // Shares have no Trash; one that only PIC has open reads as
+            // not mounted.
+            if error.matches(gio::IOErrorEnum::NotSupported)
+                || (network && error.matches(gio::IOErrorEnum::NotMounted))
+            {
+                on_network |= network;
+                without_trash.push(name);
+            } else {
+                failures.push((name, error.to_string()));
+            }
             continue;
         }
         trashed.push(*id);
     }
 
-    if failures.is_empty() || !trashed.is_empty() {
+    let all_trashed = failures.is_empty() && without_trash.is_empty();
+    if all_trashed || !trashed.is_empty() {
         photo_changed(context, PhotoChange::Trashed(&trashed));
     }
-    if failures.is_empty() {
+    if all_trashed {
         return Ok(());
+    }
+    if !without_trash.is_empty() {
+        return Err(no_trash_message(
+            &without_trash,
+            on_network,
+            &failures,
+            selection.len(),
+        ));
     }
     let heading = if selection.len() == 1 {
         "Could not move photo to Trash".to_owned()
@@ -1880,6 +1901,48 @@ fn trash_photos(
         )
     };
     Err((heading, list_failures(&failures)))
+}
+
+/// The heading and body for photos on a drive that has no Trash, `names`, of
+/// the `selected` ones. `others` failed for another reason.
+fn no_trash_message(
+    names: &[String],
+    on_network: bool,
+    others: &[(String, String)],
+    selected: usize,
+) -> (String, String) {
+    let failed = names.len() + others.len();
+    let heading = match (failed, selected) {
+        (1, 1) => "Photo not deleted".to_owned(),
+        (failed, selected) if failed == selected => format!("{failed} photos not deleted"),
+        (failed, selected) => format!("{failed} of {selected} photos not deleted"),
+    };
+    let drive = if on_network { "network drive" } else { "drive" };
+    let (these, them, are) = if names.len() == 1 {
+        ("This photo is", "it", "it is")
+    } else {
+        ("These photos are", "them", "they are")
+    };
+    let mut listed: Vec<&str> = names
+        .iter()
+        .take(FAILURES_LISTED)
+        .map(String::as_str)
+        .collect();
+    let more = format!("and {} more", names.len().saturating_sub(FAILURES_LISTED));
+    if names.len() > FAILURES_LISTED {
+        listed.push(&more);
+    }
+    let mut body = format!(
+        "{these} on a {drive} that has no Trash. PIC only moves photos to the \
+         Trash, so it left {them} where {are}. Nothing is lost.\n\n\
+         To delete {them} for good, use your file manager.\n\n{}",
+        listed.join("\n")
+    );
+    if !others.is_empty() {
+        body.push_str("\n\nCould not be moved to Trash:\n");
+        body.push_str(&list_failures(others));
+    }
+    (heading, body)
 }
 
 /// Failed files named in a dialog before "and N more".
@@ -4004,6 +4067,32 @@ mod photo_actions_tests {
         window.close();
         drop(connection);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_drive_without_trash_is_explained() {
+        let names = |count: usize| (1..=count).map(|n| format!("{n}.jpg")).collect::<Vec<_>>();
+        let (heading, body) = no_trash_message(&names(1), true, &[], 1);
+        assert_eq!(heading, "Photo not deleted");
+        assert!(
+            body.starts_with("This photo is on a network drive that has no Trash."),
+            "{body}"
+        );
+        assert!(
+            body.contains("it left it where it is. Nothing is lost."),
+            "{body}"
+        );
+        assert!(body.ends_with("\n\n1.jpg"), "{body}");
+
+        let other = [("x.jpg".to_owned(), "Permission denied".to_owned())];
+        let (heading, body) = no_trash_message(&names(7), false, &other, 9);
+        assert_eq!(heading, "8 of 9 photos not deleted");
+        assert!(
+            body.starts_with("These photos are on a drive that"),
+            "{body}"
+        );
+        assert!(body.contains("5.jpg\nand 2 more\n\nCould not be"), "{body}");
+        assert!(body.ends_with("x.jpg: Permission denied"), "{body}");
     }
 
     /// Trashing photos updates the sidebar Library counts, as marking does.

@@ -66,6 +66,11 @@ None is started unless its row says so; each waits for the owner to ask for it b
 | 90 | Zoom slider input through `zoom_slider`: one pure request function and reset-click rule instead of two copies of the front-surface dispatch in `build()` | Worth exploring | parked 2026-12-13 | `src/window/zoom_slider.rs`, `src/window/zoom_slider_widgets.rs`, `src/window/build.rs` (value-changed, centre-click reset) |
 | 91 | Properties inspector content leaves `photo_actions.rs` (move only, ~1,150 lines, plus a pure EXIF formatter) | Speculative | parked 2026-12-13 | `src/window/photo_actions.rs` → `src/window/properties_content.rs` |
 | 92 | Contact sheet (owner feature request): captioned grid of photos over several pages, built on Print | Worth exploring | saved for later 2026-12-14; three open decisions in the write-up | new `src/contact_sheet/`, `src/window/print.rs` (page setup, preview), `src/collage/tile_plan.rs` + `render.rs` (border and gap), `src/infobar.rs` |
+| 107 | Edit session change: one module decides what follows an edit (controls, history, selection, preview); the sequence is written 9 times | Strong | in progress on `refactor/editor-107-111`: code done | `src/edit/edit_change.rs`, `editor.rs`, `undo.rs`, `controls.rs`, `mixer_ui.rs`, `grading_ui.rs` |
+| 108 | Canvas zoom: Fit, manual and 1:1 in one module that always tells the zoom slider; leaving 1:1 is written 7 times. From the code, not tried live: Reset, Crop and rotate do not tell the slider | Strong | proposed 2026-12-24, not started | `src/edit/editor.rs`, `zoom.rs` |
+| 109 | Layer canvas: hit, selection, drag and pointer owner for Text, Overlays and Draw (not placement: 35). From the code, not tried live: a dragged text or image may move only its handles on the GPU canvas | Strong | proposed 2026-12-24, not started | `src/edit/overlays_ui.rs`, `text_ui.rs`, `draw_ui.rs`, `editor.rs` |
+| 110 | Crop workspace: start, shape, apply, cancel and clear in one module (after 107 and 108) | Worth exploring | proposed 2026-12-24, not started | `src/edit/crop.rs`, `editor.rs` |
+| 111 | Editor Escape: one ordered list of what it cancels. From the code, not tried live: Escape during a Draw stroke asks to close the editor | Worth exploring | proposed 2026-12-24, not started | `src/window/key_dispatch.rs`, `src/edit/editor.rs`, `draw_ui.rs` |
 
 ## Saved for later (owner, 2026-12-23)
 
@@ -158,6 +163,7 @@ Display tests that fail on `main`:
 | `print_dialog_options_drive_the_extras_and_preview` | | `cded0632` | "Page Size row missing": the dialog has no row of that title |
 | `full_window_can_resize_narrow_and_restore_sidebar` | `responsive_tests.rs` | 2026-12-22, `6bda4c73` | varies per run: the window stops at about 1060 or 1208 px when 960 is asked for, or at about 835 px for 600 |
 | `windowed_sidebar_slides_for_pin_hover_peek_and_breakpoint` | `immersive_tests.rs` | 2026-12-22, `6bda4c73` | "narrow hides the drawer": the last part asks for a 960 px window; the slides before it pass |
+| `editor_toolbar_has_tool_tabs_and_sidebar_keeps_crop_workspace` | `editor.rs` | 2026-12-24, `d539c617` | the filter tiles sit in four columns at the default width, three expected |
 | `standard_index_controls_preserve_size_and_sort_after_refresh`, `metadata_panel_theme_layout_and_close_reopen` | | before Smart Albums | |
 
 Other checks:

@@ -10,6 +10,7 @@ use rusqlite::Connection;
 
 use super::adjustments::{Adjustment, Section};
 use super::colour_loupe::ColourLoupe;
+use super::edit_change::{EditChange, EditChanges, Follow};
 use super::live_gpu::{
     drag_shows_drafts, gpu_base_recipe, gpu_draws_preview, gpu_tone_supported_for_view,
     EditRendererMode, LiveGpuCanvas,
@@ -49,9 +50,10 @@ pub struct EditEditor {
     preview_base_cache: Arc<Mutex<Vec<PreviewBase>>>,
     /// The small copy of the photo behind the histogram and the navigator.
     proxy: super::photo_proxy::ProxyFeed,
-    /// Closure slots that close `Rc` cycles (a panel's sync closure reaches
-    /// `sync_controls`, which reads the slot); emptied on drop.
-    closure_slots: Vec<Rc<RefCell<Option<Rc<dyn Fn()>>>>>,
+    /// These two close `Rc` cycles (what follows an edit holds the panels,
+    /// which report edits); emptied on drop.
+    refresh_curve_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+    changes: EditChanges,
     picture: gtk::Picture,
     gpu_canvas: Option<LiveGpuCanvas>,
     original_pane: OriginalPane,
@@ -88,9 +90,8 @@ impl Drop for EditEditor {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
-        for slot in &self.closure_slots {
-            slot.borrow_mut().take();
-        }
+        self.changes.close();
+        self.refresh_curve_slot.borrow_mut().take();
         // Closures that outlive the editor (cycles among its signal
         // handlers) must not keep its pixels: release the displayed frame
         // and the GPU source.
@@ -993,8 +994,8 @@ pub fn build(
     if session.recipe.sepia {
         session.recipe.black_white = false;
     }
-    let session = Rc::new(RefCell::new(session));
-    let syncing = Rc::new(Cell::new(false));
+    let changes = EditChanges::new(session, drag_shows_drafts);
+    let session = changes.session().clone();
     let refresh_missing_overlay_warning: Rc<dyn Fn()> = {
         let session = session.clone();
         let warning = missing_overlay_warning.clone();
@@ -1013,14 +1014,6 @@ pub fn build(
     // editing; None when nothing is selected.
     let selected_overlay: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
     let selected_text = Rc::new(TextSelection::default());
-    // Filled once the Overlays panel is built so sync_controls (undo/redo,
-    // reset, crop commits) can refresh the list without a dependency cycle.
-    let sync_overlays_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    let sync_text_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    // Filled once the Draw panel is built: undo/redo and reset drop its
-    // index-based drawing selection.
-    let forget_drawing_selection_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> =
-        Rc::new(RefCell::new(None));
     let pending_crop = Rc::new(RefCell::new(CropRect::default()));
     let crop_aspect_preset = Rc::new(Cell::new(CropAspectPreset::Free));
     let crop_portrait = Rc::new(Cell::new(false));
@@ -1475,7 +1468,7 @@ pub fn build(
     let presets = PresetSection::new(
         &filters_box,
         connection.clone(),
-        session.clone(),
+        changes.clone(),
         proxy.clone(),
         photo_is_raw,
     );
@@ -2310,7 +2303,8 @@ pub fn build(
         });
     }
 
-    let update_history_buttons: Rc<dyn Fn()> = {
+    // Also after a rotation and RAW Auto's analysis, which are no edits.
+    let follow_recipe: Rc<dyn Fn()> = {
         let update_history = history_button_updater(session.clone(), undo.clone(), redo.clone());
         // Every edit, Undo and Redo passes here: the RAW processing offer
         // follows the recipe.
@@ -2351,17 +2345,28 @@ pub fn build(
             );
         })
     };
-    update_history_buttons();
+    follow_recipe();
+    {
+        let follow_recipe = follow_recipe.clone();
+        changes.follow(Follow::History, move || follow_recipe());
+    }
+    {
+        let queue_preview = queue_preview.clone();
+        changes.follow(Follow::Preview, move || queue_preview());
+    }
+    {
+        let (controls, session) = (controls.clone(), session.clone());
+        changes.follow(Follow::Controls, move || {
+            controls.sync(&session.borrow().recipe)
+        });
+    }
 
     {
         let rotation = active_rotation.clone();
         let source_size = (photo.width().max(1) as u32, photo.height().max(1) as u32);
         connect_scale(
             &controls.straighten,
-            session.clone(),
-            syncing.clone(),
-            queue_preview.clone(),
-            update_history_buttons.clone(),
+            &changes,
             0.0,
             move |recipe, value| {
                 let mut size = source_size;
@@ -2382,32 +2387,17 @@ pub fn build(
     for (adjustment, scale) in &controls.adjustments {
         connect_scale(
             scale,
-            session.clone(),
-            syncing.clone(),
-            queue_preview.clone(),
-            update_history_buttons.clone(),
+            &changes,
             0.0,
             adjustment.set,
         );
     }
-    controls.mixer.connect(
-        &session,
-        &syncing,
-        &queue_preview,
-        &update_history_buttons,
-        &canvas_pick,
-        &proxy,
-    );
-    controls
-        .grading
-        .connect(&session, &syncing, &queue_preview, &update_history_buttons);
+    controls.mixer.connect(&changes, &canvas_pick, &proxy);
+    controls.grading.connect(&changes);
 
     connect_scale(
         &controls.filter_amount,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
+        &changes,
         100.0,
         |recipe, percentage| recipe.filter_amount = (percentage / 100.0).clamp(0.0, 1.0),
     );
@@ -2416,10 +2406,7 @@ pub fn build(
     for (scale, other) in [(strengths[0], strengths[1]), (strengths[1], strengths[0])] {
         connect_scale(
             scale,
-            session.clone(),
-            syncing.clone(),
-            queue_preview.clone(),
-            update_history_buttons.clone(),
+            &changes,
             100.0,
             |recipe, percentage| {
                 if let Some(area) = recipe.area_tone.as_mut() {
@@ -2427,12 +2414,10 @@ pub fn build(
                 }
             },
         );
-        let (other, syncing) = (other.downgrade(), syncing.clone());
+        let (other, changes) = (other.downgrade(), changes.clone());
         scale.connect_value_changed(move |scale| {
-            if let Some(other) = other.upgrade().filter(|_| !syncing.get()) {
-                syncing.set(true);
-                other.set_value(scale.value());
-                syncing.set(false);
+            if let Some(other) = other.upgrade().filter(|_| !changes.syncing().get()) {
+                changes.quietly(|_| other.set_value(scale.value()));
             }
         });
     }
@@ -2440,37 +2425,25 @@ pub fn build(
     connect_toggle(
         &controls.auto_contrast,
         &controls.filter_amount,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
+        &changes,
         |r, v| r.auto_contrast = v,
     );
     connect_toggle(
         &controls.auto_color,
         &controls.filter_amount,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
+        &changes,
         |r, v| r.auto_color = v,
     );
     connect_toggle(
         &controls.auto_brightness,
         &controls.filter_amount,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
+        &changes,
         |r, v| r.auto_brightness = v,
     );
     connect_toggle(
         &controls.auto_enhance,
         &controls.filter_amount,
-        session.clone(),
-        syncing.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
+        &changes,
         |r, v| {
             r.auto_enhance = v;
             r.legacy_auto_enhance = false;
@@ -2478,28 +2451,18 @@ pub fn build(
     );
     for (look, button) in &controls.looks {
         let look = *look;
-        let session = session.clone();
-        let syncing = syncing.clone();
-        let queue_preview = queue_preview.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let controls = Rc::downgrade(&controls);
+        let changes = changes.clone();
         button.connect_toggled(move |button| {
-            let Some(controls) = controls.upgrade().filter(|_| !syncing.get()) else {
+            if changes.syncing().get() {
                 return;
-            };
+            }
             // A click on the look the photo has takes it off.
             let chosen = if button.is_active() {
                 look
             } else {
                 Look::Original
             };
-            session.borrow_mut().mutate(|recipe| chosen.put_on(recipe));
-            // Only these controls: a drawing stays selected.
-            syncing.set(true);
-            controls.sync(&session.borrow().recipe);
-            syncing.set(false);
-            update_history_buttons();
-            queue_preview();
+            changes.edit(EditChange::Values, |recipe| chosen.put_on(recipe));
         });
     }
 
@@ -2553,61 +2516,20 @@ pub fn build(
         });
     }
 
-    let sync_controls: Rc<dyn Fn()> = {
-        let controls = controls.clone();
-        let session = session.clone();
-        let syncing = syncing.clone();
-        let draw_layer = draw_layer.clone();
-        let sync_overlays_slot = sync_overlays_slot.clone();
-        let sync_text_slot = sync_text_slot.clone();
-        let forget_drawing_selection_slot = forget_drawing_selection_slot.clone();
-        let refresh_missing_overlay_warning = refresh_missing_overlay_warning.clone();
-        Rc::new(move || {
-            syncing.set(true);
-            controls.sync(&session.borrow().recipe);
-            syncing.set(false);
-            if let Some(sync_overlays) = sync_overlays_slot.borrow().as_ref() {
-                sync_overlays();
-            }
-            if let Some(sync_text) = sync_text_slot.borrow().as_ref() {
-                sync_text();
-            }
-            if let Some(forget) = forget_drawing_selection_slot.borrow().as_ref() {
-                forget();
-            }
-            refresh_missing_overlay_warning();
-            draw_layer.queue_draw();
-        })
-    };
-
     {
-        let sync_controls = sync_controls.clone();
-        let queue_preview = queue_preview.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        presets.edited.replace(Some(Rc::new(move || {
-            sync_controls();
-            update_history_buttons();
-            queue_preview();
-        })));
-    }
-    {
-        let session = session.clone();
-        let sync_controls = sync_controls.clone();
-        let queue_preview = queue_preview.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         use_current_raw.connect_clicked(move |_| {
-            session.borrow_mut().use_current_raw_processing();
-            sync_controls();
-            update_history_buttons();
-            queue_preview();
+            changes
+                .session()
+                .borrow_mut()
+                .use_current_raw_processing();
+            changes.report(EditChange::Values);
         });
     }
 
     {
-        let session = session.clone();
-        let sync = sync_controls.clone();
-        let refresh = update_history_buttons.clone();
-        let preview = queue_preview.clone();
+        let (changes, session) = (changes.clone(), session.clone());
+        let refresh = follow_recipe.clone();
         let photo = photo.clone();
         let status = status.clone();
         let stop = raw_auto_stop.clone();
@@ -2624,10 +2546,8 @@ pub fn build(
             button.set_label("Analysing RAW…");
             button.set_sensitive(false);
             let button = button.downgrade();
-            let session = session.clone();
-            let sync = sync.clone();
+            let (changes, session) = (changes.clone(), session.clone());
             let refresh = refresh.clone();
-            let preview = preview.clone();
             let photo = photo.clone();
             let status = status.clone();
             let analyzing = analyzing.clone();
@@ -2660,10 +2580,7 @@ pub fn build(
                 }
                 let message = match result {
                     Ok(Outcome::Ready(recipe)) => {
-                        session.borrow_mut().replace(*recipe);
-                        sync();
-                        refresh();
-                        preview();
+                        changes.edit(EditChange::Values, |edit| *edit = *recipe);
                         return;
                     }
                     Ok(Outcome::Skip(reason)) => reason.to_string(),
@@ -2681,95 +2598,47 @@ pub fn build(
         CurvePanelHooks {
             session: session.clone(),
             proxy: proxy.clone(),
-            changed: {
-                let update_history_buttons = update_history_buttons.clone();
-                let queue_preview = queue_preview.clone();
-                Rc::new(move || {
-                    update_history_buttons();
-                    queue_preview();
-                })
-            },
-            settled: {
-                let session = session.clone();
-                let update_history_buttons = update_history_buttons.clone();
-                let queue_preview = queue_preview.clone();
-                Rc::new(move || {
-                    update_history_buttons();
-                    if drag_shows_drafts(&session.borrow()) {
-                        queue_preview();
-                    }
-                })
-            },
+            changed: changes.reporter(EditChange::Value),
+            settled: changes.reporter(EditChange::Settled),
         },
     );
     refresh_curve_slot.replace(Some(refresh_curve));
 
     {
-        let session = session.clone();
-        let sync_controls = sync_controls.clone();
-        let queue_preview = queue_preview.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         connect_white_balance(&colour.white_balance, &canvas_pick, &proxy, move |warmth, tint| {
-            session.borrow_mut().mutate(|recipe| {
+            changes.edit(EditChange::Values, |recipe| {
                 recipe.temperature = warmth;
                 recipe.tint = tint;
             });
-            sync_controls();
-            update_history_buttons();
-            queue_preview();
         });
     }
 
+    for reset in &resets {
+        reset.connect(&changes);
+    }
     {
-        let sync_controls = sync_controls.clone();
-        let queue_preview = queue_preview.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let edited: Rc<dyn Fn()> = Rc::new(move || {
-            sync_controls();
-            update_history_buttons();
-            queue_preview();
-        });
-        for reset in &resets {
-            reset.connect(&session, &edited);
-        }
         // One Undo step for the open tab.
-        let (session, current) = (session.clone(), tools_tabs.current.clone());
+        let (changes, current) = (changes.clone(), tools_tabs.current.clone());
         tools_tabs.reset_tab.connect_clicked(move |_| {
-            session.borrow_mut().mutate(|recipe| current.get().clear(recipe));
-            edited();
+            changes.edit(EditChange::Values, |recipe| current.get().clear(recipe));
         });
     }
 
     // Reset adjustments: one undo step that returns every Tools slider and
     // the curves to neutral, leaving filters, crop and layers untouched.
     {
-        let session = session.clone();
-        let sync_controls = sync_controls.clone();
-        let queue_preview = queue_preview.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         tools_tabs.reset_all.connect_clicked(move |_| {
-            session.borrow_mut().mutate(|r| {
-                r.clear(&[Part::Light, Part::Tools, Part::AreaTone]);
+            changes.edit(EditChange::Values, |recipe| {
+                recipe.clear(&[Part::Light, Part::Tools, Part::AreaTone]);
             });
-            sync_controls();
-            update_history_buttons();
-            queue_preview();
         });
     }
 
-    connect_history_actions(
-        &undo,
-        &redo,
-        session.clone(),
-        sync_controls.clone(),
-        queue_preview.clone(),
-        update_history_buttons.clone(),
-    );
+    connect_history_actions(&undo, &redo, &changes);
     {
-        let session = session.clone();
-        let sync_controls = sync_controls.clone();
-        let queue_preview = queue_preview.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let crop_overlay = crop_overlay.clone();
         let pending_crop = pending_crop.clone();
         let crop_aspect_preset = crop_aspect_preset.clone();
@@ -2787,11 +2656,9 @@ pub fn build(
         let selected_overlay = selected_overlay.clone();
         let selected_text = selected_text.clone();
         reset.connect_clicked(move |_| {
-            session.borrow_mut().reset();
+            changes.session().borrow_mut().reset();
             selected_overlay.set(None);
             selected_text.set(None);
-            sync_controls();
-            update_history_buttons();
             pending_crop.replace(CropRect::default());
             crop_aspect_preset.set(CropAspectPreset::Free);
             crop_portrait.set(false);
@@ -2816,7 +2683,7 @@ pub fn build(
             hadj.set_value(hadj.lower());
             vadj.set_value(vadj.lower());
 
-            queue_preview();
+            changes.report(EditChange::Whole);
         });
     }
 
@@ -3205,7 +3072,7 @@ pub fn build(
         let active_rotation = active_rotation.clone();
         let session = session.clone();
         let original_view = original_view.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let follow_recipe = follow_recipe.clone();
         let native_one_to_one = native_one_to_one.clone();
         let pending_one_to_one_anchor = pending_one_to_one_anchor.clone();
         let canvas_zoom = canvas_zoom.clone();
@@ -3230,7 +3097,7 @@ pub fn build(
                 original_view
                     .borrow_mut()
                     .set(shows_original, &session.borrow().recipe);
-                update_history_buttons();
+                follow_recipe();
             }
             pending_one_to_one_anchor.borrow_mut().take();
             let was_one_to_one = native_one_to_one.replace(false);
@@ -3317,8 +3184,7 @@ pub fn build(
         let overlay_layer = overlay_layer.clone();
         let apply_crop_button = apply_crop_button.clone();
         let pending_crop = pending_crop.clone();
-        let queue_preview = queue_preview.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         Rc::new(move || {
             if !crop_overlay.is_visible() {
                 return;
@@ -3348,8 +3214,7 @@ pub fn build(
             apply_crop_button.set_tooltip_text(Some("Crop again"));
 
             if changed {
-                update_history_buttons();
-                queue_preview();
+                changes.report(EditChange::Value);
             }
         })
     };
@@ -3473,8 +3338,7 @@ pub fn build(
         let crop_aspect_ratio = crop_aspect_ratio.clone();
         let first_aspect = first_aspect.clone();
         let landscape = landscape.clone();
-        let queue_preview = queue_preview.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let preview_dimensions = preview_dimensions.clone();
         reset_crop.connect_clicked(move |_| {
             let prior_crop = session.borrow().recipe.crop;
@@ -3498,8 +3362,7 @@ pub fn build(
             landscape.set_active(true);
             crop_overlay.queue_draw();
             if had_crop {
-                update_history_buttons();
-                queue_preview();
+                changes.report(EditChange::Value);
             }
         });
     }
@@ -3578,6 +3441,10 @@ pub fn build(
             overlay_layer.queue_draw();
         })
     };
+    {
+        let redraw = redraw_overlay_canvas.clone();
+        changes.follow(Follow::Canvas, move || redraw());
+    }
     let update_canvas_input: Rc<dyn Fn()> = {
         let overlay_layer = overlay_layer.clone();
         let overlays_toggle = overlays_toggle.clone();
@@ -3643,34 +3510,26 @@ pub fn build(
 
     let sync_overlays_panel = build_overlays_panel(
         &overlays_box,
-        session.clone(),
+        changes.clone(),
         connection.clone(),
         parent.clone(),
         selected_overlay.clone(),
-        syncing.clone(),
         preview_dimensions.clone(),
-        update_history_buttons.clone(),
-        redraw_overlay_canvas.clone(),
         update_canvas_input.clone(),
         overlays_toggle.clone(),
         refresh_missing_overlay_warning.clone(),
     );
-    sync_overlays_slot.replace(Some(sync_overlays_panel.clone()));
 
     let sync_text_panel = build_text_panel(
         &text_box,
         connection.clone(),
         photo.clone(),
-        session.clone(),
+        changes.clone(),
         selected_text.clone(),
-        syncing.clone(),
-        update_history_buttons.clone(),
-        redraw_overlay_canvas.clone(),
         update_canvas_input.clone(),
         text_toggle.clone(),
         preview_dimensions.clone(),
     );
-    sync_text_slot.replace(Some(sync_text_panel.clone()));
 
     // From Draw's Select tool: pick the topmost text, then image overlay,
     // under a photo-normalised point and open its tab, like the overlay
@@ -3736,27 +3595,23 @@ pub fn build(
         })
     };
 
-    let (update_draw_canvas, select_drawing, forget_drawing_selection, layer_keys_draw) =
+    let (update_draw_canvas, select_drawing, layer_keys_draw) =
         build_draw_panel(
             &draw_box,
             &draw_layer,
-            session.clone(),
+            changes.clone(),
             preview_dimensions.clone(),
             canvas_zoom.clone(),
             native_one_to_one.clone(),
             picture_scroll.clone(),
             draw_toggle.clone(),
-            update_history_buttons.clone(),
-            queue_preview.clone(),
             select_other_layer,
         );
-    forget_drawing_selection_slot.replace(Some(forget_drawing_selection));
     {
         let session = session.clone();
         let selected = selected_text.clone();
         let sync = sync_text_panel.clone();
-        let update_history = update_history_buttons.clone();
-        let redraw_overlay_canvas = redraw_overlay_canvas.clone();
+        let changes = changes.clone();
         root.add_controller(selection_keys(
             text_toggle.clone(),
             draw_toggle.clone(),
@@ -3774,9 +3629,8 @@ pub fn build(
                     LayerKey::Paste => selected.paste(&mut session.borrow_mut()),
                 };
                 if changed {
-                    update_history();
+                    changes.report(EditChange::Layer);
                     sync();
-                    redraw_overlay_canvas();
                 }
             },
             layer_keys_draw,
@@ -3795,7 +3649,7 @@ pub fn build(
     configure_overlay_canvas(
         &overlay_layer,
         gpu_canvas.clone(),
-        session.clone(),
+        changes.clone(),
         selected_overlay.clone(),
         selected_text.clone(),
         preview_dimensions.clone(),
@@ -3804,7 +3658,6 @@ pub fn build(
         picture_scroll.clone(),
         overlays_toggle.clone(),
         text_toggle.clone(),
-        update_history_buttons.clone(),
         sync_overlays_panel.clone(),
         sync_text_panel.clone(),
         update_canvas_input.clone(),
@@ -4030,13 +3883,8 @@ pub fn build(
         _full_resolution: crate::full_resolution::FullResolutionUse::acquire(),
         preview_worker,
         preview_base_cache,
-        closure_slots: vec![
-            sync_overlays_slot,
-            sync_text_slot,
-            forget_drawing_selection_slot,
-            refresh_curve_slot,
-            presets.edited.clone(),
-        ],
+        refresh_curve_slot,
+        changes,
         proxy,
         picture: picture.clone(),
         gpu_canvas: gpu_canvas.clone(),
@@ -4903,7 +4751,8 @@ mod panel_tests {
         let window = gtk::Window::new();
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 4);
         window.set_child(Some(&panel));
-        let session = Rc::new(RefCell::new(EditSession::new(EditRecipe::default())));
+        let changes = EditChanges::new(EditSession::new(EditRecipe::default()), |_| false);
+        let session = changes.session().clone();
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::db::SCHEMA).unwrap();
         let photo = crate::photo_object::PhotoObject::from_photo(&crate::db::Photo {
@@ -4915,11 +4764,8 @@ mod panel_tests {
             &panel,
             Rc::new(RefCell::new(db)),
             photo,
-            session.clone(),
+            changes.clone(),
             Rc::new(TextSelection::default()),
-            Rc::new(Cell::new(false)),
-            Rc::new(|| {}),
-            Rc::new(|| {}),
             Rc::new(|| {}),
             gtk::ToggleButton::new(),
             Rc::new(Cell::new((800, 600))),
@@ -4973,18 +4819,15 @@ mod panel_tests {
     fn text_colour_swatch_shows_the_active_colour() {
         adw::init().unwrap();
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        let session = Rc::new(RefCell::new(EditSession::new(EditRecipe::default())));
+        let changes = EditChanges::new(EditSession::new(EditRecipe::default()), |_| false);
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::db::SCHEMA).unwrap();
         let _sync = build_text_panel(
             &panel,
             Rc::new(RefCell::new(db)),
             crate::photo_object::PhotoObject::from_photo(&crate::db::Photo::default()),
-            session,
+            changes.clone(),
             Rc::new(TextSelection::default()),
-            Rc::new(Cell::new(false)),
-            Rc::new(|| {}),
-            Rc::new(|| {}),
             Rc::new(|| {}),
             gtk::ToggleButton::new(),
             Rc::new(Cell::new((800, 600))),
@@ -5024,7 +4867,8 @@ mod panel_tests {
                 ..TextLayerSpec::new_default()
             });
         }
-        let session = Rc::new(RefCell::new(EditSession::new(recipe.clone())));
+        let changes = EditChanges::new(EditSession::new(recipe.clone()), |_| false);
+        let session = changes.session().clone();
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::db::SCHEMA).unwrap();
         let selected = Rc::new(TextSelection::default());
@@ -5032,11 +4876,8 @@ mod panel_tests {
             &panel,
             Rc::new(RefCell::new(db)),
             crate::photo_object::PhotoObject::from_photo(&crate::db::Photo::default()),
-            session.clone(),
+            changes.clone(),
             selected.clone(),
-            Rc::new(Cell::new(false)),
-            Rc::new(|| {}),
-            Rc::new(|| {}),
             Rc::new(|| {}),
             gtk::ToggleButton::new(),
             Rc::new(Cell::new((800, 600))),

@@ -87,13 +87,11 @@ impl SectionReset {
         }
     }
 
-    /// A click is one Undo step; `edited` then shows the new recipe.
-    fn connect(&self, session: &Rc<RefCell<EditSession>>, edited: &Rc<dyn Fn()>) {
-        let (session, edited, reset) = (session.clone(), edited.clone(), self.reset.clone());
-        self.button.connect_clicked(move |_| {
-            session.borrow_mut().mutate(|recipe| reset(recipe));
-            edited();
-        });
+    /// A click is one Undo step.
+    fn connect(&self, changes: &EditChanges) {
+        let (changes, reset) = (changes.clone(), self.reset.clone());
+        self.button
+            .connect_clicked(move |_| changes.edit(EditChange::Values, |recipe| reset(recipe)));
     }
 }
 

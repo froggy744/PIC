@@ -244,53 +244,33 @@ impl GradingControls {
         }
     }
 
-    fn connect(
-        &self,
-        session: &Rc<RefCell<EditSession>>,
-        syncing: &Rc<Cell<bool>>,
-        queue_preview: &Rc<dyn Fn()>,
-        update_history: &Rc<dyn Fn()>,
-    ) {
-        let slid: Rc<dyn Fn()> = {
-            let (controls, session) = (self.clone(), session.clone());
-            let update_history = update_history.clone();
-            Rc::new(move || {
-                controls.mark(&session.borrow().recipe);
-                update_history();
-            })
-        };
+    fn connect(&self, changes: &EditChanges) {
         let assign: [fn(&mut EditRecipe, f32); 2] = [
             |recipe, value| recipe.grading.strength = value,
             |recipe, value| recipe.grading.balance = value,
         ];
         for (scale, assign) in self.scales().zip(assign) {
-            connect_scale(
-                &scale,
-                session.clone(),
-                syncing.clone(),
-                queue_preview.clone(),
-                slid.clone(),
-                0.0,
-                assign,
-            );
+            connect_scale(&scale, changes, 0.0, assign);
+            // After the edit above.
+            let (controls, edits) = (self.clone(), changes.clone());
+            scale.connect_value_changed(move |_| {
+                if !edits.syncing().get() {
+                    controls.mark(&edits.session().borrow().recipe);
+                }
+            });
         }
 
         // After a shape button, a drag or a key: the sliders follow.
         let changed: Rc<dyn Fn()> = {
-            let (controls, session) = (self.clone(), session.clone());
-            let (syncing, queue_preview) = (syncing.clone(), queue_preview.clone());
-            let update_history = update_history.clone();
+            let (controls, changes) = (self.clone(), changes.clone());
             Rc::new(move || {
-                syncing.set(true);
-                controls.sync(&session.borrow().recipe);
-                syncing.set(false);
-                update_history();
-                queue_preview();
+                changes.quietly(|recipe| controls.sync(recipe));
+                changes.report(EditChange::Value);
             })
         };
         for (button, harmony) in self.shapes.iter().zip(Harmony::EACH) {
             let button = button.upgrade().expect("built with the section");
-            let (session, changed) = (session.clone(), changed.clone());
+            let (session, changed) = (changes.session().clone(), changed.clone());
             button.connect_clicked(move |_| {
                 session
                     .borrow_mut()
@@ -298,16 +278,8 @@ impl GradingControls {
                 changed();
             });
         }
-        let settled: Rc<dyn Fn()> = {
-            let (session, queue_preview) = (session.clone(), queue_preview.clone());
-            let update_history = update_history.clone();
-            Rc::new(move || {
-                update_history();
-                if drag_shows_drafts(&session.borrow()) {
-                    queue_preview();
-                }
-            })
-        };
+        let settled = changes.reporter(EditChange::Settled);
+        let session = changes.session();
         let wheel = self.wheel.upgrade().expect("built with the section");
         self.connect_pointer(&wheel, session, &changed, settled);
         self.connect_keys(&wheel, session.clone(), changed);

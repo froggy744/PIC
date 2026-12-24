@@ -420,7 +420,7 @@ fn draw_selection_chrome(
 fn configure_overlay_canvas(
     layer: &gtk::DrawingArea,
     gpu_canvas: Option<LiveGpuCanvas>,
-    session: Rc<RefCell<EditSession>>,
+    changes: EditChanges,
     selected: Rc<Cell<Option<usize>>>,
     selected_text: Rc<TextSelection>,
     preview_dimensions: Rc<Cell<(i32, i32)>>,
@@ -429,12 +429,12 @@ fn configure_overlay_canvas(
     picture_scroll: gtk::ScrolledWindow,
     overlays_toggle: gtk::ToggleButton,
     text_toggle: gtk::ToggleButton,
-    update_history_buttons: Rc<dyn Fn()>,
     sync_overlays_panel: Rc<dyn Fn()>,
     sync_text_panel: Rc<dyn Fn()>,
     update_canvas_input: Rc<dyn Fn()>,
     select_drawing: Rc<dyn Fn(usize)>,
 ) {
+    let session = changes.session().clone();
     layer.set_hexpand(true);
     layer.set_vexpand(true);
     layer.set_can_target(false);
@@ -1062,7 +1062,7 @@ fn configure_overlay_canvas(
     {
         let session = session.clone();
         let drag_state = drag_state.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let sync_overlays_panel = sync_overlays_panel.clone();
         let sync_text_panel = sync_text_panel.clone();
         let layer = layer.clone();
@@ -1083,7 +1083,7 @@ fn configure_overlay_canvas(
             }
             if matches!(state.mode, OverlayDragMode::Move | OverlayDragMode::Resize) {
                 session.borrow_mut().end_action();
-                update_history_buttons();
+                changes.report(EditChange::Layer);
                 match state.layer {
                     LayerSelection::Image(_) => sync_overlays_panel(),
                     LayerSelection::Text(_) => sync_text_panel(),
@@ -1145,18 +1145,16 @@ impl OptionalNormRectExt for Option<super::model::NormRect> {
 #[allow(clippy::too_many_arguments)]
 fn build_overlays_panel(
     parent: &gtk::Box,
-    session: Rc<RefCell<EditSession>>,
+    changes: EditChanges,
     connection: Rc<RefCell<Connection>>,
     parent_window: gtk::Window,
     selected: Rc<Cell<Option<usize>>>,
-    syncing: Rc<Cell<bool>>,
     preview_dimensions: Rc<Cell<(i32, i32)>>,
-    update_history_buttons: Rc<dyn Fn()>,
-    redraw_canvas: Rc<dyn Fn()>,
     update_canvas_input: Rc<dyn Fn()>,
     overlays_toggle: gtk::ToggleButton,
     refresh_missing_overlay_warning: Rc<dyn Fn()>,
 ) -> Rc<dyn Fn()> {
+    let (session, syncing) = (changes.session().clone(), changes.syncing().clone());
     // Overlays: pick the overlay the controls below edit.
     let import = gtk::Button::with_label("+ Add overlay");
     import.set_tooltip_text(Some(
@@ -1210,7 +1208,7 @@ fn build_overlays_panel(
     let delete_overlay: Rc<dyn Fn(usize)> = {
         let session = session.clone();
         let selected = selected.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let sync_slot = sync_slot.clone();
         Rc::new(move |index| {
             session.borrow_mut().mutate(move |recipe| {
@@ -1223,7 +1221,7 @@ fn build_overlays_panel(
                 Some(current) if current > index => Some(current - 1),
                 other => other,
             });
-            update_history_buttons();
+            changes.report(EditChange::Layer);
             // Rebuild the rows after this click handler returns, since the
             // clicked button belongs to a row that sync removes.
             let sync_slot = sync_slot.clone();
@@ -1249,9 +1247,9 @@ fn build_overlays_panel(
         let offset_x = offset_x.clone();
         let offset_y = offset_y.clone();
         let preview_dimensions = preview_dimensions.clone();
-        let redraw_canvas = redraw_canvas.clone();
         let update_canvas_input = update_canvas_input.clone();
         let refresh_missing_overlay_warning = refresh_missing_overlay_warning.clone();
+        let changes = changes.clone();
         Rc::new(move || {
             syncing.set(true);
             let overlays = session.borrow().recipe.overlays.clone();
@@ -1337,7 +1335,7 @@ fn build_overlays_panel(
             }
             syncing.set(false);
             refresh_missing_overlay_warning();
-            redraw_canvas();
+            changes.report(EditChange::LayerView);
             update_canvas_input();
         })
     };
@@ -1366,20 +1364,12 @@ fn build_overlays_panel(
         let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let redraw_canvas = redraw_canvas.clone();
+        let changes = changes.clone();
         let has_layer: Rc<dyn Fn() -> bool> = {
             let selected = selected.clone();
             Rc::new(move || selected.get().is_some())
         };
-        let changed: Rc<dyn Fn()> = {
-            let update_history_buttons = update_history_buttons.clone();
-            let redraw_canvas = redraw_canvas.clone();
-            Rc::new(move || {
-                update_history_buttons();
-                redraw_canvas();
-            })
-        };
+        let changed = changes.reporter(EditChange::Layer);
         super::continuous_edit::bind_scale(
             &opacity_row,
             session,
@@ -1404,10 +1394,9 @@ fn build_overlays_panel(
     // photo location, keeping its size and opacity.
     for ((col, row), button) in &anchor_buttons {
         let (col, row) = (*col, *row);
-        let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let preview_dimensions = preview_dimensions.clone();
         let sync = sync.clone();
         on_position_pick(button, move || {
@@ -1418,24 +1407,22 @@ fn build_overlays_panel(
                 return;
             };
             let dims = preview_dimensions.get();
-            session.borrow_mut().mutate(move |recipe| {
+            changes.edit(EditChange::Layer, move |recipe| {
                 let Some(overlay) = recipe.overlays.get_mut(index) else {
                     return;
                 };
                 let aspect = asset_aspect(overlay).unwrap_or(1.0);
                 place_overlay_grid(overlay, dims, aspect, col, row, 0.0, 0.0);
             });
-            update_history_buttons();
             sync();
         });
     }
 
     // ↔ centres the overlay left to right at its current height.
     {
-        let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let sync = sync.clone();
         centre_across.connect_clicked(move |_| {
             if syncing.get() {
@@ -1444,22 +1431,19 @@ fn build_overlays_panel(
             let Some(index) = selected.get() else {
                 return;
             };
-            session.borrow_mut().mutate(move |recipe| {
+            changes.edit(EditChange::Layer, move |recipe| {
                 if let Some(overlay) = recipe.overlays.get_mut(index) {
                     centre_overlay_horizontally(overlay);
                 }
             });
-            update_history_buttons();
             sync();
         });
     }
 
     for (spin, horizontal) in [(offset_x.clone(), true), (offset_y.clone(), false)] {
-        let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let redraw_canvas = redraw_canvas.clone();
+        let changes = changes.clone();
         let preview_dimensions = preview_dimensions.clone();
         let anchor_buttons = anchor_buttons.clone();
         let offset_x = offset_x.clone();
@@ -1487,21 +1471,18 @@ fn build_overlays_panel(
             } else {
                 spin.value()
             };
-            session.borrow_mut().mutate(move |recipe| {
+            changes.edit(EditChange::Layer, move |recipe| {
                 if let Some(overlay) = recipe.overlays.get_mut(index) {
                     let aspect = asset_aspect(overlay).unwrap_or(1.0);
                     place_overlay_grid(overlay, dims, aspect, col, row, x, y);
                 }
             });
-            update_history_buttons();
-            redraw_canvas();
         });
     }
 
     {
-        let session = session.clone();
         let selected = selected.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let sync = sync.clone();
         let preview_dimensions = preview_dimensions.clone();
         reset_placement.connect_clicked(move |_| {
@@ -1509,20 +1490,18 @@ fn build_overlays_panel(
                 return;
             };
             let dims = preview_dimensions.get();
-            session.borrow_mut().mutate(move |recipe| {
+            changes.edit(EditChange::Layer, move |recipe| {
                 if let Some(overlay) = recipe.overlays.get_mut(index) {
                     let aspect = asset_aspect(overlay).unwrap_or(1.0);
                     reset_overlay_position(overlay, dims, aspect);
                 }
             });
-            update_history_buttons();
             sync();
         });
     }
     {
-        let session = session.clone();
         let selected = selected.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let sync = sync.clone();
         let preview_dimensions = preview_dimensions.clone();
         fit_width.connect_clicked(move |_| {
@@ -1530,20 +1509,18 @@ fn build_overlays_panel(
                 return;
             };
             let (photo_w, photo_h) = preview_dimensions.get();
-            session.borrow_mut().mutate(move |recipe| {
+            changes.edit(EditChange::Layer, move |recipe| {
                 if let Some(overlay) = recipe.overlays.get_mut(index) {
                     let aspect = asset_aspect(overlay).unwrap_or(1.0);
                     overlay.fit_to_width(photo_w.max(1) as f32, photo_h.max(1) as f32, aspect);
                 }
             });
-            update_history_buttons();
             sync();
         });
     }
     {
-        let session = session.clone();
         let selected = selected.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let sync = sync.clone();
         let preview_dimensions = preview_dimensions.clone();
         fit_screen.connect_clicked(move |_| {
@@ -1551,13 +1528,12 @@ fn build_overlays_panel(
                 return;
             };
             let (photo_w, photo_h) = preview_dimensions.get();
-            session.borrow_mut().mutate(move |recipe| {
+            changes.edit(EditChange::Layer, move |recipe| {
                 if let Some(overlay) = recipe.overlays.get_mut(index) {
                     let aspect = asset_aspect(overlay).unwrap_or(1.0);
                     overlay.fit_to_screen(photo_w.max(1) as f32, photo_h.max(1) as f32, aspect);
                 }
             });
-            update_history_buttons();
             sync();
         });
     }
@@ -1566,10 +1542,9 @@ fn build_overlays_panel(
     // Import: validate and decode off-thread, then reference the selected
     // source URI from the edit recipe on the main thread.
     {
-        let session = session.clone();
         let parent_window = parent_window.clone();
         let selected = selected.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let sync = sync.clone();
         let overlays_toggle = overlays_toggle.clone();
         let preview_dimensions = preview_dimensions.clone();
@@ -1591,9 +1566,8 @@ fn build_overlays_panel(
                 .modal(true)
                 .build();
 
-            let session = session.clone();
             let selected = selected.clone();
-            let update_history_buttons = update_history_buttons.clone();
+            let changes = changes.clone();
             let sync = sync.clone();
             let overlays_toggle = overlays_toggle.clone();
             let preview_dimensions = preview_dimensions.clone();
@@ -1602,9 +1576,8 @@ fn build_overlays_panel(
                 let Some(path) = result.ok().and_then(|file| file.path()) else {
                     return;
                 };
-                let session = session.clone();
                 let selected = selected.clone();
-                let update_history_buttons = update_history_buttons.clone();
+                let changes = changes.clone();
                 let sync = sync.clone();
                 let overlays_toggle = overlays_toggle.clone();
                 let preview_dimensions = preview_dimensions.clone();
@@ -1650,14 +1623,13 @@ fn build_overlays_panel(
                         1.0
                     };
                     let (photo_w, photo_h) = preview_dimensions.get();
-                    session.borrow_mut().mutate(|recipe| {
+                    changes.edit(EditChange::Layer, |recipe| {
                         let mut overlay = OverlaySpec::new_centered(prepared.hash.clone());
                         overlay.source = Some(asset_uri);
                         overlay.width = imported_overlay_width((photo_w, photo_h), aspect);
                         recipe.overlays.push(overlay);
                         selected.set(Some(recipe.overlays.len() - 1));
                     });
-                    update_history_buttons();
                     overlays_toggle.set_active(true);
                     sync();
                     glib::ControlFlow::Break
@@ -1668,6 +1640,8 @@ fn build_overlays_panel(
 
     // Initial paint.
     sync();
+    let follow = sync.clone();
+    changes.follow(Follow::Layers, move || follow());
     sync
 }
 

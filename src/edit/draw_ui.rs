@@ -141,17 +141,16 @@ fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
 fn build_draw_panel(
     parent: &gtk::Box,
     layer: &gtk::DrawingArea,
-    session: Rc<RefCell<EditSession>>,
+    changes: EditChanges,
     preview_dimensions: Rc<Cell<(i32, i32)>>,
     canvas_zoom: Rc<Cell<f64>>,
     native_one_to_one: Rc<Cell<bool>>,
     picture_scroll: gtk::ScrolledWindow,
     draw_toggle: gtk::ToggleButton,
-    update_history_buttons: Rc<dyn Fn()>,
-    queue_preview: Rc<dyn Fn()>,
     select_other_layer: Rc<dyn Fn((f32, f32)) -> bool>,
-) -> (Rc<dyn Fn()>, Rc<dyn Fn(usize)>, Rc<dyn Fn()>, Rc<dyn Fn(LayerKey)>) {
+) -> (Rc<dyn Fn()>, Rc<dyn Fn(usize)>, Rc<dyn Fn(LayerKey)>) {
     use super::model::DrawAnnotation;
+    let session = changes.session().clone();
     let tools = Rc::new(Cell::new(DrawTool::Pen));
     let selected = Rc::new(Cell::new(None::<usize>));
     let selected_many = Rc::new(RefCell::new(Vec::<usize>::new()));
@@ -349,31 +348,25 @@ fn build_draw_panel(
     };
     mark_colour(color.get());
     let apply_selected_color = Rc::new({
-        let session = session.clone();
         let selected = selected.clone();
         let selected_many = selected_many.clone();
-        let update = update_history_buttons.clone();
-        let layer = layer.clone();
+        let changes = changes.clone();
         move |rgba: u32| {
             let indices = selected_many.borrow().clone();
             if !indices.is_empty() {
-                session.borrow_mut().mutate(|r| {
+                changes.edit(EditChange::Layer, |r| {
                     for i in &indices {
                         if let Some(item) = r.drawings.get_mut(*i) {
                             item.color = rgba;
                         }
                     }
                 });
-                update();
-                layer.queue_draw();
             } else if let Some(i) = selected.get() {
-                session.borrow_mut().mutate(|r| {
+                changes.edit(EditChange::Layer, |r| {
                     if let Some(item) = r.drawings.get_mut(i) {
                         item.color = rgba;
                     }
                 });
-                update();
-                layer.queue_draw();
             }
         }
     });
@@ -433,17 +426,13 @@ fn build_draw_panel(
         let selected_many = selected_many.clone();
         let width = width.clone();
         let style_sync = style_sync.clone();
-        let update = update_history_buttons.clone();
-        let layer = layer.clone();
+        let changes = changes.clone();
         let has_target: Rc<dyn Fn() -> bool> = {
             let selected = selected.clone();
             let selected_many = selected_many.clone();
             Rc::new(move || !selected_many.borrow().is_empty() || selected.get().is_some())
         };
-        let changed: Rc<dyn Fn()> = Rc::new(move || {
-            update();
-            layer.queue_draw();
-        });
+        let changed = changes.reporter(EditChange::Layer);
         // A drag is one undo step, like every other editor slider.
         super::continuous_edit::bind_scale(
             &width,
@@ -477,17 +466,13 @@ fn build_draw_panel(
         let selected = selected.clone();
         let selected_many = selected_many.clone();
         let style_sync = style_sync.clone();
-        let update = update_history_buttons.clone();
-        let layer = layer.clone();
+        let changes = changes.clone();
         let has_target: Rc<dyn Fn() -> bool> = {
             let selected = selected.clone();
             let selected_many = selected_many.clone();
             Rc::new(move || !selected_many.borrow().is_empty() || selected.get().is_some())
         };
-        let changed: Rc<dyn Fn()> = Rc::new(move || {
-            update();
-            layer.queue_draw();
-        });
+        let changed = changes.reporter(EditChange::Layer);
         // A drag is one undo step, like every other editor slider.
         super::continuous_edit::bind_scale(
             &corners,
@@ -522,17 +507,13 @@ fn build_draw_panel(
         let selected_many = selected_many.clone();
         let opacity = opacity.clone();
         let style_sync = style_sync.clone();
-        let update = update_history_buttons.clone();
-        let layer = layer.clone();
+        let changes = changes.clone();
         let has_target: Rc<dyn Fn() -> bool> = {
             let selected = selected.clone();
             let selected_many = selected_many.clone();
             Rc::new(move || !selected_many.borrow().is_empty() || selected.get().is_some())
         };
-        let changed: Rc<dyn Fn()> = Rc::new(move || {
-            update();
-            layer.queue_draw();
-        });
+        let changed = changes.reporter(EditChange::Layer);
         // A drag is one undo step, like every other editor slider.
         super::continuous_edit::bind_scale(
             &opacity,
@@ -570,7 +551,7 @@ fn build_draw_panel(
         let selected = selected.clone();
         let selected_many = selected_many.clone();
         let style_sync = style_sync.clone();
-        let update = update_history_buttons.clone();
+        let changes = changes.clone();
         let layer = layer.clone();
         filled_style.connect_toggled(move |button| {
             let filled = button.is_active();
@@ -590,7 +571,7 @@ fn build_draw_panel(
             if indices.is_empty() {
                 indices.extend(selected.get());
             }
-            let changes =
+            let differs =
                 {
                     let recipe = session.borrow();
                     indices.iter().any(|i| {
@@ -599,8 +580,8 @@ fn build_draw_panel(
                         })
                     })
                 };
-            if changes {
-                session.borrow_mut().mutate(|r| {
+            if differs {
+                changes.edit(EditChange::Layer, |r| {
                     for i in &indices {
                         if let Some(item) = r.drawings.get_mut(*i) {
                             if item.kind.is_closed_shape() {
@@ -609,8 +590,6 @@ fn build_draw_panel(
                         }
                     }
                 });
-                update();
-                layer.queue_draw();
             }
         });
     }
@@ -750,8 +729,7 @@ fn build_draw_panel(
         layer.add_controller(motion);
     }
 
-    let update_history = update_history_buttons.clone();
-    let layer_for_delete = layer.clone();
+    let changes_delete = changes.clone();
     let session_delete = session.clone();
     let selected_delete = selected.clone();
     let selected_many_delete = selected_many.clone();
@@ -772,8 +750,7 @@ fn build_draw_panel(
             });
             selected_delete.set(None);
             selected_many_delete.borrow_mut().clear();
-            update_history();
-            layer_for_delete.queue_draw();
+            changes_delete.report(EditChange::Layer);
         }
     });
 
@@ -785,8 +762,7 @@ fn build_draw_panel(
         let session = session.clone();
         let selected = selected.clone();
         let selected_many = selected_many.clone();
-        let update_history = update_history_buttons.clone();
-        let layer = layer.clone();
+        let changes = changes.clone();
         let list_rebuilding = list_rebuilding.clone();
         let last_signature =
             RefCell::new(None::<(Vec<(super::model::DrawKind, u32)>, Option<usize>)>);
@@ -822,8 +798,7 @@ fn build_draw_panel(
                     let session = session.clone();
                     let selected = selected.clone();
                     let selected_many = selected_many.clone();
-                    let update_history = update_history.clone();
-                    let layer = layer.clone();
+                    let changes = changes.clone();
                     trash.connect_clicked(move |_| {
                         session.borrow_mut().mutate(|r| {
                             if index < r.drawings.len() {
@@ -832,8 +807,7 @@ fn build_draw_panel(
                         });
                         selected.set(None);
                         selected_many.borrow_mut().clear();
-                        update_history();
-                        layer.queue_draw();
+                        changes.report(EditChange::Layer);
                     });
                 }
                 content.append(&trash);
@@ -1133,7 +1107,7 @@ fn build_draw_panel(
         let tools = tools.clone();
         let session = session.clone();
         let layer = layer.clone();
-        let update = update_history_buttons.clone();
+        let changes = changes.clone();
         let selected = selected.clone();
         let selected_many = selected_many.clone();
         let width = width.clone();
@@ -1185,7 +1159,7 @@ fn build_draw_panel(
                     selected_many
                         .borrow_mut()
                         .push(session.borrow().recipe.drawings.len() - 1);
-                    update();
+                    changes.report(EditChange::Layer);
                 }
             } else if tool == DrawTool::Select && s.selecting_box {
                 let min = (s.start.0.min(s.current.0), s.start.1.min(s.current.1));
@@ -1210,10 +1184,9 @@ fn build_draw_panel(
                     }
                 }
                 selected.set(indices.last().copied());
-                update();
             } else if session.borrow().action_active() {
                 session.borrow_mut().end_action();
-                update();
+                changes.report(EditChange::Layer);
             }
             gesture.replace(DrawGesture::default());
             layer.queue_draw();
@@ -1234,7 +1207,7 @@ fn build_draw_panel(
     {
         let gesture = gesture.clone();
         let session = session.clone();
-        let update = update_history_buttons.clone();
+        let changes = changes.clone();
         let layer = layer.clone();
         let key = gtk::EventControllerKey::new();
         let layer_for_key = layer.clone();
@@ -1247,7 +1220,7 @@ fn build_draw_panel(
             } else if key == gtk::gdk::Key::Escape {
                 if session.borrow().action_active() {
                     session.borrow_mut().undo();
-                    update();
+                    changes.report(EditChange::Layer);
                 }
                 gesture.replace(DrawGesture::default());
                 layer_for_key.queue_draw();
@@ -1266,8 +1239,7 @@ fn build_draw_panel(
         let selected = selected.clone();
         let selected_many = selected_many.clone();
         let select = select.clone();
-        let layer = layer.clone();
-        let update = update_history_buttons.clone();
+        let changes = changes.clone();
         let delete_selected = delete_selected.clone();
         Rc::new(move |action| {
             let copy = || {
@@ -1313,8 +1285,7 @@ fn build_draw_panel(
                     select.set_active(true);
                     *selected_many.borrow_mut() = (first..=last).collect();
                     selected.set(Some(last));
-                    update();
-                    layer.queue_draw();
+                    changes.report(EditChange::Layer);
                 }
             }
         })
@@ -1342,19 +1313,22 @@ fn build_draw_panel(
     // The selection is a list of indices into `recipe.drawings`. Undo, Redo
     // and Reset replace the drawings underneath it, so after one of them an
     // index may name no drawing or a different one: drop the selection.
-    let forget_selection: Rc<dyn Fn()> = {
+    changes.follow(Follow::Layers, {
         let selected = selected.clone();
         let selected_many = selected_many.clone();
         let drawing_list = drawing_list.clone();
         let layer = layer.clone();
-        Rc::new(move || {
+        move || {
             selected.set(None);
             selected_many.borrow_mut().clear();
             drawing_list.unselect_all();
             layer.queue_draw();
-        })
-    };
-    let _ = queue_preview;
+        }
+    });
+    changes.follow(Follow::Canvas, {
+        let layer = layer.clone();
+        move || layer.queue_draw()
+    });
     let layer_for_update = layer.clone();
     let pen_for_update = pen.clone();
     let tools_for_update = tools.clone();
@@ -1377,7 +1351,7 @@ fn build_draw_panel(
         }
         layer_for_update.queue_draw();
     });
-    (update, select_drawing, forget_selection, layer_keys)
+    (update, select_drawing, layer_keys)
 }
 
 /// Scale factors for dragging a shape's bottom-right corner by `offset`
@@ -1728,18 +1702,17 @@ mod draw_ui_tests {
             corner: 0.0,
         };
         let parent = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let session = Rc::new(RefCell::new(EditSession::new(EditRecipe::default())));
-        let (_, select_drawing, forget_selection, layer_keys) = build_draw_panel(
+        let changes = EditChanges::new(EditSession::new(EditRecipe::default()), |_| false);
+        let session = changes.session().clone();
+        let (_, select_drawing, layer_keys) = build_draw_panel(
             &parent,
             &gtk::DrawingArea::new(),
-            session.clone(),
+            changes.clone(),
             Rc::new(Cell::new((100, 100))),
             Rc::new(Cell::new(0.0)),
             Rc::new(Cell::new(false)),
             gtk::ScrolledWindow::new(),
             gtk::ToggleButton::new(),
-            Rc::new(|| {}),
-            Rc::new(|| {}),
             Rc::new(|_| false),
         );
         let swatch = {
@@ -1760,14 +1733,13 @@ mod draw_ui_tests {
             }
             found.expect("a colour swatch")
         };
-        // Draw a stroke, select it, then Undo it (the editor's Undo, Redo and
-        // Reset all end in `sync_controls`, which forgets the selection).
+        // Draw a stroke, select it, then Undo it.
         session
             .borrow_mut()
             .mutate(|r| r.drawings.push(stroke(0x111111ff)));
         select_drawing(0);
-        assert!(session.borrow_mut().undo());
-        forget_selection();
+        changes.undo();
+        assert!(session.borrow().recipe.drawings.is_empty());
         // A new stroke at the same index was never selected: a colour click
         // sets the pen colour and leaves the stroke alone.
         session

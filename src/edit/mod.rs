@@ -6,6 +6,7 @@ pub mod colour_mixer;
 mod continuous_edit;
 pub mod detail;
 mod draw_pointer;
+mod edit_change;
 mod editor;
 pub mod export_batch;
 #[cfg(debug_assertions)]

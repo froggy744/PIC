@@ -154,15 +154,13 @@ fn build_text_panel(
     parent: &gtk::Box,
     connection: Rc<RefCell<Connection>>,
     photo: crate::photo_object::PhotoObject,
-    session: Rc<RefCell<EditSession>>,
+    changes: EditChanges,
     selected: Rc<TextSelection>,
-    syncing: Rc<Cell<bool>>,
-    update_history_buttons: Rc<dyn Fn()>,
-    redraw_canvas: Rc<dyn Fn()>,
     update_canvas_input: Rc<dyn Fn()>,
     text_toggle: gtk::ToggleButton,
     photo_dimensions: Rc<Cell<(i32, i32)>>,
 ) -> Rc<dyn Fn()> {
+    let (session, syncing) = (changes.session().clone(), changes.syncing().clone());
     use gtk::pango::prelude::*;
     // Both actions can create the first layer.
     let metadata = gtk::MenuButton::new();
@@ -343,7 +341,7 @@ fn build_text_panel(
     let delete_layer: Rc<dyn Fn(usize)> = {
         let session = session.clone();
         let selected = selected.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let sync_slot = sync_slot.clone();
         Rc::new(move |index| {
             session.borrow_mut().mutate(move |recipe| {
@@ -352,7 +350,7 @@ fn build_text_panel(
                 }
             });
             selected.reconcile(&session.borrow().recipe.text_layers);
-            update_history_buttons();
+            changes.report(EditChange::Layer);
             // Rebuild the rows after this click handler returns, since the
             // clicked button belongs to a row that sync removes.
             let sync_slot = sync_slot.clone();
@@ -365,6 +363,7 @@ fn build_text_panel(
     };
 
     let sync: Rc<dyn Fn()> = {
+        let changes = changes.clone();
         let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
@@ -387,7 +386,6 @@ fn build_text_panel(
         let offset_x = offset_x.clone();
         let offset_y = offset_y.clone();
         let photo_dimensions = photo_dimensions.clone();
-        let redraw_canvas = redraw_canvas.clone();
         let update_canvas_input = update_canvas_input.clone();
         Rc::new(move || {
             syncing.set(true);
@@ -526,7 +524,7 @@ fn build_text_panel(
                 offset_y.set_value(0.0);
             }
             syncing.set(false);
-            redraw_canvas();
+            changes.report(EditChange::LayerView);
             update_canvas_input();
         })
     };
@@ -548,7 +546,7 @@ fn build_text_panel(
     {
         let session = session.clone();
         let selected = selected.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let sync = sync.clone();
         let text_toggle = text_toggle.clone();
         let active = selected.clone();
@@ -559,7 +557,7 @@ fn build_text_panel(
             let index = session.borrow().recipe.text_layers.len().saturating_sub(1);
             selected.set(Some(index));
             text_toggle.set_active(true);
-            update_history_buttons();
+            changes.report(EditChange::Layer);
             sync();
         };
         let view = text_view.clone();
@@ -592,8 +590,7 @@ fn build_text_panel(
         let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let redraw_canvas = redraw_canvas.clone();
+        let changes = changes.clone();
         let sync = sync.clone();
         // The typing burst is one continuous edit, settled by a pause.
         let typing = Rc::new(RefCell::new(super::continuous_edit::ContinuousEdit::default()));
@@ -620,19 +617,19 @@ fn build_text_panel(
                         super::text_metadata::set_text(layer, &text, &fields);
                     }
                 });
-            redraw_canvas();
+            changes.report(EditChange::LayerView);
             if let Some(previous) = typing_source.borrow_mut().take() {
                 previous.remove();
             }
             let session = session.clone();
             let typing = typing.clone();
             let typing_source_for_timer = typing_source.clone();
-            let update_history_buttons = update_history_buttons.clone();
+            let changes = changes.clone();
             let sync = sync.clone();
             let source = glib::timeout_add_local(Duration::from_millis(700), move || {
                 let settled = typing.borrow_mut().settle(&mut session.borrow_mut());
                 if settled.is_some() {
-                    update_history_buttons();
+                    changes.report(EditChange::Layer);
                     sync();
                 }
                 let _ = typing_source_for_timer.borrow_mut().take();
@@ -643,11 +640,9 @@ fn build_text_panel(
     }
 
     {
-        let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let redraw_canvas = redraw_canvas.clone();
+        let changes = changes.clone();
         let font_names = font_names.clone();
         font_combo.connect_selected_notify(move |combo| {
             if syncing.get() {
@@ -660,13 +655,11 @@ fn build_text_panel(
             if font_model.n_items() > count {
                 font_model.remove(count);
             }
-            session.borrow_mut().mutate(|recipe| {
+            changes.edit(EditChange::Layer, |recipe| {
                 selected.apply(recipe, |layer| {
                     layer.font_family = family.clone();
                 });
             });
-            update_history_buttons();
-            redraw_canvas();
         });
     }
 
@@ -674,21 +667,13 @@ fn build_text_panel(
         let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let redraw_canvas = redraw_canvas.clone();
+        let changes = changes.clone();
         // A slider drag is one undo step, like the opacity slider.
         let has_layer: Rc<dyn Fn() -> bool> = {
             let selected = selected.clone();
             Rc::new(move || selected.get().is_some())
         };
-        let changed: Rc<dyn Fn()> = {
-            let update_history_buttons = update_history_buttons.clone();
-            let redraw_canvas = redraw_canvas.clone();
-            Rc::new(move || {
-                update_history_buttons();
-                redraw_canvas();
-            })
-        };
+        let changed = changes.reporter(EditChange::Layer);
         super::continuous_edit::bind_scale(
             &size_slider,
             session,
@@ -709,24 +694,20 @@ fn build_text_panel(
     }
 
     {
-        let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let redraw_canvas = redraw_canvas.clone();
+        let changes = changes.clone();
         colour_button.connect_rgba_notify(move |button| {
             if syncing.get() {
                 return;
             }
             let rgba = button.rgba();
             let (red, green, blue, alpha) = (rgba.red(), rgba.green(), rgba.blue(), rgba.alpha());
-            session.borrow_mut().mutate(|recipe| {
+            changes.edit(EditChange::Layer, |recipe| {
                 selected.apply(recipe, |layer| {
                     layer.set_color_rgba(red, green, blue, alpha);
                 });
             });
-            update_history_buttons();
-            redraw_canvas();
         });
     }
 
@@ -790,17 +771,15 @@ fn build_text_panel(
     }
 
     for (button, apply) in [(bold_button.clone(), true), (italic_button.clone(), false)] {
-        let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let redraw_canvas = redraw_canvas.clone();
+        let changes = changes.clone();
         button.connect_toggled(move |button| {
             if syncing.get() {
                 return;
             }
             let active = button.is_active();
-            session.borrow_mut().mutate(|recipe| {
+            changes.edit(EditChange::Layer, |recipe| {
                 selected.apply(recipe, |layer| {
                     if apply {
                         layer.bold = active;
@@ -809,29 +788,23 @@ fn build_text_panel(
                     }
                 });
             });
-            update_history_buttons();
-            redraw_canvas();
         });
     }
 
     for (align, button) in &align_buttons {
         let align = *align;
-        let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let redraw_canvas = redraw_canvas.clone();
+        let changes = changes.clone();
         button.connect_toggled(move |button| {
             if syncing.get() || !button.is_active() {
                 return;
             }
-            session.borrow_mut().mutate(|recipe| {
+            changes.edit(EditChange::Layer, |recipe| {
                 selected.apply(recipe, |layer| {
                     layer.align = align;
                 });
             });
-            update_history_buttons();
-            redraw_canvas();
         });
     }
 
@@ -839,20 +812,12 @@ fn build_text_panel(
         let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let redraw_canvas = redraw_canvas.clone();
+        let changes = changes.clone();
         let has_layer: Rc<dyn Fn() -> bool> = {
             let selected = selected.clone();
             Rc::new(move || selected.get().is_some())
         };
-        let changed: Rc<dyn Fn()> = {
-            let update_history_buttons = update_history_buttons.clone();
-            let redraw_canvas = redraw_canvas.clone();
-            Rc::new(move || {
-                update_history_buttons();
-                redraw_canvas();
-            })
-        };
+        let changed = changes.reporter(EditChange::Layer);
         super::continuous_edit::bind_scale(
             &opacity_row,
             session,
@@ -874,11 +839,9 @@ fn build_text_panel(
 
     for ((col, row), button) in &anchor_buttons {
         let (col, row) = (*col, *row);
-        let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let redraw_canvas = redraw_canvas.clone();
+        let changes = changes.clone();
         let photo_dimensions = photo_dimensions.clone();
         on_position_pick(button, move || {
             if syncing.get() {
@@ -888,23 +851,20 @@ fn build_text_panel(
                 return;
             };
             let dims = photo_dimensions.get();
-            session.borrow_mut().mutate(move |recipe| {
+            changes.edit(EditChange::Layer, move |recipe| {
                 let Some(layer) = recipe.text_layers.get_mut(index) else {
                     return;
                 };
                 place_text_grid(layer, dims, col, row, 0.0, 0.0);
             });
-            update_history_buttons();
-            redraw_canvas();
         });
     }
 
     // ↔ centres the text left to right at its current height.
     {
-        let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let sync = sync.clone();
         centre_across.connect_clicked(move |_| {
             if syncing.get() {
@@ -913,22 +873,19 @@ fn build_text_panel(
             let Some(index) = selected.get() else {
                 return;
             };
-            session.borrow_mut().mutate(move |recipe| {
+            changes.edit(EditChange::Layer, move |recipe| {
                 if let Some(layer) = recipe.text_layers.get_mut(index) {
                     centre_text_horizontally(layer);
                 }
             });
-            update_history_buttons();
             sync();
         });
     }
 
     for (spin, horizontal) in [(offset_x.clone(), true), (offset_y.clone(), false)] {
-        let session = session.clone();
         let selected = selected.clone();
         let syncing = syncing.clone();
-        let update_history_buttons = update_history_buttons.clone();
-        let redraw_canvas = redraw_canvas.clone();
+        let changes = changes.clone();
         let photo_dimensions = photo_dimensions.clone();
         let offset_x = offset_x.clone();
         let offset_y = offset_y.clone();
@@ -948,22 +905,19 @@ fn build_text_panel(
             } else {
                 spin.value()
             };
-            session.borrow_mut().mutate(move |recipe| {
+            changes.edit(EditChange::Layer, move |recipe| {
                 if let Some(layer) = recipe.text_layers.get_mut(index) {
                     let (col, row, _, _) = text_grid_position(layer, dims.0, dims.1);
                     place_text_grid(layer, dims, col, row, x_offset, y_offset);
                 }
             });
-            update_history_buttons();
-            redraw_canvas();
         });
     }
 
     for (button, fit_screen_mode) in [(&fit_width, false), (&fit_screen, true)] {
-        let session = session.clone();
         let selected = selected.clone();
         let dimensions = photo_dimensions.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let sync = sync.clone();
         button.connect_clicked(move |_| {
             let Some(index) = selected.get() else { return };
@@ -971,7 +925,7 @@ fn build_text_panel(
             if photo_w <= 0 || photo_h <= 0 {
                 return;
             }
-            session.borrow_mut().mutate(move |recipe| {
+            changes.edit(EditChange::Layer, move |recipe| {
                 let Some(layer) = recipe.text_layers.get_mut(index) else {
                     return;
                 };
@@ -994,33 +948,32 @@ fn build_text_panel(
                     f64::from(TextLayerSpec::MAX_SIZE),
                 ) as f32;
             });
-            update_history_buttons();
             sync();
         });
     }
 
     {
-        let session = session.clone();
         let selected = selected.clone();
-        let update_history_buttons = update_history_buttons.clone();
+        let changes = changes.clone();
         let sync = sync.clone();
         reset_placement.connect_clicked(move |_| {
             let Some(index) = selected.get() else {
                 return;
             };
-            session.borrow_mut().mutate(move |recipe| {
+            changes.edit(EditChange::Layer, move |recipe| {
                 if let Some(layer) = recipe.text_layers.get_mut(index) {
                     layer.anchor = super::model::OverlayAnchor::Center;
                     layer.x = 0.5;
                     layer.y = 0.5;
                 }
             });
-            update_history_buttons();
             sync();
         });
     }
 
     sync();
+    let follow = sync.clone();
+    changes.follow(Follow::Layers, move || follow());
     sync
 }
 

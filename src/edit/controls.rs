@@ -139,40 +139,16 @@ fn slider_detent_value(
 
 fn connect_scale(
     scale: &gtk::Scale,
-    session: Rc<RefCell<EditSession>>,
-    syncing: Rc<Cell<bool>>,
-    queue_preview: Rc<dyn Fn()>,
-    update_history: Rc<dyn Fn()>,
+    changes: &EditChanges,
     default_value: f64,
     assign: impl Fn(&mut EditRecipe, f32) + 'static,
 ) {
     add_scale_default_affordance(scale, default_value);
-    // value_changed already queues the final full-resolution recipe, so
-    // settling the drag only closes its undo action. A drag of a Scene2 RAW
-    // (45.5) or with Auto corrections shows drafts, though: settling queues
-    // the exact frame.
-    let changed: Rc<dyn Fn()> = {
-        let update_history = update_history.clone();
-        let queue_preview = queue_preview.clone();
-        Rc::new(move || {
-            update_history();
-            queue_preview();
-        })
-    };
-    let settled: Rc<dyn Fn()> = {
-        let session = session.clone();
-        Rc::new(move || {
-            update_history();
-            if drag_shows_drafts(&session.borrow()) {
-                queue_preview();
-            }
-        })
-    };
     super::continuous_edit::bind_scale(
         scale,
-        session,
+        changes.session().clone(),
         super::continuous_edit::ScaleHooks {
-            syncing,
+            syncing: changes.syncing().clone(),
             enabled: Rc::new(|| true),
             snap: Some(Rc::new(move |scale: &gtk::Scale| {
                 let adjustment = scale.adjustment();
@@ -184,8 +160,8 @@ fn connect_scale(
                     adjustment.step_increment(),
                 )
             })),
-            changed,
-            settled,
+            changed: changes.reporter(EditChange::Value),
+            settled: changes.reporter(EditChange::Settled),
             trace: true,
         },
         move |recipe, value| assign(recipe, value as f32),
@@ -372,21 +348,17 @@ impl PanelWheel {
 fn connect_toggle(
     button: &gtk::ToggleButton,
     effect_amount: &gtk::Scale,
-    session: Rc<RefCell<EditSession>>,
-    syncing: Rc<Cell<bool>>,
-    queue_preview: Rc<dyn Fn()>,
-    update_history: Rc<dyn Fn()>,
+    changes: &EditChanges,
     assign: impl Fn(&mut EditRecipe, bool) + 'static,
 ) {
-    let effect_amount = effect_amount.clone();
+    let (effect_amount, changes) = (effect_amount.clone(), changes.clone());
     button.connect_toggled(move |button| {
-        if syncing.get() {
+        if changes.syncing().get() {
             return;
         }
         let value = button.is_active();
-        session.borrow_mut().mutate(|recipe| assign(recipe, value));
-        effect_amount.set_sensitive(session.borrow().recipe.has_adjustable_effect());
-        update_history();
-        queue_preview();
+        changes.edit(EditChange::Value, |recipe| assign(recipe, value));
+        let adjustable = changes.session().borrow().recipe.has_adjustable_effect();
+        effect_amount.set_sensitive(adjustable);
     });
 }

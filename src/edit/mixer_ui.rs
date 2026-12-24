@@ -212,10 +212,7 @@ impl MixerControls {
 
     fn connect(
         &self,
-        session: &Rc<RefCell<EditSession>>,
-        syncing: &Rc<Cell<bool>>,
-        queue_preview: &Rc<dyn Fn()>,
-        update_history: &Rc<dyn Fn()>,
+        changes: &EditChanges,
         canvas: &CanvasPick,
         proxy: &ProxyFeed,
     ) {
@@ -223,27 +220,9 @@ impl MixerControls {
             let scale = scale.expect("built with the section");
             let colour = self.colour.clone();
             let is_tint = class == "mixer-tint";
-            let changed: Rc<dyn Fn()> = {
-                let (controls, session) = (self.clone(), session.clone());
-                let (update_history, syncing) = (update_history.clone(), syncing.clone());
-                Rc::new(move || {
-                    if is_tint {
-                        // Its first move also moved Amount.
-                        syncing.set(true);
-                        controls.sync(&session.borrow().recipe);
-                        syncing.set(false);
-                    } else {
-                        controls.mark(&session.borrow().recipe);
-                    }
-                    update_history();
-                })
-            };
             connect_scale(
                 &scale,
-                session.clone(),
-                syncing.clone(),
-                queue_preview.clone(),
-                changed,
+                changes,
                 0.0,
                 move |recipe, amount| {
                     let mix = recipe.mixer.get_mut(colour.get());
@@ -253,15 +232,24 @@ impl MixerControls {
                     }
                 },
             );
+            // After the edit above.
+            let (controls, edits) = (self.clone(), changes.clone());
+            scale.connect_value_changed(move |_| {
+                if edits.syncing().get() {
+                    return;
+                }
+                if is_tint {
+                    // Its first move also moved Amount.
+                    edits.quietly(|recipe| controls.sync(recipe));
+                } else {
+                    controls.mark(&edits.session().borrow().recipe);
+                }
+            });
         }
 
         let show: Rc<dyn Fn()> = {
-            let (controls, session, syncing) = (self.clone(), session.clone(), syncing.clone());
-            Rc::new(move || {
-                syncing.set(true);
-                controls.sync(&session.borrow().recipe);
-                syncing.set(false);
-            })
+            let (controls, changes) = (self.clone(), changes.clone());
+            Rc::new(move || changes.quietly(|recipe| controls.sync(recipe)))
         };
         // From the row, or as the colour picked from the photo.
         let choose: Rc<dyn Fn(MixerColour, Option<[f32; 3]>)> = {
@@ -284,16 +272,11 @@ impl MixerControls {
         }
 
         let reset_colour = self.reset_colour.upgrade().expect("built with the section");
-        let (colour, session) = (self.colour.clone(), session.clone());
-        let (queue_preview, update_history) = (queue_preview.clone(), update_history.clone());
+        let (colour, changes) = (self.colour.clone(), changes.clone());
         reset_colour.connect_clicked(move |_| {
-            // One Undo step.
-            session
-                .borrow_mut()
-                .mutate(|recipe| *recipe.mixer.get_mut(colour.get()) = Mix::default());
-            show();
-            update_history();
-            queue_preview();
+            changes.edit(EditChange::Values, |recipe| {
+                *recipe.mixer.get_mut(colour.get()) = Mix::default();
+            });
         });
 
         let pick = self.pick.upgrade().expect("built with the section");

@@ -4,7 +4,7 @@
 
 struct PresetSection {
     connection: Rc<RefCell<Connection>>,
-    session: Rc<RefCell<EditSession>>,
+    changes: EditChanges,
     /// The pictures of `tiles`.
     pictures: Rc<StyleTiles>,
     is_raw: bool,
@@ -15,8 +15,6 @@ struct PresetSection {
     imported_hint: gtk::Label,
     import: gtk::Button,
     tiles: RefCell<Vec<PresetTile>>,
-    /// What the editor does after an edit; emptied when it closes.
-    edited: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 struct PresetTile {
@@ -28,7 +26,7 @@ impl PresetSection {
     fn new(
         parent: &gtk::Box,
         connection: Rc<RefCell<Connection>>,
-        session: Rc<RefCell<EditSession>>,
+        changes: EditChanges,
         proxy: ProxyFeed,
         is_raw: bool,
     ) -> Rc<Self> {
@@ -58,7 +56,7 @@ impl PresetSection {
 
         let section = Rc::new(Self {
             connection,
-            session,
+            changes,
             pictures: StyleTiles::new(proxy, &save),
             is_raw,
             grid,
@@ -68,7 +66,6 @@ impl PresetSection {
             imported_hint,
             import,
             tiles: RefCell::new(Vec::new()),
-            edited: Rc::new(RefCell::new(None)),
         });
         let weak = Rc::downgrade(&section);
         section.save.connect_clicked(move |_| {
@@ -156,7 +153,7 @@ impl PresetSection {
     /// Mark the preset the photo has now and draw the tiles that changed. Call
     /// after every edit.
     fn follow(&self) {
-        let recipe = self.session.borrow().recipe.clone();
+        let recipe = self.changes.session().borrow().recipe.clone();
         self.save
             .set_sensitive(!super::presets::style_of(&recipe, true).is_empty());
         let now = recipe.encode();
@@ -172,17 +169,13 @@ impl PresetSection {
         let Some(preset) = self.preset(id) else {
             return;
         };
-        let before = self.session.borrow().recipe.clone();
+        let before = self.changes.session().borrow().recipe.clone();
         let next = super::presets::apply(&before, &preset, self.is_raw);
         if next.encode() == before.encode() {
             self.follow();
             return;
         }
-        self.session.borrow_mut().replace(next);
-        let edited = self.edited.borrow().clone();
-        if let Some(edited) = edited {
-            edited();
-        }
+        self.changes.edit(EditChange::Values, |recipe| *recipe = next);
     }
 
     fn choose_imports(self: &Rc<Self>) {
@@ -324,7 +317,7 @@ impl PresetSection {
                 return;
             };
             let with_light = include.is_active();
-            let style = super::presets::style_of(&section.session.borrow().recipe, with_light);
+            let style = super::presets::style_of(&section.changes.session().borrow().recipe, with_light);
             let saved =
                 crate::db::add_edit_preset(&section.connection.borrow(), name, &style, with_light);
             section.stored(saved.map(|_| ()));
@@ -357,7 +350,7 @@ impl PresetSection {
         let Some(mut preset) = self.preset(id) else {
             return;
         };
-        preset.recipe = super::presets::style_of(&self.session.borrow().recipe, preset.with_light);
+        preset.recipe = super::presets::style_of(&self.changes.session().borrow().recipe, preset.with_light);
         self.store(&preset);
     }
 
@@ -444,7 +437,7 @@ impl PresetSection {
             .collect();
         let check: Rc<dyn Fn()> = {
             let (dialog, entry, light) = (dialog.downgrade(), entry.downgrade(), light.cloned());
-            let recipe = self.session.borrow().recipe.clone();
+            let recipe = self.changes.session().borrow().recipe.clone();
             Rc::new(move || {
                 let (Some(dialog), Some(entry)) = (dialog.upgrade(), entry.upgrade()) else {
                     return;

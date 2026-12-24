@@ -50,6 +50,13 @@ Opt-in environment variables read at runtime. Never remove them. `PICASA_TRACE` 
 - Runtime themes are discovered folders under `themes/<id>/` (docs: `docs/THEMES.md`); platform typography lives outside the theme folders.
 - Packaging entry point: `./scripts/PIC-build-linux-one-script.sh local` (add `--appimage-only` or `--flatpak-only`). Only run when packaging is actually the task.
 - `.deb`/`.rpm`/Arch packages: follow `docs/build/linux.md`, ".deb, .rpm and Arch packages".
+- Automatic package test: `./scripts/test-native-packages.sh --packages dist/vX.Y.Z-packages --distro ubuntu` (throwaway container, temporary `HOME`; omit `--distro` for all three; screenshots in `reports/package-tests/`).
+- Trying the `.deb` by hand on Ubuntu 24.04: use the owner's `pic-ubuntu` toolbox, from the repo root. It shares the real home folder, so PIC there can open the **real library**: close any other PIC first, and agents must not start it without the owner's OK.
+  - Create it if missing: `toolbox create --distro ubuntu --release 24.04 pic-ubuntu`
+  - Install: `toolbox run -c pic-ubuntu sudo apt-get update`, then `toolbox run -c pic-ubuntu sudo apt-get install -y ./dist/vX.Y.Z-packages/pic-rs_X.Y.Z-1_amd64.deb`
+  - Once per new toolbox: `toolbox run -c pic-ubuntu sudo apt-get install -y gsettings-desktop-schemas`. Without it, restoring the sidebar on Wayland prints `attempt to allocate AdwBin ... with width -2147482283`; that is the missing package, not a PIC bug (see "Open follow-ups" in `docs/architecture/STATUS.md`).
+  - Start: `toolbox run -c pic-ubuntu pic-rs`
+  - Uninstall: `toolbox run -c pic-ubuntu sudo apt-get remove -y pic-rs`
 
 ## Working rules
 

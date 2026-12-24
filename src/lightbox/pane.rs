@@ -6,14 +6,17 @@
 /// load generation and decode leases, so one pane's navigation never makes
 /// another pane's results stale, and its own [`ViewerPaneId`], under which
 /// the process-wide foreground decode and retained full-size pixels are kept.
-/// The pane does not own its host overlay: the host's size is the viewport the
-/// decode targets are sized for. Chrome (backdrop, navigation, keys, wheel,
+/// `root` is its host overlay, whose size is the viewport the decode targets
+/// are sized for; the pane shows `photos[index]`. Chrome (backdrop, navigation, keys, wheel,
 /// close fade, opening transition) belongs to the pane's owner.
 ///
 /// [`ViewerPaneId`]: crate::thumbnail::ViewerPaneId
 #[derive(Clone)]
 struct ViewerPane {
     id: crate::thumbnail::ViewerPaneId,
+    root: gtk::Overlay,
+    photos: Rc<RefCell<Vec<PhotoObject>>>,
+    index: Rc<Cell<usize>>,
     offline: Rc<OfflinePresentation>,
     picture: gtk::Picture,
     picture_viewport: gtk::ScrolledWindow,
@@ -21,15 +24,11 @@ struct ViewerPane {
     raw_loading_spinner: gtk::Grid,
     zoom_pointer: Rc<Cell<Option<(f64, f64)>>>,
     pending_one_to_one_anchor: Rc<Cell<Option<ViewportZoomAnchor>>>,
-    zoom: Rc<Cell<f64>>,
-    zoom_before_one_to_one: Rc<Cell<f64>>,
-    // Last native-image scale written by the manual zoom path, so a control
-    // that reports the same value again can be dropped before any geometry,
-    // metadata or layout work happens. Only `apply_manual_zoom_scale` knows the
-    // real value; every other writer goes through `set_zoom_state`, which
-    // invalidates it.
-    applied_native_scale: Rc<Cell<f64>>,
-    one_to_one_active: Rc<Cell<bool>>,
+    zoom: Rc<Cell<ViewerZoom>>,
+    // Hears when 1:1 goes on or off, for the 1:1 button.
+    one_to_one_sync: OneToOneSyncHandler,
+    // Hears every zoom but the slider's own, see `ViewerZoom::reported`.
+    zoom_sync: ZoomSyncHandler,
     native_texture: Rc<RefCell<Option<NativeTextureCache>>>,
     // A normal viewer decode is only viewport-sized. The first manual zoom
     // starts one native-quality decode and shares it with every subsequent
@@ -82,10 +81,10 @@ impl ViewerPane {
         picture_viewport.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
         picture_viewport.set_child(Some(&picture));
         root.add_overlay(&picture_viewport);
-        let zoom = Rc::new(Cell::new(0.0)); // 0 means fit-to-window
+        let zoom = Rc::new(Cell::new(ViewerZoom::Fit));
         let navigator = viewer_navigator(root, &picture, &picture_viewport, &photos, &index);
         let zoom_for_navigator = zoom.clone();
-        navigator.set_at_fit(move || zoom_for_navigator.get() == 0.0);
+        navigator.set_at_fit(move || zoom_for_navigator.get() == ViewerZoom::Fit);
 
         let raw_loading_spinner = crate::photo_loading::build();
         raw_loading_spinner.set_widget_name("lightbox-raw-loading-spinner");
@@ -104,7 +103,6 @@ impl ViewerPane {
         picture_viewport.add_controller(motion);
         let pending_one_to_one_anchor = Rc::new(Cell::new(None));
 
-        let one_to_one_active = Rc::new(Cell::new(false));
         let native_texture: Rc<RefCell<Option<NativeTextureCache>>> = Rc::new(RefCell::new(None));
         let native_quality_pending = Rc::new(Cell::new(false));
         let zoom_render_debounce = Rc::new(Cell::new(0));
@@ -284,7 +282,7 @@ impl ViewerPane {
                 let hadj = viewport_for_cursor.hadjustment();
                 let vadj = viewport_for_cursor.vadjustment();
                 // At Fit the photo can follow its canvas a frame late.
-                let scrollable = zoom_for_cursor.get() != 0.0
+                let scrollable = zoom_for_cursor.get() != ViewerZoom::Fit
                     && (hadj.upper() - hadj.page_size() > 1.0
                         || vadj.upper() - vadj.page_size() > 1.0);
                 viewport_for_cursor.set_cursor_from_name(if scrollable {
@@ -310,12 +308,10 @@ impl ViewerPane {
         // as viewport resizes.
         install_viewport_anchor(&picture_viewport.hadjustment());
         install_viewport_anchor(&picture_viewport.vadjustment());
-        let zoom_before_one_to_one = Rc::new(Cell::new(0.0));
-        let applied_native_scale = Rc::new(Cell::new(APPLIED_SCALE_UNKNOWN));
         let load_generation = Rc::new(Cell::new(0u64));
         let decode_cancel: Rc<RefCell<Option<Arc<ViewerRequestLease>>>> =
             Rc::new(RefCell::new(None));
-        let offline = OfflinePresentation::new(root, photos, index);
+        let offline = OfflinePresentation::new(root, photos.clone(), index.clone());
         // The provenance notice follows the texture on screen, whichever
         // cache or lane put it there (candidate 44).
         let offline_for_notice = Rc::downgrade(&offline);
@@ -326,6 +322,9 @@ impl ViewerPane {
         });
         Self {
             id: crate::thumbnail::ViewerPaneId::next(),
+            root: root.clone(),
+            photos,
+            index,
             offline,
             picture,
             picture_viewport,
@@ -334,9 +333,8 @@ impl ViewerPane {
             zoom_pointer,
             pending_one_to_one_anchor,
             zoom,
-            zoom_before_one_to_one,
-            applied_native_scale,
-            one_to_one_active,
+            one_to_one_sync: Rc::default(),
+            zoom_sync: Rc::default(),
             native_texture,
             native_quality_pending,
             zoom_render_debounce,

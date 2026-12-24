@@ -75,35 +75,6 @@ impl Drop for DecodePermit<'_> {
 
 const MAX_CONCURRENT_VIEWER_DECODES: usize = 3;
 const VIEWER_PADDING: i32 = 0;
-/// Highest magnification the continuous zoom paths allow, in native-image
-/// terms. The InfoBar slider's right endpoint is this multiple of 1:1.
-pub(crate) const LIGHTBOX_MAX_ZOOM_FACTOR: f64 = 2.0;
-/// `applied_native_scale` sentinel: no manual zoom has been written since the
-/// last reset, so any scale a control reports has to be applied. Native scales
-/// are never negative, so this can never collide with a real value.
-const APPLIED_SCALE_UNKNOWN: f64 = -1.0;
-
-/// The single writer of the viewer's internal zoom state.
-///
-/// `applied_native_scale` records the last native-image scale the geometry path
-/// applied, so a control that reports the same value again can be dropped
-/// before any metadata, fit or layout work happens. Every path that changes
-/// `zoom` therefore has to invalidate that record through here: a stale one
-/// makes the next slider request look like a repeat and get dropped, leaving
-/// the image at its old magnification while the slider shows the new one. The
-/// fit-relative `zoom` can only be turned into a native scale where the fit
-/// maths runs, so a change invalidates the record instead of recomputing it.
-fn set_zoom_state(zoom: &Cell<f64>, applied_native_scale: &Cell<f64>, value: f64) {
-    zoom.set(value);
-    // Fit is the native scale 0.0 and is therefore already exact. Every other
-    // value, including the reserved negative 1:1 mode, has to be recomputed by
-    // the path that knows the fit scale.
-    applied_native_scale.set(if value == 0.0 {
-        0.0
-    } else {
-        APPLIED_SCALE_UNKNOWN
-    });
-}
 static VIEWER_DECODE_GATE: OnceLock<DecodeSemaphore> = OnceLock::new();
 // Per viewer pane: the load generation of its foreground decode while one is
 // outstanding. Prefetch must not use decode slots while the user is waiting
@@ -147,6 +118,17 @@ struct ViewerRequestKey {
     /// The photo's long edge, so effects sized in source pixels look the
     /// same at the viewer's size as in a full-size export.
     source_long_edge: u32,
+}
+
+impl ViewerRequestKey {
+    /// Whether these are pixels of `photo` as it is now, at whatever size.
+    fn shows(&self, photo: &PhotoObject) -> bool {
+        self.path == photo.path()
+            && self.mtime == photo.mtime()
+            && self.size_bytes == photo.size_bytes()
+            && self.rotation == photo.rotation()
+            && self.edit_recipe == photo.edit_recipe()
+    }
 }
 
 struct ViewerDecodeResult {
@@ -461,12 +443,6 @@ pub struct Lightbox {
     photo_changed: PhotoChangedHandler,
     // The photos being browsed, or facts about them, changed.
     photos_changed: RefCell<Option<Rc<dyn Fn()>>>,
-    // Keeps the toolbar 1:1 toggle in sync when the lightbox changes the mode
-    // itself (for example Ctrl+wheel leaves 1:1 for a manual zoom).
-    one_to_one_sync: OneToOneSyncHandler,
-    // Reports the visible photo scale in native-image terms: 0.0 is Fit,
-    // 1.0 is 100% / 1:1, and values above 1.0 are magnified.
-    zoom_sync: ZoomSyncHandler,
     context_menu: ContextMenuHandler,
     collection_navigation: CollectionNavigationHandler,
     // Normal user closes fade out; programmatic close() remains immediate.
@@ -540,6 +516,7 @@ pub(super) struct ViewportZoomAnchor {
 
 // Structural split only: included files remain in this module scope.
 include!("lightbox/pane.rs");
+include!("lightbox/zoom.rs");
 include!("lightbox/impl.rs");
 include!("lightbox/render.rs");
 include!("lightbox/offline.rs");
@@ -582,3 +559,6 @@ mod bench_tests;
 #[cfg(test)]
 #[path = "lightbox/offline_tests.rs"]
 mod offline_tests;
+#[cfg(test)]
+#[path = "lightbox/zoom_tests.rs"]
+mod zoom_tests;

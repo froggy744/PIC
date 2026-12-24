@@ -51,15 +51,11 @@ impl Lightbox {
         let pane_id = pane.id;
         let picture = pane.picture.clone();
         let picture_viewport = pane.picture_viewport.clone();
-        let zoom_pointer = pane.zoom_pointer.clone();
         let pending_one_to_one_anchor = pane.pending_one_to_one_anchor.clone();
-        let one_to_one_active = pane.one_to_one_active.clone();
         let native_texture = pane.native_texture.clone();
         let native_quality_pending = pane.native_quality_pending.clone();
-        let zoom_render_debounce = pane.zoom_render_debounce.clone();
         let zoom_render_lease = pane.zoom_render_lease.clone();
         let zoom = pane.zoom.clone();
-        let applied_native_scale = pane.applied_native_scale.clone();
         let load_generation = pane.load_generation.clone();
         let decode_cancel = pane.decode_cancel.clone();
         let offline = pane.offline.clone();
@@ -70,8 +66,6 @@ impl Lightbox {
         let key_navigation_ready = Rc::new(Cell::new(true));
         let wheel_navigation = Rc::new(RefCell::new(WheelNavigationState::default()));
         let photo_changed: PhotoChangedHandler = Rc::new(RefCell::new(None));
-        let one_to_one_sync: OneToOneSyncHandler = Rc::new(RefCell::new(None));
-        let zoom_sync: ZoomSyncHandler = Rc::new(RefCell::new(None));
         let context_menu: ContextMenuHandler = Rc::new(RefCell::new(None));
         let collection_navigation: CollectionNavigationHandler = Rc::new(RefCell::new(None));
         let close_started: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
@@ -187,9 +181,7 @@ impl Lightbox {
         // Some close paths intentionally hide the overlay directly (outside
         // click and double-click). Reset the internal presentation state for
         // those paths as well as for Lightbox::close().
-        let one_to_one_for_visibility = one_to_one_active.clone();
         let zoom_for_visibility = zoom.clone();
-        let applied_for_visibility = applied_native_scale.clone();
         let picture_for_visibility = picture.clone();
         let viewport_for_visibility = picture_viewport.clone();
         let close_generation_for_visibility = close_generation.clone();
@@ -226,8 +218,7 @@ impl Lightbox {
                         root.remove_overlay(&widget);
                     }
                 }
-                one_to_one_for_visibility.set(false);
-                set_zoom_state(&zoom_for_visibility, &applied_for_visibility, 0.0);
+                zoom_for_visibility.set(ViewerZoom::Fit);
                 picture_for_visibility.set_can_shrink(true);
                 viewport_for_visibility.set_cursor_from_name(None);
                 reset_viewport(&viewport_for_visibility);
@@ -355,8 +346,7 @@ impl Lightbox {
         let last_surface_scale_for_fit = last_surface_scale.clone();
         let viewport_for_fit = picture_viewport.clone();
         let opening_fit_pending_for_fit = opening_fit_pending.clone();
-        let zoom_for_fit = zoom.clone();
-        let applied_native_scale_for_fit = applied_native_scale.clone();
+        let pane_for_fit = pane.clone();
 
         root.add_tick_callback(move |root, _| {
             if !root.is_visible() {
@@ -399,71 +389,20 @@ impl Lightbox {
                         None,
                     )
                 });
-                // Fit mode follows the window. Manual zoom does not: 125%
-                // must remain 125% while only the viewport grows/shrinks.
-                //
-                // The internal zoom is fit-relative for layout, so preserve
-                // the current native-image scale first, then recompute only
-                // the fit-relative multiplier for the new viewport.
-                let mut resize_zoom = zoom_for_fit.get();
-                if resize_zoom > 0.0 {
-                    if let Some(photo) = photos_for_fit.borrow().get(index_for_fit.get()).cloned() {
-                        let (intrinsic_width, intrinsic_height) =
-                            picture_intrinsic_dimensions(&picture_for_fit);
-
-                        let native_scale = if applied_native_scale_for_fit.get() > 0.0 {
-                            applied_native_scale_for_fit.get()
-                        } else if old_width > 0 && old_height > 0 {
-                            let old_fit_scale = presentation_fit_scale(
-                                &photo,
-                                old_width,
-                                old_height,
-                                intrinsic_width,
-                                intrinsic_height,
-                                if old_surface_scale > 0.0 {
-                                    old_surface_scale
-                                } else {
-                                    current_surface_scale
-                                },
-                            );
-                            old_fit_scale * resize_zoom
-                        } else {
-                            let current_fit_scale = presentation_fit_scale(
-                                &photo,
-                                width,
-                                height,
-                                intrinsic_width,
-                                intrinsic_height,
-                                current_surface_scale,
-                            );
-                            current_fit_scale * resize_zoom
-                        };
-
-                        let new_fit_scale = presentation_fit_scale(
-                            &photo,
-                            width,
-                            height,
-                            intrinsic_width,
-                            intrinsic_height,
-                            current_surface_scale,
-                        );
-                        resize_zoom = native_scale / new_fit_scale.max(f64::EPSILON);
-                        zoom_for_fit.set(resize_zoom);
-                        applied_native_scale_for_fit.set(native_scale);
-                    }
-                }
+                // Fit follows the window; a zoom keeps its magnification
+                // (`ViewerZoom::Scale`), only its multiple of Fit changes.
+                let resize_zoom = pane_for_fit.layout_zoom();
 
                 last_width_for_fit.set(width);
                 last_height_for_fit.set(height);
                 last_surface_scale_for_fit.set(current_surface_scale);
 
                 zoom_trace(format!(
-                    "resize_tick old={}x{} new={}x{} zoom={resize_zoom:.6} applied_native={:.6} picture_req={:?}",
+                    "resize_tick old={}x{} new={}x{} zoom={resize_zoom:.6} picture_req={:?}",
                     old_width,
                     old_height,
                     width,
                     height,
-                    applied_native_scale_for_fit.get(),
                     picture_for_fit.size_request(),
                 ));
                 fit_picture(
@@ -499,19 +438,8 @@ impl Lightbox {
 
         let photos_for_scroll = photos.clone();
         let index_for_scroll = index.clone();
-        let picture_for_scroll = picture.clone();
-        let viewport_for_scroll = picture_viewport.clone();
         let root_for_scroll = root.clone();
-        let zoom_for_scroll = zoom.clone();
-        let applied_for_scroll = applied_native_scale.clone();
-        let display_texture_cache_for_scroll = display_texture_cache.clone();
-        let native_quality_pending_for_scroll = native_quality_pending.clone();
-        let zoom_render_debounce_for_scroll = zoom_render_debounce.clone();
-        let zoom_render_lease_for_scroll = zoom_render_lease.clone();
-        let one_to_one_for_scroll = one_to_one_active.clone();
-        let zoom_pointer_for_scroll = zoom_pointer.clone();
-        let one_to_one_sync_for_scroll = one_to_one_sync.clone();
-        let zoom_sync_for_scroll = zoom_sync.clone();
+        let pane_for_scroll = pane.clone();
         let wheel_navigation_for_scroll = wheel_navigation.clone();
         let wheel_dispatch_slot: Rc<RefCell<Option<Rc<dyn Fn(usize, i32)>>>> =
             Rc::new(RefCell::new(None));
@@ -523,7 +451,6 @@ impl Lightbox {
             let picture = picture.clone();
             let root = root.clone();
             let zoom = zoom.clone();
-            let applied_native_scale = applied_native_scale.clone();
             let generation = load_generation.clone();
             let decode_cancel = decode_cancel.clone();
             let photo_changed = photo_changed.clone();
@@ -531,9 +458,8 @@ impl Lightbox {
             let pending_one_to_one_anchor = pending_one_to_one_anchor.clone();
             let native_texture = native_texture.clone();
             let native_quality_pending = native_quality_pending.clone();
-            let zoom_render_lease = zoom_render_lease.clone();
             let display_cache = display_texture_cache.clone();
-            let one_to_one = one_to_one_active.clone();
+            let pane = pane.clone();
             let key_navigation_ready = key_navigation_ready.clone();
             let wheel_navigation = wheel_navigation.clone();
             let dispatch_slot = wheel_dispatch_slot.clone();
@@ -566,22 +492,16 @@ impl Lightbox {
                 key_navigation_ready.set(true);
                 wheel_navigation.borrow_mut().begin(direction);
                 index.set(next);
-                set_zoom_state(&zoom, &applied_native_scale, 0.0);
-                one_to_one.set(false);
-                if let Some(active) = zoom_render_lease.borrow_mut().take() {
-                    active.cancel();
-                }
+                pane.reset_zoom();
                 native_texture.borrow_mut().take();
                 // A pending native-quality request belongs to the photo that
                 // just left the viewer. The completion path checks identity
                 // before applying, so the new photo may start its own request.
                 native_quality_pending.set(false);
-                reset_viewport(&viewport);
                 let (fit_geometry_fixed, cache_hit) = prepare_navigation_photo(
                     &picture,
                     photos.borrow().get(next),
                     &root,
-                    zoom.get(),
                     &display_cache,
                 );
                 viewer_trace(format!(
@@ -642,120 +562,7 @@ impl Lightbox {
                 .current_event_state()
                 .contains(gtk::gdk::ModifierType::CONTROL_MASK)
             {
-                let anchor = capture_viewport_zoom_anchor(
-                    &picture_for_scroll,
-                    &viewport_for_scroll,
-                    zoom_pointer_for_scroll.get(),
-                );
-                let was_one_to_one = one_to_one_for_scroll.replace(false);
-                // Ctrl+wheel and the InfoBar slider share native-image scale
-                // semantics. Fit is the lower bound, 100% is the native-pixel
-                // midpoint, and the upper bound matches the slider's right
-                // endpoint.
-                if was_one_to_one {
-                    picture_for_scroll.set_can_shrink(true);
-                    if let Some(handler) = one_to_one_sync_for_scroll.borrow().as_ref() {
-                        handler(false);
-                    }
-                }
-
-                let Some(photo) = photos_for_scroll.borrow().get(index_for_scroll.get()).cloned()
-                else {
-                    return glib::Propagation::Stop;
-                };
-                let (intrinsic_width, intrinsic_height) =
-                    picture_intrinsic_dimensions(&picture_for_scroll);
-                let fit_scale = presentation_fit_scale(
-                    &photo,
-                    root_for_scroll.width(),
-                    root_for_scroll.height(),
-                    intrinsic_width,
-                    intrinsic_height,
-                    surface_scale(&picture_for_scroll),
-                );
-                let current_scale = current_native_zoom_scale(
-                    was_one_to_one,
-                    zoom_for_scroll.get(),
-                    fit_scale,
-                );
-                let next_scale = ctrl_wheel_next_scale(current_scale, fit_scale, dy);
-
-                zoom_trace(format!(
-                    "ctrl_wheel dy={dy:.3} fit={fit_scale:.6} current_native={current_scale:.6} next_native={next_scale:.6} zoom_before={:.6} picture_req={:?} alloc={}x{}",
-                    zoom_for_scroll.get(),
-                    picture_for_scroll.size_request(),
-                    picture_for_scroll.width(),
-                    picture_for_scroll.height(),
-                ));
-
-                if next_scale <= fit_scale * 1.001 {
-                    zoom_for_scroll.set(0.0);
-                    applied_for_scroll.set(0.0);
-                    if let Some(active) = zoom_render_lease_for_scroll.borrow_mut().take() {
-                        active.cancel();
-                    }
-                    if let Some(photo) = photos_for_scroll.borrow().get(index_for_scroll.get()) {
-                        restore_fit_texture(
-                            &picture_for_scroll,
-                            photo,
-                            &root_for_scroll,
-                            &display_texture_cache_for_scroll,
-                        );
-                    }
-                } else {
-                    zoom_for_scroll.set(next_scale / fit_scale.max(f64::EPSILON));
-                    // Ctrl+wheel knows the native scale it landed on, so the
-                    // record stays exact and a slider reporting the same value
-                    // is still correctly treated as a repeat.
-                    applied_for_scroll.set(next_scale);
-                }
-
-                fit_centered_picture(
-                    &picture_for_scroll,
-                    &viewport_for_scroll,
-                    &photos_for_scroll.borrow(),
-                    index_for_scroll.get(),
-                    root_for_scroll.width(),
-                    root_for_scroll.height(),
-                    zoom_for_scroll.get(),
-                    "ctrl-wheel",
-                );
-                apply_viewport_zoom_anchor(
-                    &picture_for_scroll,
-                    &viewport_for_scroll,
-                    anchor,
-                );
-                if zoom_for_scroll.get() > 0.0 {
-                    ensure_zoom_texture(
-                        pane_id,
-                        &picture_for_scroll,
-                        &root_for_scroll,
-                        photos_for_scroll.clone(),
-                        index_for_scroll.clone(),
-                        zoom_for_scroll.clone(),
-                        one_to_one_for_scroll.clone(),
-                        display_texture_cache_for_scroll.clone(),
-                        native_quality_pending_for_scroll.clone(),
-                        zoom_render_debounce_for_scroll.clone(),
-                        zoom_render_lease_for_scroll.clone(),
-                        &photo,
-                    );
-                }
-                trace_lightbox_after_paint(
-                    &root_for_scroll,
-                    &picture_for_scroll,
-                    &viewport_for_scroll,
-                    "ctrl_wheel_settled",
-                    None,
-                );
-
-                if let Some(handler) = zoom_sync_for_scroll.borrow().as_ref() {
-                    handler(if zoom_for_scroll.get() == 0.0 {
-                        0.0
-                    } else {
-                        next_scale
-                    });
-                }
+                pane_for_scroll.step_zoom(if dy < 0.0 { 1.12 } else { 0.89 }, "ctrl-wheel");
                 return glib::Propagation::Stop;
             }
             if dy == 0.0 || !root_for_scroll.is_visible() {
@@ -807,269 +614,35 @@ impl Lightbox {
         root.add_controller(scroll);
 
         let key = gtk::EventControllerKey::new();
-        // Capture before focused children can consume the event, so Escape always closes the lightbox.
+        // Capture before focused children can consume the event. The window's
+        // own controller (`window/key_dispatch.rs`) runs first and has the
+        // arrows, digits and Space.
         key.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let root_for_escape = root.clone();
         let close_for_escape = close_requested.clone();
-        let picture_for_key = picture.clone();
-        let photos_for_key = photos.clone();
-        let index_for_key = index.clone();
-        let zoom_for_key = zoom.clone();
-        let applied_for_key = applied_native_scale.clone();
-        let generation_for_key = load_generation.clone();
-        let cancel_for_key = decode_cancel.clone();
-        let offline_for_key = offline.clone();
-        let photo_changed_for_key = photo_changed.clone();
-        let viewport_for_key = picture_viewport.clone();
-        let native_texture_for_key = native_texture.clone();
-        let display_cache_for_key = display_texture_cache.clone();
-        let one_to_one_for_key = one_to_one_active.clone();
-        let one_to_one_sync_for_key = one_to_one_sync.clone();
-        let zoom_pointer_for_key = zoom_pointer.clone();
-        let pending_anchor_for_key = pending_one_to_one_anchor.clone();
-        let collection_navigation_for_key = collection_navigation.clone();
-        let key_navigation_ready_for_key = key_navigation_ready.clone();
-        let wheel_navigation_for_key = wheel_navigation.clone();
-
+        let pane_for_key = pane.clone();
         key.connect_key_pressed(move |_, key, _, modifiers| {
+            use gtk::gdk::{Key, ModifierType};
+            let control = modifiers.contains(ModifierType::CONTROL_MASK);
             // A plain + or - is typing (issue #316): zoom needs Shift, or
             // Ctrl on layouts whose + or - is not on a shifted key.
-            let zoom_held = modifiers.intersects(
-                gtk::gdk::ModifierType::SHIFT_MASK | gtk::gdk::ModifierType::CONTROL_MASK,
-            );
-            if (key == gtk::gdk::Key::Escape || key == gtk::gdk::Key::BackSpace)
-                && root_for_escape.is_visible()
-            {
-                close_for_escape();
-                glib::Propagation::Stop
-            } else if zoom_held
-                && matches!(
-                    key,
-                    gtk::gdk::Key::plus | gtk::gdk::Key::equal | gtk::gdk::Key::KP_Add
-                )
-            {
-                let anchor = capture_viewport_zoom_anchor(
-                    &picture_for_key,
-                    &viewport_for_key,
-                    zoom_pointer_for_key.get(),
-                );
-                let was_one_to_one = one_to_one_for_key.replace(false);
-                if was_one_to_one {
-                    picture_for_key.set_can_shrink(true);
-                    if let Some(handler) = one_to_one_sync_for_key.borrow().as_ref() {
-                        handler(false);
-                    }
-                }
-                let fit_scale = photos_for_key
-                    .borrow()
-                    .get(index_for_key.get())
-                    .map(|photo| {
-                        let (intrinsic_width, intrinsic_height) =
-                            picture_intrinsic_dimensions(&picture_for_key);
-                        presentation_fit_scale(
-                            photo,
-                            root_for_escape.width(),
-                            root_for_escape.height(),
-                            intrinsic_width,
-                            intrinsic_height,
-                            surface_scale(&picture_for_key),
-                        )
-                    })
-                    .unwrap_or(1.0);
-                let current = if was_one_to_one {
-                    1.0 / fit_scale.max(f64::EPSILON)
-                } else if zoom_for_key.get() <= 0.0 {
-                    1.0
-                } else {
-                    zoom_for_key.get()
-                };
-                // Cap the internal (fit-relative) zoom at the same native
-                // magnification the slider and wheel allow.
-                let max_internal = LIGHTBOX_MAX_ZOOM_FACTOR / fit_scale.max(f64::EPSILON);
-                set_zoom_state(
-                    &zoom_for_key,
-                    &applied_for_key,
-                    (current * 1.15).min(max_internal),
-                );
-                fit_picture(
-                    &picture_for_key,
-                    &photos_for_key.borrow(),
-                    index_for_key.get(),
-                    root_for_escape.width(),
-                    root_for_escape.height(),
-                    zoom_for_key.get(),
-                    "key",
-                );
-                let (picture_width, picture_height) = picture_for_key.size_request();
-                prime_viewport_for_picture_size(&viewport_for_key, picture_width, picture_height);
-                apply_viewport_zoom_anchor(&picture_for_key, &viewport_for_key, anchor);
-                glib::Propagation::Stop
-            } else if zoom_held
-                && matches!(
-                    key,
-                    gtk::gdk::Key::minus
-                        | gtk::gdk::Key::underscore
-                        | gtk::gdk::Key::KP_Subtract
-                )
-            {
-                let anchor = capture_viewport_zoom_anchor(
-                    &picture_for_key,
-                    &viewport_for_key,
-                    zoom_pointer_for_key.get(),
-                );
-                let was_one_to_one = one_to_one_for_key.replace(false);
-                if was_one_to_one {
-                    picture_for_key.set_can_shrink(true);
-                    if let Some(handler) = one_to_one_sync_for_key.borrow().as_ref() {
-                        handler(false);
-                    }
-                }
-                let fit_scale = photos_for_key
-                    .borrow()
-                    .get(index_for_key.get())
-                    .map(|photo| {
-                        let (intrinsic_width, intrinsic_height) =
-                            picture_intrinsic_dimensions(&picture_for_key);
-                        presentation_fit_scale(
-                            photo,
-                            root_for_escape.width(),
-                            root_for_escape.height(),
-                            intrinsic_width,
-                            intrinsic_height,
-                            surface_scale(&picture_for_key),
-                        )
-                    })
-                    .unwrap_or(1.0);
-                let current = if was_one_to_one {
-                    1.0 / fit_scale.max(f64::EPSILON)
-                } else if zoom_for_key.get() <= 0.0 {
-                    1.0
-                } else {
-                    zoom_for_key.get()
-                };
-                set_zoom_state(&zoom_for_key, &applied_for_key, (current * 0.87).max(0.25));
-                fit_picture(
-                    &picture_for_key,
-                    &photos_for_key.borrow(),
-                    index_for_key.get(),
-                    root_for_escape.width(),
-                    root_for_escape.height(),
-                    zoom_for_key.get(),
-                    "key",
-                );
-                let (picture_width, picture_height) = picture_for_key.size_request();
-                prime_viewport_for_picture_size(&viewport_for_key, picture_width, picture_height);
-                apply_viewport_zoom_anchor(&picture_for_key, &viewport_for_key, anchor);
-                glib::Propagation::Stop
-            } else if key == gtk::gdk::Key::_0 {
-                set_zoom_state(&zoom_for_key, &applied_for_key, 0.0);
-                if let Some(photo) = photos_for_key.borrow().get(index_for_key.get()) {
-                    restore_fit_texture(
-                        &picture_for_key,
-                        photo,
-                        &root_for_escape,
-                        &display_cache_for_key,
-                    );
-                }
-                fit_picture(
-                    &picture_for_key,
-                    &photos_for_key.borrow(),
-                    index_for_key.get(),
-                    root_for_escape.width(),
-                    root_for_escape.height(),
-                    0.0,
-                    "key",
-                );
-                glib::Propagation::Stop
-            } else if key == gtk::gdk::Key::_1 {
-                set_zoom_state(&zoom_for_key, &applied_for_key, 1.0);
-                fit_picture(
-                    &picture_for_key,
-                    &photos_for_key.borrow(),
-                    index_for_key.get(),
-                    root_for_escape.width(),
-                    root_for_escape.height(),
-                    1.0,
-                    "key",
-                );
-                glib::Propagation::Stop
-            } else if key == gtk::gdk::Key::Left || key == gtk::gdk::Key::Right {
-                // Arrow navigation never inherits an accumulated wheel target.
-                // Its one-step readiness behavior remains otherwise unchanged.
-                wheel_navigation_for_key.borrow_mut().cancel();
-                if !key_navigation_ready_for_key.get() {
-                    return glib::Propagation::Stop;
-                }
-                let len = photos_for_key.borrow().len();
-                if len == 0 {
-                    return glib::Propagation::Stop;
-                }
-
-                let current = index_for_key.get();
-                let direction = if key == gtk::gdk::Key::Left { -1 } else { 1 };
-                let next = navigation_step(current, direction, len);
-
-                if next != current {
-                    key_navigation_ready_for_key.set(false);
-                    index_for_key.set(next);
-                    set_zoom_state(&zoom_for_key, &applied_for_key, 0.0);
-                    one_to_one_for_key.set(false);
-                    native_texture_for_key.borrow_mut().take();
-                    reset_viewport(&viewport_for_key);
-                    let (fit_geometry_fixed, cache_hit) = prepare_navigation_photo(
-                        &picture_for_key,
-                        photos_for_key.borrow().get(next),
-                        &root_for_escape,
-                        zoom_for_key.get(),
-                        &display_cache_for_key,
-                    );
-                    notify_photo_changed(&photo_changed_for_key, &photos_for_key.borrow(), next);
-                    let generation = generation_for_key.get().wrapping_add(1);
-                    generation_for_key.set(generation);
-                    show_photo(
-                        pane_id,
-                        &picture_for_key,
-                        &photos_for_key.borrow(),
-                        next,
-                        &root_for_escape,
-                        zoom_for_key.clone(),
-                        generation_for_key.clone(),
-                        generation,
-                        cancel_for_key.clone(),
-                        &viewport_for_key,
-                        pending_anchor_for_key.clone(),
-                        native_texture_for_key.clone(),
-                        display_cache_for_key.clone(),
-                        fit_geometry_fixed,
-                        cache_hit,
-                        Some(key_navigation_ready_for_key.clone()),
-                        None,
-                        None,
-                        None,
-                        offline_for_key.clone(),
-                    );
-                    schedule_lightbox_prefetch(
-                        photos_for_key.clone(),
-                        next,
-                        direction,
-                        root_for_escape.clone(),
-                        zoom_for_key.clone(),
-                        display_cache_for_key.clone(),
-                        generation_for_key.clone(),
-                    );
-                }
-                glib::Propagation::Stop
-            } else if key == gtk::gdk::Key::Up || key == gtk::gdk::Key::Down {
-                let direction = if key == gtk::gdk::Key::Up { -1 } else { 1 };
-                if let Some(handler) = collection_navigation_for_key.borrow().as_ref() {
-                    handler(direction);
-                    glib::Propagation::Stop
-                } else {
-                    glib::Propagation::Proceed
-                }
-            } else {
-                glib::Propagation::Proceed
+            let zoom_held = control || modifiers.contains(ModifierType::SHIFT_MASK);
+            if !pane_for_key.root.is_visible() {
+                return glib::Propagation::Proceed;
             }
+            match key {
+                Key::Escape | Key::BackSpace => close_for_escape(),
+                Key::plus | Key::equal | Key::KP_Add if zoom_held => {
+                    pane_for_key.step_zoom(1.15, "key")
+                }
+                Key::minus | Key::underscore | Key::KP_Subtract if zoom_held => {
+                    pane_for_key.step_zoom(0.87, "key")
+                }
+                Key::_0 | Key::KP_0 if control => {
+                    pane_for_key.show_zoom(ViewerZoom::Fit, true, "key")
+                }
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
         });
         root.add_controller(key);
 
@@ -1131,8 +704,6 @@ impl Lightbox {
             wheel_navigation,
             photo_changed,
             photos_changed: RefCell::new(None),
-            one_to_one_sync,
-            zoom_sync,
             context_menu,
             collection_navigation,
             close_requested,
@@ -1188,11 +759,11 @@ impl Lightbox {
     }
 
     pub fn set_one_to_one_sync_handler(&self, handler: impl Fn(bool) + 'static) {
-        self.one_to_one_sync.replace(Some(Box::new(handler)));
+        self.pane.one_to_one_sync.replace(Some(Box::new(handler)));
     }
 
     pub fn set_zoom_sync_handler(&self, handler: impl Fn(f64) + 'static) {
-        self.zoom_sync.replace(Some(Box::new(handler)));
+        self.pane.zoom_sync.replace(Some(Box::new(handler)));
     }
 
     /// Embed the viewer as one pane of a larger view (Compare Mode). User
@@ -1245,205 +816,23 @@ impl Lightbox {
         }
     }
 
-    /// Reset the viewer's zoom to a fit-relative value and invalidate the record
-    /// of the last applied native scale. See `set_zoom_state`.
-    fn set_zoom(&self, value: f64) {
-        set_zoom_state(&self.pane.zoom, &self.pane.applied_native_scale, value);
-    }
-
     /// Set the lightbox by native-image scale. 0.0 is Fit; 1.0 is true
     /// 100%, and values above 1.0 are magnified.
     pub fn set_manual_zoom_scale(&self, native_scale: f64) {
-        self.apply_manual_zoom_scale(native_scale, true, "reset");
+        self.pane.show_scale(native_scale, true, "reset");
     }
 
     /// Slider input applies the requested scale immediately, exactly like
     /// Ctrl+wheel and the zoom keys: one geometry write per event, coalesced
     /// by GTK into a single layout per frame. There is no separate render
     /// transform, no base scale to remember and no deferred commit, so the
-    /// image on screen is always at the scale the slider asked for. The
-    /// range-change anchor keeps the visual centre fixed while that geometry
-    /// is laid out, in the same frame the geometry changes.
+    /// image on screen is always at the scale the slider asked for.
     pub fn request_slider_zoom(&self, native_scale: f64) {
-        zoom_trace(format!(
-            "request_slider native_req={native_scale:.6} applied_native={:.6} zoom={:.6} root={}x{} picture_req={:?} picture_alloc={}x{} hadj={:.1}/{:.1}/{:.1} vadj={:.1}/{:.1}/{:.1}",
-            self.pane.applied_native_scale.get(),
-            self.pane.zoom.get(),
-            self.root.width(),
-            self.root.height(),
-            self.pane.picture.size_request(),
-            self.pane.picture.width(),
-            self.pane.picture.height(),
-            self.pane.picture_viewport.hadjustment().value(),
-            self.pane.picture_viewport.hadjustment().upper(),
-            self.pane.picture_viewport.hadjustment().page_size(),
-            self.pane.picture_viewport.vadjustment().value(),
-            self.pane.picture_viewport.vadjustment().upper(),
-            self.pane.picture_viewport.vadjustment().page_size(),
-        ));
-        // A GtkScale keeps reporting its value while the pointer is held still
-        // on the trough, and each report would otherwise redo the metadata
-        // lookup, the fit maths and the size write for a scale that is already
-        // on screen. Dropping the repeat here also keeps a held slider from
-        // re-queuing work between frames.
-        let previous = self.pane.applied_native_scale.get();
-        if (previous - native_scale).abs() <= f64::EPSILON {
-            return;
-        }
-        // The slider already displays the requested value, so echoing it back
-        // through zoom_sync would only fight the drag.
-        self.apply_manual_zoom_scale(native_scale, false, "slider");
-    }
-
-    fn ensure_zoom_texture(&self, photo: &PhotoObject) {
-        ensure_zoom_texture(
-            self.pane.id,
-            &self.pane.picture,
-            &self.root,
-            self.photos.clone(),
-            self.index.clone(),
-            self.pane.zoom.clone(),
-            self.pane.one_to_one_active.clone(),
-            self.pane.display_texture_cache.clone(),
-            self.pane.native_quality_pending.clone(),
-            self.pane.zoom_render_debounce.clone(),
-            self.pane.zoom_render_lease.clone(),
-            photo,
-        );
-    }
-
-    fn apply_manual_zoom_scale(&self, native_scale: f64, notify_zoom_sync: bool, source: &str) {
-        if !self.root.is_visible() {
-            return;
-        }
-        let commit_started = std::time::Instant::now();
-        let anchor = capture_viewport_zoom_anchor(
-            &self.pane.picture,
-            &self.pane.picture_viewport,
-            self.pane.zoom_pointer.get(),
-        );
-
-        // Do not enter the expensive special 1:1/native-texture mode merely
-        // because a continuous slider crosses 100%. The geometry is still
-        // exactly native-size at scale 1.0; the explicit 1:1 button keeps its
-        // existing dedicated decode path.
-        if self.pane.one_to_one_active.replace(false) {
-            self.pane.picture.set_can_shrink(true);
-            if let Some(handler) = self.one_to_one_sync.borrow().as_ref() {
-                handler(false);
-            }
-        }
-
-        let Some(photo) = self.photos.borrow().get(self.index.get()).cloned() else {
-            return;
-        };
-        let (intrinsic_width, intrinsic_height) = picture_intrinsic_dimensions(&self.pane.picture);
-        let fit_scale = presentation_fit_scale(
-            &photo,
-            self.root.width(),
-            self.root.height(),
-            intrinsic_width,
-            intrinsic_height,
-            surface_scale(&self.pane.picture),
-        );
-        zoom_trace(format!(
-            "apply_manual source={source} native_req={native_scale:.6} fit={fit_scale:.6} intrinsic={}x{} root={}x{} current_zoom={:.6} applied_native={:.6}",
-            intrinsic_width,
-            intrinsic_height,
-            self.root.width(),
-            self.root.height(),
-            self.pane.zoom.get(),
-            self.pane.applied_native_scale.get(),
-        ));
-
-        if native_scale <= 0.0 || native_scale <= fit_scale * 1.001 {
-            self.set_zoom(0.0);
-            if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
-                active.cancel();
-            }
-            restore_fit_texture(
-                &self.pane.picture,
-                &photo,
-                &self.root,
-                &self.pane.display_texture_cache,
-            );
-            fit_picture(
-                &self.pane.picture,
-                &self.photos.borrow(),
-                self.index.get(),
-                self.root.width(),
-                self.root.height(),
-                0.0,
-                source,
-            );
-            // Fitted geometry never overflows the viewport, so GTK clamps the
-            // scroll range to nothing and centres by alignment. Writing the
-            // origin here as well would only race the range change that is
-            // about to do the same thing.
-            if notify_zoom_sync {
-                if let Some(handler) = self.zoom_sync.borrow().as_ref() {
-                    handler(0.0);
-                }
-            }
-            return;
-        }
-
-        let native_scale = native_scale.clamp(fit_scale, LIGHTBOX_MAX_ZOOM_FACTOR);
-        self.pane.zoom.set(native_scale / fit_scale.max(f64::EPSILON));
-        // This path knows the native scale it landed on, so the record stays
-        // exact: only `set_zoom` (fit and 1:1) has to invalidate it.
-        self.pane.applied_native_scale.set(native_scale);
-
-        fit_picture(
-            &self.pane.picture,
-            &self.photos.borrow(),
-            self.index.get(),
-            self.root.width(),
-            self.root.height(),
-            self.pane.zoom.get(),
-            source,
-        );
-
-        // Publish the matching scroll ranges now, before GTK's queued layout:
-        // the anchor below is clamped to the range, and a range that changes
-        // later re-centres the photo. A slider can also issue a new picture
-        // size every frame, and no frame may mix the old range with the new
-        // allocation. Ctrl+wheel primes ranges through fit_centered_picture in
-        // its controller callback.
-        let (picture_width, picture_height) = self.pane.picture.size_request();
-        prime_viewport_for_picture_size(
-            &self.pane.picture_viewport,
-            picture_width,
-            picture_height,
-        );
-        apply_viewport_zoom_anchor(&self.pane.picture, &self.pane.picture_viewport, anchor);
-
-        self.ensure_zoom_texture(&photo);
-        zoom_trace(format!(
-            "slider_geometry source={source} native={native_scale:.5} fit={fit_scale:.5} zoom={:.5} commit_us={}",
-            self.pane.zoom.get(),
-            commit_started.elapsed().as_micros(),
-        ));
-        if notify_zoom_sync {
-            if let Some(handler) = self.zoom_sync.borrow().as_ref() {
-                handler(native_scale);
-            }
-        }
+        self.pane.show_scale(native_scale, false, "slider");
     }
 
     pub fn current_fit_scale(&self) -> f64 {
-        let Some(photo) = self.photos.borrow().get(self.index.get()).cloned() else {
-            return 1.0;
-        };
-        let (intrinsic_width, intrinsic_height) = picture_intrinsic_dimensions(&self.pane.picture);
-        presentation_fit_scale(
-            &photo,
-            self.root.width(),
-            self.root.height(),
-            intrinsic_width,
-            intrinsic_height,
-            surface_scale(&self.pane.picture),
-        )
+        self.pane.fit_scale()
     }
 
     /// Where the pointer last was over the photo (viewport coordinates);
@@ -1460,28 +849,12 @@ impl Lightbox {
 
     /// Whether native-pixel (1:1) presentation is on.
     pub fn is_one_to_one(&self) -> bool {
-        self.pane.one_to_one_active.get()
+        self.pane.is_native()
     }
 
+    /// The zoom as the slider shows it: 0 is Fit, 1 is 100%.
     pub fn current_manual_zoom_scale(&self) -> f64 {
-        if self.pane.one_to_one_active.get() {
-            return 1.0;
-        }
-        if self.pane.zoom.get() <= 0.0 {
-            return 0.0;
-        }
-        let Some(photo) = self.photos.borrow().get(self.index.get()).cloned() else {
-            return 0.0;
-        };
-        let (intrinsic_width, intrinsic_height) = picture_intrinsic_dimensions(&self.pane.picture);
-        presentation_fit_scale(
-            &photo,
-            self.root.width(),
-            self.root.height(),
-            intrinsic_width,
-            intrinsic_height,
-            surface_scale(&self.pane.picture),
-        ) * self.pane.zoom.get()
+        self.pane.zoom_scale()
     }
 
     pub fn set_context_menu_handler(
@@ -1495,164 +868,18 @@ impl Lightbox {
         self.collection_navigation.replace(Some(Box::new(handler)));
     }
 
-    /// Toggle native-pixel presentation while remembering the previous zoom.
-    /// A negative zoom is reserved for this temporary 1:1 mode.
+    /// Turn native-pixel (1:1) presentation on, or off to Fit.
     pub fn set_one_to_one(&self, enabled: bool) {
         // A viewer handing off to the editor holds its last frame.
-        if self.handoff_in_progress.get() {
+        if self.handoff_in_progress.get() || self.pane.is_native() == enabled {
             return;
         }
-        if self.pane.one_to_one_active.get() == enabled {
-            return;
-        }
-        if !enabled {
-            crate::photo_loading::set_active(&self.pane.raw_loading_spinner, false);
-        }
-        if enabled {
-            let photo_fits = self
-                .photos
-                .borrow()
-                .get(self.index.get())
-                .is_some_and(|photo| {
-                    photo_fits_lightbox(
-                        photo,
-                        &self.pane.picture,
-                        self.pane.picture_viewport.width(),
-                        self.pane.picture_viewport.height(),
-                        surface_scale(&self.pane.picture_viewport),
-                    )
-                });
-            if photo_fits {
-                if let Some(handler) = self.one_to_one_sync.borrow().as_ref() {
-                    handler(false);
-                }
-                return;
-            }
-        }
-
-        let anchor = enabled.then(|| {
-            capture_viewport_zoom_anchor(
-                &self.pane.picture,
-                &self.pane.picture_viewport,
-                self.pane.zoom_pointer.get(),
-            )
-        });
-        self.pane.pending_one_to_one_anchor.set(anchor);
-
-        self.pane.one_to_one_active.set(enabled);
-        if enabled {
-            if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
-                active.cancel();
-            }
-        }
-        if let Some(handler) = self.one_to_one_sync.borrow().as_ref() {
-            handler(enabled);
-        }
-        if let Some(handler) = self.zoom_sync.borrow().as_ref() {
-            handler(if enabled { 1.0 } else { 0.0 });
-        }
-        // Keep the Fit preview at its existing size while native pixels load.
-        // The native texture can be smaller than its pixel dimensions in GTK
-        // logical units on HiDPI surfaces while still mapping 1:1 physically.
-        self.pane.picture.set_can_shrink(true);
-        self.pane.picture_viewport
-            .set_cursor_from_name(if enabled { Some("grab") } else { None });
-
-        if enabled {
-            if self.pane.zoom.get() != -1.0 {
-                self.pane.zoom_before_one_to_one.set(self.pane.zoom.get());
-                self.set_zoom(-1.0);
-            }
-
-            // Reuse the already decoded native texture when possible. This
-            // makes repeated 1:1 toggles instantaneous instead of decoding
-            // the same source again every time.
-            let cached = self.pane.native_texture.borrow().clone();
-            let current = self
-                .photos
-                .borrow()
-                .get(self.index.get())
-                .map(|photo| (photo.path(), photo.mtime(), photo.size_bytes(), photo.rotation(), photo.edit_recipe()));
-
-            if let (Some(cache), Some((path, mtime, size_bytes, rotation, edit_recipe))) = (cached, current) {
-                if cache.path == path
-                    && cache.mtime == mtime
-                    && cache.size_bytes == size_bytes
-                    && cache.rotation == rotation
-                    && cache.edit_recipe == edit_recipe
-                {
-                    crate::photo_loading::set_active(&self.pane.raw_loading_spinner, false);
-                    self.pane.picture.set_can_shrink(true);
-                    self.pane.picture.set_paintable(Some(&cache.texture));
-                    fit_centered_picture(
-                        &self.pane.picture,
-                        &self.pane.picture_viewport,
-                        &self.photos.borrow(),
-                        self.index.get(),
-                        self.root.width(),
-                        self.root.height(),
-                        -1.0,
-                        "one-to-one",
-                    );
-                    if let Some(anchor) = anchor {
-                        apply_viewport_zoom_anchor(
-                            &self.pane.picture,
-                            &self.pane.picture_viewport,
-                            anchor,
-                        );
-                        self.pane.pending_one_to_one_anchor.set(None);
-                    }
-                    self.pane.picture.queue_resize();
-                    self.pane.picture_viewport.queue_resize();
-                    trace_lightbox_after_paint(
-                        &self.root,
-                        &self.pane.picture,
-                        &self.pane.picture_viewport,
-                        "one_to_one_settled_cached",
-                        None,
-                    );
-                    return;
-                }
-            }
-            // Retain the Fit paintable and its geometry while the native decode
-            // runs. render.rs replaces both with the full-resolution image in
-            // the same main-thread completion, avoiding a blank intermediate frame.
+        let needs_pixels = if enabled {
+            matches!(self.pane.enter_native(), NativeZoom::NeedsPixels)
         } else {
-            // 1:1 off always returns to fit-to-window.
-            self.pane.pending_one_to_one_anchor.set(None);
-            self.set_zoom(0.0);
-            let photo = self.photos.borrow().get(self.index.get()).cloned();
-            let restored_fit = photo.as_ref().is_some_and(|photo| {
-                restore_fit_texture(
-                    &self.pane.picture,
-                    photo,
-                    &self.root,
-                    &self.pane.display_texture_cache,
-                )
-            });
-            fit_picture(
-                &self.pane.picture,
-                &self.photos.borrow(),
-                self.index.get(),
-                self.root.width(),
-                self.root.height(),
-                0.0,
-                if restored_fit {
-                    "one-to-one-off-cache"
-                } else {
-                    "one-to-one-off"
-                },
-            );
-            self.pane.picture.queue_resize();
-            self.pane.picture_viewport.queue_resize();
-            reset_viewport(&self.pane.picture_viewport);
-            if !restored_fit && self.root.is_visible() {
-                self.refresh_current();
-            }
-            return;
-        }
-
-        if self.root.is_visible() {
+            !self.pane.leave_native()
+        };
+        if needs_pixels && self.root.is_visible() {
             self.refresh_current();
         }
     }
@@ -1751,20 +978,11 @@ impl Lightbox {
         }
 
         self.index.set(selected.min(len - 1));
-        if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
-            active.cancel();
-        }
-        self.set_zoom(0.0);
-        self.pane.zoom_before_one_to_one.set(0.0);
-        self.pane.one_to_one_active.set(false);
-        if let Some(handler) = self.zoom_sync.borrow().as_ref() {
-            handler(0.0);
-        }
+        self.pane.reset_zoom();
         self.key_navigation_ready.set(true);
         self.wheel_navigation.borrow_mut().cancel();
         self.pane.native_texture.borrow_mut().take();
         self.pane.native_quality_pending.set(false);
-        reset_viewport(&self.pane.picture_viewport);
         notify_photo_changed(&self.photo_changed, &self.photos.borrow(), self.index.get());
         self.last_width.set(0);
         self.last_height.set(0);
@@ -1869,7 +1087,6 @@ impl Lightbox {
                 &picture,
                 photos.borrow().get(index.get()),
                 root,
-                zoom.get(),
                 &display_texture_cache,
             );
             show_photo(
@@ -1903,7 +1120,7 @@ impl Lightbox {
                 index.get(),
                 root.width(),
                 root.height(),
-                zoom.get(),
+                0.0,
                 "open",
             );
 
@@ -1918,7 +1135,7 @@ impl Lightbox {
                         &picture,
                         photo,
                         root,
-                        zoom.get(),
+                        0.0,
                         source_paintable.intrinsic_width(),
                         source_paintable.intrinsic_height(),
                     );
@@ -2356,20 +1573,14 @@ impl Lightbox {
         self.wheel_navigation.borrow_mut().cancel();
         self.key_navigation_ready.set(false);
         self.index.set(next);
-        if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
-            active.cancel();
-        }
-        self.set_zoom(0.0);
-        self.pane.one_to_one_active.set(false);
+        self.pane.reset_zoom();
         self.pane.native_texture.borrow_mut().take();
         self.pane.native_quality_pending.set(false);
-        reset_viewport(&self.pane.picture_viewport);
 
         let (fit_geometry_fixed, cache_hit) = prepare_navigation_photo(
             &self.pane.picture,
             self.photos.borrow().get(next),
             &self.root,
-            self.pane.zoom.get(),
             &self.pane.display_texture_cache,
         );
 
@@ -2496,20 +1707,14 @@ impl Lightbox {
 
     /// Show the photo at `next` in place of one that left the collection.
     fn present_replacement(&self, next: usize) {
-        self.set_zoom(0.0);
-        self.pane.zoom_before_one_to_one.set(0.0);
-        self.pane.one_to_one_active.set(false);
-        self.pane.picture.set_can_shrink(true);
-        self.pane.picture_viewport.set_cursor_from_name(None);
+        self.pane.reset_zoom();
         self.pane.native_texture.borrow_mut().take();
         self.pane.native_quality_pending.set(false);
-        reset_viewport(&self.pane.picture_viewport);
 
         let (fit_geometry_fixed, cache_hit) = prepare_navigation_photo(
             &self.pane.picture,
             self.photos.borrow().get(next),
             &self.root,
-            self.pane.zoom.get(),
             &self.pane.display_texture_cache,
         );
 
@@ -2568,11 +1773,10 @@ impl Lightbox {
         if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
             active.cancel();
         }
-        self.pane.one_to_one_active.set(false);
         self.pane.native_quality_pending.set(false);
         self.key_navigation_ready.set(true);
         self.wheel_navigation.borrow_mut().cancel();
-        self.set_zoom(0.0);
+        self.pane.zoom.set(ViewerZoom::Fit);
         reset_viewport(&self.pane.picture_viewport);
         self.root.set_visible(false);
         // After hiding: the hidden-viewer listeners have already hidden the
@@ -2765,7 +1969,7 @@ impl Lightbox {
     /// preserve the current pan when the edited native dimensions match
     /// the displayed canvas; applying a filter must not jump to the centre.
     pub fn refresh_current_after_edit(&self) {
-        let preserve = self.pane.zoom.get() < 0.0 && self.photos.borrow()
+        let preserve = self.pane.is_native() && self.photos.borrow()
             .get(self.index.get()).is_some_and(|photo| {
                 // Compare the last actually displayed native recipe, not the
                 // catalog dimensions: embedded RAW previews can be smaller

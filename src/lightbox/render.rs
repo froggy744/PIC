@@ -3,409 +3,234 @@
 // grain consistent as the user zooms; the native source is reserved for 1:1.
 const ZOOM_RENDER_DEBOUNCE_MS: u64 = 60;
 
-fn ensure_zoom_texture(
-    pane_id: crate::thumbnail::ViewerPaneId,
-    picture: &gtk::Picture,
-    root: &gtk::Overlay,
-    photos: Rc<RefCell<Vec<PhotoObject>>>,
-    index: Rc<Cell<usize>>,
-    zoom: Rc<Cell<f64>>,
-    one_to_one: Rc<Cell<bool>>,
-    display_texture_cache: DisplayTextureCache,
-    pending: Rc<Cell<bool>>,
-    debounce: Rc<Cell<u64>>,
-    active_lease: Rc<RefCell<Option<Arc<ViewerRequestLease>>>>,
-    photo: &PhotoObject,
-) {
-    if !root.is_visible() || zoom.get() <= 0.0 || one_to_one.get() {
-        return;
+/// The zoom render: the photo at the size it is zoomed to.
+impl ViewerPane {
+    /// Zoomed between Fit and the maximum, with the viewer open.
+    fn zoomed_on_screen(&self) -> bool {
+        self.root.is_visible() && matches!(self.zoom.get(), ViewerZoom::Scale(_))
     }
 
-    let path = photo.path();
-    let rotation = photo.rotation();
-    let edit_recipe = photo.edit_recipe();
-    let (target_width, target_height) =
-        viewer_zoom_decode_target(root, rotation, zoom.get());
-    let desired_key = ViewerRequestKey {
-        path: path.clone(),
-        mtime: photo.mtime(),
-        size_bytes: photo.size_bytes(),
-        rotation,
-        edit_recipe: edit_recipe.clone(),
-        target_width,
-        target_height,
-        source_long_edge: photo.width().max(photo.height()).max(0) as u32,
-    };
-    let cancel_active = active_lease
-        .borrow()
-        .as_ref()
-        .is_some_and(|active| active.key != desired_key);
-    if cancel_active {
-        if let Some(active) = active_lease.borrow_mut().take() {
-            viewer_trace(format!(
-                "request_cancel lane=zoom-render reason=target_changed uri={}",
-                viewer_trace_uri(&active.key.path),
-            ));
-            active.cancel();
-        }
-    }
-    let cache_lookup_started = std::time::Instant::now();
-    let cached_texture = display_texture_cache_lookup(
-        &display_texture_cache,
-        &path,
-        photo.mtime(),
-        photo.size_bytes(),
-        rotation,
-        &edit_recipe,
-        target_width,
-        target_height,
-    );
-    viewer_trace(format!(
-        "cache_lookup lane=zoom-render result={} elapsed_us={} target={}x{} uri={}",
-        if cached_texture.is_some() { "hit" } else { "miss" },
-        cache_lookup_started.elapsed().as_micros(),
-        target_width,
-        target_height,
-        viewer_trace_uri(&path),
-    ));
-    if let Some(texture) = cached_texture {
-        let request = picture.size_request();
-        let apply_started = std::time::Instant::now();
-        picture.set_paintable(Some(&texture));
-        if picture.size_request() != request {
-            picture.set_size_request(request.0, request.1);
-        }
-        picture.queue_draw();
-        viewer_trace(format!(
-            "zoom_texture_apply source=cache apply_ms={:.3} uri={} texture={}x{} request={:?}",
-            apply_started.elapsed().as_secs_f64() * 1000.0,
-            viewer_trace_uri(&path),
-            texture.width(),
-            texture.height(),
-            request,
-        ));
-        return;
-    }
-    if !photo.original_readable() {
-        return;
-    }
-
-    let generation = debounce.get().wrapping_add(1);
-    debounce.set(generation);
-    viewer_trace(format!(
-        "request_debounce lane=zoom-render delay_ms={} target={}x{} uri={}",
-        ZOOM_RENDER_DEBOUNCE_MS,
-        target_width,
-        target_height,
-        viewer_trace_uri(&path),
-    ));
-
-    let picture = picture.clone();
-    let root = root.clone();
-    let photos_for_timer = photos.clone();
-    let index_for_timer = index.clone();
-    let zoom_for_timer = zoom.clone();
-    let one_to_one_for_timer = one_to_one.clone();
-    let cache_for_timer = display_texture_cache.clone();
-    let pending_for_timer = pending.clone();
-    let debounce_for_timer = debounce.clone();
-    let active_lease_for_timer = active_lease.clone();
-    let expected_path = path.clone();
-    let expected_rotation = rotation;
-    let expected_recipe = edit_recipe.clone();
-
-    glib::timeout_add_local_once(
-        std::time::Duration::from_millis(ZOOM_RENDER_DEBOUNCE_MS),
-        move || {
-            if debounce_for_timer.get() != generation
-                || !root.is_visible()
-                || zoom_for_timer.get() <= 0.0
-                || one_to_one_for_timer.get()
-            {
-                return;
-            }
-            let current_photo = photos_for_timer
-                .borrow()
-                .get(index_for_timer.get())
-                .cloned();
-            let Some(current_photo) = current_photo else {
-                return;
-            };
-            if current_photo.path() != expected_path
-                || current_photo.rotation() != expected_rotation
-                || current_photo.edit_recipe() != expected_recipe
-            {
-                return;
-            }
-            start_zoom_texture(
-                pane_id,
-                &picture,
-                &root,
-                photos_for_timer,
-                index_for_timer,
-                zoom_for_timer,
-                one_to_one_for_timer,
-                cache_for_timer,
-                pending_for_timer,
-                debounce_for_timer,
-                active_lease_for_timer,
-                &current_photo,
-            );
-        },
-    );
-}
-
-fn start_zoom_texture(
-    pane_id: crate::thumbnail::ViewerPaneId,
-    picture: &gtk::Picture,
-    root: &gtk::Overlay,
-    photos: Rc<RefCell<Vec<PhotoObject>>>,
-    index: Rc<Cell<usize>>,
-    zoom: Rc<Cell<f64>>,
-    one_to_one: Rc<Cell<bool>>,
-    display_texture_cache: DisplayTextureCache,
-    pending: Rc<Cell<bool>>,
-    debounce: Rc<Cell<u64>>,
-    active_lease: Rc<RefCell<Option<Arc<ViewerRequestLease>>>>,
-    photo: &PhotoObject,
-) {
-    let path = photo.path();
-    let rotation = photo.rotation();
-    let edit_recipe = photo.edit_recipe();
-    let (target_width, target_height) =
-        viewer_zoom_decode_target(root, rotation, zoom.get());
-    let cache_lookup_started = std::time::Instant::now();
-    let cached_texture = display_texture_cache_lookup(
-        &display_texture_cache,
-        &path,
-        photo.mtime(),
-        photo.size_bytes(),
-        rotation,
-        &edit_recipe,
-        target_width,
-        target_height,
-    );
-    viewer_trace(format!(
-        "cache_lookup lane=zoom-render result={} elapsed_us={} target={}x{} uri={}",
-        if cached_texture.is_some() { "hit" } else { "miss" },
-        cache_lookup_started.elapsed().as_micros(),
-        target_width,
-        target_height,
-        viewer_trace_uri(&path),
-    ));
-    if let Some(texture) = cached_texture {
-        let request = picture.size_request();
-        let apply_started = std::time::Instant::now();
-        picture.set_paintable(Some(&texture));
-        if picture.size_request() != request {
-            picture.set_size_request(request.0, request.1);
-        }
-        picture.queue_draw();
-        viewer_trace(format!(
-            "zoom_texture_apply source=cache apply_ms={:.3} uri={} texture={}x{} request={:?}",
-            apply_started.elapsed().as_secs_f64() * 1000.0,
-            viewer_trace_uri(&path),
-            texture.width(),
-            texture.height(),
-            request,
-        ));
-        return;
-    }
-
-    if !photo.original_readable() {
-        viewer_trace(format!(
-            "request_skip lane=zoom-render reason=missing_source uri={}",
-            viewer_trace_uri(&path),
-        ));
-        return;
-    }
-    if pending.replace(true) {
-        viewer_trace(format!(
-            "request_skip lane=zoom-render reason=pending uri={}",
-            viewer_trace_uri(&path),
-        ));
-        return;
-    }
-
-    let key = ViewerRequestKey {
-        path: path.clone(),
-        mtime: photo.mtime(),
-        size_bytes: photo.size_bytes(),
-        rotation,
-        edit_recipe: edit_recipe.clone(),
-        target_width,
-        target_height,
-        source_long_edge: photo.width().max(photo.height()).max(0) as u32,
-    };
-    let (request, lease, claim) = claim_viewer_request(&key, true);
-    // The newest render of the photo in front may refill its retained pixels.
-    set_viewer_retain_front(pane_id, &path, photo.mtime(), photo.size_bytes(), Some(request.id));
-    viewer_trace(format!(
-        "request lane=zoom-render action={} uri={} variant={}x{}",
-        match claim {
-            ViewerRequestClaim::New => "new",
-            ViewerRequestClaim::JoinedForeground => "join",
-            ViewerRequestClaim::PromotedPrefetch => "promote",
-        },
-        viewer_trace_uri(&path),
-        target_width,
-        target_height,
-    ));
-    if matches!(claim, ViewerRequestClaim::New) {
-        start_viewer_request(key, request.clone());
-    }
-    if let Some(previous) = active_lease.borrow_mut().replace(lease.clone()) {
-        if previous.key != lease.key {
-            previous.cancel();
-        } else {
-            previous.release();
+    fn zoom_request_key(&self, photo: &PhotoObject) -> ViewerRequestKey {
+        let (target_width, target_height) =
+            viewer_zoom_decode_target(&self.root, photo.rotation(), self.layout_zoom());
+        ViewerRequestKey {
+            path: photo.path(),
+            mtime: photo.mtime(),
+            size_bytes: photo.size_bytes(),
+            rotation: photo.rotation(),
+            edit_recipe: photo.edit_recipe(),
+            target_width,
+            target_height,
+            source_long_edge: photo.width().max(photo.height()).max(0) as u32,
         }
     }
 
-    let picture = picture.clone();
-    let root = root.clone();
-    let photos = photos.clone();
-    let index = index.clone();
-    let zoom = zoom.clone();
-    let one_to_one = one_to_one.clone();
-    let display_texture_cache = display_texture_cache.clone();
-    let pending = pending.clone();
-    let debounce = debounce.clone();
-    let active_lease = active_lease.clone();
-    let expected_path = path.clone();
-    let expected_rotation = rotation;
-    let expected_recipe = edit_recipe.clone();
-
-    glib::MainContext::default().spawn_local(async move {
-        let wait_started = std::time::Instant::now();
-        let result = ViewerResultSlot::wait(request.result.clone()).await;
-        viewer_trace(format!(
-            "result_wait lane=zoom-render elapsed_ms={:.3} uri={}",
-            wait_started.elapsed().as_secs_f64() * 1000.0,
-            viewer_trace_uri(&expected_path),
-        ));
-        pending.set(false);
-
-        let is_active_lease = active_lease
+    /// Have the photo rendered at the size it is zoomed to, once the zoom
+    /// rests. The layout stays as it is.
+    fn ensure_zoom_texture(&self, photo: &PhotoObject) {
+        if !self.zoomed_on_screen() {
+            return;
+        }
+        let key = self.zoom_request_key(photo);
+        let outdated = self
+            .zoom_render_lease
             .borrow()
             .as_ref()
-            .is_some_and(|active| Arc::ptr_eq(active, &lease));
-        if is_active_lease {
-            active_lease.borrow_mut().take();
+            .is_some_and(|active| active.key != key);
+        if outdated {
+            viewer_trace(format!(
+                "request_cancel lane=zoom-render reason=target_changed uri={}",
+                viewer_trace_uri(&key.path),
+            ));
+            self.cancel_zoom_render();
         }
-
-        if lease.cancelled() || !root.is_visible() {
-            lease.release();
-            if root.is_visible() && zoom.get() > 0.0 && !one_to_one.get() {
-                let current_photo = photos.borrow().get(index.get()).cloned();
-                if let Some(current_photo) = current_photo {
-                    ensure_zoom_texture(
-                        pane_id,
-                        &picture,
-                        &root,
-                        photos.clone(),
-                        index.clone(),
-                        zoom.clone(),
-                        one_to_one.clone(),
-                        display_texture_cache.clone(),
-                        pending.clone(),
-                        debounce.clone(),
-                        active_lease.clone(),
-                        &current_photo,
-                    );
-                }
-            }
+        if self.show_cached_zoom_texture(&key) || !photo.original_readable() {
             return;
         }
 
-        let still_current = photos.borrow().get(index.get()).is_some_and(|current| {
-            current.path() == expected_path
-                && current.mtime() == lease.key.mtime
-                && current.size_bytes() == lease.key.size_bytes
-                && current.rotation() == expected_rotation
-                && current.edit_recipe() == expected_recipe
-        });
-        if !still_current {
-            lease.release();
-            return;
-        }
-
-        if let Ok(result) = result {
-            let texture_started = std::time::Instant::now();
-            let texture = viewer_result_texture(&result);
-            viewer_trace(format!(
-                "stage=memory_texture_create elapsed_ms={:.3} size={}x{} bytes={} uri={}",
-                texture_started.elapsed().as_secs_f64() * 1000.0,
-                result.width,
-                result.height,
-                result.pixels.len(),
-                viewer_trace_uri(&expected_path),
-            ));
-            let cache_insert_started = std::time::Instant::now();
-            display_texture_cache_insert(
-                &display_texture_cache,
-                expected_path.clone(),
-                lease.key.mtime,
-                lease.key.size_bytes,
-                expected_rotation,
-                expected_recipe.clone(),
-                target_width,
-                target_height,
-                texture.clone(),
-            );
-            viewer_trace(format!(
-                "cache_insert lane=zoom-render elapsed_us={} size={}x{} uri={}",
-                cache_insert_started.elapsed().as_micros(),
-                result.width,
-                result.height,
-                viewer_trace_uri(&expected_path),
-            ));
-
-            let desired_target =
-                viewer_zoom_decode_target(&root, expected_rotation, zoom.get());
-            if zoom.get() > 0.0 && !one_to_one.get() && desired_target == (target_width, target_height) {
-                let request = picture.size_request();
-                let apply_started = std::time::Instant::now();
-                picture.set_paintable(Some(&texture));
-                if picture.size_request() != request {
-                    picture.set_size_request(request.0, request.1);
-                }
-                picture.queue_draw();
-                viewer_trace(format!(
-                    "zoom_texture_apply source=decode apply_ms={:.3} uri={} texture={}x{} target={}x{} request={:?}",
-                    apply_started.elapsed().as_secs_f64() * 1000.0,
-                    viewer_trace_uri(&expected_path),
-                    texture.width(),
-                    texture.height(),
-                    target_width,
-                    target_height,
-                    request,
-                ));
-            } else if zoom.get() > 0.0 && !one_to_one.get() {
-                let current_photo = photos.borrow().get(index.get()).cloned();
-                if let Some(current_photo) = current_photo {
-                    lease.release();
-                    start_zoom_texture(
-                        pane_id,
-                        &picture,
-                        &root,
-                        photos.clone(),
-                        index.clone(),
-                        zoom.clone(),
-                        one_to_one.clone(),
-                        display_texture_cache.clone(),
-                        pending.clone(),
-                        debounce.clone(),
-                        active_lease.clone(),
-                        &current_photo,
-                    );
+        let generation = self.zoom_render_debounce.get().wrapping_add(1);
+        self.zoom_render_debounce.set(generation);
+        viewer_trace(format!(
+            "request_debounce lane=zoom-render delay_ms={ZOOM_RENDER_DEBOUNCE_MS} target={}x{} uri={}",
+            key.target_width,
+            key.target_height,
+            viewer_trace_uri(&key.path),
+        ));
+        let pane = self.clone();
+        glib::timeout_add_local_once(
+            Duration::from_millis(ZOOM_RENDER_DEBOUNCE_MS),
+            move || {
+                if pane.zoom_render_debounce.get() != generation || !pane.zoomed_on_screen() {
                     return;
                 }
+                if let Some(photo) = pane.current_photo().filter(|photo| key.shows(photo)) {
+                    pane.start_zoom_texture(&photo);
+                }
+            },
+        );
+    }
+
+    fn show_cached_zoom_texture(&self, key: &ViewerRequestKey) -> bool {
+        let started = Instant::now();
+        let texture = display_texture_cache_lookup(
+            &self.display_texture_cache,
+            &key.path,
+            key.mtime,
+            key.size_bytes,
+            key.rotation,
+            &key.edit_recipe,
+            key.target_width,
+            key.target_height,
+        );
+        viewer_trace(format!(
+            "cache_lookup lane=zoom-render result={} elapsed_us={} target={}x{} uri={}",
+            if texture.is_some() { "hit" } else { "miss" },
+            started.elapsed().as_micros(),
+            key.target_width,
+            key.target_height,
+            viewer_trace_uri(&key.path),
+        ));
+        if let Some(texture) = &texture {
+            self.swap_zoom_texture(texture, "cache", key);
+        }
+        texture.is_some()
+    }
+
+    /// Other pixels at the size the picture already has.
+    fn swap_zoom_texture(
+        &self,
+        texture: &gtk::gdk::MemoryTexture,
+        source: &str,
+        key: &ViewerRequestKey,
+    ) {
+        let request = self.picture.size_request();
+        let started = Instant::now();
+        self.picture.set_paintable(Some(texture));
+        if self.picture.size_request() != request {
+            self.picture.set_size_request(request.0, request.1);
+        }
+        self.picture.queue_draw();
+        viewer_trace(format!(
+            "zoom_texture_apply source={source} apply_ms={:.3} uri={} texture={}x{} target={}x{} request={request:?}",
+            started.elapsed().as_secs_f64() * 1000.0,
+            viewer_trace_uri(&key.path),
+            texture.width(),
+            texture.height(),
+            key.target_width,
+            key.target_height,
+        ));
+    }
+
+    fn start_zoom_texture(&self, photo: &PhotoObject) {
+        let key = self.zoom_request_key(photo);
+        let uri = viewer_trace_uri(&key.path);
+        if self.show_cached_zoom_texture(&key) {
+            return;
+        }
+        if !photo.original_readable() {
+            viewer_trace(format!(
+                "request_skip lane=zoom-render reason=missing_source uri={uri}"
+            ));
+            return;
+        }
+        if self.native_quality_pending.replace(true) {
+            viewer_trace(format!(
+                "request_skip lane=zoom-render reason=pending uri={uri}"
+            ));
+            return;
+        }
+
+        let (request, lease, claim) = claim_viewer_request(&key, true);
+        // The newest render of the photo in front may refill its retained pixels.
+        set_viewer_retain_front(
+            self.id,
+            &key.path,
+            key.mtime,
+            key.size_bytes,
+            Some(request.id),
+        );
+        viewer_trace(format!(
+            "request lane=zoom-render action={} uri={uri} variant={}x{}",
+            match claim {
+                ViewerRequestClaim::New => "new",
+                ViewerRequestClaim::JoinedForeground => "join",
+                ViewerRequestClaim::PromotedPrefetch => "promote",
+            },
+            key.target_width,
+            key.target_height,
+        ));
+        if matches!(claim, ViewerRequestClaim::New) {
+            start_viewer_request(key, request.clone());
+        }
+        if let Some(previous) = self.zoom_render_lease.borrow_mut().replace(lease.clone()) {
+            if previous.key != lease.key {
+                previous.cancel();
+            } else {
+                previous.release();
             }
         }
-        lease.release();
-    });
+
+        let pane = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let wait_started = Instant::now();
+            let result = ViewerResultSlot::wait(request.result.clone()).await;
+            viewer_trace(format!(
+                "result_wait lane=zoom-render elapsed_ms={:.3} uri={uri}",
+                wait_started.elapsed().as_secs_f64() * 1000.0,
+            ));
+            pane.native_quality_pending.set(false);
+            let still_active = pane
+                .zoom_render_lease
+                .borrow()
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &lease));
+            if still_active {
+                pane.zoom_render_lease.borrow_mut().take();
+            }
+            pane.finish_zoom_texture(&lease, result);
+            lease.release();
+        });
+    }
+
+    fn finish_zoom_texture(&self, lease: &ViewerRequestLease, result: ViewerDecodeOutcome) {
+        let Some(photo) = self.current_photo() else {
+            return;
+        };
+        if lease.cancelled() {
+            // Another size or photo was asked for while this one ran.
+            self.ensure_zoom_texture(&photo);
+            return;
+        }
+        let key = &lease.key;
+        let Ok(result) = result else {
+            return;
+        };
+        if !self.root.is_visible() || !key.shows(&photo) {
+            return;
+        }
+        let texture = viewer_result_texture(&result);
+        display_texture_cache_insert(
+            &self.display_texture_cache,
+            key.path.clone(),
+            key.mtime,
+            key.size_bytes,
+            key.rotation,
+            key.edit_recipe.clone(),
+            key.target_width,
+            key.target_height,
+            texture.clone(),
+        );
+        if !self.zoomed_on_screen() {
+            return;
+        }
+        if self.zoom_request_key(&photo) == *key {
+            self.swap_zoom_texture(&texture, "decode", key);
+        } else {
+            self.start_zoom_texture(&photo);
+        }
+    }
 }
+
 fn notify_photo_changed(handler: &PhotoChangedHandler, photos: &[PhotoObject], index: usize) {
     let Some(photo) = photos.get(index) else {
         return;
@@ -421,7 +246,7 @@ fn show_photo(
     photos: &[PhotoObject],
     index: usize,
     root: &gtk::Overlay,
-    zoom: Rc<Cell<f64>>,
+    zoom: Rc<Cell<ViewerZoom>>,
     generation: Rc<Cell<u64>>,
     expected_generation: u64,
     decode_cancel: Rc<RefCell<Option<Arc<ViewerRequestLease>>>>,
@@ -532,7 +357,7 @@ fn show_photo(
     let rotation = photo.rotation();
     let edit_recipe_text = photo.edit_recipe();
     let (target_width, target_height, _, _, _, _) =
-        viewer_decode_target(root, rotation, zoom.get() < 0.0);
+        viewer_decode_target(root, rotation, zoom.get() == ViewerZoom::Native);
     let key = ViewerRequestKey {
         path: path.clone(),
         mtime: photo.mtime(),
@@ -674,7 +499,7 @@ fn show_photo(
                     navigation_started.elapsed().as_millis(),
                     viewer_trace_uri(&cache_path),
                 ));
-                if zoom.get() >= 0.0 {
+                if zoom.get() != ViewerZoom::Native {
                     if !fit_geometry_fixed {
                         fit_picture(
                             &picture,
@@ -682,7 +507,7 @@ fn show_photo(
                             0,
                             root.width(),
                             root.height(),
-                            zoom.get(),
+                            zoom.get().layout(photo_fit_scale(&photo, &picture, &root)),
                             "navigate",
                         );
                     }
@@ -698,7 +523,7 @@ fn show_photo(
                         texture.clone(),
                     );
                 }
-                if zoom.get() < 0.0 {
+                if zoom.get() == ViewerZoom::Native {
                     // A recipe-only refresh must swap pixels in place. Calling
                     // fit_centered_picture here used to recenter both scroll
                     // adjustments after pasted effects, losing a 1:1 pan.
@@ -1353,7 +1178,7 @@ fn schedule_lightbox_prefetch(
     current: usize,
     direction: i32,
     root: gtk::Overlay,
-    zoom: Rc<Cell<f64>>,
+    zoom: Rc<Cell<ViewerZoom>>,
     cache: DisplayTextureCache,
     generation: Rc<Cell<u64>>,
 ) {
@@ -1406,7 +1231,7 @@ fn prefetch_display_texture(
     photos: &[PhotoObject],
     index: usize,
     root: &gtk::Overlay,
-    zoom: f64,
+    zoom: ViewerZoom,
     cache: DisplayTextureCache,
 ) {
     let Some(photo) = photos.get(index) else {
@@ -1415,7 +1240,7 @@ fn prefetch_display_texture(
     if !photo.original_readable() {
         return;
     }
-    if zoom < 0.0 {
+    if zoom == ViewerZoom::Native {
         return;
     }
     let (target_width, target_height, _, _, _, _) =
@@ -1505,16 +1330,11 @@ fn prepare_navigation_photo(
     picture: &gtk::Picture,
     photo: Option<&PhotoObject>,
     root: &gtk::Overlay,
-    zoom: f64,
     display_cache: &DisplayTextureCache,
 ) -> (bool, bool) {
     let Some(photo) = photo else {
         return (false, false);
     };
-
-    if zoom < 0.0 {
-        return (false, false);
-    }
 
     let (target_width, target_height, _, _, _, _) =
         viewer_decode_target(root, photo.rotation(), false);
@@ -1533,7 +1353,7 @@ fn prepare_navigation_photo(
             picture,
             photo,
             root,
-            zoom,
+            0.0,
             texture.width(),
             texture.height(),
         );
@@ -2100,23 +1920,6 @@ fn viewer_zoom_decode_target(root: &gtk::Overlay, rotation: i32, zoom: f64) -> (
     let zoom = zoom.max(1.0);
     let scale = |value: u32| (f64::from(value) * zoom).round().clamp(1.0, u32::MAX as f64) as u32;
     (scale(base_width), scale(base_height))
-}
-
-fn ctrl_wheel_next_scale(current_scale: f64, fit_scale: f64, dy: f64) -> f64 {
-    (current_scale * if dy < 0.0 { 1.12 } else { 0.89 }).clamp(
-        fit_scale,
-        LIGHTBOX_MAX_ZOOM_FACTOR,
-    )
-}
-
-fn current_native_zoom_scale(one_to_one: bool, zoom: f64, fit_scale: f64) -> f64 {
-    if one_to_one {
-        1.0
-    } else if zoom <= 0.0 {
-        fit_scale
-    } else {
-        (fit_scale * zoom).max(fit_scale)
-    }
 }
 
 /// The viewer worker's cancellation and its `stage=` trace lines.

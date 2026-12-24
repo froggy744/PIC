@@ -26,12 +26,12 @@ mod viewer_presentation_tests {
         display_texture_cache_insert(
             &cache, photo.path(), 1, 2, 0, String::new(), width, height, texture,
         );
-        assert!(prepare_navigation_photo(&picture, Some(&photo), &root, 0.0, &cache).0);
+        assert!(prepare_navigation_photo(&picture, Some(&photo), &root, &cache).0);
         photo.set_mtime(2);
-        assert!(!prepare_navigation_photo(&picture, Some(&photo), &root, 0.0, &cache).0);
+        assert!(!prepare_navigation_photo(&picture, Some(&photo), &root, &cache).0);
         photo.set_mtime(1);
         photo.set_size_bytes(3);
-        assert!(!prepare_navigation_photo(&picture, Some(&photo), &root, 0.0, &cache).0);
+        assert!(!prepare_navigation_photo(&picture, Some(&photo), &root, &cache).0);
     }
 
     #[test]
@@ -132,7 +132,7 @@ mod viewer_presentation_tests {
             texture: old,
         });
         lightbox.set_one_to_one(true);
-        assert!(lightbox.pane.one_to_one_active.get());
+        assert!(lightbox.is_one_to_one());
         assert_eq!(picture_intrinsic_dimensions(&lightbox.pane.picture), (1, 1));
         window.close();
     }
@@ -579,53 +579,11 @@ mod viewer_presentation_tests {
     }
 
     #[test]
-    fn zooming_from_one_to_one_steps_from_native_scale_without_fit_reset() {
-        let fit_scale = 0.2;
-        let current = current_native_zoom_scale(true, -1.0, fit_scale);
-        assert_eq!(current, 1.0);
-        assert_eq!(ctrl_wheel_next_scale(current, fit_scale, -1.0), 1.12);
-        assert_eq!(ctrl_wheel_next_scale(current, fit_scale, 1.0), 0.89);
-    }
-
-    #[test]
     fn scroll_anchor_collapses_to_the_origin_without_overflow() {
         // Nothing to scroll: the origin is the only legal value, and GTK
         // centres the child by alignment anyway.
         assert_eq!(centered_scroll_value(1663.0, 1663.0, 0.0), 0.0);
         assert_eq!(centered_scroll_value(800.0, 1663.0, 0.0), 0.0);
-    }
-
-    #[test]
-    fn resetting_the_zoom_invalidates_the_applied_native_scale() {
-        let zoom = Cell::new(0.0);
-        let applied = Cell::new(APPLIED_SCALE_UNKNOWN);
-
-        // The manual zoom path knows the native scale it landed on, so the
-        // record is exact and the slider's repeat of it can be dropped.
-        applied.set(1.5);
-
-        // Navigating returns to fit. The record must not survive that, or
-        // dragging the slider back to the same 1.5 would look like a repeat and
-        // be dropped, leaving the image at fit under a slider that claims 1.5.
-        set_zoom_state(&zoom, &applied, 0.0);
-        assert_eq!(zoom.get(), 0.0);
-        assert_eq!(applied.get(), 0.0);
-        assert!((applied.get() - 1.5).abs() > f64::EPSILON);
-
-        // Fit is the native scale 0.0, so a repeated fit report is still a
-        // genuine repeat and stays droppable.
-        assert!((applied.get() - 0.0).abs() <= f64::EPSILON);
-
-        // The reserved 1:1 mode carries no manual scale, so it invalidates.
-        set_zoom_state(&zoom, &applied, -1.0);
-        assert_eq!(zoom.get(), -1.0);
-        assert_eq!(applied.get(), APPLIED_SCALE_UNKNOWN);
-
-        // A fit-relative zoom can only become a native scale where the fit
-        // maths runs, so writing it here invalidates rather than guesses.
-        set_zoom_state(&zoom, &applied, 1.5);
-        assert_eq!(zoom.get(), 1.5);
-        assert_eq!(applied.get(), APPLIED_SCALE_UNKNOWN);
     }
 
     #[test]
@@ -920,10 +878,10 @@ mod one_to_one_quality_regression {
         assert_eq!(lightbox.pane.picture.size_request(), expected_fit_size,
             "Fit must not enlarge the recovered preview to fill the lightbox");
         lightbox.set_one_to_one(true);
-        assert!(!lightbox.pane.one_to_one_active.get(),
+        assert!(!lightbox.is_one_to_one(),
             "1:1 should remain off when the whole photo already fits");
         assert_eq!(picture_intrinsic_dimensions(&lightbox.pane.picture), (640, 426));
-        assert_eq!(lightbox.pane.zoom.get(), 0.0);
+        assert_eq!(lightbox.pane.zoom.get(), ViewerZoom::Fit);
         window.close();
         std::fs::remove_file(path).unwrap();
     }
@@ -968,7 +926,7 @@ mod one_to_one_quality_regression {
             lightbox.pane.zoom_pointer.get(),
         );
         lightbox.set_one_to_one(true);
-        assert!(lightbox.pane.one_to_one_active.get());
+        assert!(lightbox.is_one_to_one());
         assert!(lightbox.pane.picture.paintable().is_some(),
             "the Fit preview must remain visible until native pixels are ready");
         assert_eq!(lightbox.pane.picture.size_request(), fit_size,
@@ -1101,8 +1059,8 @@ mod wheel_quality_regression {
         // Ctrl+wheel and the InfoBar slider.
         let zoom_scale = lightbox.current_fit_scale() * 1.12;
         lightbox.request_slider_zoom(zoom_scale);
-        settle_until("zoom request", &|| lightbox.pane.zoom.get() > 0.0);
-        assert!(!lightbox.pane.one_to_one_active.get());
+        settle_until("zoom request", &|| lightbox.pane.zoomed_on_screen());
+        assert!(!lightbox.is_one_to_one());
         settle_until("zoom-sized edited pixels", &|| {
             let dimensions = picture_intrinsic_dimensions(&lightbox.pane.picture);
             dimensions.0 > fit_dimensions.0 && dimensions.0 < 800

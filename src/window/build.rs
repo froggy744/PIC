@@ -3741,7 +3741,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             let escape = editor.escape_action_handle();
             edit_page.append(&editor.root);
             {
-                let text_toggle = editor.text_toggle_handle();
                 edit_editor.replace(Some(editor));
                 let front = front.clone();
                 let one_to_one = info.one_to_one.clone();
@@ -3751,9 +3750,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                         // let Space fall through to the viewer or grid.
                         return false;
                     }
-                    if !text_toggle.is_active() {
-                        one_to_one.set_active(!one_to_one.is_active());
-                    }
+                    one_to_one.set_active(!one_to_one.is_active());
                     true
                 }) as Rc<dyn Fn() -> bool>;
                 workspace.editor_ready(close, space, escape);

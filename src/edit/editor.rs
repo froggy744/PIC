@@ -62,7 +62,6 @@ pub struct EditEditor {
     zoom: CanvasZoom,
     one_to_one_action: Rc<dyn Fn(bool)>,
     set_library_rotation_action: Rc<dyn Fn(i32)>,
-    text_toggle: gtk::ToggleButton,
     draw_toggle: gtk::ToggleButton,
     escape_action: Rc<dyn Fn()>,
     undo: gtk::Button,
@@ -172,12 +171,6 @@ impl EditEditor {
     /// so the shared infobar slider stays synchronized with +/- and Ctrl+wheel.
     pub fn set_zoom_sync_handler(&self, handler: impl Fn(f64, f64) + 'static) {
         self.zoom.on_zoom(handler);
-    }
-
-    /// Shared handle to the Text tab toggle, for callers that need the
-    /// state after the editor has been moved into storage.
-    pub fn text_toggle_handle(&self) -> gtk::ToggleButton {
-        self.text_toggle.clone()
     }
 
     /// Switches to the Draw tab (the InfoBar Draw button opens here).
@@ -3244,7 +3237,6 @@ pub fn build(
         zoom,
         one_to_one_action,
         set_library_rotation_action,
-        text_toggle,
         draw_toggle,
         escape_action,
         undo,
@@ -3715,7 +3707,7 @@ mod panel_tests {
         button.emit_clicked();
         pump(900);
         check(true, "after activation");
-        editor.text_toggle_handle().set_active(true);
+        toggle_named(&editor.root, "Text").set_active(true);
         pump(100);
         check(false, "in another tool");
         // The strip's other buttons still get their clicks.
@@ -3871,7 +3863,7 @@ mod panel_tests {
         crop.set_active(true);
         pump(300);
         assert!(!pane.root().is_visible() && !beside.is_sensitive(), "Crop");
-        editor.text_toggle_handle().set_active(true);
+        toggle_named(&editor.root, "Text").set_active(true);
         pump(1500);
         assert!(pane.root().is_visible() && beside.is_sensitive());
         // The canvas keeps its magnification when the pane goes.
@@ -3952,15 +3944,7 @@ mod panel_tests {
         }
 
         fn tab(&self, label: &str) -> gtk::ToggleButton {
-            descendants(&self.editor.root)
-                .into_iter()
-                .filter_map(|widget| widget.downcast::<gtk::ToggleButton>().ok())
-                .find(|button| {
-                    // Draw's tools show an icon and are named by their tooltip.
-                    let name = button.label().or_else(|| button.tooltip_text());
-                    name.as_deref() == Some(label)
-                })
-                .unwrap()
+            toggle_named(&self.editor.root, label)
         }
 
         fn shown_size(&self) -> (i32, i32) {
@@ -4089,7 +4073,7 @@ mod panel_tests {
             ..EditRecipe::default()
         };
         let open = OpenEditor::new("drag-text", &recipe);
-        open.editor.text_toggle_handle().set_active(true);
+        open.tab("Text").set_active(true);
         open.pump(200);
         let gpu = open.editor.gpu_canvas.clone().unwrap();
         assert!(gpu.uses_gpu_layers(), "the GPU draws the layers here");
@@ -4131,7 +4115,7 @@ mod panel_tests {
                 .filter(|row| row.is_mapped() && row.is_selected())
                 .count()
         };
-        open.editor.text_toggle_handle().set_active(true);
+        open.tab("Text").set_active(true);
         open.pump(200);
         let (drag, at) = open.canvas_drag();
         let ((x, y), (to_x, to_y)) = (at(0.03, 0.03), at(0.97, 0.97));
@@ -4157,7 +4141,7 @@ mod panel_tests {
         let (x, y) = at(0.5, 0.3);
         drag.emit_by_name::<()>("drag-begin", &[&x, &y]);
         open.pump(200);
-        assert!(open.editor.text_toggle_handle().is_active());
+        assert!(open.tab("Text").is_active());
         assert_eq!(selected(), 1, "only the one clicked");
     }
 
@@ -4183,6 +4167,18 @@ mod panel_tests {
         assert!(!open.closed.get(), "Escape ends the stroke, not the editor");
         open.editor.undo_button().emit_clicked();
         assert!(!open.editor.undo_button().is_sensitive(), "one stroke was kept");
+    }
+
+    fn toggle_named(root: &impl IsA<gtk::Widget>, name: &str) -> gtk::ToggleButton {
+        descendants(root)
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::ToggleButton>().ok())
+            .find(|button| {
+                // Draw's tools show an icon and are named by their tooltip.
+                let label = button.label().or_else(|| button.tooltip_text());
+                label.as_deref() == Some(name)
+            })
+            .unwrap()
     }
 
     fn descendants(root: &impl IsA<gtk::Widget>) -> Vec<gtk::Widget> {

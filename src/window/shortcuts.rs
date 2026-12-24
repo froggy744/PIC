@@ -238,8 +238,8 @@
                 glib::Propagation::Stop
             }
             Command::EditorSpace => {
-                // The editor's own Space: Fit / 1:1, a no-op in its Text
-                // section. Either way Space must not open the viewer.
+                // The editor's own Space: Fit / 1:1. Typing in its text box
+                // never gets here. Space must not open the viewer.
                 let space = edit_space_slot_for_keys.borrow().clone();
                 if let Some(space) = space {
                     space();

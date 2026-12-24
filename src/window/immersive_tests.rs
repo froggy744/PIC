@@ -2531,3 +2531,72 @@ fn a_click_on_a_honeycomb_photo_leaves_the_search_field() {
     window.close();
     settle();
 }
+
+/// The Photo Wall lays itself out once per sidebar or Properties slide, at
+/// the end, also when one starts while the other still runs.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn the_photo_wall_waits_for_every_slide_to_end() {
+    let window = properties_window(200);
+    gtk::Settings::default()
+        .expect("a display is required")
+        .set_gtk_enable_animations(true);
+    let root = window.clone().upcast::<gtk::Widget>();
+    let properties = properties_split(&root);
+    let probe = unsafe {
+        window
+            .data::<library_settings::SwitchProbe>(library_settings::SWITCH_PROBE)
+            .unwrap()
+            .as_ref()
+    };
+    let gallery = probe.gallery.clone();
+    gallery.set_layout(grid::PhotoLayout::PhotoWall);
+    settle();
+    settle();
+    let widths = |ms: u64| {
+        let context = glib::MainContext::default();
+        let until = Instant::now() + Duration::from_millis(ms);
+        let mut widths = vec![gallery.wall_width_for_tests()];
+        while Instant::now() < until {
+            while context.pending() {
+                context.iteration(false);
+                let width = gallery.wall_width_for_tests();
+                if widths.last() != Some(&width) {
+                    widths.push(width);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        widths
+    };
+    let mut early = Vec::new();
+    let mut check = |slide: &str, widths: Vec<i32>| {
+        // Where it was, and where it ends.
+        if widths.len() != 2 {
+            early.push(format!("{slide}: {widths:?}"));
+        }
+    };
+
+    let start = gallery.wall_width_for_tests();
+    pin_button(&root).unwrap().emit_clicked();
+    check("hide the sidebar", widths(1300));
+    button_with_tooltip(&root, "Show sidebar").emit_clicked();
+    check("show the sidebar", widths(1300));
+    assert_eq!(gallery.wall_width_for_tests(), start, "back at its width");
+
+    pin_button(&root).unwrap().emit_clicked();
+    let mut both = widths(250);
+    properties.set_show_sidebar(true);
+    both.extend(widths(1500));
+    both.dedup();
+    check("Properties opens while the sidebar hides", both);
+    properties.set_show_sidebar(false);
+    let mut both = widths(250);
+    button_with_tooltip(&root, "Show sidebar").emit_clicked();
+    both.extend(widths(1500));
+    both.dedup();
+    check("the sidebar shows while Properties closes", both);
+    assert_eq!(gallery.wall_width_for_tests(), start, "back at its width");
+    assert!(early.is_empty(), "{early:#?}");
+    window.close();
+}

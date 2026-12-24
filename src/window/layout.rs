@@ -1786,7 +1786,7 @@
                 .wrapping_add(1),
         );
         sidebar_hover_layout_freeze_for_reveal.set(true);
-        gallery_for_hover_reveal.set_photo_wall_width_frozen(true);
+        gallery_for_hover_reveal.set_photo_wall_width_frozen(grid::SlidingPanel::Sidebar, true);
     }));
     sidebar_hover_reveal.add_controller(sidebar_hover_motion);
 
@@ -1879,7 +1879,7 @@
             glib::timeout_add_local_once(Duration::from_millis(400), move || {
                 if active_generation.get() == generation {
                     freeze.set(false);
-                    gallery.set_photo_wall_width_frozen(false);
+                    gallery.set_photo_wall_width_frozen(grid::SlidingPanel::Sidebar, false);
                 }
             });
         }
@@ -1943,7 +1943,7 @@
             sidebar_hover_freeze_generation_for_drag.get().wrapping_add(1),
         );
         sidebar_hover_layout_freeze_for_drag.set(false);
-        gallery_for_drag_begin.set_photo_wall_width_frozen(false);
+        gallery_for_drag_begin.set_photo_wall_width_frozen(grid::SlidingPanel::Sidebar, false);
         sidebar_resize_active_for_begin.set(true);
         if gallery_for_drag_begin.using_sectioned_folder_view()
             && std::env::var_os("PICASA_TRACE").is_some()
@@ -2129,7 +2129,7 @@
                     .wrapping_add(1),
             );
             sidebar_hover_layout_freeze_for_unpin.set(false);
-            gallery_for_unpin.set_photo_wall_width_frozen(false);
+            gallery_for_unpin.set_photo_wall_width_frozen(grid::SlidingPanel::Sidebar, false);
             // Pinning also ends the hover peek, so mouse-leave no longer
             // auto-hides the sidebar.
             widgets_for_pin.dispatch(SidebarEvent::PinPressed);
@@ -2144,14 +2144,14 @@
             .wrapping_add(1);
         sidebar_hover_freeze_generation_for_unpin.set(generation);
         sidebar_hover_layout_freeze_for_unpin.set(false);
-        gallery_for_unpin.set_photo_wall_width_frozen(true);
+        gallery_for_unpin.set_photo_wall_width_frozen(grid::SlidingPanel::Sidebar, true);
         sidebar_layout_settle_for_hide.borrow_mut().begin();
         widgets_for_pin.dispatch(SidebarEvent::PinPressed);
         let gallery = gallery_for_unpin.clone();
         let active_generation = sidebar_hover_freeze_generation_for_unpin.clone();
         glib::timeout_add_local_once(Duration::from_millis(400), move || {
             if active_generation.get() == generation {
-                gallery.set_photo_wall_width_frozen(false);
+                gallery.set_photo_wall_width_frozen(grid::SlidingPanel::Sidebar, false);
             }
         });
     });
@@ -2227,6 +2227,7 @@
     show_sidebar.set_visible(false);
     sidebar_row::fade_in_when_shown(&show_sidebar, || false);
     let widgets_for_show = sidebar_widgets.clone();
+    let gallery_for_show = gallery.clone();
     let sidebar_layout_settle_for_show = sidebar_layout_settle.clone();
     let sidebar_hover_layout_freeze_for_pin = sidebar_hover_layout_freeze.clone();
     let sidebar_hover_freeze_generation_for_pin = sidebar_hover_freeze_generation.clone();
@@ -2249,14 +2250,21 @@
         }
         // Pinning is the point where the sidebar becomes part of the persistent
         // layout. Recalculate only once after the slide has settled.
-        sidebar_hover_freeze_generation_for_pin.set(
-            sidebar_hover_freeze_generation_for_pin
-                .get()
-                .wrapping_add(1),
-        );
+        let generation = sidebar_hover_freeze_generation_for_pin
+            .get()
+            .wrapping_add(1);
+        sidebar_hover_freeze_generation_for_pin.set(generation);
         sidebar_hover_layout_freeze_for_pin.set(false);
+        gallery_for_show.set_photo_wall_width_frozen(grid::SlidingPanel::Sidebar, true);
         sidebar_layout_settle_for_show.borrow_mut().begin();
         widgets_for_show.dispatch(SidebarEvent::ShowPressed);
+        let gallery = gallery_for_show.clone();
+        let active_generation = sidebar_hover_freeze_generation_for_pin.clone();
+        glib::timeout_add_local_once(Duration::from_millis(400), move || {
+            if active_generation.get() == generation {
+                gallery.set_photo_wall_width_frozen(grid::SlidingPanel::Sidebar, false);
+            }
+        });
     });
     right_header.pack_start(&show_sidebar);
 

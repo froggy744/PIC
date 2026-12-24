@@ -189,6 +189,8 @@ struct SectionedFolderView {
     // its last stable justified-row width instead of chasing every animated
     // OverlaySplitView allocation.
     wall_width_frozen: Cell<bool>,
+    /// The `SlidingPanel`s the width is frozen for.
+    wall_width_holds: Cell<u8>,
     honeycomb_width_anchor: Cell<Option<(i64, f64)>>,
     geometry_width: Cell<i32>,
     geometry_columns: Cell<u32>,
@@ -300,6 +302,7 @@ impl SectionedFolderView {
             scroll: RefCell::new(None),
             geometry: RefCell::new(Vec::new()),
             wall_width_frozen: Cell::new(false),
+            wall_width_holds: Cell::new(0),
             honeycomb_width_anchor: Cell::new(None),
             geometry_width: Cell::new(0),
             geometry_columns: Cell::new(0),

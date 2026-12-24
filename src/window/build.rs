@@ -2783,7 +2783,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 return;
             };
             gallery.cancel_resize_flip();
-            gallery.set_photo_wall_width_frozen(false);
+            gallery.set_photo_wall_width_frozen(grid::SlidingPanel::Properties, false);
             active.set(true);
             last_trace_width.set(-1);
             trace_frames.set(0);
@@ -2892,7 +2892,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     grid_anchor.map(|anchor| anchor.1), start_scroll
                 );
             }
-            gallery.set_photo_wall_width_frozen(true);
+            gallery.set_photo_wall_width_frozen(grid::SlidingPanel::Properties, true);
             if std::env::var_os("PIC_INSPECTOR_TRACE").is_some() {
                 eprintln!(
                     "PIC_INSPECTOR_TRACE stage=begin serial={} open={} split_width={} gallery_width={} panel_width={} scroll_y={:.1} layout={:?} virtual={} collapsed={}",
@@ -2919,7 +2919,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                         return glib::ControlFlow::Break;
                     }
                     if resize_active.get() || gallery.layout() != grid::PhotoLayout::Honeycomb {
-                        gallery.set_photo_wall_width_frozen(false);
+                        gallery.set_photo_wall_width_frozen(grid::SlidingPanel::Properties, false);
                         active.set(false);
                         return glib::ControlFlow::Break;
                     }
@@ -2932,7 +2932,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     if started.elapsed() < Duration::from_millis(400) || stable_frames.get() < 3 {
                         return glib::ControlFlow::Continue;
                     }
-                    gallery.set_photo_wall_width_frozen(false);
+                    gallery.set_photo_wall_width_frozen(grid::SlidingPanel::Properties, false);
                     active.set(false);
                     glib::ControlFlow::Break
                 });
@@ -2947,7 +2947,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 if generation.get() != serial {
                     return;
                 }
-                gallery.set_photo_wall_width_frozen(false);
+                gallery.set_photo_wall_width_frozen(grid::SlidingPanel::Properties, false);
                 if should_defer_inspector_folder_grid_reflow(
                     true,
                     gallery.layout() == grid::PhotoLayout::Grid,

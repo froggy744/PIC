@@ -1870,7 +1870,7 @@ fn photo_wall_width_freeze_ignores_intermediate_sidebar_allocations() {
     let stable_width = surface.geometry_width.get();
     assert!(stable_width > 100);
 
-    gallery.set_photo_wall_width_frozen(true);
+    gallery.set_photo_wall_width_frozen(SlidingPanel::Sidebar, true);
     surface.geometry_for_current_layout(stable_width + 173);
     assert_eq!(
         surface.geometry_width.get(),
@@ -1878,7 +1878,7 @@ fn photo_wall_width_freeze_ignores_intermediate_sidebar_allocations() {
         "Photo Wall followed an intermediate sidebar animation width"
     );
 
-    gallery.set_photo_wall_width_frozen(false);
+    gallery.set_photo_wall_width_frozen(SlidingPanel::Sidebar, false);
     surface.geometry_for_current_layout(stable_width + 173);
     assert_eq!(
         surface.geometry_width.get(),
@@ -1944,7 +1944,7 @@ fn honeycomb_width_freeze_ignores_intermediate_sidebar_allocations() {
         .unwrap();
     gallery.selection.select_item(anchor_index as u32, true);
     let generation = surface.wall_state.borrow().generation;
-    gallery.set_photo_wall_width_frozen(true);
+    gallery.set_photo_wall_width_frozen(SlidingPanel::Sidebar, true);
     // Simulate a stale queued scroll update after the transition begins.
     adjustment.set_value(adjustment.value() + 3000.0);
     scroll.set_size_request(stable_width + 173, -1);
@@ -1957,7 +1957,7 @@ fn honeycomb_width_freeze_ignores_intermediate_sidebar_allocations() {
         "Honeycomb followed an intermediate sidebar animation width"
     );
 
-    gallery.set_photo_wall_width_frozen(false);
+    gallery.set_photo_wall_width_frozen(SlidingPanel::Sidebar, false);
     assert_eq!(
         surface.geometry_width.get(),
         surface.viewport_width(&scroll),

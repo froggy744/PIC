@@ -1,3 +1,12 @@
+/// A panel beside the gallery whose slide holds the wall's width. Each has
+/// its own hold (a bit), so one ending never releases the other's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SlidingPanel {
+    Sidebar = 1,
+    Properties = 2,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PhotoLayout {
     #[default]
@@ -438,10 +447,19 @@ impl Gallery {
         self.layout() != PhotoLayout::Grid || self.sectioned_grid()
     }
 
-    /// Freeze Photo Wall and Honeycomb geometry during sidebar transitions.
-    /// Unfreezing consumes the final viewport width and preserves the anchor.
-    pub fn set_photo_wall_width_frozen(self: &Rc<Self>, frozen: bool) {
+    /// The width the wall is laid out for.
+    #[cfg(test)]
+    pub(crate) fn wall_width_for_tests(&self) -> i32 {
+        self.sectioned_folder.geometry_width.get()
+    }
+
+    /// Freeze Photo Wall and Honeycomb geometry while `panel` slides. Once
+    /// no panel holds it any more, unfreezing consumes the final viewport
+    /// width and preserves the anchor.
+    pub fn set_photo_wall_width_frozen(self: &Rc<Self>, panel: SlidingPanel, frozen: bool) {
+        let holds = &self.sectioned_folder.wall_width_holds;
         if frozen {
+            holds.set(holds.get() | panel as u8);
             if self.layout() == PhotoLayout::Honeycomb
                 && !self.sectioned_folder.wall_width_frozen.get()
             {
@@ -459,7 +477,8 @@ impl Gallery {
             return;
         }
 
-        if !self.sectioned_folder.wall_width_frozen.get() {
+        holds.set(holds.get() & !(panel as u8));
+        if holds.get() != 0 || !self.sectioned_folder.wall_width_frozen.get() {
             return;
         }
         if !matches!(self.layout(), PhotoLayout::PhotoWall | PhotoLayout::Honeycomb) {

@@ -29,12 +29,12 @@ mod viewer_presentation_tests {
             4,
         );
         cache.keep(ViewerRequestKey::new(&photo, (width, height)), texture);
-        assert!(prepare_navigation_photo(&picture, Some(&photo), &root, &cache).0);
+        assert!(restore_fit_texture(&picture, &photo, &root, &cache));
         photo.set_mtime(2);
-        assert!(!prepare_navigation_photo(&picture, Some(&photo), &root, &cache).0);
+        assert!(!restore_fit_texture(&picture, &photo, &root, &cache));
         photo.set_mtime(1);
         photo.set_size_bytes(3);
-        assert!(!prepare_navigation_photo(&picture, Some(&photo), &root, &cache).0);
+        assert!(!restore_fit_texture(&picture, &photo, &root, &cache));
     }
 
     #[test]
@@ -372,12 +372,6 @@ mod viewer_presentation_tests {
         assert!(second_request.has_consumers());
         finish_viewer_request(&key, &second_request, Err(Arc::from("test complete")));
         second.release();
-    }
-
-    #[test]
-    fn older_generation_is_not_current() {
-        assert!(viewer_generation_current(9, 9));
-        assert!(!viewer_generation_current(10, 9));
     }
 
     #[test]
@@ -1022,7 +1016,7 @@ mod wheel_quality_regression {
             assert!(condition(), "timed out waiting for {label}");
         };
         settle_until("initial preview", &|| {
-            lightbox.key_navigation_ready.get() && lightbox.pane.picture.paintable().is_some()
+            lightbox.steps.key_navigation_ready.get() && lightbox.pane.picture.paintable().is_some()
         });
         let fit_dimensions = picture_intrinsic_dimensions(&lightbox.pane.picture);
         assert!(

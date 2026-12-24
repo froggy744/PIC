@@ -7,8 +7,9 @@
 /// another pane's results stale, and its own [`ViewerPaneId`], under which
 /// the process-wide foreground decode and retained full-size pixels are kept.
 /// `root` is its host overlay, whose size is the viewport the decode targets
-/// are sized for; the pane shows `photos[index]`. Chrome (backdrop, navigation, keys, wheel,
-/// close fade, opening transition) belongs to the pane's owner.
+/// are sized for; the pane shows `photos[index]` (`show.rs`) at its zoom
+/// (`zoom.rs`). Chrome (backdrop, navigation, keys, wheel, close fade, opening
+/// transition) belongs to the pane's owner.
 ///
 /// [`ViewerPaneId`]: crate::thumbnail::ViewerPaneId
 #[derive(Clone)]
@@ -39,6 +40,11 @@ struct ViewerPane {
     zoom_render_lease: Rc<RefCell<Option<Arc<ViewerRequestLease>>>>,
     textures: ViewerTextures,
     load_generation: Rc<Cell<u64>>,
+    // The newest show has not settled yet.
+    loading: Rc<Cell<bool>>,
+    // Runs when the newest show settles, whatever started it.
+    settled: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+    resize_debounce: Rc<Cell<u64>>,
     decode_cancel: Rc<RefCell<Option<Arc<ViewerRequestLease>>>>,
 }
 
@@ -336,6 +342,9 @@ impl ViewerPane {
             zoom_render_lease,
             textures: ViewerTextures::default(),
             load_generation,
+            loading: Rc::default(),
+            settled: Rc::default(),
+            resize_debounce: Rc::default(),
             decode_cancel,
         }
     }

@@ -1306,39 +1306,6 @@ impl CompareWidgets {
         self.reload(reload);
         self.write_headers();
         self.show_active();
-        // Shown alone the pane is about twice as wide: decode its photo
-        // again at that size, or the half-width picture is stretched.
-        if let Some(solo) = self.session.borrow().solo() {
-            self.refresh_once_resized(solo);
-        }
-    }
-
-    /// Once `pane` has its new width (after a layout change), decode its
-    /// photo again for that size; at 1:1 or a manual zoom the native path
-    /// already renders at full quality.
-    fn refresh_once_resized(&self, pane: Pane) {
-        let viewer = Rc::downgrade(&self.widgets(pane).viewer);
-        let start = self.widgets(pane).viewer.root.width();
-        let frames = Cell::new(0_u8);
-        self.widgets(pane)
-            .viewer
-            .root
-            .add_tick_callback(move |root, _| {
-                frames.set(frames.get().saturating_add(1));
-                if root.width() == start {
-                    return if frames.get() < 30 {
-                        glib::ControlFlow::Continue
-                    } else {
-                        glib::ControlFlow::Break
-                    };
-                }
-                if let Some(viewer) = viewer.upgrade() {
-                    if !viewer.is_one_to_one() && viewer.current_manual_zoom_scale() <= 0.0 {
-                        viewer.refresh_current();
-                    }
-                }
-                glib::ControlFlow::Break
-            });
     }
 
     /// The zoom slider, as a native scale.

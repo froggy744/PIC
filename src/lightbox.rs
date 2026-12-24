@@ -378,9 +378,7 @@ pub struct Lightbox {
     last_width: Rc<Cell<i32>>,
     last_height: Rc<Cell<i32>>,
     opening_fit_pending: Rc<Cell<bool>>,
-    key_navigation_ready: Rc<Cell<bool>>,
-    wheel_navigation: Rc<RefCell<WheelNavigationState>>,
-    photo_changed: PhotoChangedHandler,
+    steps: ViewerSteps,
     // The photos being browsed, or facts about them, changed.
     photos_changed: RefCell<Option<Rc<dyn Fn()>>>,
     context_menu: ContextMenuHandler,
@@ -425,21 +423,6 @@ fn close_fade_opacity(elapsed: Duration, duration_ms: u32) -> (f64, bool) {
     (1.0 - eased, progress >= 1.0)
 }
 
-fn set_raw_loading_spinner(root: &gtk::Overlay, spinning: bool) {
-    let mut child = root.first_child();
-    while let Some(widget) = child {
-        child = widget.next_sibling();
-        if widget.widget_name() == "lightbox-raw-loading-spinner" {
-            if spinning {
-                // Above the opening animation's picture, added after it.
-                widget.insert_before(root, None::<&gtk::Widget>);
-            }
-            crate::photo_loading::set_active(&widget, spinning);
-            return;
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ViewportZoomAnchor {
     old_width: i32,
@@ -458,6 +441,7 @@ pub(super) struct ViewportZoomAnchor {
 include!("lightbox/textures.rs");
 include!("lightbox/pane.rs");
 include!("lightbox/zoom.rs");
+include!("lightbox/show.rs");
 include!("lightbox/impl.rs");
 include!("lightbox/render.rs");
 include!("lightbox/offline.rs");
@@ -503,3 +487,6 @@ mod offline_tests;
 #[cfg(test)]
 #[path = "lightbox/zoom_tests.rs"]
 mod zoom_tests;
+#[cfg(test)]
+#[path = "lightbox/show_tests.rs"]
+mod show_tests;

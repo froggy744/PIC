@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn spin_until(label: &str, condition: impl Fn() -> bool) {
+pub(super) fn spin_until(label: &str, condition: impl Fn() -> bool) {
     let context = glib::MainContext::default();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !condition() && Instant::now() < deadline {
@@ -14,7 +14,7 @@ fn spin_until(label: &str, condition: impl Fn() -> bool) {
     assert!(condition(), "timed out waiting for {label}");
 }
 
-fn write_photo(directory: &std::path::Path, id: i64, width: u32, height: u32) -> PhotoObject {
+pub(super) fn write_photo(directory: &std::path::Path, id: i64, width: u32, height: u32) -> PhotoObject {
     let path = directory.join(format!("{id}.png"));
     image::RgbImage::from_fn(width, height, |x, y| {
         image::Rgb([(x % 255) as u8, (y % 255) as u8, id as u8])

@@ -127,7 +127,7 @@ fn offline_navigation_clears_previous_photo_when_cache_is_missing() {
         lightbox.pane.offline.notice.label(),
         "Original unavailable — no cached preview"
     );
-    assert!(lightbox.key_navigation_ready.get());
+    assert!(lightbox.steps.key_navigation_ready.get());
     lightbox.pane.offline.badge.emit_clicked();
     assert_eq!(clicked.get(), 2, "badge must refer to the current photo");
     assert_eq!(crate::source::original_read_count(), reads);
@@ -198,18 +198,9 @@ fn offline_preview_stale_completion_cannot_replace_a_new_photo() {
     let window = window(&lightbox);
     lightbox.root.set_visible(true);
     settle();
-    show_offline_preview(
-        &lightbox.pane.picture,
-        photo(&source, 1, false),
-        &lightbox.root,
-        lightbox.pane.zoom.clone(),
-        lightbox.pane.load_generation.clone(),
-        0,
-        lightbox.pane.offline.clone(),
-        true,
-        None,
-        None,
-    );
+    lightbox
+        .pane
+        .show_offline_preview(photo(&source, 1, false), 0, true);
     // Invalidate before the worker can publish its result on GTK's context.
     lightbox.pane.load_generation.set(1);
     let sentinel = gtk::gdk::MemoryTexture::new(

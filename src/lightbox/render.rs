@@ -215,353 +215,6 @@ fn notify_photo_changed(handler: &PhotoChangedHandler, photos: &[PhotoObject], i
     }
 }
 
-fn show_photo(
-    pane_id: crate::thumbnail::ViewerPaneId,
-    picture: &gtk::Picture,
-    photos: &[PhotoObject],
-    index: usize,
-    root: &gtk::Overlay,
-    zoom: Rc<Cell<ViewerZoom>>,
-    generation: Rc<Cell<u64>>,
-    expected_generation: u64,
-    decode_cancel: Rc<RefCell<Option<Arc<ViewerRequestLease>>>>,
-    picture_viewport: &gtk::ScrolledWindow,
-    pending_one_to_one_anchor: Rc<Cell<Option<ViewportZoomAnchor>>>,
-    textures: ViewerTextures,
-    fit_geometry_fixed: bool,
-    cache_hit: bool,
-    navigation_ready: Option<Rc<Cell<bool>>>,
-    navigation_settled: Option<Rc<dyn Fn()>>,
-    opening_decode_result: Option<Rc<Cell<Option<bool>>>>,
-    opening_decode_ready: Option<Rc<RefCell<Option<Rc<dyn Fn()>>>>>,
-    offline: Rc<OfflinePresentation>,
-) {
-    let navigation_started = std::time::Instant::now();
-    set_raw_loading_spinner(root, false);
-    let Some(photo) = photos.get(index) else {
-        return;
-    };
-
-    // Decode a display-quality image off the GTK thread. Never display a
-    // thumbnail for online photos; keep the previous full-size image during
-    // navigation and show a neutral backdrop on initial open.
-    let path = photo.path();
-    if png_uses_theme_background(&path) {
-        // PNG alpha should reveal the active theme's photo surface, not the
-        // lightbox's black/dark backdrop. Every bundled theme already owns
-        // this class, so the matte follows theme changes without duplicating
-        // palette values in the viewer.
-        picture.add_css_class("photo-grid");
-    } else {
-        picture.remove_css_class("photo-grid");
-    }
-    viewer_trace(format!(
-        "show_photo_request generation={} index={} uri={}",
-        expected_generation,
-        index,
-        viewer_trace_uri(&path),
-    ));
-    if let Some(previous) = decode_cancel.borrow_mut().take() {
-        previous.cancel();
-    }
-    // Before any early return (cache hit, offline, corrupt): pixels retained
-    // for the previous photo must not outlive the navigation.
-    set_viewer_retain_front(pane_id, &PhotoPixels::of(photo), None);
-    offline.track(photo);
-    offline.retry_requested.set(false);
-    if photo.original_readable() && photo.corrupt() {
-        picture.set_paintable(gtk::gdk::Paintable::NONE);
-        picture.set_filename(Option::<&str>::None);
-        picture.set_size_request(1, 1);
-        cancel_lightbox_prefetch_except(None);
-        viewer_foreground_set(pane_id, 0);
-        offline.corrupt();
-        set_opening_decode_result(&opening_decode_result, &opening_decode_ready, false);
-        if let Some(navigation_ready) = navigation_ready {
-            navigation_ready.set(true);
-        }
-        if let Some(navigation_settled) = navigation_settled {
-            navigation_settled();
-        }
-        return;
-    }
-    if photo.original_readable() {
-        // Do not carry a different photo's offline thumbnail into an online
-        // load. A matching full-quality RAM cache has already replaced it.
-        if offline.unavailable_shown() && !cache_hit {
-            picture.set_paintable(gtk::gdk::Paintable::NONE);
-            picture.set_filename(Option::<&str>::None);
-            picture.set_size_request(1, 1);
-        }
-        offline.online();
-    } else {
-        offline.cached(&photo, !cache_hit);
-        if !cache_hit {
-            cancel_lightbox_prefetch_except(None);
-            viewer_foreground_set(pane_id, 0);
-            show_offline_preview(
-                picture, photo.clone(), root, zoom, generation,
-                expected_generation, offline, true, navigation_ready, navigation_settled,
-            );
-            set_opening_decode_result(&opening_decode_result, &opening_decode_ready, false);
-            return;
-        }
-    }
-    if cache_hit {
-        viewer_trace(format!(
-            "cache_hit lane=foreground uri={}",
-            viewer_trace_uri(&path)
-        ));
-        viewer_trace(format!(
-            "display_done lane=foreground source=texture_cache navigation_ms={} uri={}",
-            navigation_started.elapsed().as_millis(),
-            viewer_trace_uri(&path)
-        ));
-        cancel_lightbox_prefetch_except(None);
-        set_opening_decode_result(&opening_decode_result, &opening_decode_ready, true);
-        viewer_foreground_set(pane_id, 0);
-        if let Some(navigation_ready) = navigation_ready {
-            navigation_ready.set(true);
-        }
-        if let Some(navigation_settled) = navigation_settled {
-            navigation_settled();
-        }
-        return;
-    }
-    let rotation = photo.rotation();
-    let (target_width, target_height, _, _, _, _) =
-        viewer_decode_target(root, rotation, zoom.get() == ViewerZoom::Native);
-    let key = ViewerRequestKey::new(photo, (target_width, target_height));
-    // Keep a matching prefetch alive: the foreground lease below promotes it.
-    // Other speculative requests lose their leases before they can occupy a
-    // decode slot ahead of the selected image.
-    cancel_lightbox_prefetch_except(Some(&key));
-    viewer_foreground_set(pane_id, expected_generation);
-    let (request, lease, claim) = claim_viewer_request(&key, true);
-    // A promoted prefetch keeps its id, so it may publish once it finishes.
-    set_viewer_retain_front(pane_id, &key.pixels, Some(request.id));
-    viewer_trace(format!(
-        "request lane=foreground action={} uri={} variant={}x{}",
-        match claim {
-            ViewerRequestClaim::New => "new",
-            ViewerRequestClaim::JoinedForeground => "join",
-            ViewerRequestClaim::PromotedPrefetch => "promote",
-        },
-        viewer_trace_uri(&path),
-        target_width,
-        target_height,
-    ));
-    if matches!(claim, ViewerRequestClaim::New) {
-        start_viewer_request(key, request.clone());
-    }
-    let loading_raw =
-        crate::image_format::uses(path.as_str(), crate::image_format::DecoderKind::Raw);
-    // Not at once: a quick load must not flash a spinner while stepping.
-    let loaded = Rc::new(Cell::new(false));
-    if loading_raw {
-        let (root, generation, loaded) = (root.clone(), generation.clone(), loaded.clone());
-        glib::timeout_add_local_once(std::time::Duration::from_millis(200), move || {
-            if !loaded.get() && generation.get() == expected_generation && root.is_visible() {
-                set_raw_loading_spinner(&root, true);
-            }
-        });
-    }
-    *decode_cancel.borrow_mut() = Some(lease.clone());
-
-    let picture = picture.clone();
-    let root = root.clone();
-    let picture_viewport = picture_viewport.clone();
-    let cache_path = path.clone();
-    let photo = photo.clone();
-    let navigation_ready_for_result = navigation_ready.clone();
-    let navigation_settled_for_result = navigation_settled.clone();
-    let opening_decode_result_for_result = opening_decode_result.clone();
-    let opening_decode_ready_for_result = opening_decode_ready.clone();
-    glib::MainContext::default().spawn_local(async move {
-        let wait_started = std::time::Instant::now();
-        let result = ViewerResultSlot::wait(request.result.clone()).await;
-        loaded.set(true);
-        viewer_trace(format!(
-            "result_wait lane=foreground elapsed_ms={:.3} uri={}",
-            wait_started.elapsed().as_secs_f64() * 1000.0,
-            viewer_trace_uri(&cache_path),
-        ));
-
-        let stale = !viewer_generation_current(generation.get(), expected_generation)
-            || lease.cancelled()
-            || photo.mtime() != lease.key.pixels.mtime
-            || photo.size_bytes() != lease.key.pixels.size_bytes;
-        if stale {
-            if viewer_generation_current(generation.get(), expected_generation) {
-                set_raw_loading_spinner(&root, false);
-            }
-            viewer_trace(format!(
-                "display_discard lane=foreground uri={} reason=stale",
-                viewer_trace_uri(&cache_path),
-            ));
-            lease.release();
-            viewer_foreground_finish(pane_id, expected_generation);
-            if viewer_generation_current(generation.get(), expected_generation) {
-                if let Some(navigation_ready) = navigation_ready_for_result {
-                    navigation_ready.set(true);
-                }
-                if let Some(navigation_settled) = navigation_settled_for_result {
-                    navigation_settled();
-                }
-            }
-            return;
-        }
-        viewer_foreground_finish(pane_id, expected_generation);
-
-        match result {
-            Ok(result) => {
-                if loading_raw {
-                    set_raw_loading_spinner(&root, false);
-                }
-                let display_started = std::time::Instant::now();
-                let texture = viewer_result_texture(&result);
-                viewer_trace(format!(
-                    "stage=memory_texture_create elapsed_ms={:.3} size={}x{} bytes={} uri={}",
-                    display_started.elapsed().as_secs_f64() * 1000.0,
-                    result.width,
-                    result.height,
-                    result.pixels.len(),
-                    viewer_trace_uri(&cache_path),
-                ));
-
-                // Never overwrite PhotoObject's source dimensions with the
-                // dimensions of a display-sized viewer decode. The original
-                // dimensions are what 1:1 mode needs to request native pixels.
-                if lease.key.is_native() {
-                    textures.keep_native(lease.key.pixels.clone(), texture.clone());
-                }
-
-                let paintable_started = std::time::Instant::now();
-                picture.set_paintable(Some(&texture));
-                let paintable_ms = paintable_started.elapsed().as_secs_f64() * 1000.0;
-                set_opening_decode_result(
-                    &opening_decode_result_for_result,
-                    &opening_decode_ready_for_result,
-                    true,
-                );
-                viewer_trace(format!(
-                    "display_apply elapsed_ms={} paintable_ms={:.3} uri={}",
-                    display_started.elapsed().as_millis(),
-                    paintable_ms,
-                    viewer_trace_uri(&cache_path),
-                ));
-                viewer_trace(format!(
-                    "display_done lane=foreground source=decode navigation_ms={} uri={}",
-                    navigation_started.elapsed().as_millis(),
-                    viewer_trace_uri(&cache_path),
-                ));
-                if zoom.get() != ViewerZoom::Native {
-                    if !fit_geometry_fixed {
-                        fit_picture(
-                            &picture,
-                            std::slice::from_ref(&photo),
-                            0,
-                            root.width(),
-                            root.height(),
-                            zoom.get().layout(photo_fit_scale(&photo, &picture, &root)),
-                            "navigate",
-                        );
-                    }
-                    textures.keep(lease.key.clone(), texture.clone());
-                }
-                if zoom.get() == ViewerZoom::Native {
-                    // A recipe-only refresh must swap pixels in place. Calling
-                    // fit_centered_picture here used to recenter both scroll
-                    // adjustments after pasted effects, losing a 1:1 pan.
-                    // Geometry changes (rotate/crop or initial 1:1) still use
-                    // the existing fit-and-centre path.
-                    picture.set_can_shrink(true);
-                    if fit_geometry_fixed {
-                        picture.queue_draw();
-                        viewer_trace(format!(
-                            "one_to_one_edit_swap preserve_pan=true h={:.1} v={:.1} size={:?}",
-                            picture_viewport.hadjustment().value(),
-                            picture_viewport.vadjustment().value(),
-                            picture.size_request(),
-                        ));
-                    } else {
-                        fit_centered_picture(
-                            &picture,
-                            &picture_viewport,
-                            std::slice::from_ref(&photo),
-                            0,
-                            root.width(),
-                            root.height(),
-                            -1.0,
-                            "one-to-one-decode",
-                        );
-                        if let Some(anchor) = pending_one_to_one_anchor.take() {
-                            apply_viewport_zoom_anchor(
-                                &picture,
-                                &picture_viewport,
-                                anchor,
-                            );
-                        }
-                        picture.queue_resize();
-                        picture_viewport.queue_resize();
-                        trace_lightbox_after_paint(
-                            &root,
-                            &picture,
-                            &picture_viewport,
-                            "one_to_one_settled_decode",
-                            None,
-                        );
-                    }
-                }
-            }
-            Err(_) => {
-                if loading_raw {
-                    set_raw_loading_spinner(&root, false);
-                }
-                show_offline_preview(
-                    &picture, photo, &root, zoom, generation,
-                    expected_generation, offline, false,
-                    navigation_ready_for_result, navigation_settled_for_result,
-                );
-                set_opening_decode_result(
-                    &opening_decode_result_for_result,
-                    &opening_decode_ready_for_result,
-                    false,
-                );
-                lease.release();
-                return;
-            }
-        }
-        if let Some(navigation_ready) = navigation_ready_for_result {
-            navigation_ready.set(true);
-        }
-        if let Some(navigation_settled) = navigation_settled_for_result {
-            navigation_settled();
-        }
-        lease.release();
-    });
-}
-
-fn set_opening_decode_result(
-    result: &Option<Rc<Cell<Option<bool>>>>,
-    ready: &Option<Rc<RefCell<Option<Rc<dyn Fn()>>>>>,
-    decoded: bool,
-) {
-    lightbox_open_trace(format!(
-        "decode_result_ready decoded={decoded} callback_installed={}",
-        ready.as_ref().is_some_and(|slot| slot.borrow().is_some()),
-    ));
-    if let Some(result) = result.as_ref() {
-        result.set(Some(decoded));
-    }
-    if let Some(callback) = ready
-        .as_ref()
-        .and_then(|slot| slot.borrow().as_ref().cloned())
-    {
-        callback();
-    }
-}
-
 fn png_uses_theme_background(path: &str) -> bool {
     crate::image_format::for_path(path).is_some_and(|format| format.id == "png")
 }
@@ -701,10 +354,6 @@ fn viewer_trace_uri(uri: &str) -> String {
         .map(|(_, value)| value)
         .unwrap_or(rest);
     format!("{scheme}://{safe_rest}")
-}
-
-fn viewer_generation_current(current: u64, expected: u64) -> bool {
-    current == expected
 }
 
 fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
@@ -924,7 +573,8 @@ fn viewer_result_texture(result: &ViewerDecodeResult) -> gtk::gdk::MemoryTexture
     texture
 }
 
-/// Restore the processed, fit-sized lightbox texture after leaving 1:1 mode.
+/// Show the photo's Fit picture if it is still kept: another photo, or back
+/// from a zoom. False leaves the picture as it is, never a blurry thumbnail.
 /// Full-resolution effects such as sharpening and grain are scale-sensitive;
 /// scaling the native render in GTK does not match the dedicated fit render.
 fn restore_fit_texture(
@@ -1003,58 +653,58 @@ fn cancel_lightbox_prefetch_except(keep: Option<&ViewerRequestKey>) {
     });
 }
 
-/// After the user settles on a photo, warm both immediate neighbors in the
-/// display-texture RAM cache, prioritizing the direction of movement. Delayed
-/// so rapid stepping does not schedule a decode per keypress, and cancelled on
-/// the next navigation or when the viewer closes.
-fn schedule_lightbox_prefetch(
-    photos: Rc<RefCell<Vec<PhotoObject>>>,
-    current: usize,
-    direction: i32,
-    root: gtk::Overlay,
-    zoom: Rc<Cell<ViewerZoom>>,
-    textures: ViewerTextures,
-    generation: Rc<Cell<u64>>,
-) {
-    cancel_lightbox_prefetch();
-    if direction == 0 || !root.is_visible() {
-        return;
-    }
-    let expected_generation = generation.get();
-    let source = glib::timeout_add_local(Duration::from_millis(250), move || {
-        if !root.is_visible() || generation.get() != expected_generation {
+impl ViewerPane {
+    /// After the user settles on a photo, warm both immediate neighbors in the
+    /// display-texture RAM cache, prioritizing the direction of movement. Delayed
+    /// so rapid stepping does not schedule a decode per keypress, and cancelled on
+    /// the next navigation or when the viewer closes.
+    fn prefetch_neighbours(&self, direction: i32) {
+        cancel_lightbox_prefetch();
+        if !self.root.is_visible() {
+            return;
+        }
+        let pane = self.clone();
+        let current = self.index.get();
+        let generation = self.load_generation.get();
+        let source = glib::timeout_add_local(Duration::from_millis(250), move || {
+            let left = !pane.root.is_visible() || !pane.is_current(generation);
+            // Do not launch either neighbor until the requested photo has
+            // completed its foreground decode. This timer is NOT a navigation
+            // delay: the selected decode started immediately.
+            if !left && viewer_foreground_pending() {
+                return glib::ControlFlow::Continue;
+            }
             PREFETCH_SOURCE.with(|slot| {
                 slot.borrow_mut().take();
             });
-            return glib::ControlFlow::Break;
-        }
-        // Do not launch either neighbor until the requested photo has
-        // completed its foreground decode. This timer is NOT a navigation
-        // delay: show_photo() started the selected decode immediately.
-        if viewer_foreground_pending() {
-            return glib::ControlFlow::Continue;
-        }
-        PREFETCH_SOURCE.with(|slot| {
-            slot.borrow_mut().take();
+            if left {
+                return glib::ControlFlow::Break;
+            }
+            let photos = pane.photos.borrow();
+            let previous = current.checked_sub(1);
+            let next = current.checked_add(1).filter(|&index| index < photos.len());
+            // Prefer the direction of travel, but warm *both* immediate neighbors.
+            // No folder-wide prefetch: at most two speculative viewer decodes.
+            let targets = if direction < 0 {
+                [previous, next]
+            } else {
+                [next, previous]
+            };
+            for target in targets.into_iter().flatten() {
+                prefetch_display_texture(
+                    &photos,
+                    target,
+                    &pane.root,
+                    pane.zoom.get(),
+                    pane.textures.clone(),
+                );
+            }
+            glib::ControlFlow::Break
         });
-        let len = photos.borrow().len();
-        let previous = current.checked_sub(1);
-        let next = current.checked_add(1).filter(|&index| index < len);
-        // Prefer the direction of travel, but warm *both* immediate neighbors.
-        // No folder-wide prefetch: at most two speculative viewer decodes.
-        let targets = if direction < 0 {
-            [previous, next]
-        } else {
-            [next, previous]
-        };
-        for target in targets.into_iter().flatten() {
-            prefetch_display_texture(&photos.borrow(), target, &root, zoom.get(), textures.clone());
-        }
-        glib::ControlFlow::Break
-    });
-    PREFETCH_SOURCE.with(|slot| {
-        slot.borrow_mut().replace(source);
-    });
+        PREFETCH_SOURCE.with(|slot| {
+            slot.borrow_mut().replace(source);
+        });
+    }
 }
 
 /// Decode a neighbor photo into the display cache without touching the visible
@@ -1124,40 +774,6 @@ fn prefetch_display_texture(
         textures.keep(lease.key.clone(), texture);
         lease.release();
     });
-}
-
-fn prepare_navigation_photo(
-    picture: &gtk::Picture,
-    photo: Option<&PhotoObject>,
-    root: &gtk::Overlay,
-    textures: &ViewerTextures,
-) -> (bool, bool) {
-    let Some(photo) = photo else {
-        return (false, false);
-    };
-
-    let (target_width, target_height, _, _, _, _) =
-        viewer_decode_target(root, photo.rotation(), false);
-    let key = ViewerRequestKey::new(photo, (target_width, target_height));
-    if let Some(texture) = textures.get(&key) {
-        set_fit_geometry_from_intrinsic(
-            picture,
-            photo,
-            root,
-            0.0,
-            texture.width(),
-            texture.height(),
-        );
-        picture.set_paintable(Some(&texture));
-
-        return (true, true);
-    }
-
-    // No blurry grid thumbnail in the full-size viewer. On a RAM cache miss,
-    // retain the previous full-resolution paintable until show_photo() has
-    // decoded the requested image. This applies to JPEG and RAW alike.
-    // The generation check in show_photo() prevents stale results appearing.
-    (false, false)
 }
 
 fn set_fit_geometry_from_intrinsic(

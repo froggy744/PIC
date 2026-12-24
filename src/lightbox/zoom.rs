@@ -155,30 +155,18 @@ impl ViewerPane {
             self.picture.set_can_shrink(true);
             self.tell_one_to_one(false);
         }
-        let fit = |zoom: f64| {
-            fit_picture(
-                &self.picture,
-                std::slice::from_ref(&photo),
-                0,
-                self.root.width(),
-                self.root.height(),
-                zoom,
-                source,
-            );
-        };
         if zoom == ViewerZoom::Fit {
             self.cancel_zoom_render();
-            restore_fit_texture(
-                &self.picture,
-                &photo,
-                &self.root,
-                &self.textures,
-            );
+            let restored =
+                restore_fit_texture(&self.picture, &photo, &self.root, &self.textures);
             // A fitted photo never overflows: GTK has nothing to scroll and
             // centres it, so there is no scroll position to write.
-            fit(0.0);
+            self.fit(&photo, 0.0, source);
+            if !restored {
+                self.decode_fit_again(&photo);
+            }
         } else {
-            fit(self.layout_zoom());
+            self.fit(&photo, self.layout_zoom(), source);
             // Publish the matching scroll ranges before GTK's queued layout:
             // the anchor is clamped to the range, and a range that changes
             // later re-centres the photo.
@@ -205,10 +193,23 @@ impl ViewerPane {
         }
     }
 
+    /// The Fit picture is no longer kept, for example after a resize.
+    fn decode_fit_again(&self, photo: &PhotoObject) {
+        let on_its_way = self.loading.get()
+            && self
+                .decode_cancel
+                .borrow()
+                .as_ref()
+                .is_some_and(|lease| !lease.key.is_native());
+        if photo.original_readable() && !photo.corrupt() && !on_its_way {
+            self.show_again(false);
+        }
+    }
+
     /// Turn 1:1 on. Fit stays on screen, at its size, until the native
-    /// pixels are there: at once when the pane still has them (true), else
-    /// the caller has them decoded. A photo that fits whole stays at Fit.
-    fn enter_native(&self) -> NativeZoom {
+    /// pixels are there: at once when the pane still has them. A photo that
+    /// fits whole stays at Fit.
+    fn enter_native(&self) {
         let fits = self.current_photo().is_some_and(|photo| {
             photo_fits_lightbox(
                 &photo,
@@ -220,7 +221,7 @@ impl ViewerPane {
         });
         if fits {
             self.tell_one_to_one(false);
-            return NativeZoom::PhotoFits;
+            return;
         }
         let anchor = capture_viewport_zoom_anchor(
             &self.picture,
@@ -239,61 +240,33 @@ impl ViewerPane {
             .current_photo()
             .and_then(|photo| self.textures.native(&photo).map(|texture| (photo, texture)));
         let Some((photo, texture)) = kept else {
-            return NativeZoom::NeedsPixels;
+            self.show_again(false);
+            return;
         };
         crate::photo_loading::set_active(&self.raw_loading_spinner, false);
         self.picture.set_paintable(Some(&texture));
-        fit_centered_picture(
-            &self.picture,
-            &self.picture_viewport,
-            std::slice::from_ref(&photo),
-            0,
-            self.root.width(),
-            self.root.height(),
-            -1.0,
-            "one-to-one",
-        );
+        self.fit(&photo, -1.0, "one-to-one");
         apply_viewport_zoom_anchor(&self.picture, &self.picture_viewport, anchor);
         self.pending_one_to_one_anchor.set(None);
         self.picture.queue_resize();
         self.picture_viewport.queue_resize();
-        NativeZoom::Shown
     }
 
-    /// Turn 1:1 off, always back to Fit. False when the Fit picture is gone
-    /// and has to be decoded again.
-    fn leave_native(&self) -> bool {
+    /// Turn 1:1 off, always back to Fit.
+    fn leave_native(&self) {
         crate::photo_loading::set_active(&self.raw_loading_spinner, false);
         self.reset_zoom();
         let Some(photo) = self.current_photo() else {
-            return true;
+            return;
         };
-        let restored = restore_fit_texture(
-            &self.picture,
-            &photo,
-            &self.root,
-            &self.textures,
-        );
-        fit_picture(
-            &self.picture,
-            std::slice::from_ref(&photo),
-            0,
-            self.root.width(),
-            self.root.height(),
-            0.0,
-            "one-to-one-off",
-        );
+        let restored = restore_fit_texture(&self.picture, &photo, &self.root, &self.textures);
+        self.fit(&photo, 0.0, "one-to-one-off");
         self.picture.queue_resize();
         self.picture_viewport.queue_resize();
-        restored
+        if !restored {
+            self.decode_fit_again(&photo);
+        }
     }
-}
-
-/// What became of a request for 1:1.
-enum NativeZoom {
-    PhotoFits,
-    Shown,
-    NeedsPixels,
 }
 
 /// The scale Fit has for `photo`, shown in `picture` over the whole of `root`.

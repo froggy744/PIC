@@ -2620,6 +2620,9 @@ pub fn build(
                 zoom.show_native(canvas_pointer.get());
                 queue_preview();
             } else {
+                if std::env::var_os("PICASA_TRACE").is_some() {
+                    eprintln!("PIC_EDIT_1TO1 state enabled=false action=fit");
+                }
                 zoom.show(Zoom::Fit);
             }
         })
@@ -2738,9 +2741,7 @@ pub fn build(
         reset_crop.connect_clicked(move |_| crop.uncrop());
     }
 
-    // Overlay canvas layer + Overlays panel. Built after the zoom actions so
-    // Ctrl+wheel on the layer can reuse the toolbar zoom closures, and after
-    // sync_controls so undo/redo can refresh the panel through the slot.
+    // Overlay canvas layer + Overlays panel.
     let redraw_overlay_canvas: Rc<dyn Fn()> = {
         let overlay_layer = overlay_layer.clone();
         let gpu_canvas = gpu_canvas.clone();
@@ -2883,10 +2884,15 @@ pub fn build(
         let session = session.clone();
         let preview_dimensions = preview_dimensions.clone();
         let select_layer = select_layer.clone();
+        let selected_text = selected_text.clone();
         Rc::new(move |(x, y)| {
             let point = (f64::from(x), f64::from(y));
             let hit = layer_at(&session.borrow().recipe, preview_dimensions.get(), point);
             if let Some(layer) = hit {
+                if let Layer::Text(index) = layer {
+                    // Coming from Draw it is a new selection.
+                    selected_text.set(Some(index));
+                }
                 select_layer(layer, false);
             }
             hit.is_some()
@@ -3949,7 +3955,11 @@ mod panel_tests {
             descendants(&self.editor.root)
                 .into_iter()
                 .filter_map(|widget| widget.downcast::<gtk::ToggleButton>().ok())
-                .find(|button| button.label().as_deref() == Some(label))
+                .find(|button| {
+                    // Draw's tools show an icon and are named by their tooltip.
+                    let name = button.label().or_else(|| button.tooltip_text());
+                    name.as_deref() == Some(label)
+                })
                 .unwrap()
         }
 
@@ -4052,7 +4062,19 @@ mod panel_tests {
         open.pump(200);
         assert_eq!(open.shown_size(), (600, 400));
         assert!(!open.tab("16:9").is_active(), "back to Free");
+
+        // Undo changes the photo's size under the zoom: the slider follows.
+        let told = Rc::new(Cell::new(f64::NAN));
+        editor.set_zoom_sync_handler({
+            let told = told.clone();
+            move |scale, _| told.set(scale)
+        });
+        editor.set_manual_zoom_scale(1.8);
+        told.set(f64::NAN);
         editor.undo_button().emit_clicked();
+        open.pump(200);
+        assert_eq!(open.shown_size(), (400, 400));
+        assert_eq!(told.get(), editor.current_manual_zoom_scale());
         editor.undo_button().emit_clicked();
         assert!(!editor.undo_button().is_sensitive(), "two steps in all");
     }
@@ -4088,6 +4110,55 @@ mod panel_tests {
         assert!(!open.editor.undo_button().is_sensitive(), "nothing to undo");
         (open.editor.escape_action_handle())();
         assert!(open.closed.get(), "with nothing left to cancel");
+    }
+
+    #[test]
+    #[ignore = "requires a display"]
+    fn escape_from_a_blank_drag_keeps_typed_text_and_draw_picks_one_text() {
+        let text = |y| TextLayerSpec {
+            y,
+            ..TextLayerSpec::new_default()
+        };
+        let recipe = EditRecipe {
+            text_layers: vec![text(0.3), text(0.7)],
+            ..EditRecipe::default()
+        };
+        let open = OpenEditor::new("two-texts", &recipe);
+        let selected = || {
+            descendants(&open.editor.root)
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::ListBoxRow>().ok())
+                .filter(|row| row.is_mapped() && row.is_selected())
+                .count()
+        };
+        open.editor.text_toggle_handle().set_active(true);
+        open.pump(200);
+        let (drag, at) = open.canvas_drag();
+        let ((x, y), (to_x, to_y)) = (at(0.03, 0.03), at(0.97, 0.97));
+        let entry = descendants(&open.editor.root)
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::TextView>().ok())
+            .find(|view| view.is_mapped())
+            .unwrap();
+        entry.buffer().set_text("Typed");
+        drag.emit_by_name::<()>("drag-begin", &[&x, &y]);
+        (open.editor.escape_action_handle())();
+        open.pump(900);
+        assert!(open.editor.undo_button().is_sensitive(), "the typing stays");
+
+        drag.emit_by_name::<()>("drag-begin", &[&x, &y]);
+        drag.emit_by_name::<()>("drag-update", &[&(to_x - x), &(to_y - y)]);
+        drag.emit_by_name::<()>("drag-end", &[&(to_x - x), &(to_y - y)]);
+        assert_eq!(selected(), 2, "the box took both");
+        open.editor.show_draw();
+        open.tab("Select").set_active(true);
+        open.pump(200);
+        let (drag, at) = open.canvas_drag();
+        let (x, y) = at(0.5, 0.3);
+        drag.emit_by_name::<()>("drag-begin", &[&x, &y]);
+        open.pump(200);
+        assert!(open.editor.text_toggle_handle().is_active());
+        assert_eq!(selected(), 1, "only the one clicked");
     }
 
     #[test]

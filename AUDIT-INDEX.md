@@ -194,7 +194,7 @@
 
 ### `src/edit/` - non-destructive editor (`mod.rs` style)
 
-`mod.rs` (15) declares `auto_develop`, `export_batch`, `export_benchmark` (debug-only), `filters`, `live_gpu`, `model`, `overlay_store`, `overlays`, `render`, `text_render` and `mod editor`; exports `EditRecipe` and `build_editor`. `editor.rs` **`include!`s** `preview`, `zoom`, `crop`, `controls`, `undo`, `export`, `panel_ui`, `overlays_ui`, `draw_ui`, `text_ui` (all become items of the `editor` module).
+`mod.rs` (15) declares `auto_develop`, `export_batch`, `export_benchmark` (debug-only), `filters`, `live_gpu`, `model`, `overlay_store`, `overlays`, `render`, `text_render` and `mod editor`; exports `EditRecipe` and `build_editor`. `editor.rs` **`include!`s** `preview`, `zoom`, `crop`, `controls`, `undo`, `export`, `panel_ui`, `layer_hit`, `overlays_ui`, `draw_ui`, `text_ui` and the Tools tab files (all become items of the `editor` module).
 
 | File | Lines | What it does |
 |---|---|---|
@@ -223,13 +223,13 @@
 | `controls.rs` | 426 | Tools and Filters controls (`Controls::sync`) and slider wiring. |
 | `export_benchmark.rs` | 658 | `PIC_EXPORT_BENCH_ALBUM` resize-method benchmark (debug builds). |
 | `preview.rs` | 574 | Preview base caching for the editor. |
-| `zoom.rs` | 730 | **Canvas zoom**: `Zoom` (Fit, a multiple of Fit, 1:1; pure, table tests) and `CanvasZoom`, the only owner of the editor's zoom: it lays the photo out and tells the 1:1 button and the zoom slider (`show`, `show_scale`, `show_native`, `step`, `photo_rect`). Display test `every_way_back_to_fit_tells_the_zoom_slider`. |
+| `zoom.rs` | 758 | **Canvas zoom**: `Zoom` (Fit, a multiple of Fit, 1:1; pure, table tests) and `CanvasZoom`, the only owner of the editor's zoom: it lays the photo out and tells the 1:1 button and the zoom slider (`show`, `show_scale`, `show_native`, `step`, `photo_rect`). Display test `every_way_back_to_fit_tells_the_zoom_slider`. |
 | `export_metadata.rs` | 257 | EXIF rebuild (orientation-normalised) for exports. |
 | `text_render.rs` | 246 | Pango text measurement/render for text layers. |
-| `crop.rs` | 450 | **Crop workspace** (`CropWorkspace`: `start`, `apply`, `cancel`, `uncrop`, shape), its frame on the canvas and the aspect presets. Display test `crop_again_starts_at_fit_and_escape_cancels_it`. |
-| `undo.rs` | 30 | History/undo button wiring. |
-| `edit_change.rs` | 270 | **Edit change**: what follows an edit. A caller reports the kind (`EditChange`) through `EditChanges`, which holds the session; `follow_up` (table test) decides which of controls, layers, history, canvas and preview follow. Panels register with `follow`; `close` on editor drop. |
-| `layer_hit.rs` | 125 | **Layer hit test** for Text, Overlays and Draw (`layer_at`, `drawing_at`), and `followed_index`, which keeps the same image selected when the list changes. Display test `a_dragged_text_moves_on_the_photo_and_escape_puts_it_back`. |
+| `crop.rs` | 448 | **Crop workspace** (`CropWorkspace`: `start`, `apply`, `cancel`, `uncrop`, shape), its frame on the canvas and the aspect presets. Display test `crop_again_starts_at_fit_and_escape_cancels_it`. |
+| `undo.rs` | 17 | History/undo button wiring. |
+| `edit_change.rs` | 249 | **Edit change**: what follows an edit. A caller reports the kind (`EditChange`) through `EditChanges`, which holds the session; `follow_up` (table test) decides which of controls, layers, history, canvas and preview follow. Panels register with `follow`; `close` on editor drop. |
+| `layer_hit.rs` | 116 | **Layer hit test** for Text, Overlays and Draw (`layer_at`, `drawing_at`), and `followed_index`, which keeps the same image selected when the list changes. Display test `a_dragged_text_moves_on_the_photo_and_escape_puts_it_back`. |
 | `continuous_edit.rs` | 348 | **Continuous edit**: a slider drag or typing burst is one Undo step (`ContinuousEdit`, pure, table tests) and `bind_scale`, its GTK adapter (press, physical release, cancel) used by every editor slider (Adjust, Text size/opacity, Overlay opacity, Draw width/opacity). |
 | `adjustments.rs` | 230 | **Adjustments**: the one list of Tools sliders (`ALL`: stored key, label, section, range, stage, GLSL uniform). Storage, neutral, the stages (`tone::before_mixer`, `display_stage`), the panel's sections and the GPU upload all follow it. A new slider: one entry, its `EditRecipe` field, and its maths in `render::apply_tone_scaled` and the `live_gpu` shader. |
 | `tone_curve.rs` | 330 | **Tone curves** (#307, pure): one shared and one each for red, green and blue (`ToneCurves`; a colour's curve runs before the shared one): points and their rules, monotone interpolation (`CurveNodes::eval`), stored form (`curve=`, `curver=`, `curveg=`, `curveb=` in the recipe) and the same formula as GLSL for `live_gpu`. Applied after Contrast, before B&W/Sepia. |

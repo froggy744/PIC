@@ -26,6 +26,8 @@ struct DrawGesture {
     additive_selection: bool,
     /// The button is down and the drag does something.
     active: bool,
+    /// The drag opened an action in the session.
+    edits: bool,
     /// The press opened another layer's tab, or Escape ended the drag: the
     /// rest of it must not draw, move or erase anything.
     over: bool,
@@ -920,6 +922,7 @@ fn build_draw_panel(
                             state.resizing =
                                 only_one && (p.0 - mx).abs() < 0.025 && (p.1 - my).abs() < 0.025;
                         }
+                        state.edits = true;
                         session.borrow_mut().begin_action();
                     }
                 } else {
@@ -955,6 +958,7 @@ fn build_draw_panel(
                     let mut erase_indices = erase_indices;
                     erase_indices.sort_unstable();
                     erase_indices.dedup();
+                    state.edits = true;
                     session.borrow_mut().begin_action();
                     session.borrow_mut().mutate_active(|r| {
                         for i in erase_indices.iter().rev() {
@@ -964,6 +968,7 @@ fn build_draw_panel(
                         }
                     });
                 } else {
+                    state.edits = true;
                     session.borrow_mut().begin_action();
                 }
             }
@@ -1182,11 +1187,11 @@ fn build_draw_panel(
             if !gesture.borrow().active {
                 return false;
             }
-            gesture.replace(DrawGesture {
+            let cancelled = gesture.replace(DrawGesture {
                 over: true,
                 ..Default::default()
             });
-            if changes.session().borrow_mut().cancel_action() {
+            if cancelled.edits && changes.session().borrow_mut().cancel_action() {
                 changes.report(EditChange::Layer);
             }
             layer.queue_draw();

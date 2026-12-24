@@ -57,7 +57,8 @@ fn drawing_at(recipe: &EditRecipe, point: (f32, f32)) -> Option<usize> {
 }
 
 /// Where the item at `index` went when a list of `old` became `new` by one
-/// insertion or removal (also Undo's). None when it was removed.
+/// insertion or removal (also Undo's). None when it was removed; of equal
+/// items, one that is left.
 fn followed_index(old: &[String], new: &[String], index: usize) -> Option<usize> {
     if index >= old.len() {
         // Chosen after the list grew.
@@ -67,10 +68,8 @@ fn followed_index(old: &[String], new: &[String], index: usize) -> Option<usize>
     if index < same_start {
         return Some(index);
     }
-    let rest = old.len().min(new.len()) - same_start;
     let same_end = (old.iter().rev())
         .zip(new.iter().rev())
-        .take(rest)
         .take_while(|(a, b)| a == b)
         .count();
     let from_end = old.len() - index;
@@ -92,6 +91,7 @@ mod layer_hit_tests {
             ("ab", "abc", 2, Some(2)), // the one just added
             ("ab", "a", 0, Some(0)),
             ("ab", "", 1, None),
+            ("xaa", "xa", 2, Some(1)), // one of two copies went: the other
         ] {
             assert_eq!(
                 followed_index(&list(old), &list(new), index),

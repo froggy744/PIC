@@ -867,11 +867,15 @@ fn configure_overlay_canvas(
     // gesture then does nothing.
     let layer = layer.clone();
     Rc::new(move || {
-        if drag_state.take().mode == OverlayDragMode::None {
+        let mode = drag_state.take().mode;
+        if mode == OverlayDragMode::None {
             return false;
         }
         marquee.set(None);
-        if session.borrow_mut().cancel_action() {
+        // Panning and the selection box edit nothing; an open action is then
+        // someone else's, such as typing.
+        let edits = matches!(mode, OverlayDragMode::Move | OverlayDragMode::Resize);
+        if edits && session.borrow_mut().cancel_action() {
             changes.report(EditChange::Layer);
             sync_overlays_panel();
             sync_text_panel();

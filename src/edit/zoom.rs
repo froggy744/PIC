@@ -548,6 +548,13 @@ impl CanvasZoom {
         };
         self.0.anchor.set(Some(anchor));
         self.0.zoom.set(Zoom::Native);
+        if std::env::var_os("PICASA_TRACE").is_some() {
+            eprintln!(
+                "PIC_EDIT_1TO1 state enabled=true anchor_cursor={} dims={:?}",
+                matches!(anchor, OneToOneAnchor::Cursor { .. }),
+                self.0.dimensions.get(),
+            );
+        }
         self.tell();
     }
 
@@ -624,6 +631,8 @@ impl CanvasZoom {
             }
         } else if old_dimensions != dimensions {
             self.lay_out();
+            // Fit is another scale now, and so is a multiple of it.
+            self.tell();
         }
     }
 

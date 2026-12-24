@@ -13,12 +13,6 @@ enum OverlayDragMode {
     SelectText,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LayerSelection {
-    Image(usize),
-    Text(usize),
-}
-
 #[derive(Clone, Copy, Debug)]
 struct OverlayDragState {
     mode: OverlayDragMode,
@@ -26,7 +20,7 @@ struct OverlayDragState {
     start_norm: (f64, f64),
     /// Layer rectangle at drag begin, in normalized photo coordinates.
     start_rect: super::model::NormRect,
-    layer: LayerSelection,
+    layer: Layer,
     /// Text layer font size (photo-height fraction) at drag begin.
     start_size: f32,
     anchor: super::model::OverlayAnchor,
@@ -45,7 +39,7 @@ impl Default for OverlayDragState {
                 width: 0.0,
                 height: 0.0,
             },
-            layer: LayerSelection::Image(0),
+            layer: Layer::Image(0),
             start_size: 0.0,
             anchor: super::model::OverlayAnchor::Center,
             pan_origin_h: 0.0,
@@ -76,6 +70,12 @@ fn overlay_display_rect(
     let pad_x = ((viewport.0 - content_w) * 0.5).max(0.0);
     let pad_y = ((viewport.1 - content_h) * 0.5).max(0.0);
     (pad_x - scroll.0, pad_y - scroll.1, content_w, content_h)
+}
+
+/// The photo point under a point of the layer, outside the photo as well.
+fn photo_point(display: (f64, f64, f64, f64), px: f64, py: f64) -> (f64, f64) {
+    let (x, y, w, h) = display;
+    ((px - x) / w.max(1.0), (py - y) / h.max(1.0))
 }
 
 fn screen_to_normalized(display: (f64, f64, f64, f64), px: f64, py: f64) -> (f64, f64) {
@@ -257,23 +257,6 @@ fn asset_aspect(overlay: &OverlaySpec) -> Option<f32> {
     Some(image.width() as f32 / image.height() as f32)
 }
 
-fn overlay_screen_rect(
-    display: (f64, f64, f64, f64),
-    photo_w: f32,
-    photo_h: f32,
-    overlay: &OverlaySpec,
-) -> Option<(f64, f64, f64, f64)> {
-    let aspect = asset_aspect(overlay)?;
-    let rect = overlay.rect(photo_w, photo_h, aspect);
-    let (x, y, w, h) = display;
-    Some((
-        x + rect.left as f64 * w,
-        y + rect.top as f64 * h,
-        rect.width as f64 * w,
-        rect.height as f64 * h,
-    ))
-}
-
 fn overlay_norm_rect(
     overlay: &OverlaySpec,
     photo_w: f32,
@@ -353,22 +336,6 @@ fn text_norm_rect(
     super::text_render::text_rect(layer, photo_w as f64, photo_h as f64)
 }
 
-fn text_screen_rect(
-    display: (f64, f64, f64, f64),
-    photo_w: f32,
-    photo_h: f32,
-    layer: &super::model::TextLayerSpec,
-) -> Option<(f64, f64, f64, f64)> {
-    let rect = text_norm_rect(layer, photo_w, photo_h)?;
-    let (x, y, w, h) = display;
-    Some((
-        x + rect.left as f64 * w,
-        y + rect.top as f64 * h,
-        rect.width as f64 * w,
-        rect.height as f64 * h,
-    ))
-}
-
 fn draw_selection_chrome(
     context: &gtk::cairo::Context,
     display: (f64, f64, f64, f64),
@@ -424,9 +391,9 @@ fn configure_overlay_canvas(
     text_toggle: gtk::ToggleButton,
     sync_overlays_panel: Rc<dyn Fn()>,
     sync_text_panel: Rc<dyn Fn()>,
-    update_canvas_input: Rc<dyn Fn()>,
+    select_layer: Rc<dyn Fn(Layer, bool)>,
     select_drawing: Rc<dyn Fn(usize)>,
-) {
+) -> Rc<dyn Fn() -> bool> {
     let session = changes.session().clone();
     layer.set_hexpand(true);
     layer.set_vexpand(true);
@@ -443,12 +410,9 @@ fn configure_overlay_canvas(
     // appear immediately, while GestureDrag continues to own movement.
     {
         let layer_for_click = layer.clone();
-        let selected_text = selected_text.clone();
         let preview_dimensions = preview_dimensions.clone();
         let session = session.clone();
-        let text_toggle = text_toggle.clone();
-        let sync_text_panel = sync_text_panel.clone();
-        let update_canvas_input = update_canvas_input.clone();
+        let select_layer = select_layer.clone();
         let zoom = zoom.clone();
         let click = gtk::GestureClick::new();
         click.set_button(1);
@@ -457,32 +421,13 @@ fn configure_overlay_canvas(
             let widget_width = layer_for_click.width().max(1) as f64;
             let widget_height = layer_for_click.height().max(1) as f64;
             let display = zoom.photo_rect(widget_width, widget_height);
-            let (photo_w, photo_h) = preview_dimensions.get();
-            let (photo_w, photo_h) = (photo_w.max(1) as f32, photo_h.max(1) as f32);
-            let recipe = session.borrow();
-            let text_hit =
-                recipe
-                    .recipe
-                    .text_layers
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find_map(|(index, text)| {
-                        if !text.visible {
-                            return None;
-                        }
-                        let (left, top, width, height) =
-                            text_screen_rect(display, photo_w, photo_h, text)?;
-                        (x >= left && x <= left + width && y >= top && y <= top + height)
-                            .then_some(index)
-                    });
-            drop(recipe);
-            if let Some(index) = text_hit {
-                selected_text.pick(index, additive(gesture.current_event_state()));
-                text_toggle.set_active(true);
-                sync_text_panel();
-                update_canvas_input();
-                layer_for_click.queue_draw();
+            let hit = layer_at(
+                &session.borrow().recipe,
+                preview_dimensions.get(),
+                photo_point(display, x, y),
+            );
+            if let Some(text @ Layer::Text(_)) = hit {
+                select_layer(text, additive(gesture.current_event_state()));
             }
         });
         layer.add_controller(click);
@@ -627,9 +572,7 @@ fn configure_overlay_canvas(
         let picture_scroll = picture_scroll.clone();
         let drag_state = drag_state.clone();
         let zoom = zoom.clone();
-        let sync_overlays_panel = sync_overlays_panel.clone();
-        let sync_text_panel = sync_text_panel.clone();
-        let update_canvas_input = update_canvas_input.clone();
+        let select_layer = select_layer.clone();
         let overlays_toggle = overlays_toggle.clone();
         let text_toggle = text_toggle.clone();
         let layer = layer.clone();
@@ -641,182 +584,66 @@ fn configure_overlay_canvas(
             let hadj = picture_scroll.hadjustment().value();
             let vadj = picture_scroll.vadjustment().value();
             let display = zoom.photo_rect(widget_width, widget_height);
-            let (photo_w_f, photo_h_f) = preview_dimensions.get();
-            let (photo_w, photo_h) = (photo_w_f.max(1) as f32, photo_h_f.max(1) as f32);
             let start_norm = screen_to_normalized(display, start_x, start_y);
 
-            let recipe = session.borrow();
-            let overlays = &recipe.recipe.overlays;
-            let texts = &recipe.recipe.text_layers;
-            let selected_index = selected.get();
-            let selected_text_index = selected_text.get();
-
-            // Prefer the resize handle of the selected text layer while the
-            // Text tab owns the canvas.
-            if text_toggle.is_active() && !selected_text.multiple() && !extend {
-                if let Some(index) = selected_text_index {
-                    if let Some(text) = texts.get(index).filter(|text| text.visible) {
-                        if let Some(rect) = text_norm_rect(text, photo_w, photo_h) {
-                            if hits_resize_handle(
-                                display,
-                                rect,
-                                start_x,
-                                start_y,
-                                OVERLAY_HANDLE_RADIUS,
-                                text.anchor,
-                            ) {
-                                let anchor = text.anchor;
-                                let start_size = text.size;
-                                drop(recipe);
-                                drag_state.replace(OverlayDragState {
-                                    mode: OverlayDragMode::Resize,
-                                    start_norm,
-                                    start_rect: rect,
-                                    layer: LayerSelection::Text(index),
-                                    start_size,
-                                    anchor,
-                                    pan_origin_h: 0.0,
-                                    pan_origin_v: 0.0,
-                                });
-                                session.borrow_mut().begin_action();
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Next: the resize handle of the selected image overlay while the
-            // Overlays tab owns the canvas.
-            if overlays_toggle.is_active() {
-                if let Some(index) = selected_index {
-                    if let Some(overlay) = overlays.get(index).filter(|overlay| overlay.visible) {
-                        if let Some(rect) = overlay_norm_rect(overlay, photo_w, photo_h) {
-                            if hits_resize_handle(
-                                display,
-                                rect,
-                                start_x,
-                                start_y,
-                                OVERLAY_HANDLE_RADIUS,
-                                overlay.anchor,
-                            ) {
-                                let anchor = overlay.anchor;
-                                drop(recipe);
-                                drag_state.replace(OverlayDragState {
-                                    mode: OverlayDragMode::Resize,
-                                    start_norm,
-                                    start_rect: rect,
-                                    layer: LayerSelection::Image(index),
-                                    start_size: 0.0,
-                                    anchor,
-                                    pan_origin_h: 0.0,
-                                    pan_origin_v: 0.0,
-                                });
-                                session.borrow_mut().begin_action();
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Hit-test topmost text first, then topmost image overlay.
-            let mut text_hit: Option<usize> = None;
-            for (index, text) in texts.iter().enumerate().rev() {
-                if !text.visible {
-                    continue;
-                }
-                let Some((x, y, w, h)) = text_screen_rect(display, photo_w, photo_h, text) else {
-                    continue;
-                };
-                if start_x >= x && start_x <= x + w && start_y >= y && start_y <= y + h {
-                    text_hit = Some(index);
-                    break;
-                }
-            }
-            let mut hit: Option<usize> = None;
-            for (index, overlay) in overlays.iter().enumerate().rev() {
-                if !overlay.visible {
-                    continue;
-                }
-                let Some((x, y, w, h)) = overlay_screen_rect(display, photo_w, photo_h, overlay)
-                else {
-                    continue;
-                };
-                if start_x >= x && start_x <= x + w && start_y >= y && start_y <= y + h {
-                    hit = Some(index);
-                    break;
-                }
-            }
-            drop(recipe);
-
-            match text_hit {
-                Some(index) => {
-                    selected_text.pick(index, extend);
-                    text_toggle.set_active(true);
-                    let (start_rect, anchor, start_size) = {
-                        let recipe = session.borrow();
-                        let text = recipe.recipe.text_layers.get(index);
-                        let rect = text
-                            .and_then(|text| text_norm_rect(text, photo_w, photo_h))
-                            .unwrap_or_default_for_test();
-                        (
-                            rect,
-                            text.map(|text| text.anchor)
-                                .unwrap_or(OverlayAnchor::Center),
-                            text.map(|text| text.size).unwrap_or(0.0),
-                        )
+            let begin = |mode, target: Layer| {
+                let (start_rect, anchor, start_size) = {
+                    let session = session.borrow();
+                    let recipe = &session.recipe;
+                    let size = match target {
+                        Layer::Text(index) => recipe.text_layers.get(index).map(|text| text.size),
+                        Layer::Image(_) => None,
                     };
-                    drag_state.replace(OverlayDragState {
-                        mode: OverlayDragMode::Move,
-                        start_norm,
-                        start_rect,
-                        layer: LayerSelection::Text(index),
-                        start_size,
-                        anchor,
-                        pan_origin_h: 0.0,
-                        pan_origin_v: 0.0,
-                    });
-                    session.borrow_mut().begin_action();
-                    sync_text_panel();
-                    update_canvas_input();
-                    layer.queue_draw();
-                    return;
-                }
-                None => {}
+                    let rect = target.rect(recipe, preview_dimensions.get());
+                    (
+                        rect.unwrap_or_default_for_test(),
+                        target.anchor(recipe),
+                        size.unwrap_or(0.0),
+                    )
+                };
+                drag_state.replace(OverlayDragState {
+                    mode,
+                    start_norm,
+                    start_rect,
+                    layer: target,
+                    start_size,
+                    anchor,
+                    ..Default::default()
+                });
+                session.borrow_mut().begin_action();
+            };
+
+            // The open tab's selected layer owns its resize handle, also
+            // where another layer lies over it.
+            let resizable = if text_toggle.is_active() && !selected_text.multiple() && !extend {
+                selected_text.get().map(Layer::Text)
+            } else if overlays_toggle.is_active() {
+                selected.get().map(Layer::Image)
+            } else {
+                None
+            };
+            let on_handle = resizable.filter(|target| {
+                let session = session.borrow();
+                let rect = target.rect(&session.recipe, preview_dimensions.get());
+                rect.is_some_and(|rect| {
+                    let anchor = target.anchor(&session.recipe);
+                    hits_resize_handle(display, rect, start_x, start_y, OVERLAY_HANDLE_RADIUS, anchor)
+                })
+            });
+            if let Some(target) = on_handle {
+                begin(OverlayDragMode::Resize, target);
+                return;
             }
 
+            let hit = layer_at(
+                &session.borrow().recipe,
+                preview_dimensions.get(),
+                photo_point(display, start_x, start_y),
+            );
             match hit {
-                Some(index) => {
-                    selected.set(Some(index));
-                    overlays_toggle.set_active(true);
-                    let (start_rect, anchor) = {
-                        let recipe = session.borrow();
-                        let overlay = recipe.recipe.overlays.get(index);
-                        let rect = overlay
-                            .and_then(|overlay| overlay_norm_rect(overlay, photo_w, photo_h))
-                            .unwrap_or_default_for_test();
-                        (
-                            rect,
-                            overlay
-                                .map(|overlay| overlay.anchor)
-                                .unwrap_or(OverlayAnchor::Center),
-                        )
-                    };
-                    drag_state.replace(OverlayDragState {
-                        mode: OverlayDragMode::Move,
-                        start_norm,
-                        start_rect,
-                        layer: LayerSelection::Image(index),
-                        start_size: 0.0,
-                        anchor,
-                        pan_origin_h: 0.0,
-                        pan_origin_v: 0.0,
-                    });
-                    session.borrow_mut().begin_action();
-                    sync_overlays_panel();
-                    update_canvas_input();
-                    layer.queue_draw();
+                Some(target) => {
+                    select_layer(target, extend);
+                    begin(OverlayDragMode::Move, target);
                 }
                 None => {
                     // Last: a drawing under the pointer opens the Draw tab
@@ -829,17 +656,7 @@ fn configure_overlay_canvas(
                         && start_y <= dy + dh;
                     let point = (start_norm.0 as f32, start_norm.1 as f32);
                     let drawing_hit = inside_photo
-                        .then(|| {
-                            session
-                                .borrow()
-                                .recipe
-                                .drawings
-                                .iter()
-                                .enumerate()
-                                .rev()
-                                .find(|(_, drawing)| annotation_hit(drawing, point, 0, 0))
-                                .map(|(index, _)| index)
-                        })
+                        .then(|| drawing_at(&session.borrow().recipe, point))
                         .flatten();
                     if let Some(index) = drawing_hit {
                         drag_state.replace(OverlayDragState::default());
@@ -866,7 +683,7 @@ fn configure_overlay_canvas(
                             width: 0.0,
                             height: 0.0,
                         },
-                        layer: LayerSelection::Image(0),
+                        layer: Layer::Image(0),
                         start_size: 0.0,
                         anchor: OverlayAnchor::Center,
                         pan_origin_h: hadj,
@@ -887,6 +704,7 @@ fn configure_overlay_canvas(
         let layer_for_update = layer.clone();
         let marquee = marquee.clone();
         let selected_text = selected_text.clone();
+        let changes = changes.clone();
         drag.connect_drag_update(move |_, dx, dy| {
             let state = *drag_state.borrow();
             match state.mode {
@@ -923,7 +741,7 @@ fn configure_overlay_canvas(
                     let (photo_w, photo_h) = (photo_w_f.max(1) as f32, photo_h_f.max(1) as f32);
                     let mut session = session.borrow_mut();
                     match state.layer {
-                        LayerSelection::Image(index) => {
+                        Layer::Image(index) => {
                             let aspect = session
                                 .recipe
                                 .overlays
@@ -949,7 +767,7 @@ fn configure_overlay_canvas(
                                 overlay.set_rect(rect, photo_w, photo_h, aspect);
                             });
                         }
-                        LayerSelection::Text(index) => {
+                        Layer::Text(index) => {
                             session.mutate_active(|recipe| {
                                 let Some(text) = recipe.text_layers.get_mut(index) else {
                                     return;
@@ -999,13 +817,15 @@ fn configure_overlay_canvas(
                         }
                     }
                     drop(session);
-                    layer.queue_draw();
+                    // The GPU canvas draws the layers: it must follow too.
+                    changes.report(EditChange::LayerView);
                 }
             }
         });
     }
 
     {
+        let marquee = marquee.clone();
         let session = session.clone();
         let drag_state = drag_state.clone();
         let changes = changes.clone();
@@ -1031,8 +851,8 @@ fn configure_overlay_canvas(
                 session.borrow_mut().end_action();
                 changes.report(EditChange::Layer);
                 match state.layer {
-                    LayerSelection::Image(_) => sync_overlays_panel(),
-                    LayerSelection::Text(_) => sync_text_panel(),
+                    Layer::Image(_) => sync_overlays_panel(),
+                    Layer::Text(_) => sync_text_panel(),
                 }
                 layer.queue_draw();
             }
@@ -1042,6 +862,23 @@ fn configure_overlay_canvas(
     layer.add_controller(drag);
 
     scroll_photo_on_wheel(layer, &picture_scroll);
+
+    // Escape: the layers as they were before the drag. The rest of the
+    // gesture then does nothing.
+    let layer = layer.clone();
+    Rc::new(move || {
+        if drag_state.take().mode == OverlayDragMode::None {
+            return false;
+        }
+        marquee.set(None);
+        if session.borrow_mut().cancel_action() {
+            changes.report(EditChange::Layer);
+            sync_overlays_panel();
+            sync_text_panel();
+        }
+        layer.queue_draw();
+        true
+    })
 }
 
 /// The wheel over a layer that covers the photo scrolls the photo, sideways
@@ -1153,7 +990,6 @@ fn build_overlays_panel(
     let sync_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let delete_overlay: Rc<dyn Fn(usize)> = {
         let session = session.clone();
-        let selected = selected.clone();
         let changes = changes.clone();
         let sync_slot = sync_slot.clone();
         Rc::new(move |index| {
@@ -1161,11 +997,6 @@ fn build_overlays_panel(
                 if index < recipe.overlays.len() {
                     recipe.overlays.remove(index);
                 }
-            });
-            selected.set(match selected.get() {
-                Some(current) if current == index => None,
-                Some(current) if current > index => Some(current - 1),
-                other => other,
             });
             changes.report(EditChange::Layer);
             // Rebuild the rows after this click handler returns, since the
@@ -1195,13 +1026,20 @@ fn build_overlays_panel(
         let preview_dimensions = preview_dimensions.clone();
         let update_canvas_input = update_canvas_input.clone();
         let refresh_missing_overlay_warning = refresh_missing_overlay_warning.clone();
+        let listed = RefCell::new(Vec::new());
         let changes = changes.clone();
         Rc::new(move || {
             syncing.set(true);
             let overlays = session.borrow().recipe.overlays.clone();
-            if selected.get().is_some_and(|index| index >= overlays.len()) {
-                selected.set(if overlays.is_empty() { None } else { Some(0) });
-            }
+            // The list may have changed under the selection (Undo, a row's
+            // trash button): it stays on the same image.
+            let assets: Vec<_> = overlays.iter().map(|image| image.asset.clone()).collect();
+            let before = listed.replace(assets.clone());
+            selected.set(
+                selected
+                    .get()
+                    .and_then(|index| followed_index(&before, &assets, index)),
+            );
             if selected.get().is_none() && !overlays.is_empty() {
                 selected.set(Some(0));
             }
@@ -1904,7 +1742,7 @@ mod overlay_geometry_tests {
     fn drag_mode_defaults_are_inert() {
         let state = OverlayDragState::default();
         assert_eq!(state.mode, OverlayDragMode::None);
-        assert_eq!(state.layer, LayerSelection::Image(0));
+        assert_eq!(state.layer, Layer::Image(0));
         assert_eq!(state.start_size, 0.0);
     }
 }

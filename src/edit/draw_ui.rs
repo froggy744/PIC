@@ -24,9 +24,11 @@ struct DrawGesture {
     resizing: bool,
     selecting_box: bool,
     additive_selection: bool,
-    /// The press selected a text or overlay layer and opened its tab; the
-    /// rest of this drag must not draw, move or erase anything.
-    handed_off: bool,
+    /// The button is down and the drag does something.
+    active: bool,
+    /// The press opened another layer's tab, or Escape ended the drag: the
+    /// rest of it must not draw, move or erase anything.
+    over: bool,
 }
 
 /// Data key holding the SVG resource a Draw tool icon shows (None for the
@@ -137,6 +139,17 @@ fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
     button
 }
 
+/// What the editor drives in the Draw tab.
+struct DrawPanel {
+    /// The tab was opened or left.
+    update: Rc<dyn Fn()>,
+    /// Open the tab with this drawing selected.
+    select_drawing: Rc<dyn Fn(usize)>,
+    layer_keys: Rc<dyn Fn(LayerKey)>,
+    /// Drop the stroke or drag under way; false when there is none.
+    cancel_gesture: Rc<dyn Fn() -> bool>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_draw_panel(
     parent: &gtk::Box,
@@ -147,7 +160,7 @@ fn build_draw_panel(
     picture_scroll: gtk::ScrolledWindow,
     draw_toggle: gtk::ToggleButton,
     select_other_layer: Rc<dyn Fn((f32, f32)) -> bool>,
-) -> (Rc<dyn Fn()>, Rc<dyn Fn(usize)>, Rc<dyn Fn(LayerKey)>) {
+) -> DrawPanel {
     use super::model::DrawAnnotation;
     let session = changes.session().clone();
     let tools = Rc::new(Cell::new(DrawTool::Pen));
@@ -822,7 +835,6 @@ fn build_draw_panel(
         let selected = selected.clone();
         let layer = layer.clone();
         let display = display.clone();
-        let preview_dimensions = preview_dimensions.clone();
         let style_sync = style_sync.clone();
         let width = width.clone();
         let opacity = opacity.clone();
@@ -833,7 +845,6 @@ fn build_draw_panel(
         let corners = corners.clone();
         drag.connect_drag_begin(move |g, x, y| {
             let d = display(layer.width() as f64, layer.height() as f64);
-            let (pw, ph) = preview_dimensions.get();
             let (nx, ny) = screen_to_normalized(d, x, y);
             let p = (nx as f32, ny as f32);
             let tool = tools.get();
@@ -842,6 +853,7 @@ fn build_draw_panel(
             let mut state = DrawGesture {
                 start: p,
                 current: p,
+                active: true,
                 points: vec![p],
                 additive_selection: g.current_event_state().intersects(
                     gtk::gdk::ModifierType::SHIFT_MASK | gtk::gdk::ModifierType::CONTROL_MASK,
@@ -849,16 +861,7 @@ fn build_draw_panel(
                 ..Default::default()
             };
             if tool == DrawTool::Select {
-                let recipe = session.borrow();
-                let hit = recipe
-                    .recipe
-                    .drawings
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find(|(_, a)| annotation_hit(a, p, pw, ph))
-                    .map(|(i, _)| i);
-                drop(recipe);
+                let hit = drawing_at(&session.borrow().recipe, p);
                 if let Some(i) = hit {
                     let mut indices = selected_many.borrow_mut();
                     if state.additive_selection {
@@ -926,7 +929,7 @@ fn build_draw_panel(
                     let inside_photo = x >= dx && x <= dx + dw && y >= dy && y <= dy + dh;
                     if !state.additive_selection && inside_photo && select_other_layer(p) {
                         gesture.replace(DrawGesture {
-                            handed_off: true,
+                            over: true,
                             ..Default::default()
                         });
                         layer.queue_draw();
@@ -942,16 +945,7 @@ fn build_draw_panel(
                 selected.set(None);
                 let old_selection = selected_many.borrow().clone();
                 selected_many.borrow_mut().clear();
-                let recipe = session.borrow();
-                let hit = recipe
-                    .recipe
-                    .drawings
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find(|(_, a)| annotation_hit(a, p, pw, ph))
-                    .map(|(i, _)| i);
-                drop(recipe);
+                let hit = drawing_at(&session.borrow().recipe, p);
                 let erase_indices = if hit.is_some_and(|i| old_selection.contains(&i)) {
                     old_selection
                 } else {
@@ -982,14 +976,12 @@ fn build_draw_panel(
         let tools = tools.clone();
         let layer = layer.clone();
         let display = display.clone();
-        let preview_dimensions = preview_dimensions.clone();
         let session = session.clone();
         drag.connect_drag_update(move |g, dx, dy| {
-            if gesture.borrow().handed_off {
+            if gesture.borrow().over {
                 return;
             }
             let d = display(layer.width() as f64, layer.height() as f64);
-            let (pw, ph) = preview_dimensions.get();
             let (nx, ny) = screen_to_normalized(
                 d,
                 gesture.borrow().start.0 as f64 * d.2 + d.0 + dx,
@@ -1051,15 +1043,7 @@ fn build_draw_panel(
                 }
                 DrawTool::Eraser => {
                     let p = s.current;
-                    let hit = session
-                        .borrow()
-                        .recipe
-                        .drawings
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .find(|(_, a)| annotation_hit(a, p, pw, ph))
-                        .map(|(i, _)| i);
+                    let hit = drawing_at(&session.borrow().recipe, p);
                     if let Some(i) = hit {
                         session.borrow_mut().mutate_active(|r| {
                             if i < r.drawings.len() {
@@ -1087,7 +1071,7 @@ fn build_draw_panel(
         let arrowheads = arrowheads.clone();
         let fill = fill.clone();
         drag.connect_drag_end(move |_, _, _| {
-            if gesture.borrow().handed_off {
+            if gesture.borrow().over {
                 gesture.replace(DrawGesture::default());
                 return;
             }
@@ -1176,25 +1160,13 @@ fn build_draw_panel(
         layer.add_controller(right_click);
     }
     {
-        let gesture = gesture.clone();
-        let session = session.clone();
-        let changes = changes.clone();
         let layer = layer.clone();
         let key = gtk::EventControllerKey::new();
-        let layer_for_key = layer.clone();
         let draw_toggle_for_key = draw_toggle.clone();
         let delete_selected = delete_selected.clone();
         key.connect_key_pressed(move |_, key, _, _| {
             if key == gtk::gdk::Key::BackSpace && draw_toggle_for_key.is_active() {
                 delete_selected();
-                glib::Propagation::Stop
-            } else if key == gtk::gdk::Key::Escape {
-                if session.borrow().action_active() {
-                    session.borrow_mut().undo();
-                    changes.report(EditChange::Layer);
-                }
-                gesture.replace(DrawGesture::default());
-                layer_for_key.queue_draw();
                 glib::Propagation::Stop
             } else {
                 glib::Propagation::Proceed
@@ -1202,6 +1174,25 @@ fn build_draw_panel(
         });
         layer.add_controller(key);
     }
+    let cancel_gesture: Rc<dyn Fn() -> bool> = {
+        let gesture = gesture.clone();
+        let changes = changes.clone();
+        let layer = layer.clone();
+        Rc::new(move || {
+            if !gesture.borrow().active {
+                return false;
+            }
+            gesture.replace(DrawGesture {
+                over: true,
+                ..Default::default()
+            });
+            if changes.session().borrow_mut().cancel_action() {
+                changes.report(EditChange::Layer);
+            }
+            layer.queue_draw();
+            true
+        })
+    };
     // Ctrl+C / Ctrl+X / Ctrl+V / Delete from the editor's layer keys. A paste
     // adds the copies on top as one Undo step and leaves them selected, ready
     // to move.
@@ -1322,7 +1313,12 @@ fn build_draw_panel(
         }
         layer_for_update.queue_draw();
     });
-    (update, select_drawing, layer_keys)
+    DrawPanel {
+        update,
+        select_drawing,
+        layer_keys,
+        cancel_gesture,
+    }
 }
 
 /// Scale factors for dragging a shape's bottom-right corner by `offset`
@@ -1676,7 +1672,11 @@ mod draw_ui_tests {
         let changes = EditChanges::new(EditSession::new(EditRecipe::default()), |_| false);
         let session = changes.session().clone();
         let dimensions = Rc::new(Cell::new((100, 100)));
-        let (_, select_drawing, layer_keys) = build_draw_panel(
+        let DrawPanel {
+            select_drawing,
+            layer_keys,
+            ..
+        } = build_draw_panel(
             &parent,
             &gtk::DrawingArea::new(),
             changes.clone(),
@@ -1930,7 +1930,7 @@ fn draw_selection_box(
     }
     cr.restore().ok();
 }
-fn annotation_hit(item: &super::model::DrawAnnotation, p: (f32, f32), _: i32, _: i32) -> bool {
+fn annotation_hit(item: &super::model::DrawAnnotation, p: (f32, f32)) -> bool {
     if item.points.len() < 2 {
         return false;
     }

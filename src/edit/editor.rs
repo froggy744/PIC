@@ -251,6 +251,7 @@ include!("white_balance_ui.rs");
 include!("undo.rs");
 include!("export.rs");
 include!("panel_ui.rs");
+include!("layer_hit.rs");
 include!("overlays_ui.rs");
 include!("draw_ui.rs");
 include!("text_ui.rs");
@@ -2661,14 +2662,18 @@ pub fn build(
         })
     };
 
-    let cancel_crop: Rc<dyn Fn()> = {
+    let cancel_crop: Rc<dyn Fn() -> bool> = {
         let crop_overlay = crop_overlay.clone();
         let pending_crop = pending_crop.clone();
         let tools_toggle = tools_toggle.clone();
         Rc::new(move || {
+            if !crop_overlay.is_visible() {
+                return false;
+            }
             pending_crop.replace(CropRect::default());
             crop_overlay.set_visible(false);
             tools_toggle.set_active(true);
+            true
         })
     };
 
@@ -2707,22 +2712,6 @@ pub fn build(
                 }
             });
             dialog.present(Some(&parent));
-        })
-    };
-
-    let escape_action: Rc<dyn Fn()> = {
-        let crop_overlay = crop_overlay.clone();
-        let cancel_crop = cancel_crop.clone();
-        let request_close = request_close.clone();
-        let canvas_pick = canvas_pick.clone();
-        Rc::new(move || {
-            if canvas_pick.stop() {
-                // Escape leaves the picker first.
-            } else if crop_overlay.is_visible() {
-                cancel_crop();
-            } else {
-                request_close();
-            }
         })
     };
 
@@ -2923,30 +2912,6 @@ pub fn build(
         });
     }
 
-    {
-        let apply_crop = apply_crop.clone();
-        let crop_overlay = crop_overlay.clone();
-        let escape_action = escape_action.clone();
-        let draw_toggle = draw_toggle.clone();
-        let key = gtk::EventControllerKey::new();
-        key.set_propagation_phase(gtk::PropagationPhase::Capture);
-        key.connect_key_pressed(move |_, key, _, _| match key {
-            gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter if crop_overlay.is_visible() => {
-                apply_crop();
-                glib::Propagation::Stop
-            }
-            gtk::gdk::Key::Escape => {
-                if draw_toggle.is_active() {
-                    return glib::Propagation::Proceed;
-                }
-                escape_action();
-                glib::Propagation::Stop
-            }
-            _ => glib::Propagation::Proceed,
-        });
-        root.add_controller(key);
-    }
-
     configure_crop_overlay(
         &crop_overlay,
         pending_crop.clone(),
@@ -3068,12 +3033,9 @@ pub fn build(
         preview_dimensions.clone(),
     );
 
-    // From Draw's Select tool: pick the topmost text, then image overlay,
-    // under a photo-normalised point and open its tab, like the overlay
-    // canvas does from Text and Overlays.
-    let select_other_layer: Rc<dyn Fn((f32, f32)) -> bool> = {
-        let session = session.clone();
-        let preview_dimensions = preview_dimensions.clone();
+    // A text or image picked on the canvas opens its tab; `true` adds a text
+    // to the selection.
+    let select_layer: Rc<dyn Fn(Layer, bool)> = {
         let selected_text = selected_text.clone();
         let selected_overlay = selected_overlay.clone();
         let text_toggle = text_toggle.clone();
@@ -3081,58 +3043,43 @@ pub fn build(
         let sync_text_panel = sync_text_panel.clone();
         let sync_overlays_panel = sync_overlays_panel.clone();
         let update_canvas_input = update_canvas_input.clone();
-        let redraw_overlay_canvas = redraw_overlay_canvas.clone();
-        Rc::new(move |(x, y)| {
-            let (photo_w, photo_h) = preview_dimensions.get();
-            let (photo_w, photo_h) = (photo_w.max(1) as f32, photo_h.max(1) as f32);
-            let contains = |rect: super::model::NormRect| {
-                x >= rect.left
-                    && x <= rect.left + rect.width
-                    && y >= rect.top
-                    && y <= rect.top + rect.height
-            };
-            let (text_hit, overlay_hit) = {
-                let recipe = session.borrow();
-                let text_hit = recipe
-                    .recipe
-                    .text_layers
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .filter(|(_, text)| text.visible)
-                    .find(|(_, text)| text_norm_rect(text, photo_w, photo_h).is_some_and(contains))
-                    .map(|(index, _)| index);
-                let overlay_hit = recipe
-                    .recipe
-                    .overlays
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .filter(|(_, overlay)| overlay.visible)
-                    .find(|(_, overlay)| {
-                        overlay_norm_rect(overlay, photo_w, photo_h).is_some_and(contains)
-                    })
-                    .map(|(index, _)| index);
-                (text_hit, overlay_hit)
-            };
-            if let Some(index) = text_hit {
-                selected_text.set(Some(index));
-                text_toggle.set_active(true);
-                sync_text_panel();
-            } else if let Some(index) = overlay_hit {
-                selected_overlay.set(Some(index));
-                overlays_toggle.set_active(true);
-                sync_overlays_panel();
-            } else {
-                return false;
+        Rc::new(move |layer, additive| {
+            match layer {
+                Layer::Text(index) => {
+                    selected_text.pick(index, additive);
+                    text_toggle.set_active(true);
+                    sync_text_panel();
+                }
+                Layer::Image(index) => {
+                    selected_overlay.set(Some(index));
+                    overlays_toggle.set_active(true);
+                    sync_overlays_panel();
+                }
             }
             update_canvas_input();
-            redraw_overlay_canvas();
-            true
+        })
+    };
+    // From Draw's Select tool, where no drawing is under the pointer.
+    let select_other_layer: Rc<dyn Fn((f32, f32)) -> bool> = {
+        let session = session.clone();
+        let preview_dimensions = preview_dimensions.clone();
+        let select_layer = select_layer.clone();
+        Rc::new(move |(x, y)| {
+            let point = (f64::from(x), f64::from(y));
+            let hit = layer_at(&session.borrow().recipe, preview_dimensions.get(), point);
+            if let Some(layer) = hit {
+                select_layer(layer, false);
+            }
+            hit.is_some()
         })
     };
 
-    let (update_draw_canvas, select_drawing, layer_keys_draw) =
+    let DrawPanel {
+        update: update_draw_canvas,
+        select_drawing,
+        layer_keys: layer_keys_draw,
+        cancel_gesture: cancel_stroke,
+    } =
         build_draw_panel(
             &draw_box,
             &draw_layer,
@@ -3182,7 +3129,7 @@ pub fn build(
     }
     update_draw_canvas();
 
-    configure_overlay_canvas(
+    let cancel_layer_drag = configure_overlay_canvas(
         &overlay_layer,
         gpu_canvas.clone(),
         changes.clone(),
@@ -3195,11 +3142,48 @@ pub fn build(
         text_toggle.clone(),
         sync_overlays_panel.clone(),
         sync_text_panel.clone(),
-        update_canvas_input.clone(),
+        select_layer,
         select_drawing,
     );
     update_canvas_input();
     redraw_overlay_canvas();
+
+    // One Escape ends one thing: the first of these that is under way, else
+    // the editor.
+    let escape_action: Rc<dyn Fn()> = {
+        let canvas_pick = canvas_pick.clone();
+        let cancels: [Rc<dyn Fn() -> bool>; 4] = [
+            Rc::new(move || canvas_pick.stop()),
+            cancel_stroke,
+            cancel_layer_drag,
+            cancel_crop,
+        ];
+        let request_close = request_close.clone();
+        Rc::new(move || {
+            if !cancels.iter().any(|cancel| cancel()) {
+                request_close();
+            }
+        })
+    };
+    {
+        let apply_crop = apply_crop.clone();
+        let crop_overlay = crop_overlay.clone();
+        let escape_action = escape_action.clone();
+        let key = gtk::EventControllerKey::new();
+        key.set_propagation_phase(gtk::PropagationPhase::Capture);
+        key.connect_key_pressed(move |_, key, _, _| match key {
+            gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter if crop_overlay.is_visible() => {
+                apply_crop();
+                glib::Propagation::Stop
+            }
+            gtk::gdk::Key::Escape => {
+                escape_action();
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        });
+        root.add_controller(key);
+    }
 
     {
         let request_close = request_close.clone();
@@ -4203,6 +4187,63 @@ mod panel_tests {
             }
         }
         assert_eq!(wrong, [], "the slider was left behind");
+    }
+
+    #[test]
+    #[ignore = "requires a display"]
+    fn a_dragged_text_moves_on_the_photo_and_escape_puts_it_back() {
+        // This process runs this test alone; under Xvfb Auto picks the CPU.
+        std::env::set_var("PIC_EDIT_RENDERER", "gpu");
+        let recipe = EditRecipe {
+            text_layers: vec![TextLayerSpec::new_default()],
+            ..EditRecipe::default()
+        };
+        let open = OpenEditor::new("drag-text", &recipe);
+        open.editor.text_toggle_handle().set_active(true);
+        open.pump(200);
+        let gpu = open.editor.gpu_canvas.clone().unwrap();
+        assert!(gpu.uses_gpu_layers(), "the GPU draws the layers here");
+        let left = || gpu.layer_rects()[0].left;
+        let before = left();
+        let (drag, at) = open.canvas_drag();
+        let ((x, y), (to_x, _)) = (at(0.5, 0.5), at(0.6, 0.5));
+        drag.emit_by_name::<()>("drag-begin", &[&x, &y]);
+        drag.emit_by_name::<()>("drag-update", &[&(to_x - x), &0.0f64]);
+        assert!((left() - before - 0.1).abs() < 0.01, "during the drag");
+
+        (open.editor.escape_action_handle())();
+        assert!(!open.closed.get(), "Escape ends the drag, not the editor");
+        assert_eq!(left(), before);
+        drag.emit_by_name::<()>("drag-update", &[&0.0f64, &50.0f64]);
+        drag.emit_by_name::<()>("drag-end", &[&0.0f64, &50.0f64]);
+        assert_eq!(left(), before);
+        assert!(!open.editor.undo_button().is_sensitive(), "nothing to undo");
+        (open.editor.escape_action_handle())();
+        assert!(open.closed.get(), "with nothing left to cancel");
+    }
+
+    #[test]
+    #[ignore = "requires a display"]
+    fn escape_during_a_stroke_drops_the_stroke_only() {
+        let open = OpenEditor::new("stroke", &EditRecipe::default());
+        open.editor.show_draw();
+        open.pump(200);
+        let (drag, at) = open.canvas_drag();
+        let ((x, y), (to_x, _)) = (at(0.2, 0.5), at(0.6, 0.5));
+        let stroke = |escape: bool| {
+            drag.emit_by_name::<()>("drag-begin", &[&x, &y]);
+            drag.emit_by_name::<()>("drag-update", &[&(to_x - x), &0.0f64]);
+            if escape {
+                (open.editor.escape_action_handle())();
+            }
+            drag.emit_by_name::<()>("drag-end", &[&(to_x - x), &0.0f64]);
+        };
+        stroke(false);
+        assert!(open.editor.undo_button().is_sensitive());
+        stroke(true);
+        assert!(!open.closed.get(), "Escape ends the stroke, not the editor");
+        open.editor.undo_button().emit_clicked();
+        assert!(!open.editor.undo_button().is_sensitive(), "one stroke was kept");
     }
 
     fn descendants(root: &impl IsA<gtk::Widget>) -> Vec<gtk::Widget> {

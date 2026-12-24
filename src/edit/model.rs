@@ -1467,6 +1467,17 @@ impl EditSession {
         true
     }
 
+    /// Drop the open continuous action and what it changed. True when one was
+    /// open.
+    pub fn cancel_action(&mut self) -> bool {
+        let previous = self.active_action.take();
+        let open = previous.is_some();
+        if let Some(previous) = previous {
+            self.recipe = previous;
+        }
+        open
+    }
+
     pub fn undo(&mut self) -> bool {
         self.end_action();
         let Some(previous) = self.undo.pop() else {

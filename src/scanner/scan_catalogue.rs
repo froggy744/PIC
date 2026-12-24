@@ -165,6 +165,7 @@ pub(super) use network::NetworkCatalogue;
 mod network {
     use rusqlite::params;
 
+    use super::super::intake::pair_half;
     use super::super::missing_photos;
     use super::super::progressive::{Enriched, Record};
     use super::*;
@@ -354,18 +355,9 @@ mod network {
                         newly_discovered: true,
                     });
                 }
-                let raw =
-                    crate::image_format::uses(&record.name, crate::image_format::DecoderKind::Raw);
-                let jpeg = crate::image_format::for_path(&record.name)
-                    .is_some_and(|format| format.id == "jpeg");
-                if raw || jpeg {
-                    let stem = Path::new(&record.name)
-                        .file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_ascii_lowercase();
+                if let Some(half) = pair_half(Path::new(&record.name)) {
                     transaction.execute("INSERT INTO network_import_pairs(root,folder,stem,raw,jpeg) VALUES (?1,?2,?3,?4,?5)
-                ON CONFLICT(root,folder,stem) DO UPDATE SET raw=MAX(raw,?4),jpeg=MAX(jpeg,?5)",params![self.root,folder,stem,raw,jpeg])?;
+                ON CONFLICT(root,folder,stem) DO UPDATE SET raw=MAX(raw,?4),jpeg=MAX(jpeg,?5)",params![self.root,folder,half.stem,half.raw,!half.raw])?;
                 }
             }
             transaction.commit()?;

@@ -14,8 +14,10 @@ use rusqlite::Connection;
 
 use crate::db::{self, PhotoMetadata};
 use crate::thumbnail;
+use intake::{intake, pair_half, Intake};
 use scan_catalogue::{commit_prepared, PreparedPhoto, RunningCounts};
 
+mod intake;
 mod missing_photos;
 mod network_raw;
 #[cfg(target_os = "linux")]
@@ -940,46 +942,6 @@ fn collect_files_filtered(
             break;
         }
 
-        #[cfg(target_os = "linux")]
-        if crate::network_shares::private(&folder_path) {
-            folders.push((folder_path.clone(), parent_path));
-            for item in crate::network_shares::list(&folder_path)
-                .with_context(|| format!("could not list {folder_path}"))?
-            {
-                if db::path_is_excluded(&item.uri, excluded) {
-                    continue;
-                }
-                if control.is_cancelled() {
-                    break;
-                }
-                if item.is_dir {
-                    let name = item.name.to_ascii_lowercase();
-                    if !name.ends_with(".lrdata") && name != "previews" && name != "cache" {
-                        let child = crate::source::file(&item.uri);
-                        pending.push((
-                            child,
-                            item.uri,
-                            Some(folder_path.clone()),
-                            ancestors.clone(),
-                        ));
-                    }
-                } else if supported(Path::new(&item.name)) {
-                    let child = crate::source::file(&item.uri);
-                    // Metadata is requested explicitly in the scanner; no originals
-                    // are ever written to cache/source by a network scan.
-                    let info = crate::network_shares::info(&item.uri)
-                        .with_context(|| format!("could not stat {}", item.uri))?;
-                    files.push((child, info, folder_path.clone()));
-                    report_discovery_progress(
-                        events,
-                        files.len(),
-                        &mut last_reported,
-                        &mut last_report,
-                    );
-                }
-            }
-            continue;
-        }
         // Follow directory links unless they lead back to an ancestor.
         if let Some(path) = directory.path() {
             let resolved = match std::fs::canonicalize(&path) {
@@ -1023,23 +985,20 @@ fn collect_files_filtered(
             if db::path_is_excluded(&crate::source::reference(&child), excluded) {
                 continue;
             }
-            match info.file_type() {
-                gio::FileType::Directory => {
-                    // Lightroom stores thousands of Smart Preview DNGs in
-                    // *.lrdata folders. They are cache artifacts, not user
-                    // photos; indexing them makes scrolling trigger a slow
-                    // raw decode (several seconds per item).
-                    let name = info.name().to_string_lossy().to_ascii_lowercase();
-                    if !name.ends_with(".lrdata") && name != "previews" && name != "cache" {
-                        pending.push((
-                            child.clone(),
-                            crate::source::reference(&child),
-                            Some(folder_path.clone()),
-                            ancestors.clone(),
-                        ));
-                    }
-                }
-                gio::FileType::Regular if supported(Path::new(&info.name())) => {
+            let file_type = info.file_type();
+            let taken = match file_type {
+                gio::FileType::Directory => intake(&info.name(), true),
+                gio::FileType::Regular => intake(&info.name(), false),
+                _ => Intake::Skip,
+            };
+            match taken {
+                Intake::Folder => pending.push((
+                    child.clone(),
+                    crate::source::reference(&child),
+                    Some(folder_path.clone()),
+                    ancestors.clone(),
+                )),
+                Intake::Photo => {
                     files.push((child, info, folder_path.clone()));
                     report_discovery_progress(
                         events,
@@ -1050,7 +1009,10 @@ fn collect_files_filtered(
                 }
                 // A folder that lists names but gives no access to what they
                 // are: nothing in it is known to be there, or gone.
-                gio::FileType::Unknown if unread.last() != Some(&folder_path) => {
+                Intake::Skip
+                    if file_type == gio::FileType::Unknown
+                        && unread.last() != Some(&folder_path) =>
+                {
                     skip_unread(
                         events,
                         &mut unread,
@@ -1058,7 +1020,7 @@ fn collect_files_filtered(
                         &"no access to its files",
                     );
                 }
-                _ => {}
+                Intake::Skip => {}
             }
         }
     }
@@ -1104,26 +1066,13 @@ fn raw_jpeg_pair_counts(
     let mut pairs = HashMap::<(String, String), PairState>::new();
 
     for (_, info, folder_path) in files {
-        let name = info.name();
-        let path = Path::new(&name);
-        let Some(format) = crate::image_format::for_path(path) else {
+        let Some(half) = pair_half(&info.name()) else {
             continue;
         };
-        if format.decoder != crate::image_format::DecoderKind::Raw && format.id != "jpeg" {
-            continue;
-        }
-        let stem = path
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if stem.is_empty() {
-            continue;
-        }
-        let state = pairs.entry((folder_path.clone(), stem)).or_default();
-        if format.decoder == crate::image_format::DecoderKind::Raw {
+        let state = pairs.entry((folder_path.clone(), half.stem)).or_default();
+        if half.raw {
             state.raw = true;
-        } else if format.id == "jpeg" {
+        } else {
             state.jpeg = true;
         }
     }

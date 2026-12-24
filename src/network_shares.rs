@@ -462,25 +462,6 @@ pub fn scan_subnet() -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
-pub fn info(uri: &str) -> Result<gio::FileInfo> {
-    let meta = stat(uri)?;
-    let info = gio::FileInfo::new();
-    let name = gio::File::for_uri(uri).basename().unwrap_or_default();
-    info.set_name(&name);
-    info.set_file_type(if meta.is_dir {
-        gio::FileType::Directory
-    } else {
-        gio::FileType::Regular
-    });
-    info.set_size(i64::try_from(meta.size).unwrap_or(i64::MAX));
-    if let Some(mtime) = meta.mtime {
-        if mtime >= 0 {
-            info.set_attribute_uint64("time::modified", mtime as u64)
-        }
-    }
-    Ok(info)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

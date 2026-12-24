@@ -1,5 +1,6 @@
 //! Network discovery never waits for metadata or the complete directory tree.
 //! The catalog writer owns commits and acknowledges durable directory ends.
+use super::intake::{intake, Intake};
 use super::scan_catalogue::{self, NetworkCatalogue};
 use super::{send, ScanControl, ScanEvent};
 use crate::{db, thumbnail};
@@ -59,10 +60,7 @@ impl Source for NetworkSource {
             if control.is_cancelled() {
                 return false;
             }
-            let name = record.entry.name.to_ascii_lowercase();
-            if record.entry.is_dir
-                && (name.ends_with(".lrdata") || name == "previews" || name == "cache")
-            {
+            if intake(Path::new(&record.entry.name), record.entry.is_dir) == Intake::Skip {
                 return true;
             }
             let metadata = if record.entry.is_dir {

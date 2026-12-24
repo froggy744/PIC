@@ -2390,7 +2390,7 @@ fn remote_jpeg_orientation(reference: &str) -> Option<u16> {
 }
 
 pub(super) fn jpeg_orientation_from_header(header: &[u8]) -> u16 {
-    crate::scanner::read_exif(&mut Cursor::new(header))
+    crate::photo_metadata::read_exif(&mut Cursor::new(header))
         .and_then(|exif| {
             exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
                 .and_then(|field| match &field.value {

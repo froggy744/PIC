@@ -20,7 +20,7 @@ Filters are session browsing state: panel close/reopen and layout changes preser
 
 - `src/db.rs`, `src/db/{core,metadata}.rs`: additive `photo_metadata` table, indexes, original strings plus normalized keys, database-only seeding, guarded metadata updates.
 - `src/db/{filters,photos,albums,history}.rs`: one parameterized SQL predicate shared by browsing queries and facets. Existing unfiltered administrative APIs remain available.
-- `src/scanner.rs`, `src/db/network_import.rs`: existing EXIF/import pipeline supplies searchable fields, including TIFF/NEF and JPEG EXIF. No new dependencies.
+- `src/photo_metadata.rs`, `src/scanner.rs`, `src/db/network_import.rs`: existing EXIF/import pipeline supplies searchable fields, including TIFF/NEF and JPEG EXIF. No new dependencies.
 - `src/metadata_index.rs`, `src/main.rs`: cancellable background indexing with source fingerprint checks and bounded batches; preserves edit recipes, history and thumbnail fingerprints.
 - `src/window/{metadata_panel,toolbar,build,library,layout,photo_actions}.rs`, `src/window.rs`, `src/albums/card.rs`: filter row, three-column Explorer, asynchronous counts/facets, stale-response guards, gallery refresh pipeline, collection/layout integration and Bookshelf covers.
 - `src/css/base.css`, `resources/custom-icons/metadata-filter-symbolic.svg`, `resources/icons.gresource{,.xml}`: theme-derived styling and bundled symbolic icon.

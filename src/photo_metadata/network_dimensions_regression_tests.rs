@@ -2,7 +2,7 @@ use super::*;
 
 // EXIF contains only Orientation: no PixelX/YDimension. The SOF is
 // followed by no scan data, so dimension extraction cannot decode pixels.
-fn jpeg_header(width: u16, height: u16, orientation: u16, sof: u8) -> Vec<u8> {
+pub(crate) fn jpeg_header(width: u16, height: u16, orientation: u16, sof: u8) -> Vec<u8> {
     let mut bytes = vec![
         0xff, 0xd8, 0xff, 0xe1, 0, 34, b'E', b'x', b'i', b'f', 0, 0, b'I', b'I', 42, 0, 8, 0, 0, 0,
         1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0,
@@ -366,92 +366,4 @@ fn bounded_jpeg_header_handles_missing_exif_and_truncation() {
     beyond_limit.extend_from_slice(&header[38..]);
     assert_eq!(jpeg_sof_dimensions(&beyond_limit), Some((6000, 4000)));
     assert_eq!(jpeg_sof_dimensions(&beyond_limit[..512 * 1024]), None);
-}
-
-#[test]
-fn matching_fingerprint_repairs_missing_dimensions_then_skips_healthy_record() {
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!(
-        "pic-dimension-repair-{}-{unique}",
-        std::process::id()
-    ));
-    let photos = root.join("photos");
-    fs::create_dir_all(&photos).unwrap();
-    let database = root.join("library.db");
-    let connection = db::open(&database).unwrap();
-    for (index, dimensions) in [
-        (None, None),
-        (Some(0), Some(40)),
-        (Some(60), Some(-1)),
-        (Some(60), Some(40)),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let path = photos.join(format!("{index}.jpg"));
-        image::RgbImage::new(60, 40).save(&path).unwrap();
-        if index == 0 {
-            let original = fs::read(&path).unwrap();
-            let mut oriented = original[..2].to_vec();
-            oriented.extend_from_slice(&jpeg_header(60, 40, 6, 0xc0)[2..38]);
-            oriented.extend_from_slice(&original[2..]);
-            fs::write(&path, oriented).unwrap();
-        }
-        let file = gio::File::for_path(&path);
-        let attributes = file
-            .query_info(
-                "time::modified,standard::size",
-                gio::FileQueryInfoFlags::NONE,
-                gio::Cancellable::NONE,
-            )
-            .unwrap();
-        let mut metadata = read_metadata(path.to_str().unwrap(), &attributes).unwrap();
-        metadata.width = dimensions.0;
-        metadata.height = dimensions.1;
-        // A healthy row must retain this sentinel: scanning it would replace it.
-        metadata.camera = Some("skip sentinel".into());
-        db::upsert_photo(&connection, &path, None, &metadata).unwrap();
-    }
-    assert_eq!(
-        scan_with_control(
-            photos.to_str().unwrap(),
-            &database,
-            None,
-            &ScanControl::default()
-        )
-        .unwrap(),
-        3
-    );
-    let records = db::photos(&connection, None, false, None).unwrap();
-    assert_eq!(records.len(), 4);
-    for record in records {
-        let (display, ratio) = if record.path.ends_with("0.jpg") {
-            ((Some(40), Some(60)), 2.0 / 3.0)
-        } else {
-            ((Some(60), Some(40)), 1.5)
-        };
-        assert_eq!((record.width, record.height), display);
-        if record.path.ends_with("3.jpg") {
-            assert_eq!(record.camera.as_deref(), Some("skip sentinel"));
-        } else {
-            assert_ne!(record.camera.as_deref(), Some("skip sentinel"));
-        }
-        let photo = crate::photo_object::PhotoObject::from_photo(&record);
-        assert!((photo.photo_wall_aspect_ratio() - ratio).abs() < 1e-9);
-    }
-    assert_eq!(
-        scan_with_control(
-            photos.to_str().unwrap(),
-            &database,
-            None,
-            &ScanControl::default()
-        )
-        .unwrap(),
-        0
-    );
-    drop(connection);
-    fs::remove_dir_all(root).unwrap();
 }

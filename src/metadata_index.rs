@@ -1,6 +1,6 @@
 //! Cancellable metadata-only backfill. Reads and commits happen off the GTK thread.
 use crate::operation_outcome::FileOutcome;
-use crate::{db, scanner};
+use crate::{db, photo_metadata};
 use anyhow::Result;
 use gio::prelude::*;
 use std::{
@@ -93,7 +93,7 @@ fn run(
                         && size.is_none_or(|v| v == info.size()),
                     "Source changed; refresh the folder first"
                 );
-                let metadata = scanner::read_metadata(&source, &info)?;
+                let metadata = photo_metadata::read_metadata(&source, &info)?;
                 if stop.load(Ordering::Relaxed) {
                     return Ok(false);
                 }

@@ -98,7 +98,7 @@ pub(crate) fn load_outside_metadata(photo: &PhotoObject) {
             gio::Cancellable::NONE,
         )
         .map_err(anyhow::Error::from)
-        .and_then(|info| crate::scanner::read_metadata(&path, &info));
+        .and_then(|info| crate::photo_metadata::read_metadata(&path, &info));
     let metadata = match metadata {
         Ok(metadata) => metadata,
         Err(error) => {

@@ -620,7 +620,7 @@ fn orientation_from_container(file: &mut (impl Read + Seek)) -> u16 {
     if file.seek(SeekFrom::Start(0)).is_err() {
         return 1;
     }
-    crate::scanner::read_exif(&mut BufReader::new(file))
+    crate::photo_metadata::read_exif(&mut BufReader::new(file))
         .and_then(|exif| {
             exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
                 .and_then(|field| field.value.get_uint(0))

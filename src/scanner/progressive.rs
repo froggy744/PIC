@@ -97,7 +97,7 @@ impl Source for NetworkSource {
         if let Some(mtime) = work.mtime.filter(|value| *value >= 0) {
             info.set_attribute_uint64("time::modified", mtime as u64);
         }
-        super::read_metadata(&work.path, &info)
+        crate::photo_metadata::read_metadata(&work.path, &info)
     }
     fn thumbnail(&self, work: &db::NetworkWork, control: &ScanControl) -> Result<bool> {
         if super::remote_raw_thumbnail_unsupported(&work.path) {

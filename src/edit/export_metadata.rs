@@ -177,11 +177,11 @@ pub fn for_export(reference: &str, width: u32, height: u32) -> Vec<u8> {
     let metadata = if let Some(path) = source.path() {
         std::fs::File::open(path)
             .ok()
-            .and_then(|file| crate::scanner::read_exif(&mut std::io::BufReader::new(file)))
+            .and_then(|file| crate::photo_metadata::read_exif(&mut std::io::BufReader::new(file)))
     } else {
         crate::source::read(reference)
             .ok()
-            .and_then(|bytes| crate::scanner::read_exif(&mut std::io::Cursor::new(bytes)))
+            .and_then(|bytes| crate::photo_metadata::read_exif(&mut std::io::Cursor::new(bytes)))
     };
     build(metadata.as_ref(), width, height)
 }
@@ -224,7 +224,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pic-partial-exif-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let source = dir.join("lightroom.jpg");
-        std::fs::write(&source, crate::scanner::stray_next_ifd_jpeg()).unwrap();
+        std::fs::write(&source, crate::photo_metadata::stray_next_ifd_jpeg()).unwrap();
 
         let exported = exif::Reader::new()
             .read_raw(for_export(source.to_str().unwrap(), 800, 600))

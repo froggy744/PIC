@@ -304,6 +304,11 @@ impl ScanView {
                         "Creating previews".to_owned(),
                         super::activity::OperationKind::ThumbnailGeneration,
                     ),
+                    // One row and one report for all of its folders.
+                    Some(ScanJobKind::Refresh) if job.has_waiting() => (
+                        "Refreshing library".to_owned(),
+                        super::activity::OperationKind::LibraryRefresh,
+                    ),
                     _ => (
                         format!("Refreshing {folder_name}"),
                         super::activity::OperationKind::LibraryRefresh,
@@ -1776,6 +1781,36 @@ mod tests {
                 "{kind:?}"
             );
             assert_eq!(statuses(&effects), ["Indexed 3 photos"]);
+        }
+    }
+
+    #[test]
+    fn a_refresh_is_named_after_its_folder_or_the_whole_library() {
+        let now = Instant::now();
+        for (roots, expected) in [
+            (vec!["/p/Trips"], "Refreshing Trips"),
+            (vec!["/p/Trips", "nfs://nas/photos"], "Refreshing library"),
+        ] {
+            let mut job = ScanJob::running(ScanJobKind::Refresh, &roots);
+            job.start();
+            let effects = step(
+                &mut ScanView::new(now),
+                &mut job,
+                7,
+                &ScanEvent::Started {
+                    root: "/p/Trips".into(),
+                },
+                &Facts::default(),
+                now,
+            );
+            let names = effects
+                .iter()
+                .filter_map(|effect| match effect {
+                    ScanEffect::ActivityBegin { name, .. } => Some(name.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(names, [expected]);
         }
     }
 

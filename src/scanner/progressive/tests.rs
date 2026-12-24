@@ -662,3 +662,43 @@ fn a_scan_waits_its_turn_while_something_else_keeps_saving() {
 
     assert_eq!(result.unwrap().imported, 100);
 }
+
+#[test]
+fn a_refresh_reports_the_photos_it_left_as_they_were() {
+    let fixture = Fixture::new();
+    let root = "nfs://nas/photos";
+    let known = photo_record("nfs://nas/photos/known.jpg");
+    let changed = photo_record("nfs://nas/photos/changed.jpg");
+    let skipped = |records: Vec<Record>| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        run_with_source(
+            root,
+            &fixture.0,
+            Some(&sender),
+            &ScanControl::default(),
+            false,
+            source(records, None, false),
+        )
+        .unwrap();
+        drop(sender);
+        receiver
+            .iter()
+            .filter_map(|event| match event {
+                ScanEvent::FilesSkipped { paths } => Some(paths),
+                _ => None,
+            })
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+
+    assert!(skipped(vec![known.clone(), changed.clone()]).is_empty());
+    let new = photo_record("nfs://nas/photos/new.jpg");
+    let changed = Record {
+        size: Some(101),
+        ..changed
+    };
+    assert_eq!(
+        skipped(vec![known.clone(), changed, new]),
+        [PathBuf::from(&known.path)]
+    );
+}

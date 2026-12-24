@@ -9,6 +9,8 @@ pub struct NetworkJob {
 pub struct NetworkCatalogPhoto {
     pub photo: Photo,
     pub newly_discovered: bool,
+    /// Known already, and nothing of it is left to read.
+    pub up_to_date: bool,
     pub metadata_delta: i64,
     pub preview_delta: i64,
 }
@@ -243,14 +245,24 @@ pub fn catalog_network_photo(
         })?,
     )?
     .context("network catalog row disappeared")?;
-    let (metadata_ready,preview_ready) = connection.query_row(
-        "SELECT metadata_state='ready',thumbnail_state='ready'
-         FROM network_photo_work WHERE path=?1", [path], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?)),
+    let (metadata_ready, preview_ready, pending) = connection.query_row(
+        "SELECT metadata_state='ready',thumbnail_state='ready',
+                metadata_state='pending' OR thumbnail_state='pending'
+         FROM network_photo_work WHERE path=?1",
+        [path],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
+        },
     )?;
     let (previous_metadata, previous_preview) = previous_ready.unwrap_or_default();
     Ok(NetworkCatalogPhoto {
         photo,
         newly_discovered,
+        up_to_date: !newly_discovered && !pending,
         metadata_delta: metadata_ready - previous_metadata,
         preview_delta: preview_ready - previous_preview,
     })

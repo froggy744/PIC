@@ -145,6 +145,11 @@ impl ScanJob {
         Some(&scan.root)
     }
 
+    /// More folders follow the running one.
+    pub(super) fn has_waiting(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
     fn is_queued(&self, root: &str) -> bool {
         self.queue.iter().any(|scan| scan.root == root)
     }

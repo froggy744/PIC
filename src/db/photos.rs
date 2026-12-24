@@ -26,6 +26,10 @@ fn ensure_parent_folder(connection: &Connection, path: &str) -> Result<Option<i6
     if matches!(parent, "/mnt" | "/run" | "/run/media") {
         return Ok(None);
     }
+    // Above its server a network address has no folders, only "nfs:" and "".
+    if is_remote_path(path) && !is_remote_path(parent) {
+        return Ok(None);
+    }
     if let Some(id) = connection
         .query_row("SELECT id FROM folders WHERE path = ?1", [parent], |row| row.get(0))
         .optional()?
@@ -341,6 +345,9 @@ pub fn folder_rows(connection: &Connection) -> Result<Vec<Folder>> {
              WHERE parent_id IS NOT NULL
              GROUP BY parent_id
          ) child_counts ON child_counts.parent_id = f.id
+         -- Pieces of network addresses that versions up to 1.0.9 stored as
+         -- parent folders. Network folders still hang below them.
+         WHERE f.path NOT IN ('', 'nfs:', 'smb:')
          ORDER BY f.path COLLATE NOCASE",
     )?;
     let rows = statement.query_map([], |row| {

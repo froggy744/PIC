@@ -163,6 +163,8 @@ pub(super) use network::NetworkCatalogue;
 
 #[cfg(target_os = "linux")]
 mod network {
+    use std::path::PathBuf;
+
     use rusqlite::params;
 
     use super::super::intake::pair_half;
@@ -293,6 +295,7 @@ mod network {
             let excluded = db::excluded_folders(&transaction)?;
             let mut photos = Vec::new();
             let mut folder_ids = Vec::new();
+            let mut skipped = Vec::new();
             for (folder, record) in self.batch.drain(..) {
                 if db::path_is_excluded(&record.path, &excluded)
                     || db::path_is_excluded(&folder, &excluded)
@@ -348,6 +351,9 @@ mod network {
                 if !seen {
                     self.found += 1;
                 }
+                if row.up_to_date && !from_trash && !seen {
+                    skipped.push(PathBuf::from(&record.path));
+                }
                 if row.newly_discovered || from_trash {
                     self.imported += usize::from(row.newly_discovered);
                     photos.push(IndexedPhoto {
@@ -368,6 +374,9 @@ mod network {
             }))?;
                     send(self.events, ScanEvent::FolderStarted { folder });
                 }
+            }
+            if !skipped.is_empty() {
+                send(self.events, ScanEvent::FilesSkipped { paths: skipped });
             }
             if !photos.is_empty() {
                 self.counts.added(&photos);

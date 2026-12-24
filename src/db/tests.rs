@@ -1353,6 +1353,54 @@ mod tests {
     }
 
     #[test]
+    fn a_network_folder_has_no_parents_above_its_server() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(SCHEMA).unwrap();
+        mark_import_root(&connection, "nfs://nas/mnt/photos").unwrap();
+        mark_import_root(&connection, "smb://nas/share/photos").unwrap();
+
+        let paths = connection
+            .prepare("SELECT path FROM folders ORDER BY path")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            paths,
+            [
+                "nfs://nas",
+                "nfs://nas/mnt",
+                "nfs://nas/mnt/photos",
+                "smb://nas",
+                "smb://nas/share",
+                "smb://nas/share/photos",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_folder_list_leaves_out_pieces_of_network_addresses() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(SCHEMA).unwrap();
+        // As earlier versions stored them.
+        connection
+            .execute_batch(
+                "INSERT INTO folders(id,path,name,parent_id,imported_root) VALUES
+                 (1,'','',NULL,0),(2,'nfs:','nfs:',1,0),(3,'smb:','smb:',1,0),
+                 (4,'nfs://nas','nas',2,0),(5,'nfs://nas/photos','photos',4,1),
+                 (6,'/home/me/Pictures','Pictures',NULL,1);",
+            )
+            .unwrap();
+        let listed = folders(&connection)
+            .unwrap()
+            .into_iter()
+            .map(|folder| folder.id)
+            .collect::<Vec<_>>();
+        assert_eq!(listed, [6, 4, 5]);
+    }
+
+    #[test]
     fn importing_siblings_registers_their_shared_parent() {
         let connection = Connection::open_in_memory().unwrap();
         connection.execute_batch(SCHEMA).unwrap();

@@ -1603,6 +1603,13 @@ impl LiveGpuCanvas {
         }
     }
 
+    /// Where the text and image layers are drawn, bottom first.
+    #[cfg(test)]
+    pub fn layer_rects(&self) -> Vec<super::model::NormRect> {
+        let state = self.state.borrow();
+        state.overlays.iter().map(|layer| layer.rect).collect()
+    }
+
     pub fn uses_gpu_layers(&self) -> bool {
         let state = self.state.borrow();
         state.failure.is_none() && state.source.is_some() && self.area.is_visible()

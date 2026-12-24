@@ -204,10 +204,26 @@ mod native_preview_geometry_tests {
     }
 
     #[test]
+    fn a_zoom_names_the_scale_it_shows() {
+        // (zoom, times Fit, times the photo's own pixels) where Fit is 20%.
+        for (zoom, of_fit, scale) in [
+            (Zoom::Fit, 1.0, 0.0),
+            (Zoom::OfFit(3.0), 3.0, 0.6),
+            (Zoom::Native, 5.0, 1.0),
+        ] {
+            assert!((zoom.of_fit(0.2) - of_fit).abs() < 1e-9, "{zoom:?}");
+            assert!((zoom.scale(0.2) - scale).abs() < 1e-9, "{zoom:?}");
+        }
+        assert_eq!(Zoom::at_scale(0.0, 0.2), Zoom::Fit);
+        assert_eq!(Zoom::at_scale(0.2, 0.2), Zoom::Fit);
+        assert_eq!(Zoom::at_scale(0.5, 0.25), Zoom::OfFit(2.0));
+        assert_eq!(Zoom::at_scale(9.0, 0.1), Zoom::OfFit(20.0), "200% at most");
+    }
+
+    #[test]
     fn zoom_steps_start_from_the_current_view_and_pause_at_fit() {
         let fit = 0.2;
-        let native = current_zoom(true, 0.0, fit);
-        assert!((native - 5.0).abs() < 1e-9);
+        let native = Zoom::Native.of_fit(fit);
         assert!(stepped_zoom(native, true, fit) > native, "in from 1:1");
         assert!((stepped_zoom(native, false, fit) - native / 1.15).abs() < 1e-9);
         assert_eq!(stepped_zoom(1.1, false, fit), 1.0);
@@ -362,14 +378,324 @@ fn stepped_zoom(current: f64, zoom_in: bool, fit: f64) -> f64 {
     next.clamp(0.25, (2.0 / fit.max(f64::EPSILON)).max(8.0))
 }
 
-/// The zoom relative to Fit that shows the photo as it is now.
-fn current_zoom(native_one_to_one: bool, canvas_zoom: f64, fit: f64) -> f64 {
-    if native_one_to_one {
-        1.0 / fit.max(f64::EPSILON)
-    } else if canvas_zoom <= 0.0 {
-        1.0
-    } else {
-        canvas_zoom
+/// How large the photo lies on the canvas.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Zoom {
+    Fit,
+    /// This many times the size it has at Fit.
+    OfFit(f64),
+    /// 1:1, a photo pixel on a screen pixel.
+    Native,
+}
+
+impl Zoom {
+    /// The zoom that shows the photo at `scale` of its own pixels.
+    fn at_scale(scale: f64, fit: f64) -> Self {
+        if scale <= fit * 1.001 {
+            Self::Fit
+        } else {
+            Self::OfFit(scale.min(2.0) / fit.max(f64::EPSILON))
+        }
+    }
+
+    fn of_fit(self, fit: f64) -> f64 {
+        match self {
+            Self::Fit => 1.0,
+            Self::OfFit(times) => times,
+            Self::Native => 1.0 / fit.max(f64::EPSILON),
+        }
+    }
+
+    /// The part of the photo's own pixels it shows, as the zoom slider takes
+    /// it: 0.0 is Fit, 1.0 is 1:1.
+    fn scale(self, fit: f64) -> f64 {
+        match self {
+            Self::Fit => 0.0,
+            Self::OfFit(times) => fit * times,
+            Self::Native => 1.0,
+        }
+    }
+}
+
+/// The zoom of the editor's canvas. Every change of it goes through here:
+/// it lays the photo out, and tells the 1:1 button and the zoom slider.
+/// Clones share it.
+#[derive(Clone)]
+struct CanvasZoom(Rc<CanvasZoomInner>);
+
+struct CanvasZoomInner {
+    zoom: Cell<Zoom>,
+    picture: gtk::Picture,
+    scroll: gtk::ScrolledWindow,
+    /// The size of the photo as shown (cropped and turned), in its pixels.
+    dimensions: Rc<Cell<(i32, i32)>>,
+    axis_h: CanvasAxis,
+    axis_v: CanvasAxis,
+    /// The point 1:1 was asked for, until its frame is laid out.
+    anchor: Cell<Option<OneToOneAnchor>>,
+    /// Drawn over the photo at its size.
+    draw_layer: gtk::DrawingArea,
+    on_one_to_one: RefCell<Option<Box<dyn Fn(bool)>>>,
+    on_zoom: RefCell<Option<Box<dyn Fn(f64, f64)>>>,
+}
+
+impl CanvasZoom {
+    fn new(
+        picture: &gtk::Picture,
+        scroll: &gtk::ScrolledWindow,
+        draw_layer: &gtk::DrawingArea,
+        dimensions: Rc<Cell<(i32, i32)>>,
+    ) -> Self {
+        Self(Rc::new(CanvasZoomInner {
+            zoom: Cell::new(Zoom::Fit),
+            picture: picture.clone(),
+            scroll: scroll.clone(),
+            dimensions,
+            axis_h: CanvasAxis::new(&scroll.hadjustment()),
+            axis_v: CanvasAxis::new(&scroll.vadjustment()),
+            anchor: Cell::new(None),
+            draw_layer: draw_layer.clone(),
+            on_one_to_one: RefCell::default(),
+            on_zoom: RefCell::default(),
+        }))
+    }
+
+    fn get(&self) -> Zoom {
+        self.0.zoom.get()
+    }
+
+    fn is_native(&self) -> bool {
+        self.get() == Zoom::Native
+    }
+
+    fn fit_scale(&self) -> f64 {
+        fit_zoom_for_canvas(&self.0.scroll, self.0.dimensions.get())
+    }
+
+    /// See [`Zoom::scale`].
+    fn scale(&self) -> f64 {
+        self.get().scale(self.fit_scale())
+    }
+
+    /// `told(on)` hears when the canvas leaves 1:1 by itself.
+    fn on_one_to_one(&self, told: impl Fn(bool) + 'static) {
+        self.0.on_one_to_one.replace(Some(Box::new(told)));
+    }
+
+    /// `told(scale, fit_scale)` hears every zoom, see [`Zoom::scale`].
+    fn on_zoom(&self, told: impl Fn(f64, f64) + 'static) {
+        self.0.on_zoom.replace(Some(Box::new(told)));
+    }
+
+    fn tell(&self) {
+        if let Some(told) = self.0.on_zoom.borrow().as_ref() {
+            told(self.scale(), self.fit_scale());
+        }
+    }
+
+    fn show(&self, zoom: Zoom) {
+        debug_assert!(zoom != Zoom::Native, "1:1 needs a frame: show_native");
+        self.0.anchor.set(None);
+        // The 1:1 button may answer by asking for Fit: before the new zoom.
+        if self.0.zoom.replace(Zoom::Fit) == Zoom::Native {
+            if let Some(told) = self.0.on_one_to_one.borrow().as_ref() {
+                told(false);
+            }
+        }
+        self.0.zoom.set(zoom);
+        self.lay_out();
+        self.0.draw_layer.queue_draw();
+        self.tell();
+    }
+
+    fn show_scale(&self, scale: f64) {
+        self.show(Zoom::at_scale(scale, self.fit_scale()));
+    }
+
+    /// Fit, scrolled to its start.
+    fn reset(&self) {
+        self.show(Zoom::Fit);
+        for adjustment in [self.0.scroll.hadjustment(), self.0.scroll.vadjustment()] {
+            adjustment.set_value(adjustment.lower());
+        }
+    }
+
+    /// 1:1 with the photo's point under `pointer` kept there, or its middle
+    /// in the middle. The caller asks for the native frame, which
+    /// [`Self::frame_changed`] then lays out.
+    fn show_native(&self, pointer: (f64, f64)) {
+        let (view_w, view_h) = self.view_size();
+        let (x, y, w, h) = self.photo_rect(view_w, view_h);
+        let (pointer_x, pointer_y) = pointer;
+        let point = normalized_image_point(
+            pointer_x,
+            pointer_y,
+            x.max(0.0),
+            y.max(0.0),
+            w,
+            h,
+            (-x).max(0.0),
+            (-y).max(0.0),
+        );
+        let anchor = match point {
+            Some((normalized_x, normalized_y)) => OneToOneAnchor::Cursor {
+                normalized_x,
+                normalized_y,
+                pointer_x,
+                pointer_y,
+            },
+            None => OneToOneAnchor::Center,
+        };
+        self.0.anchor.set(Some(anchor));
+        self.0.zoom.set(Zoom::Native);
+        self.tell();
+    }
+
+    /// One step of Ctrl+wheel. The photo's point under `pointer` stays there.
+    fn step(&self, zoom_in: bool, pointer: (f64, f64)) {
+        let inner = &self.0;
+        let (old_w, old_h) = self.content_size();
+        // An earlier step may still wait for its layout.
+        let (old_x, old_y) = self.settle_scroll();
+        let fit = self.fit_scale();
+        self.show(Zoom::OfFit(stepped_zoom(self.get().of_fit(fit), zoom_in, fit)));
+        if !(pointer.0.is_finite() && pointer.1.is_finite()) {
+            return;
+        }
+        let (view_w, view_h) = self.view_size();
+        let (new_w, new_h) = self.content_size();
+        let target_h = anchored_scroll_target(old_x, pointer.0, view_w, old_w, new_w);
+        let target_v = anchored_scroll_target(old_y, pointer.1, view_h, old_h, new_h);
+        inner.axis_h.pending.set(Some((new_w, target_h)));
+        inner.axis_v.pending.set(Some((new_h, target_v)));
+    }
+
+    /// The canvas was `before` large. The zoom is a multiple of Fit, and Fit
+    /// follows the canvas (side by side, the window, the tool panel): keep
+    /// the photo's magnification, not the multiple.
+    fn view_resized(&self, before: (i32, i32)) {
+        if let Zoom::OfFit(times) = self.get() {
+            let device_scale = widget_device_scale(self.0.scroll.upcast_ref());
+            let old_fit = fit_zoom_for_viewport(before, device_scale, self.0.dimensions.get());
+            self.0
+                .zoom
+                .set(Zoom::OfFit(times * old_fit / self.fit_scale()));
+            self.tell();
+        }
+    }
+
+    /// The screen's scale changed: the same photo pixels take another size.
+    fn screen_rescaled(&self) {
+        let (picture, scroll) = (&self.0.picture, &self.0.scroll);
+        match self.get() {
+            Zoom::Fit => {}
+            Zoom::OfFit(_) => self.lay_out(),
+            Zoom::Native => {
+                // Preserve the image point at the viewport centre while the
+                // source-pixel canvas changes logical dimensions.
+                let hadj = scroll.hadjustment();
+                let vadj = scroll.vadjustment();
+                let pointer_x = hadj.page_size() * 0.5;
+                let pointer_y = vadj.page_size() * 0.5;
+                let old_width = picture.width().max(1) as f64;
+                let old_height = picture.height().max(1) as f64;
+                let old_pad_x = ((hadj.page_size() - old_width) * 0.5).max(0.0);
+                let old_pad_y = ((vadj.page_size() - old_height) * 0.5).max(0.0);
+                self.lay_out_native(Some(OneToOneAnchor::Cursor {
+                    normalized_x: ((hadj.value() + pointer_x - old_pad_x) / old_width)
+                        .clamp(0.0, 1.0),
+                    normalized_y: ((vadj.value() + pointer_y - old_pad_y) / old_height)
+                        .clamp(0.0, 1.0),
+                    pointer_x,
+                    pointer_y,
+                }));
+            }
+        }
+    }
+
+    /// A frame is on the canvas; the photo's size was `old_dimensions`. An
+    /// edit that keeps the size keeps the place too.
+    fn frame_changed(&self, old_dimensions: (i32, i32)) {
+        let dimensions = self.0.dimensions.get();
+        if self.is_native() {
+            let anchor = self.0.anchor.take();
+            if native_preview_needs_reanchor(old_dimensions, dimensions, anchor.is_some()) {
+                self.lay_out_native(anchor);
+            }
+        } else if old_dimensions != dimensions {
+            self.lay_out();
+        }
+    }
+
+    fn lay_out(&self) {
+        let times = match self.get() {
+            Zoom::OfFit(times) => times,
+            Zoom::Fit | Zoom::Native => 0.0,
+        };
+        apply_canvas_zoom(
+            &self.0.picture,
+            &self.0.scroll,
+            self.0.dimensions.get(),
+            times,
+        );
+    }
+
+    fn lay_out_native(&self, anchor: Option<OneToOneAnchor>) {
+        let zoom = self.clone();
+        apply_native_preview_layout(
+            &self.0.picture,
+            &self.0.scroll,
+            self.0.dimensions.get(),
+            anchor,
+            move || zoom.is_native(),
+        );
+    }
+
+    /// The scroll position the photo's size has now, before GTK's layout.
+    fn settle_scroll(&self) -> (f64, f64) {
+        (
+            self.0.axis_h.settle(self.0.picture.width_request()),
+            self.0.axis_v.settle(self.0.picture.height_request()),
+        )
+    }
+
+    /// The cursor of the canvas while nothing is dragged.
+    fn show_cursor(&self) {
+        let pans = self.is_native() || matches!(self.get(), Zoom::OfFit(times) if times > 1.0);
+        self.0
+            .scroll
+            .set_cursor_from_name(pans.then_some("grab"));
+    }
+
+    fn view_size(&self) -> (f64, f64) {
+        let scroll = &self.0.scroll;
+        (scroll.width().max(1) as f64, scroll.height().max(1) as f64)
+    }
+
+    /// The photo's size on the canvas in GTK units; at Fit with the margin
+    /// the first zoom step starts from.
+    fn content_size(&self) -> (f64, f64) {
+        let (scroll, dimensions) = (&self.0.scroll, self.0.dimensions.get());
+        match self.get() {
+            Zoom::Fit => canvas_size_for_zoom(scroll, dimensions, 1.0),
+            Zoom::OfFit(times) => canvas_size_for_zoom(scroll, dimensions, times),
+            Zoom::Native => {
+                let (width, height) = native_canvas_size(scroll, dimensions);
+                (width as f64, height as f64)
+            }
+        }
+    }
+
+    /// Where the photo lies on a layer over the canvas of this size.
+    fn photo_rect(&self, layer_w: f64, layer_h: f64) -> (f64, f64, f64, f64) {
+        let content = (self.get() != Zoom::Fit).then(|| self.content_size());
+        let scroll = &self.0.scroll;
+        overlay_display_rect(
+            (layer_w, layer_h),
+            self.0.dimensions.get(),
+            content,
+            (scroll.hadjustment().value(), scroll.vadjustment().value()),
+        )
     }
 }
 

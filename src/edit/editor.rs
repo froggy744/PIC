@@ -59,14 +59,9 @@ pub struct EditEditor {
     original_pane: OriginalPane,
     photo_id: i64,
     back_button: gtk::Button,
-    fit_action: Rc<dyn Fn()>,
-    set_manual_zoom_action: Rc<dyn Fn(f64)>,
-    current_fit_scale_action: Rc<dyn Fn() -> f64>,
-    current_manual_zoom_scale_action: Rc<dyn Fn() -> f64>,
+    zoom: CanvasZoom,
     one_to_one_action: Rc<dyn Fn(bool)>,
     set_library_rotation_action: Rc<dyn Fn(i32)>,
-    one_to_one_sync: Rc<RefCell<Option<Box<dyn Fn(bool)>>>>,
-    zoom_sync: Rc<RefCell<Option<Box<dyn Fn(f64, f64)>>>>,
     text_toggle: gtk::ToggleButton,
     draw_toggle: gtk::ToggleButton,
     escape_action: Rc<dyn Fn()>,
@@ -138,21 +133,21 @@ impl EditEditor {
     }
 
     pub fn fit(&self) {
-        (self.fit_action)();
+        self.zoom.show(Zoom::Fit);
     }
 
     /// Set an absolute source-image scale. 0.0 means Fit, 1.0 is native
     /// 100%, and 2.0 is 200%. This is the shared infobar slider entry point.
     pub fn set_manual_zoom_scale(&self, native_scale: f64) {
-        (self.set_manual_zoom_action)(native_scale);
+        self.zoom.show_scale(native_scale);
     }
 
     pub fn current_fit_scale(&self) -> f64 {
-        (self.current_fit_scale_action)()
+        self.zoom.fit_scale()
     }
 
     pub fn current_manual_zoom_scale(&self) -> f64 {
-        (self.current_manual_zoom_scale_action)()
+        self.zoom.scale()
     }
 
     pub fn set_one_to_one(&self, enabled: bool) {
@@ -164,7 +159,7 @@ impl EditEditor {
     }
 
     pub fn set_one_to_one_sync_handler(&self, handler: impl Fn(bool) + 'static) {
-        self.one_to_one_sync.replace(Some(Box::new(handler)));
+        self.zoom.on_one_to_one(handler);
     }
 
     /// Reports the new file after Save Copy (photos outside the library),
@@ -176,7 +171,7 @@ impl EditEditor {
     /// Reports absolute native-image scale together with the current Fit scale
     /// so the shared infobar slider stays synchronized with +/- and Ctrl+wheel.
     pub fn set_zoom_sync_handler(&self, handler: impl Fn(f64, f64) + 'static) {
-        self.zoom_sync.replace(Some(Box::new(handler)));
+        self.zoom.on_zoom(handler);
     }
 
     /// Shared handle to the Text tab toggle, for callers that need the
@@ -428,13 +423,13 @@ fn apply_native_preview_layout(
     scroll: &gtk::ScrolledWindow,
     dimensions: (i32, i32),
     anchor: Option<OneToOneAnchor>,
-    native_one_to_one: Rc<Cell<bool>>,
+    still_native: impl Fn() -> bool + 'static,
 ) {
     apply_canvas_one_to_one(picture, scroll, dimensions);
     let (width, height) = native_canvas_size(scroll, dimensions);
     scroll.add_tick_callback(move |scroll, frame_clock| {
         // A queued allocation must not move the image after returning to Fit.
-        if !native_one_to_one.get() {
+        if !still_native() {
             return glib::ControlFlow::Break;
         }
         let hadj = scroll.hadjustment();
@@ -1019,12 +1014,15 @@ pub fn build(
     let crop_portrait = Rc::new(Cell::new(false));
     let crop_aspect_ratio = Rc::new(Cell::new(None::<f64>));
     let preview_dimensions = Rc::new(Cell::new((1i32, 1i32)));
-    // 0.0 means fit-to-canvas. Positive values are display zoom factors.
-    let canvas_zoom = Rc::new(Cell::new(0.0f64));
+    let zoom = CanvasZoom::new(
+        &picture,
+        &picture_scroll,
+        &draw_layer,
+        preview_dimensions.clone(),
+    );
     // Preview renders are throttled to this cadence while sliders move;
     // see the queue_preview closure below.
     const PREVIEW_THROTTLE_MS: u64 = 40;
-    let native_one_to_one = Rc::new(Cell::new(false));
     let active_rotation = Rc::new(Cell::new(photo.rotation().rem_euclid(360)));
     // The opening stand-in (`show_placeholder`) sits above the GPU canvas and
     // fades out over it, so the canvas itself is never drawn translucent. It
@@ -1046,10 +1044,6 @@ pub fn build(
     standin.set_can_target(false);
     standin.set_visible(false);
     canvas_layer.add_overlay(&standin);
-    let pending_one_to_one_anchor: Rc<RefCell<Option<OneToOneAnchor>>> =
-        Rc::new(RefCell::new(None));
-    let one_to_one_sync: Rc<RefCell<Option<Box<dyn Fn(bool)>>>> = Rc::new(RefCell::new(None));
-    let zoom_sync: Rc<RefCell<Option<Box<dyn Fn(f64, f64)>>>> = Rc::new(RefCell::new(None));
     let generation = Rc::new(Cell::new(0u64));
     // Set once the canvas shows the edited photo: the CPU preview when it is
     // the final image, else the first GPU frame (before it, the CPU picture
@@ -1144,8 +1138,6 @@ pub fn build(
                 })
         })
     };
-    let axis_h = CanvasAxis::new(&picture_scroll.hadjustment());
-    let axis_v = CanvasAxis::new(&picture_scroll.vadjustment());
     {
         let navigator = crate::navigator::Navigator::new(&preview_area, &picture_scroll);
         let wanted = proxy.clone();
@@ -1172,12 +1164,9 @@ pub fn build(
     let gpu_failed = Rc::new(Cell::new(false));
     let sync_gpu_view: Rc<dyn Fn()> = if let Some(gpu_canvas) = gpu_canvas.clone() {
         let gpu_canvas = gpu_canvas.clone();
-        let picture = picture.clone();
-        let (axis_h, axis_v) = (axis_h.clone(), axis_v.clone());
         let picture_scroll = picture_scroll.clone();
         let preview_dimensions = preview_dimensions.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        let canvas_zoom = canvas_zoom.clone();
+        let zoom = zoom.clone();
         Rc::new(move || {
             let hadj = picture_scroll.hadjustment();
             let vadj = picture_scroll.vadjustment();
@@ -1192,31 +1181,24 @@ pub fn build(
                 picture_scroll.height().max(1) as f64
             };
             let dimensions = preview_dimensions.get();
-            let fit_scale = fit_zoom_for_canvas(&picture_scroll, dimensions);
-            let scale = if native_one_to_one.get() {
-                1.0
-            } else if canvas_zoom.get() > 0.0 {
-                fit_scale * canvas_zoom.get()
-            } else {
+            let device_scale = widget_device_scale(gpu_canvas.widget().upcast_ref());
+            let physical_scale = match zoom.get() {
                 // Match GtkPicture's ContentFit::Contain in Fit mode. The
                 // manual zoom baseline includes a margin; Fit itself does not.
-                (width / dimensions.0.max(1) as f64).min(height / dimensions.1.max(1) as f64)
-            };
-            let device_scale = widget_device_scale(gpu_canvas.widget().upcast_ref());
-            let physical_scale = if native_one_to_one.get() {
-                1.0
-            } else if canvas_zoom.get() > 0.0 {
-                fit_scale * canvas_zoom.get()
-            } else {
-                scale * device_scale
+                Zoom::Fit => {
+                    (width / dimensions.0.max(1) as f64).min(height / dimensions.1.max(1) as f64)
+                        * device_scale
+                }
+                Zoom::OfFit(_) | Zoom::Native => zoom.scale(),
             };
             let scale = logical_scale_for_physical(physical_scale, device_scale);
             let pad_x = ((width - dimensions.0 as f64 * scale) * 0.5).max(0.0);
             let pad_y = ((height - dimensions.1 as f64 * scale) * 0.5).max(0.0);
             // This runs before the layout of the frame it draws.
+            let (scroll_x, scroll_y) = zoom.settle_scroll();
             gpu_canvas.set_view(
-                axis_h.settle(picture.width_request()),
-                axis_v.settle(picture.height_request()),
+                scroll_x,
+                scroll_y,
                 width,
                 height,
                 scale,
@@ -1230,62 +1212,18 @@ pub fn build(
     let last_canvas_scale = Rc::new(Cell::new(widget_device_scale(picture_scroll.upcast_ref())));
     {
         let sync_gpu_view = sync_gpu_view.clone();
-        let picture = picture.clone();
-        let picture_scroll = picture_scroll.clone();
-        let preview_dimensions = preview_dimensions.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        let zoom_sync = zoom_sync.clone();
+        let zoom = zoom.clone();
         let last_viewport = Cell::new((0, 0));
         picture_scroll.add_tick_callback(move |scroll, _| {
-            // The zoom is a multiple of Fit, and Fit follows the canvas size
-            // (side by side, the window, the tool panel): keep the photo's
-            // magnification, not the multiple.
             let viewport = (scroll.width(), scroll.height());
             let before = last_viewport.replace(viewport);
-            if before != viewport && before.0 > 0 && canvas_zoom.get() > 0.0 {
-                let dimensions = preview_dimensions.get();
-                let device_scale = widget_device_scale(scroll.upcast_ref());
-                let old_fit = fit_zoom_for_viewport(before, device_scale, dimensions);
-                let fit = fit_zoom_for_canvas(scroll, dimensions);
-                canvas_zoom.set(canvas_zoom.get() * old_fit / fit);
-                if let Some(handler) = zoom_sync.borrow().as_ref() {
-                    handler(fit * canvas_zoom.get(), fit);
-                }
+            if before != viewport && before.0 > 0 {
+                zoom.view_resized(before);
             }
             let current_scale = widget_device_scale(scroll.upcast_ref());
             let previous_scale = last_canvas_scale.replace(current_scale);
             if (current_scale - previous_scale).abs() > f64::EPSILON {
-                let dimensions = preview_dimensions.get();
-                if native_one_to_one.get() {
-                    // Preserve the image point at the viewport centre while
-                    // the source-pixel canvas changes logical dimensions.
-                    let hadj = scroll.hadjustment();
-                    let vadj = scroll.vadjustment();
-                    let pointer_x = hadj.page_size() * 0.5;
-                    let pointer_y = vadj.page_size() * 0.5;
-                    let old_width = picture.width().max(1) as f64;
-                    let old_height = picture.height().max(1) as f64;
-                    let old_pad_x = ((hadj.page_size() - old_width) * 0.5).max(0.0);
-                    let old_pad_y = ((vadj.page_size() - old_height) * 0.5).max(0.0);
-                    let anchor = OneToOneAnchor::Cursor {
-                        normalized_x: ((hadj.value() + pointer_x - old_pad_x) / old_width)
-                            .clamp(0.0, 1.0),
-                        normalized_y: ((vadj.value() + pointer_y - old_pad_y) / old_height)
-                            .clamp(0.0, 1.0),
-                        pointer_x,
-                        pointer_y,
-                    };
-                    apply_native_preview_layout(
-                        &picture,
-                        scroll,
-                        dimensions,
-                        Some(anchor),
-                        native_one_to_one.clone(),
-                    );
-                } else if canvas_zoom.get() > 0.0 {
-                    apply_canvas_zoom(&picture, scroll, dimensions, canvas_zoom.get());
-                }
+                zoom.screen_rescaled();
             }
             sync_gpu_view();
             glib::ControlFlow::Continue
@@ -1311,7 +1249,7 @@ pub fn build(
         let pan_origin_h = pan_origin_h.clone();
         let pan_origin_v = pan_origin_v.clone();
         let pan_trace_updated = pan_trace_updated.clone();
-        let native_one_to_one = native_one_to_one.clone();
+        let zoom = zoom.clone();
         let crop_overlay = crop_overlay.clone();
         let overlays_toggle = overlays_toggle.clone();
         let text_toggle = text_toggle.clone();
@@ -1332,7 +1270,7 @@ pub fn build(
                 eprintln!(
                     "PIC_EDIT_PAN begin start={start_x:.1},{start_y:.1} scrollable={} native_1to1={} tool_active={} h={:.1}/{:.1}/{:.1} v={:.1}/{:.1}/{:.1}",
                     can_scroll,
-                    native_one_to_one.get(),
+                    zoom.is_native(),
                     canvas_tool_active,
                     hadj.value(),
                     hadj.upper(),
@@ -1381,8 +1319,7 @@ pub fn build(
     }
     {
         let picture_scroll = picture_scroll.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
+        let zoom = zoom.clone();
         let canvas_pick = canvas_pick.clone();
         pan_drag.connect_drag_end(move |_, dx, dy| {
             canvas_pick.released(pan_start.get(), dx, dy);
@@ -1395,13 +1332,7 @@ pub fn build(
                     vadj.value(),
                 );
             }
-            picture_scroll.set_cursor_from_name(
-                if native_one_to_one.get() || canvas_zoom.get() > 1.0 {
-                    Some("grab")
-                } else {
-                    None
-                },
-            );
+            zoom.show_cursor();
         });
     }
     picture_scroll.add_controller(pan_drag);
@@ -1656,10 +1587,7 @@ pub fn build(
         let photo = photo.clone();
         let generation = generation.clone();
         let preview_dimensions = preview_dimensions.clone();
-        let picture_scroll = picture_scroll.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        let pending_one_to_one_anchor = pending_one_to_one_anchor.clone();
+        let zoom = zoom.clone();
         let crop_overlay = crop_overlay.clone();
         let overlay_layer = overlay_layer.clone();
         let draw_layer = draw_layer.clone();
@@ -1691,10 +1619,7 @@ pub fn build(
             let photo = photo.clone();
             let generation = generation.clone();
             let preview_dimensions = preview_dimensions.clone();
-            let picture_scroll = picture_scroll.clone();
-            let canvas_zoom = canvas_zoom.clone();
-            let native_one_to_one = native_one_to_one.clone();
-            let pending_one_to_one_anchor = pending_one_to_one_anchor.clone();
+            let zoom = zoom.clone();
             let crop_overlay = crop_overlay.clone();
             let overlay_layer = overlay_layer.clone();
             let draw_layer = draw_layer.clone();
@@ -1729,7 +1654,7 @@ pub fn build(
                     // is dragged the base is a draft on a coarse grid (owner
                     // decision, 45.5); the native frame follows on release.
                     let raw = recipe.scene2_settings(photo_is_raw);
-                    let draft_step = match (interactive, raw.is_some(), native_one_to_one.get()) {
+                    let draft_step = match (interactive, raw.is_some(), zoom.is_native()) {
                         (true, true, true) => 2,
                         (true, true, false) => 4,
                         _ => 1,
@@ -1737,7 +1662,7 @@ pub fn build(
                     let path = photo.path();
                     let gpu_reference = path.clone();
                     let rotation = active_rotation.get();
-                    let native = native_one_to_one.get();
+                    let native = zoom.is_native();
                     let gpu_base_requested = gpu_canvas.is_some()
                         && !gpu_failed.get()
                         && gpu_draws_preview(&recipe, native, rotation, interactive);
@@ -1812,10 +1737,7 @@ pub fn build(
                     let busy = busy.clone();
                     let generation = generation.clone();
                     let preview_dimensions = preview_dimensions.clone();
-                    let picture_scroll = picture_scroll.clone();
-                    let canvas_zoom = canvas_zoom.clone();
-                    let pending_one_to_one_anchor = pending_one_to_one_anchor.clone();
-                    let native_one_to_one = native_one_to_one.clone();
+                    let zoom = zoom.clone();
                     let crop_overlay = crop_overlay.clone();
                     let overlay_layer = overlay_layer.clone();
                     let draw_layer = draw_layer.clone();
@@ -1849,7 +1771,7 @@ pub fn build(
                                 // never replace the current canvas after the
                                 // user changes between Fit and 1:1.
                                 if generation.get() != current_generation
-                                    || native_one_to_one.get() != native
+                                    || zoom.is_native() != native
                                 {
                                     return glib::ControlFlow::Break;
                                 }
@@ -1991,35 +1913,7 @@ pub fn build(
                                         if !gpu_base_requested {
                                             end_placeholder(true);
                                         }
-                                        if native {
-                                            let anchor =
-                                                pending_one_to_one_anchor.borrow_mut().take();
-                                            // Reapplying native sizing and the
-                                            // center fallback after EVERY tone
-                                            // edit recentered a panned photo.
-                                            // Only move it for initial 1:1 or
-                                            // a real crop/geometry size change.
-                                            if native_preview_needs_reanchor(
-                                                old_dimensions,
-                                                display_dimensions,
-                                                anchor.is_some(),
-                                            ) {
-                                                apply_native_preview_layout(
-                                                    &picture,
-                                                    &picture_scroll,
-                                                    display_dimensions,
-                                                    anchor,
-                                                    native_one_to_one.clone(),
-                                                );
-                                            }
-                                        } else {
-                                            apply_canvas_zoom(
-                                                &picture,
-                                                &picture_scroll,
-                                                display_dimensions,
-                                                canvas_zoom.get(),
-                                            );
-                                        }
+                                        zoom.frame_changed(old_dimensions);
                                         // Only problems are reported here; a RAW
                                         // edited from its camera JPEG is one
                                         // (candidate 44). Any other frame clears it.
@@ -2091,11 +1985,8 @@ pub fn build(
         let gpu_failed = gpu_failed.clone();
         let sync_gpu_view = sync_gpu_view.clone();
         let picture = picture.clone();
-        let picture_scroll = picture_scroll.clone();
         let preview_dimensions = preview_dimensions.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        let pending_one_to_one_anchor = pending_one_to_one_anchor.clone();
+        let zoom = zoom.clone();
         let preview_debounce = preview_debounce.clone();
         let generation = generation.clone();
         let busy = busy.clone();
@@ -2128,29 +2019,7 @@ pub fn build(
             };
             let lay_out = |display_dimensions: (i32, i32)| {
                 let old_dimensions = preview_dimensions.replace(display_dimensions);
-                if native_one_to_one.get() {
-                    let anchor = pending_one_to_one_anchor.borrow_mut().take();
-                    if native_preview_needs_reanchor(
-                        old_dimensions,
-                        display_dimensions,
-                        anchor.is_some(),
-                    ) {
-                        apply_native_preview_layout(
-                            &picture,
-                            &picture_scroll,
-                            display_dimensions,
-                            anchor,
-                            native_one_to_one.clone(),
-                        );
-                    }
-                } else if old_dimensions != display_dimensions {
-                    apply_canvas_zoom(
-                        &picture,
-                        &picture_scroll,
-                        display_dimensions,
-                        canvas_zoom.get(),
-                    );
-                }
+                zoom.frame_changed(old_dimensions);
             };
             if let Some(gpu_canvas) = &gpu_canvas {
                 // Cleaning a RAW takes too long to follow the pointer: a drag
@@ -2162,7 +2031,7 @@ pub fn build(
                 if !gpu_failed.get()
                     && gpu_draws_preview(
                         &recipe,
-                        native_one_to_one.get(),
+                        zoom.is_native(),
                         active_rotation.get(),
                         session.borrow().action_active(),
                     )
@@ -2196,7 +2065,7 @@ pub fn build(
                 (left_original
                     && frame.recipe == recipe
                     && frame.rotation == active_rotation.get()
-                    && frame.native == native_one_to_one.get())
+                    && frame.native == zoom.is_native())
                 .then(|| (frame.texture.clone(), frame.dimensions))
             });
             if let Some((texture, dimensions)) = kept {
@@ -2647,12 +2516,7 @@ pub fn build(
         let first_aspect = first_aspect.clone();
         let landscape = landscape.clone();
         let tools_toggle = tools_toggle.clone();
-        let picture = picture.clone();
-        let picture_scroll = picture_scroll.clone();
-        let preview_dimensions = preview_dimensions.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        let one_to_one_sync = one_to_one_sync.clone();
+        let zoom = zoom.clone();
         let selected_overlay = selected_overlay.clone();
         let selected_text = selected_text.clone();
         reset.connect_clicked(move |_| {
@@ -2669,167 +2533,11 @@ pub fn build(
             tools_toggle.set_active(true);
 
             // Reset is a full editor reset: edits plus canvas presentation.
-            // Return to Fit and clear any native 1:1 / panned viewport state.
-            let was_one_to_one = native_one_to_one.replace(false);
-            if was_one_to_one {
-                if let Some(handler) = one_to_one_sync.borrow().as_ref() {
-                    handler(false);
-                }
-            }
-            canvas_zoom.set(0.0);
-            apply_canvas_zoom(&picture, &picture_scroll, preview_dimensions.get(), 0.0);
-            let hadj = picture_scroll.hadjustment();
-            let vadj = picture_scroll.vadjustment();
-            hadj.set_value(hadj.lower());
-            vadj.set_value(vadj.lower());
+            zoom.reset();
 
             changes.report(EditChange::Whole);
         });
     }
-
-    let fit_action: Rc<dyn Fn()> = {
-        let picture = picture.clone();
-        let picture_scroll = picture_scroll.clone();
-        let draw_layer = draw_layer.clone();
-        let preview_dimensions = preview_dimensions.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        let one_to_one_sync = one_to_one_sync.clone();
-        let zoom_sync = zoom_sync.clone();
-        Rc::new(move || {
-            let was_one_to_one = native_one_to_one.replace(false);
-            if was_one_to_one {
-                if let Some(handler) = one_to_one_sync.borrow().as_ref() {
-                    handler(false);
-                }
-            }
-            let dimensions = preview_dimensions.get();
-            canvas_zoom.set(0.0);
-            apply_canvas_zoom(&picture, &picture_scroll, dimensions, 0.0);
-            draw_layer.queue_draw();
-            if let Some(handler) = zoom_sync.borrow().as_ref() {
-                handler(0.0, fit_zoom_for_canvas(&picture_scroll, dimensions));
-            }
-        })
-    };
-    // Canvas zoom is stored as a multiplier relative to Fit, not as an
-    // absolute source-pixel scale. 0.0 means exactly Fit. +/- move in
-    // proportional steps from what is on screen, 1:1 included.
-    let zoom_out_action: Rc<dyn Fn()> = {
-        let picture = picture.clone();
-        let picture_scroll = picture_scroll.clone();
-        let draw_layer = draw_layer.clone();
-        let preview_dimensions = preview_dimensions.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        let one_to_one_sync = one_to_one_sync.clone();
-        let zoom_sync = zoom_sync.clone();
-        Rc::new(move || {
-            let was_one_to_one = native_one_to_one.replace(false);
-            if was_one_to_one {
-                if let Some(handler) = one_to_one_sync.borrow().as_ref() {
-                    handler(false);
-                }
-            }
-            let dimensions = preview_dimensions.get();
-            let fit = fit_zoom_for_canvas(&picture_scroll, dimensions);
-            let current = current_zoom(was_one_to_one, canvas_zoom.get(), fit);
-            let next_multiplier = stepped_zoom(current, false, fit);
-            canvas_zoom.set(next_multiplier);
-            apply_canvas_zoom(&picture, &picture_scroll, dimensions, next_multiplier);
-            draw_layer.queue_draw();
-            if let Some(handler) = zoom_sync.borrow().as_ref() {
-                handler(fit * next_multiplier, fit);
-            }
-        })
-    };
-    let zoom_in_action: Rc<dyn Fn()> = {
-        let picture = picture.clone();
-        let picture_scroll = picture_scroll.clone();
-        let draw_layer = draw_layer.clone();
-        let preview_dimensions = preview_dimensions.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        let one_to_one_sync = one_to_one_sync.clone();
-        let zoom_sync = zoom_sync.clone();
-        Rc::new(move || {
-            let was_one_to_one = native_one_to_one.replace(false);
-            if was_one_to_one {
-                if let Some(handler) = one_to_one_sync.borrow().as_ref() {
-                    handler(false);
-                }
-            }
-            let dimensions = preview_dimensions.get();
-            let fit = fit_zoom_for_canvas(&picture_scroll, dimensions);
-            let current = current_zoom(was_one_to_one, canvas_zoom.get(), fit);
-            let next_multiplier = stepped_zoom(current, true, fit);
-            canvas_zoom.set(next_multiplier);
-            apply_canvas_zoom(&picture, &picture_scroll, dimensions, next_multiplier);
-            draw_layer.queue_draw();
-            if let Some(handler) = zoom_sync.borrow().as_ref() {
-                handler(fit * next_multiplier, fit);
-            }
-        })
-    };
-    let set_manual_zoom_action: Rc<dyn Fn(f64)> = {
-        let picture = picture.clone();
-        let picture_scroll = picture_scroll.clone();
-        let draw_layer = draw_layer.clone();
-        let preview_dimensions = preview_dimensions.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        let one_to_one_sync = one_to_one_sync.clone();
-        let zoom_sync = zoom_sync.clone();
-        Rc::new(move |native_scale| {
-            let was_one_to_one = native_one_to_one.replace(false);
-            if was_one_to_one {
-                if let Some(handler) = one_to_one_sync.borrow().as_ref() {
-                    handler(false);
-                }
-            }
-
-            let dimensions = preview_dimensions.get();
-            let fit = fit_zoom_for_canvas(&picture_scroll, dimensions);
-            if native_scale <= 0.0 || native_scale <= fit * 1.001 {
-                canvas_zoom.set(0.0);
-                apply_canvas_zoom(&picture, &picture_scroll, dimensions, 0.0);
-                draw_layer.queue_draw();
-                if let Some(handler) = zoom_sync.borrow().as_ref() {
-                    handler(0.0, fit);
-                }
-                return;
-            }
-
-            let native_scale = native_scale.clamp(fit, 2.0);
-            let multiplier = (native_scale / fit.max(f64::EPSILON)).clamp(0.25, 8.0);
-            canvas_zoom.set(multiplier);
-            apply_canvas_zoom(&picture, &picture_scroll, dimensions, multiplier);
-            draw_layer.queue_draw();
-            if let Some(handler) = zoom_sync.borrow().as_ref() {
-                handler(native_scale, fit);
-            }
-        })
-    };
-    let current_fit_scale_action: Rc<dyn Fn() -> f64> = {
-        let picture_scroll = picture_scroll.clone();
-        let preview_dimensions = preview_dimensions.clone();
-        Rc::new(move || fit_zoom_for_canvas(&picture_scroll, preview_dimensions.get()))
-    };
-    let current_manual_zoom_scale_action: Rc<dyn Fn() -> f64> = {
-        let picture_scroll = picture_scroll.clone();
-        let preview_dimensions = preview_dimensions.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        Rc::new(move || {
-            if native_one_to_one.get() {
-                1.0
-            } else if canvas_zoom.get() <= 0.0 {
-                0.0
-            } else {
-                fit_zoom_for_canvas(&picture_scroll, preview_dimensions.get()) * canvas_zoom.get()
-            }
-        })
-    };
 
     // Track the pointer in viewport-local coordinates so Ctrl+wheel can keep
     // the image point under the cursor fixed while the picture is resized.
@@ -2859,23 +2567,15 @@ pub fn build(
     });
     original_pane.root().add_controller(pane_motion);
 
-    // Ctrl + mouse wheel uses the same incremental zoom actions as the toolbar,
-    // then restores the scroll position around the pointer after GTK has laid
-    // out the resized GtkPicture. Ordinary wheel input remains native scrolling.
+    // Ctrl + mouse wheel zooms around the pointer. Ordinary wheel input
+    // remains native scrolling.
     for canvas in [&preview_area, original_pane.root()] {
         let canvas_zoom_scroll = gtk::EventControllerScroll::new(
             gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
         );
         canvas_zoom_scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let (axis_h, axis_v) = (axis_h.clone(), axis_v.clone());
-        let zoom_in_action = zoom_in_action.clone();
-        let zoom_out_action = zoom_out_action.clone();
-        let picture_scroll = picture_scroll.clone();
-        let preview_dimensions = preview_dimensions.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
+        let zoom = zoom.clone();
         let canvas_pointer = canvas_pointer.clone();
-        let picture = picture.clone();
         let crop_overlay = crop_overlay.clone();
         canvas_zoom_scroll.connect_scroll(move |controller, _, dy| {
             if !controller
@@ -2887,85 +2587,29 @@ pub fn build(
                 return glib::Propagation::Proceed;
             }
 
-            let (pointer_x, pointer_y) = canvas_pointer.get();
-            let pointer_valid = pointer_x.is_finite() && pointer_y.is_finite();
-            let dimensions = preview_dimensions.get();
-            let old_native = native_one_to_one.get();
-            let old_multiplier = if canvas_zoom.get() <= 0.0 {
-                1.0
-            } else {
-                canvas_zoom.get()
-            };
-            let (old_width, old_height) = if old_native {
-                let (width, height) = native_canvas_size(&picture_scroll, dimensions);
-                (width as f64, height as f64)
-            } else {
-                canvas_size_for_zoom(&picture_scroll, dimensions, old_multiplier)
-            };
-            // An earlier wheel step may still wait for its layout.
-            let old_h_value = axis_h.settle(picture.width_request());
-            let old_v_value = axis_v.settle(picture.height_request());
-            let viewport_width = picture_scroll.width().max(1) as f64;
-            let viewport_height = picture_scroll.height().max(1) as f64;
-
-            if dy < 0.0 {
-                zoom_in_action();
-            } else {
-                zoom_out_action();
-            }
-
-            if pointer_valid {
-                let new_multiplier = if canvas_zoom.get() <= 0.0 {
-                    1.0
-                } else {
-                    canvas_zoom.get()
-                };
-                let (new_width, new_height) =
-                    canvas_size_for_zoom(&picture_scroll, dimensions, new_multiplier);
-                let target_h = anchored_scroll_target(
-                    old_h_value,
-                    pointer_x,
-                    viewport_width,
-                    old_width,
-                    new_width,
-                );
-                let target_v = anchored_scroll_target(
-                    old_v_value,
-                    pointer_y,
-                    viewport_height,
-                    old_height,
-                    new_height,
-                );
-                axis_h.pending.set(Some((new_width, target_h)));
-                axis_v.pending.set(Some((new_height, target_v)));
-            }
-
+            zoom.step(dy < 0.0, canvas_pointer.get());
             glib::Propagation::Stop
         });
         canvas.add_controller(canvas_zoom_scroll);
     }
 
     let one_to_one_action: Rc<dyn Fn(bool)> = {
-        let native_one_to_one = native_one_to_one.clone();
-        let pending_one_to_one_anchor = pending_one_to_one_anchor.clone();
-        let canvas_zoom = canvas_zoom.clone();
+        let zoom = zoom.clone();
         let canvas_pointer = canvas_pointer.clone();
         let preview_dimensions = preview_dimensions.clone();
         let picture_scroll = picture_scroll.clone();
         let queue_preview = queue_preview.clone();
-        let fit_action = fit_action.clone();
-        let zoom_sync = zoom_sync.clone();
         Rc::new(move |enabled| {
             if std::env::var_os("PICASA_TRACE").is_some() {
                 let hadj = picture_scroll.hadjustment();
                 let vadj = picture_scroll.vadjustment();
                 let (pointer_x, pointer_y) = canvas_pointer.get();
                 eprintln!(
-                    "PIC_EDIT_1TO1 request enabled={} previous={} dims={:?} canvas_zoom={:.4} viewport={}x{} pointer={:.1},{:.1} h={:.1}/{:.1}/{:.1} v={:.1}/{:.1}/{:.1}",
+                    "PIC_EDIT_1TO1 request enabled={} previous={} dims={:?} zoom={:?} viewport={}x{} pointer={:.1},{:.1} h={:.1}/{:.1}/{:.1} v={:.1}/{:.1}/{:.1}",
                     enabled,
-                    native_one_to_one.get(),
+                    zoom.is_native(),
                     preview_dimensions.get(),
-                    canvas_zoom.get(),
+                    zoom.get(),
                     picture_scroll.width(),
                     picture_scroll.height(),
                     pointer_x,
@@ -2979,91 +2623,10 @@ pub fn build(
                 );
             }
             if enabled {
-                let dimensions = preview_dimensions.get();
-                let multiplier = if canvas_zoom.get() <= 0.0 {
-                    1.0
-                } else {
-                    canvas_zoom.get()
-                };
-                let (old_width, old_height) = if native_one_to_one.get() {
-                    let (width, height) = native_canvas_size(&picture_scroll, dimensions);
-                    (width as f64, height as f64)
-                } else {
-                    canvas_size_for_zoom(&picture_scroll, dimensions, multiplier)
-                };
-                let viewport_width = picture_scroll.width().max(1) as f64;
-                let viewport_height = picture_scroll.height().max(1) as f64;
-                let (pointer_x, pointer_y) = canvas_pointer.get();
-                let (photo_x, photo_y, photo_width, photo_height) = if canvas_zoom.get() <= 0.0 {
-                    fit_photo_rect(
-                        viewport_width,
-                        viewport_height,
-                        dimensions.0.max(1) as f64,
-                        dimensions.1.max(1) as f64,
-                    )
-                } else {
-                    (
-                        ((viewport_width - old_width) * 0.5).max(0.0),
-                        ((viewport_height - old_height) * 0.5).max(0.0),
-                        old_width,
-                        old_height,
-                    )
-                };
-                let normalized = normalized_image_point(
-                    pointer_x,
-                    pointer_y,
-                    photo_x,
-                    photo_y,
-                    photo_width,
-                    photo_height,
-                    if canvas_zoom.get() <= 0.0 {
-                        0.0
-                    } else {
-                        picture_scroll.hadjustment().value()
-                    },
-                    if canvas_zoom.get() <= 0.0 {
-                        0.0
-                    } else {
-                        picture_scroll.vadjustment().value()
-                    },
-                );
-
-                let anchor = if let Some((normalized_x, normalized_y)) = normalized {
-                    OneToOneAnchor::Cursor {
-                        normalized_x,
-                        normalized_y,
-                        pointer_x,
-                        pointer_y,
-                    }
-                } else {
-                    OneToOneAnchor::Center
-                };
-                pending_one_to_one_anchor.replace(Some(anchor));
-                let cursor_anchor = matches!(anchor, OneToOneAnchor::Cursor { .. });
-
-                native_one_to_one.set(true);
-                // Native 1:1 has its own sizing path. Do not encode it as a
-                // normal Fit-relative zoom multiplier.
-                canvas_zoom.set(0.0);
-                if std::env::var_os("PICASA_TRACE").is_some() {
-                    eprintln!(
-                        "PIC_EDIT_1TO1 state enabled=true anchor_cursor={} dims={:?}",
-                        cursor_anchor, dimensions,
-                    );
-                }
+                zoom.show_native(canvas_pointer.get());
                 queue_preview();
-                if let Some(handler) = zoom_sync.borrow().as_ref() {
-                    handler(
-                        1.0,
-                        fit_zoom_for_canvas(&picture_scroll, preview_dimensions.get()),
-                    );
-                }
             } else {
-                pending_one_to_one_anchor.borrow_mut().take();
-                if std::env::var_os("PICASA_TRACE").is_some() {
-                    eprintln!("PIC_EDIT_1TO1 state enabled=false action=fit");
-                }
-                fit_action();
+                zoom.show(Zoom::Fit);
             }
         })
     };
@@ -3073,13 +2636,7 @@ pub fn build(
         let session = session.clone();
         let original_view = original_view.clone();
         let follow_recipe = follow_recipe.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        let pending_one_to_one_anchor = pending_one_to_one_anchor.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let one_to_one_sync = one_to_one_sync.clone();
-        let picture = picture.clone();
-        let picture_scroll = picture_scroll.clone();
-        let preview_dimensions = preview_dimensions.clone();
+        let zoom = zoom.clone();
         let queue_preview = queue_preview.clone();
         Rc::new(move |rotation| {
             let rotation = rotation.rem_euclid(360);
@@ -3099,15 +2656,7 @@ pub fn build(
                     .set(shows_original, &session.borrow().recipe);
                 follow_recipe();
             }
-            pending_one_to_one_anchor.borrow_mut().take();
-            let was_one_to_one = native_one_to_one.replace(false);
-            if was_one_to_one {
-                if let Some(handler) = one_to_one_sync.borrow().as_ref() {
-                    handler(false);
-                }
-            }
-            canvas_zoom.set(0.0);
-            apply_canvas_zoom(&picture, &picture_scroll, preview_dimensions.get(), 0.0);
+            zoom.show(Zoom::Fit);
             queue_preview();
         })
     };
@@ -3225,24 +2774,12 @@ pub fn build(
         let crop_overlay = crop_overlay.clone();
         let overlay_layer = overlay_layer.clone();
         let pending_crop = pending_crop.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        let one_to_one_sync = one_to_one_sync.clone();
-        let picture = picture.clone();
-        let picture_scroll = picture_scroll.clone();
-        let preview_dimensions = preview_dimensions.clone();
+        let zoom = zoom.clone();
         let apply_crop = apply_crop.clone();
         let apply_crop_button = apply_crop_button.clone();
         crop_toggle.connect_toggled(move |button| {
             if button.is_active() {
-                canvas_zoom.set(0.0);
-                let was_one_to_one = native_one_to_one.replace(false);
-                if was_one_to_one {
-                    if let Some(handler) = one_to_one_sync.borrow().as_ref() {
-                        handler(false);
-                    }
-                }
-                apply_canvas_zoom(&picture, &picture_scroll, preview_dimensions.get(), 0.0);
+                zoom.show(Zoom::Fit);
                 pending_crop.replace(CropRect::default());
                 // The crop rubber-band owns the canvas while Crop is active;
                 // overlay bitmaps would only obscure the dimming mask.
@@ -3601,8 +3138,7 @@ pub fn build(
             &draw_layer,
             changes.clone(),
             preview_dimensions.clone(),
-            canvas_zoom.clone(),
-            native_one_to_one.clone(),
+            zoom.clone(),
             picture_scroll.clone(),
             draw_toggle.clone(),
             select_other_layer,
@@ -3653,8 +3189,7 @@ pub fn build(
         selected_overlay.clone(),
         selected_text.clone(),
         preview_dimensions.clone(),
-        canvas_zoom.clone(),
-        native_one_to_one.clone(),
+        zoom.clone(),
         picture_scroll.clone(),
         overlays_toggle.clone(),
         text_toggle.clone(),
@@ -3891,14 +3426,9 @@ pub fn build(
         original_pane,
         photo_id: photo.id(),
         back_button: back,
-        fit_action,
-        set_manual_zoom_action,
-        current_fit_scale_action,
-        current_manual_zoom_scale_action,
+        zoom,
         one_to_one_action,
         set_library_rotation_action,
-        one_to_one_sync,
-        zoom_sync,
         text_toggle,
         draw_toggle,
         escape_action,
@@ -4541,6 +4071,138 @@ mod panel_tests {
         assert_eq!(photo.edit_recipe(), recipe.encode());
         window.close();
         let _ = std::fs::remove_file(file);
+    }
+
+    /// An editor on a 600x400 test photo, in a window of its own.
+    struct OpenEditor {
+        editor: EditEditor,
+        window: gtk::Window,
+        file: std::path::PathBuf,
+        closed: Rc<Cell<bool>>,
+    }
+
+    impl OpenEditor {
+        fn new(name: &str, recipe: &EditRecipe) -> Self {
+            adw::init().unwrap();
+            let file =
+                std::env::temp_dir().join(format!("pic-{name}-{}.png", std::process::id()));
+            image::RgbImage::from_fn(600, 400, |x, _| image::Rgb([200, (x / 4) as u8, 40]))
+                .save(&file)
+                .unwrap();
+            let photo: crate::photo_object::PhotoObject = glib::Object::new();
+            photo.set_path(file.to_string_lossy().into_owned());
+            photo.set_width(600_i64);
+            photo.set_height(400_i64);
+            photo.set_edit_recipe(recipe.encode());
+            let connection = Connection::open_in_memory().unwrap();
+            connection.execute_batch(crate::db::SCHEMA).unwrap();
+            let window = gtk::Window::new();
+            window.set_default_size(1500, 900);
+            let closed = Rc::new(Cell::new(false));
+            let editor = build(
+                &window,
+                Rc::new(RefCell::new(connection)),
+                photo,
+                Rc::new({
+                    let closed = closed.clone();
+                    move || closed.set(true)
+                }),
+                Rc::new(|_| {}),
+                Rc::new(|_| {}),
+            );
+            window.set_child(Some(&editor.root));
+            window.present();
+            let open = Self {
+                editor,
+                window,
+                file,
+                closed,
+            };
+            for _ in 0..100 {
+                open.pump(50);
+                if open.editor.first_frame_shown() {
+                    break;
+                }
+            }
+            open.pump(200);
+            open
+        }
+
+        fn pump(&self, milliseconds: u64) {
+            let until = std::time::Instant::now() + Duration::from_millis(milliseconds);
+            while std::time::Instant::now() < until {
+                settle_gtk();
+                std::thread::sleep(Duration::from_millis(4));
+            }
+        }
+
+        fn tab(&self, label: &str) -> gtk::ToggleButton {
+            descendants(&self.editor.root)
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::ToggleButton>().ok())
+                .find(|button| button.label().as_deref() == Some(label))
+                .unwrap()
+        }
+
+        /// The drag of the layer that takes the pointer over the photo, and
+        /// where a photo-normalised point lies on it.
+        fn canvas_drag(&self) -> (gtk::GestureDrag, impl Fn(f64, f64) -> (f64, f64)) {
+            let layer = descendants(&self.editor.root)
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::DrawingArea>().ok())
+                .find(|area| area.is_mapped() && area.can_target() && area.width() > 500)
+                .unwrap();
+            let drag = (0..)
+                .map_while(|i| layer.observe_controllers().item(i))
+                .find_map(|item| item.downcast::<gtk::GestureDrag>().ok())
+                .unwrap();
+            let (width, height) = (f64::from(layer.width()), f64::from(layer.height()));
+            let (x, y, w, h) = contained_rect(width, height, 600.0, 400.0);
+            (drag, move |nx, ny| (x + nx * w, y + ny * h))
+        }
+    }
+
+    impl Drop for OpenEditor {
+        fn drop(&mut self) {
+            self.window.close();
+            let _ = std::fs::remove_file(&self.file);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a display"]
+    fn every_way_back_to_fit_tells_the_zoom_slider() {
+        let open = OpenEditor::new("fit", &EditRecipe::default());
+        let editor = &open.editor;
+        let told = Rc::new(Cell::new(f64::NAN));
+        editor.set_zoom_sync_handler({
+            let told = told.clone();
+            move |scale, _| told.set(scale)
+        });
+        let reset = descendants(&editor.root)
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+            .find(|button| button.tooltip_text().as_deref() == Some("Reset all edits"))
+            .unwrap();
+        let crop = open.tab("Crop");
+        let ways: [(&str, &dyn Fn()); 3] = [
+            ("Reset", &|| reset.emit_clicked()),
+            ("Crop", &|| crop.set_active(true)),
+            ("rotation", &|| editor.set_library_rotation(90)),
+        ];
+        let mut wrong = Vec::new();
+        for (way, go) in ways {
+            editor.set_manual_zoom_scale(1.8);
+            open.pump(100);
+            assert_eq!(told.get(), 1.8, "before {way}");
+            go();
+            open.pump(100);
+            assert_eq!(editor.current_manual_zoom_scale(), 0.0, "{way} shows Fit");
+            if told.get() != 0.0 {
+                wrong.push((way, told.get()));
+            }
+        }
+        assert_eq!(wrong, [], "the slider was left behind");
     }
 
     fn descendants(root: &impl IsA<gtk::Widget>) -> Vec<gtk::Widget> {

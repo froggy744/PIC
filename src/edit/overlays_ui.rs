@@ -62,26 +62,20 @@ impl Default for OverlayDragState {
 /// adjustment values so dragging the photo underneath keeps handles glued to
 /// the image.
 fn overlay_display_rect(
-    viewport_w: f64,
-    viewport_h: f64,
-    photo_w: f64,
-    photo_h: f64,
-    zoom: f64,
-    native: bool,
-    content_w: f64,
-    content_h: f64,
-    h_scroll: f64,
-    v_scroll: f64,
+    viewport: (f64, f64),
+    photo: (i32, i32),
+    content: Option<(f64, f64)>,
+    scroll: (f64, f64),
 ) -> (f64, f64, f64, f64) {
-    let (photo_w, photo_h) = (photo_w.max(1.0), photo_h.max(1.0));
-    if zoom <= 0.0 && !native {
-        return contained_rect(viewport_w, viewport_h, photo_w, photo_h);
-    }
+    let Some((content_w, content_h)) = content else {
+        let (photo_w, photo_h) = (photo.0.max(1) as f64, photo.1.max(1) as f64);
+        return contained_rect(viewport.0, viewport.1, photo_w, photo_h);
+    };
     let content_w = content_w.max(1.0);
     let content_h = content_h.max(1.0);
-    let pad_x = ((viewport_w - content_w) * 0.5).max(0.0);
-    let pad_y = ((viewport_h - content_h) * 0.5).max(0.0);
-    (pad_x - h_scroll, pad_y - v_scroll, content_w, content_h)
+    let pad_x = ((viewport.0 - content_w) * 0.5).max(0.0);
+    let pad_y = ((viewport.1 - content_h) * 0.5).max(0.0);
+    (pad_x - scroll.0, pad_y - scroll.1, content_w, content_h)
 }
 
 fn screen_to_normalized(display: (f64, f64, f64, f64), px: f64, py: f64) -> (f64, f64) {
@@ -424,8 +418,7 @@ fn configure_overlay_canvas(
     selected: Rc<Cell<Option<usize>>>,
     selected_text: Rc<TextSelection>,
     preview_dimensions: Rc<Cell<(i32, i32)>>,
-    canvas_zoom: Rc<Cell<f64>>,
-    native_one_to_one: Rc<Cell<bool>>,
+    zoom: CanvasZoom,
     picture_scroll: gtk::ScrolledWindow,
     overlays_toggle: gtk::ToggleButton,
     text_toggle: gtk::ToggleButton,
@@ -440,42 +433,6 @@ fn configure_overlay_canvas(
     layer.set_can_target(false);
     layer.set_focusable(true);
 
-    let display_rect_from_params = {
-        let preview_dimensions = preview_dimensions.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        let picture_scroll = picture_scroll.clone();
-        move |viewport_w: f64,
-              viewport_h: f64,
-              h_scroll: f64,
-              v_scroll: f64|
-              -> (f64, f64, f64, f64) {
-            let (photo_w, photo_h) = preview_dimensions.get();
-            let zoom = canvas_zoom.get();
-            let native = native_one_to_one.get();
-            let (content_w, content_h) = if native {
-                let (width, height) = native_canvas_size(&picture_scroll, (photo_w, photo_h));
-                (width as f64, height as f64)
-            } else if zoom > 0.0 {
-                canvas_size_for_zoom(&picture_scroll, (photo_w, photo_h), zoom)
-            } else {
-                (0.0, 0.0)
-            };
-            overlay_display_rect(
-                viewport_w,
-                viewport_h,
-                photo_w.max(1) as f64,
-                photo_h.max(1) as f64,
-                zoom,
-                native,
-                content_w,
-                content_h,
-                h_scroll,
-                v_scroll,
-            )
-        }
-    };
-
     let marquee = Rc::new(Cell::new(None::<((f32, f32), (f32, f32))>));
     let additive = |state: gtk::gdk::ModifierType| {
         state.intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::SHIFT_MASK)
@@ -488,24 +445,18 @@ fn configure_overlay_canvas(
         let layer_for_click = layer.clone();
         let selected_text = selected_text.clone();
         let preview_dimensions = preview_dimensions.clone();
-        let picture_scroll = picture_scroll.clone();
         let session = session.clone();
         let text_toggle = text_toggle.clone();
         let sync_text_panel = sync_text_panel.clone();
         let update_canvas_input = update_canvas_input.clone();
-        let display_rect_from_params = display_rect_from_params.clone();
+        let zoom = zoom.clone();
         let click = gtk::GestureClick::new();
         click.set_button(1);
         click.connect_pressed(move |gesture, _, x, y| {
             let _ = layer_for_click.grab_focus();
             let widget_width = layer_for_click.width().max(1) as f64;
             let widget_height = layer_for_click.height().max(1) as f64;
-            let display = display_rect_from_params(
-                widget_width,
-                widget_height,
-                picture_scroll.hadjustment().value(),
-                picture_scroll.vadjustment().value(),
-            );
+            let display = zoom.photo_rect(widget_width, widget_height);
             let (photo_w, photo_h) = preview_dimensions.get();
             let (photo_w, photo_h) = (photo_w.max(1) as f32, photo_h.max(1) as f32);
             let recipe = session.borrow();
@@ -544,15 +495,12 @@ fn configure_overlay_canvas(
         let preview_dimensions = preview_dimensions.clone();
         let overlays_toggle = overlays_toggle.clone();
         let text_toggle = text_toggle.clone();
-        let picture_scroll = picture_scroll.clone();
         let gpu_canvas = gpu_canvas.clone();
         let marquee = marquee.clone();
-        let display_rect_from_params = display_rect_from_params.clone();
+        let zoom = zoom.clone();
         layer.set_draw_func(move |_, context, width, height| {
-            let hadj = picture_scroll.hadjustment().value();
-            let vadj = picture_scroll.vadjustment().value();
             let display =
-                display_rect_from_params(width.max(1) as f64, height.max(1) as f64, hadj, vadj);
+                zoom.photo_rect(width.max(1) as f64, height.max(1) as f64);
             let (photo_w_f, photo_h_f) = preview_dimensions.get();
             let (photo_w, photo_h) = (photo_w_f.max(1) as f32, photo_h_f.max(1) as f32);
             let (dx, dy, dw, dh) = display;
@@ -678,7 +626,7 @@ fn configure_overlay_canvas(
         let preview_dimensions = preview_dimensions.clone();
         let picture_scroll = picture_scroll.clone();
         let drag_state = drag_state.clone();
-        let display_rect_from_params = display_rect_from_params.clone();
+        let zoom = zoom.clone();
         let sync_overlays_panel = sync_overlays_panel.clone();
         let sync_text_panel = sync_text_panel.clone();
         let update_canvas_input = update_canvas_input.clone();
@@ -692,7 +640,7 @@ fn configure_overlay_canvas(
             let widget_height = layer.height().max(1) as f64;
             let hadj = picture_scroll.hadjustment().value();
             let vadj = picture_scroll.vadjustment().value();
-            let display = display_rect_from_params(widget_width, widget_height, hadj, vadj);
+            let display = zoom.photo_rect(widget_width, widget_height);
             let (photo_w_f, photo_h_f) = preview_dimensions.get();
             let (photo_w, photo_h) = (photo_w_f.max(1) as f32, photo_h_f.max(1) as f32);
             let start_norm = screen_to_normalized(display, start_x, start_y);
@@ -934,7 +882,7 @@ fn configure_overlay_canvas(
         let preview_dimensions = preview_dimensions.clone();
         let picture_scroll = picture_scroll.clone();
         let drag_state = drag_state.clone();
-        let display_rect_from_params = display_rect_from_params.clone();
+        let zoom = zoom.clone();
         let layer = layer.clone();
         let layer_for_update = layer.clone();
         let marquee = marquee.clone();
@@ -954,9 +902,7 @@ fn configure_overlay_canvas(
                 OverlayDragMode::Move | OverlayDragMode::Resize | OverlayDragMode::SelectText => {
                     let widget_width = layer_for_update.width().max(1) as f64;
                     let widget_height = layer_for_update.height().max(1) as f64;
-                    let hadj = picture_scroll.hadjustment().value();
-                    let vadj = picture_scroll.vadjustment().value();
-                    let display = display_rect_from_params(widget_width, widget_height, hadj, vadj);
+                    let display = zoom.photo_rect(widget_width, widget_height);
                     // Gesture offsets are relative to drag begin; rebuild the
                     // absolute pointer from the recorded origin.
                     let pointer_screen = (
@@ -1778,7 +1724,7 @@ mod overlay_geometry_tests {
     #[test]
     fn fit_mode_letterboxes_the_photo_inside_the_viewport() {
         let display =
-            overlay_display_rect(800.0, 600.0, 400.0, 400.0, 0.0, false, 0.0, 0.0, 0.0, 0.0);
+            overlay_display_rect((800.0, 600.0), (400, 400), None, (0.0, 0.0));
         assert!((display.0 - 100.0).abs() < 1e-6);
         assert!((display.1 - 0.0).abs() < 1e-6);
         assert!((display.2 - 600.0).abs() < 1e-6);
@@ -1788,7 +1734,10 @@ mod overlay_geometry_tests {
     #[test]
     fn zoomed_mode_subtracts_scroll_from_the_centred_origin() {
         let display = overlay_display_rect(
-            500.0, 400.0, 1000.0, 800.0, 2.0, false, 1000.0, 800.0, 300.0, 200.0,
+            (500.0, 400.0),
+            (1000, 800),
+            Some((1000.0, 800.0)),
+            (300.0, 200.0),
         );
         assert!((display.0 + 300.0).abs() < 1e-6);
         assert!((display.1 + 200.0).abs() < 1e-6);
@@ -1801,10 +1750,9 @@ mod overlay_geometry_tests {
         // At scale 2, an 800 x 600 source occupies 400 x 300 GTK logical
         // units. Pointer coordinates stay logical while annotations stay
         // normalized to the complete source image.
-        let (content_w, content_h) = logical_canvas_size((800, 600), 1.0, 2.0);
-        let display = overlay_display_rect(
-            600.0, 500.0, 800.0, 600.0, 0.0, true, content_w, content_h, 0.0, 0.0,
-        );
+        let content = logical_canvas_size((800, 600), 1.0, 2.0);
+        let display =
+            overlay_display_rect((600.0, 500.0), (800, 600), Some(content), (0.0, 0.0));
         assert!((display.0 - 100.0).abs() < 1e-6);
         assert!((display.1 - 100.0).abs() < 1e-6);
         assert!((display.2 - 400.0).abs() < 1e-6);

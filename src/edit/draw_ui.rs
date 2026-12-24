@@ -143,8 +143,7 @@ fn build_draw_panel(
     layer: &gtk::DrawingArea,
     changes: EditChanges,
     preview_dimensions: Rc<Cell<(i32, i32)>>,
-    canvas_zoom: Rc<Cell<f64>>,
-    native_one_to_one: Rc<Cell<bool>>,
+    zoom: CanvasZoom,
     picture_scroll: gtk::ScrolledWindow,
     draw_toggle: gtk::ToggleButton,
     select_other_layer: Rc<dyn Fn((f32, f32)) -> bool>,
@@ -594,35 +593,7 @@ fn build_draw_panel(
         });
     }
 
-    let display = {
-        let preview_dimensions = preview_dimensions.clone();
-        let canvas_zoom = canvas_zoom.clone();
-        let native_one_to_one = native_one_to_one.clone();
-        let scroll = picture_scroll.clone();
-        move |w: f64, h: f64| {
-            let (pw, ph) = preview_dimensions.get();
-            let (cw, ch) = if native_one_to_one.get() {
-                let (width, height) = native_canvas_size(&scroll, (pw, ph));
-                (width as f64, height as f64)
-            } else if canvas_zoom.get() > 0.0 {
-                canvas_size_for_zoom(&scroll, (pw, ph), canvas_zoom.get())
-            } else {
-                (0., 0.)
-            };
-            overlay_display_rect(
-                w,
-                h,
-                pw as f64,
-                ph as f64,
-                canvas_zoom.get(),
-                native_one_to_one.get(),
-                cw,
-                ch,
-                scroll.hadjustment().value(),
-                scroll.vadjustment().value(),
-            )
-        }
-    };
+    let display = move |w: f64, h: f64| zoom.photo_rect(w, h);
     scroll_photo_on_wheel(layer, &picture_scroll);
     {
         let layer = layer.clone();
@@ -1704,13 +1675,18 @@ mod draw_ui_tests {
         let parent = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let changes = EditChanges::new(EditSession::new(EditRecipe::default()), |_| false);
         let session = changes.session().clone();
+        let dimensions = Rc::new(Cell::new((100, 100)));
         let (_, select_drawing, layer_keys) = build_draw_panel(
             &parent,
             &gtk::DrawingArea::new(),
             changes.clone(),
-            Rc::new(Cell::new((100, 100))),
-            Rc::new(Cell::new(0.0)),
-            Rc::new(Cell::new(false)),
+            dimensions.clone(),
+            CanvasZoom::new(
+                &gtk::Picture::new(),
+                &gtk::ScrolledWindow::new(),
+                &gtk::DrawingArea::new(),
+                dimensions,
+            ),
             gtk::ScrolledWindow::new(),
             gtk::ToggleButton::new(),
             Rc::new(|_| false),

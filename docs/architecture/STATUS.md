@@ -99,6 +99,7 @@ None is started unless its row says so; each waits for the owner to ask for it b
 | 137 | **The pane shows its photo**: one `show` with one end instead of a 20-argument function with seven callers. Fixed, with display tests that failed before: a photo at Fit stayed soft when the window grew (Compare's own workaround is gone); an edit or refresh while a photo loaded could leave the arrow keys and the wheel dead | Strong | done 2026-12-24, on `main` | `src/lightbox/show.rs` |
 | 138 | **Viewer textures**: one identity for a photo's pixels and one store for Fit, zoomed and 1:1 pictures, where five callers each compared path, time, size, turn and edit by hand | Strong | done 2026-12-24, on `main` | `src/lightbox/textures.rs` |
 | 139 | **Viewer visit**: open, closing or handing over is one value instead of two flags and a counter, and one `stop_work` replaces three copies of the clean-up | Worth exploring | done 2026-12-24, on `main` | `src/lightbox/visit.rs` |
+| 140 | **Viewer opening**: the opening animation moved out of the 600-line open function into its own module with a pure, tested path. Fixed, with a display test that failed before: stepping or refreshing during the animation left the photo invisible | Worth exploring | done 2026-12-24, on `main` | `src/lightbox/opening.rs` |
 
 ## Saved for later (owner, 2026-12-23)
 

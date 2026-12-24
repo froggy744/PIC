@@ -36,6 +36,7 @@ impl ViewerPane {
     /// The viewer goes away or keeps its last frame: nothing that is still
     /// running for this pane may change what it shows.
     fn stop_work(&self) {
+        self.opening.skip();
         cancel_lightbox_prefetch();
         crate::thumbnail::release_viewer_full_decode(self.id);
         self.load_generation
@@ -77,6 +78,11 @@ impl ViewerPane {
         let generation = self.load_generation.get().wrapping_add(1);
         self.load_generation.set(generation);
         crate::photo_loading::set_active(&self.raw_loading_spinner, false);
+        // Only the opening itself asks to hear about the decode. Any other
+        // photo, or the same one anew, is not what the animation shows.
+        if decoded.is_none() {
+            self.opening.skip();
+        }
         let Some(photo) = self.current_photo() else {
             return generation;
         };

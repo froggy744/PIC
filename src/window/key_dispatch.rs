@@ -277,8 +277,8 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
             if matches!(key, Key::Up | Key::Down) && context.search_suggestions_shown {
                 return Pass;
             }
-            // Consumed, not passed: the viewer's own controller would move
-            // on any arrow.
+            // Consumed, not passed: an arrow the viewer does not use must not
+            // move the focus.
             return if plain { command } else { Consume };
         }
     }

@@ -21,6 +21,7 @@ struct ViewerPane {
     offline: Rc<OfflinePresentation>,
     picture: gtk::Picture,
     picture_viewport: gtk::ScrolledWindow,
+    opening: ViewerOpening,
     navigator: crate::navigator::Navigator,
     raw_loading_spinner: gtk::Grid,
     zoom_pointer: Rc<Cell<Option<(f64, f64)>>>,
@@ -54,6 +55,7 @@ impl ViewerPane {
     /// It shows `photos[index]`; the offline badge reports that photo.
     fn new(
         root: &gtk::Overlay,
+        backdrop: &gtk::Box,
         photos: Rc<RefCell<Vec<PhotoObject>>>,
         index: Rc<Cell<usize>>,
     ) -> Self {
@@ -325,6 +327,7 @@ impl ViewerPane {
         Self {
             id: crate::thumbnail::ViewerPaneId::next(),
             root: root.clone(),
+            opening: ViewerOpening::new(root, backdrop, &picture, &picture_viewport),
             photos,
             index,
             offline,

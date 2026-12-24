@@ -313,10 +313,6 @@ impl OpeningTransitionImage {
         self.queue_draw();
     }
 
-    pub fn handoff_complete(&self) -> bool {
-        self.imp().handoff_to.borrow().is_none()
-    }
-
     pub fn current_paintable(&self) -> Option<gtk::gdk::Paintable> {
         self.imp().paintable.borrow().as_ref().cloned()
     }

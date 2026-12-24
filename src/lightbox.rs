@@ -377,7 +377,6 @@ pub struct Lightbox {
     index: Rc<Cell<usize>>,
     last_width: Rc<Cell<i32>>,
     last_height: Rc<Cell<i32>>,
-    opening_fit_pending: Rc<Cell<bool>>,
     steps: ViewerSteps,
     // The photos being browsed, or facts about them, changed.
     photos_changed: RefCell<Option<Rc<dyn Fn()>>>,
@@ -438,6 +437,7 @@ include!("lightbox/pane.rs");
 include!("lightbox/zoom.rs");
 include!("lightbox/show.rs");
 include!("lightbox/visit.rs");
+include!("lightbox/opening.rs");
 include!("lightbox/impl.rs");
 include!("lightbox/render.rs");
 include!("lightbox/offline.rs");
@@ -486,3 +486,6 @@ mod zoom_tests;
 #[cfg(test)]
 #[path = "lightbox/show_tests.rs"]
 mod show_tests;
+#[cfg(test)]
+#[path = "lightbox/opening_tests.rs"]
+mod opening_tests;

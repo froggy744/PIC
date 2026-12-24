@@ -20,6 +20,7 @@ impl Lightbox {
         let index = Rc::new(Cell::new(0usize));
         let pane = ViewerPane::new(
             &root,
+            &backdrop,
             photos.clone(),
             index.clone(),
         );
@@ -52,7 +53,6 @@ impl Lightbox {
         let last_width = Rc::new(Cell::new(0i32));
         let last_height = Rc::new(Cell::new(0i32));
         let last_surface_scale = Rc::new(Cell::new(0.0));
-        let opening_fit_pending = Rc::new(Cell::new(false));
         let steps = ViewerSteps::new(&pane);
         let context_menu: ContextMenuHandler = Rc::new(RefCell::new(None));
         let collection_navigation: CollectionNavigationHandler = Rc::new(RefCell::new(None));
@@ -159,6 +159,7 @@ impl Lightbox {
         let picture_for_visibility = picture.clone();
         let viewport_for_visibility = picture_viewport.clone();
         let visit_for_visibility = visit.clone();
+        let opening_for_visibility = pane.opening.clone();
         let offline_for_visibility = offline.clone();
         let zoom_render_lease_for_visibility = zoom_render_lease.clone();
         root.connect_visible_notify(move |root| {
@@ -176,13 +177,11 @@ impl Lightbox {
                 if let Some(active) = zoom_render_lease_for_visibility.borrow_mut().take() {
                     active.cancel();
                 }
+                opening_for_visibility.skip();
                 let mut child = root.first_child();
                 while let Some(widget) = child {
                     child = widget.next_sibling();
-                    if widget.widget_name() == "lightbox-open-transition" {
-                        lightbox_open_trace("transition_cancel reason=lightbox_hidden");
-                        root.remove_overlay(&widget);
-                    } else if widget.has_css_class("photo-context-menu") {
+                    if widget.has_css_class("photo-context-menu") {
                         // Emergency cleanup of orphan menus must also update
                         // GtkOverlay's own overlay-child tracking.
                         root.remove_overlay(&widget);
@@ -315,7 +314,6 @@ impl Lightbox {
         let last_height_for_fit = last_height.clone();
         let last_surface_scale_for_fit = last_surface_scale.clone();
         let viewport_for_fit = picture_viewport.clone();
-        let opening_fit_pending_for_fit = opening_fit_pending.clone();
         let pane_for_fit = pane.clone();
         let visit_for_fit = visit.clone();
 
@@ -330,7 +328,7 @@ impl Lightbox {
             // The one-shot opening callback owns geometry until it has used
             // the clicked thumbnail's oriented axes. The generic resize path
             // has only catalog dimensions while the decode is pending.
-            if opening_fit_pending_for_fit.get() {
+            if pane_for_fit.opening.unplaced.get() {
                 last_surface_scale_for_fit.set(0.0);
                 return glib::ControlFlow::Continue;
             }
@@ -484,7 +482,6 @@ impl Lightbox {
             index,
             last_width,
             last_height,
-            opening_fit_pending,
             steps,
             photos_changed: RefCell::new(None),
             context_menu,
@@ -731,16 +728,18 @@ impl Lightbox {
         selected: usize,
         source: Option<(gtk::Widget, gtk::gdk::Paintable)>,
     ) {
-        let honeycomb_source = source
-            .as_ref()
-            .is_some_and(|(widget, _)| widget.has_css_class("honeycomb-tile"));
-        let honeycomb_open = honeycomb_source && self.root.settings().is_gtk_enable_animations();
-        let source = if honeycomb_source {
-            None
-        } else {
-            source
+        let style = match source {
+            None => OpeningStyle::Instant,
+            Some((tile, _)) if tile.has_css_class("honeycomb-tile") => {
+                if self.root.settings().is_gtk_enable_animations() {
+                    OpeningStyle::Honeycomb
+                } else {
+                    OpeningStyle::Instant
+                }
+            }
+            Some((tile, paintable)) => OpeningStyle::FromTile(tile, paintable),
         };
-        clear_opening_transition_overlays(&self.root);
+        self.pane.opening.skip();
         // A rapid reopen invalidates an unfinished close-fade callback.
         self.visit.end(&self.root);
         self.root.set_opacity(1.0);
@@ -757,28 +756,16 @@ impl Lightbox {
         notify_photo_changed(&self.steps.photo_changed, &self.photos.borrow(), self.index.get());
         self.last_width.set(0);
         self.last_height.set(0);
-        self.opening_fit_pending.set(true);
         let generation = self.pane.load_generation.get().wrapping_add(1);
         self.pane.load_generation.set(generation);
-        lightbox_open_trace(format!(
-            "request generation={generation} selected={} photos={} source_available={} source_dims={:?}",
-            self.index.get(),
-            len,
-            source.is_some(),
-            source.as_ref().map(|(_, paintable)| {
-                (paintable.intrinsic_width(), paintable.intrinsic_height())
-            }),
-        ));
-
         // Shared-element opens fade the backdrop in under the moving thumbnail.
         // Instant opens keep the established presentation unchanged.
-        if source.is_some() || honeycomb_open {
-            self.backdrop.set_opacity(0.0);
-            self.pane.picture.set_opacity(0.0);
-        } else {
-            self.backdrop.set_opacity(1.0);
-            self.pane.picture.set_opacity(1.0);
-        }
+        let opening = self.pane.opening.clone();
+        let serial = opening.begin(!matches!(style, OpeningStyle::Instant));
+        lightbox_open_trace(format!(
+            "request serial={serial} selected={} photos={len}",
+            self.index.get(),
+        ));
 
         // Make the overlay allocatable before selecting a decode target. On
         // the first open it was previously still 0x0 here, so the initial
@@ -810,481 +797,94 @@ impl Lightbox {
         // otherwise viewer_decode_target sees 0x0 and permanently uses the
         // fallback target until the user navigates.
         let pane = self.pane.clone();
-        let picture = self.pane.picture.clone();
-        let photos = self.photos.clone();
-        let index = self.index.clone();
-        let current_generation = self.pane.load_generation.clone();
-        let picture_viewport = self.pane.picture_viewport.clone();
-        let backdrop_for_transition = self.backdrop.clone();
-        let last_width_for_open = self.last_width.clone();
-        let last_height_for_open = self.last_height.clone();
-        let opening_fit_pending_for_open = self.opening_fit_pending.clone();
-        let opening_decode_result = Rc::new(Cell::new(None::<bool>));
-        let opening_decode_result_for_open = opening_decode_result.clone();
-        let opening_decode_ready = Rc::new(RefCell::new(None::<Rc<dyn Fn()>>));
-        let opening_decode_ready_for_open = opening_decode_ready.clone();
-        let source_for_transition = Rc::new(RefCell::new(source));
-        let source_for_first_frame = source_for_transition.clone();
-        let photo_ready_for_open = self.photo_ready.clone();
+        let last_width = self.last_width.clone();
+        let last_height = self.last_height.clone();
+        let photo_ready = self.photo_ready.clone();
+        let style = RefCell::new(Some(style));
         self.root.add_tick_callback(move |root, _| {
-            if !root.is_visible() || current_generation.get() != generation {
-                lightbox_open_trace(format!(
-                    "allocation_cancel generation={generation} current={} visible={}",
-                    current_generation.get(),
-                    root.is_visible(),
-                ));
+            if !opening.is_current(serial) {
                 return glib::ControlFlow::Break;
             }
             if root.width() <= 0 || root.height() <= 0 {
                 return glib::ControlFlow::Continue;
             }
+            let (Some(photo), Some(style)) = (pane.current_photo(), style.take()) else {
+                return glib::ControlFlow::Break;
+            };
             lightbox_open_trace(format!(
-                "allocated generation={generation} root={}x{} root_mapped={} picture={}x{} source_available={}",
+                "allocated serial={serial} root={}x{} root_mapped={}",
                 root.width(),
                 root.height(),
                 root.is_mapped(),
-                picture.width(),
-                picture.height(),
-                source_for_first_frame.borrow().is_some(),
             ));
 
+            // The decode can be over before the animation listens (a picture
+            // still kept), so remember what it said.
+            let told = Rc::new(Cell::new(None::<bool>));
+            let listener: Rc<RefCell<Option<DecodedHandler>>> = Rc::default();
             let decoded: DecodedHandler = {
-                let result = opening_decode_result_for_open.clone();
-                let ready = opening_decode_ready_for_open.clone();
+                let (told, listener) = (told.clone(), listener.clone());
                 Rc::new(move |decoded| {
-                    let callback = ready.borrow().clone();
-                    lightbox_open_trace(format!(
-                        "decode_result_ready decoded={decoded} callback_installed={}",
-                        callback.is_some(),
-                    ));
-                    result.set(Some(decoded));
-                    if let Some(callback) = callback {
-                        callback();
+                    told.set(Some(decoded));
+                    let listener = listener.borrow().clone();
+                    if let Some(listener) = listener {
+                        listener(decoded);
                     }
                 })
             };
-            // A shared-element source sets the geometry below; without one
-            // the decoded image sets its true native size on completion.
-            let generation =
-                pane.show_new(source_for_first_frame.borrow().is_some(), Some(decoded));
+            // A tile sets the geometry below; without one the decoded image
+            // sets its true native size on completion.
+            let from_tile = matches!(style, OpeningStyle::FromTile(..));
+            let generation = pane.show_new(from_tile, Some(decoded));
             pane.prefetch_neighbours(1);
-            fit_picture(
-                &picture,
-                &photos.borrow(),
-                index.get(),
-                root.width(),
-                root.height(),
-                0.0,
-                "open",
-            );
+            pane.fit(&photo, 0.0, "open");
 
             // The catalog may still contain pre-migration sensor dimensions
             // for an EXIF-rotated RAW. The clicked thumbnail is already in
             // display orientation, so use its intrinsic axes to choose the
             // destination orientation before the animation begins. The full
             // decode then replaces pixels without changing this geometry.
-            if let Some((_, source_paintable)) = source_for_first_frame.borrow().as_ref() {
-                if let Some(photo) = photos.borrow().get(index.get()) {
-                    set_fit_geometry_from_intrinsic(
-                        &picture,
-                        photo,
-                        root,
-                        0.0,
-                        source_paintable.intrinsic_width(),
-                        source_paintable.intrinsic_height(),
-                    );
-                }
+            if let OpeningStyle::FromTile(_, paintable) = &style {
+                set_fit_geometry_from_intrinsic(
+                    &pane.picture,
+                    &photo,
+                    root,
+                    0.0,
+                    paintable.intrinsic_width(),
+                    paintable.intrinsic_height(),
+                );
             }
 
-            // The one-shot opening callback has now fitted the real picture
-            // for this exact viewport. Mark that allocation as handled before
-            // the persistent resize callback runs. Otherwise that callback
-            // performs a second fit from stale catalog axes while the real
-            // paintable is still empty, overwriting the source-oriented RAW
-            // destination during the 200 ms transition.
-            last_width_for_open.set(root.width());
-            last_height_for_open.set(root.height());
-            opening_fit_pending_for_open.set(false);
+            // The photo is now fitted for this exact viewport. Mark that
+            // allocation as handled before the persistent resize callback
+            // runs. Otherwise that callback performs a second fit from stale
+            // catalog axes while the real paintable is still empty,
+            // overwriting the tile-oriented RAW destination during the 200 ms
+            // transition.
+            last_width.set(root.width());
+            last_height.set(root.height());
 
-            if let Some((source_widget, source_paintable)) =
-                source_for_first_frame.borrow_mut().take()
-            {
-                if let Some((source_bounds, source_clip, source_content_fit)) =
-                    lightbox_transition_source_geometry(
-                        &source_widget,
-                        root.upcast_ref::<gtk::Widget>(),
-                    )
-                {
-                    let dest_width = picture.width_request().max(1);
-                    let dest_height = picture.height_request().max(1);
-                    if source_bounds.width() > 1.0
-                        && source_bounds.height() > 1.0
-                        && dest_width > 1
-                        && dest_height > 1
-                    {
-                        // The tile's paintable is the cached JPEG thumbnail,
-                        // which lost a PNG's alpha and paints black where the
-                        // source is transparent. The viewer decode is RGBA, so
-                        // swap the decoded texture into the moving overlay as
-                        // soon as it is available; the animated geometry is
-                        // untouched.
-                        let transition = OpeningTransitionImage::new(
-                            source_paintable.clone(),
-                            source_content_fit,
-                            source_bounds.width().round() as i32,
-                            source_bounds.height().round() as i32,
-                        );
-                        transition.set_widget_name("lightbox-open-transition");
-                        if picture.has_css_class("photo-grid") {
-                            transition.add_css_class("photo-grid");
-                        }
-                        transition.set_halign(gtk::Align::Fill);
-                        transition.set_valign(gtk::Align::Fill);
-                        transition.set_hexpand(true);
-                        transition.set_vexpand(true);
-                        transition.set_can_target(false);
-                        transition.set_geometry(
-                            source_bounds.x() as f64,
-                            source_bounds.y() as f64,
-                            source_bounds.width().round() as i32,
-                            source_bounds.height().round() as i32,
-                            source_clip.x() as f64,
-                            source_clip.y() as f64,
-                            source_clip.width() as f64,
-                            source_clip.height() as f64,
-                        );
-                        root.add_overlay(&transition);
-                        root.set_measure_overlay(&transition, false);
-                        let start_x = source_bounds.x() as f64;
-                        let start_y = source_bounds.y() as f64;
-                        let start_w = source_bounds.width() as f64;
-                        let start_h = source_bounds.height() as f64;
-                        let viewport_bounds = picture_viewport
-                            .compute_bounds(root)
-                            .filter(|bounds| bounds.width() > 1.0 && bounds.height() > 1.0)
-                            .unwrap_or_else(|| {
-                                gtk::graphene::Rect::new(
-                                    0.0,
-                                    0.0,
-                                    root.width() as f32,
-                                    root.height() as f32,
-                                )
-                            });
-                        let end_w = dest_width as f64;
-                        let end_h = dest_height as f64;
-                        let end_x = viewport_bounds.x() as f64
-                            + (viewport_bounds.width() as f64 - end_w) * 0.5;
-                        let end_y = viewport_bounds.y() as f64
-                            + (viewport_bounds.height() as f64 - end_h) * 0.5;
-                        let start_geometry = [
-                            start_x,
-                            start_y,
-                            start_w,
-                            start_h,
-                            source_clip.x() as f64,
-                            source_clip.y() as f64,
-                            source_clip.width() as f64,
-                            source_clip.height() as f64,
-                        ];
-                        let target_geometry = [
-                            end_x,
-                            end_y,
-                            end_w,
-                            end_h,
-                            viewport_bounds.x() as f64,
-                            viewport_bounds.y() as f64,
-                            viewport_bounds.width() as f64,
-                            viewport_bounds.height() as f64,
-                        ];
-                        let tween_state = Rc::new(RefCell::new((
-                            start_geometry,
-                            target_geometry,
-                            0.0_f64,
-                        )));
-                        lightbox_open_trace(format!(
-                            "overlay_created generation={generation} source_mapped={} source_visible={} source_frame={start_x:.1},{start_y:.1} {start_w:.1}x{start_h:.1} source_clip={:.1},{:.1} {:.1}x{:.1} source_content_fit={source_content_fit:?} source_dims={}x{} target={end_x:.1},{end_y:.1} {end_w:.1}x{end_h:.1} root={}x{} root_mapped={} picture_request={}x{} decode_result={:?}",
-                            source_widget.is_mapped(),
-                            source_widget.is_visible(),
-                            source_clip.x(),
-                            source_clip.y(),
-                            source_clip.width(),
-                            source_clip.height(),
-                            source_paintable.intrinsic_width(),
-                            source_paintable.intrinsic_height(),
-                            root.width(),
-                            root.height(),
-                            root.is_mapped(),
-                            picture.width_request(),
-                            picture.height_request(),
-                            opening_decode_result.get(),
-                        ));
-                        let started = Rc::new(Cell::new(None::<Instant>));
-                        let first_frame_logged = Rc::new(Cell::new(false));
-                        if let Some(clock) = root.frame_clock() {
-                            let started_after_paint = started.clone();
-                            let first_frame_logged_after_paint = first_frame_logged.clone();
-                            let weak_root = root.downgrade();
-                            let weak_transition = transition.downgrade();
-                            let generation_for_paint = current_generation.clone();
-                            let signal = Rc::new(RefCell::new(None));
-                            let signal_for_paint = signal.clone();
-                            let handler = clock.connect_after_paint(move |clock| {
-                                if let (Some(root), Some(transition)) =
-                                    (weak_root.upgrade(), weak_transition.upgrade())
-                                {
-                                    if root.is_visible()
-                                        && generation_for_paint.get() == generation
-                                        && !first_frame_logged_after_paint.replace(true)
-                                    {
-                                        started_after_paint.set(Some(Instant::now()));
-                                        lightbox_open_trace(format!(
-                                            "gtk_frame_after_paint generation={generation} transition={}x{} widget_snapshots={} source_bounds={}x{} frame_time_us={} frame_counter={}",
-                                            transition.width(),
-                                            transition.height(),
-                                            transition.snapshot_count(),
-                                            start_w.round() as i32,
-                                            start_h.round() as i32,
-                                            clock.frame_time(),
-                                            clock.frame_counter(),
-                                        ));
-                                    }
-                                }
-                                if let Some(handler) = signal_for_paint.borrow_mut().take() {
-                                    clock.disconnect(handler);
-                                }
-                            });
-                            signal.replace(Some(handler));
-                            clock.request_phase(gtk::gdk::FrameClockPhase::AFTER_PAINT);
-                        }
-                        let picture_for_transition = picture.clone();
-                        let viewport_for_transition = picture_viewport.clone();
-                        let backdrop = backdrop_for_transition.clone();
-                        let root_for_transition = root.clone();
-                        let generation_for_transition = current_generation.clone();
-                        let decode_result_for_transition = opening_decode_result.clone();
-                        let animation_finished = Rc::new(Cell::new(false));
-                        let handoff_started = Rc::new(Cell::new(false));
-                        let transition_completed = Rc::new(Cell::new(false));
-                        let tween_for_transition = tween_state.clone();
-                        let tick_count = Cell::new(0u32);
-                        let ready_result = opening_decode_result.clone();
-                        let ready_animation_finished = animation_finished.clone();
-                        let ready_handoff_started = handoff_started.clone();
-                        let ready_transition_completed = transition_completed.clone();
-                        let ready_generation = current_generation.clone();
-                        let ready_root = root.downgrade();
-                        let ready_transition = transition.downgrade();
-                        let ready_picture = picture.clone();
-                        let ready_callback: Rc<dyn Fn()> = Rc::new(move || {
-                            let Some(decoded) = ready_result.get() else {
-                                return;
-                            };
-                            let (Some(root), Some(transition)) =
-                                (ready_root.upgrade(), ready_transition.upgrade())
-                            else {
-                                return;
-                            };
-                            start_open_transition_handoff(
-                                transition,
-                                ready_picture.clone(),
-                                root,
-                                ready_generation.clone(),
-                                generation,
-                                decoded,
-                                ready_animation_finished.clone(),
-                                ready_handoff_started.clone(),
-                                ready_transition_completed.clone(),
-                            );
-                        });
-                        opening_decode_ready.replace(Some(ready_callback.clone()));
-                        if opening_decode_result.get().is_some() {
-                            ready_callback();
-                        }
-                        lightbox_open_trace(format!(
-                            "transition_start generation={generation} duration_ms=200 easing=cubic_out"
-                        ));
-
-                        transition.add_tick_callback(move |transition, _| {
-                            const OPEN_TRANSITION_MS: f64 = 200.0;
-                            if !root_for_transition.is_visible()
-                                || generation_for_transition.get() != generation
-                            {
-                                lightbox_open_trace(format!(
-                                    "transition_cancel generation={generation} current={} visible={}",
-                                    generation_for_transition.get(),
-                                    root_for_transition.is_visible(),
-                                ));
-                                root_for_transition.remove_overlay(transition);
-                                return glib::ControlFlow::Break;
-                            }
-                            let start = started.get().unwrap_or_else(|| {
-                                let now = Instant::now();
-                                started.set(Some(now));
-                                now
-                            });
-                            let linear = (start.elapsed().as_secs_f64() * 1000.0
-                                / OPEN_TRANSITION_MS).clamp(0.0, 1.0);
-                            let current_viewport = viewport_for_transition
-                                .compute_bounds(&root_for_transition)
-                                .filter(|bounds| bounds.width() > 1.0 && bounds.height() > 1.0)
-                                .unwrap_or_else(|| {
-                                    gtk::graphene::Rect::new(
-                                        0.0,
-                                        0.0,
-                                        root_for_transition.width() as f32,
-                                        root_for_transition.height() as f32,
-                                    )
-                                });
-                            let target_width = picture_for_transition.width_request().max(1) as f64;
-                            let target_height = picture_for_transition.height_request().max(1) as f64;
-                            let latest_target = [
-                                current_viewport.x() as f64
-                                    + (current_viewport.width() as f64 - target_width) * 0.5,
-                                current_viewport.y() as f64
-                                    + (current_viewport.height() as f64 - target_height) * 0.5,
-                                target_width,
-                                target_height,
-                                current_viewport.x() as f64,
-                                current_viewport.y() as f64,
-                                current_viewport.width() as f64,
-                                current_viewport.height() as f64,
-                            ];
-                            let mut state = tween_for_transition.borrow_mut();
-                            if open_geometry_changed(state.1, latest_target) {
-                                let (from, to, segment_start) = *state;
-                                let denominator = (1.0 - segment_start).max(f64::EPSILON);
-                                let segment_progress = ((linear - segment_start) / denominator)
-                                    .clamp(0.0, 1.0);
-                                let segment_eased = 1.0 - (1.0 - segment_progress).powi(3);
-                                state.0 = interpolate_open_geometry(from, to, segment_eased);
-                                state.1 = latest_target;
-                                state.2 = linear;
-                            }
-                            let (from, to, segment_start) = *state;
-                            drop(state);
-                            let denominator = (1.0 - segment_start).max(f64::EPSILON);
-                            let segment_progress = if linear >= 1.0 {
-                                1.0
-                            } else {
-                                ((linear - segment_start) / denominator).clamp(0.0, 1.0)
-                            };
-                            let segment_eased = 1.0 - (1.0 - segment_progress).powi(3);
-                            let geometry = interpolate_open_geometry(from, to, segment_eased);
-                            let [x, y, w, h, clip_x, clip_y, clip_width, clip_height] = geometry;
-                            transition.set_geometry(
-                                x,
-                                y,
-                                w.round().max(1.0) as i32,
-                                h.round().max(1.0) as i32,
-                                clip_x,
-                                clip_y,
-                                clip_width,
-                                clip_height,
-                            );
-                            if std::env::var_os("PIC_LIGHTBOX_OPEN_TRACE").is_some() {
-                                let tick = tick_count.get().wrapping_add(1);
-                                tick_count.set(tick);
-                                let (requested_width, requested_height) =
-                                    transition.requested_frame_size();
-                                let allocation_bounds = transition.compute_bounds(&root_for_transition);
-                                lightbox_open_trace(format!(
-                                    "gtk_animation_tick generation={generation} tick={tick} elapsed_ms={:.1} progress={linear:.3} position={x:.1},{y:.1} frame={w:.1}x{h:.1} allocation={}x{} allocation_bounds={:?} request={}x{} opacity={:.3}",
-                                    start.elapsed().as_secs_f64() * 1000.0,
-                                    transition.width(),
-                                    transition.height(),
-                                    allocation_bounds.map(|bounds| (bounds.x(), bounds.y(), bounds.width(), bounds.height())),
-                                    requested_width,
-                                    requested_height,
-                                    transition.opacity(),
-                                ));
-                            }
-                            backdrop.set_opacity(linear);
-                            if linear < 1.0 {
-                                return glib::ControlFlow::Continue;
-                            }
-
-                            // The thumbnail-to-decoded crossfade starts as soon
-                            // as decoding finishes and overlaps this geometry
-                            // animation. If decode is late, keep the thumbnail
-                            // at the destination until that same crossfade ends.
-                            animation_finished.set(true);
-                            backdrop.set_opacity(1.0);
-                            if let Some(decoded) = decode_result_for_transition.get() {
-                                start_open_transition_handoff(
-                                    transition.clone(),
-                                    picture_for_transition.clone(),
-                                    root_for_transition.clone(),
-                                    generation_for_transition.clone(),
-                                    generation,
-                                    decoded,
-                                    animation_finished.clone(),
-                                    handoff_started.clone(),
-                                    transition_completed.clone(),
-                                );
-                                if transition.handoff_complete() {
-                                    finish_open_transition(
-                                        transition.clone(),
-                                        picture_for_transition.clone(),
-                                        root_for_transition.clone(),
-                                        generation_for_transition.clone(),
-                                        generation,
-                                        decoded,
-                                        transition_completed.clone(),
-                                    );
-                                }
-                            }
-                            glib::ControlFlow::Break
-                        });
-                    } else {
-                        picture.set_opacity(1.0);
-                        backdrop_for_transition.set_opacity(1.0);
-                    }
-                } else {
-                    picture.set_opacity(1.0);
-                    backdrop_for_transition.set_opacity(1.0);
-                }
-            } else if honeycomb_open {
-                let ready_root = root.clone();
-                let ready_picture = picture.clone();
-                let ready_viewport = picture_viewport.clone();
-                let ready_backdrop = backdrop_for_transition.clone();
-                let ready_generation = current_generation.clone();
-                let callback: Rc<dyn Fn()> = Rc::new(move || {
-                    let root = ready_root.clone();
-                    let picture = ready_picture.clone();
-                    let viewport = ready_viewport.clone();
-                    let backdrop = ready_backdrop.clone();
-                    let generation_cell = ready_generation.clone();
-                    // Decode completion can precede the final fit in show_photo.
-                    glib::idle_add_local_once(move || {
-                        start_honeycomb_open_transition(root, picture, viewport, backdrop, generation_cell, generation);
-                    });
-                });
-                opening_decode_ready.replace(Some(callback.clone()));
-                if opening_decode_result.get().is_some() {
-                    callback();
-                }
+            let instant = matches!(style, OpeningStyle::Instant);
+            let animate = opening.start(serial, style);
+            let ready = photo_ready.borrow().clone().filter(|_| instant);
+            let pane = pane.clone();
+            let listen: DecodedHandler = if from_tile {
+                animate
             } else {
-                picture.set_opacity(1.0);
-                backdrop_for_transition.set_opacity(1.0);
-                let ready = photo_ready_for_open.borrow().clone();
-                if let Some(ready) = ready {
-                    let generation_cell = current_generation.clone();
-                    let callback: Rc<dyn Fn()> = Rc::new(move || {
-                        let ready = ready.clone();
-                        let generation_cell = generation_cell.clone();
-                        // The decode result can precede show_photo's final fit.
-                        glib::idle_add_local_once(move || {
-                            if generation_cell.get() == generation {
-                                ready();
-                            }
-                        });
+                // The decode is told before the photo's final fit.
+                Rc::new(move |decoded| {
+                    let (animate, ready, pane) = (animate.clone(), ready.clone(), pane.clone());
+                    glib::idle_add_local_once(move || {
+                        animate(decoded);
+                        if let Some(ready) = ready.filter(|_| pane.is_current(generation)) {
+                            ready();
+                        }
                     });
-                    opening_decode_ready.replace(Some(callback.clone()));
-                    if opening_decode_result.get().is_some() {
-                        callback();
-                    }
-                }
+                })
+            };
+            listener.replace(Some(listen.clone()));
+            if let Some(decoded) = told.get() {
+                listen(decoded);
             }
             glib::ControlFlow::Break
         });
@@ -1600,103 +1200,6 @@ impl Lightbox {
     }
 }
 
-fn clear_opening_transition_overlays(root: &gtk::Overlay) {
-    let mut child = root.first_child();
-    while let Some(widget) = child {
-        child = widget.next_sibling();
-        if widget.widget_name() == "lightbox-open-transition" {
-            root.remove_overlay(&widget);
-        }
-    }
-}
-
-fn open_geometry_changed(previous: [f64; 8], latest: [f64; 8]) -> bool {
-    previous
-        .iter()
-        .zip(latest.iter())
-        .any(|(previous, latest)| (previous - latest).abs() > 1.0)
-}
-
-fn interpolate_open_geometry(from: [f64; 8], to: [f64; 8], progress: f64) -> [f64; 8] {
-    std::array::from_fn(|index| from[index] + (to[index] - from[index]) * progress)
-}
-
-fn start_honeycomb_open_transition(
-    root: gtk::Overlay,
-    picture: gtk::Picture,
-    viewport: gtk::ScrolledWindow,
-    backdrop: gtk::Box,
-    generation: Rc<Cell<u64>>,
-    expected_generation: u64,
-) {
-    if !root.is_visible() || generation.get() != expected_generation {
-        return;
-    }
-    let Some(paintable) = picture.paintable() else {
-        picture.set_opacity(1.0);
-        backdrop.set_opacity(1.0);
-        return;
-    };
-    let bounds = viewport.compute_bounds(&root).unwrap_or_else(|| {
-        gtk::graphene::Rect::new(0.0, 0.0, root.width() as f32, root.height() as f32)
-    });
-    let width = picture.width_request().max(1) as f64;
-    let height = picture.height_request().max(1) as f64;
-    let center_x = bounds.x() as f64 + bounds.width() as f64 * 0.5;
-    let center_y = bounds.y() as f64 + bounds.height() as f64 * 0.5;
-    let transition = OpeningTransitionImage::new(
-        paintable,
-        gtk::ContentFit::Contain,
-        width as i32,
-        height as i32,
-    );
-    transition.set_widget_name("honeycomb-open-transition");
-    transition.set_halign(gtk::Align::Fill);
-    transition.set_valign(gtk::Align::Fill);
-    transition.set_hexpand(true);
-    transition.set_vexpand(true);
-    transition.set_can_target(false);
-    transition.set_opacity(0.0);
-    root.add_overlay(&transition);
-    root.set_measure_overlay(&transition, false);
-    let started = Cell::new(None::<Instant>);
-    transition.add_tick_callback(move |transition, _| {
-        if !root.is_visible() || generation.get() != expected_generation {
-            root.remove_overlay(transition);
-            return glib::ControlFlow::Break;
-        }
-        let start = started.get().unwrap_or_else(|| {
-            let now = Instant::now();
-            started.set(Some(now));
-            now
-        });
-        let progress = (start.elapsed().as_secs_f64() / 0.2).clamp(0.0, 1.0);
-        let eased = progress * progress * (3.0 - 2.0 * progress);
-        let scale = 0.97 + 0.03 * eased;
-        let w = width * scale;
-        let h = height * scale;
-        transition.set_geometry(
-            center_x - w * 0.5,
-            center_y - h * 0.5,
-            w.round() as i32,
-            h.round() as i32,
-            bounds.x() as f64,
-            bounds.y() as f64,
-            bounds.width() as f64,
-            bounds.height() as f64,
-        );
-        transition.set_opacity(eased);
-        backdrop.set_opacity(eased);
-        if progress < 1.0 {
-            return glib::ControlFlow::Continue;
-        }
-        picture.set_opacity(1.0);
-        backdrop.set_opacity(1.0);
-        root.remove_overlay(transition);
-        glib::ControlFlow::Break
-    });
-}
-
 fn lightbox_transition_source_geometry(
     source_widget: &gtk::Widget,
     root: &gtk::Widget,
@@ -1746,116 +1249,4 @@ fn lightbox_transition_source_geometry(
         gtk::graphene::Rect::new(left, top, right - left, bottom - top),
         source_content_fit,
     ))
-}
-
-fn start_open_transition_handoff(
-    transition: OpeningTransitionImage,
-    picture: gtk::Picture,
-    root: gtk::Overlay,
-    generation: Rc<Cell<u64>>,
-    expected_generation: u64,
-    decoded: bool,
-    animation_finished: Rc<Cell<bool>>,
-    handoff_started: Rc<Cell<bool>>,
-    transition_completed: Rc<Cell<bool>>,
-) {
-    if handoff_started.replace(true) {
-        return;
-    }
-    if !root.is_visible() || generation.get() != expected_generation {
-        root.remove_overlay(&transition);
-        return;
-    }
-    let has_fade = picture
-        .paintable()
-        .is_some_and(|paintable| transition.begin_handoff(paintable));
-    lightbox_open_trace(format!(
-        "decode_handoff_start generation={expected_generation} decoded={decoded} overlap_animation={}",
-        !animation_finished.get(),
-    ));
-    if !has_fade {
-        if animation_finished.get() {
-            finish_open_transition(
-                transition,
-                picture,
-                root,
-                generation,
-                expected_generation,
-                decoded,
-                transition_completed,
-            );
-        }
-        return;
-    }
-    let started = Instant::now();
-    let animation_finished_for_tick = animation_finished.clone();
-    let transition_completed_for_tick = transition_completed.clone();
-    transition.add_tick_callback(move |transition, _| {
-        if !root.is_visible() || generation.get() != expected_generation {
-            lightbox_open_trace(format!(
-                "handoff_cancel generation={expected_generation} current={} visible={}",
-                generation.get(),
-                root.is_visible(),
-            ));
-            root.remove_overlay(transition);
-            return glib::ControlFlow::Break;
-        }
-        let linear = (started.elapsed().as_secs_f64() * 1000.0 / 90.0).clamp(0.0, 1.0);
-        let eased = 1.0 - (1.0 - linear).powi(3);
-        transition.set_handoff_progress(eased);
-        if linear >= 1.0 {
-            lightbox_open_trace(format!(
-                "decode_handoff_complete generation={expected_generation} elapsed_ms={:.1}",
-                started.elapsed().as_secs_f64() * 1000.0,
-            ));
-            if animation_finished_for_tick.get() {
-                finish_open_transition(
-                    transition.clone(),
-                    picture.clone(),
-                    root.clone(),
-                    generation.clone(),
-                    expected_generation,
-                    decoded,
-                    transition_completed_for_tick.clone(),
-                );
-            }
-            glib::ControlFlow::Break
-        } else {
-            glib::ControlFlow::Continue
-        }
-    });
-}
-
-fn finish_open_transition(
-    transition: OpeningTransitionImage,
-    picture: gtk::Picture,
-    root: gtk::Overlay,
-    generation: Rc<Cell<u64>>,
-    expected_generation: u64,
-    decoded: bool,
-    transition_completed: Rc<Cell<bool>>,
-) {
-    if transition_completed.replace(true)
-        || !root.is_visible()
-        || generation.get() != expected_generation
-    {
-        return;
-    }
-    if picture.paintable().is_none() {
-        // Keep the visible tile as a last-resort display surface for corrupt
-        // or unavailable originals; the root remains interactive afterward.
-        // The normal online path always hands off to the decoded texture.
-        let thumbnail = transition.current_paintable();
-        picture.set_paintable(thumbnail.as_ref());
-    }
-    picture.set_opacity(1.0);
-    root.remove_overlay(&transition);
-    lightbox_open_trace(format!(
-        "transition_complete generation={expected_generation} decoded={decoded} picture_alloc={}x{} picture_request={}x{} transition_snapshots={}",
-        picture.width(),
-        picture.height(),
-        picture.width_request(),
-        picture.height_request(),
-        transition.snapshot_count(),
-    ));
 }

@@ -25,7 +25,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-24)
 
-- **v1.0.9 released 2026-12-24** (tag on `a906108f`), with AppImage, Flatpak, .deb, .rpm and Arch packages; the website points to it. `main` still carries version `1.0.9`. The `v1.0.9-alpha` draft on GitHub was never published. v1.0.8 was released 2026-12-20 (tag on `61e52df2`).
+- **v1.0.9 released 2026-12-24** (tag on `a906108f`), with AppImage, Flatpak, .deb, .rpm and Arch packages; the website points to it. `main` still carries version `1.0.9`. The unpublished `v1.0.9-alpha` draft and its tag were deleted. v1.0.8 was released 2026-12-20 (tag on `61e52df2`).
 - **GitHub issues (2026-12-22):** #309 to #316 are closed; #313 (slider colours) by decision, the sliders keep their thin strokes, no code change. Open: #240 (video and plugins, a request for later).
 - **Released in v1.0.9:** all the work after v1.0.8. Write-ups in [`STATUS-completed.md`](STATUS-completed.md): `grep -n "after v1.0.8\|Edit Tools round"`. The Edit Tools commits say candidates 98 to 101, numbers other work already had: refer to that round by name.
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
@@ -108,6 +108,37 @@ Live at **https://froggy744.github.io/PIC/** (GitHub Pages, public repo `froggy7
 Layout **B "Playground"** chosen from a 3-variant prototype: headline "Rediscover your photography." (as in the v1.0.7 release), theme switcher cycling 33 theme screenshots, feature tabs, 3 videos, download buttons.
 Local clone `/home/peet/pic-site/`: the page is `PIC/index.html` + `PIC/assets/` (~15 MB; videos are 1280px re-encodes of the `/home/peet/PIC-marketing/` MP4s). The local-only branch `prototype` keeps all 3 variants (A Cinema, B, C Download first).
 Per release: bump the `RELEASE` object (tag + 5 file names) in the page script, commit, push. No `[skip ci]` in that repo: it would skip the Pages deploy.
+
+## Making a release
+
+Only when the owner asks for a release by name. The release stays a draft, invisible to the public, until every file is uploaded and tested. Used for v1.0.8 and v1.0.9. `X.Y.Z` is the version.
+
+**Before you start:** at least 14 GB free on `/home` (the Flatpak export stops below 3% free), `nfpm` in `PATH`, rootless `podman`, and `gh` signed in.
+
+1. **Notes.** `docs/releases/vX.Y.Z.md`: compare with `git log vPREVIOUS..HEAD` and add what users will notice; leave out bugs that no released version had. Look for the owner's screenshots in `examples/` (gitignored) first; crop them to the window, save as JPEG in `screenshots/vX.YZ/` and link them through `raw.githubusercontent.com/.../main/`.
+2. **Release commit.** Version in `Cargo.toml` and `Cargo.lock`; "New in vX.Y.Z" in `README.md`; "Latest release notes" in `docs/README.md`; a `<release>` entry in `resources/io.github.froggy744.PIC.metainfo.xml` (check: `appstreamcli validate --no-net`); remove "coming in" and "draft" wording (`git grep -i "coming in vX"`). Message ends with `[skip ci]`.
+3. **Test gate.** `cargo test --locked -- --test-threads=1` on that commit must pass: the GitHub build skips the tests.
+4. **Tag and draft.** Push `main`, then `git tag vX.Y.Z` and push the tag. `gh release create vX.Y.Z --draft --verify-tag --title "PIC VX.YZ — Rediscover your photography." --notes-file docs/releases/vX.Y.Z.md`.
+5. **AppImage, on GitHub** (about 11 to 15 minutes): `gh workflow run appimage-release.yml --ref vX.Y.Z -f release_tag=vX.Y.Z`. It attaches the AppImage and its `.zsync` to the draft. Never publish an AppImage built on Fedora: it needs a newer glibc.
+6. **Flatpak, here, at the same time** (about 12 minutes): `./scripts/PIC-build-linux-one-script.sh local --flatpak-only </dev/null`. The bundle lands in `dist/`. If only the export fails on disk space, see "Flatpak export" below.
+7. **Check the AppImage.** Wait until the workflow run itself is finished, `gh release download` it, then `scripts/check-appimage.sh --release --tag vX.Y.Z <AppImage>`.
+8. **Native packages** from that AppImage: `./scripts/build-native-packages.sh --appimage <AppImage> --version X.Y.Z --dist dist/vX.Y.Z-packages`, then `./scripts/test-native-packages.sh --packages dist/vX.Y.Z-packages`. It must end with "All packages passed"; look at the screenshots in `reports/package-tests/`. Details: `docs/build/linux.md`, ".deb, .rpm and Arch packages".
+9. **Upload** the Flatpak and the three packages with `gh release upload`. There must be 6 files; compare their sha256 with the local ones (`gh release view vX.Y.Z --json assets`, field `digest`).
+10. **Publish:** `gh release edit vX.Y.Z --draft=false --prerelease=false --latest`. This starts a second AppImage build that would replace the tested file: cancel it at once (`gh run list --workflow appimage-release.yml --event release`, `gh run cancel <id>`), then compare the sha256 sums again.
+11. **Website:** see "Per release" under Website above. Check that all download links answer 200.
+12. **Afterwards:** update "State" in this file, commit and push with `[skip ci]`.
+
+**Test versions:** PIC's update check and the AppImage managers read GitHub's latest release, so they never offer a pre-release or a draft.
+
+**Flatpak export:** when the build finished but the export failed with `min-free-space-percent`, do not rebuild. Use a repo on a disk with space (`/tmp` is in memory):
+
+```sh
+B=.flatpak-builder/pic-build-work/build-dir
+flatpak build-export --exclude='/lib/debug/*' --include=/lib/debug/app /tmp/pic-flatpak-repo $B
+flatpak build-bundle /tmp/pic-flatpak-repo dist/PIC-X.Y.Z-<commit>-x86_64.flatpak io.github.froggy744.PIC
+```
+
+`<commit>` is the first 10 characters of the release commit, as in the AppImage's name.
 
 ## Known check failures (pre-existing, do not chase)
 

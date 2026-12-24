@@ -1015,6 +1015,29 @@ mod tests {
     }
 
     #[test]
+    fn folders_with_similar_names_both_stay_imported_roots() {
+        // `_` and `%` mean something in SQL LIKE, which also ignores capitals.
+        for (one, two) in [
+            ("/p/my_photos", "/p/my-photos/2020"),
+            ("/p/50%", "/p/50 more/2020"),
+            ("/p/Photos", "/p/photos/2020"),
+        ] {
+            for order in [[one, two], [two, one]] {
+                let connection = Connection::open_in_memory().unwrap();
+                connection.execute_batch(SCHEMA).unwrap();
+                for path in order {
+                    mark_import_root(&connection, path).unwrap();
+                }
+                let roots = imported_root_paths(&connection).unwrap();
+                assert!(
+                    roots.contains(&one.to_owned()) && roots.contains(&two.to_owned()),
+                    "{order:?}: {roots:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn imported_root_paths_include_empty_roots_and_exclude_discovered_descendants() {
         let connection = Connection::open_in_memory().unwrap();
         connection.execute_batch(SCHEMA).unwrap();

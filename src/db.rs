@@ -332,11 +332,7 @@ pub fn exclusion_path(path: &str) -> String {
 pub fn path_is_excluded(path: &str, excluded: &[String]) -> bool {
     let normalized = exclusion_path(path);
     excluded.iter().any(|entry| {
-        normalized == *entry
-            || (entry == "/" && normalized.starts_with('/'))
-            || normalized
-                .strip_prefix(entry.as_str())
-                .is_some_and(|tail| tail.starts_with('/'))
+        normalized == *entry || path_is_inside(&normalized, entry)
     })
 }
 
@@ -387,6 +383,7 @@ mod exclusion_tests {
     }
 }
 
+include!("db/folder_scope.rs");
 include!("db/core.rs");
 include!("db/libraries.rs");
 include!("db/albums.rs");

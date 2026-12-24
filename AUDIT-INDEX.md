@@ -315,6 +315,7 @@
 | `files_choice.rs` | 184 | **Files choice** (candidate 49): `FilesChoice` (Online, Offline, Missing, Corrupt, Duplicates), its one table `row()` (key, toolbar label, panel/notice name, tooltip, icon, `follows_availability`), `ALL` (panel order), `TOOLBAR_ORDER`, `from_key`, and the check `keeps(&Photo)` the photo list runs. Read by the toolbar menu (`rating_menu` in `window/library.rs`), the panel's Files menu, `AlbumRules::capture` and the availability refresh in `window/build.rs`. Table test over every choice. |
 | `libraries.rs` | 738 | Multi-library registry, create/open/backup (`automatic_backup_if_due`). |
 | `tests.rs` | 1423 | DB test helpers + tests. |
+| `folder_scope.rs` | 50 | **Folder scope** (candidate 129): `path_is_inside` / `inside_sql`, the one exact rule for a path inside a folder. |
 | `network_import.rs` | 506 | Network import job state (resumable, pause, catalog). |
 | `core.rs` | 347 | `database_path`, `open`/`open_existing`, connection config, legacy schema migration. |
 | `migration.rs` | 345 | **Orphan file** (GVfs FUSE-path -> `smb://`/`nfs://` rewrite) - tracked but referenced by nothing; not compiled. |

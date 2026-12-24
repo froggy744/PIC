@@ -226,7 +226,7 @@ fn migrate_folder_schema(connection: &Connection) -> Result<()> {
     for (id, path) in &rows {
         let parent = rows
             .iter()
-            .filter(|(candidate_id, candidate_path)| candidate_id != id && is_descendant_path(path, candidate_path))
+            .filter(|(candidate_id, candidate_path)| candidate_id != id && path_is_inside(path, candidate_path))
             .min_by_key(|(_, candidate_path)| candidate_path.len())
             .map(|(candidate_id, _)| *candidate_id);
         connection.execute(
@@ -260,7 +260,7 @@ fn repair_legacy_root_state(connection: &Connection) -> Result<()> {
     }
 
     let candidates = connection
-        .prepare(
+        .prepare(&format!(
             "SELECT parent.id, parent.path
              FROM folders parent
              WHERE parent.parent_id IS NULL
@@ -268,23 +268,26 @@ fn repair_legacy_root_state(connection: &Connection) -> Result<()> {
                AND EXISTS (
                  SELECT 1 FROM folders child
                  WHERE child.imported_root = 1
-                   AND child.path LIKE parent.path || '/%'
+                   AND {inside}
                    AND child.id < parent.id
                )
                AND (
                  SELECT COUNT(*) FROM folders child
                  WHERE child.imported_root = 1
-                   AND child.path LIKE parent.path || '/%'
+                   AND {inside}
                ) = 1
              ORDER BY length(parent.path), parent.path",
-        )?
+            inside = inside_sql("child.path", "parent.path"),
+        ))?
         .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
     for (id, path) in candidates {
         connection.execute(
-            "UPDATE folders SET imported_root = 0
-             WHERE imported_root = 1 AND path LIKE ?1 || '/%'",
+            &format!(
+                "UPDATE folders SET imported_root = 0 WHERE imported_root = 1 AND {}",
+                inside_sql("path", "?1")
+            ),
             [&path],
         )?;
         connection.execute(
@@ -339,14 +342,6 @@ fn repair_folder_parent_links(connection: &Connection) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn is_descendant_path(candidate: &str, ancestor: &str) -> bool {
-    let candidate = candidate.trim_end_matches('/');
-    let ancestor = ancestor.trim_end_matches('/');
-    candidate.starts_with(ancestor)
-        && candidate.len() > ancestor.len()
-        && candidate.as_bytes().get(ancestor.len()) == Some(&b'/')
 }
 
 fn migrate_album_schema(connection: &Connection) -> Result<()> {

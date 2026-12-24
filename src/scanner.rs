@@ -738,11 +738,11 @@ fn verify_scan_devices(connection: &Connection, folder_id: i64) -> Result<()> {
 #[cfg(unix)]
 fn known_photo_present(connection: &Connection, root: &str) -> bool {
     const SAMPLE: i64 = 64;
-    let Ok(mut statement) = connection.prepare(
+    let Ok(mut statement) = connection.prepare(&format!(
         "SELECT p.path FROM photos p JOIN folders f ON f.id = p.folder_id
-         WHERE f.path = ?1 OR substr(f.path, 1, length(?1) + 1) = ?1 || '/'
-         ORDER BY p.id LIMIT ?2",
-    ) else {
+         WHERE f.path = ?1 OR {} ORDER BY p.id LIMIT ?2",
+        db::inside_sql("f.path", "?1")
+    )) else {
         return false;
     };
     let Ok(rows) = statement.query_map(rusqlite::params![root, SAMPLE], |row| {

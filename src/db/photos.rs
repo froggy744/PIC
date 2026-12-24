@@ -79,9 +79,11 @@ pub fn insert_folder(connection: &Connection, path: &str) -> Result<i64> {
     let name = folder_name(path);
     let mut imported_parent: Option<i64> = connection
         .query_row(
-            "SELECT id FROM folders
-             WHERE imported_root = 1 AND path != ?1 AND ?1 LIKE path || '/%'
-             ORDER BY length(path) DESC LIMIT 1",
+            &format!(
+                "SELECT id FROM folders WHERE imported_root = 1 AND {}
+                 ORDER BY length(path) DESC LIMIT 1",
+                inside_sql("?1", "path")
+            ),
             [path],
             |row| row.get(0),
         )
@@ -156,9 +158,11 @@ pub fn insert_folder(connection: &Connection, path: &str) -> Result<i64> {
     })?;
     let _reparented = if imported_root {
         connection.execute(
-            "UPDATE folders
-             SET parent_id = ?1, imported_root = 0
-             WHERE id != ?1 AND imported_root = 1 AND path LIKE ?2 || '/%'",
+            &format!(
+                "UPDATE folders SET parent_id = ?1, imported_root = 0
+                 WHERE id != ?1 AND imported_root = 1 AND {}",
+                inside_sql("path", "?2")
+            ),
             params![id, path],
         )?
     } else {
@@ -176,8 +180,10 @@ pub fn mark_import_root(connection: &Connection, path: &str) -> Result<i64> {
     let id = insert_folder(connection, path)?;
     let transaction = connection.unchecked_transaction()?;
     transaction.execute(
-        "UPDATE folders SET imported_root = 0
-         WHERE imported_root = 1 AND path != ?1 AND ?1 LIKE path || '/%'",
+        &format!(
+            "UPDATE folders SET imported_root = 0 WHERE imported_root = 1 AND {}",
+            inside_sql("?1", "path")
+        ),
         [path],
     )?;
     transaction.execute("UPDATE folders SET imported_root = 1 WHERE id = ?1", [id])?;
@@ -465,7 +471,7 @@ pub fn folder_reachability(folders: &[Folder]) -> HashMap<i64, bool> {
 /// Return only user-selected scan roots. Discovered descendants are never
 /// refresh roots, even when they contain photos or are marked watched.
 pub fn imported_root_paths(connection: &Connection) -> Result<Vec<String>> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare(&format!(
         "SELECT path FROM folders
          WHERE imported_root = 1
            AND NOT EXISTS (
@@ -473,10 +479,11 @@ pub fn imported_root_paths(connection: &Connection) -> Result<Vec<String>> {
              FROM folders ancestor
              WHERE ancestor.imported_root = 1
                AND ancestor.id != folders.id
-               AND folders.path LIKE ancestor.path || '/%'
+               AND {}
            )
          ORDER BY path COLLATE NOCASE",
-    )?;
+        inside_sql("folders.path", "ancestor.path")
+    ))?;
     let rows = statement.query_map([], |row| row.get(0))?;
     Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
 }

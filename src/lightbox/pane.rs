@@ -29,7 +29,6 @@ struct ViewerPane {
     one_to_one_sync: OneToOneSyncHandler,
     // Hears every zoom but the slider's own, see `ViewerZoom::reported`.
     zoom_sync: ZoomSyncHandler,
-    native_texture: Rc<RefCell<Option<NativeTextureCache>>>,
     // A normal viewer decode is only viewport-sized. The first manual zoom
     // starts one native-quality decode and shares it with every subsequent
     // slider event instead of spawning duplicate full-resolution work.
@@ -38,8 +37,7 @@ struct ViewerPane {
     // the most recent size starts an expensive render after input settles.
     zoom_render_debounce: Rc<Cell<u64>>,
     zoom_render_lease: Rc<RefCell<Option<Arc<ViewerRequestLease>>>>,
-    // A handle: panes may share one display texture cache.
-    display_texture_cache: DisplayTextureCache,
+    textures: ViewerTextures,
     load_generation: Rc<Cell<u64>>,
     decode_cancel: Rc<RefCell<Option<Arc<ViewerRequestLease>>>>,
 }
@@ -52,7 +50,6 @@ impl ViewerPane {
         root: &gtk::Overlay,
         photos: Rc<RefCell<Vec<PhotoObject>>>,
         index: Rc<Cell<usize>>,
-        display_texture_cache: DisplayTextureCache,
     ) -> Self {
         let picture = gtk::Picture::new();
         picture.set_can_shrink(true);
@@ -103,7 +100,6 @@ impl ViewerPane {
         picture_viewport.add_controller(motion);
         let pending_one_to_one_anchor = Rc::new(Cell::new(None));
 
-        let native_texture: Rc<RefCell<Option<NativeTextureCache>>> = Rc::new(RefCell::new(None));
         let native_quality_pending = Rc::new(Cell::new(false));
         let zoom_render_debounce = Rc::new(Cell::new(0));
         let zoom_render_lease: Rc<RefCell<Option<Arc<ViewerRequestLease>>>> =
@@ -335,11 +331,10 @@ impl ViewerPane {
             zoom,
             one_to_one_sync: Rc::default(),
             zoom_sync: Rc::default(),
-            native_texture,
             native_quality_pending,
             zoom_render_debounce,
             zoom_render_lease,
-            display_texture_cache,
+            textures: ViewerTextures::default(),
             load_generation,
             decode_cancel,
         }

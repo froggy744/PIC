@@ -16,14 +16,12 @@ impl Lightbox {
         backdrop.add_css_class("lightbox-backdrop");
         root.set_child(Some(&backdrop));
 
-        let display_texture_cache: DisplayTextureCache = Rc::new(RefCell::new(VecDeque::new()));
         let photos = Rc::new(RefCell::new(Vec::<PhotoObject>::new()));
         let index = Rc::new(Cell::new(0usize));
         let pane = ViewerPane::new(
             &root,
             photos.clone(),
             index.clone(),
-            display_texture_cache.clone(),
         );
         // Full-resolution buffers (the developed RAW frame, native and
         // zoomed textures) live only while the viewer shows a photo
@@ -31,8 +29,7 @@ impl Lightbox {
         {
             let full_resolution: Rc<RefCell<Option<crate::full_resolution::FullResolutionUse>>> =
                 Rc::default();
-            let native_texture = pane.native_texture.clone();
-            let display_texture_cache = display_texture_cache.clone();
+            let textures = pane.textures.clone();
             root.connect_notify_local(Some("visible"), move |root, _| {
                 if root.is_visible() {
                     full_resolution
@@ -40,10 +37,9 @@ impl Lightbox {
                         .get_or_insert_with(crate::full_resolution::FullResolutionUse::acquire);
                     return;
                 }
-                native_texture.borrow_mut().take();
                 let (fit_width, fit_height, ..) = viewer_decode_target(root, 0, false);
                 let released =
-                    display_texture_cache_release_zoomed(&display_texture_cache, fit_width, fit_height);
+                    textures.release_larger_than((fit_width, fit_height));
                 viewer_trace(format!("cache_release_zoomed bytes={released}"));
                 full_resolution.borrow_mut().take();
             });
@@ -52,7 +48,7 @@ impl Lightbox {
         let picture = pane.picture.clone();
         let picture_viewport = pane.picture_viewport.clone();
         let pending_one_to_one_anchor = pane.pending_one_to_one_anchor.clone();
-        let native_texture = pane.native_texture.clone();
+        let textures = pane.textures.clone();
         let native_quality_pending = pane.native_quality_pending.clone();
         let zoom_render_lease = pane.zoom_render_lease.clone();
         let zoom = pane.zoom.clone();
@@ -456,9 +452,8 @@ impl Lightbox {
             let photo_changed = photo_changed.clone();
             let viewport = picture_viewport.clone();
             let pending_one_to_one_anchor = pending_one_to_one_anchor.clone();
-            let native_texture = native_texture.clone();
             let native_quality_pending = native_quality_pending.clone();
-            let display_cache = display_texture_cache.clone();
+            let textures = textures.clone();
             let pane = pane.clone();
             let key_navigation_ready = key_navigation_ready.clone();
             let wheel_navigation = wheel_navigation.clone();
@@ -493,7 +488,7 @@ impl Lightbox {
                 wheel_navigation.borrow_mut().begin(direction);
                 index.set(next);
                 pane.reset_zoom();
-                native_texture.borrow_mut().take();
+                textures.drop_native();
                 // A pending native-quality request belongs to the photo that
                 // just left the viewer. The completion path checks identity
                 // before applying, so the new photo may start its own request.
@@ -502,7 +497,7 @@ impl Lightbox {
                     &picture,
                     photos.borrow().get(next),
                     &root,
-                    &display_cache,
+                    &textures,
                 );
                 viewer_trace(format!(
                     "infobar_update source=wheel index={} uri={}",
@@ -524,8 +519,7 @@ impl Lightbox {
                     decode_cancel.clone(),
                     &viewport,
                     pending_one_to_one_anchor.clone(),
-                    native_texture.clone(),
-                    display_cache.clone(),
+                    textures.clone(),
                     fit_geometry_fixed,
                     cache_hit,
                     None,
@@ -540,7 +534,7 @@ impl Lightbox {
                     direction,
                     root.clone(),
                     zoom.clone(),
-                    display_cache.clone(),
+                    textures.clone(),
                     generation.clone(),
                 );
             })
@@ -656,8 +650,7 @@ impl Lightbox {
             let cancel = decode_cancel.clone();
             let viewport = picture_viewport.clone();
             let pending_anchor = pending_one_to_one_anchor.clone();
-            let native = native_texture.clone();
-            let cache = display_texture_cache.clone();
+            let textures = textures.clone();
             let ready = key_navigation_ready.clone();
             let wheel = wheel_navigation.clone();
             root.add_tick_callback(move |root, _| {
@@ -677,8 +670,7 @@ impl Lightbox {
                         cancel.clone(),
                         &viewport,
                         pending_anchor.clone(),
-                        native.clone(),
-                        cache.clone(),
+                        textures.clone(),
                         false,
                         false,
                         Some(ready.clone()),
@@ -981,7 +973,7 @@ impl Lightbox {
         self.pane.reset_zoom();
         self.key_navigation_ready.set(true);
         self.wheel_navigation.borrow_mut().cancel();
-        self.pane.native_texture.borrow_mut().take();
+        self.pane.textures.drop_native();
         self.pane.native_quality_pending.set(false);
         notify_photo_changed(&self.photo_changed, &self.photos.borrow(), self.index.get());
         self.last_width.set(0);
@@ -1047,8 +1039,7 @@ impl Lightbox {
         let decode_cancel = self.pane.decode_cancel.clone();
         let picture_viewport = self.pane.picture_viewport.clone();
         let pending_one_to_one_anchor = self.pane.pending_one_to_one_anchor.clone();
-        let native_texture = self.pane.native_texture.clone();
-        let display_texture_cache = self.pane.display_texture_cache.clone();
+        let textures = self.pane.textures.clone();
         let backdrop_for_transition = self.backdrop.clone();
         let last_width_for_open = self.last_width.clone();
         let last_height_for_open = self.last_height.clone();
@@ -1087,7 +1078,7 @@ impl Lightbox {
                 &picture,
                 photos.borrow().get(index.get()),
                 root,
-                &display_texture_cache,
+                &textures,
             );
             show_photo(
                 pane_id,
@@ -1101,8 +1092,7 @@ impl Lightbox {
                 decode_cancel.clone(),
                 &picture_viewport,
                 pending_one_to_one_anchor.clone(),
-                native_texture.clone(),
-                display_texture_cache.clone(),
+                textures.clone(),
                 // Keep existing geometry only when a matching cached preview
                 // or shared-element source established it. Without either,
                 // let the decoded image set its true native size on completion.
@@ -1540,7 +1530,7 @@ impl Lightbox {
             1,
             self.root.clone(),
             self.pane.zoom.clone(),
-            self.pane.display_texture_cache.clone(),
+            self.pane.textures.clone(),
             self.pane.load_generation.clone(),
         );
     }
@@ -1574,14 +1564,14 @@ impl Lightbox {
         self.key_navigation_ready.set(false);
         self.index.set(next);
         self.pane.reset_zoom();
-        self.pane.native_texture.borrow_mut().take();
+        self.pane.textures.drop_native();
         self.pane.native_quality_pending.set(false);
 
         let (fit_geometry_fixed, cache_hit) = prepare_navigation_photo(
             &self.pane.picture,
             self.photos.borrow().get(next),
             &self.root,
-            &self.pane.display_texture_cache,
+            &self.pane.textures,
         );
 
         notify_photo_changed(&self.photo_changed, &self.photos.borrow(), next);
@@ -1600,8 +1590,7 @@ impl Lightbox {
             self.pane.decode_cancel.clone(),
             &self.pane.picture_viewport,
             self.pane.pending_one_to_one_anchor.clone(),
-            self.pane.native_texture.clone(),
-            self.pane.display_texture_cache.clone(),
+            self.pane.textures.clone(),
             fit_geometry_fixed,
             cache_hit,
             Some(self.key_navigation_ready.clone()),
@@ -1616,7 +1605,7 @@ impl Lightbox {
             direction,
             self.root.clone(),
             self.pane.zoom.clone(),
-            self.pane.display_texture_cache.clone(),
+            self.pane.textures.clone(),
             self.pane.load_generation.clone(),
         );
     }
@@ -1700,7 +1689,7 @@ impl Lightbox {
             1,
             self.root.clone(),
             self.pane.zoom.clone(),
-            self.pane.display_texture_cache.clone(),
+            self.pane.textures.clone(),
             self.pane.load_generation.clone(),
         );
     }
@@ -1708,14 +1697,14 @@ impl Lightbox {
     /// Show the photo at `next` in place of one that left the collection.
     fn present_replacement(&self, next: usize) {
         self.pane.reset_zoom();
-        self.pane.native_texture.borrow_mut().take();
+        self.pane.textures.drop_native();
         self.pane.native_quality_pending.set(false);
 
         let (fit_geometry_fixed, cache_hit) = prepare_navigation_photo(
             &self.pane.picture,
             self.photos.borrow().get(next),
             &self.root,
-            &self.pane.display_texture_cache,
+            &self.pane.textures,
         );
 
         notify_photo_changed(&self.photo_changed, &self.photos.borrow(), next);
@@ -1734,8 +1723,7 @@ impl Lightbox {
             self.pane.decode_cancel.clone(),
             &self.pane.picture_viewport,
             self.pane.pending_one_to_one_anchor.clone(),
-            self.pane.native_texture.clone(),
-            self.pane.display_texture_cache.clone(),
+            self.pane.textures.clone(),
             fit_geometry_fixed,
             cache_hit,
             None,
@@ -1974,13 +1962,13 @@ impl Lightbox {
                 // Compare the last actually displayed native recipe, not the
                 // catalog dimensions: embedded RAW previews can be smaller
                 // than their sensor metadata even at "1:1".
-                self.pane.native_texture.borrow().as_ref().is_some_and(|cached| {
-                    if cached.path != photo.path() || cached.mtime != photo.mtime()
-                        || cached.size_bytes != photo.size_bytes() || cached.rotation != photo.rotation() {
+                let shown = PhotoPixels::of(photo);
+                self.pane.textures.native_pixels().is_some_and(|cached| {
+                    if !cached.same_but_for_the_edit(&shown) {
                         return false;
                     }
                     let before = crate::edit::EditRecipe::decode(&cached.edit_recipe);
-                    let after = crate::edit::EditRecipe::decode(&photo.edit_recipe());
+                    let after = crate::edit::EditRecipe::decode(&shown.edit_recipe);
                     before.crop == after.crop
                         && (before.straighten - after.straighten).abs() < 0.0001
                 })
@@ -2006,8 +1994,7 @@ impl Lightbox {
             self.pane.decode_cancel.clone(),
             &self.pane.picture_viewport,
             self.pane.pending_one_to_one_anchor.clone(),
-            self.pane.native_texture.clone(),
-            self.pane.display_texture_cache.clone(),
+            self.pane.textures.clone(),
             preserve_geometry,
             false,
             None,

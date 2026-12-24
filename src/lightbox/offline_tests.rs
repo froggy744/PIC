@@ -69,7 +69,7 @@ fn offline_lightbox_shows_cached_thumbnail_instead_of_blank() {
         "preview should fit the lightbox"
     );
     assert!(
-        lightbox.pane.display_texture_cache.borrow().is_empty(),
+        lightbox.pane.textures.kept().is_empty(),
         "thumbnail must not pollute full-quality cache"
     );
     lightbox.close();
@@ -250,7 +250,7 @@ fn offline_lightbox_reloads_original_when_source_reconnects() {
     assert!(texture(&lightbox).width() > 80);
     assert!(!lightbox.pane.offline.badge.is_visible());
     assert!(!lightbox.pane.offline.notice.is_visible());
-    assert!(!lightbox.pane.display_texture_cache.borrow().is_empty());
+    assert!(!lightbox.pane.textures.kept().is_empty());
     lightbox.close();
     window.close();
     let _ = std::fs::remove_file(cache);
@@ -338,7 +338,7 @@ fn online_offline_online_navigation_never_retains_another_photos_thumbnail() {
     assert_eq!(texture(&lightbox).width(), 80);
     assert!(lightbox.pane.offline.badge.is_visible());
     // Force an online cache miss to exercise the pending original load.
-    lightbox.pane.display_texture_cache.borrow_mut().clear();
+    lightbox.pane.textures.clear();
     lightbox.navigate_photo(-1);
     assert!(
         lightbox.pane.picture.paintable().is_none(),
@@ -498,11 +498,11 @@ fn lightbox_one_to_one_recipe_refresh_preserves_panned_viewport() {
     settle();
     lightbox.set_one_to_one(true);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline && lightbox.pane.native_texture.borrow().is_none() {
+    while Instant::now() < deadline && lightbox.pane.textures.native_pixels().is_none() {
         settle();
     }
     assert!(
-        lightbox.pane.native_texture.borrow().is_some(),
+        lightbox.pane.textures.native_pixels().is_some(),
         "native texture should load"
     );
     settle();
@@ -525,19 +525,17 @@ fn lightbox_one_to_one_recipe_refresh_preserves_panned_viewport() {
     while Instant::now() < deadline
         && lightbox
             .pane
-            .native_texture
-            .borrow()
-            .as_ref()
+            .textures
+            .native_pixels()
             .is_none_or(|cache| cache.edit_recipe != recipe.encode())
     {
         settle();
     }
     assert_eq!(lightbox.pane.load_generation.get(), generation);
     assert!(lightbox
-        .pane
-        .native_texture
-        .borrow()
-        .as_ref()
+            .pane
+            .textures
+            .native_pixels()
         .is_some_and(|cache| cache.edit_recipe == recipe.encode()));
     settle();
     assert!(

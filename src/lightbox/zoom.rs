@@ -172,7 +172,7 @@ impl ViewerPane {
                 &self.picture,
                 &photo,
                 &self.root,
-                &self.display_texture_cache,
+                &self.textures,
             );
             // A fitted photo never overflows: GTK has nothing to scroll and
             // centres it, so there is no scroll position to write.
@@ -235,19 +235,9 @@ impl ViewerPane {
         self.picture.set_can_shrink(true);
         self.picture_viewport.set_cursor_from_name(Some("grab"));
 
-        let kept = self.current_photo().and_then(|photo| {
-            self.native_texture
-                .borrow()
-                .as_ref()
-                .filter(|cache| {
-                    cache.path == photo.path()
-                        && cache.mtime == photo.mtime()
-                        && cache.size_bytes == photo.size_bytes()
-                        && cache.rotation == photo.rotation()
-                        && cache.edit_recipe == photo.edit_recipe()
-                })
-                .map(|cache| (photo, cache.texture.clone()))
-        });
+        let kept = self
+            .current_photo()
+            .and_then(|photo| self.textures.native(&photo).map(|texture| (photo, texture)));
         let Some((photo, texture)) = kept else {
             return NativeZoom::NeedsPixels;
         };
@@ -282,7 +272,7 @@ impl ViewerPane {
             &self.picture,
             &photo,
             &self.root,
-            &self.display_texture_cache,
+            &self.textures,
         );
         fit_picture(
             &self.picture,

@@ -11,18 +11,10 @@ impl ViewerPane {
     }
 
     fn zoom_request_key(&self, photo: &PhotoObject) -> ViewerRequestKey {
-        let (target_width, target_height) =
-            viewer_zoom_decode_target(&self.root, photo.rotation(), self.layout_zoom());
-        ViewerRequestKey {
-            path: photo.path(),
-            mtime: photo.mtime(),
-            size_bytes: photo.size_bytes(),
-            rotation: photo.rotation(),
-            edit_recipe: photo.edit_recipe(),
-            target_width,
-            target_height,
-            source_long_edge: photo.width().max(photo.height()).max(0) as u32,
-        }
+        ViewerRequestKey::new(
+            photo,
+            viewer_zoom_decode_target(&self.root, photo.rotation(), self.layout_zoom()),
+        )
     }
 
     /// Have the photo rendered at the size it is zoomed to, once the zoom
@@ -40,7 +32,7 @@ impl ViewerPane {
         if outdated {
             viewer_trace(format!(
                 "request_cancel lane=zoom-render reason=target_changed uri={}",
-                viewer_trace_uri(&key.path),
+                viewer_trace_uri(&key.pixels.path),
             ));
             self.cancel_zoom_render();
         }
@@ -54,7 +46,7 @@ impl ViewerPane {
             "request_debounce lane=zoom-render delay_ms={ZOOM_RENDER_DEBOUNCE_MS} target={}x{} uri={}",
             key.target_width,
             key.target_height,
-            viewer_trace_uri(&key.path),
+            viewer_trace_uri(&key.pixels.path),
         ));
         let pane = self.clone();
         glib::timeout_add_local_once(
@@ -72,23 +64,14 @@ impl ViewerPane {
 
     fn show_cached_zoom_texture(&self, key: &ViewerRequestKey) -> bool {
         let started = Instant::now();
-        let texture = display_texture_cache_lookup(
-            &self.display_texture_cache,
-            &key.path,
-            key.mtime,
-            key.size_bytes,
-            key.rotation,
-            &key.edit_recipe,
-            key.target_width,
-            key.target_height,
-        );
+        let texture = self.textures.get(key);
         viewer_trace(format!(
             "cache_lookup lane=zoom-render result={} elapsed_us={} target={}x{} uri={}",
             if texture.is_some() { "hit" } else { "miss" },
             started.elapsed().as_micros(),
             key.target_width,
             key.target_height,
-            viewer_trace_uri(&key.path),
+            viewer_trace_uri(&key.pixels.path),
         ));
         if let Some(texture) = &texture {
             self.swap_zoom_texture(texture, "cache", key);
@@ -113,7 +96,7 @@ impl ViewerPane {
         viewer_trace(format!(
             "zoom_texture_apply source={source} apply_ms={:.3} uri={} texture={}x{} target={}x{} request={request:?}",
             started.elapsed().as_secs_f64() * 1000.0,
-            viewer_trace_uri(&key.path),
+            viewer_trace_uri(&key.pixels.path),
             texture.width(),
             texture.height(),
             key.target_width,
@@ -123,7 +106,7 @@ impl ViewerPane {
 
     fn start_zoom_texture(&self, photo: &PhotoObject) {
         let key = self.zoom_request_key(photo);
-        let uri = viewer_trace_uri(&key.path);
+        let uri = viewer_trace_uri(&key.pixels.path);
         if self.show_cached_zoom_texture(&key) {
             return;
         }
@@ -144,9 +127,7 @@ impl ViewerPane {
         // The newest render of the photo in front may refill its retained pixels.
         set_viewer_retain_front(
             self.id,
-            &key.path,
-            key.mtime,
-            key.size_bytes,
+            &key.pixels,
             Some(request.id),
         );
         viewer_trace(format!(
@@ -205,21 +186,15 @@ impl ViewerPane {
         let Ok(result) = result else {
             return;
         };
-        if !self.root.is_visible() || !key.shows(&photo) {
+        if !self.root.is_visible() {
+            return;
+        }
+        if !key.shows(&photo) {
+            self.ensure_zoom_texture(&photo);
             return;
         }
         let texture = viewer_result_texture(&result);
-        display_texture_cache_insert(
-            &self.display_texture_cache,
-            key.path.clone(),
-            key.mtime,
-            key.size_bytes,
-            key.rotation,
-            key.edit_recipe.clone(),
-            key.target_width,
-            key.target_height,
-            texture.clone(),
-        );
+        self.textures.keep(key.clone(), texture.clone());
         if !self.zoomed_on_screen() {
             return;
         }
@@ -252,8 +227,7 @@ fn show_photo(
     decode_cancel: Rc<RefCell<Option<Arc<ViewerRequestLease>>>>,
     picture_viewport: &gtk::ScrolledWindow,
     pending_one_to_one_anchor: Rc<Cell<Option<ViewportZoomAnchor>>>,
-    native_texture: Rc<RefCell<Option<NativeTextureCache>>>,
-    display_texture_cache: DisplayTextureCache,
+    textures: ViewerTextures,
     fit_geometry_fixed: bool,
     cache_hit: bool,
     navigation_ready: Option<Rc<Cell<bool>>>,
@@ -292,7 +266,7 @@ fn show_photo(
     }
     // Before any early return (cache hit, offline, corrupt): pixels retained
     // for the previous photo must not outlive the navigation.
-    set_viewer_retain_front(pane_id, &path, photo.mtime(), photo.size_bytes(), None);
+    set_viewer_retain_front(pane_id, &PhotoPixels::of(photo), None);
     offline.track(photo);
     offline.retry_requested.set(false);
     if photo.original_readable() && photo.corrupt() {
@@ -355,19 +329,9 @@ fn show_photo(
         return;
     }
     let rotation = photo.rotation();
-    let edit_recipe_text = photo.edit_recipe();
     let (target_width, target_height, _, _, _, _) =
         viewer_decode_target(root, rotation, zoom.get() == ViewerZoom::Native);
-    let key = ViewerRequestKey {
-        path: path.clone(),
-        mtime: photo.mtime(),
-        size_bytes: photo.size_bytes(),
-        rotation,
-        edit_recipe: edit_recipe_text.clone(),
-        target_width,
-        target_height,
-        source_long_edge: photo.width().max(photo.height()).max(0) as u32,
-    };
+    let key = ViewerRequestKey::new(photo, (target_width, target_height));
     // Keep a matching prefetch alive: the foreground lease below promotes it.
     // Other speculative requests lose their leases before they can occupy a
     // decode slot ahead of the selected image.
@@ -375,7 +339,7 @@ fn show_photo(
     viewer_foreground_set(pane_id, expected_generation);
     let (request, lease, claim) = claim_viewer_request(&key, true);
     // A promoted prefetch keeps its id, so it may publish once it finishes.
-    set_viewer_retain_front(pane_id, &path, photo.mtime(), photo.size_bytes(), Some(request.id));
+    set_viewer_retain_front(pane_id, &key.pixels, Some(request.id));
     viewer_trace(format!(
         "request lane=foreground action={} uri={} variant={}x{}",
         match claim {
@@ -409,7 +373,6 @@ fn show_photo(
     let picture_viewport = picture_viewport.clone();
     let cache_path = path.clone();
     let photo = photo.clone();
-    let display_texture_cache_for_result = display_texture_cache.clone();
     let navigation_ready_for_result = navigation_ready.clone();
     let navigation_settled_for_result = navigation_settled.clone();
     let opening_decode_result_for_result = opening_decode_result.clone();
@@ -426,8 +389,8 @@ fn show_photo(
 
         let stale = !viewer_generation_current(generation.get(), expected_generation)
             || lease.cancelled()
-            || photo.mtime() != lease.key.mtime
-            || photo.size_bytes() != lease.key.size_bytes;
+            || photo.mtime() != lease.key.pixels.mtime
+            || photo.size_bytes() != lease.key.pixels.size_bytes;
         if stale {
             if viewer_generation_current(generation.get(), expected_generation) {
                 set_raw_loading_spinner(&root, false);
@@ -469,15 +432,8 @@ fn show_photo(
                 // Never overwrite PhotoObject's source dimensions with the
                 // dimensions of a display-sized viewer decode. The original
                 // dimensions are what 1:1 mode needs to request native pixels.
-                if target_width == u32::MAX && target_height == u32::MAX {
-                    *native_texture.borrow_mut() = Some(NativeTextureCache {
-                        path: cache_path.clone(),
-                        mtime: lease.key.mtime,
-                        size_bytes: lease.key.size_bytes,
-                        rotation,
-                        edit_recipe: edit_recipe_text.clone(),
-                        texture: texture.clone(),
-                    });
+                if lease.key.is_native() {
+                    textures.keep_native(lease.key.pixels.clone(), texture.clone());
                 }
 
                 let paintable_started = std::time::Instant::now();
@@ -511,17 +467,7 @@ fn show_photo(
                             "navigate",
                         );
                     }
-                    display_texture_cache_insert(
-                        &display_texture_cache_for_result,
-                        cache_path.clone(),
-                        lease.key.mtime,
-                        lease.key.size_bytes,
-                        rotation,
-                        edit_recipe_text.clone(),
-                        target_width,
-                        target_height,
-                        texture.clone(),
-                    );
+                    textures.keep(lease.key.clone(), texture.clone());
                 }
                 if zoom.get() == ViewerZoom::Native {
                     // A recipe-only refresh must swap pixels in place. Calling
@@ -791,20 +737,20 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
             }
             viewer_trace(format!(
                 "decode_start uri={} variant={}x{} queue_ms={}",
-                viewer_trace_uri(&worker_key.path),
+                viewer_trace_uri(&worker_key.pixels.path),
                 worker_key.target_width,
                 worker_key.target_height,
                 queued.elapsed().as_millis(),
             ));
             lightbox_open_trace(format!(
                 "decode_start uri={} variant={}x{} queue_ms={}",
-                viewer_trace_uri(&worker_key.path),
+                viewer_trace_uri(&worker_key.pixels.path),
                 worker_key.target_width,
                 worker_key.target_height,
                 queued.elapsed().as_millis(),
             ));
             let started = std::time::Instant::now();
-            let recipe = crate::edit::EditRecipe::decode(&worker_key.edit_recipe);
+            let recipe = crate::edit::EditRecipe::decode(&worker_key.pixels.edit_recipe);
             let lane_request = request_for_worker.clone();
             let cancelled_request = request_for_worker.clone();
             let read_context = crate::source::ViewerReadContext::new(
@@ -817,16 +763,16 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                 },
                 move || !cancelled_request.has_consumers(),
                 Some(crate::source::ViewerSourceFingerprint {
-                    mtime: worker_key.mtime,
-                    size_bytes: worker_key.size_bytes,
+                    mtime: worker_key.pixels.mtime,
+                    size_bytes: worker_key.pixels.size_bytes,
                 }),
             );
             viewer_trace(format!(
                 "recipe uri={} target={}x{} rotation={} straighten={:.3} crop={:.4},{:.4},{:.4},{:.4} exposure={:.3} contrast={:.3} clarity={:.3} sharpen={:.3} grain={:.3} overlays={} text_layers={}",
-                viewer_trace_uri(&worker_key.path),
+                viewer_trace_uri(&worker_key.pixels.path),
                 worker_key.target_width,
                 worker_key.target_height,
-                worker_key.rotation,
+                worker_key.pixels.rotation,
                 recipe.straighten,
                 recipe.crop.left,
                 recipe.crop.top,
@@ -851,15 +797,15 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
             // short, the sensor developed with the RAW stage; the display
             // stages then get the recipe without it, so nothing applies twice.
             let is_raw = crate::image_format::uses(
-                std::path::Path::new(&worker_key.path),
+                std::path::Path::new(&worker_key.pixels.path),
                 crate::image_format::DecoderKind::Raw,
             );
             let scene2 = recipe.scene2_settings(is_raw).map(|settings| {
                 crate::thumbnail::decode_scene2_for_viewer_float(
-                    &worker_key.path,
+                    &worker_key.pixels.path,
                     &settings,
                     !recipe.is_default()
-                        || crate::edit::original_view::always_develops(&worker_key.edit_recipe),
+                        || crate::edit::original_view::always_develops(&worker_key.pixels.edit_recipe),
                     worker_key.target_width,
                     worker_key.target_height,
                     &cancelled,
@@ -873,7 +819,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                 Some(Ok(Some(image))) => Ok((crate::edit::render::RenderFrame::Float(image), crate::thumbnail::SourceProvenance::Decoded)),
                 Some(Err(error)) => Err(error),
                 _ => crate::thumbnail::decode_for_viewer_with_provenance(
-                    &worker_key.path,
+                    &worker_key.pixels.path,
                     worker_key.target_width,
                     worker_key.target_height,
                     Some(&read_context),
@@ -891,20 +837,20 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                     base_decode_started.elapsed().as_secs_f64() * 1000.0,
                     image.width(),
                     image.height(),
-                    viewer_trace_uri(&worker_key.path),
+                    viewer_trace_uri(&worker_key.pixels.path),
                 ));
                 let mut observer = ViewerRenderTrace {
                     cancelled: &cancelled,
-                    rotation: worker_key.rotation,
-                    uri: viewer_trace_uri(&worker_key.path),
+                    rotation: worker_key.pixels.rotation,
+                    uri: viewer_trace_uri(&worker_key.pixels.path),
                 };
                 let size = crate::edit::render::RenderSize {
-                    source_long_edge: worker_key.source_long_edge,
+                    source_long_edge: worker_key.pixels.source_long_edge,
                     max_edge: 0,
                 };
                 let image = crate::edit::render::render_sized(
                     image,
-                    worker_key.rotation,
+                    worker_key.pixels.rotation,
                     &recipe,
                     size,
                     &mut observer,
@@ -920,7 +866,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                     pixels.len(),
                     width,
                     height,
-                    viewer_trace_uri(&worker_key.path),
+                    viewer_trace_uri(&worker_key.pixels.path),
                 ));
                 Ok(Arc::new(ViewerDecodeResult {
                     width,
@@ -932,7 +878,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
             .map_err(|error| Arc::from(error.to_string()));
             viewer_trace(format!(
                 "decode_done uri={} variant={}x{} elapsed_ms={} outcome={} decoded={}",
-                viewer_trace_uri(&worker_key.path),
+                viewer_trace_uri(&worker_key.pixels.path),
                 worker_key.target_width,
                 worker_key.target_height,
                 started.elapsed().as_millis(),
@@ -942,7 +888,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
             ));
             lightbox_open_trace(format!(
                 "decode_complete uri={} variant={}x{} elapsed_ms={} outcome={} decoded={}",
-                viewer_trace_uri(&worker_key.path),
+                viewer_trace_uri(&worker_key.pixels.path),
                 worker_key.target_width,
                 worker_key.target_height,
                 started.elapsed().as_millis(),
@@ -978,131 +924,19 @@ fn viewer_result_texture(result: &ViewerDecodeResult) -> gtk::gdk::MemoryTexture
     texture
 }
 
-fn display_texture_cache_lookup(
-    cache: &DisplayTextureCache,
-    path: &str,
-    mtime: i64,
-    size_bytes: i64,
-    rotation: i32,
-    edit_recipe: &str,
-    target_width: u32,
-    target_height: u32,
-) -> Option<gtk::gdk::MemoryTexture> {
-    let mut cache = cache.borrow_mut();
-    let position = cache.iter().position(|entry| {
-        entry.path == path
-            && entry.mtime == mtime
-            && entry.size_bytes == size_bytes
-            && entry.rotation == rotation
-            && entry.edit_recipe == edit_recipe
-            && entry.target_width == target_width
-            && entry.target_height == target_height
-    })?;
-    let entry = cache.remove(position)?;
-    let texture = entry.texture.clone();
-    cache.push_front(entry);
-    Some(texture)
-}
-
-fn display_texture_cache_insert(
-    cache: &DisplayTextureCache,
-    path: String,
-    mtime: i64,
-    size_bytes: i64,
-    rotation: i32,
-    edit_recipe: String,
-    target_width: u32,
-    target_height: u32,
-    texture: gtk::gdk::MemoryTexture,
-) {
-    // RGBA8 footprint of the texture. Used by the byte budget so a large or
-    // zoomed viewport cannot cache an unbounded amount of pixel memory.
-    let bytes = (texture.width().max(0) as usize)
-        .saturating_mul(texture.height().max(0) as usize)
-        .saturating_mul(4);
-    let mut cache = cache.borrow_mut();
-    cache.retain(|entry| {
-        !(entry.path == path
-            && entry.mtime == mtime
-            && entry.size_bytes == size_bytes
-            && entry.rotation == rotation
-            && entry.edit_recipe == edit_recipe
-            && entry.target_width == target_width
-            && entry.target_height == target_height)
-    });
-    cache.push_front(DisplayTextureCacheEntry {
-        path,
-        mtime,
-        size_bytes,
-        rotation,
-        edit_recipe,
-        target_width,
-        target_height,
-        texture,
-        bytes,
-    });
-    // Evict least-recently-used entries past either the count or the byte
-    // budget. Always keep at least one entry so a single oversized texture can
-    // still be shown without the cache immediately dropping everything.
-    let mut total: usize = cache.iter().map(|entry| entry.bytes).sum();
-    while cache.len() > DISPLAY_TEXTURE_CACHE_CAPACITY
-        || (total > DISPLAY_TEXTURE_CACHE_BYTE_BUDGET && cache.len() > 1)
-    {
-        let Some(removed) = cache.pop_back() else {
-            break;
-        };
-        total = total.saturating_sub(removed.bytes);
-        viewer_trace(format!(
-            "cache_evict uri={} bytes={} remaining_entries={} remaining_bytes={}",
-            viewer_trace_uri(&removed.path),
-            removed.bytes,
-            cache.len(),
-            total,
-        ));
-    }
-}
-
-/// The pane closed: drop its display textures larger than its fit size
-/// (zoomed and 1:1 renders, up to the full photo). Fit-sized ones stay, so
-/// reopening and navigation stay instant. Returns the bytes dropped.
-fn display_texture_cache_release_zoomed(
-    cache: &DisplayTextureCache,
-    fit_width: u32,
-    fit_height: u32,
-) -> usize {
-    let fit_area = u64::from(fit_width) * u64::from(fit_height);
-    let mut released = 0;
-    cache.borrow_mut().retain(|entry| {
-        let zoomed = u64::from(entry.target_width) * u64::from(entry.target_height) > fit_area;
-        if zoomed {
-            released += entry.bytes;
-        }
-        !zoomed
-    });
-    released
-}
-
 /// Restore the processed, fit-sized lightbox texture after leaving 1:1 mode.
 /// Full-resolution effects such as sharpening and grain are scale-sensitive;
 /// scaling the native render in GTK does not match the dedicated fit render.
-pub(super) fn restore_fit_texture(
+fn restore_fit_texture(
     picture: &gtk::Picture,
     photo: &PhotoObject,
     root: &gtk::Overlay,
-    display_texture_cache: &DisplayTextureCache,
+    textures: &ViewerTextures,
 ) -> bool {
     let (target_width, target_height, _, _, _, _) =
         viewer_decode_target(root, photo.rotation(), false);
-    let Some(texture) = display_texture_cache_lookup(
-        display_texture_cache,
-        &photo.path(),
-        photo.mtime(),
-        photo.size_bytes(),
-        photo.rotation(),
-        &photo.edit_recipe(),
-        target_width,
-        target_height,
-    ) else {
+    let key = ViewerRequestKey::new(photo, (target_width, target_height));
+    let Some(texture) = textures.get(&key) else {
         return false;
     };
     set_fit_geometry_from_intrinsic(
@@ -1179,7 +1013,7 @@ fn schedule_lightbox_prefetch(
     direction: i32,
     root: gtk::Overlay,
     zoom: Rc<Cell<ViewerZoom>>,
-    cache: DisplayTextureCache,
+    textures: ViewerTextures,
     generation: Rc<Cell<u64>>,
 ) {
     cancel_lightbox_prefetch();
@@ -1214,7 +1048,7 @@ fn schedule_lightbox_prefetch(
             [next, previous]
         };
         for target in targets.into_iter().flatten() {
-            prefetch_display_texture(&photos.borrow(), target, &root, zoom.get(), cache.clone());
+            prefetch_display_texture(&photos.borrow(), target, &root, zoom.get(), textures.clone());
         }
         glib::ControlFlow::Break
     });
@@ -1232,7 +1066,7 @@ fn prefetch_display_texture(
     index: usize,
     root: &gtk::Overlay,
     zoom: ViewerZoom,
-    cache: DisplayTextureCache,
+    textures: ViewerTextures,
 ) {
     let Some(photo) = photos.get(index) else {
         return;
@@ -1246,37 +1080,14 @@ fn prefetch_display_texture(
     let (target_width, target_height, _, _, _, _) =
         viewer_decode_target(root, photo.rotation(), false);
     let path = photo.path();
-    if display_texture_cache_lookup(
-        &cache,
-        &path,
-        photo.mtime(),
-        photo.size_bytes(),
-        photo.rotation(),
-        &photo.edit_recipe(),
-        target_width,
-        target_height,
-    )
-    .is_some()
-    {
+    let key = ViewerRequestKey::new(photo, (target_width, target_height));
+    if textures.get(&key).is_some() {
         viewer_trace(format!(
             "cache_hit lane=prefetch uri={}",
             viewer_trace_uri(&path)
         ));
         return;
     }
-
-    let rotation = photo.rotation();
-    let edit_recipe_text = photo.edit_recipe();
-    let key = ViewerRequestKey {
-        path: path.clone(),
-        mtime: photo.mtime(),
-        size_bytes: photo.size_bytes(),
-        rotation,
-        edit_recipe: edit_recipe_text.clone(),
-        target_width,
-        target_height,
-        source_long_edge: photo.width().max(photo.height()).max(0) as u32,
-    };
     let (request, lease, claim) = claim_viewer_request(&key, false);
     viewer_trace(format!(
         "request lane=prefetch action={} uri={} variant={}x{}",
@@ -1294,7 +1105,6 @@ fn prefetch_display_texture(
         start_viewer_request(key, request.clone());
     }
     let cache_path = path.clone();
-    let cache_for_result = cache.clone();
 
     glib::MainContext::default().spawn_local(async move {
         let result = ViewerResultSlot::wait(request.result.clone()).await;
@@ -1311,17 +1121,7 @@ fn prefetch_display_texture(
             return;
         };
         let texture = viewer_result_texture(&result);
-        display_texture_cache_insert(
-            &cache_for_result,
-            cache_path,
-            lease.key.mtime,
-            lease.key.size_bytes,
-            rotation,
-            edit_recipe_text,
-            target_width,
-            target_height,
-            texture,
-        );
+        textures.keep(lease.key.clone(), texture);
         lease.release();
     });
 }
@@ -1330,7 +1130,7 @@ fn prepare_navigation_photo(
     picture: &gtk::Picture,
     photo: Option<&PhotoObject>,
     root: &gtk::Overlay,
-    display_cache: &DisplayTextureCache,
+    textures: &ViewerTextures,
 ) -> (bool, bool) {
     let Some(photo) = photo else {
         return (false, false);
@@ -1338,17 +1138,8 @@ fn prepare_navigation_photo(
 
     let (target_width, target_height, _, _, _, _) =
         viewer_decode_target(root, photo.rotation(), false);
-    let path = photo.path();
-    if let Some(texture) = display_texture_cache_lookup(
-        display_cache,
-        &path,
-        photo.mtime(),
-        photo.size_bytes(),
-        photo.rotation(),
-        &photo.edit_recipe(),
-        target_width,
-        target_height,
-    ) {
+    let key = ViewerRequestKey::new(photo, (target_width, target_height));
+    if let Some(texture) = textures.get(&key) {
         set_fit_geometry_from_intrinsic(
             picture,
             photo,

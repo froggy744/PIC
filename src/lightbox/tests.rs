@@ -2,6 +2,11 @@
 mod viewer_presentation_tests {
     use super::*;
 
+    fn key(path: &str, target_width: u32, target_height: u32) -> ViewerRequestKey {
+        let photo: PhotoObject = glib::Object::builder().property("path", path).build();
+        ViewerRequestKey::new(&photo, (target_width, target_height))
+    }
+
     #[test]
     #[ignore = "requires a GTK display; run individually"]
     fn changed_source_fingerprint_does_not_reuse_old_display_texture() {
@@ -13,7 +18,7 @@ mod viewer_presentation_tests {
             .build();
         let root = gtk::Overlay::new();
         let picture = gtk::Picture::new();
-        let cache: DisplayTextureCache = Rc::new(RefCell::new(VecDeque::new()));
+        let cache = ViewerTextures::default();
         let (width, height, _, _, _, _) = viewer_decode_target(&root, 0, false);
         let bytes = glib::Bytes::from_owned(vec![255u8; 4]);
         let texture = gtk::gdk::MemoryTexture::new(
@@ -23,9 +28,7 @@ mod viewer_presentation_tests {
             &bytes,
             4,
         );
-        display_texture_cache_insert(
-            &cache, photo.path(), 1, 2, 0, String::new(), width, height, texture,
-        );
+        cache.keep(ViewerRequestKey::new(&photo, (width, height)), texture);
         assert!(prepare_navigation_photo(&picture, Some(&photo), &root, &cache).0);
         photo.set_mtime(2);
         assert!(!prepare_navigation_photo(&picture, Some(&photo), &root, &cache).0);
@@ -55,30 +58,21 @@ mod viewer_presentation_tests {
         let bytes = glib::Bytes::from_owned(vec![255u8; 4]);
         let texture = gtk::gdk::MemoryTexture::new(1, 1, gtk::gdk::MemoryFormat::R8g8b8a8, &bytes, 4);
         let (fit_width, fit_height, ..) = viewer_decode_target(&lightbox.root, 0, false);
-        let cache = &lightbox.pane.display_texture_cache;
+        let cache = &lightbox.pane.textures;
         let insert = |path: &str, width: u32, height: u32| {
-            display_texture_cache_insert(
-                cache, path.into(), 1, 1, 0, String::new(), width, height, texture.clone(),
-            )
+            cache.keep(key(path, width, height), texture.clone())
         };
         insert("/test/fit.jpg", fit_width, fit_height);
         // A quarter-turned photo's fit target swaps its bounds.
         insert("/test/turned.jpg", fit_height, fit_width);
         insert("/test/zoomed.jpg", fit_width * 3, fit_height * 3);
         insert("/test/native.jpg", u32::MAX, u32::MAX);
-        *lightbox.pane.native_texture.borrow_mut() = Some(NativeTextureCache {
-            path: "/test/native.jpg".into(),
-            mtime: 1,
-            size_bytes: 1,
-            rotation: 0,
-            edit_recipe: String::new(),
-            texture: texture.clone(),
-        });
+        cache.keep_native(key("/test/native.jpg", 0, 0).pixels, texture.clone());
 
         lightbox.close();
         assert!(!crate::full_resolution::active(), "the last viewer closed");
-        assert!(lightbox.pane.native_texture.borrow().is_none());
-        let kept: Vec<String> = cache.borrow().iter().map(|entry| entry.path.clone()).collect();
+        assert!(cache.native_pixels().is_none());
+        let kept: Vec<String> = cache.kept().into_iter().map(|key| key.pixels.path).collect();
         assert_eq!(kept.len(), 2, "fit-sized textures stay for reopening: {kept:?}");
         assert!(kept.iter().all(|path| path == "/test/fit.jpg" || path == "/test/turned.jpg"));
 
@@ -114,6 +108,8 @@ mod viewer_presentation_tests {
             .property("size-bytes", 2_i64)
             .property("original-available", true)
             .build();
+        let mut before = PhotoPixels::of(&photo);
+        before.mtime = 1;
         lightbox.photos.replace(vec![photo]);
         let bytes = glib::Bytes::from_owned(vec![255u8; 16]);
         let old = gtk::gdk::MemoryTexture::new(
@@ -123,14 +119,7 @@ mod viewer_presentation_tests {
             1, 1, gtk::gdk::MemoryFormat::R8g8b8a8, &bytes, 4,
         );
         lightbox.pane.picture.set_paintable(Some(&fit));
-        *lightbox.pane.native_texture.borrow_mut() = Some(NativeTextureCache {
-            path: "/test/native-changed.jpg".into(),
-            mtime: 1,
-            size_bytes: 2,
-            rotation: 0,
-            edit_recipe: String::new(),
-            texture: old,
-        });
+        lightbox.pane.textures.keep_native(before, old);
         lightbox.set_one_to_one(true);
         assert!(lightbox.is_one_to_one());
         assert_eq!(picture_intrinsic_dimensions(&lightbox.pane.picture), (1, 1));
@@ -141,23 +130,19 @@ mod viewer_presentation_tests {
     #[ignore = "requires a GTK display; run individually"]
     fn display_texture_cache_evicts_least_recently_used_entries() {
         gtk::init().unwrap();
-        let cache: DisplayTextureCache = Rc::new(RefCell::new(VecDeque::new()));
+        let cache = ViewerTextures::default();
         let bytes = glib::Bytes::from_owned(vec![255u8; 4]);
         let texture = gtk::gdk::MemoryTexture::new(
             1, 1, gtk::gdk::MemoryFormat::R8g8b8a8, &bytes, 4,
         );
         for i in 0..DISPLAY_TEXTURE_CACHE_CAPACITY {
-            display_texture_cache_insert(
-                &cache, format!("/test/{i}.jpg"), 1, 1, 0, String::new(), 100, 100, texture.clone(),
-            );
+            cache.keep(key(&format!("/test/{i}.jpg"), 100, 100), texture.clone());
         }
-        assert!(display_texture_cache_lookup(&cache, "/test/0.jpg", 1, 1, 0, "", 100, 100).is_some());
-        display_texture_cache_insert(
-            &cache, "/test/new.jpg".into(), 1, 1, 0, String::new(), 100, 100, texture,
-        );
-        assert_eq!(cache.borrow().len(), DISPLAY_TEXTURE_CACHE_CAPACITY);
-        assert!(display_texture_cache_lookup(&cache, "/test/0.jpg", 1, 1, 0, "", 100, 100).is_some());
-        assert!(display_texture_cache_lookup(&cache, "/test/1.jpg", 1, 1, 0, "", 100, 100).is_none());
+        assert!(cache.get(&key("/test/0.jpg", 100, 100)).is_some());
+        cache.keep(key("/test/new.jpg", 100, 100), texture);
+        assert_eq!(cache.kept().len(), DISPLAY_TEXTURE_CACHE_CAPACITY);
+        assert!(cache.get(&key("/test/0.jpg", 100, 100)).is_some());
+        assert!(cache.get(&key("/test/1.jpg", 100, 100)).is_none());
     }
 
     #[test]
@@ -223,15 +208,8 @@ mod viewer_presentation_tests {
             let (target_width, target_height, _, _, _, _) =
                 viewer_decode_target(&lightbox.root, 0, false);
             for (photo, texture) in [(&first, &first_texture), (&second, &second_texture)] {
-                display_texture_cache_insert(
-                    &lightbox.pane.display_texture_cache,
-                    photo.path(),
-                    1,
-                    2,
-                    0,
-                    String::new(),
-                    target_width,
-                    target_height,
+                lightbox.pane.textures.keep(
+                    ViewerRequestKey::new(photo, (target_width, target_height)),
                     texture.clone(),
                 );
             }
@@ -348,14 +326,16 @@ mod viewer_presentation_tests {
 
     fn request_key(name: &str) -> ViewerRequestKey {
         ViewerRequestKey {
-            path: format!("/test/{name}.jpg"),
-            mtime: 1,
-            size_bytes: 1,
-            rotation: 0,
-            edit_recipe: String::new(),
+            pixels: PhotoPixels {
+                path: format!("/test/{name}.jpg"),
+                mtime: 1,
+                size_bytes: 1,
+                rotation: 0,
+                edit_recipe: String::new(),
+                source_long_edge: 4000,
+            },
             target_width: 800,
             target_height: 600,
-            source_long_edge: 4000,
         }
     }
 
@@ -1087,7 +1067,7 @@ mod wheel_quality_regression {
         );
         assert!((lightbox.pane.picture_viewport.hadjustment().value() - expected_h).abs() < 1.0);
         assert!((lightbox.pane.picture_viewport.vadjustment().value() - expected_v).abs() < 1.0);
-        assert!(lightbox.pane.native_texture.borrow().is_none(),
+        assert!(lightbox.pane.textures.native_pixels().is_none(),
             "wheel zoom below 1:1 should keep the native-resolution cache reserved for 1:1"
         );
         assert_eq!(recipe.encode(), photo.edit_recipe());

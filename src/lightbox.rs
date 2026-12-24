@@ -106,31 +106,6 @@ fn viewer_foreground_pending() -> bool {
     !VIEWER_FOREGROUND.lock().unwrap().is_empty()
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct ViewerRequestKey {
-    path: String,
-    mtime: i64,
-    size_bytes: i64,
-    rotation: i32,
-    edit_recipe: String,
-    target_width: u32,
-    target_height: u32,
-    /// The photo's long edge, so effects sized in source pixels look the
-    /// same at the viewer's size as in a full-size export.
-    source_long_edge: u32,
-}
-
-impl ViewerRequestKey {
-    /// Whether these are pixels of `photo` as it is now, at whatever size.
-    fn shows(&self, photo: &PhotoObject) -> bool {
-        self.path == photo.path()
-            && self.mtime == photo.mtime()
-            && self.size_bytes == photo.size_bytes()
-            && self.rotation == photo.rotation()
-            && self.edit_recipe == photo.edit_recipe()
-    }
-}
-
 struct ViewerDecodeResult {
     width: u32,
     height: u32,
@@ -214,15 +189,16 @@ impl ViewerRequest {
 /// its retained full-size pixels (`None` when it is shown from a cache).
 fn set_viewer_retain_front(
     pane: crate::thumbnail::ViewerPaneId,
-    key_path: &str,
-    mtime: i64,
-    size_bytes: i64,
+    pixels: &PhotoPixels,
     owner: Option<u64>,
 ) {
     crate::thumbnail::viewer_retain_front(
         pane,
-        key_path,
-        crate::source::ViewerSourceFingerprint { mtime, size_bytes },
+        &pixels.path,
+        crate::source::ViewerSourceFingerprint {
+            mtime: pixels.mtime,
+            size_bytes: pixels.size_bytes,
+        },
         owner,
     );
 }
@@ -337,42 +313,6 @@ type OneToOneSyncHandler = Rc<RefCell<Option<Box<dyn Fn(bool)>>>>;
 type ZoomSyncHandler = Rc<RefCell<Option<Box<dyn Fn(f64)>>>>;
 type ContextMenuHandler = Rc<RefCell<Option<Box<dyn Fn(PhotoObject, gtk::Widget, f64, f64)>>>>;
 type CollectionNavigationHandler = Rc<RefCell<Option<Box<dyn Fn(i32)>>>>;
-
-#[derive(Clone)]
-struct NativeTextureCache {
-    path: String,
-    mtime: i64,
-    size_bytes: i64,
-    rotation: i32,
-    edit_recipe: String,
-    texture: gtk::gdk::MemoryTexture,
-}
-
-pub(super) struct DisplayTextureCacheEntry {
-    path: String,
-    mtime: i64,
-    size_bytes: i64,
-    rotation: i32,
-    edit_recipe: String,
-    target_width: u32,
-    target_height: u32,
-    texture: gtk::gdk::MemoryTexture,
-    // Approximate RGBA footprint, used by the byte budget below.
-    bytes: usize,
-}
-
-pub(super) type DisplayTextureCache = Rc<RefCell<VecDeque<DisplayTextureCacheEntry>>>;
-
-// Full-size RAW/NEF viewer decodes can be expensive. Keep enough recently
-// viewed display textures in RAM that stepping back through a burst is served
-// from the cache instead of decoding again.
-const DISPLAY_TEXTURE_CACHE_CAPACITY: usize = 32;
-// Texture memory scales with the viewport, so a pure count is unsafe on large
-// displays: a 4K viewer texture is ~33 MB. Cap total cached pixels as well and
-// evict least-recently-used entries past either limit. At the default window
-// size a texture is ~3.5 MB, so the count limit binds first and the budget only
-// protects large/zoomed viewports.
-const DISPLAY_TEXTURE_CACHE_BYTE_BUDGET: usize = 256 * 1024 * 1024;
 
 #[derive(Default)]
 struct WheelNavigationState {
@@ -515,6 +455,7 @@ pub(super) struct ViewportZoomAnchor {
 }
 
 // Structural split only: included files remain in this module scope.
+include!("lightbox/textures.rs");
 include!("lightbox/pane.rs");
 include!("lightbox/zoom.rs");
 include!("lightbox/impl.rs");

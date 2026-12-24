@@ -389,12 +389,7 @@ pub struct Lightbox {
     close_prepare: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     // A destination can finish loading behind the opaque viewer before fade.
     close_ready: Rc<RefCell<Option<Rc<dyn Fn() -> bool>>>>,
-    close_generation: Rc<Cell<u64>>,
-    close_in_progress: Rc<Cell<bool>>,
-    // Set while the viewer fades out over the editor (`fade_out_to`).
-    handoff_in_progress: Rc<Cell<bool>>,
-    // Overlays above the viewer that fade with it during a handoff.
-    handoff_companions: Rc<RefCell<Vec<gtk::Widget>>>,
+    visit: Rc<ViewerVisit>,
     // Set when the viewer is a pane of a larger view (Compare Mode): user
     // close requests go here instead of closing the viewer.
     embedded_close: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
@@ -442,6 +437,7 @@ include!("lightbox/textures.rs");
 include!("lightbox/pane.rs");
 include!("lightbox/zoom.rs");
 include!("lightbox/show.rs");
+include!("lightbox/visit.rs");
 include!("lightbox/impl.rs");
 include!("lightbox/render.rs");
 include!("lightbox/offline.rs");

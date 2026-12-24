@@ -44,13 +44,10 @@ impl Lightbox {
                 full_resolution.borrow_mut().take();
             });
         }
-        let pane_id = pane.id;
         let picture = pane.picture.clone();
         let picture_viewport = pane.picture_viewport.clone();
         let zoom_render_lease = pane.zoom_render_lease.clone();
         let zoom = pane.zoom.clone();
-        let load_generation = pane.load_generation.clone();
-        let decode_cancel = pane.decode_cancel.clone();
         let offline = pane.offline.clone();
         let last_width = Rc::new(Cell::new(0i32));
         let last_height = Rc::new(Cell::new(0i32));
@@ -62,10 +59,7 @@ impl Lightbox {
         let close_started: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let close_prepare: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let close_ready: Rc<RefCell<Option<Rc<dyn Fn() -> bool>>>> = Rc::new(RefCell::new(None));
-        let close_generation = Rc::new(Cell::new(0_u64));
-        let close_in_progress = Rc::new(Cell::new(false));
-        let handoff_in_progress = Rc::new(Cell::new(false));
-        let handoff_companions: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
+        let visit = Rc::new(ViewerVisit::default());
         let embedded_close: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let photo_ready: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let close_requested: Rc<dyn Fn()> = {
@@ -74,11 +68,8 @@ impl Lightbox {
             let started = close_started.clone();
             let prepare = close_prepare.clone();
             let ready = close_ready.clone();
-            let generation = close_generation.clone();
-            let closing = close_in_progress.clone();
-            let load_generation = load_generation.clone();
-            let decode_cancel = decode_cancel.clone();
-            let zoom_render_lease = zoom_render_lease.clone();
+            let visit = visit.clone();
+            let pane = pane.clone();
             Rc::new(move || {
                 // An embedded pane (Compare Mode) does not close itself: its
                 // owner decides what a close request means.
@@ -90,41 +81,33 @@ impl Lightbox {
                 let Some(root) = weak_root.upgrade() else {
                     return;
                 };
-                if !root.is_visible() || closing.replace(true) {
+                if !root.is_visible() {
                     return;
                 }
+                let Some(serial) = visit.start_closing() else {
+                    return;
+                };
                 if let Some(started) = started.borrow().as_ref() {
                     started();
                 }
                 // A closing viewer must not apply a late decode or prefetch.
-                cancel_lightbox_prefetch();
-        crate::thumbnail::release_viewer_full_decode(pane_id);
-                load_generation.set(load_generation.get().wrapping_add(1));
-                if let Some(active) = decode_cancel.borrow_mut().take() {
-                    active.cancel();
-                }
-                if let Some(active) = zoom_render_lease.borrow_mut().take() {
-                    active.cancel();
-                }
+                pane.stop_work();
                 // Prepare the selected grid tile while the viewer still covers it.
                 if let Some(prepare) = prepare.borrow().as_ref() {
                     prepare();
                 }
-                if !root.is_visible() {
-                    closing.set(false);
+                if !visit.is_current(serial) {
                     return;
                 }
                 if !root.is_mapped() {
                     root.set_visible(false);
                     return;
                 }
-                let serial = generation.get().wrapping_add(1);
-                generation.set(serial);
-                let generation_for_tick = generation.clone();
+                let visit = visit.clone();
                 let ready_for_tick = ready.clone();
                 let started = Cell::new(None::<std::time::Instant>);
                 root.add_tick_callback(move |root, _| {
-                    if !root.is_visible() || generation_for_tick.get() != serial {
+                    if !root.is_visible() || !visit.is_current(serial) {
                         return glib::ControlFlow::Break;
                     }
                     if !ready_for_tick.borrow().as_ref().is_none_or(|ready| ready()) {
@@ -175,8 +158,7 @@ impl Lightbox {
         let zoom_for_visibility = zoom.clone();
         let picture_for_visibility = picture.clone();
         let viewport_for_visibility = picture_viewport.clone();
-        let close_generation_for_visibility = close_generation.clone();
-        let close_in_progress_for_visibility = close_in_progress.clone();
+        let visit_for_visibility = visit.clone();
         let offline_for_visibility = offline.clone();
         let zoom_render_lease_for_visibility = zoom_render_lease.clone();
         root.connect_visible_notify(move |root| {
@@ -187,10 +169,7 @@ impl Lightbox {
                 // when the next photo is opened.
                 crate::window::dismiss_active_photo_context_menu();
                 // An aborted fade must never affect the next photo opening.
-                close_generation_for_visibility.set(
-                    close_generation_for_visibility.get().wrapping_add(1),
-                );
-                close_in_progress_for_visibility.set(false);
+                visit_for_visibility.hidden();
                 root.set_opacity(1.0);
                 offline_for_visibility.disconnect();
                 offline_for_visibility.online();
@@ -338,7 +317,7 @@ impl Lightbox {
         let viewport_for_fit = picture_viewport.clone();
         let opening_fit_pending_for_fit = opening_fit_pending.clone();
         let pane_for_fit = pane.clone();
-        let closing_for_fit = close_in_progress.clone();
+        let visit_for_fit = visit.clone();
 
         root.add_tick_callback(move |root, _| {
             if !root.is_visible() {
@@ -420,7 +399,7 @@ impl Lightbox {
                     apply_viewport_zoom_anchor(&picture_for_fit, &viewport_for_fit, anchor);
                 }
                 // A closing viewer keeps its last frame.
-                if !closing_for_fit.get() {
+                if !visit_for_fit.is_leaving() {
                     pane_for_fit.resized();
                 }
             }
@@ -514,10 +493,7 @@ impl Lightbox {
             close_started,
             close_prepare,
             close_ready,
-            close_generation,
-            close_in_progress,
-            handoff_in_progress,
-            handoff_companions,
+            visit,
             embedded_close,
             photo_ready,
         }
@@ -675,7 +651,7 @@ impl Lightbox {
     /// Turn native-pixel (1:1) presentation on, or off to Fit.
     pub fn set_one_to_one(&self, enabled: bool) {
         // A viewer handing off to the editor holds its last frame.
-        if self.handoff_in_progress.get() || self.pane.is_native() == enabled {
+        if self.is_handing_off() || self.pane.is_native() == enabled {
             return;
         }
         if enabled {
@@ -766,10 +742,7 @@ impl Lightbox {
         };
         clear_opening_transition_overlays(&self.root);
         // A rapid reopen invalidates an unfinished close-fade callback.
-        self.close_generation
-            .set(self.close_generation.get().wrapping_add(1));
-        self.close_in_progress.set(false);
-        self.end_handoff();
+        self.visit.end(&self.root);
         self.root.set_opacity(1.0);
         self.photos.replace(photos);
 
@@ -1389,7 +1362,7 @@ impl Lightbox {
     /// it is, zoom included, while it is still in `photos`; otherwise the
     /// nearest remaining one is shown. Closes when nothing is left.
     pub fn replace_photos(&self, mut photos: Vec<PhotoObject>) {
-        if !self.root.is_visible() || self.close_in_progress.get() || self.is_handing_off() {
+        if !self.root.is_visible() || self.visit.is_leaving() {
             return;
         }
         let ids = |photos: &[PhotoObject]| photos.iter().map(PhotoObject::id).collect::<Vec<_>>();
@@ -1438,29 +1411,16 @@ impl Lightbox {
 
     pub fn close(&self) {
         // Programmatic closes remain immediate (navigation, edits, tests).
-        self.close_generation
-            .set(self.close_generation.get().wrapping_add(1));
-        self.close_in_progress.set(false);
-        cancel_lightbox_prefetch();
-        crate::thumbnail::release_viewer_full_decode(self.pane.id);
         // Invalidate an in-flight full-resolution decode as well as hiding
         // the viewer. A late worker result must not repopulate a closed view.
-        self.pane.load_generation
-            .set(self.pane.load_generation.get().wrapping_add(1));
-        if let Some(active) = self.pane.decode_cancel.borrow_mut().take() {
-            active.cancel();
-        }
-        if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
-            active.cancel();
-        }
-        self.pane.native_quality_pending.set(false);
+        self.pane.stop_work();
         self.steps.reset();
         self.pane.zoom.set(ViewerZoom::Fit);
         reset_viewport(&self.pane.picture_viewport);
         self.root.set_visible(false);
         // After hiding: the hidden-viewer listeners have already hidden the
         // companions, so restoring their opacity cannot show a half frame.
-        self.end_handoff();
+        self.visit.end(&self.root);
     }
 
     /// Hands the screen to a page opened underneath the viewer (the editor).
@@ -1484,25 +1444,12 @@ impl Lightbox {
             self.close();
             return;
         }
-        let serial = self.close_generation.get().wrapping_add(1);
-        self.close_generation.set(serial);
-        // Escape and double click must not start a second close meanwhile.
-        self.close_in_progress.set(true);
-        self.handoff_in_progress.set(true);
-        cancel_lightbox_prefetch();
-        crate::thumbnail::release_viewer_full_decode(self.pane.id);
         // A late decode must not change the frame that is being handed off.
-        self.pane.load_generation
-            .set(self.pane.load_generation.get().wrapping_add(1));
-        if let Some(active) = self.pane.decode_cancel.borrow_mut().take() {
-            active.cancel();
-        }
-        if let Some(active) = self.pane.zoom_render_lease.borrow_mut().take() {
-            active.cancel();
-        }
+        self.pane.stop_work();
         self.steps.wheel.borrow_mut().cancel();
-        // Input belongs to the page underneath from now on.
-        self.root.set_can_target(false);
+        // Input belongs to the page underneath from now on. Escape and double
+        // click must not start a second close meanwhile.
+        let serial = self.visit.hand_over(&self.root, companions);
         if let Some(window) = self.root.root() {
             if window
                 .focus()
@@ -1511,11 +1458,6 @@ impl Lightbox {
                 window.set_focus(None::<&gtk::Widget>);
             }
         }
-        for companion in companions {
-            companion.set_can_target(false);
-        }
-        self.handoff_companions.replace(companions.to_vec());
-
         let weak = Rc::downgrade(self);
         let requested = Instant::now();
         let fade_started = Cell::new(None::<Instant>);
@@ -1524,7 +1466,11 @@ impl Lightbox {
                 return glib::ControlFlow::Break;
             };
             // open() or close() took over and already ended the handoff.
-            if !root.is_visible() || lightbox.close_generation.get() != serial {
+            if !lightbox.visit.is_current(serial) {
+                // Hidden some other way: nobody ended it yet.
+                if !root.is_visible() {
+                    lightbox.visit.end(root);
+                }
                 return glib::ControlFlow::Break;
             }
             let start = match fade_started.get() {
@@ -1548,10 +1494,7 @@ impl Lightbox {
                 }
             };
             let (opacity, done) = close_fade_opacity(start.elapsed(), EDITOR_FADE_MS);
-            root.set_opacity(opacity);
-            for companion in lightbox.handoff_companions.borrow().iter() {
-                companion.set_opacity(opacity);
-            }
+            lightbox.visit.fade(root, opacity);
             if !done {
                 return glib::ControlFlow::Continue;
             }
@@ -1577,18 +1520,7 @@ impl Lightbox {
 
     /// Whether the viewer is fading out over a page opened underneath it.
     pub fn is_handing_off(&self) -> bool {
-        self.handoff_in_progress.get()
-    }
-
-    fn end_handoff(&self) {
-        if !self.handoff_in_progress.replace(false) {
-            return;
-        }
-        self.root.set_can_target(true);
-        for companion in self.handoff_companions.take() {
-            companion.set_opacity(1.0);
-            companion.set_can_target(true);
-        }
+        self.visit.is_handing_over()
     }
 
     /// Apply a freshly written edit recipe to this lightbox's own photo

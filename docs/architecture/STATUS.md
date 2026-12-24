@@ -98,6 +98,7 @@ None is started unless its row says so; each waits for the owner to ask for it b
 | 136 | **Viewer zoom**: Fit, a scale or 1:1 in one module for the wheel, keys, slider, 1:1 and resize, as 108 did for the editor. Fixed, with a display test that failed before: Shift or Ctrl with + and - did not move the slider, left the photo soft and went below Fit; Ctrl+0 left the 1:1 button on; stepping to another photo now puts the slider back to Fit. The viewer's own arrow and digit keys are gone, the window always took them first | Strong | done 2026-12-24, on `main` | `src/lightbox/zoom.rs` |
 | 137 | **The pane shows its photo**: one `show` with one end instead of a 20-argument function with seven callers. Fixed, with display tests that failed before: a photo at Fit stayed soft when the window grew (Compare's own workaround is gone); an edit or refresh while a photo loaded could leave the arrow keys and the wheel dead | Strong | done 2026-12-24, on `main` | `src/lightbox/show.rs` |
 | 138 | **Viewer textures**: one identity for a photo's pixels and one store for Fit, zoomed and 1:1 pictures, where five callers each compared path, time, size, turn and edit by hand | Strong | done 2026-12-24, on `main` | `src/lightbox/textures.rs` |
+| 139 | **Viewer visit**: open, closing or handing over is one value instead of two flags and a counter, and one `stop_work` replaces three copies of the clean-up | Worth exploring | done 2026-12-24, on `main` | `src/lightbox/visit.rs` |
 
 ## Saved for later (owner, 2026-12-23)
 

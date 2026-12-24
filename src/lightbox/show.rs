@@ -33,6 +33,21 @@ impl ViewerPane {
         }
     }
 
+    /// The viewer goes away or keeps its last frame: nothing that is still
+    /// running for this pane may change what it shows.
+    fn stop_work(&self) {
+        cancel_lightbox_prefetch();
+        crate::thumbnail::release_viewer_full_decode(self.id);
+        self.load_generation
+            .set(self.load_generation.get().wrapping_add(1));
+        self.loading.set(false);
+        if let Some(active) = self.decode_cancel.borrow_mut().take() {
+            active.cancel();
+        }
+        self.cancel_zoom_render();
+        self.native_quality_pending.set(false);
+    }
+
     fn is_current(&self, generation: u64) -> bool {
         self.load_generation.get() == generation
     }

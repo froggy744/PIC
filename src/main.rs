@@ -2,6 +2,7 @@ mod albums_view;
 mod app_paths;
 mod background_compute;
 mod background_job;
+mod card_copy;
 mod collage;
 mod coverflow;
 mod css;

@@ -1,12 +1,10 @@
 use std::cell::{Cell, RefCell};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::mpsc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use crate::operation_outcome::FileOutcome;
+use crate::card_copy::{CardCopy, Copied, CopyEnd};
 use gio::prelude::*;
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -28,28 +26,9 @@ enum PreviewMessage {
     },
 }
 
-#[derive(Debug)]
 enum ImportMessage {
-    FileOutcome {
-        path: PathBuf,
-        outcome: FileOutcome,
-        reason: String,
-    },
-    Progress {
-        done: usize,
-        total: usize,
-    },
-    Done {
-        copied: usize,
-        skipped: usize,
-        destination: PathBuf,
-    },
-    Cancelled {
-        copied: usize,
-        skipped: usize,
-        destination: PathBuf,
-    },
-    Error(String),
+    File(Copied),
+    End(anyhow::Result<CopyEnd>),
 }
 
 fn trace(message: impl AsRef<str>) {
@@ -259,156 +238,6 @@ fn scan_source(generation: u64, root: PathBuf, sender: mpsc::Sender<(u64, Previe
             failed,
         },
     ));
-}
-
-fn file_digest(path: &Path) -> std::io::Result<blake3::Hash> {
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = blake3::Hasher::new();
-    let mut buffer = [0_u8; 128 * 1024];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(hasher.finalize())
-}
-
-fn same_file(source: &Path, destination: &Path) -> bool {
-    let Ok(source_meta) = std::fs::metadata(source) else {
-        return false;
-    };
-    let Ok(destination_meta) = std::fs::metadata(destination) else {
-        return false;
-    };
-    source_meta.len() == destination_meta.len()
-        && file_digest(source)
-            .ok()
-            .zip(file_digest(destination).ok())
-            .is_some_and(|(left, right)| left == right)
-}
-
-fn unique_destination(destination: &Path, filename: &std::ffi::OsStr) -> PathBuf {
-    let first = destination.join(filename);
-    if !first.exists() {
-        return first;
-    }
-
-    let file = Path::new(filename);
-    let stem = file
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("photo");
-    let extension = file.extension().and_then(|value| value.to_str());
-
-    for suffix in 1..10_000usize {
-        let name = match extension {
-            Some(extension) => format!("{stem}_{suffix}.{extension}"),
-            None => format!("{stem}_{suffix}"),
-        };
-        let candidate = destination.join(name);
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-
-    destination.join(format!("{stem}_{}", std::process::id()))
-}
-
-fn copy_photos(
-    files: Vec<PathBuf>,
-    destination: PathBuf,
-    exclude_duplicates: bool,
-    cancelled: Arc<AtomicBool>,
-    sender: mpsc::Sender<ImportMessage>,
-) {
-    if let Err(error) = std::fs::create_dir_all(&destination) {
-        let _ = sender.send(ImportMessage::Error(format!(
-            "Could not create {}: {error}",
-            destination.display()
-        )));
-        return;
-    }
-
-    let total = files.len();
-    let mut copied = 0usize;
-    let mut skipped = 0usize;
-
-    for (index, source) in files.into_iter().enumerate() {
-        if cancelled.load(Ordering::Relaxed) {
-            let _ = sender.send(ImportMessage::Cancelled {
-                copied,
-                skipped,
-                destination,
-            });
-            return;
-        }
-
-        let Some(filename) = source.file_name() else {
-            skipped += 1;
-            let _ = sender.send(ImportMessage::FileOutcome {
-                path: source.clone(),
-                outcome: FileOutcome::Skipped,
-                reason: "No filename".into(),
-            });
-            continue;
-        };
-
-        let direct = destination.join(filename);
-        let target = if direct.exists() {
-            if exclude_duplicates && same_file(&source, &direct) {
-                skipped += 1;
-                let _ = sender.send(ImportMessage::FileOutcome {
-                    path: source.clone(),
-                    outcome: FileOutcome::Skipped,
-                    reason: "Duplicate".into(),
-                });
-                let _ = sender.send(ImportMessage::Progress {
-                    done: index + 1,
-                    total,
-                });
-                continue;
-            }
-            unique_destination(&destination, filename)
-        } else {
-            direct
-        };
-
-        match std::fs::copy(&source, &target) {
-            Ok(_) => {
-                copied += 1;
-                let _ = sender.send(ImportMessage::FileOutcome {
-                    path: target,
-                    outcome: FileOutcome::Imported,
-                    reason: String::new(),
-                });
-            }
-            Err(error) => {
-                let _ = sender.send(ImportMessage::FileOutcome {
-                    path: source.clone(),
-                    outcome: FileOutcome::Failed,
-                    reason: error.to_string(),
-                });
-                let _ = sender.send(ImportMessage::Error(format!(
-                    "Could not copy {}: {error}",
-                    source.display()
-                )));
-                return;
-            }
-        }
-
-        let _ = sender.send(ImportMessage::Progress {
-            done: index + 1,
-            total,
-        });
-    }
-
-    let _ = sender.send(ImportMessage::Done {
-        copied,
-        skipped,
-        destination,
-    });
 }
 
 fn default_destination() -> PathBuf {
@@ -995,70 +824,49 @@ pub fn present(
             let (sender, receiver) = mpsc::channel::<ImportMessage>();
             std::thread::spawn({
                 let destination_path = destination_path.clone();
-                move || copy_photos(files, destination_path, exclude, cancelled, sender)
+                move || {
+                    let end = CardCopy {
+                        files,
+                        destination: destination_path,
+                        skip_duplicates: exclude,
+                    }
+                    .run(&cancelled, &mut |file| {
+                        let _ = sender.send(ImportMessage::File(file));
+                    });
+                    let _ = sender.send(ImportMessage::End(end));
+                }
             });
 
             let on_imported = on_imported.clone();
+            let destination_path = destination_path.clone();
 
             glib::timeout_add_local(Duration::from_millis(50), move || {
                 loop {
                     match receiver.try_recv() {
-                        Ok(ImportMessage::FileOutcome {
-                            path,
-                            outcome,
-                            reason,
-                        }) => {
+                        Ok(ImportMessage::File(file)) => {
                             if let Some(copy) = copy.as_ref() {
-                                copy.file(path, outcome, reason);
+                                copy.file(file.path, file.outcome, file.reason);
+                                copy.progress(file.done as u64, Some(total as u64), 0);
                             }
                         }
-                        Ok(ImportMessage::Progress { done, total }) => {
-                            if let Some(copy) = copy.as_ref() {
-                                copy.progress(done as u64, Some(total as u64), 0);
-                            }
-                        }
-                        Ok(ImportMessage::Done {
-                            copied,
-                            skipped,
-                            destination: imported_root,
-                        }) => {
+                        Ok(ImportMessage::End(end)) => {
                             trace(format!(
-                                "copy_done copied={copied} skipped={skipped} destination={}",
-                                imported_root.display()
+                                "copy_end result={end:?} destination={}",
+                                destination_path.display()
                             ));
+                            let (message, add) = match end {
+                                Ok(end) => (end.message(), end.add_to_library()),
+                                Err(error) => (format!("Import failed — {error:#}"), false),
+                            };
                             if let Some(copy) = copy.take() {
-                                copy.handoff(&format!(
-                                    "Import copy complete — {copied} copied, {skipped} skipped · adding to library…"
-                                ));
-                            }
-                            on_imported(imported_root.to_string_lossy().into_owned());
-                            return glib::ControlFlow::Break;
-                        }
-                        Ok(ImportMessage::Cancelled {
-                            copied,
-                            skipped,
-                            destination: imported_root,
-                        }) => {
-                            trace(format!(
-                                "copy_cancelled copied={copied} skipped={skipped} destination={}",
-                                imported_root.display()
-                            ));
-                            if copied > 0 {
-                                if let Some(copy) = copy.take() {
-                                    copy.handoff(&format!(
-                                        "Import stopped — {copied} copied · adding copied photos to library…"
-                                    ));
+                                if add {
+                                    copy.handoff(&message);
+                                } else {
+                                    copy.finish(&message);
                                 }
-                                on_imported(imported_root.to_string_lossy().into_owned());
-                            } else if let Some(copy) = copy.take() {
-                                copy.finish("Import cancelled");
                             }
-                            return glib::ControlFlow::Break;
-                        }
-                        Ok(ImportMessage::Error(error)) => {
-                            trace(format!("copy_failed error={error}"));
-                            if let Some(copy) = copy.take() {
-                                copy.finish(&format!("Import failed — {error}"));
+                            if add {
+                                on_imported(destination_path.to_string_lossy().into_owned());
                             }
                             return glib::ControlFlow::Break;
                         }

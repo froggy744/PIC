@@ -83,7 +83,8 @@
 | `update_check.rs` | 438 | **Update check** (#309): version order, files each package waits for, once a day, remembered in `~/.local/share/pic-rs/updates.json`; GitHub through `ureq`. `update_check/notice.rs`: the running app's one check, its listeners and the dot on Settings; About page rows in `settings/updates.rs`, the bell's dot, words and notice in `window/operation_progress.rs`. | `settings`, `infobar`, `background_job` |
 | `csv_file.rs` | 104 | **CSV file**: `save(destination, header, fill)`, the one CSV writer (quoting, temporary file, rename). | `db/metadata_csv`, `window/operation_report` |
 | `save_dialog.rs` | 92 | Shared Save picker for photo/collage export. | `edit/export_batch`, `collage` |
-| `sd_import.rs` | 1199 | Camera/SD-card import (mount detect, preview, blake3 dedupe, copy). | `scanner`, `db` |
+| `sd_import.rs` | 1010 | Camera/SD-card import dialog (mount detect, preview, selection). | `card_copy`, `window/activity` |
+| `card_copy.rs` | ~490 | **Card copy** (candidate 123, no GTK): `CardCopy::run` copies files into the import folder and reports each; `CopyEnd` says how it ended and whether to add to the library. Tests inline. | `edit::export_batch::publish_export`; called by `sd_import` |
 | `smb_transport.rs` | 1639 | Runtime-dlopened libsmbclient transport (SMB URI parsing, browsing, download). (Linux-only.) | `network_shares`, `private_smb` |
 | `source.rs` | 875 | Viewer read lanes: `ViewerReadContext`/read gate, viewer source cache, folder/file availability cache. | `lightbox`, `thumbnail` |
 | `source/availability.rs` | 76 | **Photo availability** (candidate 50): `Availability::decide(source_reachable, original_missing, corrupt)`, the one offline > missing > corrupt order used by the tile badge, `FilesChoice::keeps` and the viewer (`PhotoObject::availability`/`original_readable`). Table test. |

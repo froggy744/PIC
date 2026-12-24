@@ -23,12 +23,11 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 - **Merged:** set the state to `merged` and give the merge commit (or the commit range if it went straight to `main`), the owning modules, and any follow-up work that is still open.
 - **Owner rule added:** a merged candidate whose adapter must be the only writer of some widgets gets a rule in `scripts/check-presentation-owners.sh` in the same change.
 
-## State (2026-12-23)
+## State (2026-12-24)
 
-- **v1.0.8 released 2026-12-20** (tag on `61e52df2`). `main` carries the development version `1.0.9-alpha` since 2026-12-23.
-- **v1.0.9: prepared, not released.** Draft notes [`v1.0.9.md`](../releases/v1.0.9.md) and `screenshots/v1.09/` are on `main` (`be8b9fc1`). The owner asked for a draft GitHub build, `v1.0.9-alpha`, on 2026-12-23. The release itself is planned for the week of 2026-12-28: no 1.0.9 version, tag, packages or published release before the owner asks. The notes cover `main` up to Import Lightroom presets (2026-12-23). Add anything merged later to them, and the "New in v1.0.9" line to the README, first.
+- **v1.0.9 released 2026-12-24** (tag on `a906108f`), with AppImage, Flatpak, .deb, .rpm and Arch packages; the website points to it. `main` still carries version `1.0.9`. The `v1.0.9-alpha` draft on GitHub was never published. v1.0.8 was released 2026-12-20 (tag on `61e52df2`).
 - **GitHub issues (2026-12-22):** #309 to #316 are closed; #313 (slider colours) by decision, the sliders keep their thin strokes, no code change. Open: #240 (video and plugins, a request for later).
-- **On `main` for the release after v1.0.8:** all finished and in the v1.0.9 notes. Write-ups in [`STATUS-completed.md`](STATUS-completed.md): `grep -n "after v1.0.8\|Edit Tools round"`. The Edit Tools commits say candidates 98 to 101, numbers other work already had: refer to that round by name.
+- **Released in v1.0.9:** all the work after v1.0.8. Write-ups in [`STATUS-completed.md`](STATUS-completed.md): `grep -n "after v1.0.8\|Edit Tools round"`. The Edit Tools commits say candidates 98 to 101, numbers other work already had: refer to that round by name.
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
 - **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for. Lifted once for the new RAW Auto; back in force since its merge.
 

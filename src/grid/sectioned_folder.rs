@@ -37,6 +37,14 @@ impl SectionedFolderTile {
     }
 }
 
+fn placed(done: bool) -> Attempt {
+    if done {
+        Attempt::Placed
+    } else {
+        Attempt::NotYet
+    }
+}
+
 fn sectioned_scroll_extent_is_ready(content_height: f64, page_height: f64, upper: f64) -> bool {
     content_height <= page_height + 1.0 || upper + 1.0 >= content_height
 }
@@ -207,7 +215,7 @@ struct SectionedFolderView {
     scroll_animation_generation: Cell<u64>,
     /// The photo of the last `capture_center_anchor`.
     center_anchor_photo: Cell<Option<i64>>,
-    photo_restore_generation: Cell<u64>,
+    restores: Rc<viewport_restore::Requests>,
     reflow_animation_generation: Cell<u64>,
     // Wall/Masonry zoom changes layout once; only tile paint scale animates.
     wall_zoom_active: Cell<bool>,
@@ -320,7 +328,7 @@ impl SectionedFolderView {
             keyboard_preferred_column: Rc::new(Cell::new(None)),
             scroll_animation_generation: Cell::new(0),
             center_anchor_photo: Cell::new(None),
-            photo_restore_generation: Cell::new(0),
+            restores: Rc::default(),
             reflow_animation_generation: Cell::new(0),
             wall_zoom_active: Cell::new(false),
             wall_zoom_scale: Cell::new(1.0),
@@ -2046,35 +2054,63 @@ impl SectionedFolderView {
         true
     }
 
+    /// Try `attempt` each frame until it has placed the view, under the
+    /// shared rules of [`viewport_restore`].
+    fn restore_when_ready(
+        self: &Rc<Self>,
+        every: Every,
+        ticket: Ticket,
+        limits: Limits,
+        mut attempt: impl FnMut(&Rc<Self>, u32) -> Attempt + 'static,
+        finished: impl FnOnce(Stop) + 'static,
+    ) {
+        let weak = Rc::downgrade(self);
+        let weak_viewport = weak.clone();
+        viewport_restore::run(
+            self.root.upcast_ref(),
+            every,
+            &self.restores,
+            ticket,
+            limits,
+            move || weak_viewport.upgrade().map(|view| view.restore_viewport()),
+            move |try_number| match weak.upgrade() {
+                Some(view) => attempt(&view, try_number),
+                None => Attempt::Drop("gallery_gone"),
+            },
+            finished,
+        );
+    }
+
+    fn restore_viewport(&self) -> Viewport {
+        let own_moves = self.scroll_animation_generation.get();
+        match self.scroll.borrow().as_ref() {
+            Some(scroll) => Viewport::of(&scroll.vadjustment(), own_moves),
+            None => Viewport {
+                scroll: 0.0,
+                upper: 0.0,
+                page: 0.0,
+                own_moves,
+            },
+        }
+    }
+
     /// Retry [`Self::restore_anchor`] over the next frames. Zooming in makes
     /// the content taller, and GTK applies the taller scroll range only in
-    /// its next layout pass; until then the anchor cannot be reached. A newer
-    /// restore or [`Self::cancel_photo_restore`] stops the retry.
+    /// its next layout pass; until then the anchor cannot be reached.
     fn restore_anchor_when_ready(self: &Rc<Self>, photo_id: i64, offset: f64) {
-        const MAX_FRAMES: u32 = 30;
-        let generation = self.next_photo_restore_generation();
-        let weak = Rc::downgrade(self);
-        let frames = Cell::new(0_u32);
-        self.root.add_tick_callback(move |_, _| {
-            let Some(view) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            if view.photo_restore_generation.get() != generation {
-                return glib::ControlFlow::Break;
-            }
-            frames.set(frames.get() + 1);
-            let restored = view.restore_anchor(photo_id, offset);
-            if restored || frames.get() >= MAX_FRAMES {
+        self.restore_when_ready(
+            Every::Frame,
+            self.restores.begin(),
+            Limits::tries(30),
+            move |view, _| placed(view.restore_anchor(photo_id, offset)),
+            move |stop| {
                 if std::env::var_os("PICASA_TRACE").is_some() {
                     eprintln!(
-                        "PIC_SECTIONED_REFLOW photo_anchor_retry photo_id={photo_id} restored={restored} frames={}",
-                        frames.get()
+                        "PIC_SECTIONED_REFLOW photo_anchor_retry photo_id={photo_id} stop={stop:?}"
                     );
                 }
-                return glib::ControlFlow::Break;
-            }
-            glib::ControlFlow::Continue
-        });
+            },
+        );
     }
 
     fn y_for_index(&self, index: u32) -> Option<f64> {
@@ -2127,14 +2163,8 @@ impl SectionedFolderView {
         }
     }
 
-    fn next_photo_restore_generation(&self) -> u64 {
-        let generation = self.photo_restore_generation.get().wrapping_add(1);
-        self.photo_restore_generation.set(generation);
-        generation
-    }
-
     fn cancel_photo_restore(&self) {
-        self.next_photo_restore_generation();
+        self.restores.cancel();
     }
 
     fn smooth_keep_index_in_center_zone(self: &Rc<Self>, index: u32) -> bool {
@@ -2608,28 +2638,118 @@ impl Gallery {
         self.sectioned_folder.capture_visible_header_anchor()
     }
 
-    pub fn restore_sectioned_folder_header_anchor(self: &Rc<Self>, anchor: (i64, f64)) -> bool {
-        self.sectioned_folder.restore_header_anchor(anchor.0, anchor.1)
+    /// Try `attempt` every 25 ms, first waiting for the photo list to be
+    /// built. `background`: the user did not ask for this, so it ends no
+    /// restore they did ask for.
+    pub(crate) fn restore_when_built(
+        self: &Rc<Self>,
+        background: bool,
+        mut attempt: impl FnMut(&Rc<Self>) -> Attempt + 'static,
+        finished: impl FnOnce(Stop) + 'static,
+    ) {
+        // 6 s once the list is built, which is generous; 30 s for a build
+        // that never completes.
+        const LIMITS: Limits = Limits {
+            tries: 240,
+            hold: 1,
+            building: 1200,
+        };
+        let requests = &self.sectioned_folder.restores;
+        let ticket = if background {
+            requests.latest()
+        } else {
+            requests.begin()
+        };
+        let weak = Rc::downgrade(self);
+        self.sectioned_folder.restore_when_ready(
+            Every::Millis(25),
+            ticket,
+            LIMITS,
+            move |_, _| weak.upgrade().map_or(Attempt::Drop("gallery_gone"), |gallery| attempt(&gallery)),
+            finished,
+        );
     }
 
-    pub fn restore_sectioned_folder_anchor(
+    /// Bring a refreshed view back to a visible heading, else to a photo that
+    /// is still there, else to a scroll position. `wanted` turns false when a
+    /// newer refresh takes over.
+    pub(crate) fn restore_refreshed_view(
         self: &Rc<Self>,
-        anchor: Option<(i64, f64)>,
-    ) -> bool {
-        self.sectioned_folder.invalidate_geometry();
-        self.sectioned_folder.refresh();
-        if let Some((photo_id, offset)) = anchor {
-            return self.sectioned_folder.restore_anchor(photo_id, offset);
-        }
-        false
+        header: Option<(i64, f64)>,
+        photo: Option<(i64, f64)>,
+        scroll_y: f64,
+        wanted: impl Fn() -> bool + 'static,
+    ) {
+        self.restore_when_built(
+            true,
+            move |gallery| {
+                if !wanted() {
+                    return Attempt::Drop("newer_refresh");
+                }
+                if gallery.stream_building() {
+                    return Attempt::Building;
+                }
+                let surface = &gallery.sectioned_folder;
+                placed(if let Some((folder_id, offset)) = header {
+                    surface.restore_header_anchor(folder_id, offset)
+                } else if let Some((photo_id, offset)) = photo {
+                    surface.invalidate_geometry();
+                    surface.refresh();
+                    surface.restore_anchor(photo_id, offset)
+                } else {
+                    surface.set_scroll_y(scroll_y)
+                })
+            },
+            |stop| {
+                if std::env::var_os("PICASA_TRACE").is_some() {
+                    eprintln!("PIC_NAV folder_viewport_restore_end stop={stop:?}");
+                }
+            },
+        );
+    }
+
+    /// Put the photo captured before the Properties slide back at its place,
+    /// for the final width, and keep it there until GTK has laid that out.
+    pub(crate) fn restore_after_inspector_slide(
+        self: &Rc<Self>,
+        anchor: (i64, f64),
+        wanted: impl Fn() -> bool + 'static,
+    ) {
+        let weak = Rc::downgrade(self);
+        self.sectioned_folder.restore_when_ready(
+            Every::Millis(16),
+            self.sectioned_folder.restores.begin(),
+            Limits::tries(20),
+            move |_, _| {
+                let Some(gallery) = weak.upgrade() else {
+                    return Attempt::Drop("gallery_gone");
+                };
+                if !wanted() || gallery.layout() != PhotoLayout::Grid || !gallery.sectioned_grid() {
+                    return Attempt::Drop("not_the_grid_that_slid");
+                }
+                let off = |gallery: &Self| {
+                    gallery
+                        .inspector_grid_anchor_error(anchor)
+                        .is_none_or(|error| error.abs() > 2.0)
+                };
+                placed(
+                    !off(&gallery)
+                        || (gallery.restore_inspector_grid_anchor(anchor) && !off(&gallery)),
+                )
+            },
+            move |stop| {
+                if std::env::var_os("PIC_INSPECTOR_TRACE").is_some() {
+                    eprintln!(
+                        "PIC_INSPECTOR_TRACE stage=anchor_settled photo={} stop={stop:?}",
+                        anchor.0
+                    );
+                }
+            },
+        );
     }
 
     pub fn sectioned_folder_scroll_position(&self) -> f64 {
         self.sectioned_folder.scroll_position()
-    }
-
-    pub fn set_sectioned_folder_scroll_position(self: &Rc<Self>, y: f64) -> bool {
-        self.sectioned_folder.set_scroll_y(y)
     }
 
 }

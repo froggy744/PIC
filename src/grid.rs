@@ -13,6 +13,7 @@ use gtk4 as gtk;
 
 use crate::db::{Folder, Photo};
 use crate::photo_object::PhotoObject;
+use viewport_restore::{Attempt, Every, Limits, Stop, Ticket, Viewport};
 
 static FIRST_VISIBLE_THUMBNAIL_TRACE_STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -49,6 +50,7 @@ mod masonry_layout;
 mod metadata_index;
 pub(crate) mod motion;
 mod photo_wall_layout;
+pub(crate) mod viewport_restore;
 #[cfg(test)]
 #[path = "grid/photo_drag_tests.rs"]
 pub(crate) mod photo_drag_tests;
@@ -415,6 +417,75 @@ mod folder_stream_tests {
             );
         }
         assert_eq!(gallery.current_columns.get(), columns);
+        window.close();
+    }
+
+    /// A refresh brings its place back once the photos are built, unless the
+    /// user scrolled in the meantime.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn a_scroll_during_a_refresh_wins_over_the_place_it_brings_back() {
+        use super::{gtk, Gallery, GroupMode, PhotoObject};
+        use gtk::prelude::*;
+
+        fn settle() {
+            let context = glib::MainContext::default();
+            for _ in 0..20 {
+                while context.pending() {
+                    context.iteration(false);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+
+        gtk::init().unwrap();
+        let gallery = std::rc::Rc::new(Gallery::new(
+            &[],
+            148,
+            |_| {},
+            |_, _, _| {},
+            |_, _, _, _| {},
+            |_, _| {},
+            |_| {},
+        ));
+        gallery.group_mode.set(GroupMode::Folder);
+        gallery.current_photos.replace(
+            (1..=1200_i64)
+                .map(|id| {
+                    glib::Object::builder::<PhotoObject>()
+                        .property("id", id)
+                        .property("folder-id", 1_i64)
+                        .property("original-available", true)
+                        .build()
+                })
+                .collect(),
+        );
+        gallery.rebuild_group_ranges();
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&gallery.folder_sectioned_root)
+            .build();
+        gallery.attach_sectioned_folder_scroll(&scroll);
+        let window = gtk::Window::builder()
+            .default_width(1124)
+            .default_height(600)
+            .child(&scroll)
+            .build();
+        window.present();
+        settle();
+        for (user_scroll, expected) in [(None, 6000.0), (Some(2000.0), 2000.0)] {
+            scroll.vadjustment().set_value(500.0);
+            settle();
+            gallery.stream_building.set(true);
+            gallery.restore_refreshed_view(None, None, 6000.0, || true);
+            settle();
+            if let Some(y) = user_scroll {
+                scroll.vadjustment().set_value(y);
+                settle();
+            }
+            gallery.stream_building.set(false);
+            settle();
+            assert_eq!(scroll.vadjustment().value(), expected, "{user_scroll:?}");
+        }
         window.close();
     }
 

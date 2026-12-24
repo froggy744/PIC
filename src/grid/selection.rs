@@ -351,7 +351,8 @@ impl Gallery {
             self.selection.select_item(position as u32, true);
             surface.selection_anchor.set(Some(position as u32));
             surface.cancel_scroll_animation();
-            let restore_generation = surface.next_photo_restore_generation();
+            let ticket = surface.restores.begin();
+            let restore_generation = ticket.number();
             // A visible Photo Wall/Masonry target already has an allocated
             // coordinate and a live tile. Preserve its captured viewport
             // anchor synchronously so a later focus reveal cannot race a
@@ -415,17 +416,14 @@ impl Gallery {
             // not cancel this return request: the target remains valid while
             // that layout work publishes the destination scroll extent.
             let layout_generation = surface.layout_switch_generation.get();
-            let weak = Rc::downgrade(&surface);
-            let attempts = Cell::new(0_u8);
+            let attempts = Cell::new(0_u32);
             let restore_applied = Cell::new(false);
             let focus_applied = Cell::new(false);
             type RestoreLayoutSignature = (i32, i32, i32, i32, i32, u64, u64, u64, u64);
             let last_layout_signature = Cell::new(None::<RestoreLayoutSignature>);
             let stable_layout_frames = Cell::new(0_u8);
             let restored_layout_signature = Cell::new(None::<RestoreLayoutSignature>);
-            let restored_on_attempt = Cell::new(0_u8);
-            let last_scroll_generation = Cell::new(surface.scroll_animation_generation.get());
-            let last_scroll_value = Cell::new(surface.scroll_position());
+            let restored_on_attempt = Cell::new(0_u32);
             let trace = std::env::var_os("PIC_GALLERY_RESTORE_TRACE").is_some();
             let nav_trace = crate::nav_transition_trace::enabled();
             let scroll = if nav_trace || trace {
@@ -474,32 +472,10 @@ impl Gallery {
                     adjustment.as_ref().map_or(0.0, |adjustment| adjustment.value()),
                 );
             }
-            surface.root.add_tick_callback(move |_, _| {
-                let Some(surface) = weak.upgrade() else {
-                    return glib::ControlFlow::Break;
-                };
-                if surface.layout_switch_generation.get() != layout_generation
-                    || surface.photo_restore_generation.get() != restore_generation
-                {
-                    if nav_trace {
-                        crate::nav_transition_trace!(
-                            "stage=scroll_restore_cancel request={restore_generation} photo={photo_id} reason=superseded layout={} expected_layout={} current_request={}",
-                            surface.layout_switch_generation.get(),
-                            layout_generation,
-                            surface.photo_restore_generation.get(),
-                        );
-                    }
-                    if trace {
-                        eprintln!(
-                            "PIC_GALLERY_RESTORE stage=cancelled photo={} reason=superseded layout={} expected_layout={} request={} current_request={}",
-                            photo_id,
-                            surface.layout_switch_generation.get(),
-                            layout_generation,
-                            restore_generation,
-                            surface.photo_restore_generation.get(),
-                        );
-                    }
-                    return glib::ControlFlow::Break;
+            surface.restore_when_ready(Every::Frame, ticket, Limits::tries(60), move |surface, attempt| {
+                attempts.set(attempt);
+                if surface.layout_switch_generation.get() != layout_generation {
+                    return Attempt::Drop("new_layout");
                 }
                 let Some(index) = surface
                     .current_photos
@@ -507,64 +483,11 @@ impl Gallery {
                     .iter()
                     .position(|photo| photo.id() == photo_id)
                 else {
-                    if nav_trace {
-                        crate::nav_transition_trace!(
-                            "stage=scroll_restore_cancel request={restore_generation} photo={photo_id} reason=target_missing"
-                        );
-                    }
-                    if trace {
-                        eprintln!(
-                            "PIC_GALLERY_RESTORE stage=cancelled photo={} request={} reason=target_missing",
-                            photo_id, restore_generation,
-                        );
-                    }
-                    return glib::ControlFlow::Break;
+                    return Attempt::Drop("target_missing");
                 };
                 if !surface.selection.is_selected(index as u32) {
-                    if nav_trace {
-                        crate::nav_transition_trace!(
-                            "stage=scroll_restore_cancel request={restore_generation} photo={photo_id} reason=selection_changed"
-                        );
-                    }
-                    if trace {
-                        eprintln!(
-                            "PIC_GALLERY_RESTORE stage=cancelled photo={} request={} reason=selection_changed",
-                            photo_id, restore_generation,
-                        );
-                    }
-                    return glib::ControlFlow::Break;
+                    return Attempt::Drop("selection_changed");
                 }
-                // A geometry resize can cancel a scroll animation while the
-                // viewport is being allocated. Accept that generation change
-                // and continue waiting for the matching adjustment extent.
-                // A value change without such an internal operation is user
-                // scrolling; let the user's viewport take precedence.
-                let scroll_generation = surface.scroll_animation_generation.get();
-                let scroll_value = surface.scroll_position();
-                if scroll_generation == last_scroll_generation.get()
-                    && (scroll_value - last_scroll_value.get()).abs() > 0.5
-                {
-                    if nav_trace {
-                        crate::nav_transition_trace!(
-                            "stage=scroll_restore_cancel request={restore_generation} photo={photo_id} reason=user_scroll previous={:.1} current={:.1}",
-                            last_scroll_value.get(),
-                            scroll_value,
-                        );
-                    }
-                    if trace {
-                        eprintln!(
-                            "PIC_GALLERY_RESTORE stage=cancelled photo={} reason=user_scroll previous={:.1} current={:.1}",
-                            photo_id,
-                            last_scroll_value.get(),
-                            scroll_value,
-                        );
-                    }
-                    surface.cancel_photo_restore();
-                    return glib::ControlFlow::Break;
-                }
-                last_scroll_generation.set(scroll_generation);
-                last_scroll_value.set(scroll_value);
-                attempts.set(attempts.get().saturating_add(1));
                 let scroll = surface.scroll.borrow().as_ref().cloned();
                 let adjustment = scroll.as_ref().map(|scroll| scroll.vadjustment());
                 let layout_signature = if surface.is_wall() {
@@ -662,22 +585,7 @@ impl Gallery {
                             adjustment.as_ref().map_or(0.0, |adjustment| adjustment.value()),
                         );
                     }
-                    if attempts.get() >= 60 {
-                        if nav_trace {
-                            crate::nav_transition_trace!(
-                                "stage=scroll_restore_exhausted request={restore_generation} photo={photo_id} attempts={} reason=layout_not_stable",
-                                attempts.get(),
-                            );
-                        }
-                        if trace {
-                            eprintln!(
-                                "PIC_GALLERY_RESTORE stage=exhausted photo={} request={} attempts={} reason=layout_not_stable",
-                                photo_id, restore_generation, attempts.get(),
-                            );
-                        }
-                        return glib::ControlFlow::Break;
-                    }
-                    return glib::ControlFlow::Continue;
+                    return Attempt::NotYet;
                 }
                 // Lightbox close may precede the destination allocation.
                 // Restore after mapping/extent publication, then focus the
@@ -733,8 +641,6 @@ impl Gallery {
                         adjustment.as_ref().map_or(0.0, |a| a.value()),
                     );
                 }
-                last_scroll_generation.set(surface.scroll_animation_generation.get());
-                last_scroll_value.set(surface.scroll_position());
                 if restored {
                     restore_applied.set(true);
                     if restore_was_needed {
@@ -795,7 +701,7 @@ impl Gallery {
                                         surface.scroll_position(),
                                     );
                                 }
-                                return glib::ControlFlow::Break;
+                                return Attempt::Placed;
                             }
                             if stable_layout_frames.get() >= 1
                                 && restored_layout_signature.get() == layout_signature
@@ -823,22 +729,23 @@ impl Gallery {
                                         surface.scroll_position(),
                                     );
                                 }
-                                return glib::ControlFlow::Break;
+                                return Attempt::Placed;
                             }
                         }
                     }
                 }
-                if attempts.get() >= 60 {
-                    if trace {
-                        eprintln!(
-                            "PIC_GALLERY_RESTORE stage=exhausted photo={} attempts={}",
-                            photo_id,
-                            attempts.get(),
-                        );
-                    }
-                    glib::ControlFlow::Break
-                } else {
-                    glib::ControlFlow::Continue
+                Attempt::NotYet
+            }, move |stop| {
+                if stop == Stop::Placed {
+                    return;
+                }
+                crate::nav_transition_trace!(
+                    "stage=scroll_restore_end request={restore_generation} photo={photo_id} stop={stop:?}"
+                );
+                if trace {
+                    eprintln!(
+                        "PIC_GALLERY_RESTORE stage=ended photo={photo_id} request={restore_generation} stop={stop:?}"
+                    );
                 }
             });
             return true;
@@ -858,11 +765,13 @@ impl Gallery {
             .map(|bounds| f64::from(bounds.y()))
             .filter(|_| keep_place);
         let saved_scroll = viewport_offset.and_then(|_| adjustment.as_ref().map(|a| a.value()));
+        let ticket = self.sectioned_folder.restores.begin();
         self.selection.select_item(position as u32, true);
         let grid_root = self.root.clone();
         let selection = self.selection.clone();
+        let requests = self.sectioned_folder.restores.clone();
         glib::idle_add_local_once(move || {
-            if !selection.is_selected(position as u32) {
+            if !selection.is_selected(position as u32) || !requests.is_latest(ticket) {
                 return;
             }
             // Container focus may have moved the view before this idle runs.
@@ -882,70 +791,64 @@ impl Gallery {
                 gtk::ListScrollFlags::SELECT | gtk::ListScrollFlags::FOCUS,
                 scroll,
             );
-
-            let attempts = Cell::new(0_u8);
-            root.add_tick_callback(move |root, _| {
-                if !selection.is_selected(position as u32) {
-                    return glib::ControlFlow::Break;
-                }
-                attempts.set(attempts.get().saturating_add(1));
-                // Let scroll_to() realize and allocate the destination before
-                // measuring its centre; first-frame bounds can belong to a
-                // recycled tile at the old viewport position.
-                if attempts.get() < 2 {
-                    return glib::ControlFlow::Continue;
-                }
-                let mut tiles = Vec::new();
-                collect_tiles(root, &mut tiles);
-                let tile = tiles.into_iter().find(|tile| {
-                    tile.is_mapped()
-                        && tile
-                            .imp()
-                            .photo
-                            .borrow()
-                            .as_ref()
-                            .is_some_and(|photo| photo.id() == photo_id)
-                });
-                let Some(tile) = tile else {
-                    return if attempts.get() >= 60 {
-                        root.grab_focus();
-                        glib::ControlFlow::Break
-                    } else {
-                        glib::ControlFlow::Continue
+            let fallback = grid_root.clone();
+            restore_grid_view_when_ready(
+                &grid_root,
+                &requests,
+                ticket,
+                Limits::tries(60),
+                move |attempt, own_moves| {
+                    if !selection.is_selected(position as u32) {
+                        return Attempt::Drop("selection_changed");
+                    }
+                    // Let scroll_to() realize and allocate the destination before
+                    // measuring its centre; first-frame bounds can belong to a
+                    // recycled tile at the old viewport position.
+                    if attempt < 2 {
+                        own_moves.set(own_moves.get() + 1);
+                        return Attempt::NotYet;
+                    }
+                    let mut tiles = Vec::new();
+                    collect_tiles(&root, &mut tiles);
+                    let Some(tile) = tiles.into_iter().find(|tile| {
+                        tile.is_mapped() && tile.photo().is_some_and(|photo| photo.id() == photo_id)
+                    }) else {
+                        return Attempt::NotYet;
                     };
-                };
-                let Some(bounds) = tile.compute_bounds(&viewport) else {
-                    return glib::ControlFlow::Continue;
-                };
-                let target = adjustment.as_ref().map(|adjustment| {
-                    let offset = viewport_offset.unwrap_or_else(|| {
-                        (f64::from(viewport.height()) - f64::from(bounds.height())) * 0.5
+                    let Some(bounds) = tile.compute_bounds(&viewport) else {
+                        return Attempt::NotYet;
+                    };
+                    let target = adjustment.as_ref().map(|adjustment| {
+                        let offset = viewport_offset.unwrap_or_else(|| {
+                            (f64::from(viewport.height()) - f64::from(bounds.height())) * 0.5
+                        });
+                        let target = adjustment.value() + f64::from(bounds.y()) - offset;
+                        let upper =
+                            (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
+                        target.clamp(adjustment.lower(), upper)
                     });
-                    let target = adjustment.value() + f64::from(bounds.y()) - offset;
-                    let upper =
-                        (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
-                    target.clamp(adjustment.lower(), upper)
-                });
-                // GridView's native item owns keyboard focus; unlike the
-                // virtual surface, its SquareTile child is not focusable.
-                let focus_target = tile
-                    .parent()
-                    .filter(|parent| parent.is_focusable())
-                    .unwrap_or_else(|| tile.clone().upcast());
-                if !focus_target.grab_focus() {
-                    return if attempts.get() >= 60 {
-                        glib::ControlFlow::Break
-                    } else {
-                        glib::ControlFlow::Continue
-                    };
-                }
-                // Focus may reveal a clipped photo. Apply the saved position
-                // afterwards, just as the aspect-based virtual surface does.
-                if let (Some(adjustment), Some(target)) = (adjustment.as_ref(), target) {
-                    adjustment.set_value(target);
-                }
-                glib::ControlFlow::Break
-            });
+                    // GridView's native item owns keyboard focus; unlike the
+                    // virtual surface, its SquareTile child is not focusable.
+                    let focus_target = tile
+                        .parent()
+                        .filter(|parent| parent.is_focusable())
+                        .unwrap_or_else(|| tile.clone().upcast());
+                    if !focus_target.grab_focus() {
+                        return Attempt::NotYet;
+                    }
+                    // Focus may reveal a clipped photo. Apply the saved position
+                    // afterwards, just as the aspect-based virtual surface does.
+                    if let (Some(adjustment), Some(target)) = (adjustment.as_ref(), target) {
+                        adjustment.set_value(target);
+                    }
+                    Attempt::Placed
+                },
+                move |stop| {
+                    if stop == Stop::OutOfTries {
+                        fallback.grab_focus();
+                    }
+                },
+            );
         });
         true
     }

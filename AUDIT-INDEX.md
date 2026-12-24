@@ -189,6 +189,7 @@
 | `grouping.rs` | 551 | `GroupMode`/`GroupDate` - date grouping ranges + group headers. |
 | `navigation.rs` | 259 | Scroll restore, row heights, realized-row tracking. |
 | `motion.rs` | 80 | **Gallery motion**: scrolling, scrubbing, zooming; `keeps_stand_ins`, `scrolling` (read by worker threads too). |
+| `viewport_restore.rs` | 360 | **Viewport restore**: `Requests`/`Ticket` (newest wins), `Restore` (pure: user scroll, tries, hold, building; table tests), `run` (GTK side, per frame or timer). Adapters: `SectionedFolderView::restore_when_ready`, `restore_grid_view_when_ready` (`navigation.rs`), `Gallery::restore_when_built`. |
 | `metadata_index.rs` | 99 | Grid-side metadata index view. |
 | `masonry_layout.rs` | 233 | Masonry layout math. |
 | `history_tests.rs` | 480 | History view tests. |

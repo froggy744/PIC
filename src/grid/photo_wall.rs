@@ -289,36 +289,18 @@ impl SectionedFolderView {
         on_complete: Option<Rc<dyn Fn()>>,
     ) {
         let generation = self.wall_state.borrow().generation;
-        let restore_generation = self.photo_restore_generation.get();
-        let weak = Rc::downgrade(self);
-        let attempts = Cell::new(0);
-        self.root.add_tick_callback(move |_, _| {
-            let Some(surface) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            if surface.wall_state.borrow().generation != generation
-                || (surface.layout_mode.get() == PhotoLayout::Honeycomb
-                    && surface.photo_restore_generation.get() != restore_generation)
-            {
-                return glib::ControlFlow::Break;
-            }
-            attempts.set(attempts.get() + 1);
-            let restored = surface.restore_anchor(anchor.photo_id, anchor.viewport_y_offset);
-            if restored || attempts.get() >= 12 {
-                if !restored {
-                    crate::nav_transition_trace!(
-                        "stage=layout_anchor_restore_exhausted mode={:?} attempts={}",
-                        surface.layout_mode.get(), attempts.get(),
-                    );
+        self.restore_when_ready(
+            Every::Frame,
+            anchor.ticket,
+            Limits::tries(12),
+            move |surface, _| {
+                if surface.wall_state.borrow().generation != generation {
+                    return Attempt::Drop("new_geometry");
                 }
-                if let Some(on_complete) = on_complete.as_ref() {
-                    on_complete();
-                }
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
-            }
-        });
+                placed(surface.restore_anchor(anchor.photo_id, anchor.viewport_y_offset))
+            },
+            layout_anchor_restored(on_complete),
+        );
     }
 
     fn wall_center_anchor(&self) -> Option<(i64, f64)> {
@@ -506,44 +488,33 @@ impl Gallery {
                 // false until GtkAdjustment knows the new content height.
                 // Do not silently drop that failure, or the viewport can land
                 // several Honeycomb rows away from the photo we started on.
-                let _ = self.sectioned_folder.restore_anchor(id, offset);
-                let restore_generation = self.sectioned_folder.photo_restore_generation.get();
-                let weak = Rc::downgrade(self);
-                let frames = Cell::new(0_u8);
-                let successful_frames = Cell::new(0_u8);
-                self.sectioned_folder.root.add_tick_callback(move |_, _| {
-                    let Some(gallery) = weak.upgrade() else {
-                        return glib::ControlFlow::Break;
-                    };
-                    let view = &gallery.sectioned_folder;
-                    // Rapid Properties toggles, layout changes and new restore
-                    // requests cancel this callback instead of replaying an
-                    // obsolete photo/scroll position.
-                    if gallery.layout() != PhotoLayout::Honeycomb
-                        || view.wall_width_frozen.get()
-                        || view.photo_restore_generation.get() != restore_generation
-                    {
-                        return glib::ControlFlow::Break;
-                    }
-                    let frame = frames.get().saturating_add(1);
-                    frames.set(frame);
-                    if view.restore_anchor(id, offset) {
-                        successful_frames.set(successful_frames.get().saturating_add(1));
-                        if successful_frames.get() >= 3 {
-                            return glib::ControlFlow::Break;
+                let view = &self.sectioned_folder;
+                let _ = view.restore_anchor(id, offset);
+                view.restore_when_ready(
+                    Every::Frame,
+                    view.restores.begin(),
+                    Limits {
+                        hold: 3,
+                        ..Limits::tries(60)
+                    },
+                    move |view, _| {
+                        // Rapid Properties toggles and layout changes must not
+                        // replay an obsolete position.
+                        if view.layout_mode.get() != PhotoLayout::Honeycomb
+                            || view.wall_width_frozen.get()
+                        {
+                            return Attempt::Drop("frozen_or_new_layout");
                         }
-                    } else {
-                        successful_frames.set(0);
-                    }
-                    if frame >= 60 {
-                        eprintln!(
-                            "PIC Honeycomb inspector: anchor restore did not settle after 60 frames (photo={id})"
-                        );
-                        glib::ControlFlow::Break
-                    } else {
-                        glib::ControlFlow::Continue
-                    }
-                });
+                        placed(view.restore_anchor(id, offset))
+                    },
+                    move |stop| {
+                        if stop == Stop::OutOfTries {
+                            eprintln!(
+                                "PIC Honeycomb inspector: anchor restore did not settle after 60 frames (photo={id})"
+                            );
+                        }
+                    },
+                );
             }
         }
         if let Some((before, before_scroll)) = honeycomb_before {
@@ -881,15 +852,32 @@ impl Gallery {
 struct ViewAnchor {
     photo_id: i64,
     viewport_y_offset: f64,
+    /// Taken with the anchor: whatever is asked for after it wins.
+    ticket: Ticket,
+}
+
+/// Ends a layout restore. However it ended, the destination is on screen, so
+/// `on_complete` always runs.
+fn layout_anchor_restored(on_complete: Option<Rc<dyn Fn()>>) -> impl FnOnce(Stop) {
+    move |stop| {
+        if stop != Stop::Placed {
+            crate::nav_transition_trace!("stage=layout_anchor_restore_end stop={stop:?}");
+        }
+        if let Some(on_complete) = on_complete {
+            on_complete();
+        }
+    }
 }
 
 impl Gallery {
     fn capture_view_anchor(&self) -> Option<ViewAnchor> {
+        let ticket = self.sectioned_folder.restores.begin();
         if self.using_virtual_photo_surface() {
             return self.sectioned_folder.capture_center_anchor().map(
                 |(photo_id, viewport_y_offset)| ViewAnchor {
                     photo_id,
                     viewport_y_offset,
+                    ticket,
                 },
             );
         }
@@ -905,6 +893,7 @@ impl Gallery {
         Some(ViewAnchor {
             photo_id: photo.id(),
             viewport_y_offset,
+            ticket,
         })
     }
 
@@ -923,83 +912,63 @@ impl Gallery {
         }
         let generation = self.sectioned_folder.wall_state.borrow().generation;
         let weak = Rc::downgrade(self);
-        let attempts = Cell::new(0);
-        let root = self.visible_root();
-        root.add_tick_callback(move |_, _| {
-            let Some(gallery) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            if gallery.sectioned_folder.wall_state.borrow().generation != generation {
-                return glib::ControlFlow::Break;
-            }
-            attempts.set(attempts.get() + 1);
-            let index = gallery
-                .current_photos
-                .borrow()
-                .iter()
-                .position(|photo| photo.id() == anchor.photo_id)
-                .or_else(|| {
-                    selected_positions(&gallery.selection)
-                        .first()
-                        .copied()
-                        .map(|i| i as usize)
-                });
-            let Some(index) = index else {
-                if let Some(on_complete) = on_complete.as_ref() {
-                    on_complete();
-                }
-                return glib::ControlFlow::Break;
-            };
-            let id = gallery.current_photos.borrow()[index].id();
-            if gallery.using_virtual_photo_surface() {
-                if gallery
-                    .sectioned_folder
-                    .restore_anchor(id, anchor.viewport_y_offset)
+        restore_grid_view_when_ready(
+            &self.root,
+            &self.sectioned_folder.restores,
+            anchor.ticket,
+            Limits::tries(12),
+            move |_, own_moves| {
+                let Some(gallery) = weak.upgrade() else {
+                    return Attempt::Drop("gallery_gone");
+                };
+                if gallery.using_virtual_photo_surface()
+                    || gallery.sectioned_folder.wall_state.borrow().generation != generation
                 {
-                    if let Some(on_complete) = on_complete.as_ref() {
-                        on_complete();
-                    }
-                    return glib::ControlFlow::Break;
+                    return Attempt::Drop("new_surface");
                 }
-            } else {
+                let index = gallery
+                    .current_photos
+                    .borrow()
+                    .iter()
+                    .position(|photo| photo.id() == anchor.photo_id)
+                    .or_else(|| {
+                        selected_positions(&gallery.selection)
+                            .first()
+                            .copied()
+                            .map(|i| i as usize)
+                    });
+                let Some(index) = index else {
+                    return Attempt::Drop("target_missing");
+                };
+                let id = gallery.current_photos.borrow()[index].id();
                 let mut tiles = Vec::new();
                 collect_tiles(gallery.root.upcast_ref(), &mut tiles);
-                if let Some(bounds) = tiles
+                let bounds = tiles
                     .iter()
                     .find(|tile| tile.photo().is_some_and(|p| p.id() == id))
-                    .and_then(|tile| tile.compute_bounds(&gallery.root))
-                {
-                    if let Some(adjustment) = gallery.root.vadjustment() {
+                    .and_then(|tile| tile.compute_bounds(&gallery.root));
+                match (bounds, gallery.root.vadjustment()) {
+                    (Some(bounds), Some(adjustment)) => {
                         let target =
                             adjustment.value() + bounds.y() as f64 - anchor.viewport_y_offset;
                         adjustment.set_value(target.clamp(
                             adjustment.lower(),
                             (adjustment.upper() - adjustment.page_size()).max(adjustment.lower()),
                         ));
-                        if let Some(on_complete) = on_complete.as_ref() {
-                            on_complete();
-                        }
-                        return glib::ControlFlow::Break;
+                        Attempt::Placed
                     }
-                } else {
-                    gallery
-                        .root
-                        .scroll_to(index as u32, gtk::ListScrollFlags::NONE, None);
+                    (None, _) => {
+                        gallery
+                            .root
+                            .scroll_to(index as u32, gtk::ListScrollFlags::NONE, None);
+                        own_moves.set(own_moves.get() + 1);
+                        Attempt::NotYet
+                    }
+                    _ => Attempt::NotYet,
                 }
-            }
-            if attempts.get() >= 12 {
-                crate::nav_transition_trace!(
-                    "stage=layout_anchor_restore_exhausted mode={:?} attempts={}",
-                    gallery.layout(), attempts.get(),
-                );
-                if let Some(on_complete) = on_complete.as_ref() {
-                    on_complete();
-                }
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
-            }
-        });
+            },
+            layout_anchor_restored(on_complete),
+        );
     }
 
     fn apply_wall_zoom(self: &Rc<Self>, width: i32) {
@@ -1024,6 +993,7 @@ impl Gallery {
                 .map(|anchor| ViewAnchor {
                     photo_id: anchor.photo_id,
                     viewport_y_offset: anchor.desired_y,
+                    ticket: self.sectioned_folder.restores.begin(),
                 })
                 .or_else(|| self.capture_view_anchor())
         } else {

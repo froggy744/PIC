@@ -415,115 +415,76 @@ impl Gallery {
                 self.tile_width.get(), self.tile_height.get(), self.current_columns.get(),
             );
         }
-        let attempts = Cell::new(0_u8);
-        let corrections = Cell::new(0_u8);
-        let reveal_requested = Cell::new(false);
+        let trace = std::env::var_os("PICASA_TRACE").is_some();
         let this = self.clone();
-
-        self.root.add_tick_callback(move |_, _| {
-            if this.zoom_animation_generation.get() != animation_generation
-                || this.zoom_anchor_restore_generation.get() != restore_generation
-            {
-                if std::env::var_os("PICASA_TRACE").is_some() {
+        let gallery = self.clone();
+        let mut reveal_requested = false;
+        restore_grid_view_when_ready(
+            &self.root,
+            &self.sectioned_folder.restores,
+            self.sectioned_folder.restores.begin(),
+            Limits::tries(5),
+            move |attempt, own_moves| {
+                if this.zoom_animation_generation.get() != animation_generation
+                    || this.zoom_anchor_restore_generation.get() != restore_generation
+                    || this.stable_zoom_anchor.get().map(|current| current.photo_id)
+                        != Some(anchor.photo_id)
+                {
+                    return Attempt::Drop("newer_zoom");
+                }
+                if trace {
                     eprintln!(
-                        "PIC_ZOOM_TRACE restore_cancel reason=generation expected_animation={} actual_animation={} expected_restore={} actual_restore={}",
-                        animation_generation, this.zoom_animation_generation.get(),
-                        restore_generation, this.zoom_anchor_restore_generation.get(),
+                        "PIC_ZOOM_TRACE restore_attempt attempt={attempt} anchor_id={} grid={}x{} columns={}",
+                        anchor.photo_id, this.root.width(), this.root.height(),
+                        this.current_columns.get(),
                     );
                 }
-                return glib::ControlFlow::Break;
-            }
-            let anchor_changed = match this.stable_zoom_anchor.get() {
-                Some(current) => current.photo_id != anchor.photo_id,
-                None => true,
-            };
-            if anchor_changed {
-                return glib::ControlFlow::Break;
-            }
-
-            attempts.set(attempts.get().saturating_add(1));
-            if std::env::var_os("PICASA_TRACE").is_some() {
-                let root_widget: gtk::Widget = this.root.clone().upcast();
-                let mut realized = Vec::new();
-                collect_tiles(&root_widget, &mut realized);
-                let scroll = scrolled_ancestor(&root_widget)
-                    .map(|s| s.vadjustment().value())
-                    .unwrap_or(-1.0);
-                eprintln!(
-                    "PIC_ZOOM_TRACE restore_attempt attempt={} anchor_id={} realized_tiles={} scroll_y={:.1} grid={}x{} columns={}",
-                    attempts.get(), anchor.photo_id, realized.len(), scroll,
-                    this.root.width(), this.root.height(), this.current_columns.get(),
-                );
-            }
-            if let Some((error, actual_y, corrected)) =
-                this.measure_and_correct_grid_zoom_anchor(anchor)
-            {
-                if corrected {
-                    corrections.set(corrections.get().saturating_add(1));
-                }
-                if error.abs() <= 1.0 || attempts.get() >= 4 {
-                    if final_pass {
-                        if std::env::var_os("PICASA_TRACE").is_some() {
-                            eprintln!(
-                                "PIC_ZOOM anchor_complete anchor_id={} anchor_kind={:?} desired_x={:.1} desired_y={:.1} final_y={:.1} anchor_error_px={:.2} corrections={} attempts={}",
-                                anchor.photo_id,
-                                anchor.kind,
-                                anchor.desired_x,
-                                anchor.desired_y,
-                                actual_y,
-                                error,
-                                corrections.get(),
-                                attempts.get(),
-                            );
-                        }
-                        this.stable_zoom_anchor.set(None);
-                    }
-                    return glib::ControlFlow::Break;
-                }
-                return glib::ControlFlow::Continue;
-            }
-
-            // A large column-count change can move the anchor outside the
-            // realized GridView pool. Reveal the same model item once, then
-            // measure its real allocated bounds on the following frame and
-            // perform the exact adjustment correction.
-            if !reveal_requested.get() && attempts.get() >= 2 {
-                if let Some(position) = this
-                    .current_photos
-                    .borrow()
-                    .iter()
-                    .position(|photo| photo.id() == anchor.photo_id)
+                if let Some((error, actual_y, _)) = this.measure_and_correct_grid_zoom_anchor(anchor)
                 {
-                    if std::env::var_os("PICASA_TRACE").is_some() {
+                    if error.abs() > 1.0 && attempt < 4 {
+                        return Attempt::NotYet;
+                    }
+                    if trace {
                         eprintln!(
-                            "PIC_ZOOM_TRACE restore_reveal anchor_id={} model_position={} attempt={}",
-                            anchor.photo_id, position, attempts.get(),
+                            "PIC_ZOOM anchor_complete anchor_id={} anchor_kind={:?} desired_x={:.1} desired_y={:.1} final_y={:.1} anchor_error_px={:.2} attempts={attempt}",
+                            anchor.photo_id, anchor.kind, anchor.desired_x, anchor.desired_y,
+                            actual_y, error,
                         );
                     }
-                    this.root
-                        .scroll_to(position as u32, gtk::ListScrollFlags::NONE, None);
-                    reveal_requested.set(true);
-                    return glib::ControlFlow::Continue;
+                    return Attempt::Placed;
                 }
-            }
-
-            if attempts.get() >= 5 {
-                if final_pass {
-                    if std::env::var_os("PICASA_TRACE").is_some() {
-                        eprintln!(
-                            "PIC_ZOOM anchor_complete anchor_id={} anchor_kind={:?} result=unresolved attempts={}",
-                            anchor.photo_id,
-                            anchor.kind,
-                            attempts.get(),
-                        );
+                // A large column-count change can move the anchor outside the
+                // realized GridView pool. Reveal the same model item once, then
+                // measure its real allocated bounds on the following frame and
+                // perform the exact adjustment correction.
+                if !reveal_requested && attempt >= 2 {
+                    let position = this
+                        .current_photos
+                        .borrow()
+                        .iter()
+                        .position(|photo| photo.id() == anchor.photo_id);
+                    if let Some(position) = position {
+                        this.root
+                            .scroll_to(position as u32, gtk::ListScrollFlags::NONE, None);
+                        own_moves.set(own_moves.get() + 1);
+                        reveal_requested = true;
                     }
-                    this.stable_zoom_anchor.set(None);
                 }
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
-            }
-        });
+                Attempt::NotYet
+            },
+            move |stop| {
+                if trace {
+                    eprintln!(
+                        "PIC_ZOOM_TRACE restore_end anchor_id={} restore_generation={restore_generation} stop={stop:?}",
+                        anchor.photo_id,
+                    );
+                }
+                // A newer zoom or view has its own anchor.
+                if !matches!(stop, Stop::Dropped(_)) {
+                    gallery.stable_zoom_anchor.set(None);
+                }
+            },
+        );
     }
 
     /// The zoom levels the current layout offers (the slider's stops).

@@ -341,36 +341,15 @@ fn refresh_grid_inner(
                             );
                         }
                         let gallery = gallery.clone();
-                        let attempts = Rc::new(Cell::new(0_u32));
-                        let attempts_for_timer = attempts.clone();
-                        glib::timeout_add_local(std::time::Duration::from_millis(25), move || {
-                            if REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed)
-                                != generation
-                            {
-                                return glib::ControlFlow::Break;
-                            }
-                            let attempt = attempts_for_timer.get() + 1;
-                            attempts_for_timer.set(attempt);
-                            if gallery.stream_building() {
-                                return if attempt < 1200 {
-                                    glib::ControlFlow::Continue
-                                } else {
-                                    glib::ControlFlow::Break
-                                };
-                            }
-                            let restored = if let Some(header_anchor) = anchor.header {
-                                gallery.restore_sectioned_folder_header_anchor(header_anchor)
-                            } else if let Some(photo_anchor) = restore_photo_anchor {
-                                gallery.restore_sectioned_folder_anchor(Some(photo_anchor))
-                            } else {
-                                gallery.set_sectioned_folder_scroll_position(anchor.scroll_y)
-                            };
-                            if restored || attempt >= 240 {
-                                glib::ControlFlow::Break
-                            } else {
-                                glib::ControlFlow::Continue
-                            }
-                        });
+                        gallery.restore_refreshed_view(
+                            anchor.header,
+                            restore_photo_anchor,
+                            anchor.scroll_y,
+                            move || {
+                                REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed)
+                                    == generation
+                            },
+                        );
                     }
                 }
                 glib::ControlFlow::Break
@@ -402,71 +381,40 @@ fn scroll_gallery_to_folder_when_ready(
         "stage=folder_scroll_restore_request refresh_generation={generation} folder_id={folder_id} center={center_folder} path={folder_path:?} stream_building={}",
         gallery.stream_building(),
     );
-    let model_wait_logged = Rc::new(Cell::new(false));
-    let model_ready_logged = Rc::new(Cell::new(false));
-    let total_attempts = Rc::new(Cell::new(0u32));
-    // Counts only the attempts made after the progressive stream finished.
-    // While rows are still being built, the target folder may legitimately not
-    // exist yet, so those attempts must not count toward giving up.
-    let settled_attempts = Rc::new(Cell::new(0u32));
-    let total_for_timer = total_attempts.clone();
-    let settled_for_timer = settled_attempts.clone();
-    let model_wait_logged_for_timer = model_wait_logged.clone();
-    let model_ready_logged_for_timer = model_ready_logged.clone();
-    glib::timeout_add_local(Duration::from_millis(25), move || {
-        // A newer destination/refresh supersedes this timer. Without this
-        // guard, an old Albums/Photos -> Folder transition can fire later and
-        // pull the continuous Folder view back to the previous folder.
-        if REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed) != generation {
-            crate::nav_transition_trace!(
-                "stage=folder_scroll_restore_cancel refresh_generation={generation} folder_id={folder_id} reason=superseded current_generation={}",
-                REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed),
-            );
-            gallery.reveal_folder_destination(presentation_generation);
-            return glib::ControlFlow::Break;
-        }
-        total_for_timer.set(total_for_timer.get() + 1);
-        // scroll_to_folder scans the whole photo model. Calling it every 25 ms
-        // while the progressive Folder stream is still being built starves that
-        // very build, so wait for it to finish before scanning at all.
-        if gallery.stream_building() {
-            if !model_wait_logged_for_timer.replace(true) {
-                crate::nav_transition_trace!(
-                    "stage=folder_scroll_restore_wait_model refresh_generation={generation} folder_id={folder_id} attempt={}",
-                    total_for_timer.get(),
-                );
+    let mut waited = false;
+    let mut tries = 0_u32;
+    let gallery_at_end = gallery.clone();
+    gallery.restore_when_built(
+        false,
+        move |gallery| {
+            // A newer destination/refresh supersedes this one. Without this
+            // guard, an old Albums/Photos -> Folder transition can fire later and
+            // pull the continuous Folder view back to the previous folder.
+            if REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed) != generation {
+                return Attempt::Drop("newer_refresh");
             }
-            if total_for_timer.get() >= 1200 {
-                crate::nav_transition_trace!(
-                    "stage=folder_scroll_restore_exhausted refresh_generation={generation} folder_id={folder_id} reason=model_timeout attempts={}",
-                    total_for_timer.get(),
-                );
-                gallery.reveal_folder_destination(presentation_generation);
-                // Hard safety net (30 s) for a build that never completes.
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
+            // scroll_to_folder scans the whole photo model. Calling it every 25 ms
+            // while the progressive Folder stream is still being built starves that
+            // very build, so wait for it to finish before scanning at all.
+            if gallery.stream_building() {
+                if !std::mem::replace(&mut waited, true) {
+                    crate::nav_transition_trace!(
+                        "stage=folder_scroll_restore_wait_model refresh_generation={generation} folder_id={folder_id}",
+                    );
+                }
+                return Attempt::Building;
             }
-        } else {
-            if !model_ready_logged_for_timer.replace(true) {
+            tries += 1;
+            if tries == 1 {
                 crate::nav_transition_trace!(
-                    "stage=folder_scroll_restore_model_ready refresh_generation={generation} folder_id={folder_id} attempts={}",
-                    total_for_timer.get(),
+                    "stage=folder_scroll_restore_model_ready refresh_generation={generation} folder_id={folder_id}",
                 );
             }
             // The Folder stream contains only photos that passed active
             // filters. If none belong to this folder or its descendants, no
-            // section/header can ever be produced for the destination. Stop
-            // retrying instead of holding a dead scroll request for six
-            // seconds.
+            // section/header can ever be produced for the destination.
             if !gallery.has_folder_navigation_target(folder_id) {
-                gallery.reveal_folder_destination(presentation_generation);
-                crate::nav_transition_trace!(
-                    "stage=folder_scroll_restore_complete refresh_generation={generation} folder_id={folder_id} reason=no_filtered_photos attempts={} elapsed_ms={}",
-                    total_for_timer.get(),
-                    started.elapsed().as_millis(),
-                );
-                return glib::ControlFlow::Break;
+                return Attempt::Drop("no_filtered_photos");
             }
             let revealed = if center_folder {
                 gallery.scroll_to_folder_centered(folder_id, &folder_path)
@@ -474,50 +422,30 @@ fn scroll_gallery_to_folder_when_ready(
                 gallery.scroll_to_folder(folder_id, &folder_path)
             };
             if revealed {
+                return Attempt::Placed;
+            }
+            if tries == 1 {
+                // A failed first scroll generally means GTK has not yet
+                // published usable section geometry/scroll bounds. Do not
+                // keep the completed destination invisible while waiting
+                // for those bounds; keep trying the scroll.
                 gallery.reveal_folder_destination(presentation_generation);
                 crate::nav_transition_trace!(
-                    "stage=folder_scroll_restore_complete refresh_generation={generation} folder_id={folder_id} attempts={} settled_attempts={} elapsed_ms={} value={:.1}",
-                    total_for_timer.get(),
-                    settled_for_timer.get(),
-                    started.elapsed().as_millis(),
+                    "stage=folder_scroll_restore_early_reveal refresh_generation={generation} folder_id={folder_id} reason=target_not_ready value={:.1}",
                     gallery.scroll_position(),
                 );
-                glib::ControlFlow::Break
-            } else {
-                if settled_for_timer.get() == 0 {
-                    // A failed first scroll generally means GTK has not yet
-                    // published usable section geometry/scroll bounds. Do not
-                    // keep the completed destination invisible while waiting
-                    // for those bounds; continue retrying the scroll below.
-                    gallery.reveal_folder_destination(presentation_generation);
-                    crate::nav_transition_trace!(
-                        "stage=folder_scroll_restore_early_reveal refresh_generation={generation} folder_id={folder_id} reason=target_not_ready attempts={}",
-                        total_for_timer.get(),
-                    );
-                }
-                let settled = settled_for_timer.get() + 1;
-                settled_for_timer.set(settled);
-                if settled == 1 {
-                    crate::nav_transition_trace!(
-                        "stage=folder_scroll_restore_wait_target refresh_generation={generation} folder_id={folder_id} value={:.1}",
-                        gallery.scroll_position(),
-                    );
-                }
-                if settled >= 240 {
-                    crate::nav_transition_trace!(
-                        "stage=folder_scroll_restore_exhausted refresh_generation={generation} folder_id={folder_id} reason=target_not_revealed attempts={} settled_attempts={settled}",
-                        total_for_timer.get(),
-                    );
-                    gallery.reveal_folder_destination(presentation_generation);
-                    // Six seconds after the Folder stream is fully built is
-                    // generous; a missing/empty folder leaves the position as-is.
-                    glib::ControlFlow::Break
-                } else {
-                    glib::ControlFlow::Continue
-                }
             }
-        }
-    });
+            Attempt::NotYet
+        },
+        move |stop| {
+            gallery_at_end.reveal_folder_destination(presentation_generation);
+            crate::nav_transition_trace!(
+                "stage=folder_scroll_restore_complete refresh_generation={generation} folder_id={folder_id} stop={stop:?} elapsed_ms={} value={:.1}",
+                started.elapsed().as_millis(),
+                gallery_at_end.scroll_position(),
+            );
+        },
+    );
 }
 
 /// The browse scope's destination for a sidebar destination and search:

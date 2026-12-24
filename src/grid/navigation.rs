@@ -1,3 +1,29 @@
+/// The flat GridView's side of [`viewport_restore`]. GTK applies a
+/// `scroll_to` in the next layout pass, so `attempt` counts each one it asks
+/// for in the cell it is given.
+fn restore_grid_view_when_ready(
+    root: &gtk::GridView,
+    requests: &Rc<viewport_restore::Requests>,
+    ticket: Ticket,
+    limits: Limits,
+    mut attempt: impl FnMut(u32, &Cell<u64>) -> Attempt + 'static,
+    finished: impl FnOnce(Stop) + 'static,
+) {
+    let own_moves = Rc::new(Cell::new(0_u64));
+    let moves = own_moves.clone();
+    let weak = root.downgrade();
+    viewport_restore::run(
+        root.upcast_ref(),
+        Every::Frame,
+        requests,
+        ticket,
+        limits,
+        move || Some(Viewport::of(&weak.upgrade()?.vadjustment()?, moves.get())),
+        move |try_number| attempt(try_number, &own_moves),
+        finished,
+    );
+}
+
 fn schedule_scroll_restore(
     adjustment: Option<gtk::Adjustment>,
     scroll_y: f64,

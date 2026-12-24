@@ -47,7 +47,7 @@ Import from folders and supported cameras or SD cards, and browse supported SMB/
 **Coming in v1.0.9:** a photostrip under the open photo, the original beside your edit, a new RAW Auto, and more editing tools such as a colour mixer, colour grading on a wheel and Dehaze. Read the [draft v1.0.9 release notes](docs/releases/v1.0.9.md).
 
 <p align="center">
-  <img src="screenshots/v1.09/colour-grading.jpg" alt="PIC editor: Colour Grading with the Split shape on the wheel, the edited photo beside the original" width="100%">
+  <img src="screenshots/v1.09/colour-grading.jpg" alt="PIC editor: Colour Grading with the One shape on the wheel, warming fireworks over Table Mountain" width="100%">
   <br><em>Colour Grading, coming in v1.0.9</em>
 </p>
 

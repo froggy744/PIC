@@ -92,7 +92,7 @@ Adjust a photo while leaving its source file untouched. PIC stores changes as an
 </p>
 
 <p align="center">
-  <img src="../screenshots/v1.09/colour-grading.jpg" alt="PIC editor: Colour Grading with the Split shape on the wheel, the edited photo beside the original" width="100%">
+  <img src="../screenshots/v1.09/colour-grading.jpg" alt="PIC editor: Colour Grading with the One shape on the wheel, warming fireworks over Table Mountain" width="100%">
   <br><em>Colour Grading, coming in v1.0.9</em>
 </p>
 

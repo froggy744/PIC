@@ -1,6 +1,7 @@
 //! Network discovery never waits for metadata or the complete directory tree.
 //! The catalog writer owns commits and acknowledges durable directory ends.
-use super::{send, IndexedPhoto, ScanControl, ScanEvent};
+use super::scan_catalogue::{self, NetworkCatalogue};
+use super::{send, ScanControl, ScanEvent};
 use crate::{db, thumbnail};
 use anyhow::Result;
 use rusqlite::{params, Connection};
@@ -21,12 +22,12 @@ const SMB_THUMBNAIL_WORKERS: usize = 2;
 const NETWORK_THUMBNAIL_BATCH: usize = 4;
 
 #[derive(Clone)]
-struct Record {
-    path: String,
-    name: String,
-    is_dir: bool,
-    mtime: Option<i64>,
-    size: Option<i64>,
+pub(super) struct Record {
+    pub(super) path: String,
+    pub(super) name: String,
+    pub(super) is_dir: bool,
+    pub(super) mtime: Option<i64>,
+    pub(super) size: Option<i64>,
 }
 
 trait Source: Send + Sync {
@@ -157,11 +158,11 @@ enum Discovery {
     Done,
     Fatal(String),
 }
-struct Enriched {
-    work: db::NetworkWork,
-    metadata: Option<db::PhotoMetadata>,
-    metadata_state: String,
-    thumbnail_state: String,
+pub(super) struct Enriched {
+    pub(super) work: db::NetworkWork,
+    pub(super) metadata: Option<db::PhotoMetadata>,
+    pub(super) metadata_state: String,
+    pub(super) thumbnail_state: String,
     errors: Vec<String>,
 }
 enum Enrichment {
@@ -208,7 +209,7 @@ fn discover(
     ack: &Receiver<()>,
 ) -> Result<()> {
     let _session = DiscoverySession;
-    let connection = db::open_existing(database)?;
+    let connection = scan_catalogue::open(database)?;
     let excluded = db::excluded_folders(&connection)?;
     while let Some((path, parent)) = db::next_network_directory(&connection, root)? {
         if db::path_is_excluded(&path, &excluded) {
@@ -272,7 +273,7 @@ fn enrich(
     ack: &Receiver<()>,
 ) -> Result<()> {
     let _read_cancellation = crate::private_nfs::cancel_scan_reads(control);
-    let connection = db::open_existing(database)?;
+    let connection = scan_catalogue::open(database)?;
     let thumbnail_workers = if root.starts_with("nfs://") {
         NETWORK_THUMBNAIL_WORKERS
     } else if root.starts_with("smb://") {
@@ -417,7 +418,7 @@ fn run_with_source(
         send(events, ScanEvent::Cancelled { imported: 0 });
         return Ok(0);
     }
-    let connection = db::open_existing(database)?;
+    let connection = scan_catalogue::open(database)?;
     if db::path_is_excluded(root, &db::excluded_folders(&connection)?) {
         return Ok(0);
     }
@@ -430,16 +431,13 @@ fn run_with_source(
         if !control.should_resume() {
             db::pause_network_import(&connection, root)?;
         } else {
-            connection.execute("UPDATE network_import_jobs SET status='waiting' WHERE root=?1 AND status!='paused'",[root])?;
+            db::suspend_network_import(&connection, root)?;
         }
         send(events, ScanEvent::Cancelled { imported: 0 });
         return Ok(0);
     }
     if !available {
-        connection.execute(
-            "UPDATE network_import_jobs SET status='waiting' WHERE root=?1 AND status!='paused'",
-            [root],
-        )?;
+        db::suspend_network_import(&connection, root)?;
         send(events,ScanEvent::Failed {path:PathBuf::from(root),error:"Network share is unavailable; the import will continue when PIC reopens or you add the folder again".into()});
         send(
             events,
@@ -462,23 +460,8 @@ fn run_with_source(
     let (enrichment_ack, enrichment_ack_receiver) = mpsc::sync_channel(1);
     let worker_control = control.child();
     let discovery_done = AtomicBool::new(false);
-    let mut imported = connection.query_row(
-        "SELECT added FROM network_import_jobs WHERE root=?1",
-        [root],
-        |row| row.get::<_, usize>(0),
-    )?;
     let mut failed = 0usize;
-    let mut found = connection.query_row(
-        "SELECT COUNT(*) FROM network_import_seen WHERE root=?1 AND kind='photo'",
-        [root],
-        |row| row.get::<_, usize>(0),
-    )?;
-    let mut counts = db::sidebar_counts(&connection)?;
-    let recently_added_limit = db::recently_added_limit(&connection) as i64;
-    let (mut metadata_ready,mut previews_ready)=connection.query_row(
-        "SELECT COALESCE(SUM(w.metadata_state='ready'),0),COALESCE(SUM(w.thumbnail_state='ready'),0)
-         FROM network_photo_work w JOIN network_import_seen s ON s.root=w.root AND s.path=w.path WHERE w.root=?1 AND w.generation=?2",
-        params![root,job.generation],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?)))?;
+    let mut catalogue = NetworkCatalogue::new(&connection, root, job.generation, started, events)?;
     let mut suspended = false;
     let result = std::thread::scope(|scope| -> Result<()> {
         let _shutdown = Shutdown(worker_control.clone());
@@ -521,7 +504,6 @@ fn run_with_source(
                 );
             }
         });
-        let mut batch = Vec::with_capacity(BATCH_SIZE);
         let mut batch_started = Instant::now();
         let mut last_progress = Instant::now() - Duration::from_secs(1);
         let mut catalog_complete = false;
@@ -534,26 +516,7 @@ fn run_with_source(
                 match message {
                     Enrichment::PhotoBatch(results) => {
                         for result in results {
-                            let transaction = connection.unchecked_transaction()?;
-                            let photo = db::finish_network_work(
-                                &transaction,
-                                &result.work,
-                                result.metadata.as_ref(),
-                                &result.metadata_state,
-                                &result.thumbnail_state,
-                            )?;
-                            transaction.commit()?;
-                            if let Some(photo) = photo {
-                                if result.work.metadata_state != "ready"
-                                    && result.metadata_state == "ready"
-                                {
-                                    metadata_ready += 1;
-                                }
-                                if result.work.thumbnail_state != "ready"
-                                    && result.thumbnail_state == "ready"
-                                {
-                                    previews_ready += 1;
-                                }
+                            if let Some(photo) = catalogue.enriched(&result)? {
                                 if result.metadata.is_some() {
                                     send(
                                         events,
@@ -598,56 +561,11 @@ fn run_with_source(
             }
             match discovery_receiver.recv_timeout(Duration::from_millis(10)) {
                 Ok(Discovery::Begin { path, parent }) => {
-                    flush(
-                        &connection,
-                        root,
-                        job.generation,
-                        started,
-                        &mut batch,
-                        &mut imported,
-                        &mut found,
-                        &mut counts,
-                        recently_added_limit,
-                        &mut metadata_ready,
-                        &mut previews_ready,
-                        events,
-                    )?;
-                    // Recheck at commit time: a user may exclude this folder
-                    // while discovery is in progress.
-                    if !db::path_is_excluded(&path, &db::excluded_folders(&connection)?) {
-                        let transaction = connection.unchecked_transaction()?;
-                        db::catalog_network_directory(
-                            &transaction,
-                            root,
-                            &path,
-                            parent.as_deref(),
-                        )?;
-                        transaction.commit()?;
-                    }
+                    catalogue.folder_begun(&path, parent.as_deref())?;
                 }
-                Ok(Discovery::Entry { folder, record }) => batch.push((folder, record)),
+                Ok(Discovery::Entry { folder, record }) => catalogue.batch.push((folder, record)),
                 Ok(Discovery::End { path, error }) => {
-                    flush(
-                        &connection,
-                        root,
-                        job.generation,
-                        started,
-                        &mut batch,
-                        &mut imported,
-                        &mut found,
-                        &mut counts,
-                        recently_added_limit,
-                        &mut metadata_ready,
-                        &mut previews_ready,
-                        events,
-                    )?;
-                    let transaction = connection.unchecked_transaction()?;
-                    transaction.execute(
-                        "UPDATE network_import_dirs SET state=?3 WHERE root=?1 AND path=?2",
-                        params![root, path, if error.is_some() { "failed" } else { "done" }],
-                    )?;
-                    transaction.execute("UPDATE folders SET raw_jpeg_pair_count=(SELECT COUNT(*) FROM network_import_pairs WHERE root=?1 AND folder=?2 AND raw=1 AND jpeg=1) WHERE path=?2",params![root,path])?;
-                    transaction.commit()?;
+                    catalogue.folder_ended(&path, error.is_some())?;
                     if let Some(error) = error {
                         failed += 1;
                         send(
@@ -661,23 +579,15 @@ fn run_with_source(
                     let _ = discovery_ack.try_send(());
                 }
                 Ok(Discovery::Done) => {
-                    flush(
-                        &connection,
-                        root,
-                        job.generation,
-                        started,
-                        &mut batch,
-                        &mut imported,
-                        &mut found,
-                        &mut counts,
-                        recently_added_limit,
-                        &mut metadata_ready,
-                        &mut previews_ready,
-                        events,
-                    )?;
+                    catalogue.flush()?;
                     catalog_complete = true;
                     discovery_done.store(true, Ordering::Release);
-                    send(events, ScanEvent::IndexingFinished { imported });
+                    send(
+                        events,
+                        ScanEvent::IndexingFinished {
+                            imported: catalogue.imported,
+                        },
+                    );
                 }
                 Ok(Discovery::Fatal(error)) => anyhow::bail!("network discovery: {error}"),
                 Err(mpsc::RecvTimeoutError::Disconnected)
@@ -691,38 +601,16 @@ fn run_with_source(
                     }
                 }
             }
-            if batch.len() >= BATCH_SIZE
-                || (!batch.is_empty() && batch_started.elapsed() >= FLUSH_INTERVAL)
+            if catalogue.batch.len() >= BATCH_SIZE
+                || (!catalogue.batch.is_empty() && batch_started.elapsed() >= FLUSH_INTERVAL)
             {
-                flush(
-                    &connection,
-                    root,
-                    job.generation,
-                    started,
-                    &mut batch,
-                    &mut imported,
-                    &mut found,
-                    &mut counts,
-                    recently_added_limit,
-                    &mut metadata_ready,
-                    &mut previews_ready,
-                    events,
-                )?;
+                catalogue.flush()?;
                 batch_started = Instant::now();
             }
             if last_progress.elapsed() >= Duration::from_millis(500)
                 || (catalog_complete && enrichment_complete)
             {
-                send(
-                    events,
-                    ScanEvent::NetworkProgress {
-                        found,
-                        added: imported,
-                        metadata_ready: metadata_ready.max(0) as usize,
-                        previews_ready: previews_ready.max(0) as usize,
-                        catalog_complete,
-                    },
-                );
+                send(events, catalogue.progress(catalog_complete));
                 last_progress = Instant::now();
             }
             if catalog_complete && enrichment_complete {
@@ -734,32 +622,17 @@ fn run_with_source(
         worker_control.cancel();
         // Even Stop preserves records already emitted by discovery. The
         // current directory stays pending, so recovery can safely enumerate it.
-        flush(
-            &connection,
-            root,
-            job.generation,
-            started,
-            &mut batch,
-            &mut imported,
-            &mut found,
-            &mut counts,
-            recently_added_limit,
-            &mut metadata_ready,
-            &mut previews_ready,
-            events,
-        )?;
+        catalogue.flush()?;
         Ok(())
     });
+    let imported = catalogue.imported;
     if let Err(error) = result {
-        connection.execute(
-            "UPDATE network_import_jobs SET status='waiting' WHERE root=?1 AND status!='paused'",
-            [root],
-        )?;
+        db::suspend_network_import(&connection, root)?;
         return Err(error);
     }
     if control.is_cancelled() {
         if control.should_resume() {
-            connection.execute("UPDATE network_import_jobs SET status='waiting' WHERE root=?1 AND status!='paused'",[root])?;
+            db::suspend_network_import(&connection, root)?;
         } else {
             db::pause_network_import(&connection, root)?;
         }
@@ -811,122 +684,6 @@ fn run_with_source(
     );
     send(events, ScanEvent::Finished { imported, failed });
     Ok(imported)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn flush(
-    connection: &Connection,
-    root: &str,
-    generation: i64,
-    started: i64,
-    batch: &mut Vec<(String, Record)>,
-    imported: &mut usize,
-    found: &mut usize,
-    counts: &mut db::SidebarCounts,
-    recently_added_limit: i64,
-    metadata_ready: &mut i64,
-    previews_ready: &mut i64,
-    events: Option<&mpsc::Sender<ScanEvent>>,
-) -> Result<()> {
-    if batch.is_empty() {
-        return Ok(());
-    }
-    let transaction = connection.unchecked_transaction()?;
-    let excluded = db::excluded_folders(&transaction)?;
-    let mut photos = Vec::new();
-    let mut folder_ids = Vec::new();
-    for (folder, record) in batch.drain(..) {
-        if db::path_is_excluded(&record.path, &excluded) || db::path_is_excluded(&folder, &excluded)
-        {
-            continue;
-        }
-        if record.is_dir {
-            let existing: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM folders WHERE path=?1)",
-                [&record.path],
-                |row| row.get(0),
-            )?;
-            let id =
-                db::catalog_network_directory(&transaction, root, &record.path, Some(&folder))?;
-            if !existing {
-                folder_ids.push(id);
-            }
-            continue;
-        }
-        let seen: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM network_import_seen WHERE root=?1 AND path=?2)",
-            params![root, record.path],
-            |row| row.get(0),
-        )?;
-        let folder_id =
-            transaction.query_row("SELECT id FROM folders WHERE path=?1", [&folder], |row| {
-                row.get(0)
-            })?;
-        let from_trash = super::missing_photos::file_found(
-            &transaction,
-            &record.path,
-            record.mtime,
-            record.size,
-            started,
-        )?
-        .is_some();
-        let row = db::catalog_network_photo(
-            &transaction,
-            root,
-            generation,
-            &record.path,
-            folder_id,
-            record.mtime,
-            record.size,
-        )?;
-        *metadata_ready += row.metadata_delta;
-        *previews_ready += row.preview_delta;
-        if !seen {
-            *found += 1;
-        }
-        if row.newly_discovered || from_trash {
-            *imported += usize::from(row.newly_discovered);
-            if !row.photo.trashed {
-                counts.photos += 1;
-                counts.recently_added = counts.photos.min(recently_added_limit);
-            }
-            photos.push(IndexedPhoto {
-                photo: row.photo,
-                newly_discovered: true,
-            });
-        }
-        let raw = crate::image_format::uses(&record.name, crate::image_format::DecoderKind::Raw);
-        let jpeg =
-            crate::image_format::for_path(&record.name).is_some_and(|format| format.id == "jpeg");
-        if raw || jpeg {
-            let stem = Path::new(&record.name)
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_ascii_lowercase();
-            transaction.execute("INSERT INTO network_import_pairs(root,folder,stem,raw,jpeg) VALUES (?1,?2,?3,?4,?5)
-                ON CONFLICT(root,folder,stem) DO UPDATE SET raw=MAX(raw,?4),jpeg=MAX(jpeg,?5)",params![root,folder,stem,raw,jpeg])?;
-        }
-    }
-    transaction.commit()?;
-    if !folder_ids.is_empty() {
-        for id in folder_ids {
-            let folder=connection.query_row("SELECT id,path,COALESCE(name,path),parent_id,imported_root,watched FROM folders WHERE id=?1",[id],|row|Ok(db::Folder {
-                id:row.get(0)?,path:row.get(1)?,name:row.get(2)?,parent_id:row.get(3)?,imported_root:row.get(4)?,watched:row.get(5)?,photo_count:0,subfolder_count:0,available:true,
-            }))?;
-            send(events, ScanEvent::FolderStarted { folder });
-        }
-    }
-    if !photos.is_empty() {
-        send(
-            events,
-            ScanEvent::PhotosIndexed {
-                photos,
-                counts: *counts,
-            },
-        );
-    }
-    Ok(())
 }
 
 /// Settle what a complete listing did not find. Returns false when the share

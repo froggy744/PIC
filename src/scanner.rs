@@ -14,11 +14,13 @@ use rusqlite::Connection;
 
 use crate::db::{self, PhotoMetadata};
 use crate::thumbnail;
+use scan_catalogue::{commit_prepared, PreparedPhoto, RunningCounts};
 
 mod missing_photos;
 mod network_raw;
 #[cfg(target_os = "linux")]
 mod progressive;
+mod scan_catalogue;
 
 #[derive(Debug, Clone)]
 pub enum ScanEvent {
@@ -156,7 +158,7 @@ fn scan_with_control(
         }
         anyhow::bail!("scan root is unavailable: {root}");
     }
-    let connection = db::open_existing(database)?;
+    let connection = scan_catalogue::open(database)?;
     let excluded = db::excluded_folders(&connection)?;
     if db::path_is_excluded(root, &excluded) {
         send(
@@ -206,13 +208,12 @@ fn scan_with_control(
     let mut imported = 0;
     let mut failed = 0;
     let mut thumbnails = Vec::new();
-    let mut indexed_photos = Vec::new();
     let mut folder_ids = HashMap::from([(root.to_string(), folder_id)]);
     // Folder reconciliation is SQL-only and committed in bounded batches.
     // In particular, no network enumeration or metadata read occurs while a
     // write transaction is active.
     for chunk in discovered_folders.chunks(128) {
-        let transaction = connection.unchecked_transaction()?;
+        let transaction = scan_catalogue::write(&connection)?;
         for (path, parent_path) in chunk {
             if path == root {
                 continue;
@@ -274,6 +275,7 @@ fn scan_with_control(
         outcome.returned.extend(db::photo(&connection, id)?);
     }
     send_missing_photos(events, &connection, outcome);
+    let mut counts = RunningCounts::new(&connection)?;
     // Pair detection reuses the discovery result that is already in memory.
     // Header visibility therefore never triggers a filesystem/network rescan.
     db::set_raw_jpeg_pair_counts(&connection, &raw_jpeg_pair_counts)?;
@@ -377,22 +379,14 @@ fn scan_with_control(
                     },
                 );
             }
-            let counts = commit_prepared(
+            commit_prepared(
                 &connection,
                 &mut prepared,
+                &mut counts,
                 &mut imported,
                 &mut thumbnails,
-                &mut indexed_photos,
+                events,
             )?;
-            if !indexed_photos.is_empty() {
-                send(
-                    events,
-                    ScanEvent::PhotosIndexed {
-                        photos: std::mem::take(&mut indexed_photos),
-                        counts: counts.expect("indexed batch has a count snapshot"),
-                    },
-                );
-            }
         }
     }
     if !skipped_paths.is_empty() {
@@ -403,22 +397,14 @@ fn scan_with_control(
             },
         );
     }
-    let counts = commit_prepared(
+    commit_prepared(
         &connection,
         &mut prepared,
+        &mut counts,
         &mut imported,
         &mut thumbnails,
-        &mut indexed_photos,
+        events,
     )?;
-    if !indexed_photos.is_empty() {
-        send(
-            events,
-            ScanEvent::PhotosIndexed {
-                photos: std::mem::take(&mut indexed_photos),
-                counts: counts.expect("indexed batch has a count snapshot"),
-            },
-        );
-    }
     if control.is_cancelled() {
         send(events, ScanEvent::Cancelled { imported });
         return Ok(imported);
@@ -475,72 +461,6 @@ fn scan_with_control(
         send(events, ScanEvent::Finished { imported, failed });
     }
     Ok(imported)
-}
-
-enum PreparedPhoto {
-    Existing {
-        path: String,
-        folder_id: i64,
-    },
-    Upsert {
-        path: String,
-        folder_id: i64,
-        metadata: PhotoMetadata,
-        newly_discovered: bool,
-        create_thumbnail: bool,
-    },
-}
-
-/// Commit already-prepared rows. This function intentionally performs no
-/// filesystem access or image decoding while the write lock is held.
-fn commit_prepared(
-    connection: &Connection,
-    prepared: &mut Vec<PreparedPhoto>,
-    imported: &mut usize,
-    thumbnails: &mut Vec<(String, Option<i64>, Option<i64>)>,
-    indexed_photos: &mut Vec<IndexedPhoto>,
-) -> Result<Option<db::SidebarCounts>> {
-    if prepared.is_empty() {
-        return Ok(None);
-    }
-    let transaction = connection.unchecked_transaction()?;
-    for item in prepared.drain(..) {
-        match item {
-            PreparedPhoto::Existing { path, folder_id } => {
-                db::set_photo_folder(&transaction, &path, folder_id)?;
-            }
-            PreparedPhoto::Upsert {
-                path,
-                folder_id,
-                metadata,
-                newly_discovered,
-                create_thumbnail,
-            } => {
-                let id =
-                    db::upsert_photo(&transaction, Path::new(&path), Some(folder_id), &metadata)?;
-                let photo = db::photo(&transaction, id)?.context("indexed photo disappeared")?;
-                *imported += 1;
-                if create_thumbnail {
-                    if std::env::var_os("PICASA_TRACE").is_some() {
-                        eprintln!(
-                            "PIC_THUMBNAIL schedule source=scan raw={} uri={path}",
-                            is_raw(&path)
-                        );
-                    }
-                    thumbnails.push((path.clone(), metadata.mtime, metadata.size_bytes));
-                }
-                indexed_photos.push(IndexedPhoto {
-                    photo,
-                    newly_discovered,
-                });
-            }
-        }
-    }
-    let counts = (!indexed_photos.is_empty())
-        .then(|| db::sidebar_counts(&transaction))
-        .transpose()?;
-    transaction.commit()?;
-    Ok(counts)
 }
 
 fn file_fingerprint(info: &gio::FileInfo) -> (Option<i64>, Option<i64>) {

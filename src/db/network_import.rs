@@ -70,8 +70,21 @@ pub fn pause_network_import(connection: &Connection, root: &str) -> Result<()> {
     Ok(())
 }
 
+/// The import stopped short: it continues when PIC reopens.
+pub fn suspend_network_import(connection: &Connection, root: &str) -> Result<()> {
+    connection.execute(
+        "UPDATE network_import_jobs SET status='waiting' WHERE root=?1 AND status!='paused'",
+        [root],
+    )?;
+    Ok(())
+}
+
 pub fn start_network_job(connection: &Connection, root: &str, resume: bool) -> Result<NetworkJob> {
-    let transaction = connection.unchecked_transaction()?;
+    // It reads the job before it writes: take the write lock first.
+    let transaction = rusqlite::Transaction::new_unchecked(
+        connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )?;
     let previous: Option<(i64, String)> = transaction
         .query_row(
             "SELECT generation, status FROM network_import_jobs WHERE root=?1",

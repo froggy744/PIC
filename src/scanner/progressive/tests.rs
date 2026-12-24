@@ -605,3 +605,41 @@ fn photos_renamed_on_a_share_keep_their_edits() {
     assert_eq!(photos[0].path, "nfs://nas/photos/b.jpg");
     assert_eq!(photos[0].edit_recipe, r#"{"exposure":0.5}"#);
 }
+
+#[test]
+fn a_scan_waits_its_turn_while_something_else_keeps_saving() {
+    let fixture = Fixture::new();
+    let connection = db::open_existing(&fixture.0).unwrap();
+    connection
+        .pragma_update(None, "journal_mode", "WAL")
+        .unwrap();
+    let root = "nfs://nas/photos";
+    db::mark_import_root(&connection, root).unwrap();
+    let names = (0..100).map(|index| format!("{root}/{index}.jpg"));
+    let source = source(names.map(|name| photo_record(&name)).collect(), None, false);
+
+    let done = AtomicBool::new(false);
+    let result = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let other = db::open_existing(&fixture.0).unwrap();
+            other.busy_timeout(Duration::from_secs(10)).unwrap();
+            let mut count = 0;
+            while !done.load(Ordering::Acquire) {
+                count += 1;
+                db::set_setting(&other, "stress", &count.to_string()).unwrap();
+            }
+        });
+        let result = run_with_source(
+            root,
+            &fixture.0,
+            None,
+            &ScanControl::default(),
+            false,
+            source,
+        );
+        done.store(true, Ordering::Release);
+        result
+    });
+
+    assert_eq!(result.unwrap(), 100);
+}

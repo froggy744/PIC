@@ -17,8 +17,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Result;
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension};
 
+use super::scan_catalogue::write;
 use super::ScanControl;
 use crate::db;
 
@@ -539,14 +540,6 @@ fn remove_folders(
     Ok(!absent.is_empty())
 }
 
-/// Take the write lock before reading, so another writer is waited for.
-fn write(connection: &Connection) -> Result<Transaction<'_>> {
-    Ok(Transaction::new_unchecked(
-        connection,
-        TransactionBehavior::Immediate,
-    )?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::*;
@@ -824,6 +817,33 @@ mod tests {
         let photo = library.shown("photos/a.jpg").unwrap();
         assert_ne!(photo.id, id);
         assert_eq!(photo.edit_recipe, "");
+    }
+
+    #[test]
+    fn the_counts_of_a_refresh_leave_out_the_photos_it_removed() {
+        let library = Library::new("counts");
+        library.photo("photos/a.jpg", 8);
+        library.photo("photos/b.jpg", 16);
+        library.refresh("photos").unwrap();
+        fs::remove_file(library.path("photos/a.jpg")).unwrap();
+        library.photo("photos/c.jpg", 24);
+        library.photo("photos/d.jpg", 32);
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        scan_with_control(
+            library.path("photos").to_str().unwrap(),
+            &library.database,
+            Some(&sender),
+            &ScanControl::default(),
+        )
+        .unwrap();
+        drop(sender);
+
+        let counted = receiver.iter().find_map(|event| match event {
+            ScanEvent::PhotosIndexed { counts, .. } => Some(counts.photos),
+            _ => None,
+        });
+        assert_eq!(counted, Some(3));
     }
 
     #[test]

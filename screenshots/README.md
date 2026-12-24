@@ -4,11 +4,11 @@ The [PIC V1.01 visual showcase](../docs/SHOWCASE.md) features the new colourful 
 
 This page preserves the earlier V1 captures in `screenshots-V1/` and the [OS testing gallery](testingOS/README.md). Older screenshots and the editor video are archived in `rc/` for historical release notes.
 
-## Coming in v1.0.9
+## New in v1.0.9
 
 ![PIC editor: Colour Grading with the One shape on the wheel, warming fireworks over Table Mountain](v1.09/colour-grading.jpg)
 
-The other v1.0.9 screenshots are in [`v1.09/`](v1.09/) and in the [draft release notes](../docs/releases/v1.0.9.md).
+The other v1.0.9 screenshots are in [`v1.09/`](v1.09/) and in the [release notes](../docs/releases/v1.0.9.md).
 
 ## Walkthrough
 

@@ -93,7 +93,7 @@ Adjust a photo while leaving its source file untouched. PIC stores changes as an
 
 <p align="center">
   <img src="../screenshots/v1.09/colour-grading.jpg" alt="PIC editor: Colour Grading with the One shape on the wheel, warming fireworks over Table Mountain" width="100%">
-  <br><em>Colour Grading, coming in v1.0.9</em>
+  <br><em>Colour Grading, new in v1.0.9</em>
 </p>
 
 **Highlights:** Exposure and colour adjustments · Colour grading · Filters · Crop and straighten · Text, overlays and drawing · Undo and redo

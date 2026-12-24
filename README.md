@@ -44,11 +44,11 @@ Import from folders and supported cameras or SD cards, and browse supported SMB/
 
 ## See PIC in action
 
-**Coming in v1.0.9:** a photostrip under the open photo, the original beside your edit, a new RAW Auto, and more editing tools such as a colour mixer, colour grading on a wheel and Dehaze. Read the [draft v1.0.9 release notes](docs/releases/v1.0.9.md).
+**New in v1.0.9:** a photostrip under the open photo, the original beside your edit, a new RAW Auto, more editing tools such as a colour mixer, colour grading on a wheel and Dehaze, and your own presets and Lightroom presets. [Watch the new editing tools](https://froggy744.github.io/PIC/assets/video/editor.mp4) or read the [v1.0.9 release notes](docs/releases/v1.0.9.md).
 
 <p align="center">
   <img src="screenshots/v1.09/colour-grading.jpg" alt="PIC editor: Colour Grading with the One shape on the wheel, warming fireworks over Table Mountain" width="100%">
-  <br><em>Colour Grading, coming in v1.0.9</em>
+  <br><em>Colour Grading, new in v1.0.9</em>
 </p>
 
 **New in v1.0.8:** tone curves with a live histogram, a navigator for zoomed photos, drag and drop onto albums, and a notice when a new version is ready. Read the [v1.0.8 release notes](docs/releases/v1.0.8.md).

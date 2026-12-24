@@ -53,6 +53,12 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.0.9" date="2026-12-24" type="development">
+      <description>
+        <p>A photostrip under the open photo, the original beside your edit, a new RAW Auto, new editing tools in three tabs with a colour mixer, colour grading and Dehaze, your own presets and Lightroom presets, similar photos and duplicates, more keyboard shortcuts, smoother movement, and fixes.</p>
+      </description>
+      <url type="details">https://github.com/froggy744/PIC/blob/main/docs/releases/v1.0.9.md</url>
+    </release>
     <release version="1.0.8" date="2026-12-20" type="development">
       <description>
         <p>Tone curves with a live histogram, a navigator for zoomed photos, steadier zooming and faster dragging in the editor, drag and drop onto albums, sidebar improvements, a notice when a new version is ready, AppImage update information, and fixes.</p>

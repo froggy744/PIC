@@ -1978,7 +1978,7 @@ fn erase_photos(parent: &gtk::Widget, context: PhotoActionContext, photos: Vec<(
                     failures.push(failure);
                     continue;
                 }
-                if let Err(error) = db::set_trashed(&context.connection.borrow(), id, true) {
+                if let Err(error) = db::hide_photo(&context.connection.borrow(), id, db::Hidden::Trash) {
                     eprintln!("Could not remove an erased photo from the library: {error}");
                 }
                 erased.push(id);
@@ -2025,13 +2025,13 @@ fn trash_photos(
         };
         let name = crate::source::filename(&path);
 
-        if let Err(error) = db::set_trashed(&context.connection.borrow(), *id, true) {
+        if let Err(error) = db::hide_photo(&context.connection.borrow(), *id, db::Hidden::Trash) {
             failures.push((name, error.to_string()));
             continue;
         }
 
         if let Err(error) = crate::source::file(&path).trash(gio::Cancellable::NONE) {
-            let _ = db::set_trashed(&context.connection.borrow(), *id, false);
+            let _ = db::unhide_photo(&context.connection.borrow(), *id);
             let network = path.contains("://");
             // Shares have no Trash; one that only PIC has open reads as
             // not mounted.

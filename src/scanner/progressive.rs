@@ -423,6 +423,7 @@ fn run_with_source(
     }
     let folder_id = db::insert_folder(&connection, root)?;
     let newest_before = super::missing_photos::newest_photo(&connection)?;
+    let started = chrono::Utc::now().timestamp_millis();
     let job = db::start_network_job(&connection, root, resume)?;
     let available = source.available(root);
     if control.is_cancelled() {
@@ -601,6 +602,7 @@ fn run_with_source(
                         &connection,
                         root,
                         job.generation,
+                        started,
                         &mut batch,
                         &mut imported,
                         &mut found,
@@ -629,6 +631,7 @@ fn run_with_source(
                         &connection,
                         root,
                         job.generation,
+                        started,
                         &mut batch,
                         &mut imported,
                         &mut found,
@@ -662,6 +665,7 @@ fn run_with_source(
                         &connection,
                         root,
                         job.generation,
+                        started,
                         &mut batch,
                         &mut imported,
                         &mut found,
@@ -694,6 +698,7 @@ fn run_with_source(
                     &connection,
                     root,
                     job.generation,
+                    started,
                     &mut batch,
                     &mut imported,
                     &mut found,
@@ -733,6 +738,7 @@ fn run_with_source(
             &connection,
             root,
             job.generation,
+            started,
             &mut batch,
             &mut imported,
             &mut found,
@@ -812,6 +818,7 @@ fn flush(
     connection: &Connection,
     root: &str,
     generation: i64,
+    started: i64,
     batch: &mut Vec<(String, Record)>,
     imported: &mut usize,
     found: &mut usize,
@@ -855,6 +862,14 @@ fn flush(
             transaction.query_row("SELECT id FROM folders WHERE path=?1", [&folder], |row| {
                 row.get(0)
             })?;
+        let from_trash = super::missing_photos::file_found(
+            &transaction,
+            &record.path,
+            record.mtime,
+            record.size,
+            started,
+        )?
+        .is_some();
         let row = db::catalog_network_photo(
             &transaction,
             root,
@@ -869,8 +884,8 @@ fn flush(
         if !seen {
             *found += 1;
         }
-        if row.newly_discovered {
-            *imported += 1;
+        if row.newly_discovered || from_trash {
+            *imported += usize::from(row.newly_discovered);
             if !row.photo.trashed {
                 counts.photos += 1;
                 counts.recently_added = counts.photos.min(recently_added_limit);

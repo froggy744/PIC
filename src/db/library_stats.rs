@@ -100,6 +100,12 @@ fn has_table(connection: &Connection, table: &str) -> Result<bool> {
 }
 
 fn stats_from_connection(connection: &Connection) -> Result<LibraryStats> {
+    // A library last opened by an older PIC has no reasons for hidden photos.
+    let has_reasons: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('photos') WHERE name = 'hidden_by')",
+        [],
+        |row| row.get(0),
+    )?;
     let mut stats = LibraryStats {
         photos: count(connection, "SELECT COUNT(*) FROM photos WHERE trashed = 0")?,
         folders: count(connection, "SELECT COUNT(*) FROM folders")?,
@@ -116,7 +122,15 @@ fn stats_from_connection(connection: &Connection) -> Result<LibraryStats> {
             connection,
             "SELECT COUNT(*) FROM photos WHERE trashed = 0 AND edit_recipe <> ''",
         )?,
-        trashed: count(connection, "SELECT COUNT(*) FROM photos WHERE trashed = 1")?,
+        trashed: count(
+            connection,
+            if has_reasons {
+                "SELECT COUNT(*) FROM photos WHERE trashed = 1
+                 AND COALESCE(hidden_by, 'trash') = 'trash'"
+            } else {
+                "SELECT COUNT(*) FROM photos WHERE trashed = 1"
+            },
+        )?,
         photo_bytes: count(
             connection,
             "SELECT COALESCE(SUM(size_bytes), 0) FROM photos WHERE trashed = 0",
@@ -414,6 +428,8 @@ mod tests {
                    ('/p/a/two.JPG', 1, 200, '2021-02-03 08:00:00', 0, 'exposure=1', 0),
                    ('/p/b/three.nef', 2, 300, '', 0, '', 0),
                    ('/p/b/four.png', 2, 50, NULL, 0, '', 1);
+                 INSERT INTO photos(path, trashed, hidden_by) VALUES
+                   ('gone://9//p/b/five.png', 1, 'gone'), ('/p/b/six.png', 1, 'removed');
                  INSERT INTO albums(name) VALUES ('Trip');",
             )
             .unwrap();

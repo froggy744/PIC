@@ -9,12 +9,15 @@
 //!
 //! A hidden photo gives up its path, so another file saved under that name
 //! later is a photo of its own and never inherits the edits.
+//!
+//! A photo in the Trash is shown again when its file is found back. One the
+//! user removed from the library stays hidden.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Result;
-use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use super::ScanControl;
 use crate::db;
@@ -80,6 +83,8 @@ struct Gone {
     mtime: Option<i64>,
     size: Option<i64>,
     shown: bool,
+    /// Taken out of the library by the user.
+    removed: bool,
     /// From the root being scanned, rather than found missing earlier.
     in_root: bool,
 }
@@ -128,6 +133,15 @@ pub(super) fn reconcile(
         outcome.listed_nothing = true;
         return Ok(outcome);
     }
+    // A removed photo stays hidden where it was, file or no file; its folder's
+    // row may go, and the id be used again.
+    for photo in gone.iter().filter(|photo| photo.removed) {
+        connection.execute(
+            "UPDATE photos SET folder_id = NULL WHERE id = ?1",
+            [photo.id],
+        )?;
+    }
+    gone.retain(|photo| !photo.removed);
     gone.extend(gone_elsewhere(connection, listing.root_id)?);
     follow_moves(connection, listing, &mut gone, control, &mut outcome)?;
     gone.retain(|photo| photo.in_root);
@@ -143,7 +157,8 @@ fn gone_from_root(connection: &Connection, listing: &Listing) -> Result<(Vec<Gon
     let mut any_listed = !listing.new_files.is_empty();
     let mut gone = Vec::new();
     let mut statement = connection.prepare(&format!(
-        "{ROOT_FOLDERS} SELECT id, path, mtime, size_bytes, trashed FROM photos
+        "{ROOT_FOLDERS} SELECT id, path, mtime, size_bytes, trashed,
+           COALESCE(hidden_by = 'removed', 0) FROM photos
          WHERE folder_id IN inside"
     ))?;
     let mut rows = statement.query([listing.root_id])?;
@@ -158,6 +173,7 @@ fn gone_from_root(connection: &Connection, listing: &Listing) -> Result<(Vec<Gon
                 mtime: row.get(2)?,
                 size: row.get(3)?,
                 shown: !row.get::<_, bool>(4)?,
+                removed: row.get(5)?,
                 in_root: true,
             });
         }
@@ -178,6 +194,7 @@ fn gone_elsewhere(connection: &Connection, root_id: i64) -> Result<Vec<Gone>> {
                 mtime: row.get(2)?,
                 size: row.get(3)?,
                 shown: false,
+                removed: false,
                 in_root: false,
             })
         })?
@@ -204,6 +221,7 @@ fn gone_elsewhere(connection: &Connection, root_id: i64) -> Result<Vec<Gone>> {
                 mtime: row.get(2)?,
                 size: row.get(3)?,
                 shown: true,
+                removed: false,
                 in_root: false,
             })
         })?;
@@ -298,8 +316,8 @@ fn follow_moves(
                 }
             }
             transaction.execute(
-                "UPDATE photos SET path = ?2, folder_id = ?3, trashed = 0, hidden_by = NULL
-                 WHERE id = ?1",
+                "UPDATE photos SET path = ?2, folder_id = ?3, trashed = 0, hidden_by = NULL,
+                   hidden_at = NULL WHERE id = ?1",
                 params![photo.id, file.path, file.folder_id],
             )?;
             done.push((from, to));
@@ -394,23 +412,7 @@ fn remove_or_hide(
         }
         let transaction = write(connection)?;
         for photo in chunk {
-            let removed = transaction.execute(
-                &format!("DELETE FROM photos AS p WHERE p.id = ?1 AND NOT {HAS_WORK}"),
-                [photo.id],
-            )?;
-            if removed == 0 {
-                // Its folder's row may go, and the id be used again.
-                hidden += transaction.execute(
-                    "UPDATE photos SET path = ?2, folder_id = NULL, trashed = 1,
-                       hidden_by = 'gone' WHERE id = ?1",
-                    params![photo.id, hidden_path(photo.id, &photo.path)],
-                )?;
-                transaction.execute(
-                    "DELETE FROM network_photo_work
-                     WHERE path = (SELECT path FROM photos WHERE id = ?1)",
-                    [photo.id],
-                )?;
-            }
+            hidden += usize::from(give_up_path(&transaction, photo.id, &photo.path)?);
         }
         transaction.commit()?;
         outcome.removed.extend(chunk.iter().map(|photo| photo.id));
@@ -419,6 +421,85 @@ fn remove_or_hide(
         eprintln!("SCAN: {hidden} photo(s) are gone from disk; their edits and marks are kept");
     }
     Ok(())
+}
+
+/// Free the path of a photo that is not there any more: its row goes, or is
+/// hidden when it carries work (then true).
+fn give_up_path(connection: &Connection, id: i64, path: &str) -> Result<bool> {
+    let removed = connection.execute(
+        &format!("DELETE FROM photos AS p WHERE p.id = ?1 AND NOT {HAS_WORK}"),
+        [id],
+    )?;
+    if removed > 0 {
+        return Ok(false);
+    }
+    // Its folder's row may go, and the id be used again.
+    connection.execute(
+        "UPDATE photos SET path = ?2, folder_id = NULL, trashed = 1, hidden_by = 'gone'
+         WHERE id = ?1",
+        params![id, hidden_path(id, path)],
+    )?;
+    connection.execute(
+        "DELETE FROM network_photo_work WHERE path = (SELECT path FROM photos WHERE id = ?1)",
+        [id],
+    )?;
+    Ok(true)
+}
+
+/// A scan that began at `started` (ms) found a file at `path`. If the photo
+/// catalogued there is hidden, decide whose file it is: the photo's own comes
+/// back from the Trash (then its id), and another file takes the path over. A
+/// photo hidden since the scan began may have been listed before that, so it
+/// stays hidden.
+pub(super) fn file_found(
+    connection: &Connection,
+    path: &str,
+    mtime: Option<i64>,
+    size: Option<i64>,
+    started: i64,
+) -> Result<Option<i64>> {
+    let hidden: Option<(i64, bool, bool)> = connection
+        .prepare_cached(
+            "SELECT id, hidden_by = 'trash', mtime IS ?2 AND size_bytes IS ?3 FROM photos
+             WHERE path = ?1 AND trashed = 1 AND hidden_by IN ('trash', 'removed')
+             AND hidden_at <= ?4",
+        )?
+        .query_row(params![path, mtime, size, started], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .optional()?;
+    match hidden {
+        Some((id, true, true)) => {
+            db::unhide_photo(connection, id)?;
+            Ok(Some(id))
+        }
+        Some((id, _, false)) => {
+            give_up_path(connection, id, path)?;
+            Ok(None)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// [`file_found`] for a whole local listing.
+pub(super) fn files_found(
+    connection: &Connection,
+    listed: &HashMap<String, (Option<i64>, Option<i64>)>,
+    started: i64,
+) -> Result<Vec<i64>> {
+    let paths = connection
+        .prepare("SELECT path FROM photos WHERE trashed = 1 AND hidden_by IN ('trash', 'removed')")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut returned = Vec::new();
+    for path in paths {
+        if let Some((mtime, size)) = listed.get(&path) {
+            let transaction = write(connection)?;
+            returned.extend(file_found(&transaction, &path, *mtime, *size, started)?);
+            transaction.commit()?;
+        }
+    }
+    Ok(returned)
 }
 
 /// Remove the rows of folders the scan proved absent. Existing empty folders
@@ -708,6 +789,84 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_restored_from_the_trash_returns_with_its_edits() {
+        // Restored before the next refresh, and after one saw it gone.
+        for refreshed_meanwhile in [false, true] {
+            let library = Library::new("trash");
+            library.photo("photos/a.jpg", 8);
+            library.refresh("photos").unwrap();
+            let id = library.edit("photos/a.jpg");
+            db::hide_photo(&library.connection, id, db::Hidden::Trash).unwrap();
+            fs::rename(library.path("photos/a.jpg"), library.path("trash.jpg")).unwrap();
+            if refreshed_meanwhile {
+                library.refresh("photos").unwrap();
+            }
+            assert_eq!(library.shown_count(), 0);
+
+            fs::rename(library.path("trash.jpg"), library.path("photos/a.jpg")).unwrap();
+            library.refresh("photos").unwrap();
+
+            library.assert_edited("photos/a.jpg");
+        }
+    }
+
+    #[test]
+    fn another_file_in_place_of_a_trashed_photo_is_a_photo_of_its_own() {
+        let library = Library::new("replaced");
+        library.photo("photos/a.jpg", 8);
+        library.refresh("photos").unwrap();
+        let id = library.edit("photos/a.jpg");
+        db::hide_photo(&library.connection, id, db::Hidden::Trash).unwrap();
+        library.photo("photos/a.jpg", 400);
+
+        library.refresh("photos").unwrap();
+
+        let photo = library.shown("photos/a.jpg").unwrap();
+        assert_ne!(photo.id, id);
+        assert_eq!(photo.edit_recipe, "");
+    }
+
+    #[test]
+    fn a_photo_removed_from_the_library_stays_hidden() {
+        let library = Library::new("removed");
+        library.photo("photos/trip/a.jpg", 8);
+        library.refresh("photos").unwrap();
+        let id = library.edit("photos/trip/a.jpg");
+        let away = library.path("away");
+        fs::rename(library.path("photos/trip"), &away).unwrap();
+        db::hide_photo(&library.connection, id, db::Hidden::Removed).unwrap();
+        library.refresh("photos").unwrap();
+
+        fs::rename(&away, library.path("photos/trip")).unwrap();
+        library.refresh("photos").unwrap();
+        library.refresh("photos").unwrap();
+
+        assert_eq!(library.shown_count(), 0);
+    }
+
+    #[test]
+    fn a_photo_trashed_while_a_scan_runs_does_not_come_straight_back() {
+        let library = Library::new("race");
+        let path = library.photo("photos/a.jpg", 8);
+        library.refresh("photos").unwrap();
+        let photo = library.shown("photos/a.jpg").unwrap();
+        let started = chrono::Utc::now().timestamp_millis() - 1000;
+        db::hide_photo(&library.connection, photo.id, db::Hidden::Trash).unwrap();
+
+        let returned = super::file_found(
+            &library.connection,
+            path.to_str().unwrap(),
+            photo.mtime,
+            photo.size_bytes,
+            started,
+        )
+        .unwrap();
+
+        assert_eq!(returned, None);
+        assert_eq!(library.shown_count(), 0);
+    }
+
+    #[test]
     fn only_a_move_that_can_be_nothing_else_is_followed() {
         let gone = |id, path: &str| Gone {
             id,
@@ -715,6 +874,7 @@ mod tests {
             mtime: Some(10),
             size: Some(100),
             shown: true,
+            removed: false,
             in_root: true,
         };
         let found = |path: &str, mtime| Found {

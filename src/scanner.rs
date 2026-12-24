@@ -177,6 +177,7 @@ fn scan_with_control(
     }
     verify_scan_devices(&connection, folder_id)?;
     let newest_before = missing_photos::newest_photo(&connection)?;
+    let started = chrono::Utc::now().timestamp_millis();
     let root_file = crate::source::file(root);
     let (mut files, mut discovered_folders, unread) =
         collect_files_filtered(&root_file, events, control, &excluded)?;
@@ -226,12 +227,13 @@ fn scan_with_control(
         }
         transaction.commit()?;
     }
+    let photos = files
+        .iter()
+        .map(|(file, info, _)| (crate::source::reference(file), file_fingerprint(info)))
+        .collect::<HashMap<_, _>>();
+    let from_trash = missing_photos::files_found(&connection, &photos, started)?;
     let mut indexed = db::photo_fingerprints(&connection)?;
-    let outcome = {
-        let photos = files
-            .iter()
-            .map(|(file, _, _)| crate::source::reference(file))
-            .collect::<HashSet<_>>();
+    let mut outcome = {
         let folders = discovered_folders
             .iter()
             .map(|(path, _)| path.as_str())
@@ -254,7 +256,7 @@ fn scan_with_control(
             &missing_photos::Listing {
                 root_id: folder_id,
                 newest_before,
-                photo_listed: &|path| Ok(photos.contains(path)),
+                photo_listed: &|path| Ok(photos.contains_key(path)),
                 folder_listed: &|path| Ok(folders.contains(path)),
                 new_files,
                 unread: &unread,
@@ -267,6 +269,9 @@ fn scan_with_control(
     if !outcome.moved.is_empty() || !outcome.returned.is_empty() {
         // Followed photos have their file's path now: nothing to read again.
         indexed = db::photo_fingerprints(&connection)?;
+    }
+    for id in from_trash {
+        outcome.returned.extend(db::photo(&connection, id)?);
     }
     send_missing_photos(events, &connection, outcome);
     // Pair detection reuses the discovery result that is already in memory.
@@ -904,6 +909,14 @@ pub(crate) fn index_saved_photo(database: &Path, path: &Path) -> Result<i64> {
         !db::path_is_excluded(name, &db::excluded_folders(&tx)?),
         "The destination is excluded from this library"
     );
+    // The new file must not appear as a photo that was here and is hidden.
+    missing_photos::file_found(
+        &tx,
+        name,
+        metadata.mtime,
+        metadata.size_bytes,
+        chrono::Utc::now().timestamp_millis(),
+    )?;
     let folder_id = db::insert_folder(&tx, folder)?;
     let id = db::upsert_photo(&tx, path, Some(folder_id), &metadata)?;
     tx.commit()?;

@@ -122,8 +122,10 @@ fn migrate_photo_schema(connection: &Connection) -> Result<()> {
             [],
         )?;
     }
-    if !columns.iter().any(|column| column == "hidden_by") {
-        connection.execute("ALTER TABLE photos ADD COLUMN hidden_by TEXT", [])?;
+    for (name, kind) in [("hidden_by", "TEXT"), ("hidden_at", "INTEGER")] {
+        if !columns.iter().any(|column| column == name) {
+            connection.execute(&format!("ALTER TABLE photos ADD COLUMN {name} {kind}"), [])?;
+        }
     }
     // Older direct SMB/NFS rows have ISO=0 because their scan read only stat
     // data. Clear that examined marker once so refresh indexes a bounded EXIF

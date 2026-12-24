@@ -158,10 +158,35 @@ pub fn set_photo_path(connection: &Connection, id: i64, path: &str) -> Result<()
     Ok(())
 }
 
-pub fn set_trashed(connection: &Connection, id: i64, trashed: bool) -> Result<()> {
+/// Why a catalogued photo is not shown (`trashed = 1` in the database, the
+/// one mark every query asks). Rows hidden before there were reasons have none
+/// and stay hidden. A third reason, `gone`, belongs to the scanner's missing
+/// photos.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hidden {
+    /// The file was moved to the Trash or erased: shown again when a scan
+    /// finds the file back.
+    Trash,
+    /// The user took the photo out of the library: it stays hidden.
+    Removed,
+}
+
+pub fn hide_photo(connection: &Connection, id: i64, why: Hidden) -> Result<()> {
+    let why = match why {
+        Hidden::Trash => "trash",
+        Hidden::Removed => "removed",
+    };
     connection.execute(
-        "UPDATE photos SET trashed = ?1 WHERE id = ?2",
-        params![trashed, id],
+        "UPDATE photos SET trashed = 1, hidden_by = ?2, hidden_at = ?3 WHERE id = ?1",
+        params![id, why, chrono::Utc::now().timestamp_millis()],
+    )?;
+    Ok(())
+}
+
+pub fn unhide_photo(connection: &Connection, id: i64) -> Result<()> {
+    connection.execute(
+        "UPDATE photos SET trashed = 0, hidden_by = NULL, hidden_at = NULL WHERE id = ?1",
+        [id],
     )?;
     Ok(())
 }

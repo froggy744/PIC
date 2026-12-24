@@ -187,7 +187,7 @@ fn show_unavailable_dialog(
             availability_refresh_for_response();
         } else if response == "remove" {
             let id = photo_for_response.id();
-            match db::set_trashed(&context.connection.borrow(), id, true) {
+            match db::hide_photo(&context.connection.borrow(), id, db::Hidden::Removed) {
                 // The gallery, viewer, InfoBar and counts follow, as for Trash.
                 Ok(()) => photo_changed(&context, PhotoChange::Trashed(&[id])),
                 Err(error) => {

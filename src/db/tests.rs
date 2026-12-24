@@ -687,7 +687,7 @@ mod tests {
         let id = connection.last_insert_rowid();
 
         set_photo_path(&connection, id, "/tmp/new.jpg").unwrap();
-        set_trashed(&connection, id, true).unwrap();
+        hide_photo(&connection, id, Hidden::Trash).unwrap();
 
         let photo = photo(&connection, id).unwrap().unwrap();
         assert_eq!(photo.path, "/tmp/new.jpg");

@@ -217,7 +217,7 @@
 | `presets_ui.rs` | 587 | My Presets and Imported in the Filters tab (included in `editor.rs`): tiles, dialogs, tile menu. Pictures: `style_tiles.rs`. |
 | `panel_ui.rs` | 240 | Shared inspector panel components (section heading/divider, a Tools group's reset `SectionReset`, equal-width button group, colour palette, side-by-side slider columns, offset row and position buttons, bottom action row, destructive button) used by Draw, Text and Overlays; styled in `src/css/edit_mode.css` under `.pic-editor-panel`. |
 | `draw_ui.rs` | 1125 | Drawing tools panel UI. |
-| `draw_pointer.rs` | 223 | **Draw pointer**: the mouse pointer for the selected Draw tool, made from the tool's own icon (`cursor(icon, fallback)`, `hotspot`); called by `cursor_for_tool` in `draw_ui.rs`. Drawn at the screen's scale through `gdk_cursor_new_from_callback`, looked up at run time (GTK 4.16+), else a plain texture. Test `every_tool_has_its_own_pointer_for_light_and_dark_photos`. |
+| `draw_pointer.rs` | 244 | **Draw pointer**: the mouse pointer for the selected Draw tool, made from the tool's own icon (`cursor(Pointer { icon, filled }, fallback)`, `hotspot`); closed shapes are solid while Filled is chosen; called by `cursor_for_tool` in `draw_ui.rs`. Drawn at the screen's scale through `gdk_cursor_new_from_callback`, looked up at run time (GTK 4.16+), else a plain texture. Test `every_tool_has_its_own_pointer_for_light_and_dark_photos`. |
 | `text_ui.rs` | 931 | Text layer panel UI (position grid, fonts). |
 | `auto_develop.rs` | 668 | Auto-correct: region analysis, challenge scoring, auto plan. |
 | `controls.rs` | 426 | Tools and Filters controls (`Controls::sync`) and slider wiring. |

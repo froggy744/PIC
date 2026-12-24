@@ -21,6 +21,14 @@ const CROSS_CENTRE: (i32, i32) = (10, 10);
 const DARK: &str = "#1c1f24";
 const LIGHT: &str = "#ffffff";
 
+/// Which pointer to show: the tool's icon (`draw-pen`, ...), and whether the
+/// shape is drawn solid because the tool makes filled shapes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Pointer {
+    pub icon: &'static str,
+    pub filled: bool,
+}
+
 /// The exact point of `icon`'s pointer, in the design square.
 fn hotspot(icon: &str) -> (i32, i32) {
     match icon {
@@ -32,7 +40,7 @@ fn hotspot(icon: &str) -> (i32, i32) {
 }
 
 /// The pointer as an SVG, from the shapes inside the tool's own icon.
-fn pointer_svg(icon: &str) -> Option<String> {
+fn pointer_svg(Pointer { icon, filled }: Pointer) -> Option<String> {
     let resource = gio::resources_lookup_data(
         &format!("/picrs/icons/{icon}-light.svg"),
         gio::ResourceLookupFlags::NONE,
@@ -45,12 +53,13 @@ fn pointer_svg(icon: &str) -> Option<String> {
     let art = if hotspot(icon) == CROSS_CENTRE {
         // On half pixels, so the thin lines stay sharp at 100 %.
         let cross = "M10.5 2.5v5M10.5 13.5v5M2.5 10.5h5M13.5 10.5h5";
+        let inside = if filled { DARK } else { "none" };
         format!(
             r#"<path d="{cross}" stroke="{LIGHT}" stroke-width="3"/>
 <path d="{cross}" stroke="{DARK}" stroke-width="1"/>
 <g transform="translate(15.5 15.5) scale(0.65)">
 <g stroke="{LIGHT}" stroke-width="5.6">{shapes}</g>
-<g stroke="{DARK}" stroke-width="2.5">{shapes}</g></g>"#
+<g stroke="{DARK}" stroke-width="2.5" fill="{inside}">{shapes}</g></g>"#
         )
     } else {
         format!(
@@ -65,8 +74,8 @@ fn pointer_svg(icon: &str) -> Option<String> {
 }
 
 /// The pointer's picture, `side` device pixels square.
-fn pointer_pixbuf(icon: &str, side: i32) -> Option<gtk::gdk_pixbuf::Pixbuf> {
-    let svg = glib::Bytes::from_owned(pointer_svg(icon)?.into_bytes());
+fn pointer_pixbuf(pointer: Pointer, side: i32) -> Option<gtk::gdk_pixbuf::Pixbuf> {
+    let svg = glib::Bytes::from_owned(pointer_svg(pointer)?.into_bytes());
     gtk::gdk_pixbuf::Pixbuf::from_stream_at_scale(
         &gio::MemoryInputStream::from_bytes(&svg),
         side,
@@ -77,35 +86,34 @@ fn pointer_pixbuf(icon: &str, side: i32) -> Option<gtk::gdk_pixbuf::Pixbuf> {
     .ok()
 }
 
-fn pointer_texture(icon: &str, side: i32) -> Option<gdk::Texture> {
+fn pointer_texture(pointer: Pointer, side: i32) -> Option<gdk::Texture> {
     #[allow(deprecated)]
-    pointer_pixbuf(icon, side).map(|pixbuf| gdk::Texture::for_pixbuf(&pixbuf))
+    pointer_pixbuf(pointer, side).map(|pixbuf| gdk::Texture::for_pixbuf(&pixbuf))
 }
 
-/// The pointer for the Draw tool with this icon (`draw-pen`, ...). `fallback`
-/// names the standard cursor used if the picture cannot be made.
-pub(super) fn cursor(icon: &'static str, fallback: &str) -> Option<gdk::Cursor> {
+/// The mouse pointer for a Draw tool. `fallback` names the standard cursor used if the picture cannot be made.
+pub(super) fn cursor(pointer: Pointer, fallback: &str) -> Option<gdk::Cursor> {
     thread_local! {
-        static MADE: RefCell<Vec<(&'static str, gdk::Cursor)>> = const { RefCell::new(Vec::new()) };
+        static MADE: RefCell<Vec<(Pointer, gdk::Cursor)>> = const { RefCell::new(Vec::new()) };
     }
     let made = MADE.with_borrow(|made| {
         made.iter()
-            .find(|(name, _)| *name == icon)
+            .find(|(known, _)| *known == pointer)
             .map(|(_, cursor)| cursor.clone())
     });
     if made.is_some() {
         return made;
     }
     let standard = gdk::Cursor::from_name(fallback, None);
-    let cursor = scaled::cursor(icon, standard.as_ref()).or_else(|| {
-        let (x, y) = hotspot(icon);
-        let texture = pointer_texture(icon, SIDE)?;
+    let cursor = scaled::cursor(pointer, standard.as_ref()).or_else(|| {
+        let (x, y) = hotspot(pointer.icon);
+        let texture = pointer_texture(pointer, SIDE)?;
         Some(gdk::Cursor::from_texture(&texture, x, y, standard.as_ref()))
     });
     let Some(cursor) = cursor else {
         return standard;
     };
-    MADE.with_borrow_mut(|made| made.push((icon, cursor.clone())));
+    MADE.with_borrow_mut(|made| made.push((pointer, cursor.clone())));
     Some(cursor)
 }
 
@@ -132,40 +140,37 @@ mod scaled {
         height: *mut c_int,
         hotspot_x: *mut c_int,
         hotspot_y: *mut c_int,
-        icon: glib::ffi::gpointer,
+        pointer: glib::ffi::gpointer,
     ) -> *mut gdk::ffi::GdkTexture {
-        let icon = *(icon as *const &'static str);
+        let pointer = *(pointer as *const Pointer);
         let size = f64::from(cursor_size.max(1)) / f64::from(NORMAL_CURSOR_SIZE);
         let scaled = |value: i32| (f64::from(value) * size).round() as i32;
         let side = scaled(SIDE);
-        let (x, y) = hotspot(icon);
+        let (x, y) = hotspot(pointer.icon);
         *width = side;
         *height = side;
         *hotspot_x = scaled(x);
         *hotspot_y = scaled(y);
         // GTK owns the returned texture; null makes it use the fallback.
-        pointer_texture(icon, (f64::from(side) * scale).round() as i32).to_glib_full()
+        pointer_texture(pointer, (f64::from(side) * scale).round() as i32).to_glib_full()
     }
 
-    unsafe extern "C" fn free_icon(icon: glib::ffi::gpointer) {
-        drop(Box::from_raw(icon as *mut &'static str));
+    unsafe extern "C" fn free_pointer(pointer: glib::ffi::gpointer) {
+        drop(Box::from_raw(pointer as *mut Pointer));
     }
 
-    pub(super) fn cursor(
-        icon: &'static str,
-        fallback: Option<&gdk::Cursor>,
-    ) -> Option<gdk::Cursor> {
+    pub(super) fn cursor(pointer: Pointer, fallback: Option<&gdk::Cursor>) -> Option<gdk::Cursor> {
         let program = libloading::os::unix::Library::this();
         // SAFETY: the signature is the one in GTK's gdkcursor.h; GTK stays
-        // loaded for the whole run, and frees `icon` with the cursor.
+        // loaded for the whole run, and frees `pointer` with the cursor.
         unsafe {
             let new = program
                 .get::<NewFromCallback>(b"gdk_cursor_new_from_callback\0")
                 .ok()?;
             from_glib_full(new(
                 Some(draw),
-                Box::into_raw(Box::new(icon)) as glib::ffi::gpointer,
-                Some(free_icon),
+                Box::into_raw(Box::new(pointer)) as glib::ffi::gpointer,
+                Some(free_pointer),
                 fallback.to_glib_none().0,
             ))
         }
@@ -176,7 +181,7 @@ mod scaled {
 mod scaled {
     use super::*;
 
-    pub(super) fn cursor(_: &'static str, _: Option<&gdk::Cursor>) -> Option<gdk::Cursor> {
+    pub(super) fn cursor(_: Pointer, _: Option<&gdk::Cursor>) -> Option<gdk::Cursor> {
         None
     }
 }
@@ -189,8 +194,8 @@ mod tests {
     #[test]
     fn every_tool_has_its_own_pointer_for_light_and_dark_photos() {
         crate::register_bundled_icons();
-        let mut seen: Vec<(&str, Vec<u8>)> = Vec::new();
-        for icon in [
+        let mut seen: Vec<(Pointer, Vec<u8>)> = Vec::new();
+        let outlined = [
             "draw-pen",
             "draw-highlighter",
             "draw-eraser",
@@ -200,11 +205,24 @@ mod tests {
             "draw-ellipse",
             "draw-triangle",
             "draw-hexagon",
-        ] {
-            let picture = pointer_pixbuf(icon, 2 * SIDE).expect(icon);
+        ]
+        .map(|icon| Pointer {
+            icon,
+            filled: false,
+        });
+        let filled = [
+            "draw-rectangle",
+            "draw-ellipse",
+            "draw-triangle",
+            "draw-hexagon",
+        ]
+        .map(|icon| Pointer { icon, filled: true });
+        for pointer in outlined.into_iter().chain(filled) {
+            let picture = pointer_pixbuf(pointer, 2 * SIDE).expect(pointer.icon);
             assert_eq!((picture.width(), picture.height()), (2 * SIDE, 2 * SIDE));
             if let Some(dir) = std::env::var_os("PIC_DRAW_POINTER_DIR") {
-                let file = std::path::Path::new(&dir).join(format!("{icon}.png"));
+                let file = std::path::Path::new(&dir)
+                    .join(format!("{}-{}.png", pointer.icon, pointer.filled));
                 picture.savev(file, "png", &[]).unwrap();
             }
             let pixels = picture.read_pixel_bytes().to_vec();
@@ -213,11 +231,14 @@ mod tests {
                     p[3] == 255 && p[..3].iter().all(|&c| if light { c > 240 } else { c < 60 })
                 })
             };
-            assert!(solid(true) && solid(false), "{icon} needs light and dark");
+            assert!(
+                solid(true) && solid(false),
+                "{pointer:?} needs light and dark"
+            );
             for (other, theirs) in &seen {
-                assert!(*theirs != pixels, "{icon} looks like {other}");
+                assert!(*theirs != pixels, "{pointer:?} looks like {other:?}");
             }
-            seen.push((icon, pixels));
+            seen.push((pointer, pixels));
         }
     }
 }

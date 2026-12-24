@@ -335,7 +335,7 @@ fn build_draw_panel(
                 fill_row.set_visible(tool == DrawTool::Select || (is_drawing_tool(tool) && shape));
                 width.set_sensitive(!(fill.get() && is_drawing_tool(tool) && shape));
                 corners.set_sensitive(tool == DrawTool::Select || tool_kind(tool).has_corners());
-                layer.set_cursor(cursor_for_tool(tool).as_ref());
+                layer.set_cursor(cursor_for_tool(tool, fill.get()).as_ref());
                 layer.queue_draw();
             }
         });
@@ -579,6 +579,10 @@ fn build_draw_panel(
             width.set_sensitive(
                 !(filled && is_drawing_tool(tool) && tool_kind(tool).is_closed_shape()),
             );
+            // The pointer shows a solid or an outlined shape at once.
+            if is_drawing_tool(tool) {
+                layer.set_cursor(cursor_for_tool(tool, filled).as_ref());
+            }
             if style_sync.get() {
                 return;
             }
@@ -1367,7 +1371,7 @@ fn build_draw_panel(
         layer_for_update.set_visible(true);
         layer_for_update.set_can_target(active);
         if active {
-            layer_for_update.set_cursor(cursor_for_tool(tools.get()).as_ref());
+            layer_for_update.set_cursor(cursor_for_tool(tools.get(), fill.get()).as_ref());
         } else {
             layer_for_update.set_cursor_from_name(None);
         }
@@ -1421,7 +1425,7 @@ fn tool_kind(tool: DrawTool) -> super::model::DrawKind {
     }
 }
 
-fn cursor_for_tool(tool: DrawTool) -> Option<gtk::gdk::Cursor> {
+fn cursor_for_tool(tool: DrawTool, fill: bool) -> Option<gtk::gdk::Cursor> {
     let icon = match tool {
         DrawTool::Select => return gtk::gdk::Cursor::from_name("default", None),
         DrawTool::Pen => "draw-pen",
@@ -1434,7 +1438,8 @@ fn cursor_for_tool(tool: DrawTool) -> Option<gtk::gdk::Cursor> {
         DrawTool::Highlighter => "draw-highlighter",
         DrawTool::Eraser => "draw-eraser",
     };
-    super::draw_pointer::cursor(icon, "crosshair")
+    let filled = fill && tool_kind(tool).is_closed_shape();
+    super::draw_pointer::cursor(super::draw_pointer::Pointer { icon, filled }, "crosshair")
 }
 
 fn is_drawing_tool(tool: DrawTool) -> bool {

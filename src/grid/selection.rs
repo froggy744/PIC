@@ -157,7 +157,7 @@ impl Gallery {
         if self.layout() != PhotoLayout::Grid {
             return self
                 .sectioned_folder
-                .wall_vertical_neighbor(current as u32, direction)
+                .vertical_neighbor(current as u32, 0, direction)
                 .map(|index| index as usize);
         }
         let columns = self.current_columns.get().max(1);
@@ -965,7 +965,7 @@ impl Gallery {
             {
                 self.progressive_group_dirty.set(true);
             }
-            if self.layout()==PhotoLayout::PhotoWall &&
+            if matches!(self.layout(), PhotoLayout::PhotoWall | PhotoLayout::Masonry) &&
                 ((photo.width(),photo.height())!=(updated.width.unwrap_or_default(),updated.height.unwrap_or_default()) || photo.rotation()!=updated.rotation) {
                 self.sectioned_folder.invalidate_geometry();
             }

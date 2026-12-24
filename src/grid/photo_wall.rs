@@ -113,17 +113,7 @@ impl SectionedFolderView {
                 caption as f64,
             )
         };
-        self.geometry.replace(
-            layout
-                .sections
-                .iter()
-                .map(|section| SectionedFolderGeometry {
-                    header_y: section.header_y,
-                    first_photo_y: section.first_photo_y,
-                    end_y: section.end_y,
-                })
-                .collect(),
-        );
+        self.geometry.replace(layout.sections.clone());
         self.total_height.set(layout.total_height);
         let mut state = self.wall_state.borrow_mut();
         state.generation = state.generation.wrapping_add(1);
@@ -169,18 +159,7 @@ impl SectionedFolderView {
                 state.layout.scale_photo_area(factor, old_value)
             };
             state.generation = state.generation.wrapping_add(1);
-            self.geometry.replace(
-                state
-                    .layout
-                    .sections
-                    .iter()
-                    .map(|section| SectionedFolderGeometry {
-                        header_y: section.header_y,
-                        first_photo_y: section.first_photo_y,
-                        end_y: section.end_y,
-                    })
-                    .collect(),
-            );
+            self.geometry.replace(state.layout.sections.clone());
             self.total_height.set(state.layout.total_height);
             mapped
         };
@@ -209,30 +188,6 @@ impl SectionedFolderView {
         true
     }
 
-    fn wall_vertical_neighbor(&self, index: u32, direction: i32) -> Option<u32> {
-        let state = self.wall_state.borrow();
-        if self.layout_mode.get() == PhotoLayout::Masonry {
-            return state.layout.masonry_vertical_neighbor(index as usize, direction)
-                .map(|i| i as u32);
-        }
-        let item = state.layout.item(index as usize)?;
-        let row = if direction < 0 {
-            item.row.checked_sub(1)?
-        } else {
-            item.row + 1
-        };
-        let row = state.layout.rows.get(row)?;
-        let center = item.x + item.width * 0.5;
-        state.layout.items[row.item_range.clone()]
-            .iter()
-            .min_by(|a, b| {
-                (a.x + a.width * 0.5 - center)
-                    .abs()
-                    .total_cmp(&(b.x + b.width * 0.5 - center).abs())
-            })
-            .map(|item| item.photo_index as u32)
-    }
-
     /// Left/Right target. Grid, Photo Wall and Honeycomb place photos in
     /// order along rows, so the next photo is the one beside it; Masonry
     /// asks its columns which tile is beside it on screen.
@@ -255,32 +210,6 @@ impl SectionedFolderView {
         } else {
             index.checked_add(1).filter(|&next| next < count)
         }
-    }
-
-    fn wall_index_for_y(&self, y: f64) -> Option<usize> {
-        let state = self.wall_state.borrow();
-        if self.layout_mode.get() == PhotoLayout::Masonry {
-            let rows = state.layout.visible_row_indices(y, y + 1.0);
-            return rows.first().map(|&row| state.layout.items[row].photo_index)
-                .or_else(|| state.layout.items.last().map(|item| item.photo_index));
-        }
-        let row = state
-            .layout
-            .rows
-            .partition_point(|row| row.y + row.block_height <= y);
-        let row = state
-            .layout
-            .rows
-            .get(row)
-            .or_else(|| state.layout.rows.last())?;
-        Some(state.layout.items.get(row.item_range.start)?.photo_index)
-    }
-
-    fn wall_photo_for_y(&self, y: f64) -> Option<PhotoObject> {
-        self.current_photos
-            .borrow()
-            .get(self.wall_index_for_y(y)?)
-            .cloned()
     }
 
     fn defer_restore_anchor(
@@ -307,8 +236,7 @@ impl SectionedFolderView {
         let scroll = self.scroll.borrow().as_ref()?.clone();
         let adjustment = scroll.vadjustment();
         // PIC_HONEYCOMB_INSPECTOR_EASE_V1: the viewport centre may fall in a
-        // gap between staggered Honeycomb rows. wall_photo_for_y() then returns
-        // None and inspector resizing has no stable photo to preserve.
+        // gap between staggered Honeycomb rows; take the row that ends after it.
         if self.layout_mode.get() == PhotoLayout::Honeycomb {
             let centre = adjustment.value() + adjustment.page_size() * 0.5;
             let wall = self.wall_state.borrow();
@@ -323,16 +251,12 @@ impl SectionedFolderView {
             let id = self.current_photos.borrow().get(item.photo_index)?.id();
             return Some((id, item.y - adjustment.value()));
         }
-        let photo = self.wall_photo_for_y(adjustment.value() + adjustment.page_size() * 0.5)?;
-        let index = self
-            .current_photos
-            .borrow()
-            .iter()
-            .position(|item| item.id() == photo.id())?;
-        Some((
-            photo.id(),
-            self.y_for_index(index as u32)? - adjustment.value(),
-        ))
+        let wall = self.wall_state.borrow();
+        let index = wall
+            .layout
+            .photo_at(adjustment.value() + adjustment.page_size() * 0.5)?;
+        let id = self.current_photos.borrow().get(index)?.id();
+        Some((id, wall.layout.item(index)?.y - adjustment.value()))
     }
 
     fn wall_scroll_to(self: &Rc<Self>, index: u32, header: bool, center: bool) -> bool {

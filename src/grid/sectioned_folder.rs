@@ -4,17 +4,10 @@ const SECTIONED_OVERSCAN_PX: f64 = 320.0;
 const SECTIONED_TILE_POOL_CAP: usize = 180;
 const SECTIONED_HEADER_POOL_CAP: usize = 12;
 
-#[derive(Clone, Copy, Debug)]
-struct SectionedFolderGeometry {
-    header_y: f64,
-    first_photo_y: f64,
-    end_y: f64,
-}
-
 #[derive(Clone)]
 struct SectionedReflowSnapshot {
     old_columns: u32,
-    old_geometry: Vec<SectionedFolderGeometry>,
+    old_geometry: Vec<photo_wall_layout::PhotoWallSectionBounds>,
     tile_width: i32,
     tile_height: i32,
     old_scroll_y: f64,
@@ -47,98 +40,6 @@ fn placed(done: bool) -> Attempt {
 
 fn sectioned_scroll_extent_is_ready(content_height: f64, page_height: f64, upper: f64) -> bool {
     content_height <= page_height + 1.0 || upper + 1.0 >= content_height
-}
-
-fn visible_section_span(
-    geometry: &[SectionedFolderGeometry],
-    top: f64,
-    bottom: f64,
-) -> std::ops::Range<usize> {
-    let start = geometry.partition_point(|section| section.end_y < top);
-    let end = geometry.partition_point(|section| section.header_y <= bottom);
-    start.min(end)..end
-}
-
-fn section_index_for_photo(ranges: &[GroupRange], photo_index: usize) -> Option<usize> {
-    let index = ranges.partition_point(|range| range.end <= photo_index);
-    ranges
-        .get(index)
-        .filter(|range| photo_index >= range.start && photo_index < range.end)
-        .map(|_| index)
-}
-
-fn vertical_navigation_target(
-    ranges: &[GroupRange],
-    current: u32,
-    columns: u32,
-    preferred_column: u32,
-    direction: i32,
-) -> Option<u32> {
-    let columns = columns.max(1) as usize;
-    let section = section_index_for_photo(ranges, current as usize)?;
-    let current_range = ranges.get(section)?;
-    let local = current as usize - current_range.start;
-    let row = local / columns;
-
-    let pick_row = |range: &GroupRange, row: usize| -> Option<u32> {
-        let count = range.end.saturating_sub(range.start);
-        if count == 0 {
-            return None;
-        }
-        let row_start = row.saturating_mul(columns);
-        if row_start >= count {
-            return None;
-        }
-        let row_len = (count - row_start).min(columns);
-        let column = (preferred_column as usize).min(row_len.saturating_sub(1));
-        Some((range.start + row_start + column) as u32)
-    };
-
-    if direction < 0 {
-        if row > 0 {
-            return pick_row(current_range, row - 1);
-        }
-        for range in ranges[..section].iter().rev() {
-            let count = range.end.saturating_sub(range.start);
-            if count == 0 {
-                continue;
-            }
-            return pick_row(range, (count - 1) / columns);
-        }
-    } else if direction > 0 {
-        let count = current_range.end.saturating_sub(current_range.start);
-        let last_row = count.saturating_sub(1) / columns;
-        if row < last_row {
-            return pick_row(current_range, row + 1);
-        }
-        for range in ranges.iter().skip(section + 1) {
-            if range.start < range.end {
-                return pick_row(range, 0);
-            }
-        }
-    }
-    None
-}
-
-fn upper_edge_anchor(
-    ranges: &[GroupRange],
-    geometry: &[SectionedFolderGeometry],
-    scroll_y: f64,
-    lower: f64,
-    row_height: f64,
-) -> Option<(usize, f64)> {
-    if scroll_y - lower > row_height {
-        return None;
-    }
-    ranges
-        .iter()
-        .enumerate()
-        .find(|(_, range)| range.start < range.end)
-        .and_then(|(section_index, range)| {
-            geometry
-                .get(section_index)
-                .map(|section| (range.start, section.first_photo_y - scroll_y))
-        })
 }
 
 fn viewport_intersects_row(
@@ -192,7 +93,7 @@ struct SectionedFolderView {
     search_single_click: Rc<Cell<bool>>,
     rubberband: gtk::DrawingArea,
     scroll: RefCell<Option<gtk::ScrolledWindow>>,
-    geometry: RefCell<Vec<SectionedFolderGeometry>>,
+    geometry: RefCell<Vec<photo_wall_layout::PhotoWallSectionBounds>>,
     // During temporary sidebar hover/autohide, Photo Wall must keep using
     // its last stable justified-row width instead of chasing every animated
     // OverlaySplitView allocation.
@@ -368,7 +269,6 @@ impl SectionedFolderView {
             if count == 0 {
                 return glib::Propagation::Proceed;
             }
-            let columns = view.current_columns.get().max(1);
             let next = match key {
                 gtk::gdk::Key::Left | gtk::gdk::Key::Right => {
                     let direction = if key == gtk::gdk::Key::Left { -1 } else { 1 };
@@ -387,17 +287,7 @@ impl SectionedFolderView {
                         .unwrap_or(0);
                     view.keyboard_preferred_column.set(Some(preferred));
                     let direction = if key == gtk::gdk::Key::Up { -1 } else { 1 };
-                    if view.is_wall() {
-                        view.wall_vertical_neighbor(current, direction)
-                    } else {
-                        vertical_navigation_target(
-                            &view.group_ranges.borrow(),
-                            current,
-                            columns,
-                            preferred,
-                            direction,
-                        )
-                    }
+                    view.vertical_neighbor(current, preferred, direction)
                 }
                 _ => return glib::Propagation::Proceed,
             };
@@ -768,30 +658,40 @@ impl SectionedFolderView {
             return;
         }
 
-        let row_height = f64::from(row_height_px);
-        let ranges = self.group_ranges.borrow();
-        let mut y = 0.0;
-        let mut geometry = Vec::with_capacity(ranges.len());
-
-        for range in ranges.iter() {
-            let count = range.end.saturating_sub(range.start);
-            let rows = count.div_ceil(columns as usize);
-            let header_y = y;
-            let first_photo_y = header_y + SECTIONED_HEADER_HEIGHT;
-            let end_y = first_photo_y + rows as f64 * row_height;
-            geometry.push(SectionedFolderGeometry {
-                header_y,
-                first_photo_y,
-                end_y,
-            });
-            y = end_y;
-        }
-
+        let (geometry, height) = GridLayout::stack(
+            &self.group_ranges.borrow(),
+            columns,
+            f64::from(row_height_px),
+            SECTIONED_HEADER_HEIGHT,
+        );
         self.geometry.replace(geometry);
         self.geometry_width.set(width);
         self.geometry_columns.set(columns);
         self.geometry_row_height.set(row_height_px);
-        self.total_height.set(y.max(1.0));
+        self.total_height.set(height.max(1.0));
+    }
+
+    /// Ask the current layout where photos are.
+    fn with_layout<R>(&self, ask: impl FnOnce(SurfaceLayout<'_>) -> R) -> R {
+        if self.is_wall() {
+            return ask(SurfaceLayout::Wall(&self.wall_state.borrow().layout));
+        }
+        ask(SurfaceLayout::Grid(GridLayout {
+            ranges: &self.group_ranges.borrow(),
+            sections: &self.geometry.borrow(),
+            columns: self.current_columns.get(),
+            line_height: f64::from(self.line_height()),
+        }))
+    }
+
+    fn place(&self, index: u32) -> Option<Place> {
+        self.with_layout(|layout| layout.place(index as usize))
+    }
+
+    /// The photo one line above or below; see [`SurfaceLayout::vertical_neighbor`].
+    fn vertical_neighbor(&self, index: u32, column: u32, direction: i32) -> Option<u32> {
+        self.with_layout(|layout| layout.vertical_neighbor(index as usize, column, direction))
+            .map(|index| index as u32)
     }
 
     fn apply_layout_class(&self, tile: &SquareTile) {
@@ -1027,63 +927,19 @@ impl SectionedFolderView {
         let adjustment = scrolled.vadjustment();
         let top = (adjustment.value() - SECTIONED_OVERSCAN_PX).max(0.0);
         let bottom = adjustment.value() + adjustment.page_size() + SECTIONED_OVERSCAN_PX;
-        let columns = self.current_columns.get().max(1);
         let row_height = f64::from(self.line_height());
+        let wanted_tiles = self.with_layout(|layout| layout.visible(top, bottom));
         let ranges = self.group_ranges.borrow();
         let geometry = self.geometry.borrow();
-
-        let mut wanted_headers = Vec::<usize>::new();
-        let mut wanted_tiles = Vec::<(u32, usize, u32, u32)>::new();
-        if self.is_wall() {
-            let wall = self.wall_state.borrow();
-            for row in wall.layout.visible_row_indices(top, bottom) {
-                for item in &wall.layout.items[wall.layout.rows[row].item_range.clone()] {
-                    wanted_tiles.push((item.photo_index as u32, item.section, row as u32, 0));
-                }
-            }
-            if self.group_mode.get().in_flow_sections() {
-                wanted_headers.extend(visible_section_span(&geometry, top, bottom));
-            }
-        }
-
-        // Section geometry is ordered by Y. Jump to the first section that
-        // overlaps the overscan band and stop after its final section instead
-        // of copying and scanning the complete folder catalog on every scroll.
-        let section_span = visible_section_span(&geometry, top, bottom);
-        for section_index in section_span {
-            if self.is_wall() {
-                break;
-            }
-            let range = &ranges[section_index];
-            let geom = &geometry[section_index];
-            wanted_headers.push(section_index);
-            let count = range.end.saturating_sub(range.start) as u32;
-            if count == 0 {
-                continue;
-            }
-            let start_row = if top <= geom.first_photo_y {
-                0
-            } else {
-                ((top - geom.first_photo_y) / row_height).floor().max(0.0) as u32
-            };
-            let end_row = (((bottom - geom.first_photo_y) / row_height).ceil().max(0.0) as u32)
-                .min(count.div_ceil(columns));
-
-            for row in start_row..end_row {
-                let row_start = range.start as u32 + row * columns;
-                for col in 0..columns {
-                    let index = row_start + col;
-                    if index >= range.end as u32 {
-                        break;
-                    }
-                    wanted_tiles.push((index, section_index, row, col));
-                }
-            }
-        }
+        let wanted_headers = if !self.is_wall() || self.group_mode.get().in_flow_sections() {
+            visible_section_span(&geometry, top, bottom)
+        } else {
+            0..0
+        };
 
         let wanted_ids = wanted_tiles
             .iter()
-            .map(|item| item.0)
+            .map(|photo| photo.index as u32)
             .collect::<HashSet<_>>();
         let stale = self
             .live_tiles
@@ -1111,7 +967,8 @@ impl SectionedFolderView {
         }
 
         let photos = self.current_photos.borrow();
-        for (index, section_index, row, col) in wanted_tiles {
+        for wanted in wanted_tiles {
+            let index = wanted.index as u32;
             let existing = {
                 let live = self.live_tiles.borrow();
                 live.get(&index).cloned()
@@ -1214,21 +1071,20 @@ impl SectionedFolderView {
                 tile.tile
                     .set_tile_size(self.tile_width.get(), self.tile_height.get());
                 let (start_x, gap) = self.horizontal_grid_metrics(self.geometry_width.get());
-                let x = start_x + f64::from(col) * (f64::from(self.tile_width.get()) + gap);
-                let y = geometry[section_index].first_photo_y + f64::from(row) * row_height;
+                let x = start_x + wanted.column as f64 * (f64::from(self.tile_width.get()) + gap);
+                let y = geometry[wanted.section].first_photo_y + wanted.row as f64 * row_height;
                 tile.move_to(&self.root, x, y);
             }
         }
         drop(photos);
 
-        let wanted_header_ids = wanted_headers.iter().copied().collect::<HashSet<_>>();
         if !self.preserve_headers_during_reflow.get() {
             let stale_headers = self
                 .live_headers
                 .borrow()
                 .keys()
                 .copied()
-                .filter(|index| !wanted_header_ids.contains(index))
+                .filter(|index| !wanted_headers.contains(index))
                 .collect::<Vec<_>>();
             for index in stale_headers {
                 if let Some(label) = self.live_headers.borrow_mut().remove(&index) {
@@ -1495,19 +1351,6 @@ impl SectionedFolderView {
             + gap * f64::from(columns - 1);
         let start_x = ((width - used) * 0.5).max(SECTIONED_SIDE_MARGIN);
         (start_x, gap)
-    }
-
-    fn section_index_for_photo(&self, index: u32) -> Option<usize> {
-        if self.is_wall() {
-            return self
-                .wall_state
-                .borrow()
-                .layout
-                .item(index as usize)
-                .map(|item| item.section);
-        }
-        let ranges = self.group_ranges.borrow();
-        section_index_for_photo(&ranges, index as usize)
     }
 
     /// Apply a section reflow as one deterministic layout change.
@@ -1880,55 +1723,31 @@ impl SectionedFolderView {
         let adjustment = scrolled.vadjustment();
         let scroll_y = adjustment.value();
         let lower = adjustment.lower();
-        let row_height = f64::from(self.line_height());
-        if let Some((photo_index, offset)) = upper_edge_anchor(
-            &self.group_ranges.borrow(),
-            &self.geometry.borrow(),
-            scroll_y,
-            lower,
-            row_height,
-        ) {
-            // The first photo row stays at the same content Y as tile width
-            // changes. Near the upper bound, anchoring the viewport center can
-            // request a negative scroll value after zoom and get clamped. Use
-            // this invariant row so the existing scroll position is preserved.
-            if let Some(photo) = self.current_photos.borrow().get(photo_index) {
+        let ranges = self.group_ranges.borrow();
+        let sections = self.geometry.borrow();
+        let grid = GridLayout {
+            ranges: &ranges,
+            sections: &sections,
+            columns: self.current_columns.get(),
+            line_height: f64::from(self.line_height()),
+        };
+        let photos = self.current_photos.borrow();
+        if let Some((index, offset)) = grid.upper_edge_photo(scroll_y, lower) {
+            if let Some(photo) = photos.get(index) {
                 return Some((photo.id(), offset));
             }
         }
-        let target = adjustment.value() + adjustment.page_size() * 0.5;
-        let columns = self.current_columns.get().max(1);
-        let ranges = self.group_ranges.borrow();
-        let geometry = self.geometry.borrow();
-        let section_index = geometry.partition_point(|geom| geom.end_y <= target);
-        if let (Some(range), Some(geom)) = (ranges.get(section_index), geometry.get(section_index))
-        {
-            if range.start == range.end {
-                return None;
-            }
-            let row = if target <= geom.first_photo_y {
-                0
-            } else {
-                ((target - geom.first_photo_y) / row_height)
-                    .floor()
-                    .max(0.0) as u32
-            };
-            let local = (row * columns).min(range.end.saturating_sub(range.start) as u32 - 1);
-            let y = geom.first_photo_y + f64::from(row) * row_height;
-            // Keep the photo of the capture before while it is still in this
-            // row. Taking the row's first photo anew on every column change
-            // rounds backwards each time and scrolls up the folder.
-            let first = range.start + local as usize;
-            let photos = self.current_photos.borrow();
-            let row_photos = photos.get(first..(first + columns as usize).min(range.end))?;
-            let photo = row_photos
-                .iter()
-                .find(|photo| Some(photo.id()) == self.center_anchor_photo.get())
-                .or_else(|| row_photos.first())?;
-            self.center_anchor_photo.set(Some(photo.id()));
-            return Some((photo.id(), y - scroll_y));
-        }
-        None
+        let (line, y) = grid.line_at(scroll_y + adjustment.page_size() * 0.5)?;
+        // Keep the photo of the capture before while it is still in this
+        // line. Taking the line's first photo anew on every column change
+        // rounds backwards each time and scrolls up the folder.
+        let line = photos.get(line)?;
+        let photo = line
+            .iter()
+            .find(|photo| Some(photo.id()) == self.center_anchor_photo.get())
+            .or_else(|| line.first())?;
+        self.center_anchor_photo.set(Some(photo.id()));
+        Some((photo.id(), y - scroll_y))
     }
 
     fn capture_visible_anchors(&self) -> Vec<(i64, f64)> {
@@ -2114,40 +1933,11 @@ impl SectionedFolderView {
     }
 
     fn y_for_index(&self, index: u32) -> Option<f64> {
-        if self.is_wall() {
-            return self
-                .wall_state
-                .borrow()
-                .layout
-                .item(index as usize)
-                .map(|item| item.y);
-        }
-        let columns = self.current_columns.get().max(1);
-        let row_height = f64::from(self.line_height());
-        let section_index = self.section_index_for_photo(index)?;
-        let ranges = self.group_ranges.borrow();
-        let geometry = self.geometry.borrow();
-        let range = ranges.get(section_index)?;
-        let geom = geometry.get(section_index)?;
-        let local = index as usize - range.start;
-        Some(geom.first_photo_y + (local as u32 / columns) as f64 * row_height)
+        self.place(index).map(|place| place.y)
     }
 
     fn column_for_index(&self, index: u32) -> Option<u32> {
-        if self.is_wall() {
-            return self
-                .wall_state
-                .borrow()
-                .layout
-                .item(index as usize)
-                .map(|item| item.x.round() as u32);
-        }
-        let columns = self.current_columns.get().max(1);
-        let ranges = self.group_ranges.borrow();
-        let section = section_index_for_photo(&ranges, index as usize)?;
-        let range = ranges.get(section)?;
-        let local = index as usize - range.start;
-        Some((local as u32) % columns)
+        self.place(index).map(|place| place.column)
     }
 
     fn cancel_scroll_animation(&self) {
@@ -2288,23 +2078,13 @@ impl SectionedFolderView {
             .set(self.scroll_animation_generation.get().wrapping_add(1));
         self.refresh();
 
-        let section_index = self.section_index_for_photo(index);
-        let ranges = self.group_ranges.borrow();
-        let geometry = self.geometry.borrow();
-        let target = section_index.and_then(|section_index| {
-            let range = ranges.get(section_index)?;
-            let geom = geometry.get(section_index)?;
-            Some(if header {
-                geom.header_y
+        let target = self.place(index).and_then(|place| {
+            if header {
+                Some(self.geometry.borrow().get(place.section)?.header_y)
             } else {
-                let local = index as usize - range.start;
-                let row = local as u32 / self.current_columns.get().max(1);
-                geom.first_photo_y
-                    + f64::from(row) * f64::from(self.line_height())
-            })
+                Some(place.y)
+            }
         });
-        drop(geometry);
-        drop(ranges);
 
         let Some(target) = target else {
             return false;
@@ -2424,32 +2204,8 @@ impl SectionedFolderView {
     }
 
     fn photo_for_scroll_position(&self, scroll_y: f64) -> Option<PhotoObject> {
-        if self.is_wall() {
-            return self.wall_photo_for_y(scroll_y);
-        }
-        let columns = self.current_columns.get().max(1);
-        let row_height = f64::from(self.line_height());
-        let ranges = self.group_ranges.borrow();
-        let geometry = self.geometry.borrow();
-        for (range, geom) in ranges.iter().zip(geometry.iter()) {
-            if scroll_y >= geom.end_y || range.start == range.end {
-                continue;
-            }
-            let row = if scroll_y <= geom.first_photo_y {
-                0
-            } else {
-                ((scroll_y - geom.first_photo_y) / row_height)
-                    .floor()
-                    .max(0.0) as u32
-            };
-            let local = (row * columns).min(range.end.saturating_sub(range.start) as u32 - 1);
-            return self
-                .current_photos
-                .borrow()
-                .get(range.start + local as usize)
-                .cloned();
-        }
-        None
+        let index = self.with_layout(|layout| layout.photo_at(scroll_y))?;
+        self.current_photos.borrow().get(index).cloned()
     }
 
     /// Find the photo one Folder viewport page from the selected photo.
@@ -2462,46 +2218,9 @@ impl SectionedFolderView {
         if page <= 0.0 || direction == 0 {
             return None;
         }
-        let y = self.y_for_index(index)?;
-        let target_y = (y + f64::from(direction) * page).max(0.0);
-        if self.layout_mode.get() == PhotoLayout::Masonry {
-            let wall = self.wall_state.borrow();
-            let current_y = wall.layout.item(index as usize)?.y;
-            return wall
-                .layout
-                .items
-                .iter()
-                .filter(|item| {
-                    if direction < 0 {
-                        item.photo_index < index as usize && item.y <= current_y
-                    } else {
-                        item.photo_index > index as usize && item.y >= current_y
-                    }
-                })
-                .min_by(|left, right| {
-                    (left.y - target_y)
-                        .abs()
-                        .total_cmp(&(right.y - target_y).abs())
-                })
-                .map(|item| item.photo_index as u32)
-                .or_else(|| {
-                    if direction < 0 {
-                        Some(0)
-                    } else {
-                        Some(self.current_photos.borrow().len().saturating_sub(1) as u32)
-                    }
-                });
-        }
-        let target = self.photo_for_scroll_position(target_y);
-        let photos = self.current_photos.borrow();
-        target
-            .and_then(|target| {
-                photos
-                    .iter()
-                    .position(|photo| photo.id() == target.id())
-                    .map(|target| target as u32)
-            })
-            .or_else(|| (direction > 0).then(|| photos.len().saturating_sub(1) as u32))
+        let count = self.current_photos.borrow().len();
+        self.with_layout(|layout| layout.page_target(index as usize, direction, page, count))
+            .map(|index| index as u32)
     }
 
     fn viewport_center_photo(&self) -> Option<PhotoObject> {
@@ -2556,22 +2275,12 @@ impl SectionedFolderView {
             return false;
         };
         let adjustment = scrolled.vadjustment();
-        let Some(row_top) = self.y_for_index(index) else {
+        let Some(place) = self.place(index) else {
             return false;
         };
-        let row_height = if self.is_wall() {
-            self.wall_state
-                .borrow()
-                .layout
-                .item(index as usize)
-                .map(|item| f64::from(item.height))
-                .unwrap_or(0.0)
-        } else {
-            f64::from(self.line_height())
-        };
         viewport_intersects_row(
-            row_top,
-            row_height,
+            place.y,
+            place.height,
             adjustment.value(),
             adjustment.page_size(),
         ) && self.live_tiles.borrow().get(&index).is_some_and(|entry| {
@@ -3053,30 +2762,6 @@ mod section_lookup_tests {
     }
 
     #[test]
-    fn binary_visible_section_span_keeps_exact_boundary_semantics() {
-        let geometry = [
-            SectionedFolderGeometry {
-                header_y: 0.0,
-                first_photo_y: 70.0,
-                end_y: 370.0,
-            },
-            SectionedFolderGeometry {
-                header_y: 370.0,
-                first_photo_y: 440.0,
-                end_y: 740.0,
-            },
-            SectionedFolderGeometry {
-                header_y: 740.0,
-                first_photo_y: 810.0,
-                end_y: 1110.0,
-            },
-        ];
-        assert_eq!(visible_section_span(&geometry, 370.0, 740.0), 0..3);
-        assert_eq!(visible_section_span(&geometry, 371.0, 739.0), 1..2);
-        assert_eq!(visible_section_span(&geometry, 1200.0, 1300.0), 3..3);
-    }
-
-    #[test]
     fn sectioned_reveal_rejects_a_stale_viewport_that_cannot_reach_the_row() {
         assert!(!viewport_intersects_row(20_000.0, 100.0, 0.0, 0.0));
         assert!(!viewport_intersects_row(20_000.0, 100.0, 0.0, 700.0));
@@ -3143,7 +2828,7 @@ mod section_lookup_tests {
             .sectioned_folder
             .scroll_to_index_centered_now(3_500));
 
-        let section = gallery.sectioned_folder.section_index_for_photo(3_500).unwrap();
+        let section = gallery.sectioned_folder.place(3_500).unwrap().section;
         let range = gallery.sectioned_folder.group_ranges.borrow()[section].clone();
         let geom = gallery.sectioned_folder.geometry.borrow()[section].clone();
         let row_index = (3_500 - range.start) as u32 / gallery.current_columns.get().max(1);
@@ -3256,28 +2941,6 @@ mod section_lookup_tests {
             "the folder scroll kept keyboard focus where it was"
         );
         window.close();
-    }
-
-    #[test]
-    fn upper_edge_anchor_keeps_scroll_value_when_zoom_changes_rows() {
-        let ranges = [range(0, 4), range(4, 10)];
-        let geometry = [
-            SectionedFolderGeometry {
-                header_y: 0.0,
-                first_photo_y: SECTIONED_HEADER_HEIGHT,
-                end_y: 300.0,
-            },
-            SectionedFolderGeometry {
-                header_y: 300.0,
-                first_photo_y: 370.0,
-                end_y: 670.0,
-            },
-        ];
-        let (photo_index, offset) = upper_edge_anchor(&ranges, &geometry, 0.0, 0.0, 280.0).unwrap();
-        assert_eq!(photo_index, 0);
-        let zoomed_first_row_y = geometry[0].first_photo_y;
-        assert_eq!(zoomed_first_row_y - offset, 0.0);
-        assert!(upper_edge_anchor(&ranges, &geometry, 281.0, 0.0, 280.0).is_none());
     }
 
     /// Issue #104: on a fullscreen-sized surface the tile grid centers itself

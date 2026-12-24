@@ -13,6 +13,10 @@ use gtk4 as gtk;
 
 use crate::db::{Folder, Photo};
 use crate::photo_object::PhotoObject;
+use surface_layout::{
+    section_index_for_photo, vertical_navigation_target, visible_section_span, GridLayout, Place,
+    SurfaceLayout,
+};
 use viewport_restore::{Attempt, Every, Limits, Stop, Ticket, Viewport};
 
 static FIRST_VISIBLE_THUMBNAIL_TRACE_STARTED: AtomicBool = AtomicBool::new(false);
@@ -50,6 +54,7 @@ mod masonry_layout;
 mod metadata_index;
 pub(crate) mod motion;
 mod photo_wall_layout;
+mod surface_layout;
 pub(crate) mod viewport_restore;
 #[cfg(test)]
 #[path = "grid/photo_drag_tests.rs"]

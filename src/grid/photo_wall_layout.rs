@@ -417,7 +417,77 @@ impl PhotoWallLayout {
         visible
     }
 
-    pub fn masonry_vertical_neighbor(&self, photo_index: usize, direction: i32) -> Option<usize> {
+    pub fn is_masonry(&self) -> bool {
+        !self.masonry_columns.is_empty()
+    }
+
+    /// The first photo of the line at `y`; past the end, of the last line.
+    pub fn photo_at(&self, y: f64) -> Option<usize> {
+        if self.is_masonry() {
+            return self
+                .visible_row_indices(y, y + 1.0)
+                .first()
+                .map(|&row| &self.items[row])
+                .or_else(|| self.items.last())
+                .map(|item| item.photo_index);
+        }
+        let row = self
+            .rows
+            .partition_point(|row| row.y + row.block_height <= y);
+        let row = self.rows.get(row).or_else(|| self.rows.last())?;
+        Some(self.items.get(row.item_range.start)?.photo_index)
+    }
+
+    /// The photo above or below on screen.
+    pub fn vertical_neighbor(&self, photo_index: usize, direction: i32) -> Option<usize> {
+        if self.is_masonry() {
+            return self.masonry_vertical_neighbor(photo_index, direction);
+        }
+        let item = self.item(photo_index)?;
+        let row = if direction < 0 {
+            item.row.checked_sub(1)?
+        } else {
+            item.row + 1
+        };
+        let middle = |item: &PhotoWallItem| item.x + item.width * 0.5;
+        let row = self.rows.get(row)?;
+        self.items[row.item_range.clone()]
+            .iter()
+            .min_by(|a, b| {
+                (middle(a) - middle(item))
+                    .abs()
+                    .total_cmp(&(middle(b) - middle(item)).abs())
+            })
+            .map(|item| item.photo_index)
+    }
+
+    /// Masonry's columns run out of step, so a page goes to the photo nearest
+    /// `target_y` among those further on (or back) in order.
+    pub fn masonry_page_target(
+        &self,
+        photo_index: usize,
+        direction: i32,
+        target_y: f64,
+    ) -> Option<usize> {
+        let current_y = self.item(photo_index)?.y;
+        self.items
+            .iter()
+            .filter(|item| {
+                if direction < 0 {
+                    item.photo_index < photo_index && item.y <= current_y
+                } else {
+                    item.photo_index > photo_index && item.y >= current_y
+                }
+            })
+            .min_by(|left, right| {
+                (left.y - target_y)
+                    .abs()
+                    .total_cmp(&(right.y - target_y).abs())
+            })
+            .map(|item| item.photo_index)
+    }
+
+    fn masonry_vertical_neighbor(&self, photo_index: usize, direction: i32) -> Option<usize> {
         let item = self.item(photo_index)?;
         let column_index = self
             .masonry_column_x

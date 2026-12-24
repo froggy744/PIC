@@ -4304,3 +4304,57 @@ fn a_chosen_folder_lands_at_the_top_in_every_layout() {
     }
     window.close();
 }
+
+/// A scan can find a photo's real size after it is on screen. Layouts that
+/// follow a photo's shape must make room for it.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_photo_whose_size_is_found_late_gets_its_shape_in_both_walls() {
+    gtk::init().unwrap();
+    for layout in [PhotoLayout::PhotoWall, PhotoLayout::Masonry] {
+        let gallery = Rc::new(Gallery::new(
+            &[],
+            100,
+            |_| {},
+            |_, _, _| {},
+            |_, _, _, _| {},
+            |_, _| {},
+            |_| {},
+        ));
+        let photos = (1..=40)
+            .map(|id| crate::db::Photo {
+                width: Some(4000),
+                height: Some(4000),
+                id,
+                path: format!("/late-size/{id}.jpg"),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        gallery.replace(&photos);
+        gallery.set_layout(layout);
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&gallery.folder_sectioned_root)
+            .build();
+        gallery.attach_sectioned_folder_scroll(&scroll);
+        let window = gtk::Window::builder()
+            .default_width(900)
+            .default_height(600)
+            .child(&scroll)
+            .build();
+        window.present();
+        settle();
+        let shape = || {
+            let state = gallery.sectioned_folder.wall_state.borrow();
+            let item = state.layout.item(4).unwrap();
+            item.width / item.height
+        };
+        assert!((shape() - 1.0).abs() < 0.1, "{layout:?}: {}", shape());
+        let mut updated = photos[4].clone();
+        updated.width = Some(2000);
+        updated.height = Some(6000);
+        gallery.update_photo(&updated);
+        gallery.sectioned_folder.refresh();
+        assert!(shape() < 0.6, "{layout:?} kept the old shape: {}", shape());
+        window.close();
+    }
+}

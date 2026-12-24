@@ -21,7 +21,6 @@ struct FolderStreamCache {
 }
 
 /// Minimum height needed by the Folder section header's contents.
-const FOLDER_HEADER_HEIGHT: i32 = 70;
 
 fn make_folder_tile(
     tile_width: i32,
@@ -1235,63 +1234,29 @@ impl Gallery {
             return 0;
         }
 
-        let columns = self.current_columns.get().max(1) as usize;
-        let tile_height = self.tile_height.get().max(1);
-        let filename_visible = self.show_file_names.get();
-        let header_height = f64::from(FOLDER_HEADER_HEIGHT);
-        // History rows also carry the edit caption.
-        let photo_row_height = f64::from(
-            folder_line_height(tile_height, filename_visible)
-                + history_caption_height(photos_caption_lines(&self.current_photos)),
-        );
-        let smallest_row_height = header_height.min(photo_row_height).max(1.0);
+        let columns = self.current_columns.get();
+        let line_height = f64::from(self.sectioned_folder.line_height());
+        // The destination may not have been laid out yet.
+        let (sections, _) =
+            GridLayout::stack(&ranges, columns, line_height, SECTIONED_HEADER_HEIGHT);
+        let grid = SurfaceLayout::Grid(GridLayout {
+            ranges: &ranges,
+            sections: &sections,
+            columns,
+            line_height,
+        });
         let view_start = scroll_y.max(0.0);
-        let view_end = view_start + viewport_height.max(smallest_row_height);
         // Include one photo line on either side so a page jump paints the edge
         // rows too, without wasting decode work on several speculative screens.
-        let target_start = (view_start - photo_row_height).max(0.0);
-        let target_end = view_end + photo_row_height;
-
-        let mut y = 0.0_f64;
-        let mut indexes = Vec::<usize>::new();
-
-        for range in ranges.iter() {
-            let photo_count = range.end.saturating_sub(range.start);
-            let photo_rows = photo_count.div_ceil(columns);
-            let section_height = header_height + photo_rows as f64 * photo_row_height;
-            let section_end = y + section_height;
-
-            if section_end < target_start {
-                y = section_end;
-                continue;
-            }
-            if y > target_end {
-                break;
-            }
-
-            let photo_rows_y = y + header_height;
-            for row in 0..photo_rows {
-                let row_top = photo_rows_y + row as f64 * photo_row_height;
-                let row_bottom = row_top + photo_row_height;
-                if row_bottom < target_start {
-                    continue;
-                }
-                if row_top > target_end {
-                    break;
-                }
-
-                let start = range.start + row * columns;
-                let end = (start + columns).min(range.end).min(photos.len());
-                indexes.extend(start..end);
-                if indexes.len() >= budget {
-                    break;
-                }
-            }
-            if indexes.len() >= budget {
-                break;
-            }
-            y = section_end;
-        }
+        let mut indexes: Vec<usize> = grid
+            .visible(
+                (view_start - line_height).max(0.0),
+                view_start + viewport_height + line_height,
+            )
+            .into_iter()
+            .map(|photo| photo.index)
+            .collect();
+        indexes.truncate(budget);
 
         if indexes.is_empty() {
             return 0;

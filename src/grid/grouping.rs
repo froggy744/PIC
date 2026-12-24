@@ -180,10 +180,10 @@ impl Gallery {
     }
 
     fn index_for_scroll_position(&self, scroll_y: f64) -> usize {
-        if self.layout() == PhotoLayout::PhotoWall {
+        if self.using_virtual_photo_surface() {
             return self
                 .sectioned_folder
-                .wall_index_for_y(scroll_y)
+                .with_layout(|layout| layout.photo_at(scroll_y))
                 .unwrap_or(0);
         }
         // Grid item padding is 6px on each edge in window.rs. The top grid

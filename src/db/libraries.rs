@@ -286,25 +286,48 @@ pub fn update_library_details(id: &str, name: &str, description: &str) -> Result
 }
 
 /// Validate a library before publishing it as the process-wide active path.
-/// Workers launched after this call capture the new path; existing workers
-/// retain their explicit old path and cannot cross catalog boundaries.
 pub fn select_library(id: &str) -> Result<(LibraryEntry, Connection)> {
+    let (selected, connection) = open_registered_library(id)?;
+    activate_library(&selected)?;
+    Ok((selected, connection))
+}
+
+/// Open a registered library without making it the active one, so a caller
+/// can still turn back when its catalogue cannot be read.
+pub fn open_registered_library(id: &str) -> Result<(LibraryEntry, Connection)> {
+    let library = known_libraries()?
+        .into_iter()
+        .find(|library| library.id == id)
+        .context("library is no longer registered")?;
+    if !library.path.is_file() {
+        anyhow::bail!(
+            "library '{}' was not found at {}",
+            library.name,
+            library.path.display()
+        );
+    }
+    let connection = open(&library.path)?;
+    Ok((library, connection))
+}
+
+/// Publish `library` as the process-wide active one and remember it for the
+/// next start. Workers launched after this call capture the new path;
+/// existing workers retain their explicit old path and cannot cross catalog
+/// boundaries. On an error the previous library stays active.
+pub fn activate_library(library: &LibraryEntry) -> Result<()> {
     let _guard = registry_lock()?;
     let mut registry = load_or_create_registry()?;
-    let selected = registry
+    if !registry
         .libraries
         .iter()
-        .find(|library| library.id == id)
-        .cloned()
-        .context("library is no longer registered")?;
-    if !selected.path.is_file() {
-        anyhow::bail!("library is unavailable: {}", selected.path.display());
+        .any(|known| known.id == library.id)
+    {
+        anyhow::bail!("library is no longer registered");
     }
-    let connection = open(&selected.path)?;
-    registry.current = selected.id.clone();
+    registry.current = library.id.clone();
     save_registry(&registry)?;
-    set_active_database_path(selected.path.clone());
-    Ok((selected, connection))
+    set_active_database_path(library.path.clone());
+    Ok(())
 }
 
 pub fn backup_directory() -> Result<PathBuf> {

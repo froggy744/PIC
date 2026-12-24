@@ -313,6 +313,7 @@ pub(super) struct SwitchProbe {
     pub(super) switch: Rc<dyn Fn(&str) -> Result<(), String>>,
     pub(super) gallery: Rc<grid::Gallery>,
     pub(super) group_mode: Rc<std::cell::Cell<grid::GroupMode>>,
+    pub(super) filter: Rc<super::NavigationFilter>,
 }
 
 /// The real window switching A → B → A. Each library differs in the three
@@ -549,6 +550,163 @@ mod switch_tests {
         };
         assert_eq!(gallery_width(), expected, "C's size");
         assert_eq!(saved_size(&c.path), None, "C's missing size was saved");
+        window.close();
+    }
+
+    /// A library left in one of its albums reopens there, whatever albums
+    /// the library PIC started with has. A library that cannot be read
+    /// changes nothing: the open one stays open. Needs the same private
+    /// directories as the test above.
+    #[test]
+    #[ignore = "requires a GTK display and private XDG directories; see the module comment"]
+    fn a_library_switch_reopens_its_own_album_or_keeps_the_open_library() {
+        let data = private_directory("XDG_DATA_HOME");
+        private_directory("XDG_CACHE_HOME");
+        adw::init().unwrap();
+        let app = adw::Application::builder()
+            .application_id("io.pic.LibrarySwitchAlbumTest")
+            .build();
+        app.register(None::<&gio::Cancellable>).unwrap();
+
+        let root = data.join(format!("library-album-{}", std::process::id()));
+        let a = db::create_library(&root.join("a.db"), "A", "").unwrap();
+        let b = db::create_library(&root.join("b.db"), "B", "").unwrap();
+        let broken = db::create_library(&root.join("broken.db"), "Broken", "").unwrap();
+        let connection_a = db::open(&a.path).unwrap();
+        add_photos(&connection_a, &root.join("photos-a"));
+        let album = {
+            let connection = db::open(&b.path).unwrap();
+            add_photos(&connection, &root.join("photos-b"));
+            let album = db::create_album(&connection, "Only in B").unwrap().id;
+            super::super::record_session(
+                &connection,
+                super::super::SessionChange::View(crate::sidebar::SidebarFilter::Album(album)),
+            )
+            .unwrap();
+            album
+        };
+        {
+            // It opens, but its folder list cannot be read.
+            let connection = db::open(&broken.path).unwrap();
+            add_photos(&connection, &root.join("photos-broken"));
+            connection
+                .execute("UPDATE folders SET name = x'ff'", [])
+                .unwrap();
+        }
+        db::select_library(&a.id).unwrap();
+
+        let window = super::super::build(&app, connection_a);
+        window.present();
+        settle();
+        let probe = unsafe { window.data::<SwitchProbe>(SWITCH_PROBE).unwrap().as_ref() };
+
+        let mut wrong = Vec::new();
+        assert!((probe.switch)(&broken.id).is_err());
+        settle();
+        if db::active_database_path().unwrap() != a.path {
+            wrong.push("a failed switch left the other library active".to_owned());
+        }
+        assert_eq!(probe.filter.get(), crate::sidebar::SidebarFilter::All);
+        assert_eq!(probe.gallery.photo_objects().len(), 6);
+
+        (probe.switch)(&b.id).unwrap();
+        settle();
+        if probe.filter.get() != crate::sidebar::SidebarFilter::Album(album) {
+            wrong.push(format!("B opened on {:?}", probe.filter.get()));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        window.close();
+    }
+
+    fn widgets(widget: &gtk4::Widget) -> Vec<gtk4::Widget> {
+        let mut found = vec![widget.clone()];
+        let mut child = widget.first_child();
+        while let Some(widget) = child {
+            found.extend(widgets(&widget));
+            child = widget.next_sibling();
+        }
+        found
+    }
+
+    fn has_label(widget: &gtk4::Widget, text: &str) -> bool {
+        widgets(widget).iter().any(|child| {
+            child
+                .downcast_ref::<gtk4::Label>()
+                .is_some_and(|label| label.label() == text)
+        })
+    }
+
+    /// The date browser month All Photos was left on belongs to that
+    /// library: another one opens All Photos as a plain gallery. Needs the
+    /// same private directories as the tests above.
+    #[test]
+    #[ignore = "requires a GTK display and private XDG directories; see the module comment"]
+    fn a_library_switch_forgets_the_month_all_photos_was_left_on() {
+        let data = private_directory("XDG_DATA_HOME");
+        private_directory("XDG_CACHE_HOME");
+        adw::init().unwrap();
+        let app = adw::Application::builder()
+            .application_id("io.pic.LibrarySwitchMonthTest")
+            .build();
+        app.register(None::<&gio::Cancellable>).unwrap();
+
+        let root = data.join(format!("library-month-{}", std::process::id()));
+        let a = db::create_library(&root.join("a.db"), "A", "").unwrap();
+        let b = db::create_library(&root.join("b.db"), "B", "").unwrap();
+        let connection_a = db::open(&a.path).unwrap();
+        add_photos(&connection_a, &root.join("photos-a"));
+        add_photos(&db::open(&b.path).unwrap(), &root.join("photos-b"));
+        db::select_library(&a.id).unwrap();
+        let window = super::super::build(&app, connection_a);
+        window.set_default_size(1500, 900);
+        window.present();
+        settle();
+        let root = window.clone().upcast::<gtk4::Widget>();
+        let probe = unsafe { window.data::<SwitchProbe>(SWITCH_PROBE).unwrap().as_ref() };
+        let date_browser = widgets(&root)
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk4::ToggleButton>().ok())
+            .find(|toggle| {
+                toggle
+                    .tooltip_text()
+                    .is_some_and(|text| text.starts_with("Browse by date"))
+            })
+            .expect("the date browser button");
+        let open_row = |text: &str| {
+            widgets(&root)
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk4::ListBoxRow>().ok())
+                .find(|row| row.is_mapped() && has_label(row.upcast_ref(), text))
+                .unwrap_or_else(|| panic!("no sidebar row '{text}'"))
+                .activate();
+            settle();
+            settle();
+        };
+
+        date_browser.emit_clicked();
+        settle();
+        // The test photos have no capture date.
+        widgets(&root)
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk4::Button>().ok())
+            .find(|button| button.is_mapped() && has_label(button.upcast_ref(), "Unknown Date"))
+            .expect("the Unknown Date tile")
+            .emit_clicked();
+        settle();
+        open_row("Favourites");
+        open_row("All Photos");
+        assert!(
+            date_browser.is_active(),
+            "the same library comes back to it"
+        );
+
+        open_row("Favourites");
+        (probe.switch)(&b.id).unwrap();
+        settle();
+        open_row("Favourites");
+        open_row("All Photos");
+        assert!(!date_browser.is_active(), "B has no month to come back to");
+        assert_eq!(probe.gallery.photo_objects().len(), 6);
         window.close();
     }
 }

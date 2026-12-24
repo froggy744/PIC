@@ -476,14 +476,14 @@
         .flatten()
         .as_deref(),
     );
-    let initial_folder_order = folder_stream_order(&folders, folder_display_mode);
-    gallery.set_folder_catalog(&folders, &initial_folder_order);
+    let initial_folder_order = folder_stream_order(&startup.folders, folder_display_mode);
+    gallery.set_folder_catalog(&startup.folders, &initial_folder_order);
 
     let sidebar_started = Instant::now();
     let sidebar = sidebar::build(
-        &folders,
-        &albums,
-        sidebar_counts,
+        &startup.folders,
+        &startup.albums,
+        startup.counts,
         {
             let dismiss_drawer = dismiss_drawer.clone();
             let destination_click = destination_click.clone();

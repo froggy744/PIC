@@ -27,6 +27,7 @@ use workspace_session::{EditOrigin, ReturnRoute};
 use workspace_session_widgets::{Workspace, WorkspaceParts};
 mod date_browser;
 mod local_import;
+use local_import::ImportSource;
 mod photo_layout;
 #[cfg(target_os = "linux")]
 mod screenshot;
@@ -74,6 +75,8 @@ mod folder_watch;
 mod folder_watch_gio;
 mod front_mirrors;
 mod front_surface;
+mod library_opening;
+use library_opening::{LibraryCatalogue, OpenedLibrary};
 mod library_settings;
 mod session_state;
 mod viewer_return;

@@ -66,61 +66,31 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     }
     window.set_title(Some("PIC"));
     let connection = Rc::new(RefCell::new(connection));
-    let session = SessionState::load(&*connection.borrow());
-    window.set_default_size(session.window.width, session.window.height);
-    if session.window.maximized {
+    // Watch mounts before the library's roots are opened (local ones answered
+    // within a short wait, shares probed in the background): a drive mounted
+    // at any point of startup is seen.
+    install_mount_watch(&window);
+    // What the library brings with it, read as a library switch reads it.
+    let mut startup = LibraryCatalogue::read_or_default(&connection.borrow())
+        .open(&connection.borrow(), SessionEntry::Startup);
+    let startup_list = std::mem::take(&mut startup.list);
+    let initial_filter = startup.filter;
+    let startup_viewport = startup.viewport();
+    window.set_default_size(startup.session.window.width, startup.session.window.height);
+    if startup.session.window.maximized {
         window.maximize();
     }
-
-    // Opening clears the session-only filters (rating, metadata) before any
-    // query, exactly as a library switch does.
-    let library_settings = library_settings::LibrarySettings::open(&connection.borrow())
-        .unwrap_or_else(|error| {
-            eprintln!("Could not clear the metadata filters at startup: {error}");
-            library_settings::LibrarySettings::read(&connection.borrow())
-        });
-    let startup_catalog_started = Instant::now();
-    // Watch mounts before the first folder read, then open the library's
-    // roots (local ones answered within a short wait, shares probed in the
-    // background): a drive mounted at any point of startup is seen.
-    install_mount_watch(&window);
-    open_library_roots(&connection.borrow());
-    let folders = db::folders(&connection.borrow()).unwrap_or_default();
-    crate::source::replace_folder_availability(db::folder_reachability(&folders));
-    let startup_roots_version = crate::source::roots().version();
-    let folder_cache = Rc::new(RefCell::new(folders.clone()));
-    // The sidebar counts whole albums (never under a rating left saved by
-    // the last session; it is reset below).
-    let albums = AlbumList::sidebar_albums(&connection.borrow());
-    let sidebar_counts = db::sidebar_counts(&connection.borrow()).unwrap_or_default();
-    let initial_filter = if sidebar_counts.photos == 0 {
-        sidebar::SidebarFilter::Library
-    } else {
-        session.view(SessionEntry::Startup, &folders, &albums)
-    };
-    let saved_view_photo_id = session.view_anchor;
+    let folder_cache = Rc::new(RefCell::new(startup.folders.clone()));
     // "Activated" means the photo most recently opened in the viewer. Keep
     // that identity separate from ordinary selection and viewport scrolling.
-    let last_activated_photo_id = Rc::new(Cell::new(session.activated_photo));
-    let saved_view_scroll = session.gallery_scroll;
-    let saved_albums_scroll = session.albums_scroll;
-    crate::startup_trace::mark("startup_catalog_metadata", Some(startup_catalog_started));
-    // History keeps its own sort; every other view shares the Library one.
-    let sort = Rc::new(Cell::new(saved_sort(&connection.borrow(), initial_filter)));
-    // Rating filtering is session-only (LibrarySettings::open cleared the
+    let last_activated_photo_id = Rc::new(Cell::new(startup.session.activated_photo));
+    let sort = Rc::new(Cell::new(startup.sort));
+    // Rating filtering is session-only (opening the library cleared the
     // saved one). Starting PIC with a stale saved star filter is surprising
     // and can make rating shortcuts appear to throw the gallery around or
     // hide the photo immediately.
     let rating_filter = Rc::new(Cell::new(RatingFilter::All));
-    let group_mode = Rc::new(Cell::new(library_settings.group_mode));
-    let startup_photos_started = Instant::now();
-    // The same pipeline as a grid refresh (History in its own order).
-    let startup_list = photo_list(
-        &connection.borrow(),
-        &PhotoListRequest::for_view(&connection.borrow(), initial_filter, "", sort.get()),
-    )
-    .unwrap_or_default();
-    crate::startup_trace::mark("startup_photo_query", Some(startup_photos_started));
+    let group_mode = Rc::new(Cell::new(startup.settings.group_mode));
     let startup_pairing = (startup_list.pair_mode, startup_list.pair_folders);
     let startup_photos = Rc::new(startup_list.photos);
     crate::startup_trace::mark("database_photos_sorted", Some(build_started));
@@ -128,10 +98,10 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         eprintln!(
             "PIC_STARTUP stage=library_counts elapsed_ms={} duration_ms=0 photos={} displayed={} folders={} albums={} scan=disabled rss_mb={}",
             crate::startup_trace::elapsed_ms(),
-            sidebar_counts.photos,
+            startup.counts.photos,
             startup_photos.len(),
-            folders.len(),
-            albums.len(),
+            startup.folders.len(),
+            startup.albums.len(),
             crate::diagnostics::rss_mb()
         );
     }
@@ -406,7 +376,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             on_unavailable: availability_refresh_slot.clone(),
             refresh_filtered_gallery,
             rebuild_folder_watches: rebuild_folder_watches.clone(),
-            shown_version: Cell::new(startup_roots_version),
+            shown_version: Cell::new(startup.roots_version),
             reading: Cell::new(false),
             queued: Cell::new(None),
         });
@@ -516,7 +486,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         properties: Rc::downgrade(&properties),
     };
     properties.set_context(action_context.clone());
-    let saved_grid_thumbnail_size = library_settings.thumbnails.grid_size;
+    let saved_grid_thumbnail_size = startup.settings.thumbnails.grid_size;
     let grid_zoom_syncing = Rc::new(Cell::new(false));
     // The one writer of what the shared zoom slider shows (zoom_slider.rs).
     let zoom_slider = ZoomSliderWidgets::new(
@@ -744,7 +714,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // Corner style belongs to the whole application, not just thumbnails.
     // Balanced is the default; prior square-thumbnail settings migrate.
     crate::settings::CornerStyle::saved(&connection.borrow()).apply(&window);
-    library_settings::apply_to_gallery(&gallery, &library_settings);
+    library_settings::apply_to_gallery(&gallery, &startup.settings);
     gallery_for_actions.replace(Rc::downgrade(&gallery));
     apply_gallery_grouping(&gallery, filter.get(), sort.get(), group_mode.get(), true);
     crate::startup_trace::mark("gallery_configured", Some(build_started));
@@ -2468,13 +2438,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             .map_err(|error| error.to_string())
         }));
     }
-    main_stack.set_visible_child_name(if initial_filter == sidebar::SidebarFilter::Library {
-        "library"
-    } else if initial_filter == sidebar::SidebarFilter::Albums {
-        "albums"
-    } else {
-        "photos"
-    });
+    main_stack.set_visible_child_name(startup.page());
     // The gallery Properties panel reserves width through a right-hand split;
     // only the fullscreen viewer and its own inspector are overlays.
     let page_overlay = gtk::Overlay::new();
@@ -2762,7 +2726,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     properties_split.set_enable_hide_gesture(false);
     properties_split.set_min_sidebar_width(280.0);
     properties_split.set_max_sidebar_width(520.0);
-    properties_split.set_sidebar_width_fraction(session.properties_fraction);
+    properties_split.set_sidebar_width_fraction(startup.session.properties_fraction);
     properties_split.set_content(Some(&page_overlay));
 
     let properties_panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -5305,11 +5269,8 @@ fn start_photo_export_single(
                 &gallery,
                 &albums_home,
                 SavedViewport {
-                    filter: initial_filter,
                     activated_photo: last_activated_for_restore.get(),
-                    anchor_photo: saved_view_photo_id,
-                    gallery_scroll: saved_view_scroll,
-                    albums_scroll: saved_albums_scroll,
+                    ..startup_viewport
                 },
             );
             recovery_requested.set(true);
@@ -5553,42 +5514,6 @@ fn start_photo_export_single(
     let scan_job_for_import = scan_job.clone();
     let start_next_scan_for_import = start_next_scan.clone();
 
-    sd_import_slot.replace(Some({
-        let parent = parent.clone();
-        let connection = connection_for_import.clone();
-        let sidebar_refresh = sidebar_refresh_for_import.clone();
-        let scan_job = scan_job_for_import.clone();
-        let start_next_scan = start_next_scan_for_import.clone();
-        let operation_progress = operation_progress.clone();
-        Rc::new(move || {
-            let connection = connection.clone();
-            let sidebar_refresh = sidebar_refresh.clone();
-            let scan_job = scan_job.clone();
-            let start_next_scan = start_next_scan.clone();
-            let operation_progress = operation_progress.clone();
-            let imported: Rc<dyn Fn(String)> = Rc::new(move |root: String| {
-                if let Err(error) = local_import::queue_local_import(&connection, &scan_job, &root) {
-                    eprintln!("Could not register imported SD-card destination {root}: {error}");
-                    return;
-                }
-                sidebar_refresh();
-                start_next_scan();
-            });
-            crate::sd_import::present(&parent, imported, operation_progress);
-        })
-    }));
-
-    #[cfg(target_os = "linux")]
-    let scan_job_for_network = scan_job_for_import.clone();
-    #[cfg(target_os = "linux")]
-    let start_next_scan_for_network = start_next_scan_for_import.clone();
-    #[cfg(target_os = "linux")]
-    let connection_for_network = connection_for_import.clone();
-    #[cfg(target_os = "linux")]
-    let sidebar_refresh_for_network = sidebar_refresh_for_import.clone();
-    #[cfg(target_os = "linux")]
-    let parent_for_network = parent.clone();
-
     let queue_explicit_local_import: Rc<dyn Fn(String)> = {
         let connection = connection_for_import.clone();
         let sidebar_refresh = sidebar_refresh_for_import.clone();
@@ -5604,45 +5529,44 @@ fn start_photo_export_single(
             }
         })
     };
+    sd_import_slot.replace(Some({
+        let parent = parent.clone();
+        let connection = connection_for_import.clone();
+        let queue = queue_explicit_local_import.clone();
+        let operation_progress = operation_progress.clone();
+        Rc::new(move || {
+            let imported: Rc<dyn Fn(String)> = {
+                let (parent, connection, queue) = (parent.clone(), connection.clone(), queue.clone());
+                let activity = operation_progress.activity().clone();
+                Rc::new(move |root| {
+                    if !ImportSource::Card.import(&parent, &connection, root, queue.clone()) {
+                        // The copy shows preparation until its scan starts;
+                        // none does while the folder stays excluded.
+                        activity.set_preparing(false);
+                    }
+                })
+            };
+            crate::sd_import::present(&parent, imported, operation_progress.clone());
+        })
+    }));
+
+    #[cfg(target_os = "linux")]
+    let scan_job_for_network = scan_job_for_import.clone();
+    #[cfg(target_os = "linux")]
+    let start_next_scan_for_network = start_next_scan_for_import.clone();
+    #[cfg(target_os = "linux")]
+    let connection_for_network = connection_for_import.clone();
+    #[cfg(target_os = "linux")]
+    let sidebar_refresh_for_network = sidebar_refresh_for_import.clone();
+    #[cfg(target_os = "linux")]
+    let parent_for_network = parent.clone();
+
     let selected_local_folder: Rc<dyn Fn(String)> = {
         let connection = connection_for_import.clone();
         let parent = parent.clone();
         let queue = queue_explicit_local_import.clone();
-        Rc::new(move |root: String| {
-            let exclusions = match db::excluded_folders(&connection.borrow()) {
-                Ok(rules) => rules,
-                Err(error) => {
-                    eprintln!("Could not read excluded folders: {error}");
-                    return;
-                }
-            };
-            let blocked = exclusions.into_iter().filter(|excluded| {
-                db::path_is_excluded(&root, std::slice::from_ref(excluded))
-            }).collect::<Vec<_>>();
-            if blocked.is_empty() {
-                queue(root);
-                return;
-            }
-            let dialog = adw::AlertDialog::builder()
-                .heading("This folder is excluded")
-                .body("You previously chose Remove & Exclude. Restore this folder to the library and import its photos?")
-                .close_response("cancel")
-                .build();
-            dialog.add_response("cancel", "Keep Excluded");
-            dialog.add_response("restore", "Restore & Import");
-            dialog.set_response_appearance("restore", adw::ResponseAppearance::Suggested);
-            let connection_for_restore = connection.clone();
-            let queue_for_restore = queue.clone();
-            dialog.connect_response(Some("restore"), move |_, _| {
-                for excluded in &blocked {
-                    if let Err(error) = db::restore_excluded_folder(&connection_for_restore.borrow(), excluded) {
-                        eprintln!("Could not restore excluded folder {excluded}: {error}");
-                        return;
-                    }
-                }
-                queue_for_restore(root.clone());
-            });
-            dialog.present(Some(&parent));
+        Rc::new(move |root| {
+            ImportSource::Local.import(&parent, &connection, root, queue.clone());
         })
     };
     let choose_local_folder: Rc<dyn Fn()> = {
@@ -5668,15 +5592,20 @@ fn start_photo_export_single(
     import_folder_slot.replace(Some(choose_local_folder));
     // Only persisted unfinished jobs authorize continuation. A completed root,
     // sidebar selection, or a generic startup signal never requests discovery.
-    #[cfg(target_os="linux")]
-    match db::resumable_network_imports(&connection.borrow()) {
-        Ok(roots) if !roots.is_empty() => {
-            for root in roots { scan_job.borrow_mut().queue_import(root); }
+    let resume_network_imports: Rc<dyn Fn(Vec<String>)> = {
+        let scan_job = scan_job.clone();
+        let start_next_scan = start_next_scan.clone();
+        Rc::new(move |roots| {
+            if roots.is_empty() || !cfg!(target_os = "linux") {
+                return;
+            }
+            for root in roots {
+                scan_job.borrow_mut().queue_import(root);
+            }
             start_next_scan();
-        }
-        Ok(_) => {},
-        Err(error) => eprintln!("Could not recover unfinished network imports: {error}"),
-    }
+        })
+    };
+    resume_network_imports(std::mem::take(&mut startup.unfinished_imports));
     let getting_started = gio::SimpleAction::new("getting-started", None);
     {
         let show_setup = library_home.setup_action();
@@ -5731,41 +5660,8 @@ fn start_photo_export_single(
             let connection = connection_for_network.clone();
             let parent = parent_for_network.clone();
             let queue = queue_network_import.clone();
-            Rc::new(move |root: String| {
-                let rules = match db::excluded_folders(&connection.borrow()) {
-                    Ok(rules) => rules,
-                    Err(error) => {
-                        eprintln!("Could not read excluded folders: {error}");
-                        return;
-                    }
-                };
-                let blocked = rules.into_iter().filter(|excluded| {
-                    db::path_is_excluded(&root, std::slice::from_ref(excluded))
-                }).collect::<Vec<_>>();
-                if blocked.is_empty() {
-                    queue(root);
-                    return;
-                }
-                let dialog = adw::AlertDialog::builder()
-                    .heading("This network folder is excluded")
-                    .body("You previously chose Remove & Exclude. Restore this folder and import its photos?")
-                    .close_response("cancel")
-                    .build();
-                dialog.add_response("cancel", "Keep Excluded");
-                dialog.add_response("restore", "Restore & Import");
-                dialog.set_response_appearance("restore", adw::ResponseAppearance::Suggested);
-                let connection_for_restore = connection.clone();
-                let queue_for_restore = queue.clone();
-                dialog.connect_response(Some("restore"), move |_, _| {
-                    for excluded in &blocked {
-                        if let Err(error) = db::restore_excluded_folder(&connection_for_restore.borrow(), excluded) {
-                            eprintln!("Could not restore excluded folder {excluded}: {error}");
-                            return;
-                        }
-                    }
-                    queue_for_restore(root.clone());
-                });
-                dialog.present(Some(&parent));
+            Rc::new(move |root| {
+                ImportSource::Network.import(&parent, &connection, root, queue.clone());
             })
         };
         let parent_for_network=parent_for_network.clone();
@@ -5903,23 +5799,20 @@ fn start_photo_export_single(
         let refresh_status_spinner = refresh_status_spinner.clone();
         let settings_window = settings_window_for_switch.clone();
         let metadata_panel_for_switch = Rc::downgrade(&metadata_panel);
-        let start_next_scan = start_next_scan.clone();
+        let resume_network_imports = resume_network_imports.clone();
+        let date_browser_resume = date_browser_resume.clone();
         let albums_home = albums_home.clone();
         let gallery_surface: gtk::Widget = gallery_scroll_stack.clone().upcast();
         Rc::new(move |id: &str| -> Result<(), String> {
             let switch_started = Instant::now();
-            let target = db::known_libraries()
-                .map_err(|error| format!("{error:#}"))?
-                .into_iter()
-                .find(|library| library.id == id)
-                .ok_or_else(|| "Library is no longer registered".to_owned())?;
-            if !target.path.is_file() {
-                return Err(format!(
-                    "Library '{}' was not found at {}",
-                    target.name,
-                    target.path.display()
-                ));
-            }
+            // Everything that can fail comes first, and leaves the open
+            // library as it is.
+            let (library, new_connection) = db::open_registered_library(id)
+                .map_err(|error| format!("{error:#}"))?;
+            crate::startup_trace::mark("switch_database_open", Some(switch_started));
+            let catalogue = LibraryCatalogue::read(&new_connection)?;
+            db::activate_library(&library).map_err(|error| format!("{error:#}"))?;
+
             // The outgoing library keeps its view and viewport, as on close.
             if let Err(error) = record_session(
                 &*connection.borrow(),
@@ -5927,7 +5820,6 @@ fn start_photo_export_single(
             ) {
                 eprintln!("Could not save the session before switching library: {error}");
             }
-
             let stopped = scan_job.borrow_mut().leave_library();
             local_import::pause_network_imports(&connection.borrow(), &stopped);
             nav_fade_cancel();
@@ -5939,55 +5831,35 @@ fn start_photo_export_single(
             lightbox.close();
             compare_for_switch.end();
 
-            let (library, new_connection) = db::select_library(id)
-                .map_err(|error| format!("{error:#}"))?;
             operation_progress.show_library(&new_connection);
             crate::edit::overlay_store::copy_library_overlays_in_background(library.path.clone());
-            crate::startup_trace::mark("switch_database_open", Some(switch_started));
-            // Clears the session-only filters (rating, metadata) as startup does.
-            let new_settings = library_settings::LibrarySettings::open(&new_connection)?;
-            // The new library's roots replace the old ones; answers still
-            // coming for the old library are dropped.
-            open_library_roots(&new_connection);
-            let folders = db::folders(&new_connection).map_err(|error| error.to_string())?;
-            let switch_roots_version = crate::source::roots().version();
-            let counts = db::sidebar_counts(&new_connection).unwrap_or_default();
-            let new_session = SessionState::load(&new_connection);
-            let new_filter = if counts.photos == 0 {
-                sidebar::SidebarFilter::Library
-            } else {
-                new_session.view(SessionEntry::LibrarySwitch, &folders, &albums)
-            };
-            let new_sort = saved_sort(&new_connection, new_filter);
+            let opened = catalogue.open(&new_connection, SessionEntry::LibrarySwitch);
+            let page = opened.page();
+            let saved = opened.viewport();
+            let OpenedLibrary {
+                settings: new_settings,
+                session: new_session,
+                folders,
+                roots_version,
+                counts,
+                filter: new_filter,
+                sort: new_sort,
+                list,
+                unfinished_imports,
+                // The album list counts them again below, after the swap.
+                albums: _,
+            } = opened;
             let new_group = new_settings.group_mode;
-            let switch_photos_started = Instant::now();
-            // The new library opens unfiltered by rating (opening reset the
-            // setting), so its list must not use a stale saved one.
-            let switch_scope = db::BrowseScope {
-                rating: RatingFilter::All,
-                ..browse_scope(&new_connection, new_filter, "")
-            };
-            // The grid refresh's pipeline (Albums and Library list nothing).
-            let switch_list = photo_list(
-                &new_connection,
-                &PhotoListRequest {
-                    filter: new_filter,
-                    scope: switch_scope,
-                    sort: new_sort,
-                    favorites_only: false,
-                },
-            )
-            .unwrap_or_default();
-            crate::startup_trace::mark("switch_photo_query", Some(switch_photos_started));
 
             exit_date_browser();
+            // The month to come back to is one of the old library's.
+            date_browser_resume.replace(None);
             // No refresh started for the old library may land on the new one.
             invalidate_pending_grid_navigation();
             connection.replace(new_connection);
             settings_window.menu_controls.reload(&connection.borrow());
             folder_cache.replace(folders.clone());
-            crate::source::replace_folder_availability(db::folder_reachability(&folders));
-            availability_view_shown(switch_roots_version);
+            availability_view_shown(roots_version);
             info.clear_photo();
             filter.set(new_filter);
             date_browser_button.set_visible(new_filter == sidebar::SidebarFilter::All);
@@ -6031,7 +5903,7 @@ fn start_photo_export_single(
                 }
             }
             apply_gallery_grouping(&gallery, new_filter, new_sort, new_group, true);
-            show_photo_list_now(&gallery, switch_list);
+            show_photo_list_now(&gallery, list);
             if let Some(sidebar) = sidebar_slot.borrow().as_ref() {
                 sidebar::refresh(sidebar, &folders, counts, on_unavailable.clone());
                 sidebar::set_library_name(sidebar, Some(&library.name));
@@ -6048,32 +5920,14 @@ fn start_photo_export_single(
             // home are counted for the new one.
             album_list.changed(AlbumChange::LibraryOpened);
             library_home.reload(library.path.clone());
-            main_stack.set_visible_child_name(if new_filter == sidebar::SidebarFilter::Library {
-                "library"
-            } else if new_filter == sidebar::SidebarFilter::Albums {
-                "albums"
-            } else {
-                "photos"
-            });
+            main_stack.set_visible_child_name(page);
             theme_engine.reload_from_connection();
             rebuild_folder_watches();
             window.set_title(Some(&format!("PIC — {}", library.name)));
             settings_window.reset();
-            #[cfg(target_os="linux")]
-            {
-                let roots=db::resumable_network_imports(&connection.borrow()).map_err(|error|error.to_string())?;
-                for root in roots {scan_job.borrow_mut().queue_import(root);}
-                start_next_scan();
-            }
+            resume_network_imports(unfinished_imports);
             // Come back to where this library was left, as startup does, once
             // its gallery is built; any navigation before then wins.
-            let saved = SavedViewport {
-                filter: new_filter,
-                activated_photo: new_session.activated_photo,
-                anchor_photo: new_session.view_anchor,
-                gallery_scroll: new_session.gallery_scroll,
-                albums_scroll: new_session.albums_scroll,
-            };
             let generation = REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
             let gallery_for_restore = gallery.clone();
             let albums_home = albums_home.clone();
@@ -6103,6 +5957,7 @@ fn start_photo_export_single(
                     .expect("library switch installed"),
                 gallery: gallery.clone(),
                 group_mode: group_mode.clone(),
+                filter: filter.clone(),
             },
         );
     }

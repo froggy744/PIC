@@ -299,6 +299,15 @@ pub fn raw_jpeg_pair_folder_ids(connection: &Connection) -> Result<HashSet<i64>>
 }
 
 pub fn folders(connection: &Connection) -> Result<Vec<Folder>> {
+    let mut folders = folder_rows(connection)?;
+    refresh_folder_availability(&mut folders);
+    Ok(folders)
+}
+
+/// The folder list as catalogued, every folder marked available: for a
+/// library whose roots are not opened yet. [`refresh_folder_availability`]
+/// completes it.
+pub fn folder_rows(connection: &Connection) -> Result<Vec<Folder>> {
     // Read the folder rows and direct counts in one pass. The old query ran a
     // recursive descendant CTE once per folder, which became very expensive on
     // large trees and could block the GTK thread for seconds when Settings or
@@ -404,6 +413,11 @@ pub fn folders(connection: &Connection) -> Result<Vec<Folder>> {
             folder.name = folder_name(&folder.path);
         }
     }
+    Ok(folders)
+}
+
+/// Read each folder's availability from root availability (`source::roots`).
+pub fn refresh_folder_availability(folders: &mut [Folder]) {
     let trace_startup = std::env::var_os("PIC_STARTUP_TRACE").is_some();
     let availability_started = std::time::Instant::now();
     let mut root_checks = 0usize;
@@ -413,7 +427,7 @@ pub fn folders(connection: &Connection) -> Result<Vec<Folder>> {
     // which probes off the GTK thread. Nothing here touches the filesystem
     // or publishes global state.
     let roots = crate::source::roots();
-    let availability = folder_availability_by_id(&folders, |path| {
+    let availability = folder_availability_by_id(folders, |path| {
         root_checks += 1;
         let check_started = trace_startup.then(std::time::Instant::now);
         let available = roots.reachable(path);
@@ -429,10 +443,9 @@ pub fn folders(connection: &Connection) -> Result<Vec<Folder>> {
             availability_started.elapsed().as_micros(),
         );
     }
-    for folder in &mut folders {
+    for folder in folders.iter_mut() {
         folder.available = availability.get(&folder.id).copied().unwrap_or(true);
     }
-    Ok(folders)
 }
 
 /// Every imported root, nested ones included: the roots whose availability

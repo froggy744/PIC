@@ -1,5 +1,11 @@
-/// Durable state belongs to the catalog, so quitting PIC cannot lose queued
-/// imports or metadata work. No function in this file accesses a source file.
+// **Network import job**: how far the import of each network share is. This
+// file is the only one that reads or writes the job's tables. A job is queued,
+// running, waiting (it continues when PIC reopens), paused (only the user
+// continues it) or complete.
+//
+// Durable state belongs to the catalog, so quitting PIC cannot lose queued
+// imports or metadata work. No function in this file accesses a source file.
+
 #[derive(Debug, Clone, Copy)]
 pub struct NetworkJob {
     pub generation: i64,
@@ -81,6 +87,54 @@ pub fn suspend_network_import(connection: &Connection, root: &str) -> Result<()>
     Ok(())
 }
 
+/// Everything the job had to do is done. A pause that came first stands.
+pub fn complete_network_import(connection: &Connection, root: &str) -> Result<()> {
+    connection.execute(
+        "UPDATE network_import_jobs SET status='complete' WHERE root=?1 AND status!='paused'",
+        [root],
+    )?;
+    Ok(())
+}
+
+/// What a job has done so far.
+pub struct NetworkImportProgress {
+    /// Photos new to the library.
+    pub added: usize,
+    /// Photos listed.
+    pub found: usize,
+    pub metadata_ready: i64,
+    pub previews_ready: i64,
+}
+
+pub fn network_import_progress(
+    connection: &Connection,
+    root: &str,
+    generation: i64,
+) -> Result<NetworkImportProgress> {
+    let added = connection.query_row(
+        "SELECT added FROM network_import_jobs WHERE root=?1",
+        [root],
+        |row| row.get(0),
+    )?;
+    let found = connection.query_row(
+        "SELECT COUNT(*) FROM network_import_seen WHERE root=?1 AND kind='photo'",
+        [root],
+        |row| row.get(0),
+    )?;
+    let (metadata_ready, previews_ready) = connection.query_row(
+        "SELECT COALESCE(SUM(w.metadata_state='ready'),0),COALESCE(SUM(w.thumbnail_state='ready'),0)
+         FROM network_photo_work w JOIN network_import_seen s ON s.root=w.root AND s.path=w.path WHERE w.root=?1 AND w.generation=?2",
+        params![root, generation],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(NetworkImportProgress {
+        added,
+        found,
+        metadata_ready,
+        previews_ready,
+    })
+}
+
 pub fn start_network_job(connection: &Connection, root: &str, resume: bool) -> Result<NetworkJob> {
     let transaction = write(connection)?;
     let previous: Option<(i64, String)> = transaction
@@ -151,6 +205,91 @@ pub fn next_network_directory(
         "SELECT path,parent FROM network_import_dirs WHERE root=?1 AND state='pending' ORDER BY rowid LIMIT 1",
         [root], |row| Ok((row.get(0)?, row.get(1)?)),
     ).optional()?)
+}
+
+/// A folder is listed: its place in the job is a checkpoint, and its RAW+JPEG
+/// pairs are counted.
+pub fn finish_network_directory(
+    connection: &Connection,
+    root: &str,
+    path: &str,
+    failed: bool,
+) -> Result<()> {
+    connection.execute(
+        "UPDATE network_import_dirs SET state=?3 WHERE root=?1 AND path=?2",
+        params![root, path, if failed { "failed" } else { "done" }],
+    )?;
+    connection.execute(
+        "UPDATE folders SET raw_jpeg_pair_count=(SELECT COUNT(*) FROM network_import_pairs
+         WHERE root=?1 AND folder=?2 AND raw=1 AND jpeg=1) WHERE path=?2",
+        params![root, path],
+    )?;
+    Ok(())
+}
+
+/// Leave an excluded folder out of the job.
+pub fn skip_network_directory(connection: &Connection, root: &str, path: &str) -> Result<()> {
+    connection.execute(
+        "UPDATE network_import_dirs SET state='done' WHERE root=?1 AND path=?2",
+        params![root, path],
+    )?;
+    Ok(())
+}
+
+/// Whether every folder of the job was listed.
+pub fn network_directories_done(connection: &Connection, root: &str) -> Result<bool> {
+    Ok(connection.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM network_import_dirs WHERE root=?1 AND state!='done')",
+        [root],
+        |row| row.get(0),
+    )?)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkListed {
+    Photo,
+    Folder,
+}
+
+/// What the job listed at `path`, if anything.
+pub fn network_listed(
+    connection: &Connection,
+    root: &str,
+    path: &str,
+) -> Result<Option<NetworkListed>> {
+    let photo: Option<bool> = connection
+        .prepare_cached("SELECT kind='photo' FROM network_import_seen WHERE root=?1 AND path=?2")?
+        .query_row(params![root, path], |row| row.get(0))
+        .optional()?;
+    Ok(photo.map(|photo| match photo {
+        true => NetworkListed::Photo,
+        false => NetworkListed::Folder,
+    }))
+}
+
+/// Note one half of a possible RAW+JPEG pair in `folder`.
+pub fn catalog_network_pair_half(
+    connection: &Connection,
+    root: &str,
+    folder: &str,
+    stem: &str,
+    raw: bool,
+) -> Result<()> {
+    connection.execute(
+        "INSERT INTO network_import_pairs(root,folder,stem,raw,jpeg) VALUES (?1,?2,?3,?4,?5)
+         ON CONFLICT(root,folder,stem) DO UPDATE SET raw=MAX(raw,?4),jpeg=MAX(jpeg,?5)",
+        params![root, folder, stem, raw, !raw],
+    )?;
+    Ok(())
+}
+
+/// Drop what is still to be read of a photo that is gone.
+pub fn forget_network_work(connection: &Connection, photo_id: i64) -> Result<()> {
+    connection.execute(
+        "DELETE FROM network_photo_work WHERE path = (SELECT path FROM photos WHERE id = ?1)",
+        [photo_id],
+    )?;
+    Ok(())
 }
 
 pub fn catalog_network_directory(

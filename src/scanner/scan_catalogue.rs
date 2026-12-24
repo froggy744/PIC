@@ -156,8 +156,6 @@ pub(super) use network::NetworkCatalogue;
 mod network {
     use std::path::PathBuf;
 
-    use rusqlite::params;
-
     use super::super::intake::pair_half;
     use super::super::missing_photos;
     use super::super::progressive::{Enriched, Record};
@@ -189,22 +187,7 @@ mod network {
             started: i64,
             events: Option<&'a Sender<ScanEvent>>,
         ) -> Result<Self> {
-            let imported = connection.query_row(
-                "SELECT added FROM network_import_jobs WHERE root=?1",
-                [root],
-                |row| row.get(0),
-            )?;
-            let found = connection.query_row(
-                "SELECT COUNT(*) FROM network_import_seen WHERE root=?1 AND kind='photo'",
-                [root],
-                |row| row.get(0),
-            )?;
-            let (metadata_ready, previews_ready) = connection.query_row(
-                "SELECT COALESCE(SUM(w.metadata_state='ready'),0),COALESCE(SUM(w.thumbnail_state='ready'),0)
-                 FROM network_photo_work w JOIN network_import_seen s ON s.root=w.root AND s.path=w.path WHERE w.root=?1 AND w.generation=?2",
-                params![root, generation],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
+            let progress = db::network_import_progress(connection, root, generation)?;
             Ok(Self {
                 connection,
                 root,
@@ -213,10 +196,10 @@ mod network {
                 events,
                 batch: Vec::new(),
                 counts: RunningCounts::new(connection)?,
-                imported,
-                found,
-                metadata_ready,
-                previews_ready,
+                imported: progress.added,
+                found: progress.found,
+                metadata_ready: progress.metadata_ready,
+                previews_ready: progress.previews_ready,
             })
         }
 
@@ -246,11 +229,7 @@ mod network {
         pub fn folder_ended(&mut self, path: &str, failed: bool) -> Result<()> {
             self.flush()?;
             let transaction = db::write(self.connection)?;
-            transaction.execute(
-                "UPDATE network_import_dirs SET state=?3 WHERE root=?1 AND path=?2",
-                params![self.root, path, if failed { "failed" } else { "done" }],
-            )?;
-            transaction.execute("UPDATE folders SET raw_jpeg_pair_count=(SELECT COUNT(*) FROM network_import_pairs WHERE root=?1 AND folder=?2 AND raw=1 AND jpeg=1) WHERE path=?2",params![self.root,path])?;
+            db::finish_network_directory(&transaction, self.root, path, failed)?;
             transaction.commit()?;
             Ok(())
         }
@@ -310,11 +289,7 @@ mod network {
                     }
                     continue;
                 }
-                let seen: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM network_import_seen WHERE root=?1 AND path=?2)",
-                    params![self.root, record.path],
-                    |row| row.get(0),
-                )?;
+                let seen = db::network_listed(&transaction, self.root, &record.path)?.is_some();
                 let folder_id = transaction.query_row(
                     "SELECT id FROM folders WHERE path=?1",
                     [&folder],
@@ -353,8 +328,13 @@ mod network {
                     });
                 }
                 if let Some(half) = pair_half(Path::new(&record.name)) {
-                    transaction.execute("INSERT INTO network_import_pairs(root,folder,stem,raw,jpeg) VALUES (?1,?2,?3,?4,?5)
-                ON CONFLICT(root,folder,stem) DO UPDATE SET raw=MAX(raw,?4),jpeg=MAX(jpeg,?5)",params![self.root,folder,half.stem,half.raw,!half.raw])?;
+                    db::catalog_network_pair_half(
+                        &transaction,
+                        self.root,
+                        &folder,
+                        &half.stem,
+                        half.raw,
+                    )?;
                 }
             }
             transaction.commit()?;

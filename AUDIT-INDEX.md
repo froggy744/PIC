@@ -318,7 +318,7 @@
 | `libraries.rs` | 738 | Multi-library registry, create/open/backup (`automatic_backup_if_due`). |
 | `tests.rs` | 1423 | DB test helpers + tests. |
 | `folder_scope.rs` | 50 | **Folder scope** (candidate 129): `path_is_inside` / `inside_sql`, the one exact rule for a path inside a folder. |
-| `network_import.rs` | 506 | Network import job state (resumable, pause, catalog). |
+| `network_import.rs` | 680 | **Network import job** (candidate 135): the only reader and writer of the `network_import_*` and `network_photo_work` tables: states, progress, folders listed and to do, pairs, work queue. |
 | `database_snapshot.rs` | 155 | **Database snapshot** (candidate 133): `take(source, destination)`, the one copy behind manual and automatic backups and restoring; used by `libraries.rs`. |
 | `scan_memory.rs` | 150 | **Scan memory** (candidate 134): storage and newest photo per folder (table `folder_scan_memory`, removed with the folder); used by `scanner.rs` and `scanner/missing_photos.rs`. |
 | `library_arrival.rs` | 250 | **Library arrival** (candidate 131): `LibraryArrival::{Create, Open, Restore}.bring_in()`, the one way a library comes into PIC; used by `settings/database.rs` and `src/library_recovery.rs` (the recovery window at startup). |

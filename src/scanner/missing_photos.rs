@@ -430,10 +430,7 @@ fn give_up_path(connection: &Connection, id: i64, path: &str) -> Result<bool> {
          WHERE id = ?1",
         params![id, hidden_path(id, path)],
     )?;
-    connection.execute(
-        "DELETE FROM network_photo_work WHERE path = (SELECT path FROM photos WHERE id = ?1)",
-        [id],
-    )?;
+    db::forget_network_work(connection, id)?;
     Ok(true)
 }
 

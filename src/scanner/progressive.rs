@@ -5,7 +5,7 @@ use super::scan_catalogue::{self, NetworkCatalogue};
 use super::{send, ScanControl, ScanEvent, Scanned};
 use crate::{db, thumbnail};
 use anyhow::Result;
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
@@ -211,10 +211,7 @@ fn discover(
     let excluded = db::excluded_folders(&connection)?;
     while let Some((path, parent)) = db::next_network_directory(&connection, root)? {
         if db::path_is_excluded(&path, &excluded) {
-            connection.execute(
-                "UPDATE network_import_dirs SET state='done' WHERE root=?1 AND path=?2",
-                params![root, path],
-            )?;
+            db::skip_network_directory(&connection, root, &path)?;
             continue;
         }
         if !send_bounded(
@@ -633,11 +630,7 @@ fn run_with_source(
         scanned.stopped = true;
         return Ok(());
     }
-    let incomplete: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM network_import_dirs WHERE root=?1 AND state!='done')",
-        [root],
-        |row| row.get(0),
-    )?;
+    let incomplete = !db::network_directories_done(&connection, root)?;
     let available = source.available(root);
     if control.is_cancelled() {
         if !control.should_resume() {
@@ -650,19 +643,13 @@ fn run_with_source(
         let settled = reconcile(&connection, root, folder_id, newest_before, events, control)?;
         scanned.failed += usize::from(!settled);
     }
-    connection.execute(
-        "UPDATE network_import_jobs SET status=?2 WHERE root=?1 AND status!='paused'",
-        params![
-            root,
-            if control.is_cancelled() && !control.should_resume() {
-                "paused"
-            } else if incomplete || !available || suspended || control.should_resume() {
-                "waiting"
-            } else {
-                "complete"
-            }
-        ],
-    )?;
+    if control.is_cancelled() && !control.should_resume() {
+        db::pause_network_import(&connection, root)?;
+    } else if incomplete || !available || suspended || control.should_resume() {
+        db::suspend_network_import(&connection, root)?;
+    } else {
+        db::complete_network_import(&connection, root)?;
+    }
     if control.is_cancelled() {
         if !control.should_resume() {
             db::pause_network_import(&connection, root)?;
@@ -690,21 +677,16 @@ fn reconcile(
     control: &ScanControl,
 ) -> Result<bool> {
     // Seen paths live in SQLite rather than retaining the full tree in Rust.
-    let listed = |path: &str, kind: &str| -> Result<bool> {
-        Ok(connection
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM network_import_seen
-                 WHERE root = ?1 AND path = ?2 AND kind = ?3)",
-            )?
-            .query_row(params![root, path, kind], |row| row.get(0))?)
+    let listed = |path: &str, kind: db::NetworkListed| -> Result<bool> {
+        Ok(db::network_listed(connection, root, path)? == Some(kind))
     };
     let outcome = super::missing_photos::reconcile(
         connection,
         &super::missing_photos::Listing {
             root_id: folder_id,
             newest_before,
-            photo_listed: &|path| listed(path, "photo"),
-            folder_listed: &|path| listed(path, "folder"),
+            photo_listed: &|path| listed(path, db::NetworkListed::Photo),
+            folder_listed: &|path| listed(path, db::NetworkListed::Folder),
             // The catalogue has a row for every listed photo by now.
             new_files: Vec::new(),
             unread: &[],

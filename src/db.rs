@@ -404,6 +404,8 @@ pub use browse_scope::{BrowseScope, BrowseSnapshot, Destination, HistoryKind, Ra
 pub mod files_choice;
 pub use files_choice::FilesChoice;
 pub mod filters;
+pub mod library_arrival;
+pub use library_arrival::LibraryArrival;
 pub mod library_stats;
 pub mod metadata;
 pub mod metadata_csv;

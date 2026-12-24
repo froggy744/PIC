@@ -8,6 +8,7 @@ use libadwaita::prelude::*;
 use rusqlite::Connection;
 
 use super::{DatabaseManagement, LibraryMaintenance};
+use crate::db::library_arrival::{name_of, LibraryArrival};
 
 /// Settings > Maintenance: the shared thumbnail cache, overlay copies, and
 /// clearing the open library. Moved out of the Libraries page by Settings
@@ -302,38 +303,56 @@ pub(super) fn add_existing_dialog(
         .filters(&filters)
         .modal(true)
         .build();
-    let parent_for_result = parent.clone();
-    chooser.open(Some(parent), None::<&gio::Cancellable>, move |result| {
-        let Ok(file) = result else {
-            return;
-        };
-        let Some(path) = file.path() else {
-            return;
-        };
-        let display_name = file_stem(&path);
-        let library = crate::db::known_libraries().and_then(|libraries| {
-            libraries
-                .into_iter()
-                .find(|library| library.path == path)
-                .map(Ok)
-                .unwrap_or_else(|| crate::db::add_existing_library(&path, &display_name, ""))
-        });
-        match library.and_then(|library| {
-            (management.switch_library)(&library.id).map_err(anyhow::Error::msg)?;
-            Ok(library)
-        }) {
-            Ok(library) => {
-                status.set_text(&format!("Opened {}.", library.name));
+    let parent = parent.downgrade();
+    chooser.open(
+        parent.upgrade().as_ref(),
+        None::<&gio::Cancellable>,
+        move |result| {
+            if let Some(path) = result.ok().and_then(|file| file.path()) {
+                bring_in(
+                    &parent,
+                    LibraryArrival::Open(path),
+                    "Opening the library…",
+                    "Could not open library",
+                    status,
+                    refresh,
+                    management,
+                );
+            }
+        },
+    );
+}
+
+/// Bring a library in on a worker and open it. Opening closes Settings and
+/// names the library in the main window's title; only a failure is said here.
+fn bring_in(
+    parent: &glib::WeakRef<adw::Window>,
+    request: LibraryArrival,
+    working: &str,
+    failed: &'static str,
+    status: gtk::Label,
+    refresh: Rc<dyn Fn()>,
+    management: DatabaseManagement,
+) {
+    status.set_text(working);
+    let parent = parent.clone();
+    crate::background_job::run(
+        move || request.bring_in(),
+        move |result| {
+            let opened = result.and_then(|library| {
+                (management.switch_library)(&library.id).map_err(|error| {
+                    format!(
+                        "{} is in the library list, but could not be opened: {error}",
+                        library.name
+                    )
+                })
+            });
+            if let Err(error) = opened {
+                show_save_failed(&parent, &status, failed, &error);
                 refresh();
             }
-            Err(error) => show_library_error(
-                &parent_for_result,
-                &status,
-                "Could not open library",
-                &format!("{error:#}"),
-            ),
-        }
-    });
+        },
+    );
 }
 
 /// Save a snapshot of `library` to a chosen file on a worker thread.
@@ -349,7 +368,7 @@ pub(super) fn backup_dialog(
         .accept_label("Back up")
         .initial_name(&format!(
             "{}-backup-{}.db",
-            file_stem(&library.path),
+            name_of(&library.path),
             chrono::Local::now().format("%Y-%m-%d-%H%M%S")
         ))
         .modal(true)
@@ -451,7 +470,7 @@ pub(super) fn export_metadata_dialog(
 ) {
     let name = format!(
         "{}-metadata-{}.csv",
-        file_stem(&library.path),
+        name_of(&library.path),
         chrono::Local::now().format("%Y-%m-%d")
     );
     let weak_parent = parent.downgrade();
@@ -583,44 +602,32 @@ pub(super) fn show_default_database_files(
             labels.append(&full_path);
             row.append(&labels);
 
-            let open = gtk::Button::with_label("Open");
+            // A backup stays a backup: PIC opens a restored copy of it.
+            let is_backup = crate::db::library_arrival::is_pic_backup(&path);
+            let open = gtk::Button::with_label(if is_backup { "Restore" } else { "Open" });
             open.set_valign(gtk::Align::Center);
-            let path_for_open = path.clone();
-            let parent_for_open = parent.clone();
-            let status_for_open = status.clone();
-            let refresh_for_open = refresh.clone();
-            let window_for_open = window.clone();
-            let management_for_open = management.clone();
+            let parent = parent.downgrade();
+            let status = status.clone();
+            let refresh = refresh.clone();
+            let window_for_open = window.downgrade();
+            let management = management.clone();
             open.connect_clicked(move |_| {
-                let display_name = file_stem(&path_for_open);
-                let result = crate::db::known_libraries()
-                    .and_then(|libraries| {
-                        libraries
-                            .into_iter()
-                            .find(|library| library.path == path_for_open)
-                            .map(Ok)
-                            .unwrap_or_else(|| {
-                                crate::db::add_existing_library(&path_for_open, &display_name, "")
-                            })
-                    })
-                    .and_then(|library| {
-                        (management_for_open.switch_library)(&library.id)
-                            .map_err(anyhow::Error::msg)?;
-                        Ok(library)
-                    });
-                match result {
-                    Ok(library) => {
-                        status_for_open.set_text(&format!("Opened {}.", library.name));
-                        refresh_for_open();
-                        window_for_open.close();
-                    }
-                    Err(error) => show_library_error(
-                        &parent_for_open,
-                        &status_for_open,
-                        "Could not open database",
-                        &format!("{error:#}"),
-                    ),
+                if let Some(window) = window_for_open.upgrade() {
+                    window.close();
                 }
+                bring_in(
+                    &parent,
+                    LibraryArrival::Open(path.clone()),
+                    if is_backup {
+                        "Restoring the backup…"
+                    } else {
+                        "Opening the library…"
+                    },
+                    "Could not open database",
+                    status.clone(),
+                    refresh.clone(),
+                    management.clone(),
+                );
             });
             row.append(&open);
             list.append(&row);
@@ -666,20 +673,20 @@ pub(super) fn create_dialog(
     dialog.add_response("cancel", "Cancel");
     dialog.add_response("create", "Create");
     dialog.set_response_appearance("create", adw::ResponseAppearance::Suggested);
+    let weak_parent = parent.downgrade();
     dialog.connect_response(Some("create"), move |_, _| {
-        let result = crate::db::suggested_library_path(&name.text())
-            .and_then(|path| crate::db::create_library(&path, &name.text(), &description.text()))
-            .and_then(|library| {
-                (management.switch_library)(&library.id).map_err(anyhow::Error::msg)?;
-                Ok(library)
-            });
-        match result {
-            Ok(library) => {
-                status.set_text(&format!("Created {}.", library.name));
-                refresh();
-            }
-            Err(error) => status.set_text(&format!("Could not create database: {error:#}")),
-        }
+        bring_in(
+            &weak_parent,
+            LibraryArrival::Create {
+                name: name.text().into(),
+                description: description.text().into(),
+            },
+            "Creating the library…",
+            "Could not create database",
+            status.clone(),
+            refresh.clone(),
+            management.clone(),
+        );
     });
     dialog.present(Some(parent));
 }
@@ -706,38 +713,18 @@ pub(super) fn restore_dialog(
             chooser.set_initial_folder(Some(&gio::File::for_path(folder)));
         }
     }
+    let weak_parent = parent.downgrade();
     chooser.open(Some(parent), None::<&gio::Cancellable>, move |result| {
-        if let Ok(file) = result {
-            if let Some(backup_path) = file.path() {
-                let restored_name = format!("Restored {}", file_stem(&backup_path));
-                status.set_text("Restoring database…");
-                let status = status.clone();
-                let refresh = refresh.clone();
-                let management = management.clone();
-                crate::background_job::run(
-                    move || {
-                        let destination = crate::db::suggested_library_path(&restored_name)?;
-                        crate::db::restore_as_library(
-                            &backup_path,
-                            &destination,
-                            &restored_name,
-                            &format!("Restored from {}", backup_path.display()),
-                        )
-                    },
-                    move |result| match result {
-                        Ok(library) => match (management.switch_library)(&library.id) {
-                            Ok(()) => {
-                                status.set_text(&format!("Restored {}.", library.name));
-                                refresh();
-                            }
-                            Err(error) => status.set_text(&format!(
-                                "Restored the database, but could not open it: {error}"
-                            )),
-                        },
-                        Err(error) => status.set_text(&format!("Restore failed: {error}")),
-                    },
-                );
-            }
+        if let Some(path) = result.ok().and_then(|file| file.path()) {
+            bring_in(
+                &weak_parent,
+                LibraryArrival::Restore(path),
+                "Restoring the backup…",
+                "Restore failed",
+                status,
+                refresh,
+                management,
+            );
         }
     });
 }
@@ -753,14 +740,6 @@ fn library_folder(library: &crate::db::LibraryEntry) -> Option<PathBuf> {
                 .ok()
                 .filter(|path| path.is_dir())
         })
-}
-
-fn file_stem(path: &Path) -> String {
-    path.file_stem()
-        .and_then(|stem| stem.to_str())
-        .filter(|stem| !stem.is_empty())
-        .unwrap_or("PIC Library")
-        .to_owned()
 }
 
 /// "Overlay images": remove the managed copies no library uses any more.
@@ -909,7 +888,13 @@ mod tests {
         // The second backup finds the first one's file in its way.
         for (heading, offers_folder) in [("Backup saved", true), ("Backup failed", false)] {
             let status = gtk::Label::new(None);
-            back_up(&window, library.clone(), destination.clone(), &status, Rc::new(|_| {}));
+            back_up(
+                &window,
+                library.clone(),
+                destination.clone(),
+                &status,
+                Rc::new(|_| {}),
+            );
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             let dialog = loop {
                 glib::MainContext::default().iteration(false);

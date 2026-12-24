@@ -43,7 +43,7 @@
 3. `db::initialize_library_manager()` (from `db/libraries.rs`, included into `db.rs`) picks the library.
 4. `db::open(&library.path)` (from `db/core.rs`); existing libraries get `db::automatic_backup_if_due` on a background thread.
 5. `window::build(application, connection)` (defined in `window/build.rs`, included into `window.rs`) builds the whole UI; `window.present()`.
-6. DB open failure -> `adw::AlertDialog` recovery window (choose/create library) parented to a tiny hidden `adw::ApplicationWindow`.
+6. DB open failure -> `library_recovery::present` (`src/library_recovery.rs`): `adw::AlertDialog` (choose/create library) parented to a tiny `adw::ApplicationWindow`; it asks again until a library opens or the user closes it.
 
 ## 3. Map: top-level `src/*.rs`
 
@@ -319,6 +319,7 @@
 | `tests.rs` | 1423 | DB test helpers + tests. |
 | `folder_scope.rs` | 50 | **Folder scope** (candidate 129): `path_is_inside` / `inside_sql`, the one exact rule for a path inside a folder. |
 | `network_import.rs` | 506 | Network import job state (resumable, pause, catalog). |
+| `library_arrival.rs` | 250 | **Library arrival** (candidate 131): `LibraryArrival::{Create, Open, Restore}.bring_in()`, the one way a library comes into PIC; used by `settings/database.rs` and `src/library_recovery.rs` (the recovery window at startup). |
 | `core.rs` | 347 | `database_path`, `open`/`open_existing`, connection config, legacy schema migration. |
 | `migration.rs` | 345 | **Orphan file** (GVfs FUSE-path -> `smb://`/`nfs://` rewrite) - tracked but referenced by nothing; not compiled. |
 | `settings.rs` | 237 | Generic settings table + `library_counts`/`sidebar_counts`. |

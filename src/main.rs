@@ -18,6 +18,7 @@ mod grid;
 mod image_format;
 mod infobar;
 mod library_home;
+mod library_recovery;
 mod lightbox;
 mod metadata_index;
 mod nav_transition_trace;
@@ -251,93 +252,7 @@ fn main() {
             },
             Err(error) => {
                 eprintln!("Could not open photo library: {error:#}");
-                // Startup recovery needs an application-owned parent even though the
-                // normal main window cannot be built until a database is open. Keeping
-                // this tiny window alive also gives native choosers a valid transient
-                // parent instead of triggering GtkDialog's unparented-dialog warning.
-                let recovery_parent = adw::ApplicationWindow::builder()
-                    .application(application)
-                    .title("PIC")
-                    .default_width(1)
-                    .default_height(1)
-                    .build();
-                recovery_parent.present();
-
-                let dialog = adw::AlertDialog::builder()
-                    .heading("Could not open the photo library")
-                    .body(format!("{error:#}\n\nChoose another PIC database, create a new library, or close the app."))
-                    .close_response("close")
-                    .build();
-                dialog.add_response("close", "Close");
-                dialog.add_response("create", "Create New Library");
-                dialog.add_response("choose", "Choose Database…");
-                dialog.set_response_appearance("choose", adw::ResponseAppearance::Suggested);
-                let application = application.clone();
-                let recovery_parent_for_response = recovery_parent.clone();
-                dialog.connect_response(None, move |_, response| {
-                    let recovery_parent = recovery_parent_for_response.clone();
-                    if response == "create" {
-                        let result = db::suggested_library_path("Default Library")
-                            .and_then(|path| db::create_library(&path, "Default Library", ""))
-                            .and_then(|library| db::select_library(&library.id));
-                        match result {
-                            Ok((_library, connection)) => {
-                                window::build(&application, connection).present();
-                                recovery_parent.close();
-                            }
-                            Err(error) => {
-                                eprintln!("Could not create a new photo library: {error:#}");
-                                recovery_parent.close();
-                            }
-                        }
-                        return;
-                    }
-
-                    if response != "choose" {
-                        recovery_parent.close();
-                        return;
-                    }
-                    let filter = gtk::FileFilter::new();
-                    filter.set_name(Some("SQLite databases"));
-                    filter.add_pattern("*.db");
-                    let filters = gio::ListStore::new::<gtk::FileFilter>();
-                    filters.append(&filter);
-                    let chooser = gtk::FileDialog::builder()
-                        .title("Open PIC Database")
-                        .accept_label("Open")
-                        .filters(&filters)
-                        .modal(true)
-                        .build();
-                    let application = application.clone();
-                    let recovery_parent_for_open = recovery_parent.clone();
-                    chooser.open(Some(&recovery_parent), None::<&gio::Cancellable>, move |result| {
-                        let recovery_parent = recovery_parent_for_open;
-                        if let Ok(file) = result {
-                            if let Some(path) = file.path() {
-                                let known = db::known_libraries()
-                                    .ok()
-                                    .and_then(|libraries| {
-                                        libraries.into_iter().find(|library| library.path == path)
-                                    });
-                                let selected = known.map(Ok).unwrap_or_else(|| {
-                                    let name = path
-                                        .file_stem()
-                                        .and_then(|stem| stem.to_str())
-                                        .unwrap_or("PIC Library");
-                                    db::add_existing_library(&path, name, "")
-                                });
-                                match selected.and_then(|library| db::select_library(&library.id)) {
-                                    Ok((_library, connection)) => {
-                                        window::build(&application, connection).present();
-                                        recovery_parent.close();
-                                    }
-                                    Err(error) => eprintln!("Could not open selected library: {error:#}"),
-                                }
-                            }
-                        }
-                    });
-                });
-                dialog.present(Some(&recovery_parent));
+                library_recovery::present(application, &format!("{error:#}"));
             }
         }
     });

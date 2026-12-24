@@ -469,7 +469,7 @@ fn backup_library_to(
     drop(target);
     std::fs::rename(&temporary, &destination)?;
     if matches!(kind, BackupKind::Automatic) {
-        prune_automatic_backups(&directory)?;
+        prune_automatic_backups(&directory, &known_libraries()?)?;
     }
     Ok(destination)
 }
@@ -568,7 +568,9 @@ fn database_signature(path: &Path) -> Result<String> {
     Ok(hasher.finalize().to_hex().to_string())
 }
 
-fn prune_automatic_backups(directory: &Path) -> Result<()> {
+/// Keep the newest automatic backups. One that is in use as a library (older
+/// versions of PIC could open a backup in place) is not a backup any more.
+fn prune_automatic_backups(directory: &Path, libraries: &[LibraryEntry]) -> Result<()> {
     let mut backups = std::fs::read_dir(directory)?
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
@@ -578,6 +580,7 @@ fn prune_automatic_backups(directory: &Path) -> Result<()> {
                     .file_name()
                     .and_then(|name| name.to_str())
                     .is_some_and(|name| name.starts_with("auto-"))
+                && !libraries.iter().any(|library| library.path == *path)
         })
         .collect::<Vec<_>>();
     backups.sort();
@@ -1145,7 +1148,7 @@ mod library_tests {
             .unwrap();
         }
 
-        prune_automatic_backups(&directory).unwrap();
+        prune_automatic_backups(&directory, &[]).unwrap();
 
         let mut automatic = std::fs::read_dir(&directory)
             .unwrap()
@@ -1179,8 +1182,15 @@ mod library_tests {
             std::fs::write(directory.join(name), []).unwrap();
         }
 
-        prune_automatic_backups(&directory).unwrap();
+        // An old automatic backup that a library lives in stays too.
+        let in_use = directory.join("auto-2026-08-01-120000.db");
+        std::fs::write(&in_use, []).unwrap();
+        let library = LibraryEntry::new(in_use.clone(), "In use".into(), String::new());
 
+        prune_automatic_backups(&directory, &[library]).unwrap();
+
+        assert!(in_use.is_file(), "a library in use was removed");
+        std::fs::remove_file(in_use).unwrap();
         for name in manual {
             assert!(directory.join(name).is_file(), "manual backup {name} was removed");
         }

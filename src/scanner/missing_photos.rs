@@ -598,6 +598,7 @@ mod tests {
                 None,
                 &ScanControl::default(),
             )
+            .map(|scanned| scanned.imported)
         }
 
         fn shown(&self, name: &str) -> Option<db::Photo> {

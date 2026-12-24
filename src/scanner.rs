@@ -135,16 +135,32 @@ pub fn supported(path: &Path) -> bool {
     crate::image_format::supported(path)
 }
 
-fn scan_with_control(
+/// What a scan has done so far, also when it then fails.
+#[derive(Debug, Default)]
+struct Scanned {
+    imported: usize,
+    failed: usize,
+    /// It left work undone because it was stopped.
+    stopped: bool,
+    /// Previews still to create: path, modification time and size.
+    thumbnails: Vec<(String, Option<i64>, Option<i64>)>,
+}
+
+/// Scan one folder or network share. The caller reports the end.
+fn scan_root(
     root: &str,
     database: &Path,
     events: Option<&Sender<ScanEvent>>,
     control: &ScanControl,
-) -> Result<usize> {
+    resume: bool,
+    scanned: &mut Scanned,
+) -> Result<()> {
     #[cfg(target_os = "linux")]
     if crate::network_shares::private(root) {
-        return progressive::scan(root, database, events, control, false);
+        return progressive::scan(root, database, events, control, resume, scanned);
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = resume;
     if !root_is_available(root) {
         let connection = db::open_existing(database)?;
         let known = db::folders(&connection)?
@@ -160,14 +176,7 @@ fn scan_with_control(
     let connection = scan_catalogue::open(database)?;
     let excluded = db::excluded_folders(&connection)?;
     if db::path_is_excluded(root, &excluded) {
-        send(
-            events,
-            ScanEvent::Finished {
-                imported: 0,
-                failed: 0,
-            },
-        );
-        return Ok(0);
+        return Ok(());
     }
     let folder_id = db::insert_folder(&connection, root)?;
     let folder = db::folders(&connection)?
@@ -193,8 +202,8 @@ fn scan_with_control(
     discovered_folders.retain(|(path, _)| !db::path_is_excluded(path, &excluded));
     let raw_jpeg_pair_counts = raw_jpeg_pair_counts(&files, &discovered_folders);
     if control.is_cancelled() {
-        send(events, ScanEvent::Cancelled { imported: 0 });
-        return Ok(0);
+        scanned.stopped = true;
+        return Ok(());
     }
 
     // Only reconcile deletions after the complete tree was enumerated and the
@@ -204,9 +213,6 @@ fn scan_with_control(
         anyhow::bail!("scan root became unavailable: {root}");
     }
     verify_scan_devices(&connection, folder_id)?;
-    let mut imported = 0;
-    let mut failed = 0;
-    let mut thumbnails = Vec::new();
     let mut folder_ids = HashMap::from([(root.to_string(), folder_id)]);
     // Folder reconciliation is SQL-only and committed in bounded batches.
     // In particular, no network enumeration or metadata read occurs while a
@@ -358,7 +364,7 @@ fn scan_with_control(
                     create_thumbnail,
                 }),
                 Err(error) => {
-                    failed += 1;
+                    scanned.failed += 1;
                     send(
                         events,
                         ScanEvent::Failed {
@@ -382,8 +388,8 @@ fn scan_with_control(
                 &connection,
                 &mut prepared,
                 &mut counts,
-                &mut imported,
-                &mut thumbnails,
+                &mut scanned.imported,
+                &mut scanned.thumbnails,
                 events,
             )?;
         }
@@ -400,66 +406,74 @@ fn scan_with_control(
         &connection,
         &mut prepared,
         &mut counts,
-        &mut imported,
-        &mut thumbnails,
+        &mut scanned.imported,
+        &mut scanned.thumbnails,
         events,
     )?;
     if control.is_cancelled() {
-        send(events, ScanEvent::Cancelled { imported });
-        return Ok(imported);
+        scanned.stopped = true;
+        return Ok(());
     }
     remember_scan_devices(&connection, folder_id, &discovered_folders, &unread)?;
     if unread.is_empty() {
         missing_photos::remember_finished(&connection, folder_id)?;
     }
     send_library_counts(events, &connection);
-    send(events, ScanEvent::IndexingFinished { imported });
+    send(
+        events,
+        ScanEvent::IndexingFinished {
+            imported: scanned.imported,
+        },
+    );
     send(
         events,
         ScanEvent::ThumbnailsStarted {
-            total: thumbnails.len(),
+            total: scanned.thumbnails.len(),
         },
     );
-    // Do not hold the import worker open for thumbnail generation. This worker
-    // continues independently while indexing and browsing remain available.
-    if let Some(sender) = events.cloned() {
-        let control = control.clone();
-        std::thread::spawn(move || {
-            let progress_sender = sender.clone();
-            let thumbnail_results = thumbnail::create_many_cancellable(
-                &thumbnails,
-                || control.is_cancelled(),
-                |path| {
-                    let _ = progress_sender.send(ScanEvent::ThumbnailCreated {
-                        path: PathBuf::from(path),
-                    });
+    scanned.stopped = control.is_cancelled();
+    Ok(())
+}
+
+/// Create the previews a scan asked for.
+fn create_thumbnails(scanned: &mut Scanned, events: &Sender<ScanEvent>, control: &ScanControl) {
+    let thumbnails = std::mem::take(&mut scanned.thumbnails);
+    let progress = events.clone();
+    let results = thumbnail::create_many_cancellable(
+        &thumbnails,
+        || control.is_cancelled(),
+        |path| {
+            let _ = progress.send(ScanEvent::ThumbnailCreated {
+                path: PathBuf::from(path),
+            });
+        },
+    );
+    for ((path, _, _), result) in thumbnails.into_iter().zip(results) {
+        if let Some(Err(error)) = result {
+            scanned.failed += 1;
+            send(
+                Some(events),
+                ScanEvent::Failed {
+                    path: PathBuf::from(path),
+                    error: format!("thumbnail: {error}"),
                 },
             );
-            let mut thumbnail_failed = 0;
-            for ((path, _mtime, _size_bytes), result) in
-                thumbnails.into_iter().zip(thumbnail_results)
-            {
-                if let Some(Err(error)) = result {
-                    thumbnail_failed += 1;
-                    let _ = sender.send(ScanEvent::Failed {
-                        path: PathBuf::from(path),
-                        error: format!("thumbnail: {error}"),
-                    });
-                }
-            }
-            if control.is_cancelled() {
-                let _ = sender.send(ScanEvent::Cancelled { imported });
-            } else {
-                let _ = sender.send(ScanEvent::Finished {
-                    imported,
-                    failed: failed + thumbnail_failed,
-                });
-            }
-        });
-    } else {
-        send(events, ScanEvent::Finished { imported, failed });
+        }
     }
-    Ok(imported)
+    scanned.stopped = control.is_cancelled();
+}
+
+/// Scan for a test, without its previews and its end.
+#[cfg(test)]
+fn scan_with_control(
+    root: &str,
+    database: &Path,
+    events: Option<&Sender<ScanEvent>>,
+    control: &ScanControl,
+) -> Result<Scanned> {
+    let mut scanned = Scanned::default();
+    scan_root(root, database, events, control, false, &mut scanned)?;
+    Ok(scanned)
 }
 
 fn file_fingerprint(info: &gio::FileInfo) -> (Option<i64>, Option<i64>) {
@@ -842,6 +856,8 @@ pub(crate) fn index_saved_photo(database: &Path, path: &Path) -> Result<i64> {
     Ok(id)
 }
 
+/// Scan `root` on its own thread and report to `events`. Whatever happens,
+/// the last event is the scan's one end: `Finished` or `Cancelled`.
 pub fn spawn_scan_mode(
     root: String,
     database: PathBuf,
@@ -851,32 +867,27 @@ pub fn spawn_scan_mode(
     let control = ScanControl::default();
     let worker_control = control.clone();
     std::thread::spawn(move || {
-        let lock = SCAN_LOCK.get_or_init(|| Mutex::new(()));
-        let _guard = acquire_scan_lock(lock);
-        if worker_control.is_cancelled() {
-            send(Some(&events), ScanEvent::Cancelled { imported: 0 });
-            return;
-        }
-        send(
-            Some(&events),
-            ScanEvent::Started {
-                root: PathBuf::from(&root),
-            },
-        );
-        let result = {
-            #[cfg(target_os = "linux")]
-            if crate::network_shares::private(&root) {
-                progressive::scan(&root, &database, Some(&events), &worker_control, resume)
-            } else {
-                scan_with_control(&root, &database, Some(&events), &worker_control)
+        let mut scanned = Scanned::default();
+        let work = std::panic::AssertUnwindSafe(|| {
+            scan_in_turn(
+                &root,
+                &database,
+                &events,
+                &worker_control,
+                resume,
+                &mut scanned,
+            )?;
+            // The next scan may start now: previews need no turn.
+            if !scanned.thumbnails.is_empty() && !scanned.stopped {
+                create_thumbnails(&mut scanned, &events, &worker_control);
             }
-            #[cfg(not(target_os = "linux"))]
-            {
-                let _ = resume;
-                scan_with_control(&root, &database, Some(&events), &worker_control)
-            }
-        };
+            Ok(())
+        });
+        let result = std::panic::catch_unwind(work)
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("The scan stopped unexpectedly")));
         if let Err(error) = result {
+            scanned.failed += 1;
+            scanned.stopped = false;
             send(
                 Some(&events),
                 ScanEvent::Failed {
@@ -885,8 +896,43 @@ pub fn spawn_scan_mode(
                 },
             );
         }
+        let imported = scanned.imported;
+        send(
+            Some(&events),
+            if scanned.stopped {
+                ScanEvent::Cancelled { imported }
+            } else {
+                ScanEvent::Finished {
+                    imported,
+                    failed: scanned.failed,
+                }
+            },
+        );
     });
     control
+}
+
+/// Wait for the scan's turn, then scan.
+fn scan_in_turn(
+    root: &str,
+    database: &Path,
+    events: &Sender<ScanEvent>,
+    control: &ScanControl,
+    resume: bool,
+    scanned: &mut Scanned,
+) -> Result<()> {
+    let _guard = acquire_scan_lock(SCAN_LOCK.get_or_init(|| Mutex::new(())));
+    if control.is_cancelled() {
+        scanned.stopped = true;
+        return Ok(());
+    }
+    send(
+        Some(events),
+        ScanEvent::Started {
+            root: PathBuf::from(root),
+        },
+    );
+    scan_root(root, database, Some(events), control, resume, scanned)
 }
 
 fn send(events: Option<&Sender<ScanEvent>>, event: ScanEvent) {
@@ -1810,6 +1856,86 @@ fn acquire_scan_lock(lock: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
 }
 
 #[cfg(test)]
+mod scan_end_tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// Run a scan as the window does, and return everything it reported.
+    fn scan(root: &str, database: &Path, before: impl FnOnce(&ScanControl)) -> Vec<ScanEvent> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let held = acquire_scan_lock(SCAN_LOCK.get_or_init(|| Mutex::new(())));
+        let control = spawn_scan_mode(root.to_owned(), database.to_owned(), sender, false);
+        before(&control);
+        drop(held);
+        let mut events = Vec::new();
+        loop {
+            match receiver.recv_timeout(Duration::from_secs(20)) {
+                Ok(event) => events.push(event),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return events,
+                Err(error) => panic!("the scan did not end: {error}"),
+            }
+        }
+    }
+
+    #[test]
+    fn every_scan_reports_exactly_one_end_and_reports_it_last() {
+        let workspace = std::env::temp_dir().join(format!("pic-scan-end-{}", std::process::id()));
+        let photos = workspace.join("photos");
+        fs::create_dir_all(&photos).unwrap();
+        fs::write(photos.join("broken.jpg"), b"no photo").unwrap();
+        let database = workspace.join("catalog.db");
+        let connection = db::open(&database).unwrap();
+        db::exclude_folder(&connection, "nfs://nas/excluded").unwrap();
+        let photos = photos.to_str().unwrap();
+        let missing = workspace.join("missing");
+        let nothing = |_: &ScanControl| {};
+
+        for (what, events, stopped, failed) in [
+            ("a folder", scan(photos, &database, nothing), false, 1),
+            (
+                "a folder that is gone",
+                scan(missing.to_str().unwrap(), &database, nothing),
+                false,
+                1,
+            ),
+            (
+                "an excluded share",
+                scan("nfs://nas/excluded", &database, nothing),
+                false,
+                0,
+            ),
+            (
+                "a scan stopped before its turn",
+                scan(photos, &database, ScanControl::cancel),
+                true,
+                0,
+            ),
+        ] {
+            let ends = events
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        ScanEvent::Finished { .. } | ScanEvent::Cancelled { .. }
+                    )
+                })
+                .count();
+            assert_eq!(ends, 1, "{what}: {events:?}");
+            match events.last().unwrap() {
+                ScanEvent::Cancelled { .. } => assert!(stopped, "{what}"),
+                ScanEvent::Finished { failed: found, .. } => {
+                    assert!(!stopped, "{what}");
+                    assert_eq!(*found, failed, "{what}: {events:?}");
+                }
+                other => panic!("{what} went on after its end: {other:?}"),
+            }
+        }
+        drop(connection);
+        fs::remove_dir_all(workspace).unwrap();
+    }
+}
+
+#[cfg(test)]
 mod scan_lock_tests {
     use super::*;
 
@@ -1909,7 +2035,8 @@ mod dimension_repair_tests {
                 None,
                 &ScanControl::default()
             )
-            .unwrap(),
+            .unwrap()
+            .imported,
             3
         );
         let records = db::photos(&connection, None, false, None).unwrap();
@@ -1936,7 +2063,8 @@ mod dimension_repair_tests {
                 None,
                 &ScanControl::default()
             )
-            .unwrap(),
+            .unwrap()
+            .imported,
             0
         );
         drop(connection);

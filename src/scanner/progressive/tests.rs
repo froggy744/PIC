@@ -74,6 +74,27 @@ impl Source for FakeSource {
         Ok(true)
     }
 }
+/// Scan a fake share, without the end a real scan reports.
+fn run_with_source(
+    root: &str,
+    database: &Path,
+    events: Option<&mpsc::Sender<ScanEvent>>,
+    control: &ScanControl,
+    resume: bool,
+    source: Arc<dyn Source>,
+) -> Result<Scanned> {
+    let mut scanned = Scanned::default();
+    super::run_with_source(
+        root,
+        database,
+        events,
+        control,
+        resume,
+        source,
+        &mut scanned,
+    )?;
+    Ok(scanned)
+}
 fn photo_record(path: &str) -> Record {
     Record {
         path: path.into(),
@@ -168,18 +189,14 @@ fn an_interrupted_import_continues_to_completion() {
         ScanEvent::PhotosIndexed { .. }
     ) {}
     control.interrupt();
-    thread.join().unwrap().unwrap();
-    assert!(events
-        .iter()
-        .any(|event| matches!(event, ScanEvent::Cancelled { .. })));
+    assert!(thread.join().unwrap().unwrap().stopped);
     let connection = db::open_existing(&fixture.0).unwrap();
     assert_eq!(db::resumable_network_imports(&connection).unwrap(), [root]);
 
-    let (thread, events) = run(&ScanControl::default(), true, source(records, None, false));
-    thread.join().unwrap().unwrap();
-    assert!(events
-        .iter()
-        .any(|event| matches!(event, ScanEvent::Finished { failed: 0, .. })));
+    let (thread, _events) = run(&ScanControl::default(), true, source(records, None, false));
+    let scanned = thread.join().unwrap().unwrap();
+    assert!(!scanned.stopped);
+    assert_eq!(scanned.failed, 0);
     assert_eq!(db::photos(&connection, None, false, None).unwrap().len(), 2);
     assert!(db::resumable_network_imports(&connection)
         .unwrap()
@@ -277,7 +294,8 @@ fn completed_scan_enriches_once_and_unchanged_refresh_skips_original_reads() {
             false,
             source.clone()
         )
-        .unwrap(),
+        .unwrap()
+        .imported,
         1
     );
     let connection = db::open_existing(&fixture.0).unwrap();
@@ -296,7 +314,8 @@ fn completed_scan_enriches_once_and_unchanged_refresh_skips_original_reads() {
             false,
             source
         )
-        .unwrap(),
+        .unwrap()
+        .imported,
         0
     );
     assert_eq!(db::photos(&connection, None, false, None).unwrap().len(), 1);
@@ -641,5 +660,5 @@ fn a_scan_waits_its_turn_while_something_else_keeps_saving() {
         result
     });
 
-    assert_eq!(result.unwrap(), 100);
+    assert_eq!(result.unwrap().imported, 100);
 }

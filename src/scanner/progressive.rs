@@ -2,7 +2,7 @@
 //! The catalog writer owns commits and acknowledges durable directory ends.
 use super::intake::{intake, Intake};
 use super::scan_catalogue::{self, NetworkCatalogue};
-use super::{send, ScanControl, ScanEvent};
+use super::{send, ScanControl, ScanEvent, Scanned};
 use crate::{db, thumbnail};
 use anyhow::Result;
 use rusqlite::{params, Connection};
@@ -393,7 +393,8 @@ pub(super) fn scan(
     events: Option<&mpsc::Sender<ScanEvent>>,
     control: &ScanControl,
     resume: bool,
-) -> Result<usize> {
+    scanned: &mut Scanned,
+) -> Result<()> {
     run_with_source(
         root,
         database,
@@ -401,6 +402,7 @@ pub(super) fn scan(
         control,
         resume,
         Arc::new(NetworkSource),
+        scanned,
     )
 }
 
@@ -411,14 +413,15 @@ fn run_with_source(
     control: &ScanControl,
     resume: bool,
     source: Arc<dyn Source>,
-) -> Result<usize> {
+    scanned: &mut Scanned,
+) -> Result<()> {
     if control.is_cancelled() {
-        send(events, ScanEvent::Cancelled { imported: 0 });
-        return Ok(0);
+        scanned.stopped = true;
+        return Ok(());
     }
     let connection = scan_catalogue::open(database)?;
     if db::path_is_excluded(root, &db::excluded_folders(&connection)?) {
-        return Ok(0);
+        return Ok(());
     }
     let folder_id = db::insert_folder(&connection, root)?;
     let newest_before = super::missing_photos::newest_photo(&connection)?;
@@ -431,20 +434,14 @@ fn run_with_source(
         } else {
             db::suspend_network_import(&connection, root)?;
         }
-        send(events, ScanEvent::Cancelled { imported: 0 });
-        return Ok(0);
+        scanned.stopped = true;
+        return Ok(());
     }
     if !available {
         db::suspend_network_import(&connection, root)?;
         send(events,ScanEvent::Failed {path:PathBuf::from(root),error:"Network share is unavailable; the import will continue when PIC reopens or you add the folder again".into()});
-        send(
-            events,
-            ScanEvent::Finished {
-                imported: 0,
-                failed: 1,
-            },
-        );
-        return Ok(0);
+        scanned.failed = 1;
+        return Ok(());
     }
     if let Some(folder) = db::folders(&connection)?
         .into_iter()
@@ -458,7 +455,6 @@ fn run_with_source(
     let (enrichment_ack, enrichment_ack_receiver) = mpsc::sync_channel(1);
     let worker_control = control.child();
     let discovery_done = AtomicBool::new(false);
-    let mut failed = 0usize;
     let mut catalogue = NetworkCatalogue::new(&connection, root, job.generation, started, events)?;
     let mut suspended = false;
     let result = std::thread::scope(|scope| -> Result<()> {
@@ -534,7 +530,7 @@ fn run_with_source(
                                     );
                                 }
                                 for error in result.errors {
-                                    failed += 1;
+                                    scanned.failed += 1;
                                     send(
                                         events,
                                         ScanEvent::Failed {
@@ -548,7 +544,7 @@ fn run_with_source(
                         let _ = enrichment_ack.try_send(());
                     }
                     Enrichment::Offline => {
-                        failed += 1;
+                        scanned.failed += 1;
                         send(events, ScanEvent::Failed { path: PathBuf::from(root), error: "Network share disconnected; committed photos are kept and the import will continue when PIC reopens or you add the folder again".into() });
                         suspended = true;
                         break;
@@ -565,7 +561,7 @@ fn run_with_source(
                 Ok(Discovery::End { path, error }) => {
                     catalogue.folder_ended(&path, error.is_some())?;
                     if let Some(error) = error {
-                        failed += 1;
+                        scanned.failed += 1;
                         send(
                             events,
                             ScanEvent::Failed {
@@ -623,7 +619,7 @@ fn run_with_source(
         catalogue.flush()?;
         Ok(())
     });
-    let imported = catalogue.imported;
+    scanned.imported = catalogue.imported;
     if let Err(error) = result {
         db::suspend_network_import(&connection, root)?;
         return Err(error);
@@ -634,8 +630,8 @@ fn run_with_source(
         } else {
             db::pause_network_import(&connection, root)?;
         }
-        send(events, ScanEvent::Cancelled { imported });
-        return Ok(imported);
+        scanned.stopped = true;
+        return Ok(());
     }
     let incomplete: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM network_import_dirs WHERE root=?1 AND state!='done')",
@@ -647,12 +643,12 @@ fn run_with_source(
         if !control.should_resume() {
             db::pause_network_import(&connection, root)?;
         }
-        send(events, ScanEvent::Cancelled { imported });
-        return Ok(imported);
+        scanned.stopped = true;
+        return Ok(());
     }
     if !incomplete && available && !suspended && !job.recovered {
         let settled = reconcile(&connection, root, folder_id, newest_before, events, control)?;
-        failed += usize::from(!settled);
+        scanned.failed += usize::from(!settled);
     }
     connection.execute(
         "UPDATE network_import_jobs SET status=?2 WHERE root=?1 AND status!='paused'",
@@ -671,8 +667,8 @@ fn run_with_source(
         if !control.should_resume() {
             db::pause_network_import(&connection, root)?;
         }
-        send(events, ScanEvent::Cancelled { imported });
-        return Ok(imported);
+        scanned.stopped = true;
+        return Ok(());
     }
     send(
         events,
@@ -680,8 +676,7 @@ fn run_with_source(
             counts: db::sidebar_counts(&connection)?,
         },
     );
-    send(events, ScanEvent::Finished { imported, failed });
-    Ok(imported)
+    Ok(())
 }
 
 /// Settle what a complete listing did not find. Returns false when the share

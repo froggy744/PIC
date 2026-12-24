@@ -286,6 +286,8 @@ enum RefreshPrepareEvent {
     },
 }
 
+/// Start a scan and pass its events on, marked with the scan job's
+/// generation.
 fn spawn_tagged_scan(
     root: String,
     database: std::path::PathBuf,
@@ -296,18 +298,7 @@ fn spawn_tagged_scan(
     let (scan_sender, scan_receiver) = std::sync::mpsc::channel();
     let control = scanner::spawn_scan_mode(root, database, scan_sender, resume);
     std::thread::spawn(move || {
-        let mut terminal_seen = false;
-        let mut indexed = 0usize;
-        let mut failures = 0usize;
         while let Ok(event) = scan_receiver.recv() {
-            match &event {
-                scanner::ScanEvent::PhotosIndexed { photos, .. } => indexed += photos.len(),
-                scanner::ScanEvent::Failed { .. } => failures += 1,
-                scanner::ScanEvent::Finished { .. } | scanner::ScanEvent::Cancelled { .. } => {
-                    terminal_seen = true;
-                }
-                _ => {}
-            }
             if ui_sender
                 .send(ScanUiEvent {
                     generation,
@@ -318,20 +309,6 @@ fn spawn_tagged_scan(
             {
                 return;
             }
-        }
-
-        // spawn_scan reports a fatal folder-level error as Failed and then
-        // closes its event channel without a Finished event. Synthesize a
-        // terminal event so a multi-folder Refresh cannot stall forever.
-        if !terminal_seen {
-            let _ = ui_sender.send(ScanUiEvent {
-                generation,
-                event: scanner::ScanEvent::Finished {
-                    imported: indexed,
-                    failed: failures.max(1),
-                },
-                queued_at: Instant::now(),
-            });
         }
     });
     control

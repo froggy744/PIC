@@ -967,14 +967,16 @@ if [ -n "\${APPDIR:-}" ] && [ -d "\$APPDIR/usr/share/$BIN_NAME" ]; then
     PIXBUF_QUERY="\$PREFIX/libexec/pic-gdk-pixbuf-query-loaders"
     PIXBUF_SVG_LOADER="\$PREFIX/lib/libpixbufloader-svg.so"
     if [ -x "\$PIXBUF_QUERY" ] && [ -f "\$PIXBUF_SVG_LOADER" ]; then
-        export LD_LIBRARY_PATH="\$PREFIX/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
+        # Only PIC's own programs may load the bundled libraries: the host's
+        # grep, mv and rm below must keep using the host's.
+        PIC_LIBRARY_PATH="\$PREFIX/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
         PIC_CACHE_ROOT="\${XDG_CACHE_HOME:-\${HOME:-/tmp}/.cache}/pic-rs"
         mkdir -p "\$PIC_CACHE_ROOT"
         GDK_PIXBUF_MODULE_FILE="\$PIC_CACHE_ROOT/gdk-pixbuf-svg-loaders.cache"
         # Every launch gets a separate temporary file; multiple PIC windows must
         # never truncate one another's GdkPixbuf loader cache.
         PIXBUF_CACHE_TMP="\$GDK_PIXBUF_MODULE_FILE.\$\$.tmp"
-        if "\$PIXBUF_QUERY" "\$PIXBUF_SVG_LOADER" > "\$PIXBUF_CACHE_TMP" &&
+        if LD_LIBRARY_PATH="\$PIC_LIBRARY_PATH" "\$PIXBUF_QUERY" "\$PIXBUF_SVG_LOADER" > "\$PIXBUF_CACHE_TMP" &&
            [ -s "\$PIXBUF_CACHE_TMP" ] &&
            grep -Fq "\$PIXBUF_SVG_LOADER" "\$PIXBUF_CACHE_TMP"; then
             mv -f "\$PIXBUF_CACHE_TMP" "\$GDK_PIXBUF_MODULE_FILE"
@@ -988,6 +990,7 @@ if [ -n "\${APPDIR:-}" ] && [ -d "\$APPDIR/usr/share/$BIN_NAME" ]; then
                 echo "PIC warning: could not initialize bundled SVG image loader" >&2
             fi
         fi
+        export LD_LIBRARY_PATH="\$PIC_LIBRARY_PATH"
     fi
 else
     BIN_DIR="\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)"

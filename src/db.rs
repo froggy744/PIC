@@ -401,6 +401,7 @@ include!("db/network_import.rs");
 
 pub mod browse_scope;
 pub use browse_scope::{BrowseScope, BrowseSnapshot, Destination, HistoryKind, RatingFilter};
+mod database_snapshot;
 pub mod files_choice;
 pub use files_choice::FilesChoice;
 pub mod filters;

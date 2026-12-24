@@ -385,56 +385,25 @@ pub fn suggested_library_path(name: &str) -> Result<PathBuf> {
     Ok(candidate)
 }
 
-/// Write a manual snapshot to a user-selected path without replacing an
-/// existing file. The same SQLite backup and integrity checks used for
-/// managed backups are applied here.
+/// Write a manual backup to a user-selected path without replacing an
+/// existing file.
 pub fn backup_library_to_path(library: &LibraryEntry, destination: &Path) -> Result<PathBuf> {
-    let _guard = BACKUP_LOCK
-        .get_or_init(|| std::sync::Mutex::new(()))
-        .lock()
-        .expect("backup lock poisoned");
-    let destination = if destination.is_absolute() {
-        destination.to_path_buf()
-    } else {
-        std::env::current_dir()?.join(destination)
-    };
-    if destination.exists() {
-        anyhow::bail!("a file already exists at {}", destination.display());
-    }
-    let parent = destination
-        .parent()
-        .context("backup destination has no parent folder")?;
-    std::fs::create_dir_all(parent)?;
-    let temporary = destination.with_extension("db.partial");
-    if temporary.exists() {
-        anyhow::bail!("a temporary backup already exists at {}", temporary.display());
-    }
-    let source = open_existing(&library.path)?;
-    let mut target = Connection::open(&temporary)?;
-    target.busy_timeout(std::time::Duration::from_secs(2))?;
-    {
-        let backup = rusqlite::backup::Backup::new(&source, &mut target)?;
-        backup.run_to_completion(128, std::time::Duration::from_millis(10), None)?;
-    }
-    let integrity: String = target.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
-    if integrity != "ok" {
-        drop(target);
-        let _ = std::fs::remove_file(&temporary);
-        anyhow::bail!("backup integrity check failed: {integrity}");
-    }
-    drop(target);
-    if let Err(error) = std::fs::rename(&temporary, &destination) {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(error.into());
-    }
+    let _guard = backup_lock();
+    let destination = absolute_library_path(destination)?;
+    database_snapshot::take(&library.path, &destination)?;
     Ok(destination)
 }
 
-fn backup_library_with_kind(library: &LibraryEntry, kind: BackupKind) -> Result<PathBuf> {
-    let _guard = BACKUP_LOCK
+/// One backup at a time.
+fn backup_lock() -> std::sync::MutexGuard<'static, ()> {
+    BACKUP_LOCK
         .get_or_init(|| std::sync::Mutex::new(()))
         .lock()
-        .expect("backup lock poisoned");
+        .expect("backup lock poisoned")
+}
+
+fn backup_library_with_kind(library: &LibraryEntry, kind: BackupKind) -> Result<PathBuf> {
+    let _guard = backup_lock();
     let directory = backup_directory()?.join(&library.id);
     backup_library_to(library, &directory, kind)
 }
@@ -444,7 +413,6 @@ fn backup_library_to(
     directory: &Path,
     kind: BackupKind,
 ) -> Result<PathBuf> {
-    std::fs::create_dir_all(&directory)?;
     let timestamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
     let prefix = kind.prefix();
     let mut destination = directory.join(format!("{prefix}-{timestamp}.db"));
@@ -453,21 +421,7 @@ fn backup_library_to(
         destination = directory.join(format!("{prefix}-{timestamp}-{suffix}.db"));
         suffix += 1;
     }
-    let temporary = destination.with_extension("db.partial");
-    let source = open_existing(&library.path)?;
-    let mut target = Connection::open(&temporary)?;
-    target.busy_timeout(std::time::Duration::from_secs(2))?;
-    {
-        let backup = rusqlite::backup::Backup::new(&source, &mut target)?;
-        backup.run_to_completion(128, std::time::Duration::from_millis(10), None)?;
-    }
-    let integrity: String = target.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
-    if integrity != "ok" {
-        let _ = std::fs::remove_file(&temporary);
-        anyhow::bail!("backup integrity check failed: {integrity}");
-    }
-    drop(target);
-    std::fs::rename(&temporary, &destination)?;
+    database_snapshot::take(&library.path, &destination)?;
     if matches!(kind, BackupKind::Automatic) {
         prune_automatic_backups(&directory, &known_libraries()?)?;
     }
@@ -504,32 +458,8 @@ pub fn restore_as_library(
     description: &str,
 ) -> Result<LibraryEntry> {
     let destination = absolute_library_path(destination)?;
-    restore_snapshot(backup_path, &destination)?;
+    database_snapshot::take(backup_path, &destination)?;
     add_existing_library(&destination, name, description)
-}
-
-fn restore_snapshot(backup_path: &Path, destination: &Path) -> Result<()> {
-    if destination.exists() {
-        anyhow::bail!("a file already exists at {}", destination.display());
-    }
-    let source =
-        Connection::open_with_flags(backup_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let integrity: String = source.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
-    if integrity != "ok" {
-        anyhow::bail!("backup integrity check failed: {integrity}");
-    }
-    if let Some(parent) = destination.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let temporary = destination.with_extension("db.restore-partial");
-    let mut target = Connection::open(&temporary)?;
-    {
-        let backup = rusqlite::backup::Backup::new(&source, &mut target)?;
-        backup.run_to_completion(128, std::time::Duration::from_millis(5), None)?;
-    }
-    drop(target);
-    std::fs::rename(&temporary, &destination)?;
-    Ok(())
 }
 
 fn record_automatic_backup(
@@ -1119,7 +1049,7 @@ mod library_tests {
             "ok"
         );
         let restored_path = directory.join("restored.db");
-        restore_snapshot(&backup, &restored_path).unwrap();
+        database_snapshot::take(&backup, &restored_path).unwrap();
         let restored = open_existing(&restored_path).unwrap();
         assert_eq!(
             setting(&restored, "backup-test").unwrap().as_deref(),

@@ -1010,10 +1010,6 @@ pub fn build(
     // editing; None when nothing is selected.
     let selected_overlay: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
     let selected_text = Rc::new(TextSelection::default());
-    let pending_crop = Rc::new(RefCell::new(CropRect::default()));
-    let crop_aspect_preset = Rc::new(Cell::new(CropAspectPreset::Free));
-    let crop_portrait = Rc::new(Cell::new(false));
-    let crop_aspect_ratio = Rc::new(Cell::new(None::<f64>));
     let preview_dimensions = Rc::new(Cell::new((1i32, 1i32)));
     let zoom = CanvasZoom::new(
         &picture,
@@ -2507,15 +2503,17 @@ pub fn build(
     }
 
     connect_history_actions(&undo, &redo, &changes);
+    let crop = CropWorkspace::new(
+        &changes,
+        &zoom,
+        &preview_dimensions,
+        &crop_overlay,
+        &overlay_layer,
+        (&apply_crop_button, &first_aspect, &landscape),
+    );
     {
         let changes = changes.clone();
-        let crop_overlay = crop_overlay.clone();
-        let pending_crop = pending_crop.clone();
-        let crop_aspect_preset = crop_aspect_preset.clone();
-        let crop_portrait = crop_portrait.clone();
-        let crop_aspect_ratio = crop_aspect_ratio.clone();
-        let first_aspect = first_aspect.clone();
-        let landscape = landscape.clone();
+        let crop = crop.clone();
         let tools_toggle = tools_toggle.clone();
         let zoom = zoom.clone();
         let selected_overlay = selected_overlay.clone();
@@ -2524,13 +2522,8 @@ pub fn build(
             changes.session().borrow_mut().reset();
             selected_overlay.set(None);
             selected_text.set(None);
-            pending_crop.replace(CropRect::default());
-            crop_aspect_preset.set(CropAspectPreset::Free);
-            crop_portrait.set(false);
-            crop_aspect_ratio.set(None);
-            first_aspect.set_active(true);
-            landscape.set_active(true);
-            crop_overlay.set_visible(false);
+            crop.cancel();
+            crop.clear_shape();
             tools_toggle.set_active(true);
 
             // Reset is a full editor reset: edits plus canvas presentation.
@@ -2662,21 +2655,6 @@ pub fn build(
         })
     };
 
-    let cancel_crop: Rc<dyn Fn() -> bool> = {
-        let crop_overlay = crop_overlay.clone();
-        let pending_crop = pending_crop.clone();
-        let tools_toggle = tools_toggle.clone();
-        Rc::new(move || {
-            if !crop_overlay.is_visible() {
-                return false;
-            }
-            pending_crop.replace(CropRect::default());
-            crop_overlay.set_visible(false);
-            tools_toggle.set_active(true);
-            true
-        })
-    };
-
     // Leaving without saving. Library photos keep their saved recipe, so
     // they close at once; unsaved edits of a photo outside the library
     // exist nowhere else, so ask before dropping them.
@@ -2716,70 +2694,19 @@ pub fn build(
     };
 
     let apply_crop: Rc<dyn Fn()> = {
-        let session = session.clone();
-        let preview_dimensions = preview_dimensions.clone();
-        let crop_overlay = crop_overlay.clone();
-        let overlay_layer = overlay_layer.clone();
-        let apply_crop_button = apply_crop_button.clone();
-        let pending_crop = pending_crop.clone();
-        let changes = changes.clone();
-        Rc::new(move || {
-            if !crop_overlay.is_visible() {
-                return;
-            }
-
-            let child = *pending_crop.borrow();
-            let changed = !child.is_full();
-            if changed {
-                let (width, height) = preview_dimensions.get();
-                session.borrow_mut().mutate(|recipe| {
-                    super::model::remap_drawings_for_crop(
-                        &mut recipe.drawings,
-                        child,
-                        (width.max(1) as u32, height.max(1) as u32),
-                    );
-                    recipe.crop = recipe.crop.compose(child);
-                });
-            }
-
-            pending_crop.replace(CropRect::default());
-            crop_overlay.set_visible(false);
-            overlay_layer.set_visible(true);
-            overlay_layer.set_can_target(false);
-            overlay_layer.set_cursor_from_name(None);
-            overlay_layer.queue_draw();
-            apply_crop_button.set_label("Crop Again");
-            apply_crop_button.set_tooltip_text(Some("Crop again"));
-
-            if changed {
-                changes.report(EditChange::Value);
-            }
-        })
+        let crop = crop.clone();
+        Rc::new(move || crop.apply())
     };
 
-    // Entering the Crop tab activates the on-canvas crop overlay. Leaving the
-    // tab commits the pending crop. Apply Crop hides the selector in this tab.
+    // Leaving the tab applies the crop. Apply Crop hides the frame in the tab.
     {
-        let crop_overlay = crop_overlay.clone();
+        let crop = crop.clone();
         let overlay_layer = overlay_layer.clone();
-        let pending_crop = pending_crop.clone();
-        let zoom = zoom.clone();
-        let apply_crop = apply_crop.clone();
-        let apply_crop_button = apply_crop_button.clone();
         crop_toggle.connect_toggled(move |button| {
             if button.is_active() {
-                zoom.show(Zoom::Fit);
-                pending_crop.replace(CropRect::default());
-                // The crop rubber-band owns the canvas while Crop is active;
-                // overlay bitmaps would only obscure the dimming mask.
-                overlay_layer.set_visible(false);
-                crop_overlay.set_visible(true);
-                crop_overlay.queue_draw();
-                apply_crop_button.set_label("Apply Crop");
-                apply_crop_button
-                    .set_tooltip_text(Some(APPLY_CROP_HINT));
+                crop.start();
             } else {
-                apply_crop();
+                crop.apply();
                 overlay_layer.set_visible(true);
                 overlay_layer.queue_draw();
             }
@@ -2789,135 +2716,27 @@ pub fn build(
     // After the handler above: leaving the tab has applied the crop.
     crop_toggle.connect_toggled(move |_| sync_beside());
 
-    // Aspect presets immediately reshape the crop rectangle and constrain new
-    // drag selections to the chosen ratio.
+    // A shape reshapes the frame at once and keeps new frames to its ratio.
     for (preset, button) in &aspect_buttons {
-        let preset = *preset;
-        let pending_crop = pending_crop.clone();
-        let preview_dimensions = preview_dimensions.clone();
-        let crop_aspect_preset = crop_aspect_preset.clone();
-        let crop_portrait = crop_portrait.clone();
-        let crop_aspect_ratio = crop_aspect_ratio.clone();
-        let crop_overlay = crop_overlay.clone();
+        let (crop, preset) = (crop.clone(), *preset);
         button.connect_toggled(move |button| {
-            if !button.is_active() {
-                return;
-            }
-            crop_aspect_preset.set(preset);
-            let dimensions = preview_dimensions.get();
-            let ratio = preset.ratio(dimensions.0, dimensions.1, crop_portrait.get());
-            crop_aspect_ratio.set(ratio);
-            pending_crop.replace(
-                ratio
-                    .map(|ratio| centered_crop_for_aspect(dimensions.0, dimensions.1, ratio))
-                    .unwrap_or_default(),
-            );
-            crop_overlay.queue_draw();
-        });
-    }
-
-    let refresh_crop_orientation: Rc<dyn Fn(bool)> = {
-        let pending_crop = pending_crop.clone();
-        let preview_dimensions = preview_dimensions.clone();
-        let crop_aspect_preset = crop_aspect_preset.clone();
-        let crop_portrait = crop_portrait.clone();
-        let crop_aspect_ratio = crop_aspect_ratio.clone();
-        let crop_overlay = crop_overlay.clone();
-        Rc::new(move |portrait_mode| {
-            crop_portrait.set(portrait_mode);
-            let dimensions = preview_dimensions.get();
-            let ratio = crop_aspect_preset
-                .get()
-                .ratio(dimensions.0, dimensions.1, portrait_mode);
-            crop_aspect_ratio.set(ratio);
-            pending_crop.replace(
-                ratio
-                    .map(|ratio| centered_crop_for_aspect(dimensions.0, dimensions.1, ratio))
-                    .unwrap_or_default(),
-            );
-            crop_overlay.queue_draw();
-        })
-    };
-    {
-        let refresh_crop_orientation = refresh_crop_orientation.clone();
-        landscape.connect_toggled(move |button| {
             if button.is_active() {
-                refresh_crop_orientation(false);
+                crop.set_preset(preset);
             }
         });
     }
-    {
-        let refresh_crop_orientation = refresh_crop_orientation.clone();
-        portrait.connect_toggled(move |button| {
+    for (button, is_portrait) in [(&landscape, false), (&portrait, true)] {
+        let crop = crop.clone();
+        button.connect_toggled(move |button| {
             if button.is_active() {
-                refresh_crop_orientation(true);
+                crop.set_portrait(is_portrait);
             }
         });
     }
-
     {
-        let session = session.clone();
-        let pending_crop = pending_crop.clone();
-        let crop_overlay = crop_overlay.clone();
-        let crop_aspect_preset = crop_aspect_preset.clone();
-        let crop_portrait = crop_portrait.clone();
-        let crop_aspect_ratio = crop_aspect_ratio.clone();
-        let first_aspect = first_aspect.clone();
-        let landscape = landscape.clone();
-        let changes = changes.clone();
-        let preview_dimensions = preview_dimensions.clone();
-        reset_crop.connect_clicked(move |_| {
-            let prior_crop = session.borrow().recipe.crop;
-            let had_crop = !prior_crop.is_full();
-            if had_crop {
-                let (width, height) = preview_dimensions.get();
-                session.borrow_mut().mutate(|recipe| {
-                    super::model::remap_drawings_for_uncrop(
-                        &mut recipe.drawings,
-                        prior_crop,
-                        (width.max(1) as u32, height.max(1) as u32),
-                    );
-                    recipe.crop = CropRect::default();
-                });
-            }
-            pending_crop.replace(CropRect::default());
-            crop_aspect_preset.set(CropAspectPreset::Free);
-            crop_portrait.set(false);
-            crop_aspect_ratio.set(None);
-            first_aspect.set_active(true);
-            landscape.set_active(true);
-            crop_overlay.queue_draw();
-            if had_crop {
-                changes.report(EditChange::Value);
-            }
-        });
+        let crop = crop.clone();
+        reset_crop.connect_clicked(move |_| crop.uncrop());
     }
-
-    {
-        let apply_crop = apply_crop.clone();
-        let crop_overlay = crop_overlay.clone();
-        let overlay_layer = overlay_layer.clone();
-        let pending_crop = pending_crop.clone();
-        apply_crop_button.connect_clicked(move |button| {
-            if crop_overlay.is_visible() {
-                apply_crop();
-            } else {
-                pending_crop.replace(CropRect::default());
-                overlay_layer.set_visible(false);
-                crop_overlay.set_visible(true);
-                crop_overlay.queue_draw();
-                button.set_label("Apply Crop");
-                button.set_tooltip_text(Some(APPLY_CROP_HINT));
-            }
-        });
-    }
-
-    configure_crop_overlay(
-        &crop_overlay,
-        pending_crop.clone(),
-        preview_dimensions.clone(),
-        crop_aspect_ratio.clone(),
-    );
 
     // Overlay canvas layer + Overlays panel. Built after the zoom actions so
     // Ctrl+wheel on the layer can reuse the toolbar zoom closures, and after
@@ -3151,12 +2970,19 @@ pub fn build(
     // One Escape ends one thing: the first of these that is under way, else
     // the editor.
     let escape_action: Rc<dyn Fn()> = {
-        let canvas_pick = canvas_pick.clone();
+        let (canvas_pick, crop) = (canvas_pick.clone(), crop.clone());
+        let tools_toggle = tools_toggle.clone();
         let cancels: [Rc<dyn Fn() -> bool>; 4] = [
             Rc::new(move || canvas_pick.stop()),
             cancel_stroke,
             cancel_layer_drag,
-            cancel_crop,
+            Rc::new(move || {
+                let cancelled = crop.cancel();
+                if cancelled {
+                    tools_toggle.set_active(true);
+                }
+                cancelled
+            }),
         ];
         let request_close = request_close.clone();
         Rc::new(move || {
@@ -3166,14 +2992,13 @@ pub fn build(
         })
     };
     {
-        let apply_crop = apply_crop.clone();
-        let crop_overlay = crop_overlay.clone();
+        let crop = crop.clone();
         let escape_action = escape_action.clone();
         let key = gtk::EventControllerKey::new();
         key.set_propagation_phase(gtk::PropagationPhase::Capture);
         key.connect_key_pressed(move |_, key, _, _| match key {
-            gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter if crop_overlay.is_visible() => {
-                apply_crop();
+            gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter if crop.is_open() => {
+                crop.apply();
                 glib::Propagation::Stop
             }
             gtk::gdk::Key::Escape => {
@@ -4128,6 +3953,10 @@ mod panel_tests {
                 .unwrap()
         }
 
+        fn shown_size(&self) -> (i32, i32) {
+            self.editor.zoom.0.dimensions.get()
+        }
+
         /// The drag of the layer that takes the pointer over the photo, and
         /// where a photo-normalised point lies on it.
         fn canvas_drag(&self) -> (gtk::GestureDrag, impl Fn(f64, f64) -> (f64, f64)) {
@@ -4187,6 +4016,45 @@ mod panel_tests {
             }
         }
         assert_eq!(wrong, [], "the slider was left behind");
+    }
+
+    #[test]
+    #[ignore = "requires a display"]
+    fn crop_again_starts_at_fit_and_escape_cancels_it() {
+        let open = OpenEditor::new("crop", &EditRecipe::default());
+        let editor = &open.editor;
+        let button = |label: &str| {
+            descendants(&editor.root)
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+                .find(|button| button.label().as_deref() == Some(label))
+                .unwrap()
+        };
+        open.tab("Crop").set_active(true);
+        open.tab("1:1").set_active(true);
+        button("Apply Crop").emit_clicked();
+        open.pump(200);
+        assert!(editor.undo_button().is_sensitive(), "cropped");
+        assert_eq!(open.shown_size(), (400, 400));
+
+        // The frame is drawn over the photo at Fit.
+        editor.set_manual_zoom_scale(1.9);
+        button("Crop Again").emit_clicked();
+        assert_eq!(editor.current_manual_zoom_scale(), 0.0);
+        open.tab("16:9").set_active(true);
+        (editor.escape_action_handle())();
+        open.pump(200);
+        assert!(!open.closed.get() && !open.tab("Crop").is_active());
+        assert_eq!(open.shown_size(), (400, 400), "the frame was dropped");
+
+        open.tab("Crop").set_active(true);
+        button("Reset Crop").emit_clicked();
+        open.pump(200);
+        assert_eq!(open.shown_size(), (600, 400));
+        assert!(!open.tab("16:9").is_active(), "back to Free");
+        editor.undo_button().emit_clicked();
+        editor.undo_button().emit_clicked();
+        assert!(!editor.undo_button().is_sensitive(), "two steps in all");
     }
 
     #[test]

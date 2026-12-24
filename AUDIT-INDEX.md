@@ -223,11 +223,13 @@
 | `controls.rs` | 426 | Tools and Filters controls (`Controls::sync`) and slider wiring. |
 | `export_benchmark.rs` | 658 | `PIC_EXPORT_BENCH_ALBUM` resize-method benchmark (debug builds). |
 | `preview.rs` | 574 | Preview base caching for the editor. |
-| `zoom.rs` | 304 | Zoom fit/1:1 math for the canvas. |
+| `zoom.rs` | 730 | **Canvas zoom**: `Zoom` (Fit, a multiple of Fit, 1:1; pure, table tests) and `CanvasZoom`, the only owner of the editor's zoom: it lays the photo out and tells the 1:1 button and the zoom slider (`show`, `show_scale`, `show_native`, `step`, `photo_rect`). Display test `every_way_back_to_fit_tells_the_zoom_slider`. |
 | `export_metadata.rs` | 257 | EXIF rebuild (orientation-normalised) for exports. |
 | `text_render.rs` | 246 | Pango text measurement/render for text layers. |
-| `crop.rs` | 220 | Crop overlay + aspect presets. |
-| `undo.rs` | 46 | History/undo button wiring. |
+| `crop.rs` | 450 | **Crop workspace** (`CropWorkspace`: `start`, `apply`, `cancel`, `uncrop`, shape), its frame on the canvas and the aspect presets. Display test `crop_again_starts_at_fit_and_escape_cancels_it`. |
+| `undo.rs` | 30 | History/undo button wiring. |
+| `edit_change.rs` | 270 | **Edit change**: what follows an edit. A caller reports the kind (`EditChange`) through `EditChanges`, which holds the session; `follow_up` (table test) decides which of controls, layers, history, canvas and preview follow. Panels register with `follow`; `close` on editor drop. |
+| `layer_hit.rs` | 125 | **Layer hit test** for Text, Overlays and Draw (`layer_at`, `drawing_at`), and `followed_index`, which keeps the same image selected when the list changes. Display test `a_dragged_text_moves_on_the_photo_and_escape_puts_it_back`. |
 | `continuous_edit.rs` | 348 | **Continuous edit**: a slider drag or typing burst is one Undo step (`ContinuousEdit`, pure, table tests) and `bind_scale`, its GTK adapter (press, physical release, cancel) used by every editor slider (Adjust, Text size/opacity, Overlay opacity, Draw width/opacity). |
 | `adjustments.rs` | 230 | **Adjustments**: the one list of Tools sliders (`ALL`: stored key, label, section, range, stage, GLSL uniform). Storage, neutral, the stages (`tone::before_mixer`, `display_stage`), the panel's sections and the GPU upload all follow it. A new slider: one entry, its `EditRecipe` field, and its maths in `render::apply_tone_scaled` and the `live_gpu` shader. |
 | `tone_curve.rs` | 330 | **Tone curves** (#307, pure): one shared and one each for red, green and blue (`ToneCurves`; a colour's curve runs before the shared one): points and their rules, monotone interpolation (`CurveNodes::eval`), stored form (`curve=`, `curver=`, `curveg=`, `curveb=` in the recipe) and the same formula as GLSL for `live_gpu`. Applied after Contrast, before B&W/Sepia. |
@@ -435,6 +437,9 @@ After a Folder scroll settles, a 16 ms timer prefetches ahead, capped by `Galler
 | Lightbox / viewer | `src/lightbox.rs` (`Lightbox`), `src/lightbox/render.rs` | `lightbox/impl.rs`, decode lanes in `source.rs` |
 | Editor UI | `src/edit/editor.rs` (`EditEditor`, `build`) | panels in `edit/controls.rs`, `draw_ui.rs`, `text_ui.rs` (shared pieces in `panel_ui.rs`), `overlays_ui.rs`, `crop.rs` (all `include!`d into `editor.rs`) |
 | What an outside photo may do (InfoBar buttons, context menu items) | `src/photo_capabilities.rs` (`PhotoKind::capabilities`, table tests) | `InfoBar::shown_photo` (any kind: Edit, Draw, Export, Print) vs `current_photo` (library only); display test `infobar_exports_and_prints_an_outside_photo`; guard `scripts/check-presentation-owners.sh` (`outside-capabilities`) |
+| Something that changes the open edit, or shows it | `src/edit/edit_change.rs` (`EditChanges::edit` / `report`, `follow`) | never refresh controls, Undo buttons or the preview from a handler; a new kind of change is one line in `follow_up` |
+| Editor zoom, 1:1, Fit | `src/edit/zoom.rs` (`CanvasZoom`) | the zoom slider and 1:1 button hear every change through `on_zoom` / `on_one_to_one` |
+| What Escape does in the editor | `src/edit/editor.rs` (`cancels` in `escape_action`: picker, stroke, layer drag, crop, then close) | each part cancels itself and answers whether it had something to cancel; `window/key_dispatch.rs` sends Escape here first |
 | Editor slider or typing → Undo steps | `src/edit/continuous_edit.rs` (`bind_scale` for a `gtk::Scale`, `ContinuousEdit::type_change` + `settle` for typing) | `EditSession::begin_action`/`mutate_active`/`end_action` in `edit/model.rs`; panels never keep their own `dragging` cell; tests: `edit::continuous_edit` unit tests, display `a_scale_drag_cancelled_by_gtk_is_one_undo_step` |
 | A new edit effect / recipe field | `src/edit/model.rs` (`EditRecipe`), `src/edit/render.rs` | every field: a part in `edit/recipe_parts.rs` (does not compile without). A Tools slider: one line in `edit/adjustments.rs` + the recipe field, then both kernels; one that reads neighbours is a stage in `edit/detail.rs`. A filter: one entry in `edit/filters.rs` (`filters!`). Otherwise add to model + `render::render_decoded`; GPU path in `edit/live_gpu.rs` |
 | Export | `src/edit/export_batch.rs`, `src/edit/export_metadata.rs` | + dialogs in `window/build.rs` (`show_photo_export_dialog`) |

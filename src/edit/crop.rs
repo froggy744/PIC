@@ -79,13 +79,177 @@ fn centered_crop_for_aspect(image_width: i32, image_height: i32, ratio: f64) -> 
     }
 }
 
-fn configure_crop_overlay(
-    overlay: &gtk::DrawingArea,
-    pending: Rc<RefCell<CropRect>>,
-    preview_dimensions: Rc<Cell<(i32, i32)>>,
-    active_aspect_ratio: Rc<Cell<Option<f64>>>,
-) {
-    let pending_for_draw = pending.clone();
+/// The Crop tool: the frame being chosen, its shape, and starting, applying,
+/// cancelling and clearing it. Clones share it.
+#[derive(Clone)]
+struct CropWorkspace(Rc<CropParts>);
+
+struct CropParts {
+    changes: EditChanges,
+    zoom: CanvasZoom,
+    /// The size of the photo as shown.
+    dimensions: Rc<Cell<(i32, i32)>>,
+    /// The frame, as part of the photo as shown. Nothing is cropped until it
+    /// is applied.
+    pending: Cell<CropRect>,
+    preset: Cell<CropAspectPreset>,
+    portrait: Cell<bool>,
+    /// Takes the pointer and draws the frame while the tool is open.
+    overlay: gtk::DrawingArea,
+    /// Texts and images; they would only obscure the frame.
+    overlay_layer: gtk::DrawingArea,
+    apply: gtk::Button,
+    free: gtk::ToggleButton,
+    landscape: gtk::ToggleButton,
+}
+
+impl CropWorkspace {
+    /// `buttons` are Apply Crop, the Free shape and Landscape.
+    fn new(
+        changes: &EditChanges,
+        zoom: &CanvasZoom,
+        dimensions: &Rc<Cell<(i32, i32)>>,
+        overlay: &gtk::DrawingArea,
+        overlay_layer: &gtk::DrawingArea,
+        (apply, free, landscape): (&gtk::Button, &gtk::ToggleButton, &gtk::ToggleButton),
+    ) -> Self {
+        let crop = Self(Rc::new(CropParts {
+            changes: changes.clone(),
+            zoom: zoom.clone(),
+            dimensions: dimensions.clone(),
+            pending: Cell::new(CropRect::default()),
+            preset: Cell::new(CropAspectPreset::Free),
+            portrait: Cell::new(false),
+            overlay: overlay.clone(),
+            overlay_layer: overlay_layer.clone(),
+            apply: apply.clone(),
+            free: free.clone(),
+            landscape: landscape.clone(),
+        }));
+        configure_crop_overlay(&crop);
+        let clicked = crop.clone();
+        apply.connect_clicked(move |_| {
+            if clicked.is_open() {
+                clicked.apply();
+            } else {
+                clicked.start();
+            }
+        });
+        crop
+    }
+
+    fn is_open(&self) -> bool {
+        self.0.overlay.is_visible()
+    }
+
+    /// Show the frame, around the whole photo. It is drawn for Fit.
+    fn start(&self) {
+        let parts = &self.0;
+        parts.zoom.show(Zoom::Fit);
+        parts.pending.set(CropRect::default());
+        parts.overlay_layer.set_visible(false);
+        parts.overlay.set_visible(true);
+        parts.overlay.queue_draw();
+        parts.apply.set_label("Apply Crop");
+        parts.apply.set_tooltip_text(Some(APPLY_CROP_HINT));
+    }
+
+    /// Crop to the frame, as one Undo step; the whole photo is no edit.
+    fn apply(&self) {
+        if !self.is_open() {
+            return;
+        }
+        let parts = &self.0;
+        let child = parts.pending.get();
+        self.close();
+        parts.overlay_layer.set_visible(true);
+        parts.overlay_layer.set_can_target(false);
+        parts.overlay_layer.set_cursor_from_name(None);
+        parts.overlay_layer.queue_draw();
+        parts.apply.set_label("Crop Again");
+        parts.apply.set_tooltip_text(Some("Crop again"));
+        if !child.is_full() {
+            let size = self.photo_size();
+            parts.changes.edit(EditChange::Value, |recipe| {
+                super::model::remap_drawings_for_crop(&mut recipe.drawings, child, size);
+                recipe.crop = recipe.crop.compose(child);
+            });
+        }
+    }
+
+    /// Drop the frame. False when the tool was not open.
+    fn cancel(&self) -> bool {
+        let open = self.is_open();
+        self.close();
+        open
+    }
+
+    fn close(&self) {
+        self.0.pending.set(CropRect::default());
+        self.0.overlay.set_visible(false);
+    }
+
+    /// A Free frame around the whole photo.
+    fn clear_shape(&self) {
+        let parts = &self.0;
+        parts.free.set_active(true);
+        parts.landscape.set_active(true);
+        parts.preset.set(CropAspectPreset::Free);
+        parts.portrait.set(false);
+        parts.pending.set(CropRect::default());
+        parts.overlay.queue_draw();
+    }
+
+    /// Take the photo's crop off, as one Undo step, and clear the shape.
+    fn uncrop(&self) {
+        let parts = &self.0;
+        let prior = parts.changes.session().borrow().recipe.crop;
+        self.clear_shape();
+        if !prior.is_full() {
+            let size = self.photo_size();
+            parts.changes.edit(EditChange::Value, |recipe| {
+                super::model::remap_drawings_for_uncrop(&mut recipe.drawings, prior, size);
+                recipe.crop = CropRect::default();
+            });
+        }
+    }
+
+    fn set_preset(&self, preset: CropAspectPreset) {
+        self.0.preset.set(preset);
+        self.reshape();
+    }
+
+    fn set_portrait(&self, portrait: bool) {
+        self.0.portrait.set(portrait);
+        self.reshape();
+    }
+
+    /// The largest centred frame of the chosen shape.
+    fn reshape(&self) {
+        let (width, height) = self.0.dimensions.get();
+        let frame = self
+            .ratio()
+            .map(|ratio| centered_crop_for_aspect(width, height, ratio));
+        self.0.pending.set(frame.unwrap_or_default());
+        self.0.overlay.queue_draw();
+    }
+
+    /// Width over height of the chosen shape; None for Free.
+    fn ratio(&self) -> Option<f64> {
+        let (width, height) = self.0.dimensions.get();
+        self.0.preset.get().ratio(width, height, self.0.portrait.get())
+    }
+
+    fn photo_size(&self) -> (u32, u32) {
+        let (width, height) = self.0.dimensions.get();
+        (width.max(1) as u32, height.max(1) as u32)
+    }
+}
+
+fn configure_crop_overlay(crop: &CropWorkspace) {
+    let overlay = &crop.0.overlay;
+    let preview_dimensions = crop.0.dimensions.clone();
+    let drawn = crop.clone();
     let preview_for_draw = preview_dimensions.clone();
     overlay.set_draw_func(move |_, context, width, height| {
         let (image_width, image_height) = preview_for_draw.get();
@@ -95,7 +259,7 @@ fn configure_crop_overlay(
             image_width as f64,
             image_height as f64,
         );
-        let crop = pending_for_draw.borrow().normalized();
+        let crop = drawn.0.pending.get().normalized();
         let sx = x + crop.left as f64 * w;
         let sy = y + crop.top as f64 * h;
         let sw = (crop.right - crop.left) as f64 * w;
@@ -130,13 +294,13 @@ fn configure_crop_overlay(
     let moving_from = Rc::new(Cell::new(None::<CropRect>));
     {
         let overlay = overlay.clone();
-        let pending = pending.clone();
+        let crop = crop.clone();
         let preview_dimensions = preview_dimensions.clone();
         let origin = origin.clone();
         let moving_from = moving_from.clone();
         drag.connect_drag_begin(move |_, x, y| {
             origin.set((x, y));
-            let current = pending.borrow().normalized();
+            let current = crop.0.pending.get().normalized();
             let inside = point_to_normalized(&overlay, preview_dimensions.get(), x, y)
                 .is_some_and(|point| crop_selection_contains(current, point));
             moving_from.set(inside.then_some(current));
@@ -144,7 +308,7 @@ fn configure_crop_overlay(
     }
     {
         let overlay = overlay.clone();
-        let pending = pending.clone();
+        let crop = crop.clone();
         let preview_dimensions = preview_dimensions.clone();
         let origin = origin.clone();
         drag.connect_drag_update(move |_, dx, dy| {
@@ -157,7 +321,7 @@ fn configure_crop_overlay(
                     preview_dimensions.get().1 as f64,
                 );
                 if width > 0.0 && height > 0.0 {
-                    pending.replace(move_crop_selection(start_rect, dx / width, dy / height));
+                    crop.0.pending.set(move_crop_selection(start_rect, dx / width, dy / height));
                     overlay.queue_draw();
                 }
                 return;
@@ -168,7 +332,7 @@ fn configure_crop_overlay(
                 return;
             };
             let (mut cx, mut cy) = (cx, cy);
-            if let Some(target_ratio) = active_aspect_ratio.get() {
+            if let Some(target_ratio) = crop.ratio() {
                 let (image_width, image_height) = preview_dimensions.get();
                 if image_width > 0 && image_height > 0 && target_ratio > 0.0 {
                     // In normalized coordinates the required width/height
@@ -189,7 +353,7 @@ fn configure_crop_overlay(
                     }
                 }
             }
-            pending.replace(
+            crop.0.pending.set(
                 CropRect {
                     left: sx.min(cx) as f32,
                     top: sy.min(cy) as f32,
@@ -207,8 +371,9 @@ fn configure_crop_overlay(
     let motion = gtk::EventControllerMotion::new();
     {
         let overlay = overlay.clone();
+        let crop = crop.clone();
         motion.connect_motion(move |_, x, y| {
-            let current = pending.borrow().normalized();
+            let current = crop.0.pending.get().normalized();
             let inside = point_to_normalized(&overlay, preview_dimensions.get(), x, y)
                 .is_some_and(|point| crop_selection_contains(current, point));
             overlay.set_cursor_from_name(Some(if inside { "move" } else { "crosshair" }));

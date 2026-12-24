@@ -6,7 +6,8 @@
 //! ask for its destination's thumbnails, when scrolling has **settled**, and
 //! what the per-frame thumbnail pump does on each frame after a move.
 //!
-//! The rules are plain values; the GTK adapter in `window/build.rs` turns
+//! The rules are plain values; the GTK adapter in
+//! `window/scroll_motion_widgets.rs` turns
 //! the answers into thumbnail queues, refreshes and timers. All Photos and
 //! Folders each have a [`ScrollMotionSpec`]; their numbers sit side by side
 //! here so they can be compared and, if wanted, matched.
@@ -20,10 +21,8 @@ pub(super) struct ScrollMotionSpec {
     pub scrub_pages: f64,
     /// ...and of at least this many pixels.
     pub scrub_min_px: f64,
-    /// Scrolling has settled once this long passes without a move...
+    /// Scrolling has settled once this long passes without a move.
     pub settle_after: Duration,
-    /// ...counted only while scrubbing (All Photos), or after every move.
-    pub settle_only_while_scrubbing: bool,
     /// Each move keeps the per-frame thumbnail pump running this many frames.
     pub pump_frames: u8,
     /// The pump warms thumbnails ahead of the scroll every this many frames...
@@ -79,7 +78,6 @@ pub(super) const ALL_PHOTOS: ScrollMotionSpec = ScrollMotionSpec {
     scrub_pages: 1.75,
     scrub_min_px: 900.0,
     settle_after: Duration::from_millis(90),
-    settle_only_while_scrubbing: true,
     pump_frames: 12,
     warm_every: 3,
     warm_after_scrub: WarmAfterScrub::QuietFrames(6),
@@ -95,7 +93,6 @@ pub(super) const FOLDERS: ScrollMotionSpec = ScrollMotionSpec {
     scrub_pages: 1.60,
     scrub_min_px: 0.0,
     settle_after: Duration::from_millis(110),
-    settle_only_while_scrubbing: false,
     pump_frames: 12,
     warm_every: 3,
     warm_after_scrub: WarmAfterScrub::Settled,
@@ -113,9 +110,10 @@ pub(super) struct Moved {
     pub scrub_started: bool,
     /// A scrub is under way (started now or earlier).
     pub scrubbing: bool,
-    /// Arm a settle check: call [`ScrollMotion::settle`] with this ticket
-    /// once `spec.settle_after` has passed.
-    pub settle: Option<SettleTicket>,
+    /// Call [`ScrollMotion::settle`] with this ticket once
+    /// `spec.settle_after` has passed. Every move arms one: whatever a move
+    /// starts, only the settle ends.
+    pub settle: SettleTicket,
     /// Queue the scrub target (this position) now.
     pub sample: bool,
 }
@@ -123,6 +121,14 @@ pub(super) struct Moved {
 /// Names one armed settle check. Only the newest one settles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SettleTicket(u64);
+
+/// Scrolling stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Settled {
+    /// It was a scrub: the thumb may have been released between two samples,
+    /// so queue the final target once more.
+    pub after_scrub: bool,
+}
 
 pub(super) struct ScrollMotion {
     spec: ScrollMotionSpec,
@@ -152,15 +158,16 @@ impl ScrollMotion {
         }
     }
 
-    /// The settle check `ticket` came due. True (and the scrub ends) when
-    /// no move came after it; false for a check a newer move replaced.
-    pub(super) fn settle(&mut self, ticket: SettleTicket) -> bool {
+    /// The settle check `ticket` came due. Settles (and ends the scrub)
+    /// when no move came after it; `None` for a check a newer move replaced.
+    pub(super) fn settle(&mut self, ticket: SettleTicket) -> Option<Settled> {
         if ticket.0 != self.settle_ticket {
-            return false;
+            return None;
         }
-        self.scrubbing = false;
         self.last_sample = None;
-        true
+        Some(Settled {
+            after_scrub: std::mem::take(&mut self.scrubbing),
+        })
     }
 
     /// One frame of the thumbnail pump, or `None` once it has run out.
@@ -194,15 +201,12 @@ impl ScrollMotion {
         {
             self.scrub_quiet_left = frames;
         }
-        let settle = (self.scrubbing || !self.spec.settle_only_while_scrubbing).then(|| {
-            self.settle_ticket = self.settle_ticket.wrapping_add(1);
-            SettleTicket(self.settle_ticket)
-        });
+        self.settle_ticket = self.settle_ticket.wrapping_add(1);
         let sample = self.take_sample(SampleOn::Move, now);
         Moved {
             scrub_started,
             scrubbing: self.scrubbing,
-            settle,
+            settle: SettleTicket(self.settle_ticket),
             sample,
         }
     }
@@ -331,11 +335,11 @@ mod tests {
         assert_eq!(warm_frames(&mut photos), vec![8, 11]);
 
         let mut folders = ScrollMotion::new(FOLDERS);
-        let ticket = folders.moved(3000.0, 800.0, t0()).settle.unwrap();
+        let ticket = folders.moved(3000.0, 800.0, t0()).settle;
         assert!(folders.frame(t0()).unwrap().scrubbing);
         assert_eq!(warm_frames(&mut folders), Vec::<usize>::new());
         // Settled: the next move warms again (the cadence carries on).
-        assert!(folders.settle(ticket));
+        assert!(folders.settle(ticket).is_some());
         folders.moved(160.0, 800.0, t0());
         let next = std::iter::from_fn(|| folders.frame(t0())).collect::<Vec<_>>();
         assert!(next.iter().all(|frame| !frame.scrubbing));
@@ -350,7 +354,7 @@ mod tests {
             // The end of a drag moves the thumb only a little; still the scrub.
             let small = motion.moved(2.0, 800.0, t0());
             assert!(small.scrubbing && !small.scrub_started, "{spec:?}");
-            assert!(motion.settle(small.settle.unwrap()), "{spec:?}");
+            assert!(motion.settle(small.settle).is_some(), "{spec:?}");
             assert!(!motion.moved(2.0, 800.0, t0()).scrubbing, "{spec:?}");
         }
     }
@@ -359,37 +363,31 @@ mod tests {
     fn only_the_newest_settle_check_settles() {
         for spec in [ALL_PHOTOS, FOLDERS] {
             let mut motion = ScrollMotion::new(spec);
-            let first = motion.moved(3000.0, 800.0, t0()).settle.unwrap();
-            let second = motion.moved(40.0, 800.0, t0()).settle.unwrap();
+            let first = motion.moved(3000.0, 800.0, t0()).settle;
+            let second = motion.moved(40.0, 800.0, t0()).settle;
             assert!(
-                !motion.settle(first),
+                motion.settle(first).is_none(),
                 "{spec:?}: a newer move came after it"
             );
             assert!(
                 motion.moved(1.0, 800.0, t0()).scrubbing,
                 "{spec:?}: still dragging"
             );
-            let third = motion.moved(1.0, 800.0, t0()).settle.unwrap();
-            assert!(!motion.settle(second), "{spec:?}");
-            assert!(motion.settle(third), "{spec:?}");
+            let third = motion.moved(1.0, 800.0, t0()).settle;
+            assert!(motion.settle(second).is_none(), "{spec:?}");
+            assert!(motion.settle(third).is_some(), "{spec:?}");
         }
     }
 
     #[test]
-    fn all_photos_waits_for_quiet_only_while_scrubbing_folders_after_every_move() {
-        // A wheel click or keyboard step, no scrub.
-        assert_eq!(
-            ScrollMotion::new(ALL_PHOTOS)
-                .moved(160.0, 800.0, t0())
-                .settle,
-            None
-        );
-        let mut folders = ScrollMotion::new(FOLDERS);
-        let ticket = folders
-            .moved(160.0, 800.0, t0())
-            .settle
-            .expect("Folders settles every move");
-        assert!(folders.settle(ticket));
+    fn a_wheel_click_settles_like_a_scrub_does() {
+        for spec in [ALL_PHOTOS, FOLDERS] {
+            for (delta, after_scrub) in [(160.0, false), (3000.0, true)] {
+                let mut motion = ScrollMotion::new(spec);
+                let ticket = motion.moved(delta, 800.0, t0()).settle;
+                assert_eq!(motion.settle(ticket), Some(Settled { after_scrub }));
+            }
+        }
         assert_eq!(ALL_PHOTOS.settle_after, Duration::from_millis(90));
         assert_eq!(FOLDERS.settle_after, Duration::from_millis(110));
     }
@@ -411,8 +409,8 @@ mod tests {
         // The pump never samples for All Photos.
         assert!(!photos.frame(at(start, 200)).unwrap().sample);
         // Settling forgets the last sample: the next scrub samples at once.
-        let ticket = photos.moved(1.0, 800.0, at(start, 60)).settle.unwrap();
-        assert!(photos.settle(ticket));
+        let ticket = photos.moved(1.0, 800.0, at(start, 60)).settle;
+        assert!(photos.settle(ticket).is_some());
         assert!(photos.moved(3000.0, 800.0, at(start, 70)).sample);
     }
 
@@ -435,8 +433,8 @@ mod tests {
         );
         assert!(!folders.frame(at(start, 59)).unwrap().sample);
         assert!(folders.frame(at(start, 60)).unwrap().sample);
-        let ticket = folders.moved(1.0, 800.0, at(start, 70)).settle.unwrap();
-        assert!(folders.settle(ticket));
+        let ticket = folders.moved(1.0, 800.0, at(start, 70)).settle;
+        assert!(folders.settle(ticket).is_some());
         assert!(!folders.frame(at(start, 200)).unwrap().sample, "settled");
         folders.moved(3000.0, 800.0, at(start, 210));
         assert!(

@@ -726,7 +726,7 @@ impl Gallery {
         for (tile, _) in self.zoom_scale_tiles.borrow_mut().drain(..) {
             tile.set_presentation_scale(1.0);
         }
-        set_grid_zoom_animation_active(false);
+        motion::set_zooming(false);
         if chosen_width != self.tile_width.get() {
             self.tile_width.set(chosen_width);
             self.tile_height.set(

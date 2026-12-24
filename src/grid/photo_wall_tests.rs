@@ -79,7 +79,7 @@ fn honeycomb_geometry_updates_preserve_normal_gsk_paintable() {
 #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
 fn grid_scrub_settle_preserves_loaded_thumbnail_after_ram_eviction() {
     gtk::init().unwrap();
-    set_grid_scrub_active(false);
+    motion::scroll_settled();
     let photo = glib::Object::builder::<PhotoObject>()
         .property("id", 91_i64)
         .property("path", "/virtual/scrub-settle.jpg")
@@ -152,10 +152,10 @@ fn grid_scrub_settle_preserves_loaded_thumbnail_after_ram_eviction() {
         .property("original-available", false)
         .build();
     next.set_cached_thumbnail_path("/virtual/scrub-next-thumb.jpg");
-    set_grid_scrub_active(true);
+    motion::scroll_moved(true);
     tile.set_photo_deferred(&next);
     assert!(picture.paintable().is_some());
-    set_grid_scrub_active(false);
+    motion::scroll_settled();
     assert!(gallery.refresh_visible_grid_tiles() > 0);
     assert!(
         picture.paintable().is_none(),
@@ -185,7 +185,7 @@ fn grid_scrub_settle_preserves_loaded_thumbnail_after_ram_eviction() {
         .property("original-available", false)
         .build();
     wheel.set_cached_thumbnail_path("/virtual/wheel-next-thumb.jpg");
-    crate::grid::set_gallery_scrolling(true);
+    motion::scroll_moved(false);
     tile.bind_photo(&wheel);
     assert_eq!(
         picture.paintable().as_ref(),
@@ -193,7 +193,7 @@ fn grid_scrub_settle_preserves_loaded_thumbnail_after_ram_eviction() {
         "wheel scrolling blanked a rebound tile"
     );
     assert!(!picture.has_css_class("missing-thumbnail"));
-    crate::grid::set_gallery_scrolling(false);
+    motion::scroll_settled();
     assert!(gallery.refresh_visible_grid_tiles() > 0);
     assert!(
         picture.paintable().is_none(),

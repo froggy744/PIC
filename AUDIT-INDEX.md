@@ -188,6 +188,7 @@
 | `honeycomb_surface.rs` | 68 | `PicHoneycombClip` widget: width-constrained clip around the native `GtkFixed` photo surface. |
 | `grouping.rs` | 551 | `GroupMode`/`GroupDate` - date grouping ranges + group headers. |
 | `navigation.rs` | 259 | Scroll restore, row heights, realized-row tracking. |
+| `motion.rs` | 80 | **Gallery motion**: scrolling, scrubbing, zooming; `keeps_stand_ins`, `scrolling` (read by worker threads too). |
 | `metadata_index.rs` | 99 | Grid-side metadata index view. |
 | `masonry_layout.rs` | 233 | Masonry layout math. |
 | `history_tests.rs` | 480 | History view tests. |
@@ -390,14 +391,14 @@ Verified 2026-11-22. This area has been tuned against live-app measurements; rea
 - `apply_presentation_paintable` only replaces a shown thumbnail with a *larger* one;
 - `SquareTile::presentation_settled()` (loaded *and* sharp enough) is what the pumps filter on.
 
-**Per-frame pumps** (tick callbacks in `window/build.rs`; what each frame does is decided by `ScrollMotion::frame` in `window/scroll_motion.rs`, 12 frames after each move):
+**Per-frame pumps** (tick callbacks in `window/scroll_motion_widgets.rs`; what each frame does is decided by `ScrollMotion::frame` in `window/scroll_motion.rs`, 12 frames after each move):
 - `queue_visible_cached_tiles_async(GalleryScroller::Photos | Folder, budget)`;
 - during a direct scrollbar scrub: `apply_visible_cached_paintables(scroller)` plus model-derived targets (`queue_*_scroll_target_cached_tiles_async`);
 - `prefetch_cached_tiles(scroller, …)` every third frame.
 
 All of these sit in `grid/presentation.rs`. Each gallery surface answers one question through `visible_presentation_tiles` (the seam): its visible band, and where each tile is placed.
 
-**Scrub and settle** are decided by `window/scroll_motion.rs` (`ScrollMotion::moved` / `settle`); the numbers per gallery are `ALL_PHOTOS` (scrub at 1.75 pages and 900 px, sample every 40 ms on moves, settle 90 ms after a scrub move) and `FOLDERS` (scrub at 1.60 pages, sample every 50 ms in the pump, settle 110 ms after every move). The adapter in `window/build.rs` does the queueing, refreshes and timers.
+**Scrub and settle** are decided by `window/scroll_motion.rs` (`ScrollMotion::moved` / `settle`); the numbers per gallery are `ALL_PHOTOS` (scrub at 1.75 pages and 900 px, sample every 40 ms on moves, settle 90 ms after every move) and `FOLDERS` (scrub at 1.60 pages, sample every 50 ms in the pump, settle 110 ms after every move). The adapter in `window/scroll_motion_widgets.rs` does the queueing, refreshes and timers, and reports moves and settles to `grid/motion.rs`, which tiles and background workers ask whether the gallery is moving.
 
 After a Folder scroll settles, a 16 ms timer prefetches ahead, capped by `Gallery::thumbnail_prefetch_allowance()` (half of what the RAM cache can hold).
 
@@ -423,7 +424,7 @@ After a Folder scroll settles, a 16 ms timer prefetches ahead, capped by `Galler
 | **Immersive Mode** (sidebar edge reveal, pin exit, overlay animation, viewport stability) | `src/window/immersive.rs` (included by `build.rs`; chrome, edge pointer tracking, slide animation), sidebar placement/reveal via `SidebarWidgets` (`window/sidebar_widgets.rs`), `src/window/layout.rs`, `src/window/layout_settle.rs` | Verify `src/window/build.rs` integration and `src/window/immersive_tests.rs`; reuse the existing sidebar; do not animate the gallery/split or alter normal-mode pin behavior unless requested |
 | **Honeycomb** (hex layout, border/gap, performance, scrolling) | `src/grid/honeycomb.rs` (hex math), `src/grid/honeycomb_surface.rs` (clip widget), `src/grid/honeycomb_raster.rs` (mask workers), `src/grid/photo_wall.rs` (`PhotoLayout::Honeycomb`), `src/grid/tile.rs` | `src/grid/photo_wall_layout.rs` (geometry), `src/settings/honeycomb.rs` (border-width pref), `src/grid/view.rs` / `src/window/layout.rs` as applicable; test Grid/Wall/Masonry regression alongside Honeycomb (`grid/photo_wall_tests.rs`) |
 | **Gallery scroll anchoring / restoration** | `src/grid/view.rs`, `src/grid/navigation.rs`, `src/grid/virtualization.rs` | `src/window/library.rs`, `src/window/layout.rs`; validate scroll position after sidebar toggles and layout changes |
-| **Gallery thumbnail loading, pop-in, blank tiles, scroll performance** | [Gallery thumbnail & scroll pipeline](#gallery-thumbnail--scroll-pipeline) first; then `src/grid/virtualization.rs`, `src/grid/tile.rs`, `src/thumbnail_display.rs` | scrub, settle and pump rules in `src/window/scroll_motion.rs` (table tests); their GTK side and the settle prefetch in `src/window/build.rs` (search `grid_motion`, `folder_motion`, `thumbnail_prefetch_allowance`); measure on the live app with `PIC_SCROLL_FRAME_TRACE` (Section 7) |
+| **Gallery thumbnail loading, pop-in, blank tiles, scroll performance** | [Gallery thumbnail & scroll pipeline](#gallery-thumbnail--scroll-pipeline) first; then `src/grid/virtualization.rs`, `src/grid/tile.rs`, `src/thumbnail_display.rs` | scrub, settle and pump rules in `src/window/scroll_motion.rs` (table tests); their GTK side and the settle prefetch in `src/window/scroll_motion_widgets.rs`; measure on the live app with `PIC_SCROLL_FRAME_TRACE` (Section 7) |
 | **Wheel scroll feel / easing** | `src/window/navigation.rs` (`WheelGlide`, `WheelGlider`) | both galleries share one glide; run `wheel_glide_tests` |
 | Header toolbar | `src/window/toolbar.rs` | same; assembled in `window/build.rs` |
 | **Toolbar button size, gap, colours, icons** (header tools and InfoBar) | `src/toolbar_action.rs` + `src/css/components/toolbar_actions.css` / `toolbar_action_colours.css` | build buttons with `crate::toolbar_action`, never size them at the call site; themes use `pic_toolbar_*` colours (`docs/THEMES.md#toolbar-actions`); standard in `docs/development/ui-sizing.md`; test `scripts/test-toolbar-actions.sh` |

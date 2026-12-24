@@ -88,6 +88,64 @@ pub fn invalidate_retry(key: &str) {
     }
 }
 
+/// A thumbnail to rebuild at the higher quality once the gallery is still.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct QualityUpgrade {
+    path: String,
+    mtime: i64,
+    size_bytes: i64,
+}
+
+/// Upgrades found while the gallery was scrolling, oldest first. Only the
+/// newest matter: the older ones have most likely left the view, and are
+/// found again when shown again.
+static WAITING_UPGRADES: Mutex<VecDeque<QualityUpgrade>> = Mutex::new(VecDeque::new());
+const MOST_WAITING_UPGRADES: usize = 256;
+
+fn upgrade_when_settled(upgrade: QualityUpgrade) {
+    // Decided under the lock: a settle clears the motion before it takes the
+    // waiting list, so an upgrade is either on that list or requested here.
+    if let Ok(mut waiting) = WAITING_UPGRADES.lock() {
+        if crate::grid::motion::scrolling() {
+            if !waiting.contains(&upgrade) {
+                waiting.push_back(upgrade);
+                if waiting.len() > MOST_WAITING_UPGRADES {
+                    waiting.pop_front();
+                }
+            }
+            return;
+        }
+    }
+    request_upgrade(upgrade);
+}
+
+fn request_upgrade(upgrade: QualityUpgrade) {
+    crate::thumbnail::request_quality_upgrade(
+        upgrade.path,
+        Some(upgrade.mtime),
+        Some(upgrade.size_bytes),
+    );
+}
+
+fn take_waiting_upgrades() -> VecDeque<QualityUpgrade> {
+    WAITING_UPGRADES
+        .lock()
+        .map(|mut waiting| std::mem::take(&mut *waiting))
+        .unwrap_or_default()
+}
+
+/// Request the upgrades that waited for scrolling to stop. Off the GTK
+/// thread: each request checks that its original is reachable.
+pub fn request_waiting_upgrades() {
+    let waiting = take_waiting_upgrades();
+    if waiting.is_empty() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("pic-thumbnail-upgrades".into())
+        .spawn(move || waiting.into_iter().for_each(request_upgrade));
+}
+
 /// Display width assumed when the caller does not know the tile size.
 const DEFAULT_DISPLAY_WIDTH: i32 = 1024;
 
@@ -675,17 +733,16 @@ fn load_thumbnail_with_policy(
     // the original is reachable.
     if regenerate
         && request.display_width >= crate::grid::tile_needs_high_quality_width()
-        && !crate::grid::gallery_scrolling()
         // Judge the cache file's own size, never the reduced-scale decode:
         // a shrunk decode always looks low resolution and would rebuild the
         // thumbnail from the original again and again.
         && crate::thumbnail::thumbnail_needs_quality_upgrade(cached_width, cached_height)
     {
-        crate::thumbnail::request_quality_upgrade(
-            request.source_path.clone(),
-            Some(request.mtime),
-            Some(request.size_bytes),
-        );
+        upgrade_when_settled(QualityUpgrade {
+            path: request.source_path.clone(),
+            mtime: request.mtime,
+            size_bytes: request.size_bytes,
+        });
     }
 
     if crate::image_format::uses(&request.source_path, crate::image_format::DecoderKind::Raw) {
@@ -866,6 +923,25 @@ pub(crate) fn crop_raw_cached_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrades_found_while_scrolling_wait_for_the_settle() {
+        let upgrade = |n: i64| QualityUpgrade {
+            path: format!("/virtual/upgrade-{n}.jpg"),
+            mtime: n,
+            size_bytes: 1,
+        };
+        take_waiting_upgrades();
+        crate::grid::motion::scroll_moved(false);
+        for n in [1, 2, 1] {
+            upgrade_when_settled(upgrade(n));
+        }
+        crate::grid::motion::scroll_settled();
+        assert_eq!(take_waiting_upgrades(), [upgrade(1), upgrade(2)]);
+        // Still: requested at once, nothing left waiting.
+        upgrade_when_settled(upgrade(3));
+        assert!(take_waiting_upgrades().is_empty());
+    }
 
     #[test]
     fn expired_preview_retry_wakes_display_without_navigation() {

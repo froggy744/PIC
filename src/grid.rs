@@ -47,6 +47,7 @@ mod honeycomb_surface;
 #[path = "grid/masonry_layout.rs"]
 mod masonry_layout;
 mod metadata_index;
+pub(crate) mod motion;
 mod photo_wall_layout;
 #[cfg(test)]
 #[path = "grid/photo_drag_tests.rs"]
@@ -206,30 +207,11 @@ thread_local! {
         const { RefCell::new(VecDeque::new()) };
     static FOLDER_THUMBNAIL_CACHE: RefCell<ThumbnailPaintableCache> =
         RefCell::new(ThumbnailPaintableCache::new());
-    static GRID_SCRUB_ACTIVE: Cell<bool> = const { Cell::new(false) };
-    static GRID_ZOOM_ANIMATION_ACTIVE: Cell<bool> = const { Cell::new(false) };
-    static GALLERY_SCROLLING: Cell<bool> = const { Cell::new(false) };
     /// Short-edge size gallery thumbnails are currently decoded at; see
     /// `presentation_target_for_tile`. `None` means full cached size.
     static PRESENTATION_TARGET: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
-/// Whether the gallery is currently moving.
-///
-/// Background work that only improves what is already on screen, such as
-/// rebuilding a thumbnail in the higher resolution, waits until the gallery
-/// settles. Doing it while the user scrolls spends the decode budget on
-/// photos that are about to leave the viewport.
-pub(crate) fn set_gallery_scrolling(active: bool) {
-    GALLERY_SCROLLING.with(|flag| flag.set(active));
-}
-
-pub(crate) fn gallery_scrolling() -> bool {
-    GALLERY_SCROLLING.with(Cell::get)
-}
-
-// The grid stays one Rust module for private-state compatibility, while its
-// implementation is split into focused source files for maintenance.
 include!("grid/tile.rs");
 include!("grid/focus_mode.rs");
 include!("grid/photo_drag.rs");

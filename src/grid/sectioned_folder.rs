@@ -1419,7 +1419,7 @@ impl SectionedFolderView {
         self.wall_zoom_scale.set(1.0);
         self.reflow_animation_generation
             .set(self.reflow_animation_generation.get().wrapping_add(1));
-        set_grid_zoom_animation_active(false);
+        motion::set_zooming(false);
         self.reflow_active.set(false);
         self.preserve_headers_during_reflow.set(false);
         // A replacement can keep the same numeric positions while changing
@@ -1513,7 +1513,7 @@ impl SectionedFolderView {
     ) {
         self.reflow_animation_generation
             .set(self.reflow_animation_generation.get().wrapping_add(1));
-        set_grid_zoom_animation_active(false);
+        motion::set_zooming(false);
         self.reflow_active.set(false);
         self.preserve_headers_during_reflow.set(false);
 
@@ -1690,7 +1690,7 @@ impl SectionedFolderView {
                 normal_start
             });
         }
-        set_grid_zoom_animation_active(true);
+        motion::set_zooming(true);
 
         let weak = Rc::downgrade(self);
         let started_at = Cell::new(None);
@@ -1743,7 +1743,7 @@ impl SectionedFolderView {
                 for entry in view.live_tiles.borrow().values() {
                     entry.tile.set_presentation_scale(1.0);
                 }
-                set_grid_zoom_animation_active(false);
+                motion::set_zooming(false);
                 glib::ControlFlow::Break
             } else {
                 glib::ControlFlow::Continue
@@ -1764,7 +1764,7 @@ impl SectionedFolderView {
         if !enabled {
             self.wall_zoom_active.set(false);
             self.wall_zoom_scale.set(1.0);
-            set_grid_zoom_animation_active(false);
+            motion::set_zooming(false);
             for entry in self.live_tiles.borrow().values() {
                 entry.tile.set_presentation_scale(1.0);
                 entry.tile.set_opacity(1.0);
@@ -1806,7 +1806,7 @@ impl SectionedFolderView {
         // The zoom changes the tile geometry, so every queued Honeycomb mask
         // rasterisation would be discarded. Mark the motion so the mask
         // pipeline stops asking for new rasterisations until it settles.
-        set_grid_zoom_animation_active(true);
+        motion::set_zooming(true);
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!(
                 "PIC_ZOOM_ANIM status=started mode={} tiles={} duration_ms=180 scale_from={:.3} opacity=1.0",
@@ -1822,7 +1822,7 @@ impl SectionedFolderView {
                 || !view.wall_zoom_active.get()
                 || !view.is_wall()
             {
-                set_grid_zoom_animation_active(false);
+                motion::set_zooming(false);
                 return glib::ControlFlow::Break;
             }
             let start = started.get().unwrap_or_else(|| {
@@ -1841,7 +1841,7 @@ impl SectionedFolderView {
             if t >= 1.0 {
                 view.wall_zoom_active.set(false);
                 view.wall_zoom_scale.set(1.0);
-                set_grid_zoom_animation_active(false);
+                motion::set_zooming(false);
                 glib::ControlFlow::Break
             } else {
                 glib::ControlFlow::Continue
@@ -1858,7 +1858,7 @@ impl SectionedFolderView {
             entry.tile.set_presentation_scale(1.0);
             entry.tile.set_opacity(1.0);
         }
-        set_grid_zoom_animation_active(false);
+        motion::set_zooming(false);
     }
 
     fn capture_center_anchor(&self) -> Option<(i64, f64)> {

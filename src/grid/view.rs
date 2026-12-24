@@ -1071,7 +1071,7 @@ impl Gallery {
                 tile.set_presentation_scale(1.0);
             }
             self.sectioned_folder.cancel_zoom_settle();
-            set_grid_zoom_animation_active(false);
+            motion::set_zooming(false);
         }
     }
 
@@ -1189,7 +1189,7 @@ impl Gallery {
                     from_width, to_width,
                 );
             }
-            set_grid_zoom_animation_active(false);
+            motion::set_zooming(false);
             return generation;
         }
 
@@ -1253,10 +1253,10 @@ impl Gallery {
                     from_width, to_width, from_columns, to_columns,
                 );
             }
-            set_grid_zoom_animation_active(false);
+            motion::set_zooming(false);
             return generation;
         }
-        set_grid_zoom_animation_active(true);
+        motion::set_zooming(true);
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!(
                 "PIC_ZOOM_CELL start generation={} tiles={} column_tiles={} duration_ms={} column_duration_ms={} from={} to={} columns={}=>{} scale_from={:.3} column_scale_from={:.3}",
@@ -1355,7 +1355,7 @@ impl Gallery {
                     }
                 }
                 active_tiles.borrow_mut().clear();
-                set_grid_zoom_animation_active(false);
+                motion::set_zooming(false);
                 glib::ControlFlow::Break
             } else {
                 glib::ControlFlow::Continue
@@ -1380,7 +1380,7 @@ impl Gallery {
         for tile in tiles {
             tile.set_presentation_offset(0.0, 0.0);
         }
-        set_grid_zoom_animation_active(false);
+        motion::set_zooming(false);
     }
 
     pub fn update_width_with_flip(self: &Rc<Self>, width: i32) {

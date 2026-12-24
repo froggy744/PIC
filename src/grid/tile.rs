@@ -1,31 +1,3 @@
-pub(crate) fn set_grid_scrub_active(active: bool) {
-    GRID_SCRUB_ACTIVE.with(|flag| flag.set(active));
-}
-
-pub(crate) fn set_grid_zoom_animation_active(active: bool) {
-    GRID_ZOOM_ANIMATION_ACTIVE.with(|flag| flag.set(active));
-}
-
-fn grid_scrub_active() -> bool {
-    GRID_SCRUB_ACTIVE.with(Cell::get)
-}
-
-fn grid_zoom_animation_active() -> bool {
-    GRID_ZOOM_ANIMATION_ACTIVE.with(Cell::get)
-}
-
-/// Whether a recycled tile keeps its previous picture as a stand-in until its
-/// own thumbnail arrives, instead of blanking to the placeholder.
-///
-/// Wheel scrolling counts as motion too: blanking every rebound All Photos
-/// tile and restoring it a moment later toggled CSS on each one, and the
-/// style revalidation held a zoomed-out grid to ~79 fps on a 120 Hz display
-/// (~115 fps with stand-ins). The All Photos settle clears any stand-in that
-/// did not receive its own thumbnail (`refresh_visible_grid_tiles`).
-fn preserve_grid_paintable_during_motion() -> bool {
-    grid_scrub_active() || grid_zoom_animation_active() || gallery_scrolling()
-}
-
 fn photo_presentation_key(photo: &PhotoObject) -> Option<String> {
     photo.presentation_key()
 }
@@ -1544,7 +1516,7 @@ impl SquareTile {
         // atomically when the worker completion arrives. Once scrubbing
         // settles, refresh_visible_grid_tiles() clears any unresolved stale
         // image and restores the normal placeholder behavior.
-        if !preserve_grid_paintable_during_motion() {
+        if !motion::keeps_stand_ins() {
             if let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() {
                 if let Some(picture) = frame.child().and_downcast::<gtk::Picture>() {
                     picture.set_paintable(gtk::gdk::Paintable::NONE);
@@ -1594,7 +1566,7 @@ impl SquareTile {
         self.imp().visual_loaded.set(false);
         self.imp().applied_visual_key.borrow_mut().take();
         self.clear_honeycomb_mask_cached();
-        if !preserve_grid_paintable_during_motion() {
+        if !motion::keeps_stand_ins() {
             if let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() {
                 if let Some(picture) = frame.child().and_downcast::<gtk::Picture>() {
                     picture.set_paintable(gtk::gdk::Paintable::NONE);
@@ -1859,7 +1831,7 @@ impl SquareTile {
         source_width: u32,
         source_height: u32,
     ) -> Option<honeycomb_raster::MaskCacheKey> {
-        if !self.imp().honeycomb.get() || !self.is_mapped() || grid_zoom_animation_active() {
+        if !self.imp().honeycomb.get() || !self.is_mapped() || motion::zooming() {
             return None;
         }
         let tile_width: u32 = self.width().try_into().ok()?;
@@ -2109,7 +2081,7 @@ impl SquareTile {
         // A zoom changes the tile geometry, so the mask rasterisation in flight
         // would be discarded. Wait for the zoom to settle instead of burning
         // CPU on masks for a geometry that is about to change again.
-        if grid_zoom_animation_active() {
+        if motion::zooming() {
             return false;
         }
         let Some(photo) = self.imp().photo.borrow().as_ref().cloned() else {

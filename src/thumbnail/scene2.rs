@@ -324,7 +324,7 @@ fn scene2_thumbnail_worker(queue: &(Mutex<Scene2Queue>, Condvar)) {
             }
         };
         // Low priority: plain thumbnails and scrolling go first.
-        while priority_pending_count() > 0 || crate::grid::gallery_scrolling() {
+        while priority_pending_count() > 0 || crate::grid::motion::scrolling() {
             std::thread::sleep(std::time::Duration::from_millis(150));
         }
         let Ok(destination) =

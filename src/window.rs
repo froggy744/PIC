@@ -87,6 +87,7 @@ pub(crate) use session_state::{choose_compact_sidebar_titles, compact_sidebar_sh
 use viewer_return::ViewerReturn;
 use viewer_return_widgets::ViewerReturnParts;
 mod scroll_motion;
+mod scroll_motion_widgets;
 use front_surface::{DateBrowser as DateBrowserLevel, Front, FrontSurface};
 use photo_marks::{MarkChange, MarkIntent};
 use session_state::{

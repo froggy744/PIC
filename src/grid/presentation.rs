@@ -708,7 +708,7 @@ impl Gallery {
         let mut missing = HashSet::<String>::new();
         let cached_mode = honeycomb_raster::cached_mask_applies(self.tile_width.get())
             && self.layout() == PhotoLayout::Honeycomb
-            && !grid_zoom_animation_active();
+            && !motion::zooming();
         let mut tiles = Vec::new();
         collect_tiles(self.root.upcast_ref(), &mut tiles);
         collect_tiles(self.folder_root.upcast_ref(), &mut tiles);

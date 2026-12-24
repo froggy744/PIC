@@ -4,7 +4,7 @@ Domain terms used in code, docs and reviews. Use these names exactly; code paths
 
 | Term | Meaning |
 |---|---|
-| **Gallery surface** | One of the widgets that shows photo tiles: the All Photos `GtkGridView`, the sectioned Folder view (`gtk::Fixed`, also used by every wall layout), or the legacy Folder list. Only one is on screen at a time. |
+| **Gallery surface** | One of the widgets that shows photo tiles: the flat `GtkGridView` (Grid layout without grouping), or the **sectioned surface** (`SectionedFolderView` on a `gtk::Fixed`: every grouping in Grid layout, and every wall layout). Only one is on screen at a time. |
 | **Gallery scroller** | The scrolled window a per-frame thumbnail pump belongs to: `Photos` (All Photos) or `Folder`. A pump acts only while its own surface is on screen. Code: `GalleryScroller`. |
 | **Thumbnail presentation** | Getting the right thumbnail, at the right size, onto every visible tile: visibility, request queueing, prefetch, the decoded-thumbnail RAM cache and delivery. One module: `grid/presentation.rs`. |
 | **Visible tiles** | A surface's visible band plus where each tile is *placed* (not where GTK last allocated it). The seam every surface answers through. Code: `visible_presentation_tiles`. |

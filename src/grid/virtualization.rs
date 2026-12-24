@@ -9,170 +9,19 @@ struct FolderCatalogEntry {
     photo_count: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FolderSectionPlan {
-    folder_id: i64,
-    range_index: Option<usize>,
-}
-
 /// A fully built Folder stream kept alive between view switches.
 ///
-/// The Folder virtual rows in `folder_store` reference photos by index and the
-/// shared selection model reads them through `store`, so keeping the exact
-/// PhotoObjects plus their group ranges lets re-entering Folder mode reuse an
-/// already populated model instead of rebuilding ~12k rows with GTK.
+/// Keeping the exact PhotoObjects plus their group ranges lets re-entering
+/// Folder mode show the stream at once instead of building it again.
 #[derive(Clone)]
 struct FolderStreamCache {
     photos: Vec<PhotoObject>,
     ranges: Vec<GroupRange>,
-    columns: u32,
     order: Vec<i64>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum FolderRowKind {
-    #[default]
-    Header,
-    Photos,
 }
 
 /// Minimum height needed by the Folder section header's contents.
 const FOLDER_HEADER_HEIGHT: i32 = 70;
-
-/// Exact height of one Folder model row. Headers stay compact while photo
-/// lines continue to follow the current thumbnail zoom. Every scroll/anchor
-/// calculation uses this helper so GtkListView allocation and our own geometry
-/// stay in sync even though the two row kinds have different heights.
-///
-/// Photo lines are sized from `tile_block_height`, so the filename caption row
-/// is part of the row instead of eating into the square thumbnail.
-fn folder_model_row_height(kind: FolderRowKind, tile_height: i32, filename_visible: bool) -> i32 {
-    match kind {
-        FolderRowKind::Header => FOLDER_HEADER_HEIGHT,
-        FolderRowKind::Photos => folder_line_height(tile_height, filename_visible),
-    }
-}
-
-fn folder_chunk_size(columns: u32) -> usize {
-    columns.max(1) as usize
-}
-
-/// Exact vertical offset for a virtual Folder row. Folder mode deliberately
-/// gives every model row a fixed height, so we do not need GtkListView's
-/// estimated far-row position when restoring an anchor after a column change.
-#[cfg(test)]
-fn folder_row_offset(
-    rows: &[FolderVirtualRow],
-    target_row: usize,
-    tile_height: i32,
-    filename_visible: bool,
-) -> f64 {
-    rows.iter()
-        .take(target_row)
-        .map(|row| {
-            f64::from(folder_model_row_height(
-                row.kind,
-                tile_height,
-                filename_visible,
-            ))
-        })
-        .sum()
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct FolderRowData {
-    kind: FolderRowKind,
-    folder_id: i64,
-    folder_path: String,
-    label: String,
-    count: usize,
-    start: usize,
-    end: usize,
-    // Lightweight identity for the photos represented by this visual line.
-    // Range geometry alone is not enough: a refresh can replace photo ids in
-    // place while leaving folder/count/start/end unchanged.
-    photo_ids: Vec<i64>,
-}
-
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FolderVirtualRow {
-    kind: FolderRowKind,
-    start: usize,
-    end: usize,
-}
-
-/// Folder mode uses a flat virtualized model: one lightweight header row plus
-/// fixed photo lines containing at most `columns` photos. GtkListView therefore
-/// virtualizes one stable-height visual line at a time.
-#[cfg(test)]
-fn folder_virtual_rows(ranges: &[GroupRange], chunk_size: usize) -> Vec<FolderVirtualRow> {
-    let chunk_size = chunk_size.max(1);
-    let mut rows = Vec::new();
-    for range in ranges {
-        rows.push(FolderVirtualRow {
-            kind: FolderRowKind::Header,
-            start: range.start,
-            end: range.start,
-        });
-        let mut start = range.start;
-        while start < range.end {
-            let end = (start + chunk_size).min(range.end);
-            rows.push(FolderVirtualRow {
-                kind: FolderRowKind::Photos,
-                start,
-                end,
-            });
-            start = end;
-        }
-    }
-    rows
-}
-
-mod folder_row_object {
-    use std::cell::RefCell;
-
-    use glib::subclass::prelude::*;
-
-    use super::FolderRowData;
-
-    #[derive(Default)]
-    pub(crate) struct FolderRowObject {
-        pub(crate) data: RefCell<FolderRowData>,
-    }
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for FolderRowObject {
-        const NAME: &'static str = "PicasaFolderRowObject";
-        type Type = super::FolderRowObject;
-    }
-
-    impl ObjectImpl for FolderRowObject {}
-}
-
-glib::wrapper! {
-    pub(crate) struct FolderRowObject(ObjectSubclass<folder_row_object::FolderRowObject>);
-}
-
-impl FolderRowObject {
-    fn new(data: FolderRowData) -> Self {
-        let object: Self = glib::Object::new();
-        object.imp().data.replace(data);
-        object
-    }
-
-    fn data(&self) -> FolderRowData {
-        self.imp().data.borrow().clone()
-    }
-
-    /// Cheap membership test that does not clone the row data. This runs over
-    /// tens of thousands of rows when a zoom/column change re-anchors the
-    /// viewport, so it must not allocate.
-    fn contains_photo(&self, photo_id: i64) -> bool {
-        let data = self.imp().data.borrow();
-        data.kind == FolderRowKind::Photos && data.photo_ids.contains(&photo_id)
-    }
-}
 
 fn make_folder_tile(
     tile_width: i32,
@@ -369,17 +218,6 @@ impl Gallery {
         true
     }
 
-    fn active_zoom_root(&self) -> gtk::Widget {
-        let folder_mode = self.group_mode.get() == GroupMode::Folder;
-        if self.using_virtual_photo_surface() {
-            self.folder_sectioned_root.clone().upcast()
-        } else if folder_mode && !crate::grid::sectioned_folder_view_enabled() {
-            self.folder_root.clone().upcast()
-        } else {
-            self.root.clone().upcast()
-        }
-    }
-
     fn capture_zoom_anchor_at(
         &self,
         viewport: &gtk::Widget,
@@ -387,17 +225,7 @@ impl Gallery {
         y: f64,
         kind: ZoomAnchorKind,
     ) -> Option<ZoomAnchor> {
-        let folder_mode = self.group_mode.get() == GroupMode::Folder;
-        if folder_mode
-            && !crate::grid::sectioned_folder_view_enabled()
-            && !crate::grid::sectioned_folder_view_enabled()
-        {
-            // The legacy Folder ListView keeps its existing exact-row reframe
-            // path. Do not mix the new GridView/SectionedFolder anchor into it.
-            return None;
-        }
-
-        let root = self.active_zoom_root();
+        let root = self.visible_root();
         let mut tiles = Vec::new();
         collect_tiles(&root, &mut tiles);
         let trace = std::env::var_os("PICASA_TRACE").is_some();
@@ -472,7 +300,6 @@ impl Gallery {
     }
 
     fn capture_center_zoom_anchor(&self) -> Option<ZoomAnchor> {
-        let folder_mode = self.group_mode.get() == GroupMode::Folder;
         if self.using_virtual_photo_surface() {
             return self
                 .sectioned_folder
@@ -484,11 +311,7 @@ impl Gallery {
                     kind: ZoomAnchorKind::ViewportCenter,
                 });
         }
-        if folder_mode && !crate::grid::sectioned_folder_view_enabled() {
-            return None;
-        }
-
-        let root = self.active_zoom_root();
+        let root = self.visible_root();
         let scrolled = scrolled_ancestor(&root)?;
         let viewport: gtk::Widget = scrolled.clone().upcast();
         self.capture_zoom_anchor_at(
@@ -571,11 +394,7 @@ impl Gallery {
         animation_generation: u64,
         final_pass: bool,
     ) {
-        let folder_mode = self.group_mode.get() == GroupMode::Folder;
-        if folder_mode
-            && (crate::grid::sectioned_folder_view_enabled()
-                || !crate::grid::sectioned_folder_view_enabled())
-        {
+        if self.group_mode.get() == GroupMode::Folder {
             return;
         }
         let Some(anchor) = self.stable_zoom_anchor.get() else {
@@ -772,17 +591,7 @@ impl Gallery {
 
     /// The width of the surface whose columns the zoom level counts.
     fn zoom_surface_width(&self) -> i32 {
-        let folder_sectioned_mode = self.using_virtual_photo_surface();
-        let folder_list_mode = self.group_mode.get() == GroupMode::Folder
-            && !folder_sectioned_mode
-            && !crate::grid::sectioned_folder_view_enabled();
-        if folder_sectioned_mode {
-            self.folder_sectioned_root.width()
-        } else if folder_list_mode {
-            self.folder_root.width()
-        } else {
-            self.root.width()
-        }
+        self.visible_root().width()
     }
 
     /// A library with no thumbnail size of its own was opened: adopt the
@@ -831,7 +640,6 @@ impl Gallery {
         };
         let mut tiles = Vec::new();
         collect_tiles(self.root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
         let mut sectioned = Vec::new();
         collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut sectioned);
         crate::window::debug_log(&format!(
@@ -863,26 +671,16 @@ impl Gallery {
             None
         };
         self.show_file_names.set(show);
-        let mut tiles = Vec::new();
-        collect_tiles(self.root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut tiles);
+        let tiles = self.realized_tiles();
         for tile in tiles {
             tile.set_filename_visible(show);
         }
         // Sectioned Folder positions tiles itself from a cached photo-row
-        // height, and the legacy Folder rows carry an explicit height request.
-        // Both are recomputed from the same caption flag the tiles just got.
+        // height, recomputed from the same caption flag the tiles just got.
         self.sectioned_folder.refresh();
         if let Some(anchor) = wall_anchor {
             self.restore_view_anchor(anchor);
         }
-        update_folder_realized_rows(
-            self.folder_root.upcast_ref(),
-            self.tile_width.get(),
-            self.tile_height.get(),
-            show,
-        );
     }
 
     pub fn wheel_zoom_in(self: &Rc<Self>) {
@@ -1069,7 +867,6 @@ impl Gallery {
             return;
         }
 
-        let folder_mode = self.group_mode.get() == GroupMode::Folder;
         if self.using_virtual_photo_surface() {
             let start_height = self.tile_height.get().max(1);
             let target_height = ((start_height as f64) * target_width as f64 / start_width as f64)
@@ -1106,14 +903,6 @@ impl Gallery {
                 );
             }
             self.stable_zoom_anchor.set(None);
-            return;
-        }
-
-        // The legacy Folder ListView still has model rows whose membership is
-        // tied to the column count. Keep that fallback on its existing exact
-        // row-reframe path.
-        if folder_mode && !crate::grid::sectioned_folder_view_enabled() {
-            self.apply_tile_size(target_width, true);
             return;
         }
 
@@ -1214,11 +1003,7 @@ impl Gallery {
             return;
         }
         // Capture the visible photo before the tile resize disturbs the layout.
-        let folder_mode = self.group_mode.get() == GroupMode::Folder;
-        let sectioned_folder_mode = folder_mode && crate::grid::sectioned_folder_view_enabled();
-        let folder_list_mode = folder_mode
-            && !sectioned_folder_mode
-            && !crate::grid::sectioned_folder_view_enabled();
+        let sectioned_folder_mode = self.group_mode.get() == GroupMode::Folder;
         let sectioned_anchor = if sectioned_folder_mode {
             self.stable_zoom_anchor
                 .get()
@@ -1228,14 +1013,6 @@ impl Gallery {
             None
         };
         let anchor_started = trace_zoom.then(Instant::now);
-        if folder_mode && !sectioned_folder_mode {
-            self.zoom_anchor.set(
-                self.photo_for_scroll_position(self.last_scroll_y.get())
-                    .map(|photo| photo.id()),
-            );
-        } else {
-            self.zoom_anchor.set(None);
-        }
         let anchor_us = anchor_started.map_or(0, |started| started.elapsed().as_micros());
 
         self.tile_width.set(width);
@@ -1247,8 +1024,6 @@ impl Gallery {
         let mut tiles = Vec::new();
         if sectioned_folder_mode {
             collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut tiles);
-        } else if folder_list_mode {
-            collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
         } else {
             collect_tiles(self.root.upcast_ref(), &mut tiles);
         }
@@ -1262,8 +1037,6 @@ impl Gallery {
 
         let root_width = if sectioned_folder_mode {
             self.folder_sectioned_root.width()
-        } else if folder_list_mode {
-            self.folder_root.width()
         } else {
             self.zoom_animation_layout_width
                 .get()
@@ -1283,7 +1056,6 @@ impl Gallery {
             }
         }
         let layout_us = layout_started.map_or(0, |started| started.elapsed().as_micros());
-        self.zoom_anchor.set(None);
         if persist && sectioned_folder_mode {
             self.stable_zoom_anchor.set(None);
         }
@@ -1294,11 +1066,9 @@ impl Gallery {
                 old_width,
                 width,
                 height,
-                if folder_mode { "folder" } else { "grid" },
+                if sectioned_folder_mode { "folder" } else { "grid" },
                 if sectioned_folder_mode {
                     "folder_sectioned"
-                } else if folder_list_mode {
-                    "folder_list"
                 } else {
                     "photo_grid"
                 },
@@ -1311,48 +1081,13 @@ impl Gallery {
         }
     }
 
-    /// After Folder scrolling settles, load only cached thumbnails for tiles
-    /// close to the actual viewport. GtkListView keeps a much larger recycled
-    /// widget pool than the visible rows, so loading every bound tile causes
-    /// thousands of unnecessary thumbnail operations during scrollbar jumps.
+    /// After scrolling settles in a wall layout, apply the thumbnails already
+    /// in RAM to the tiles on screen. The sectioned Grid does this itself.
     pub fn refresh_visible_folder_tiles(&self) -> usize {
         if self.layout() != PhotoLayout::Grid {
             return self.wall_apply_cached();
         }
-        if self.group_mode.get() != GroupMode::Folder
-            || crate::grid::sectioned_folder_view_enabled()
-            || self.folder_root.height() <= 0
-        {
-            return 0;
-        }
-
-        let viewport = self.folder_root.height() as f32;
-        let mut tiles = Vec::new();
-        collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
-        let mut loaded = 0usize;
-
-        for tile in tiles {
-            if !tile.is_mapped() || tile.height() <= 0 {
-                tile.unload_visual();
-                continue;
-            }
-            let is_near = tile
-                .compute_bounds(&self.folder_root)
-                .is_some_and(|bounds| {
-                    bounds.y() + bounds.height() >= -viewport * 0.25
-                        && bounds.y() <= viewport * 1.25
-                });
-            if is_near {
-                if !tile.imp().visual_loaded.get() {
-                    loaded += 1;
-                }
-                tile.load_folder_cached_visual();
-            } else {
-                tile.unload_visual();
-            }
-        }
-
-        loaded
+        0
     }
 
     /// Queue the photo-model range that a large GridView scrollbar jump is
@@ -1373,7 +1108,7 @@ impl Gallery {
             return 0;
         }
         if budget == 0
-            || self.sectioned_groups()
+            || self.sectioned_grid()
         {
             return 0;
         }
@@ -1445,10 +1180,7 @@ impl Gallery {
     /// may have been deleted or restored meanwhile. Only tiles inside their
     /// scrolled window's visible area ask; the checks run off the GTK thread.
     pub fn recheck_visible_originals(&self) -> usize {
-        let mut tiles = Vec::new();
-        collect_tiles(self.root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut tiles);
+        let tiles = self.realized_tiles();
         let mut rechecked = 0usize;
         for tile in tiles {
             if !tile.is_mapped() || tile.height() <= 0 {
@@ -1479,7 +1211,7 @@ impl Gallery {
         if self.layout() != PhotoLayout::Grid {
             return 0;
         }
-        if self.sectioned_groups() || self.root.height() <= 0
+        if self.sectioned_grid() || self.root.height() <= 0
         {
             return 0;
         }
@@ -1519,8 +1251,8 @@ impl Gallery {
     /// Queue the Folder destination directly from virtual-row geometry.
     ///
     /// Unlike `queue_visible_cached_tiles_async`, this does not depend on
-    /// GtkListView having already recycled and allocated the destination row
-    /// widgets. That makes it suitable for Page Up/Down and direct scrollbar
+    /// the surface having already recycled and allocated the destination
+    /// tiles. That makes it suitable for Page Up/Down and direct scrollbar
     /// jumps, where the adjustment can move many rows before GTK has realized
     /// the new viewport.
     pub fn queue_folder_scroll_target_cached_tiles_async(
@@ -1532,7 +1264,7 @@ impl Gallery {
         if self.layout() != PhotoLayout::Grid {
             return self.wall_target_requests(scroll_y, viewport_height, budget);
         }
-        if budget == 0 || !self.sectioned_groups() {
+        if budget == 0 || !self.sectioned_grid() {
             return 0;
         }
 
@@ -1545,14 +1277,10 @@ impl Gallery {
         let columns = self.current_columns.get().max(1) as usize;
         let tile_height = self.tile_height.get().max(1);
         let filename_visible = self.show_file_names.get();
-        let header_height = f64::from(folder_model_row_height(
-            FolderRowKind::Header,
-            tile_height,
-            filename_visible,
-        ));
+        let header_height = f64::from(FOLDER_HEADER_HEIGHT);
         // History rows also carry the edit caption.
         let photo_row_height = f64::from(
-            folder_model_row_height(FolderRowKind::Photos, tile_height, filename_visible)
+            folder_line_height(tile_height, filename_visible)
                 + history_caption_height(photos_caption_lines(&self.current_photos)),
         );
         let smallest_row_height = header_height.min(photo_row_height).max(1.0);
@@ -1658,10 +1386,7 @@ impl Gallery {
         if self.layout() != PhotoLayout::Grid {
             self.sectioned_folder.invalidate_geometry();
         }
-        let mut tiles = Vec::new();
-        collect_tiles(self.root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut tiles);
+        let tiles = self.realized_tiles();
         for tile in tiles {
             tile.refresh_thumbnail();
         }
@@ -1670,20 +1395,14 @@ impl Gallery {
     pub fn set_favorite_indicators_visible(&self, visible: bool) {
         // Bind paths also read this value when GTK creates or recycles a tile.
         self.favorite_indicators_visible.set(visible);
-        let mut tiles = Vec::new();
-        collect_tiles(self.root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut tiles);
+        let tiles = self.realized_tiles();
         for tile in tiles {
             tile.set_favorite_indicator_visible(visible);
         }
     }
 
     pub fn refresh_favorite_indicators(&self) {
-        let mut tiles = Vec::new();
-        collect_tiles(self.root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut tiles);
+        let tiles = self.realized_tiles();
         for tile in tiles {
             tile.refresh_favorite_indicator();
         }
@@ -1700,10 +1419,7 @@ impl Gallery {
     }
 
     pub fn refresh_rating_indicators(&self) {
-        let mut tiles = Vec::new();
-        collect_tiles(self.root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut tiles);
+        let tiles = self.realized_tiles();
         for tile in tiles {
             tile.refresh_rating_indicator();
         }
@@ -1775,27 +1491,17 @@ impl Gallery {
         // old adjustment after the active list widget has processed removals.
         let generation = self.replace_generation.get().wrapping_add(1);
         self.replace_generation.set(generation);
-        let folder_mode = self.group_mode.get() == GroupMode::Folder;
         if self.using_virtual_photo_surface() {
             self.sectioned_folder.set_scroll_y(scroll_y);
             self.folder_sectioned_root.grab_focus();
         } else {
-            let adjustment = if folder_mode {
-                self.folder_root.vadjustment()
-            } else {
-                self.root.vadjustment()
-            };
             schedule_scroll_restore(
-                adjustment,
+                self.root.vadjustment(),
                 scroll_y,
                 self.replace_generation.clone(),
                 generation,
             );
-            if folder_mode {
-                self.folder_root.grab_focus();
-            } else {
-                self.root.grab_focus();
-            }
+            self.root.grab_focus();
         }
     }
 
@@ -1821,10 +1527,7 @@ impl Gallery {
             eprintln!("PIC_NAV thumbnail_refresh_paths count={}", paths.len());
         }
         let mut refreshed = HashSet::new();
-        let mut tiles = Vec::new();
-        collect_tiles(self.root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut tiles);
+        let tiles = self.realized_tiles();
         for tile in tiles {
             let matches = tile
                 .imp()
@@ -1904,7 +1607,6 @@ impl Gallery {
         let current_generation = self.replace_generation.clone();
         let is_current = Rc::new(is_current);
         let root = self.root.downgrade();
-        let folder_root = self.folder_root.downgrade();
         let folder_sectioned_root = self.folder_sectioned_root.downgrade();
         let mut offset = 0;
         glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
@@ -1935,9 +1637,6 @@ impl Gallery {
             }
             let mut tiles = Vec::new();
             if let Some(root) = root.upgrade() {
-                collect_tiles(root.upcast_ref(), &mut tiles);
-            }
-            if let Some(root) = folder_root.upgrade() {
                 collect_tiles(root.upcast_ref(), &mut tiles);
             }
             if let Some(root) = folder_sectioned_root.upgrade() {
@@ -2001,7 +1700,7 @@ impl Gallery {
             self.current_photos.borrow().len(),
             self.group_mode.get(),
             photos.len().max(self.current_photos.borrow().len()) > 1_000,
-            self.active_zoom_root().widget_name(),
+            self.visible_root().widget_name(),
         );
         // Assume a build is in progress until each completion path clears it.
         // Callers such as folder navigation wait on this so they do not give
@@ -2012,7 +1711,7 @@ impl Gallery {
                 photos.into_owned(),
                 generation,
                 is_current,
-                self.active_zoom_root(),
+                self.visible_root(),
             );
             return;
         }
@@ -2025,12 +1724,11 @@ impl Gallery {
                     .all(|(object, photo)| object.matches_catalog(photo))
         };
         if unchanged {
-            // Entering Folder mode can intentionally clear the transient
-            // Folder ListView while the correctly ordered stream is prepared.
-            // If the DB result happens to have the same id order (for example
-            // a library containing only one folder), rebuild those rows rather
-            // than leaving the Folder view blank.
-            if self.group_mode.get() == GroupMode::Folder && self.folder_store.n_items() == 0 {
+            // Entering Folder mode clears the sections while the correctly
+            // ordered stream is prepared. If the DB result happens to have
+            // the same id order (for example a library containing only one
+            // folder), build them here rather than leaving the view blank.
+            if self.group_mode.get() == GroupMode::Folder {
                 self.rebuild_group_ranges();
                 self.rebuild_folder_rows();
             }
@@ -2041,7 +1739,7 @@ impl Gallery {
                 self.current_photos.borrow().len(),
             );
             Self::trace_navigation_first_destination_paint(
-                self.active_zoom_root(),
+                self.visible_root(),
                 self.replace_generation.clone(),
                 generation,
                 self.current_photos.borrow().len(),
@@ -2104,7 +1802,7 @@ impl Gallery {
                 self.current_photos.borrow().len(),
             );
             Self::trace_navigation_first_destination_paint(
-                self.active_zoom_root(),
+                self.visible_root(),
                 self.replace_generation.clone(),
                 generation,
                 self.current_photos.borrow().len(),
@@ -2140,7 +1838,7 @@ impl Gallery {
             self.current_photos.borrow().len(),
         );
         Self::trace_navigation_first_destination_paint(
-            self.active_zoom_root(),
+            self.visible_root(),
             self.replace_generation.clone(),
             generation,
             self.current_photos.borrow().len(),
@@ -2270,11 +1968,8 @@ impl Gallery {
         let current_columns = self.current_columns.clone();
         let tile_height = self.tile_height.clone();
         let show_file_names = self.show_file_names.clone();
-        let folder_store = self.folder_store.clone();
         let folder_order = self.folder_order.clone();
-        let folder_catalog = self.folder_catalog.clone();
         let folder_cache = self.folder_cache.clone();
-        let _folder_root = self.folder_root.clone();
         let replace_generation = self.replace_generation.clone();
         let replace_generation_for_paint = replace_generation.clone();
         let stream_building = self.stream_building.clone();
@@ -2320,33 +2015,20 @@ impl Gallery {
                 drop(current);
                 prepared.set(true);
                 if unchanged.get() && pending_metadata.borrow().is_empty() {
-                    if group_mode.get() == GroupMode::Folder && folder_store.n_items() == 0 {
+                    if group_mode.get() == GroupMode::Folder {
                         rebuild_group_ranges_for(
                             &current_photos,
                             &group_mode,
                             &group_date,
                             &group_ranges,
                         );
-                        if !crate::grid::sectioned_folder_view_enabled() {
-                            rebuild_folder_rows_for(
-                                &current_photos,
-                                &group_ranges,
-                                &current_columns,
-                                &folder_order,
-                                &folder_catalog,
-                                &folder_store,
-                            );
-                        }
                         save_folder_cache_for(
                             &folder_cache,
                             &current_photos,
                             &group_ranges,
-                            &current_columns,
                             &folder_order,
                         );
-                        if crate::grid::sectioned_folder_view_enabled() {
-                            sectioned_folder.refresh_model();
-                        }
+                        sectioned_folder.refresh_model();
                     }
                     if std::env::var_os("PICASA_TRACE").is_some() {
                         eprintln!("PIC_NAV gallery_replace_complete kind=unchanged generation={} photos={} elapsed_ms={}",
@@ -2421,56 +2103,18 @@ impl Gallery {
 
             if end >= photos.len() {
                 if group_mode.get() == GroupMode::Folder {
-                    if !crate::grid::sectioned_folder_view_enabled() {
-                        rebuild_folder_rows_for(
-                            &current_photos,
-                            &group_ranges,
-                            &current_columns,
-                            &folder_order,
-                            &folder_catalog,
-                            &folder_store,
-                        );
-                    }
-                    if group_mode.get() == GroupMode::Folder {
-                        save_folder_cache_for(
-                            &folder_cache,
-                            &current_photos,
-                            &group_ranges,
-                            &current_columns,
-                            &folder_order,
-                        );
-                    }
+                    save_folder_cache_for(
+                        &folder_cache,
+                        &current_photos,
+                        &group_ranges,
+                        &folder_order,
+                    );
 
-                    if crate::grid::sectioned_folder_view_enabled() {
-                        group_header.set_visible(false);
-                        group_title.set_text("");
-                        group_count.set_text("");
-                        sectioned_folder.refresh_model();
-                    } else if crate::grid::sectioned_folder_view_enabled() {
-                        update_group_header_for_index_for(
-                            &group_mode,
-                            &group_ranges,
-                            &group_header,
-                            &group_title,
-                            &group_count,
-                            (((last_scroll_y.get() - 20.0).max(0.0)
-                                / f64::from(
-                                    gallery_tile_block_height(
-                                    tile_height.get(),
-                                    show_file_names.get(),
-                                    photos_caption_lines(&current_photos),
-                                )
-                                        + TILE_ROW_SPACING,
-                                ))
-                            .floor() as usize)
-                                * current_columns.get().max(1) as usize,
-                        );
-                    } else {
-                        group_header.set_visible(false);
-                        group_title.set_text("");
-                        group_count.set_text("");
-                    }
-                } else if sectioned_grid_for(group_mode.get()) {
+                    group_header.set_visible(false);
+                    group_title.set_text("");
+                    group_count.set_text("");
+                    sectioned_folder.refresh_model();
+                } else if group_mode.get().in_flow_sections() {
                     // History's date sections live on the sectioned surface.
                     group_header.set_visible(false);
                     group_title.set_text("");
@@ -2582,226 +2226,19 @@ impl Gallery {
         self.stream_building.set(false);
     }
 }
-fn folder_section_plan(
-    ranges: &[GroupRange],
-    catalog: &[FolderCatalogEntry],
-    folder_order: &[i64],
-) -> Vec<FolderSectionPlan> {
-    let mut plan = Vec::new();
-    let mut emitted_ranges = HashSet::new();
-    let mut seen_folder_ids = HashSet::new();
-
-    // Prefer the sidebar/tree order when available. Parent/container folders
-    // can appear in that order, but only ids backed by a real photo range are
-    // emitted below.
-    let ordered_ids: Vec<i64> = if folder_order.is_empty() {
-        catalog
-            .iter()
-            .filter(|folder| folder.photo_count > 0)
-            .map(|folder| folder.folder_id)
-            .collect()
-    } else {
-        folder_order.to_vec()
-    };
-
-    for folder_id in ordered_ids {
-        if !seen_folder_ids.insert(folder_id) {
-            continue;
-        }
-        for (range_index, range) in ranges.iter().enumerate() {
-            if range.folder_id == folder_id {
-                plan.push(FolderSectionPlan {
-                    folder_id,
-                    range_index: Some(range_index),
-                });
-                emitted_ranges.insert(range_index);
-            }
-        }
-        // No direct range means this is only a parent/container navigation
-        // node. Do not emit a blank header row for it; scroll_to_folder() will
-        // resolve such a target to the first photo-bearing descendant header.
-    }
-
-    // Never hide a real photo range just because the folder catalog/order was
-    // stale or incomplete. Append any unplanned ranges in their source order.
-    for (range_index, range) in ranges.iter().enumerate() {
-        if emitted_ranges.insert(range_index) {
-            plan.push(FolderSectionPlan {
-                folder_id: range.folder_id,
-                range_index: Some(range_index),
-            });
-        }
-    }
-
-    plan
-}
-
-fn build_folder_virtual_objects(
-    ranges: &[GroupRange],
-    photos: &[PhotoObject],
-    line_size: usize,
-    catalog: &[FolderCatalogEntry],
-    folder_order: &[i64],
-) -> Vec<FolderRowObject> {
-    let line_size = line_size.max(1);
-    let plan = folder_section_plan(ranges, catalog, folder_order);
-    let estimated_rows = ranges.iter().fold(plan.len(), |total, range| {
-        let photos_in_range = range.end.saturating_sub(range.start);
-        total + photos_in_range.div_ceil(line_size)
-    });
-    let mut rows = Vec::with_capacity(estimated_rows);
-
-    for section in plan {
-        if let Some(range_index) = section.range_index {
-            let range = &ranges[range_index];
-            rows.push(FolderRowObject::new(FolderRowData {
-                kind: FolderRowKind::Header,
-                folder_id: range.folder_id,
-                folder_path: photos
-                    .get(range.start)
-                    .and_then(|photo| photo.folder_path())
-                    .unwrap_or_default(),
-                label: range.label.clone(),
-                count: range.end.saturating_sub(range.start),
-                start: range.start,
-                end: range.start,
-                photo_ids: Vec::new(),
-            }));
-
-            let mut start = range.start;
-            while start < range.end {
-                let end = (start + line_size).min(range.end);
-                let photo_ids = photos
-                    .get(start..end)
-                    .map(|slice| slice.iter().map(|photo| photo.id()).collect())
-                    .unwrap_or_default();
-                rows.push(FolderRowObject::new(FolderRowData {
-                    kind: FolderRowKind::Photos,
-                    folder_id: range.folder_id,
-                    // Photo lines need only folder/range/photo identity. Avoid
-                    // cloning heading strings into thousands of rows.
-                    folder_path: String::new(),
-                    label: String::new(),
-                    count: 0,
-                    start,
-                    end,
-                    photo_ids,
-                }));
-                start = end;
-            }
-        }
-    }
-
-    rows
-}
-
-fn folder_virtual_row_matches(old: &FolderRowData, new: &FolderRowData) -> bool {
-    old.kind == new.kind
-        && old.folder_id == new.folder_id
-        && old.folder_path == new.folder_path
-        && old.label == new.label
-        && old.count == new.count
-        && old.start == new.start
-        && old.end == new.end
-        && old.photo_ids == new.photo_ids
-}
-
 fn save_folder_cache_for(
     cache: &Rc<RefCell<Option<FolderStreamCache>>>,
     current_photos: &Rc<RefCell<Vec<PhotoObject>>>,
     group_ranges: &Rc<RefCell<Vec<GroupRange>>>,
-    current_columns: &Rc<Cell<u32>>,
     folder_order: &Rc<RefCell<Vec<i64>>>,
 ) {
     cache.replace(Some(FolderStreamCache {
         photos: current_photos.borrow().clone(),
         ranges: group_ranges.borrow().clone(),
-        columns: current_columns.get(),
         order: folder_order.borrow().clone(),
     }));
 }
 
-fn rebuild_folder_rows_for(
-    current_photos: &Rc<RefCell<Vec<PhotoObject>>>,
-    group_ranges: &Rc<RefCell<Vec<GroupRange>>>,
-    current_columns: &Rc<Cell<u32>>,
-    folder_order: &Rc<RefCell<Vec<i64>>>,
-    folder_catalog: &Rc<RefCell<Vec<FolderCatalogEntry>>>,
-    folder_store: &gio::ListStore,
-) {
-    let ranges = group_ranges.borrow();
-    let photos = current_photos.borrow();
-    let old_rows = folder_store.n_items();
-    let line_size = folder_chunk_size(current_columns.get());
-    let catalog = folder_catalog.borrow();
-    let order = folder_order.borrow();
-    let new_rows = build_folder_virtual_objects(&ranges, &photos, line_size, &catalog, &order);
-
-    let old_len = old_rows as usize;
-    let new_len = new_rows.len();
-    let mut prefix = 0usize;
-    while prefix < old_len && prefix < new_len {
-        let Some(old_row) = folder_store
-            .item(prefix as u32)
-            .and_downcast::<FolderRowObject>()
-        else {
-            break;
-        };
-        let old = old_row.data();
-        let new = new_rows[prefix].data();
-        if folder_virtual_row_matches(&old, &new) {
-            prefix += 1;
-            continue;
-        }
-        // Progressive appends change the last folder header's count. Replace
-        // that one row and keep scanning so the unchanged photo rows retain
-        // their GTK objects and the final splice only appends the new tail.
-        if old.kind == FolderRowKind::Header
-            && new.kind == FolderRowKind::Header
-            && old.folder_id == new.folder_id
-            && old.folder_path == new.folder_path
-            && old.start == new.start
-            && old.end == new.end
-        {
-            folder_store.splice(prefix as u32, 1, &new_rows[prefix..prefix + 1]);
-            prefix += 1;
-            continue;
-        }
-        break;
-    }
-    let mut suffix = 0usize;
-    while suffix < old_len - prefix
-        && suffix < new_len - prefix
-        && folder_store
-            .item((old_len - 1 - suffix) as u32)
-            .and_downcast::<FolderRowObject>()
-            .is_some_and(|old_row| {
-                folder_virtual_row_matches(&old_row.data(), &new_rows[new_len - 1 - suffix].data())
-            })
-    {
-        suffix += 1;
-    }
-
-    if prefix == old_len && prefix == new_len {
-        return;
-    }
-
-    let removed = (old_len - prefix - suffix) as u32;
-    let inserted = &new_rows[prefix..new_len - suffix];
-    // Keep the ListView attached. Fixed-height photo lines give GTK a stable
-    // geometry estimate, so normal ListStore splicing can reuse the realized
-    // row pool without a detach/re-attach storm.
-    //
-    // Note: this splice is the dominant cost of opening a folder (~400 ms for
-    // the ~11.7k-row 66k stream). Measurement showed the ListStore splice itself
-    // is ~0-1 ms; GTK's GtkListView spends the time incorporating the new rows.
-    // Detaching the model before the splice and re-attaching with set_model
-    // moved the cost to the re-attach (413 ms), so it is the ListView
-    // population, not the store, that is expensive. Making folder open instant
-    // therefore requires reusing an already-populated folder model instead of
-    // rebuilding it.
-    folder_store.splice(prefix as u32, removed, inserted);
-}
 
 fn visible_thumbnail_candidate(
     visual_loaded: bool,

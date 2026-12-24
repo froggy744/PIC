@@ -42,14 +42,11 @@ pub struct Gallery {
     // visible-item allocation and virtualization. Do not wrap this GridView
     // in a Box/Viewport to implement grouping.
     pub root: gtk::GridView,
-    pub folder_root: gtk::ListView,
     pub folder_sectioned_root: gtk::Fixed,
-    pub folder_rubberband: gtk::DrawingArea,
     pub group_header: gtk::Box,
     group_title: gtk::Label,
     group_count: gtk::Label,
-    folder_store: gio::ListStore,
-    // Reusable Folder stream. Populated whenever the Folder rows are rebuilt
+    // Reusable Folder stream. Populated whenever the Folder sections are built
     // and restored when re-entering Folder mode so Open in Folder is instant.
     folder_cache: Rc<RefCell<Option<FolderStreamCache>>>,
     // Presentation-only Folder section order. This must never reorder the
@@ -94,24 +91,13 @@ pub struct Gallery {
     group_date: Rc<Cell<GroupDate>>,
     group_ranges: Rc<RefCell<Vec<GroupRange>>>,
     last_scroll_y: Rc<Cell<f64>>,
-    // Photo at the viewport top captured before a zoom resizes the tiles, so
-    // the row reshape can restore the same viewport after the relayout.
-    zoom_anchor: Rc<Cell<Option<i64>>>,
-    // Presentation-only stable zoom focus. Unlike the legacy Folder anchor
-    // above, this stores the exact realized photo and its viewport-relative
+    // Presentation-only stable zoom focus. This stores the exact realized photo and its viewport-relative
     // position so GridView/SectionedFolder zoom can preserve what the user is
     // looking at without changing model order or selection.
     stable_zoom_anchor: Rc<Cell<Option<ZoomAnchor>>>,
     // Invalidates bounded frame-clock restoration callbacks when a newer zoom
     // or model/navigation change supersedes the old request.
     zoom_anchor_restore_generation: Rc<Cell<u64>>,
-    folder_scroll_generation: Rc<Cell<u64>>,
-    folder_anchor_photo: Cell<Option<i64>>,
-    // True while a column change is still positioning the viewport. A second
-    // change before it settles must reuse the original anchor instead of
-    // reading GTK's transient (often zeroed) adjustment.
-    folder_pending_reframe: Rc<Cell<bool>>,
-    folder_reframe_photo: Rc<Cell<Option<i64>>>,
     // Coalesces rapid Ctrl+wheel zoom input: the visual reflow is deferred while
     // the user is still spinning so crossing several column boundaries triggers
     // one Folder row rebuild instead of one per notch.
@@ -176,7 +162,6 @@ impl Gallery {
         [
             self.root.upcast_ref::<gtk::Widget>(),
             self.folder_sectioned_root.upcast_ref::<gtk::Widget>(),
-            self.folder_root.upcast_ref::<gtk::Widget>(),
         ]
         .into_iter()
         .find_map(|root| transition_source_in(root, photo_id))
@@ -595,343 +580,12 @@ impl Gallery {
             }),
         );
 
-        // Folder mode is a flat virtualized ListView. Each Photos model item
-        // represents exactly one visual line (at most `current_columns`
-        // photos). There is no nested FlowBox and no second viewport/prefetch
-        // system: GtkListView owns row lifetime, while bind/unbind owns the
-        // SquareTile thumbnail lifetime exactly like the working GridView.
-        let folder_store = gio::ListStore::new::<FolderRowObject>();
-        let folder_selection = gtk::NoSelection::new(Some(folder_store.clone()));
-        let folder_factory = gtk::SignalListItemFactory::new();
-        let folder_selected_ids: Rc<RefCell<HashSet<i64>>> = Rc::new(RefCell::new(HashSet::new()));
-
-        let setup_tile_height = tile_height.clone();
-        let setup_show_file_names = show_file_names.clone();
-        folder_factory.connect_setup(move |_, object| {
-            let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else {
-                return;
-            };
-
-            let row_root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            row_root.set_hexpand(true);
-            row_root.set_vexpand(false);
-            row_root.add_css_class("folder-stream-row");
-            row_root.set_height_request(folder_model_row_height(
-                FolderRowKind::Header,
-                setup_tile_height.get(),
-                setup_show_file_names.get(),
-            ));
-
-            let header_outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            header_outer.set_widget_name("picasa-folder-section-header");
-            header_outer.set_hexpand(true);
-            header_outer.set_margin_top(26);
-            header_outer.set_margin_bottom(8);
-            header_outer.set_margin_start(6);
-            header_outer.set_margin_end(6);
-            header_outer.add_css_class("folder-section-header");
-
-            let header_line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            header_line.set_hexpand(true);
-            let folder_icon = gtk::Image::from_icon_name("folder-symbolic");
-            folder_icon.set_pixel_size(16);
-            folder_icon.add_css_class("folder-section-icon");
-            header_line.append(&folder_icon);
-
-            let title = gtk::Label::new(None);
-            title.set_widget_name("picasa-folder-section-title");
-            title.set_xalign(0.0);
-            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            title.add_css_class("folder-section-title");
-            header_line.append(&title);
-
-            let count = gtk::Label::new(None);
-            count.set_widget_name("picasa-folder-section-count");
-            count.set_xalign(0.0);
-            count.add_css_class("dim-label");
-            count.add_css_class("folder-section-count");
-            header_line.append(&count);
-
-            let header_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            header_spacer.set_hexpand(true);
-            header_line.append(&header_spacer);
-
-            let actions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-            actions.set_widget_name("picasa-folder-section-actions");
-            actions.add_css_class("folder-section-actions");
-            header_line.append(&actions);
-
-            header_outer.append(&header_line);
-            let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
-            separator.add_css_class("folder-section-separator");
-            header_outer.append(&separator);
-            row_root.append(&header_outer);
-
-            let photo_line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            photo_line.set_widget_name("picasa-folder-photo-line");
-            photo_line.set_hexpand(true);
-            photo_line.set_vexpand(false);
-            photo_line.set_halign(gtk::Align::Fill);
-            photo_line.set_valign(gtk::Align::Start);
-            photo_line.add_css_class("folder-photo-line");
-            row_root.append(&photo_line);
-
-            list_item.set_child(Some(&row_root));
-        });
-
-        let tile_width_for_folder_bind = tile_width.clone();
-        let tile_height_for_folder_bind = tile_height.clone();
-        let current_columns_for_folder_bind = current_columns.clone();
-        let current_photos_for_folder_bind = current_photos.clone();
-        let unavailable_for_folder_bind = unavailable.clone();
-        let selected_ids_for_folder_bind = folder_selected_ids.clone();
-        let show_file_names_for_folder_bind = show_file_names.clone();
-        let favorite_indicators_for_folder_bind = favorite_indicators_visible.clone();
-
-        folder_factory.connect_bind(move |_, object| {
-            let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else {
-                return;
-            };
-            let Some(row) = list_item.item().and_downcast::<FolderRowObject>() else {
-                return;
-            };
-            let Some(row_root) = list_item.child().and_downcast::<gtk::Box>() else {
-                return;
-            };
-            let data = row.data();
-
-            let row_name = format!("picasa-folder-row-{}", data.folder_id);
-            if row_root.widget_name() != row_name {
-                row_root.set_widget_name(&row_name);
-            }
-            let Some(header) = row_root.first_child().and_downcast::<gtk::Box>() else {
-                return;
-            };
-            let Some(photo_line) = row_root.last_child().and_downcast::<gtk::Box>() else {
-                return;
-            };
-
-            match data.kind {
-                FolderRowKind::Header => {
-                    let row_height = folder_model_row_height(
-                        FolderRowKind::Header,
-                        tile_height_for_folder_bind.get(),
-                        show_file_names_for_folder_bind.get(),
-                    );
-                    if row_root.height_request() != row_height {
-                        row_root.set_height_request(row_height);
-                    }
-                    if !header.is_visible() {
-                        header.set_visible(true);
-                    }
-                    if photo_line.is_visible() {
-                        photo_line.set_visible(false);
-                    }
-                    for tile in box_tiles(&photo_line) {
-                        if tile.imp().photo.borrow().is_some() {
-                            tile.clear_photo_folder_recycle();
-                        }
-                        if tile.opacity() != 1.0 {
-                            tile.set_opacity(1.0);
-                        }
-                        if tile.can_target() {
-                            tile.set_can_target(false);
-                        }
-                        if tile.is_visible() {
-                            tile.set_visible(false);
-                        }
-                    }
-                    if let Some(title) = find_named_label(header.upcast_ref(), "picasa-folder-section-title") {
-                        if title.text().as_str() != data.label {
-                            title.set_text(&data.label);
-                        }
-                        if title.tooltip_text().as_deref() != Some(data.folder_path.as_str()) {
-                            title.set_tooltip_text(Some(&data.folder_path));
-                        }
-                    }
-                    if let Some(count) = find_named_label(header.upcast_ref(), "picasa-folder-section-count") {
-                        let count_text = format!(
-                            "{} {}",
-                            format_count(data.count),
-                            if data.count == 1 { "photo" } else { "photos" }
-                        );
-                        if count.text().as_str() != count_text {
-                            count.set_text(&count_text);
-                        }
-                    }
-                    let is_first = list_item.position() == 0;
-                    if header.has_css_class("first-folder-section-header") != is_first {
-                        if is_first {
-                            header.add_css_class("first-folder-section-header");
-                        } else {
-                            header.remove_css_class("first-folder-section-header");
-                        }
-                    }
-                    let first_margin = if is_first { 10 } else { 26 };
-                    if header.margin_top() != first_margin {
-                        header.set_margin_top(first_margin);
-                    }
-                }
-                FolderRowKind::Photos => {
-                    if header.is_visible() {
-                        header.set_visible(false);
-                    }
-                    if !photo_line.is_visible() {
-                        photo_line.set_visible(true);
-                    }
-                    let row_height = folder_model_row_height(
-                        FolderRowKind::Photos,
-                        tile_height_for_folder_bind.get(),
-                        show_file_names_for_folder_bind.get(),
-                    );
-                    if row_root.height_request() != row_height {
-                        row_root.set_height_request(row_height);
-                    }
-
-                    let row_photos = {
-                        let photos = current_photos_for_folder_bind.borrow();
-                        photos
-                            .get(data.start..data.end)
-                            .map(|slice| slice.to_vec())
-                            .unwrap_or_default()
-                    };
-                    let slot_count = current_columns_for_folder_bind.get().max(1) as usize;
-                    let mut tiles = box_tiles(&photo_line);
-                    while tiles.len() < slot_count {
-                        let tile = make_folder_tile(
-                            tile_width_for_folder_bind.get(),
-                            tile_height_for_folder_bind.get(),
-                            &unavailable_for_folder_bind,
-                        );
-                        photo_line.append(&tile);
-                        tiles.push(tile);
-                    }
-
-                    for (slot, tile) in tiles.iter().enumerate() {
-                        if slot >= slot_count {
-                            if tile.imp().photo.borrow().is_some() {
-                                tile.clear_photo_folder_recycle();
-                            }
-                            if tile.opacity() != 1.0 {
-                                tile.set_opacity(1.0);
-                            }
-                            if tile.can_target() {
-                                tile.set_can_target(false);
-                            }
-                            if tile.is_visible() {
-                                tile.set_visible(false);
-                            }
-                            continue;
-                        }
-
-                        if !tile.is_visible() {
-                            tile.set_visible(true);
-                        }
-                        tile.set_tile_size(
-                            tile_width_for_folder_bind.get(),
-                            tile_height_for_folder_bind.get(),
-                        );
-                        if let Some(photo) = row_photos.get(slot) {
-                            tile.set_favorite_indicator_visible(favorite_indicators_for_folder_bind.get());
-                            if tile.opacity() != 1.0 {
-                                tile.set_opacity(1.0);
-                            }
-                            if !tile.can_target() {
-                                tile.set_can_target(true);
-                            }
-                            tile.bind_photo_folder_fast(photo, data.start + slot);
-                            // Keep the recycled tile's caption flag identical to
-                            // the row height this line was sized with.
-                            tile.set_filename_visible(show_file_names_for_folder_bind.get());
-                            tile.set_manual_selected(
-                                selected_ids_for_folder_bind.borrow().contains(&photo.id()),
-                            );
-                        } else {
-                            // Hidden widgets do not participate in GtkBox layout.
-                            // Keep an allocated transparent slot so a short final
-                            // line preserves the exact same column geometry.
-                            if tile.imp().photo.borrow().is_some() {
-                                tile.clear_photo_folder_recycle();
-                            }
-                            if tile.opacity() != 0.0 {
-                                tile.set_opacity(0.0);
-                            }
-                            if tile.can_target() {
-                                tile.set_can_target(false);
-                            }
-                        }
-                    }
-                }
-            }
-        });
-
-        folder_factory.connect_unbind(move |_, object| {
-            let Some(list_item) = object.downcast_ref::<gtk::ListItem>() else {
-                return;
-            };
-            let Some(row_root) = list_item.child().and_downcast::<gtk::Box>() else {
-                return;
-            };
-            let Some(photo_line) = row_root.last_child().and_downcast::<gtk::Box>() else {
-                return;
-            };
-            for tile in box_tiles(&photo_line) {
-                tile.clear_photo_folder_recycle();
-                tile.set_opacity(1.0);
-                tile.set_can_target(false);
-                tile.set_visible(false);
-            }
-        });
-
-        let folder_root = gtk::ListView::new(Some(folder_selection.clone()), Some(folder_factory));
-        folder_root.set_single_click_activate(false);
-        folder_root.set_show_separators(false);
-        folder_root.set_hexpand(true);
-        folder_root.set_vexpand(true);
-        folder_root.set_halign(gtk::Align::Fill);
-        folder_root.set_valign(gtk::Align::Fill);
-        folder_root.add_css_class("folder-stream");
-        folder_root.add_css_class("photo-grid");
-
-        let folder_rubberband = install_folder_root_input(
-            &folder_root,
-            &selection,
-            &current_photos,
-            &activate,
-            &context_menu,
-            &collage_selection_mode,
-            &collage_selected_ids,
-        );
-
-        let folder_root_for_selection = folder_root.clone();
-        let selection_for_folder_style = selection.clone();
-        let selected_ids_for_selection = folder_selected_ids.clone();
-        let styles_refresh_scheduled = Rc::new(Cell::new(false));
-        selection.connect_selection_changed(move |selection, _, _| {
-            selected_ids_for_selection.replace(selected_photo_id_set(selection));
-            if styles_refresh_scheduled.replace(true) {
-                return;
-            }
-            let root = folder_root_for_selection.clone();
-            let selection = selection_for_folder_style.clone();
-            let scheduled = styles_refresh_scheduled.clone();
-            glib::idle_add_local_once(move || {
-                scheduled.set(false);
-                refresh_folder_selection_styles(&root, &selection);
-            });
-        });
-
-        Gallery::install_folder_keyboard(&folder_root, &selection, &current_photos, &activate);
-
         let gallery = Self {
             root,
-            folder_root,
             folder_sectioned_root,
-            folder_rubberband,
             group_header,
             group_title,
             group_count,
-            folder_store,
             folder_cache: Rc::new(RefCell::new(None)),
             folder_order: Rc::new(RefCell::new(Vec::new())),
             folder_catalog: Rc::new(RefCell::new(Vec::new())),
@@ -961,13 +615,8 @@ impl Gallery {
             group_date,
             group_ranges,
             last_scroll_y: Rc::new(Cell::new(0.0)),
-            zoom_anchor: Rc::new(Cell::new(None)),
             stable_zoom_anchor: Rc::new(Cell::new(None)),
             zoom_anchor_restore_generation: Rc::new(Cell::new(0)),
-            folder_scroll_generation: Rc::new(Cell::new(0)),
-            folder_anchor_photo: Cell::new(None),
-            folder_pending_reframe: Rc::new(Cell::new(false)),
-            folder_reframe_photo: Rc::new(Cell::new(None)),
             pending_zoom_width: Rc::new(Cell::new(None)),
             zoom_reflow_source: Rc::new(RefCell::new(None)),
             zoom_animation_generation: Rc::new(Cell::new(0)),
@@ -1424,11 +1073,8 @@ impl Gallery {
             );
         }
         self.last_layout_width.set(width);
-        let folder_mode = self.group_mode.get() == GroupMode::Folder;
-        // Folder or History sections on the sectioned surface.
+        // Folder, date or History sections on the sectioned surface.
         let sectioned_folder_mode = self.sectioned_grid();
-        let folder_list_mode =
-            folder_mode && !sectioned_folder_mode && !crate::grid::sectioned_folder_view_enabled();
         let sectioned_resize_anchor = if sectioned_folder_mode && !tile_size_changed {
             self.sectioned_folder.capture_center_anchor()
         } else {
@@ -1445,7 +1091,7 @@ impl Gallery {
             // allocating the widget for the new parent width. Calling
             // queue_resize() on every drag frame creates unnecessary layout
             // churn and can amplify the window's minimum-width negotiation.
-            if !tile_size_changed && !folder_list_mode && !sectioned_folder_mode {
+            if !tile_size_changed && !sectioned_folder_mode {
                 return;
             }
 
@@ -1469,25 +1115,7 @@ impl Gallery {
                 // Tile-size zoom is completed by apply_tile_geometry(), which
                 // already owns the centre anchor and performs exactly one
                 // section refresh after this layout bookkeeping.
-            } else if folder_list_mode && tile_size_changed {
-                // Tile size changed within the same columns: the rows keep
-                // their photos but their heights change, so re-anchor the
-                // viewport to the photo that was at the top.
-                let anchor = self.take_reframe_anchor();
-                update_folder_realized_rows(
-                    self.folder_root.upcast_ref(),
-                    self.tile_width.get(),
-                    self.tile_height.get(),
-                    self.show_file_names.get(),
-                );
-                self.folder_root.queue_resize();
-                if let Some(anchor) = anchor {
-                    self.scroll_folder_to_photo(anchor);
-                }
-                if let Some(started) = trace_started {
-                    eprintln!("PIC_ZOOM layout mode=folder action=resize_rows columns={} width={} elapsed_us={}", columns, width, started.elapsed().as_micros());
-                }
-            } else if !folder_list_mode {
+            } else {
                 self.root.queue_resize();
                 self.update_group_header_for_scroll(self.last_scroll_y.get());
                 if let Some(started) = trace_started {
@@ -1526,17 +1154,6 @@ impl Gallery {
                     tile_size_changed,
                     started.elapsed().as_micros()
                 );
-            }
-        } else if folder_list_mode {
-            // Each model item is one visual photo line. A column change must
-            // rebuild those lines to keep the layout gapless.
-            let anchor = self.take_reframe_anchor();
-            self.rebuild_folder_rows();
-            if let Some(anchor) = anchor {
-                self.scroll_folder_to_photo(anchor);
-            }
-            if let Some(started) = trace_started {
-                eprintln!("PIC_ZOOM layout mode=folder action=rebuild_rows old_columns={} columns={} width={} elapsed_us={}", old_columns, columns, width, started.elapsed().as_micros());
             }
         } else {
             self.update_group_header_for_scroll(self.last_scroll_y.get());

@@ -180,9 +180,7 @@ impl Gallery {
         direction: i32,
         ranges: &[GroupRange],
     ) -> Option<usize> {
-        if self.sectioned_grid()
-            || (sectioned_folder_view_enabled() && self.layout() != PhotoLayout::Grid)
-        {
+        if self.using_virtual_photo_surface() {
             return self
                 .sectioned_folder
                 .page_navigation_target(current as u32, direction)
@@ -190,23 +188,7 @@ impl Gallery {
                 .map(|target| target as usize);
         }
 
-        if self.layout() != PhotoLayout::Grid {
-            let adjustment = self.sectioned_folder.scroll.borrow().as_ref()?.vadjustment();
-            let page = adjustment.page_size().max(1.0);
-            let y = self.sectioned_folder.y_for_index(current as u32)?;
-            return self
-                .sectioned_folder
-                .wall_index_for_y((y + f64::from(direction) * page).max(0.0));
-        }
-
-        let adjustment = if self.group_mode.get() == GroupMode::Folder
-            && !self.using_virtual_photo_surface()
-        {
-            self.folder_root.vadjustment()
-        } else {
-            self.root.vadjustment()
-        };
-        let page_height = adjustment.map_or(0.0, |adjustment| adjustment.page_size());
+        let page_height = self.root.vadjustment().map_or(0.0, |adjustment| adjustment.page_size());
         let row_pitch = f64::from(folder_line_height(self.tile_height.get(), self.show_file_names.get()).max(1));
         let page_rows = ((page_height / row_pitch).floor() as usize).saturating_sub(1).max(1);
         let columns = self.current_columns.get().max(1);
@@ -282,14 +264,8 @@ impl Gallery {
         if self.using_virtual_photo_surface() {
             return self.sectioned_folder.scroll_position();
         }
-        let folder_list_mode = self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::sectioned_folder_view_enabled();
-        let adjustment = if folder_list_mode {
-            self.folder_root.vadjustment()
-        } else {
-            self.root.vadjustment()
-        };
-        adjustment
+        self.root
+            .vadjustment()
             .map(|adjustment| adjustment.value())
             .unwrap_or_else(|| self.last_scroll_y.get())
     }
@@ -302,13 +278,7 @@ impl Gallery {
         if self.using_virtual_photo_surface() {
             return self.sectioned_folder.viewport_center_photo();
         }
-        let folder_list_mode = self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::sectioned_folder_view_enabled();
-        let root: gtk::Widget = if folder_list_mode {
-            self.folder_root.clone().upcast()
-        } else {
-            self.root.clone().upcast()
-        };
+        let root: gtk::Widget = self.root.clone().upcast();
         let center_x = root.width().max(1) as f32 * 0.5;
         let center_y = root.height().max(1) as f32 * 0.5;
         let mut tiles = Vec::new();
@@ -873,21 +843,8 @@ impl Gallery {
             });
             return true;
         }
-        let folder_list_mode = self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::sectioned_folder_view_enabled();
-        let folder_row = folder_list_mode
-            .then(|| self.folder_row_index_for_photo(photo_id))
-            .flatten();
-        let root: gtk::Widget = if folder_list_mode {
-            self.folder_root.clone().upcast()
-        } else {
-            self.root.clone().upcast()
-        };
-        let adjustment = if folder_list_mode {
-            self.folder_root.vadjustment()
-        } else {
-            self.root.vadjustment()
-        };
+        let root: gtk::Widget = self.root.clone().upcast();
+        let adjustment = self.root.vadjustment();
         let viewport = root.parent().unwrap_or_else(|| root.clone());
         let mut tiles = Vec::new();
         collect_tiles(&root, &mut tiles);
@@ -903,7 +860,6 @@ impl Gallery {
         let saved_scroll = viewport_offset.and_then(|_| adjustment.as_ref().map(|a| a.value()));
         self.selection.select_item(position as u32, true);
         let grid_root = self.root.clone();
-        let folder_root = self.folder_root.clone();
         let selection = self.selection.clone();
         glib::idle_add_local_once(move || {
             if !selection.is_selected(position as u32) {
@@ -921,17 +877,11 @@ impl Gallery {
                 scroll.set_enable_vertical(false);
                 scroll
             });
-            if folder_list_mode {
-                if let Some(row) = folder_row {
-                    folder_root.scroll_to(row, gtk::ListScrollFlags::FOCUS, scroll);
-                }
-            } else {
-                grid_root.scroll_to(
-                    position as u32,
-                    gtk::ListScrollFlags::SELECT | gtk::ListScrollFlags::FOCUS,
-                    scroll,
-                );
-            }
+            grid_root.scroll_to(
+                position as u32,
+                gtk::ListScrollFlags::SELECT | gtk::ListScrollFlags::FOCUS,
+                scroll,
+            );
 
             let attempts = Cell::new(0_u8);
             root.add_tick_callback(move |root, _| {
@@ -1000,43 +950,6 @@ impl Gallery {
         true
     }
 
-    /// Return keyboard focus to the realized `SquareTile` for `photo_id` in the
-    /// folder stream. A `GtkListView` row may hold several photos, so focusing
-    /// the list alone leaves arrow keys without a thumbnail to start from.
-    /// Falls back to the `ListView` when the tile is not realized yet.
-    fn focus_folder_tile(&self, photo_id: i64) {
-        let root = self.folder_root.clone();
-        let attempts = Rc::new(Cell::new(0u32));
-        let attempts_for_timer = attempts.clone();
-        // GtkListView may need a few frames to realize a far target row after
-        // scroll_to(). Wait for the exact tile to exist, but never issue another
-        // scroll here: repeated scroll requests are what used to fight the
-        // smooth Folder scroller.
-        glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
-            let mut tiles = Vec::new();
-            collect_tiles(root.upcast_ref(), &mut tiles);
-            if let Some(tile) = tiles.into_iter().find(|tile| {
-                tile.imp()
-                    .photo
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|photo| photo.id() == photo_id)
-            }) {
-                tile.grab_focus();
-                return glib::ControlFlow::Break;
-            }
-
-            let attempt = attempts_for_timer.get() + 1;
-            attempts_for_timer.set(attempt);
-            if attempt >= 30 {
-                root.grab_focus();
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
-            }
-        });
-    }
-
     pub fn restore_view(&self, photo_id: i64, scroll_y: f64) {
         let Some(position) = self
             .current_photos
@@ -1055,44 +968,23 @@ impl Gallery {
             self.sectioned_folder.set_scroll_y(scroll_y);
             return;
         }
-        let folder_list_mode = self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::sectioned_folder_view_enabled();
-        let folder_row = folder_list_mode
-            .then(|| self.folder_row_index_for_photo(photo_id))
-            .flatten();
         let root = self.root.clone();
-        let folder_root = self.folder_root.clone();
         let selection = self.selection.clone();
         glib::idle_add_local_once(move || {
             selection.select_item(position as u32, true);
             let scroll = gtk::ScrollInfo::new();
             scroll.set_enable_horizontal(false);
             scroll.set_enable_vertical(false);
-            if folder_list_mode {
-                if let Some(row) = folder_row {
-                    folder_root.scroll_to(row, gtk::ListScrollFlags::FOCUS, Some(scroll));
-                }
-                if let Some(adjustment) = folder_root.vadjustment() {
-                    let upper =
-                        (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
-                    adjustment.set_value(scroll_y.clamp(adjustment.lower(), upper));
-                }
-            } else {
-                root.scroll_to(
-                    position as u32,
-                    gtk::ListScrollFlags::SELECT | gtk::ListScrollFlags::FOCUS,
-                    Some(scroll),
-                );
-                if let Some(adjustment) = root.vadjustment() {
-                    let upper =
-                        (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
-                    adjustment.set_value(scroll_y.clamp(adjustment.lower(), upper));
-                }
+            root.scroll_to(
+                position as u32,
+                gtk::ListScrollFlags::SELECT | gtk::ListScrollFlags::FOCUS,
+                Some(scroll),
+            );
+            if let Some(adjustment) = root.vadjustment() {
+                let upper = (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
+                adjustment.set_value(scroll_y.clamp(adjustment.lower(), upper));
             }
         });
-        if folder_list_mode {
-            self.focus_folder_tile(photo_id);
-        }
     }
 
     pub fn restore_context_view(&self, photo_id: i64, scroll_y: f64) {
@@ -1108,38 +1000,17 @@ impl Gallery {
             self.sectioned_folder.set_scroll_y(scroll_y);
             return;
         }
-        let folder_list_mode = self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::sectioned_folder_view_enabled();
-        let folder_row = folder_list_mode
-            .then(|| self.folder_row_index_for_photo(photo_id))
-            .flatten();
         let root = self.root.clone();
-        let folder_root = self.folder_root.clone();
         glib::idle_add_local_once(move || {
             let scroll = gtk::ScrollInfo::new();
             scroll.set_enable_horizontal(false);
             scroll.set_enable_vertical(false);
-            if folder_list_mode {
-                if let Some(row) = folder_row {
-                    folder_root.scroll_to(row, gtk::ListScrollFlags::FOCUS, Some(scroll));
-                }
-                if let Some(adjustment) = folder_root.vadjustment() {
-                    let upper =
-                        (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
-                    adjustment.set_value(scroll_y.clamp(adjustment.lower(), upper));
-                }
-            } else {
-                root.scroll_to(position as u32, gtk::ListScrollFlags::FOCUS, Some(scroll));
-                if let Some(adjustment) = root.vadjustment() {
-                    let upper =
-                        (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
-                    adjustment.set_value(scroll_y.clamp(adjustment.lower(), upper));
-                }
+            root.scroll_to(position as u32, gtk::ListScrollFlags::FOCUS, Some(scroll));
+            if let Some(adjustment) = root.vadjustment() {
+                let upper = (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
+                adjustment.set_value(scroll_y.clamp(adjustment.lower(), upper));
             }
         });
-        if folder_list_mode {
-            self.focus_folder_tile(photo_id);
-        }
     }
 
     pub fn update_edit_recipes_batch(&self, updates: &[(i64, String)]) {
@@ -1155,10 +1026,7 @@ impl Gallery {
                 photo.set_edit_recipe(recipe.to_string());
             }
         }
-        let mut tiles = Vec::new();
-        collect_tiles(self.root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut tiles);
+        let tiles = self.realized_tiles();
         for tile in tiles {
             let matches = tile
                 .imp()
@@ -1395,162 +1263,19 @@ impl Gallery {
         }
     }
 
-    fn folder_row_index_for_photo(&self, photo_id: i64) -> Option<u32> {
-        for position in 0..self.folder_store.n_items() {
-            let Some(row) = self
-                .folder_store
-                .item(position)
-                .and_downcast::<FolderRowObject>()
-            else {
-                continue;
-            };
-            if row.contains_photo(photo_id) {
-                return Some(position);
-            }
-        }
-        None
-    }
-
-    fn folder_header_row_for_target(&self, folder_id: i64) -> Option<u32> {
-        let scope = folder_navigation_scope(
-            self.folder_catalog
-                .borrow()
-                .iter()
-                .map(|folder| (folder.folder_id, folder.parent_id)),
-            folder_id,
-        );
-        let mut descendant = None;
-        for position in 0..self.folder_store.n_items() {
-            let Some(row) = self
-                .folder_store
-                .item(position)
-                .and_downcast::<FolderRowObject>()
-            else {
-                continue;
-            };
-            let data = row.data();
-            if data.kind != FolderRowKind::Header {
-                continue;
-            }
-            if data.folder_id == folder_id {
-                return Some(position);
-            }
-            if descendant.is_none() && scope.contains(&data.folder_id) {
-                descendant = Some(position);
-            }
-        }
-        descendant
-    }
-
     pub fn grab_focus(&self) {
-        if self.using_virtual_photo_surface() {
-            self.folder_sectioned_root.grab_focus();
-        } else if self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::sectioned_folder_view_enabled()
-        {
-            self.folder_root.grab_focus();
-        } else {
-            self.root.grab_focus();
-        }
+        self.visible_root().grab_focus();
     }
 
-    /// The list widget that currently owns gallery keyboard input. Folder mode
-    /// shows `folder_root` and hides `gallery.root`, so focus helpers must not
+    /// The surface that is shown and owns gallery keyboard input: the
+    /// sectioned surface, or the flat GridView. Focus helpers must not
     /// hardcode the GridView.
     pub fn visible_root(&self) -> gtk::Widget {
         if self.using_virtual_photo_surface() {
             self.folder_sectioned_root.clone().upcast()
-        } else if self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::sectioned_folder_view_enabled()
-        {
-            self.folder_root.clone().upcast()
         } else {
             self.root.clone().upcast()
         }
-    }
-
-    /// Drive Folder-stream keyboard navigation from the photo model. GtkListView
-    /// is backed by NoSelection over virtual rows, so GTK's built-in Ctrl+A and
-    /// move-cursor bindings never touch the photo MultiSelection.
-    pub(crate) fn install_folder_keyboard(
-        folder_root: &gtk::ListView,
-        selection: &gtk::MultiSelection,
-        current_photos: &Rc<RefCell<Vec<PhotoObject>>>,
-        activate: &Rc<dyn Fn(Vec<PhotoObject>, usize, Option<(gtk::Widget, gtk::gdk::Paintable)>)>,
-    ) {
-        let keyboard = gtk::EventControllerKey::new();
-        keyboard.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let selection = selection.clone();
-        let current_photos = current_photos.clone();
-        let folder_root_for_key = folder_root.clone();
-        let activate_for_key = activate.clone();
-        keyboard.connect_key_pressed(move |_, key, _, modifiers| {
-            let control = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
-            if control && matches!(key, gtk::gdk::Key::a | gtk::gdk::Key::A) {
-                selection.unselect_all();
-                let item_count = selection.n_items();
-                if item_count > 0 {
-                    selection.select_range(0, item_count, false);
-                }
-                return glib::Propagation::Stop;
-            }
-            if control || modifiers.contains(gtk::gdk::ModifierType::ALT_MASK) {
-                return glib::Propagation::Proceed;
-            }
-            if matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter) {
-                let typing = folder_root_for_key
-                    .root()
-                    .and_then(|root| root.downcast::<gtk::Window>().ok())
-                    .and_then(|window| gtk::prelude::RootExt::focus(&window))
-                    .is_some_and(|focus| {
-                        std::iter::successors(Some(focus), |widget| widget.parent())
-                            .any(|widget| {
-                                widget.is::<gtk::Editable>() || widget.is::<gtk::TextView>()
-                            })
-                    });
-                if typing {
-                    return glib::Propagation::Proceed;
-                }
-                let selected = selection.selection();
-                let Some((_, position)) = gtk::BitsetIter::init_first(&selected) else {
-                    return glib::Propagation::Proceed;
-                };
-                let Some(photo) = selection
-                    .item(position)
-                    .and_downcast::<PhotoObject>()
-                else {
-                    return glib::Propagation::Proceed;
-                };
-                let photo_id = photo.id();
-                let photos = current_photos.borrow().clone();
-                let Some(index) = photos
-                    .iter()
-                    .position(|photo| photo.id() == photo_id)
-                else {
-                    return glib::Propagation::Proceed;
-                };
-                (activate_for_key)(photos, index, None);
-                return glib::Propagation::Stop;
-            }
-            let (dx, dy) = match key {
-                gtk::gdk::Key::Left => (-1.0, 0.0),
-                gtk::gdk::Key::Right => (1.0, 0.0),
-                gtk::gdk::Key::Up => (0.0, -1.0),
-                gtk::gdk::Key::Down => (0.0, 1.0),
-                _ => return glib::Propagation::Proceed,
-            };
-            if folder_keyboard_move(
-                &folder_root_for_key,
-                &selection,
-                &current_photos,
-                dx,
-                dy,
-            ) {
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-        folder_root.add_controller(keyboard);
     }
 
     /// True while the gallery is still constructing a progressive replacement.
@@ -1587,23 +1312,6 @@ impl Gallery {
                 }
                 return revealed;
             }
-            if self.group_mode.get() == GroupMode::Folder
-                && !crate::grid::sectioned_folder_view_enabled()
-            {
-                // The backing store is filled progressively, but the Folder
-                // ListView rows are only built once the whole stream is ready.
-                // Selecting the photo is safe early, but report success only
-                // when the row exists so callers keep retrying instead of
-                // leaving the user parked at the folder header/wrong row.
-                self.selection.select_item(position, true);
-                let Some(row) = self.folder_row_index_for_photo(photo_id) else {
-                    return false;
-                };
-                self.folder_root
-                    .scroll_to(row, gtk::ListScrollFlags::FOCUS, None);
-                self.focus_folder_tile(photo_id);
-                return true;
-            }
             self.selection.select_item(position, true);
             self.root.scroll_to(
                 position,
@@ -1627,69 +1335,6 @@ impl Gallery {
             .borrow()
             .iter()
             .any(|photo| scope.contains(&photo.folder_id()))
-    }
-
-    pub(crate) fn legacy_folder_header_position(&self, folder_id: i64) -> Option<f64> {
-        let Some(target_row) = self.folder_header_row_for_target(folder_id) else {
-            return None;
-        };
-        let mut header_y = 0.0;
-        for position in 0..target_row {
-            let Some(row) = self
-                .folder_store
-                .item(position)
-                .and_downcast::<FolderRowObject>()
-            else {
-                return None;
-            };
-            header_y += f64::from(folder_model_row_height(
-                row.data().kind,
-                self.tile_height.get(),
-                self.show_file_names.get(),
-            ));
-        }
-        Some(header_y)
-    }
-
-    pub(crate) fn legacy_folder_header_in_view(&self, folder_id: i64) -> bool {
-        let Some(header_y) = self.legacy_folder_header_position(folder_id) else {
-            return false;
-        };
-        let Some(adjustment) = self.folder_root.vadjustment() else {
-            return false;
-        };
-        let page = adjustment.page_size();
-        if page <= 0.0 || !self.folder_root.is_mapped() {
-            return false;
-        }
-        adjustment.upper() + 1.0 >= header_y + FOLDER_HEADER_HEIGHT as f64
-            && viewport_intersects_row(
-                header_y,
-                FOLDER_HEADER_HEIGHT as f64,
-                adjustment.value(),
-                page,
-            )
-    }
-
-    pub(crate) fn align_legacy_folder_header(&self, folder_id: i64) -> bool {
-        let Some(header_y) = self.legacy_folder_header_position(folder_id) else {
-            return false;
-        };
-        let Some(adjustment) = self.folder_root.vadjustment() else {
-            return false;
-        };
-        let page = adjustment.page_size();
-        if page <= 0.0
-            || !self.folder_root.is_mapped()
-            || adjustment.upper() + 1.0 < header_y + FOLDER_HEADER_HEIGHT as f64
-        {
-            return false;
-        }
-        adjustment.set_value(header_y.clamp(
-            adjustment.lower(),
-            (adjustment.upper() - page).max(adjustment.lower()),
-        ));
-        self.legacy_folder_header_in_view(folder_id)
     }
 
     /// Scroll the continuous Folder stream to the folder's real header row
@@ -1718,23 +1363,11 @@ impl Gallery {
                 .sectioned_folder
                 .scroll_to_index_smooth(photo_position as u32, true);
         }
-        if self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::sectioned_folder_view_enabled()
-        {
-            let Some(row) = self.folder_header_row_for_target(folder_id) else {
-                return false;
-            };
-            // Scroll only: keyboard focus stays where it is (see
-            // SectionedFolderView::scroll_to_index_smooth).
-            self.folder_root
-                .scroll_to(row, gtk::ListScrollFlags::NONE, None);
-        } else {
-            self.root.scroll_to(
-                photo_position as u32,
-                gtk::ListScrollFlags::SELECT | gtk::ListScrollFlags::FOCUS,
-                None,
-            );
-        }
+        self.root.scroll_to(
+            photo_position as u32,
+            gtk::ListScrollFlags::SELECT | gtk::ListScrollFlags::FOCUS,
+            None,
+        );
         true
     }
 
@@ -1837,44 +1470,6 @@ mod browser_navigation_tests {
         PhotoObject::from_photo(&photo)
     }
 }
-fn selection_position_for_id(selection: &gtk::MultiSelection, photo_id: i64) -> Option<u32> {
-    (0..selection.n_items()).find(|position| {
-        selection
-            .item(*position)
-            .and_downcast::<PhotoObject>()
-            .is_some_and(|photo| photo.id() == photo_id)
-    })
-}
-
-fn find_named_label(root: &gtk::Widget, name: &str) -> Option<gtk::Label> {
-    if root.widget_name().as_str() == name {
-        if let Ok(label) = root.clone().downcast::<gtk::Label>() {
-            return Some(label);
-        }
-    }
-    let mut child = root.first_child();
-    while let Some(current) = child {
-        if let Some(found) = find_named_label(&current, name) {
-            return Some(found);
-        }
-        child = current.next_sibling();
-    }
-    None
-}
-
-fn selected_photo_id_set(selection: &gtk::MultiSelection) -> HashSet<i64> {
-    let selected = selection.selection();
-    let mut ids = HashSet::new();
-    if let Some((mut iter, first)) = gtk::BitsetIter::init_first(&selected) {
-        for position in std::iter::once(first).chain(&mut iter) {
-            if let Some(photo) = selection.item(position).and_downcast::<PhotoObject>() {
-                ids.insert(photo.id());
-            }
-        }
-    }
-    ids
-}
-
 fn selected_positions(selection: &gtk::MultiSelection) -> Vec<u32> {
     let selected = selection.selection();
     let mut positions = Vec::new();
@@ -1924,116 +1519,6 @@ pub(crate) fn folder_selection_after_click(
     result
 }
 
-fn apply_folder_click_selection(
-    selection: &gtk::MultiSelection,
-    anchor: &Cell<Option<u32>>,
-    position: u32,
-    modifiers: gtk::gdk::ModifierType,
-) {
-    let control = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
-    let shift = modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK);
-    let selected = selected_positions(selection);
-    let desired = folder_selection_after_click(
-        selection.n_items(),
-        &selected,
-        anchor.get(),
-        position,
-        control,
-        shift,
-    );
-    if !shift || anchor.get().is_none() {
-        anchor.set(Some(position));
-    }
-    selection.unselect_all();
-    for item in desired {
-        selection.select_item(item, false);
-    }
-}
-
-/// Axis-aligned bounds for one realized folder tile, expressed in the folder
-/// `ListView` coordinate space so drag hit testing is deterministic.
-#[derive(Clone, Copy, Debug)]
-struct FolderTileBounds {
-    position: u32,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
-
-fn folder_dragged_positions(
-    tiles: &[FolderTileBounds],
-    start: (f64, f64),
-    end: (f64, f64),
-) -> Vec<u32> {
-    let left = start.0.min(end.0);
-    let right = start.0.max(end.0);
-    let top = start.1.min(end.1);
-    let bottom = start.1.max(end.1);
-    let mut positions: Vec<u32> = tiles
-        .iter()
-        .filter(|tile| {
-            tile.width > 0.0
-                && tile.height > 0.0
-                && tile.x <= right
-                && tile.x + tile.width >= left
-                && tile.y <= bottom
-                && tile.y + tile.height >= top
-        })
-        .map(|tile| tile.position)
-        .collect();
-    positions.sort_unstable();
-    positions.dedup();
-    positions
-}
-
-fn folder_drag_rectangle(start: (f64, f64), end: (f64, f64)) -> (f64, f64, f64, f64) {
-    (
-        start.0.min(end.0),
-        start.1.min(end.1),
-        (start.0 - end.0).abs(),
-        (start.1 - end.1).abs(),
-    )
-}
-
-#[derive(Default)]
-struct FolderDragState {
-    start: Option<(f64, f64)>,
-    base_ids: HashSet<i64>,
-    id_positions: HashMap<i64, u32>,
-    positions_ready: bool,
-    control: bool,
-    active: bool,
-    last: Vec<u32>,
-}
-
-impl FolderDragState {
-    fn clear(&mut self) {
-        self.start = None;
-        self.base_ids.clear();
-        self.id_positions.clear();
-        self.positions_ready = false;
-        self.control = false;
-        self.active = false;
-        self.last.clear();
-    }
-}
-
-/// True when the picked widget sits on the unavailable-source badge button,
-/// which owns its own click handler and must be allowed to receive the event.
-fn picked_offline_badge(picked: &gtk::Widget) -> bool {
-    let mut current = Some(picked.clone());
-    while let Some(widget) = current {
-        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
-            if button.has_css_class("offline-badge") {
-                return true;
-            }
-        }
-        current = widget.parent();
-    }
-    false
-}
-
 /// The drag-selection rectangle over the thumbnails. A theme may colour it
 /// with `@define-color pic_rubberband_color` (Terminal); otherwise it keeps
 /// the default blue fill and edge.
@@ -2060,526 +1545,4 @@ fn paint_rubberband(
     context.set_source_rgba(edge.0, edge.1, edge.2, edge.3);
     context.set_line_width(1.0);
     let _ = context.stroke();
-}
-
-#[allow(clippy::too_many_arguments)]
-fn install_folder_root_input(
-    folder_root: &gtk::ListView,
-    selection: &gtk::MultiSelection,
-    current_photos: &Rc<RefCell<Vec<PhotoObject>>>,
-    activate: &Rc<dyn Fn(Vec<PhotoObject>, usize, Option<(gtk::Widget, gtk::gdk::Paintable)>)>,
-    context_menu: &Rc<dyn Fn(PhotoObject, gtk::Widget, f64, f64)>,
-    collage_mode: &Rc<Cell<bool>>,
-    collage_ids: &Rc<RefCell<HashSet<i64>>>,
-) -> gtk::DrawingArea {
-    let anchor: Rc<Cell<Option<u32>>> = Rc::new(Cell::new(None));
-    let rubberband = gtk::DrawingArea::new();
-    rubberband.set_hexpand(true);
-    rubberband.set_vexpand(true);
-    rubberband.set_can_target(false);
-    rubberband.add_css_class("folder-rubberband");
-    let rubberband_rect: Rc<Cell<Option<(f64, f64, f64, f64)>>> = Rc::new(Cell::new(None));
-    let rubberband_rect_for_draw = rubberband_rect.clone();
-    rubberband.set_draw_func(move |area, context, width, height| {
-        let Some((x, y, rect_width, rect_height)) = rubberband_rect_for_draw.get() else {
-            return;
-        };
-        let x = x.clamp(0.0, width as f64);
-        let y = y.clamp(0.0, height as f64);
-        let right = (x + rect_width).clamp(0.0, width as f64);
-        let bottom = (y + rect_height).clamp(0.0, height as f64);
-        let width = (right - x).max(0.0);
-        let height = (bottom - y).max(0.0);
-        paint_rubberband(area.upcast_ref(), context, x, y, width, height);
-    });
-    rubberband.set_visible(false);
-
-    let left_click = gtk::GestureClick::new();
-    left_click.set_button(1);
-    left_click.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let root_for_left = folder_root.clone();
-    let selection_for_left = selection.clone();
-    let current_photos_for_left = current_photos.clone();
-    let activate_for_left = activate.clone();
-    let collage_mode_for_left = collage_mode.clone();
-    let collage_ids_for_left = collage_ids.clone();
-    let anchor_for_left = anchor.clone();
-    left_click.connect_pressed(move |gesture, n_press, x, y| {
-        let Some(tile) = resolve_folder_tile(&root_for_left, x, y) else {
-            return;
-        };
-        let Some(photo) = tile.imp().photo.borrow().as_ref().cloned() else {
-            return;
-        };
-        let Some(position) = selection_position_for_id(&selection_for_left, photo.id()) else {
-            return;
-        };
-
-        // Do not claim the sequence here: claiming on press prevents the
-        // grouped drag gesture from ever emitting drag-update, which is what
-        // broke rubberband selection.
-        tile.grab_focus();
-
-        if collage_mode_for_left.get() {
-            let mut selected_ids = collage_ids_for_left.borrow_mut();
-            if selected_ids.remove(&photo.id()) {
-                selection_for_left.unselect_item(position);
-            } else {
-                selected_ids.insert(photo.id());
-                selection_for_left.select_item(position, false);
-            }
-            return;
-        }
-
-        if n_press >= 2 {
-            selection_for_left.select_item(position, true);
-            let photos = current_photos_for_left.borrow().clone();
-            if let Some(index) = photos.iter().position(|item| item.id() == photo.id()) {
-                (activate_for_left)(photos, index, None);
-            }
-            anchor_for_left.set(Some(position));
-            return;
-        }
-
-        let modifiers = gesture.current_event_state();
-        apply_folder_click_selection(&selection_for_left, &anchor_for_left, position, modifiers);
-    });
-    folder_root.add_controller(left_click.clone());
-
-    let right_click = gtk::GestureClick::new();
-    right_click.set_button(3);
-    right_click.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let root_for_context = folder_root.clone();
-    let selection_for_context = selection.clone();
-    let context_menu_for_root = context_menu.clone();
-    right_click.connect_pressed(move |gesture, _, x, y| {
-        let Some(tile) = resolve_folder_tile(&root_for_context, x, y) else {
-            return;
-        };
-        let Some(photo) = tile.imp().photo.borrow().as_ref().cloned() else {
-            return;
-        };
-        let Some(position) = selection_position_for_id(&selection_for_context, photo.id()) else {
-            return;
-        };
-        let Some(frame) = tile.first_child().and_downcast::<gtk::Overlay>() else {
-            return;
-        };
-        let frame_widget = frame.clone().upcast::<gtk::Widget>();
-        let local = root_for_context
-            .compute_point(
-                &frame_widget,
-                &gtk::graphene::Point::new(x as f32, y as f32),
-            )
-            .unwrap_or_else(|| gtk::graphene::Point::new(0.0, 0.0));
-
-        gesture.set_state(gtk::EventSequenceState::Claimed);
-        if !selection_for_context.is_selected(position) {
-            selection_for_context.select_item(position, true);
-        }
-        tile.grab_focus();
-        (context_menu_for_root)(photo, frame_widget, local.x() as f64, local.y() as f64);
-    });
-    folder_root.add_controller(right_click);
-
-    let drag = gtk::GestureDrag::new();
-    drag.set_button(1);
-    drag.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let drag_state = Rc::new(RefCell::new(FolderDragState::default()));
-
-    let root_for_begin = folder_root.clone();
-    let selection_for_begin = selection.clone();
-    let collage_mode_for_begin = collage_mode.clone();
-    let rubberband_for_begin = rubberband.clone();
-    let rubberband_rect_for_begin = rubberband_rect.clone();
-    let state_for_begin = drag_state.clone();
-    drag.connect_drag_begin(move |gesture, x, y| {
-        state_for_begin.borrow_mut().clear();
-        rubberband_rect_for_begin.set(None);
-        rubberband_for_begin.set_visible(false);
-        rubberband_for_begin.queue_draw();
-        if collage_mode_for_begin.get() {
-            gesture.set_state(gtk::EventSequenceState::Denied);
-            return;
-        }
-        // Rubber-band from anywhere in the folder stream, exactly like the
-        // Library GridView: a press on a tile focuses it, while a press in the
-        // row padding or the empty tail of a row starts an empty
-        // rectangle instead of being rejected.
-        if let Some(tile) = resolve_folder_tile(&root_for_begin, x, y) {
-            tile.grab_focus();
-        }
-        let modifiers = gesture.current_event_state();
-        let mut state = state_for_begin.borrow_mut();
-        state.start = Some((x, y));
-        state.active = true;
-        state.control = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
-        state.base_ids = if state.control {
-            selected_photo_id_set(&selection_for_begin)
-        } else {
-            HashSet::new()
-        };
-        state.last.clear();
-        drop(state);    });
-
-    let root_for_update = folder_root.clone();
-    let selection_for_update = selection.clone();
-    let current_photos_for_update = current_photos.clone();
-    let state_for_update = drag_state.clone();
-    let rubberband_for_update = rubberband.clone();
-    let rubberband_rect_for_update = rubberband_rect.clone();
-    drag.connect_drag_update(move |gesture, offset_x, offset_y| {
-        // A stationary press still emits tiny drag updates. Do not claim those,
-        // otherwise the click gesture is cancelled and loses its double-click
-        // counter, which broke double-click-to-open. Only take over once the
-        // pointer has actually travelled.
-        if offset_x.hypot(offset_y) < DRAG_CLAIM_THRESHOLD {
-            return;
-        }
-        gesture.set_state(gtk::EventSequenceState::Claimed);
-        // Keep the pointer on photo clicks; show crosshair only during a real drag.
-        root_for_update.set_cursor_from_name(Some("crosshair"));
-        {
-            // Build the id -> model-position map only once a real drag starts,
-            // so ordinary clicks never pay for a 66k-entry hash map.
-            let mut state = state_for_update.borrow_mut();
-            if state.active && !state.positions_ready {
-                state.id_positions = current_photos_for_update
-                    .borrow()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, photo)| (photo.id(), index as u32))
-                    .collect();
-                state.positions_ready = true;
-            }
-        }
-        let hit = {
-            let state = state_for_update.borrow();
-            if !state.active {
-                return;
-            }
-            let Some(start) = state.start else {
-                return;
-            };
-            let end = (start.0 + offset_x, start.1 + offset_y);
-            rubberband_rect_for_update.set(Some(folder_drag_rectangle(start, end)));
-            rubberband_for_update.set_visible(true);
-            rubberband_for_update.queue_draw();
-            let mut bounds = Vec::new();
-            let mut tiles = Vec::new();
-            collect_tiles(root_for_update.upcast_ref(), &mut tiles);
-            for tile in tiles.iter() {
-                if !tile.is_mapped() || tile.height() <= 0 {
-                    continue;
-                }
-                let Some(photo) = tile.imp().photo.borrow().as_ref().cloned() else {
-                    continue;
-                };
-                let Some(position) = state.id_positions.get(&photo.id()).copied() else {
-                    continue;
-                };
-                let Some(rect) = tile.compute_bounds(&root_for_update) else {
-                    continue;
-                };
-                bounds.push(FolderTileBounds {
-                    position,
-                    x: rect.x() as f64,
-                    y: rect.y() as f64,
-                    width: rect.width() as f64,
-                    height: rect.height() as f64,
-                });
-            }
-            let mut positions = folder_dragged_positions(&bounds, start, end);
-            if state.control {
-                for id in &state.base_ids {
-                    if let Some(position) = state.id_positions.get(id) {
-                        positions.push(*position);
-                    }
-                }
-                positions.sort_unstable();
-                positions.dedup();
-            }
-            positions
-        };
-        {
-            let mut state = state_for_update.borrow_mut();
-            if state.last == hit {
-                return;
-            }
-            state.last = hit.clone();
-        }
-        selection_for_update.unselect_all();
-        for position in &hit {
-            selection_for_update.select_item(*position, false);
-        }
-    });
-
-    let state_for_end = drag_state.clone();
-    let root_for_end = folder_root.clone();
-    let rubberband_for_end = rubberband.clone();
-    let rubberband_rect_for_end = rubberband_rect.clone();
-    drag.connect_drag_end(move |_, _, _| {
-        root_for_end.set_cursor_from_name(None);
-        rubberband_rect_for_end.set(None);
-        rubberband_for_end.set_visible(false);
-        rubberband_for_end.queue_draw();
-        state_for_end.borrow_mut().clear();
-    });
-
-    // Group the click and drag gestures so a click that turns into a drag can
-    // hand the sequence over instead of the click denying the drag (the same
-    // coordination GTK's own list widgets rely on for rubberband selection).
-    // Both gestures must already belong to the same widget before grouping.
-    // Grouping first triggered gtk_gesture_group assertions at startup.
-    folder_root.add_controller(drag.clone());
-    left_click.group_with(&drag);
-    rubberband
-}
-
-fn refresh_folder_selection_styles(root: &gtk::ListView, selection: &gtk::MultiSelection) {
-    let selected_ids = selected_photo_id_set(selection);
-    let mut tiles = Vec::new();
-    collect_tiles(root.upcast_ref(), &mut tiles);
-    for tile in tiles {
-        let selected = tile
-            .imp()
-            .photo
-            .borrow()
-            .as_ref()
-            .is_some_and(|photo| selected_ids.contains(&photo.id()));
-        tile.set_manual_selected(selected);
-    }
-}
-
-/// Move Folder keyboard focus one photo in `(dx, dy)` and sync the photo
-/// MultiSelection. Prefers a realized tile in that direction (so Up/Down match
-/// the visual grid, including header gaps); falls back to model order at the
-/// viewport edge so the stream can scroll.
-fn folder_keyboard_move(
-    root: &gtk::ListView,
-    selection: &gtk::MultiSelection,
-    current_photos: &Rc<RefCell<Vec<PhotoObject>>>,
-    dx: f64,
-    dy: f64,
-) -> bool {
-    let root_widget: gtk::Widget = root.clone().upcast();
-    let mut tiles = Vec::new();
-    collect_tiles(&root_widget, &mut tiles);
-
-    let mut candidates = Vec::new();
-    for tile in tiles {
-        if !tile.is_mapped() || !tile.is_visible() || !tile.can_target() {
-            continue;
-        }
-        let Some(photo) = tile.photo() else {
-            continue;
-        };
-        let Some(bounds) = tile.compute_bounds(&root_widget) else {
-            continue;
-        };
-        if bounds.width() <= 0.0 || bounds.height() <= 0.0 {
-            continue;
-        }
-        let cx = f64::from(bounds.x()) + f64::from(bounds.width()) * 0.5;
-        let cy = f64::from(bounds.y()) + f64::from(bounds.height()) * 0.5;
-        candidates.push((tile, photo, cx, cy));
-    }
-    if candidates.is_empty() {
-        return false;
-    }
-
-    // Anchor: focused tile → selected photo tile → viewport centre.
-    let focus = root.root().and_then(|window| window.focus());
-    let focus_tile = focus.as_ref().and_then(tile_ancestor);
-    let focus_photo_id = focus_tile.as_ref().and_then(|tile| tile.photo().map(|photo| photo.id()));
-    let selected_ids = selected_photo_id_set(selection);
-
-    let (anchor_cx, anchor_cy) = if let Some((cx, cy)) = focus_tile.as_ref().and_then(|tile| {
-        candidates
-            .iter()
-            .find(|(candidate, ..)| candidate == tile)
-            .map(|(_, _, cx, cy)| (*cx, *cy))
-    }) {
-        (cx, cy)
-    } else if let Some((_, _, cx, cy)) = candidates
-        .iter()
-        .find(|(_, photo, ..)| selected_ids.contains(&photo.id()))
-    {
-        (*cx, *cy)
-    } else {
-        (
-            f64::from(root.width()) * 0.5,
-            f64::from(root.height()) * 0.5,
-        )
-    };
-
-    let best = candidates
-        .iter()
-        .filter_map(|entry @ (tile, photo, cx, cy)| {
-            let ax = cx - anchor_cx;
-            let ay = cy - anchor_cy;
-            if focus_photo_id == Some(photo.id())
-                && focus_tile.as_ref().is_some_and(|focus| focus == tile)
-            {
-                return None;
-            }
-            let along = if dx != 0.0 { ax } else { ay };
-            let across = if dx != 0.0 { ay } else { ax };
-            // Require real progress on the primary axis; prefer same-row/column.
-            if along * if dx != 0.0 { dx } else { dy } <= 1.0 {
-                return None;
-            }
-            let score = along.abs() + across.abs() * 4.0;
-            Some((score, entry))
-        })
-        .min_by(|left, right| left.0.total_cmp(&right.0));
-
-    if let Some((_, (tile, photo, _, _))) = best {
-        if let Some(position) = position_for_photo(selection, current_photos, photo.id()) {
-            selection.unselect_all();
-            selection.select_item(position, true);
-        }
-        tile.grab_focus();
-        return true;
-    }
-
-    // Viewport edge: step the photo model and reveal the destination tile.
-    let photos = current_photos.borrow();
-    if photos.is_empty() {
-        return false;
-    }
-    let current_id = focus_photo_id.or_else(|| {
-        candidates
-            .iter()
-            .find(|(_, photo, ..)| selected_ids.contains(&photo.id()))
-            .map(|(_, photo, ..)| photo.id())
-    });
-    // Prefer the realized row length; otherwise fall back to a single step.
-    let row_len = candidates
-        .iter()
-        .filter(|(_, _, _, cy)| (cy - anchor_cy).abs() < 8.0)
-        .count();
-    let columns = row_len.max(1);
-    let current_pos = current_id
-        .and_then(|id| photos.iter().position(|photo| photo.id() == id))
-        .unwrap_or_else(|| {
-            selected_ids
-                .iter()
-                .find_map(|id| photos.iter().position(|photo| photo.id() == *id))
-                .unwrap_or(0)
-        });
-    let next = if dx < 0.0 {
-        match current_pos.checked_sub(1) {
-            Some(next) => next,
-            None => return false,
-        }
-    } else if dx > 0.0 {
-        let next = current_pos + 1;
-        if next >= photos.len() {
-            return false;
-        }
-        next
-    } else if dy < 0.0 {
-        match current_pos.checked_sub(columns) {
-            Some(next) => next,
-            None => return false,
-        }
-    } else {
-        let next = current_pos + columns;
-        if next >= photos.len() {
-            // Near the end: allow a one-step walk to the final photo.
-            if current_pos + 1 < photos.len() && columns > 1 {
-                current_pos + 1
-            } else {
-                return false;
-            }
-        } else {
-            next
-        }
-    };
-    let photo_id = photos[next].id();
-    drop(photos);
-    if let Some(position) = position_for_photo(selection, current_photos, photo_id) {
-        selection.unselect_all();
-        selection.select_item(position, true);
-    }
-    if let Some(row) = folder_row_index_for_photo_id(root, photo_id) {
-        root.scroll_to(row, gtk::ListScrollFlags::FOCUS, None);
-    }
-    let root_for_timer = root.clone();
-    glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
-        let mut revealed = Vec::new();
-        collect_tiles(root_for_timer.upcast_ref(), &mut revealed);
-        if let Some(tile) = revealed.into_iter().find(|tile| {
-            tile.photo()
-                .as_ref()
-                .is_some_and(|photo| photo.id() == photo_id)
-        }) {
-            tile.grab_focus();
-        }
-        glib::ControlFlow::Break
-    });
-    true
-}
-
-fn position_for_photo(
-    selection: &gtk::MultiSelection,
-    current_photos: &Rc<RefCell<Vec<PhotoObject>>>,
-    photo_id: i64,
-) -> Option<u32> {
-    if let Some(position) = current_photos
-        .borrow()
-        .iter()
-        .position(|photo| photo.id() == photo_id)
-    {
-        return Some(position as u32);
-    }
-    let model = selection.model()?;
-    (0..model.n_items()).find(|&position| {
-        model
-            .item(position)
-            .and_downcast::<PhotoObject>()
-            .is_some_and(|photo| photo.id() == photo_id)
-    })
-}
-
-fn folder_row_index_for_photo_id(root: &gtk::ListView, photo_id: i64) -> Option<u32> {
-    let model = root.model()?;
-    for position in 0..model.n_items() {
-        let Some(row) = model.item(position).and_downcast::<FolderRowObject>() else {
-            continue;
-        };
-        if row.contains_photo(photo_id) {
-            return Some(position);
-        }
-    }
-    None
-}
-
-/// Nearest `SquareTile` ancestor of a picked widget, if any.
-fn tile_ancestor(widget: &gtk::Widget) -> Option<SquareTile> {
-    let mut current = Some(widget.clone());
-    while let Some(candidate) = current {
-        if let Ok(tile) = candidate.clone().downcast::<SquareTile>() {
-            return Some(tile);
-        }
-        current = candidate.parent();
-    }
-    None
-}
-
-/// Resolve a point inside the Folder ListView to the bound SquareTile under it.
-/// Folder rows now contain direct tile children, so GTK's normal `pick` result
-/// is sufficient; there is no nested FlowBox child to resolve manually.
-fn resolve_folder_tile(root: &gtk::ListView, x: f64, y: f64) -> Option<SquareTile> {
-    let picked = root.pick(x, y, gtk::PickFlags::DEFAULT)?;
-    if picked_offline_badge(&picked) {
-        return None;
-    }
-    let tile = tile_ancestor(&picked)?;
-    if tile.imp().photo.borrow().is_some() {
-        Some(tile)
-    } else {
-        None
-    }
 }

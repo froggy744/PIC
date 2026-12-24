@@ -100,19 +100,15 @@ impl Gallery {
             return None;
         }
         // Folder and History sections own the Folder scroller.
-        let folder_mode = self.sectioned_groups();
+        let folder_mode = self.sectioned_grid();
         match scroller {
             GalleryScroller::Photos => {
                 (!folder_mode && self.root.height() > 0)
                     .then(|| self.root.clone().upcast())
             }
-            GalleryScroller::Folder => folder_mode.then(|| {
-                if crate::grid::sectioned_folder_view_enabled() {
-                    self.folder_sectioned_root.clone().upcast()
-                } else {
-                    self.folder_root.clone().upcast()
-                }
-            }),
+            GalleryScroller::Folder => {
+                folder_mode.then(|| self.folder_sectioned_root.clone().upcast())
+            }
         }
     }
 
@@ -709,10 +705,7 @@ impl Gallery {
         let cached_mode = honeycomb_raster::cached_mask_applies(self.tile_width.get())
             && self.layout() == PhotoLayout::Honeycomb
             && !motion::zooming();
-        let mut tiles = Vec::new();
-        collect_tiles(self.root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
-        collect_tiles(self.folder_sectioned_root.upcast_ref(), &mut tiles);
+        let tiles = self.realized_tiles();
 
         // Resolve the presentation key of every tile once. The key combines
         // the thumbnail path, the rotation and the edit recipe, so building it

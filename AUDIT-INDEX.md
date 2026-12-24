@@ -152,7 +152,7 @@
 | `theme.rs` | 834 | Appearance theme engine: loads `themes/<id>/` CSS, corner style, applies to widgets. | `css/theme_discovery.rs`, `settings` |
 | `toolbar.rs` | 644 | Header toolbar contents (returned tuple from `window::build`). The rating filter button is insensitive on the sidebar rating destinations (`rating_filter_scope_slot`, synced on navigation and library switch). | `window/build.rs` |
 | `dialogs.rs` | 110 | Folder statistics dialog, close confirmation. | `db` |
-| `layout_settle.rs` | 135 | Coalesces burst width changes (e.g. animated sidebar) into one layout update. | `window/layout.rs` |
+| `layout_settle.rs` | 36 | When the gallery follows a width change: not during a divider drag or hover overlay, once after a Properties slide in the sectioned Grid. | `window/layout.rs` |
 | `sidebar_presentation.rs` | 1063 | **Sidebar presentation module**: pure state machine (no GTK/db/clock). `SidebarPresentation::handle(SidebarEvent)` -> `scene()` (`SidebarScene`: visibility, placement split/immersive overlay, page, collapsed/show, pin/hover, widths). Breakpoint and leave timers are `SidebarTimer`s with generations. Transition tests inline. | `window/sidebar_widgets.rs` |
 | `rail_labels.rs` | 216 | The titles under the compact rail's icons (`RailLabels::set_shown`): they fade and fold away together when the rail gets too narrow for them. Test `the_rail_titles_fold_away_and_back_while_it_is_dragged` (`immersive_tests.rs`). | `window/layout.rs` |
 | `sidebar_row.rs` | 454 | **Sidebar row**: the widget that holds the compact rail and the split view and gives the panel one moving edge (`show_rail`, `set_rail_shown`, `RailMotion`); the pages cross-fade in place, and window buttons on the left stand still (`hold_corner`). Driven only by `SidebarWidgets`. |
@@ -169,7 +169,7 @@
 
 ### `src/grid/` - gallery (root `grid.rs` + `include!` composition)
 
-`src/grid.rs` (1050) is the module root: tile size defaults, `ZOOM_LEVELS` ladder (perceptual zoom steps), `PICASA_LEGACY_FOLDER_LIST` switches, first-visible-thumb trace. It **`include!`s** `grid/tile.rs`, `grid/grouping.rs`, `grid/sectioned_folder.rs`, `grid/photo_wall.rs`, `grid/virtualization.rs`, `grid/presentation.rs`, `grid/view.rs`, `grid/navigation.rs`, `grid/selection.rs` (all become items of the flat `grid` module) and `mod`-declares `honeycomb`, `honeycomb_raster`, `honeycomb_surface`, `masonry_layout`, `metadata_index`, `photo_wall_layout`, plus test modules.
+`src/grid.rs` (1050) is the module root: tile size defaults, `ZOOM_LEVELS` ladder (perceptual zoom steps), first-visible-thumb trace. It **`include!`s** `grid/tile.rs`, `grid/grouping.rs`, `grid/sectioned_folder.rs`, `grid/photo_wall.rs`, `grid/virtualization.rs`, `grid/presentation.rs`, `grid/view.rs`, `grid/navigation.rs`, `grid/selection.rs` (all become items of the flat `grid` module) and `mod`-declares `honeycomb`, `honeycomb_raster`, `honeycomb_surface`, `masonry_layout`, `metadata_index`, `photo_wall_layout`, plus test modules.
 
 | File | Lines | What it does |
 |---|---|---|
@@ -376,9 +376,8 @@ Verified 2026-11-22. This area has been tuned against live-app measurements; rea
 
 | Surface | Widget | Used for |
 |---|---|---|
-| `gallery.root` | `gtk::GridView` + `SignalListItemFactory` (`grid/view.rs`) | Grid layout when grouping is not Folder (All Photos, Favourites, Albums, Search) |
-| `gallery.folder_sectioned_root` | `SectionedFolderView` on a `gtk::Fixed` (`grid/sectioned_folder.rs`) | Folder grouping in Grid layout, and all wall layouts (Photo Wall, Masonry, Honeycomb) |
-| `gallery.folder_root` | legacy folder `gtk::ListView` | only with `PICASA_LEGACY_FOLDER_LIST=1` |
+| `gallery.root` | `gtk::GridView` + `SignalListItemFactory` (`grid/view.rs`) | Grid layout without grouping (All Photos, Favourites, Albums, Search) |
+| `gallery.folder_sectioned_root` | `SectionedFolderView` on a `gtk::Fixed` (`grid/sectioned_folder.rs`) | Every grouping (Folder, dates, History, Similar) in Grid layout, and all wall layouts (Photo Wall, Masonry, Honeycomb) |
 
 **Thumbnail flow** (cached thumbnails are PIC's own JPEG files, 320 px or 640 px with High quality):
 1. A tile binds, or a per-frame pump finds a visible tile without a sharp enough thumbnail, and builds a `DisplayRequest` via `photo_presentation_request` (`grid/tile.rs`).
@@ -483,7 +482,6 @@ After a Folder scroll settles, a 16 ms timer prefetches ahead, capped by `Galler
   - `PIC_HONEYCOMB_RENDER_MODE=live|gsk` (Honeycomb render path).
 - **Measuring scroll performance:** `PICASA_TRACE` prints per tile bind/assign and itself inflates frame times; it once made zoom steps look like 70-120 ms that were 21-32 ms without it. Use `PIC_SCROLL_FRAME_TRACE` alone, or Sysprof: `sysprof-cli --gtk --use-trace-fd --no-perf <file>.syscap -- ./target/debug/pic-rs` records GTK's per-frame phase marks (update, layout, Validate CSS, snapshot, render, presentation). Stop the capture with SIGINT to `sysprof-cli`. The `.syscap` MARK frames can be read with a small script: 256-byte header, 24-byte frame headers, type 10 = mark.
 - Other behavioral env vars: `PIC_EDIT_RENDERER` (auto/gpu/cpu editor renderer),
-  `PICASA_LEGACY_FOLDER_LIST` (force legacy folder ListView path),
   `PIC_TEST_EDIT_REFERENCE` (real-photo tests).
 - CI (9 workflows, path-scoped; each runs `cargo check --locked` plus targeted tests):
   - `editor-quality.yml`: `src/edit/**`, `src/window/operation_progress.rs` - `edit::` tests
@@ -507,7 +505,7 @@ After a Folder scroll settles, a 16 ms timer prefetches ahead, capped by `Galler
   part of the flat `grid` module, not `grid::view`); `window.rs`/`window/build.rs` and
   `edit/editor.rs` use in-function `include!` for code that needs live widgets in scope.
   `edit` and `collage` use `mod.rs`. Never convert between styles.
-- `src/grid/grid.rs`, `src/db/migration.rs`, and `src/thumbnail/texture.rs` are **orphan files**:
+- `src/db/migration.rs` and `src/thumbnail/texture.rs` are **orphan files**:
   tracked in Git but referenced by nothing and not compiled. Do not edit them expecting behavior
   changes; do not "fix" code by copying from them.
 - `window/build.rs` (7,470 lines) and `edit/live_gpu.rs` (5,960) are the two monster files -
@@ -556,7 +554,7 @@ Likely dependencies and test entry points; inspect the current test definitions 
 Completed once on 2026-11-14 against commit `3f57bf31` + uncommitted working-tree changes (see metadata). Re-run this checklist when re-verifying:
 
 - Record `git rev-parse HEAD`, branch name, and audit date in the metadata table; note any dirty working tree.
-- Confirm that indexed files actually exist; remove or mark absent/orphan paths (current orphans: `grid/grid.rs`, `db/migration.rs`, `thumbnail/texture.rs`), and find newly declared modules.
+- Confirm that indexed files actually exist; remove or mark absent/orphan paths (current orphans: `db/migration.rs`, `thumbnail/texture.rs`), and find newly declared modules.
 - Verify ownership from `mod`/`include!` declarations, constructors, call sites, and tests. Treat any old description as a hypothesis until checked.
 - Refresh important symbol names and feature relationships first; exact line counts are optional and should remain labeled approximate.
 - Check `AGENTS.md` and `.github/workflows/` for the actual commands, CI paths, and test labels; do not invent a suite.

@@ -28,11 +28,6 @@ impl GroupMode {
     }
 }
 
-/// Whether Grid layout shows `mode`'s photos on the sectioned surface.
-fn sectioned_grid_for(mode: GroupMode) -> bool {
-    mode.in_flow_sections() && crate::grid::sectioned_folder_view_enabled()
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroupDate {
     Taken,
@@ -68,32 +63,19 @@ impl Gallery {
         }
 
         if mode == GroupMode::Folder {
-            // The sectioned renderer owns full-width in-stream headers. The
-            // external sticky heading belongs only to the old GridView fallback.
-            if crate::grid::sectioned_folder_view_enabled() {
-                self.group_header.set_visible(false);
-                self.group_title.set_text("");
-                self.group_count.set_text("");
-                self.sectioned_folder.refresh_model();
-            } else if crate::grid::sectioned_folder_view_enabled() {
-                self.update_group_header_for_scroll(self.last_scroll_y.get());
-            } else {
-                self.group_header.set_visible(false);
-                self.group_title.set_text("");
-                self.group_count.set_text("");
-            }
+            // The sectioned surface owns the full-width in-stream headings.
+            self.group_header.set_visible(false);
+            self.group_title.set_text("");
+            self.group_count.set_text("");
+            self.sectioned_folder.refresh_model();
             if old_mode != GroupMode::Folder && !self.restore_folder_cache() {
                 // The current model may still contain All Photos/Favourites in
                 // a global date order. Do not briefly render that as hundreds
                 // of false folder sections while the correctly ordered Folder
                 // stream is loading. The subsequent photo replacement builds
-                // the Folder rows once; reapplying Folder grouping must not
-                // build the same store a second time.
-                self.folder_store.remove_all();
-                if crate::grid::sectioned_folder_view_enabled() {
-                    self.group_ranges.replace(Vec::new());
-                    self.sectioned_folder.refresh_model();
-                }
+                // the Folder sections once.
+                self.group_ranges.replace(Vec::new());
+                self.sectioned_folder.refresh_model();
             }
         } else if self.sectioned_grid() {
             // History's date sections: in-flow headings on the sectioned
@@ -119,49 +101,32 @@ impl Gallery {
             self.group_header.set_visible(false);
             self.sectioned_folder.refresh_model();
         }
-        if mode == GroupMode::Folder
-            && crate::grid::sectioned_folder_view_enabled()
-            && !crate::grid::sectioned_folder_view_enabled()
-        {
-            self.update_group_header_for_scroll(self.last_scroll_y.get());
-        }
-
         if self.layout() == PhotoLayout::PhotoWall {
             self.sectioned_folder.refresh_model();
         }
         if let Some(handler) = self.folder_view_changed.borrow().as_ref() {
-            handler(self.sectioned_groups(), false);
+            handler(self.sectioned_grid(), false);
         }
     }
 
     pub fn set_folder_view_changed_handler(&self, handler: impl Fn(bool, bool) + 'static) {
         let handler: Rc<dyn Fn(bool, bool)> = Rc::new(handler);
-        handler(self.sectioned_groups(), false);
+        handler(self.sectioned_grid(), false);
         self.folder_view_changed.replace(Some(handler));
     }
 
-    /// Whether the groups are in-flow sections in this session: always for
-    /// Folder (the sectioned surface, or the old folder list), and for
-    /// History while the sectioned surface is enabled. The folder-view
-    /// handler receives this, so the window shows the sectioned scroller.
-    pub(crate) fn sectioned_groups(&self) -> bool {
-        let mode = self.group_mode.get();
-        mode == GroupMode::Folder || sectioned_grid_for(mode)
-    }
-
     /// Whether Grid layout shows its photos on the sectioned surface
-    /// (`SectionedFolderView`) instead of the flat `GtkGridView`.
+    /// (`SectionedFolderView`), as every grouping does, instead of the flat
+    /// `GtkGridView`. The folder-view handler receives this, so the window
+    /// shows the sectioned scroller.
     pub(crate) fn sectioned_grid(&self) -> bool {
-        sectioned_grid_for(self.group_mode.get())
+        self.group_mode.get().in_flow_sections()
     }
 
     /// Whether the current layout draws the groups as in-flow headings, so
     /// the sticky group heading stays hidden.
     fn section_headings_in_flow(&self) -> bool {
-        match self.layout() {
-            PhotoLayout::Grid => self.sectioned_groups(),
-            _ => self.group_mode.get().in_flow_sections(),
-        }
+        self.group_mode.get().in_flow_sections()
     }
 
     /// Present freshly rebuilt group ranges: Folder rows, the sectioned
@@ -193,17 +158,10 @@ impl Gallery {
         self.update_group_header_for_index(self.index_for_scroll_position(scroll_y));
     }
 
-    /// Return the photo represented by the leading visible content. Folder
-    /// mode reads the virtualized ListView row at the viewport edge; other
-    /// modes keep the existing GridView geometry.
+    /// The photo at the leading edge of the viewport for `scroll_y`.
     pub fn photo_for_scroll_position(&self, scroll_y: f64) -> Option<PhotoObject> {
         if self.using_virtual_photo_surface() {
             return self.sectioned_folder.photo_for_scroll_position(scroll_y);
-        }
-        if self.group_mode.get() == GroupMode::Folder
-            && !crate::grid::sectioned_folder_view_enabled()
-        {
-            return self.photo_for_visible_folder_row();
         }
         self.current_photos
             .borrow()
@@ -274,37 +232,17 @@ impl Gallery {
         }
         self.group_ranges.replace(ranges);
         if mode == GroupMode::Folder {
-            if crate::grid::sectioned_folder_view_enabled() {
-                self.sectioned_folder.refresh_model();
-            } else if crate::grid::sectioned_folder_view_enabled() {
-                self.update_group_header_for_scroll(self.last_scroll_y.get());
-            }
+            self.sectioned_folder.refresh_model();
         }
     }
 
     fn rebuild_folder_rows(&self) {
-        if crate::grid::sectioned_folder_view_enabled() {
-            // Flat-model Folder renderers (the sectioned surface and the old
-            // GridView experiment) never rebuild row membership on zoom.
-            if crate::grid::sectioned_folder_view_enabled() {
-                self.sectioned_folder.refresh_model();
-            }
-            self.save_folder_cache();
-            return;
-        }
-        rebuild_folder_rows_for(
-            &self.current_photos,
-            &self.group_ranges,
-            &self.current_columns,
-            &self.folder_order,
-            &self.folder_catalog,
-            &self.folder_store,
-        );
+        self.sectioned_folder.refresh_model();
         self.save_folder_cache();
     }
 
     /// Remember the current Folder stream so re-entering Folder mode can reuse
-    /// the already built PhotoObjects and virtual rows.
+    /// the already built PhotoObjects.
     fn save_folder_cache(&self) {
         if self.group_mode.get() != GroupMode::Folder {
             return;
@@ -313,7 +251,6 @@ impl Gallery {
             &self.folder_cache,
             &self.current_photos,
             &self.group_ranges,
-            &self.current_columns,
             &self.folder_order,
         );
     }
@@ -325,21 +262,14 @@ impl Gallery {
 
     /// Restore a previously built Folder stream when re-entering Folder mode.
     ///
-    /// Returns true when the cached rows can be reused as-is (tile geometry and
-    /// section order unchanged), in which case `folder_store` must not be
-    /// cleared. The Folder rows reference the restored PhotoObjects by index and
-    /// `selection` reads them through `store`, so both must be replaced.
+    /// Returns true when the cached photos can be reused as-is (section order
+    /// unchanged). `selection` reads the photos through `store`, so both are
+    /// replaced together.
     pub fn can_restore_folder_cache(&self) -> bool {
         let Some(cache) = self.folder_cache.borrow().as_ref().cloned() else {
             if std::env::var_os("PICASA_TRACE").is_some() { eprintln!("PIC_NAV folder_cache_restore result=reject reason=no_cached_rows"); }
             return false;
         };
-        if cache.columns != self.current_columns.get()
-            && !crate::grid::sectioned_folder_view_enabled()
-        {
-            if std::env::var_os("PICASA_TRACE").is_some() { eprintln!("PIC_NAV folder_cache_restore result=reject reason=current_columns_mismatch cached={} current={}", cache.columns, self.current_columns.get()); }
-            return false;
-        }
         if cache.order != *self.folder_order.borrow() {
             if std::env::var_os("PICASA_TRACE").is_some() { eprintln!("PIC_NAV folder_cache_restore result=reject reason=folder_order_mismatch"); }
             return false;
@@ -352,19 +282,13 @@ impl Gallery {
         let Some(cache) = self.folder_cache.borrow().clone() else {
             return false;
         };
-        if (cache.columns != self.current_columns.get()
-            && !crate::grid::sectioned_folder_view_enabled())
-            || cache.order != *self.folder_order.borrow()
-        {
+        if cache.order != *self.folder_order.borrow() {
             return false;
         }
         self.current_photos.replace(cache.photos.clone());
         self.group_ranges.replace(cache.ranges.clone());
         self.store.splice(0, self.store.n_items(), &cache.photos);
-        if crate::grid::sectioned_folder_view_enabled() {
-            self.sectioned_folder.refresh_model();
-        }
-
+        self.sectioned_folder.refresh_model();
         true
     }
 
@@ -395,38 +319,6 @@ impl Gallery {
         if self.group_mode.get() == GroupMode::Folder {
             self.rebuild_folder_rows();
         }
-    }
-
-    fn photo_for_visible_folder_row(&self) -> Option<PhotoObject> {
-        // A hit-test at the viewport centre can land between columns (especially
-        // with an even column count). Falling back to the folder's first photo
-        // then jumps thousands of rows. Use actual visible tile bounds instead.
-        let mut tiles = Vec::new();
-        collect_tiles(self.folder_root.upcast_ref(), &mut tiles);
-        let height = self.folder_root.height() as f32;
-        let preferred = self.folder_anchor_photo.get();
-        tiles
-            .into_iter()
-            .filter_map(|tile| {
-                if !tile.is_mapped() || !tile.is_visible() {
-                    return None;
-                }
-                let photo = tile.imp().photo.borrow().clone()?;
-                let bounds = tile.compute_bounds(&self.folder_root)?;
-                if bounds.y() + bounds.height() <= 0.0 || bounds.y() >= height {
-                    return None;
-                }
-                Some((bounds.y(), bounds.x(), photo))
-            })
-            // Keep the same logical photo while it remains in the leading row.
-            // Choosing the leftmost slot anew on every 6↔7-column transition
-            // rounds backwards each time and gradually scrolls up the folder.
-            .min_by(|a, b| {
-                a.0.total_cmp(&b.0)
-                    .then_with(|| (Some(b.2.id()) == preferred).cmp(&(Some(a.2.id()) == preferred)))
-                    .then_with(|| a.1.total_cmp(&b.1))
-            })
-            .map(|(_, _, photo)| photo)
     }
 
     fn update_group_header_for_index(&self, index: usize) {

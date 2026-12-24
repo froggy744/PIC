@@ -36,13 +36,7 @@ This was strong prototype evidence rather than a final controlled benchmark.
 
 The direct Folder GridView is the default.
 
-The original Folder ListView is still present as a fallback. Launch with:
-
-```sh
-PICASA_LEGACY_FOLDER_LIST=1 cargo run
-```
-
-to compare against the old implementation.
+The original Folder ListView was the fallback until it was removed on 2026-12-24 (candidate 118).
 
 The direct GridView currently uses the existing external folder indicator because GTK GridView does not expose the same full-width section-header factory available to GtkListView in the GTK API used by PIC.
 
@@ -68,8 +62,7 @@ This branch deliberately preserves the RC application around the gallery:
 3. Scroll large local folders while zooming.
 4. Verify folder navigation lands on the intended photos.
 5. Verify multi-selection, activation, context menu and viewer opening.
-6. Compare with `PICASA_LEGACY_FOLDER_LIST=1` if a regression appears.
-7. Only after interaction parity is stable, solve in-flow Folder section headings/actions without tying model membership to column count.
+6. Only after interaction parity is stable, solve in-flow Folder section headings/actions without tying model membership to column count.
 
 ## Do not merge yet
 
@@ -124,11 +117,7 @@ Commit:
 
 - `0c5d997` — `Gallery v2: make direct Folder GridView default`
 
-Folder mode now uses the photo-per-item GridView by default. The old Folder ListView remains in the codebase as a comparison/emergency fallback:
-
-```sh
-PICASA_LEGACY_FOLDER_LIST=1 cargo run
-```
+Folder mode now uses the photo-per-item GridView by default. The old Folder ListView stayed as a comparison/emergency fallback until 2026-12-24.
 
 The architectural rule is that changing zoom/column count must not change photo membership.
 

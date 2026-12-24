@@ -109,16 +109,6 @@ fn clamp_zoom_for_layout(layout: PhotoLayout, width: i32) -> i32 {
     width.clamp(levels[0], levels[levels.len() - 1])
 }
 
-/// Gallery-v2 default: render Folder mode through the shared photo GtkGridView.
-///
-/// This keeps photo membership independent from the current column count, so
-/// zoom changes presentation geometry instead of rebuilding Folder row objects.
-/// The legacy GtkListView path is retained as an emergency comparison/fallback
-/// and can be enabled with PICASA_LEGACY_FOLDER_LIST=1.
-pub(crate) fn sectioned_folder_view_enabled() -> bool {
-    !std::env::var("PICASA_LEGACY_FOLDER_LIST").is_ok_and(|value| value == "1")
-}
-
 pub(crate) fn nearest_zoom_level(width: i32) -> i32 {
     let mut best = ZOOM_LEVELS[0];
     for level in ZOOM_LEVELS {
@@ -196,11 +186,10 @@ fn in_cell_zoom_start_scale(from_width: i32, to_width: i32) -> f32 {
 const DRAG_CLAIM_THRESHOLD: f64 = 6.0;
 
 const RAW_THUMBNAIL_CACHE_CAPACITY: usize = 256;
-// Folder scrolling must never decode or stat thumbnails from the ListView
-// bind callback. Keep a modest RAM LRU of paintables that were loaded by the
+// Scrolling must never decode or stat thumbnails when a tile is bound. Keep a modest RAM LRU of paintables that were loaded by the
 // viewport loaders so recycled rows can still show an instant thumbnail while
 // the user scrolls through nearby photos. Motion prefetch fills this cache off
-// the GTK thread; the ListView bind itself remains RAM-only.
+// the GTK thread; the bind itself remains RAM-only.
 const FOLDER_THUMBNAIL_CACHE_CAPACITY: usize = 512;
 thread_local! {
     static RAW_THUMBNAIL_CACHE: RefCell<VecDeque<(String, i32, String, gtk::gdk::Paintable)>> =
@@ -339,98 +328,14 @@ mod zoom_ladder_tests {
 #[cfg(test)]
 mod folder_stream_tests {
     use super::{
-        collect_tiles, folder_chunk_size, folder_dragged_positions, folder_line_height,
-        folder_navigation_scope, folder_section_plan, folder_selection_after_click,
-        folder_virtual_row_matches, folder_virtual_rows, FolderCatalogEntry, FolderRowData,
-        FolderRowKind, FolderTileBounds, FolderVirtualRow, GroupRange,
+        folder_line_height, folder_navigation_scope, folder_selection_after_click,
     };
-
-    #[test]
-    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
-    fn progressive_folder_append_keeps_existing_photo_rows() {
-        use super::{gtk, FolderRowObject, Gallery, GroupMode};
-        use gtk::prelude::*;
-
-        gtk::init().unwrap();
-        let gallery = Gallery::new(
-            &[],
-            180,
-            |_| {},
-            |_, _, _| {},
-            |_, _, _, _| {},
-            |_, _| {},
-            |_| {},
-        );
-        gallery.group_mode.set(GroupMode::Folder);
-        gallery.current_columns.set(4);
-        let photos = (1..=32_i64)
-            .map(|id| crate::db::Photo {
-                id,
-                path: format!("/probe/folder/photo-{id}.jpg"),
-                folder_id: Some(1),
-                folder_path: Some("/probe/folder".into()),
-                taken_at: None,
-                camera: None,
-                aperture: None,
-                lens: None,
-                shutter_speed: None,
-                iso: None,
-                focal_length: None,
-                exposure_bias: None,
-                width: Some(16),
-                height: Some(16),
-                size_bytes: Some(1),
-                mtime: Some(1),
-                added_at: id,
-                rotation: 0,
-                edit_recipe: String::new(),
-                favorite: false,
-                rating: 0,
-                trashed: false,
-                history_caption: None,
-                section: None,
-                edited_at: 0,
-            })
-            .collect::<Vec<_>>();
-        gallery.append_photos(&photos[..18]);
-        let first_photo_row = gallery.folder_store.item(1).unwrap();
-
-        gallery.append_photos(&photos[18..]);
-
-        assert!(first_photo_row == gallery.folder_store.item(1).unwrap());
-        assert_eq!(gallery.folder_store.n_items(), 9);
-        let header = gallery
-            .folder_store
-            .item(0)
-            .and_downcast::<FolderRowObject>()
-            .unwrap();
-        assert_eq!(header.data().count, 32);
-        let last_row = gallery
-            .folder_store
-            .item(8)
-            .and_downcast::<FolderRowObject>()
-            .unwrap();
-        assert_eq!(last_row.data().photo_ids, vec![29, 30, 31, 32]);
-        assert_eq!(gallery.current_photos.borrow().len(), 32);
-    }
 
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
     fn sidebar_width_changes_do_not_scroll_or_lose_the_visible_photo() {
         use super::{gtk, Gallery, GroupMode, PhotoObject};
-        use glib::subclass::types::ObjectSubclassIsExt;
         use gtk::prelude::*;
-
-        struct LegacyFolderListGuard(Option<std::ffi::OsString>);
-        impl Drop for LegacyFolderListGuard {
-            fn drop(&mut self) {
-                if let Some(value) = self.0.take() {
-                    std::env::set_var("PICASA_LEGACY_FOLDER_LIST", value);
-                } else {
-                    std::env::remove_var("PICASA_LEGACY_FOLDER_LIST");
-                }
-            }
-        }
 
         fn settle() {
             let context = glib::MainContext::default();
@@ -443,10 +348,7 @@ mod folder_stream_tests {
         }
 
         gtk::init().unwrap();
-        let _legacy_folder_list =
-            LegacyFolderListGuard(std::env::var_os("PICASA_LEGACY_FOLDER_LIST"));
-        std::env::set_var("PICASA_LEGACY_FOLDER_LIST", "1");
-        let gallery = Gallery::new(
+        let gallery = std::rc::Rc::new(Gallery::new(
             &[],
             148,
             |_| {},
@@ -454,7 +356,7 @@ mod folder_stream_tests {
             |_, _, _, _| {},
             |_, _| {},
             |_| {},
-        );
+        ));
         gallery.group_mode.set(GroupMode::Folder);
         gallery.current_photos.replace(
             (1..=1200_i64)
@@ -468,11 +370,10 @@ mod folder_stream_tests {
                 .collect(),
         );
         gallery.rebuild_group_ranges();
-        gallery.rebuild_folder_rows();
-        gallery.update_width(1124);
         let scroll = gtk::ScrolledWindow::builder()
-            .child(&gallery.folder_root)
+            .child(&gallery.folder_sectioned_root)
             .build();
+        gallery.attach_sectioned_folder_scroll(&scroll);
         let window = gtk::Window::builder()
             .default_width(1124)
             .default_height(600)
@@ -480,104 +381,40 @@ mod folder_stream_tests {
             .build();
         window.present();
         settle();
+        gallery.update_width(1124);
+        settle();
         scroll.vadjustment().set_value(8000.0);
         settle();
-        gallery.update_group_header_for_scroll(scroll.vadjustment().value());
 
-        // Six columns put the centre probe between tiles. The anchor must be
-        // a visible photo, never the first photo of this long folder.
-        let before = gallery.photo_for_visible_folder_row().unwrap().id();
-        assert!(before > 100, "deep viewport anchored to photo {before}");
-        let y = scroll.vadjustment().value();
-        gallery.zoom_anchor.set(Some(before));
-        for width in [1135, 1157, 1184, 1217, 1246, 1273, 1246, 1124] {
+        let before = gallery.viewport_center_photo().unwrap().id();
+        assert!(before > 100, "deep viewport shows photo {before}");
+        let columns = gallery.current_columns.get();
+        for width in [1135, 1157, 1124] {
+            window.set_default_size(width, 600);
+            settle();
             gallery.update_width(width);
             settle();
-            assert_eq!(
-                scroll.vadjustment().value(),
-                y,
-                "sidebar width {width} scrolled"
-            );
-            assert_eq!(
-                gallery.zoom_anchor.get(),
-                Some(before),
-                "width-only resize consumed zoom anchor"
-            );
-            assert_eq!(gallery.photo_for_visible_folder_row().unwrap().id(), before);
+            assert_eq!(gallery.current_columns.get(), columns, "width {width}");
+            assert_eq!(scroll.vadjustment().value(), 8000.0, "width {width} scrolled");
         }
 
-        gallery.zoom_anchor.set(None);
+        // Every column change keeps the photo in the middle on screen, also
+        // after several of them: no drift up the folder.
         for width in [1440, 1124].into_iter().cycle().take(8) {
             window.set_default_size(width, 600);
             settle();
-            // Drive the gallery from GTK's real logical allocation; the
-            // requested width can be clamped by the Wayland work area.
-            gallery.update_width(scroll.width());
+            gallery.update_width(width);
             settle();
-            let after = gallery.photo_for_visible_folder_row().unwrap().id();
-            assert_eq!(after, before, "column change lost anchor at width {width}");
+            let index = u32::try_from(before - 1).unwrap();
+            assert!(
+                gallery
+                    .sectioned_folder
+                    .photo_visible_before_scroll(index, before),
+                "photo {before} left the view at width {width}, scroll {}",
+                scroll.vadjustment().value(),
+            );
         }
-        gallery.zoom_anchor.set(Some(before));
-
-        // An actual zoom within the same columns still updates row geometry
-        // and consumes its saved anchor, even when the width is unchanged.
-        gallery.tile_height.set(gallery.tile_height.get() + 10);
-        gallery.update_layout(1124, true);
-        assert_eq!(gallery.zoom_anchor.get(), None);
-        settle();
-        let after = gallery.photo_for_visible_folder_row().unwrap().id();
-        assert_eq!(after, before, "zoom lost anchor");
-
-        // Ordinary scrolling must move the logical anchor too; retaining the
-        // resize anchor must never pin the viewport to an old photo.
-        scroll.vadjustment().set_value(16000.0);
-        settle();
-        gallery.update_group_header_for_scroll(scroll.vadjustment().value());
-        let scrolled = gallery.photo_for_visible_folder_row().unwrap().id();
-        assert_ne!(scrolled, before);
-        window.set_default_size(1440, 600);
-        settle();
-        gallery.update_width(scroll.width());
-        settle();
-        assert_eq!(
-            gallery.photo_for_visible_folder_row().unwrap().id(),
-            scrolled
-        );
-
-        // A second column change can arrive before GTK has allocated the first
-        // rebuild. Its adjustment may transiently reset to zero (as in the
-        // reported 7→6→5 transition). Never capture that transient viewport.
-        gallery.update_width(1124);
-        scroll.vadjustment().set_value(0.0);
-        window.set_default_size(970, 600);
-        settle();
-        gallery.update_width(scroll.width());
-        settle();
-        let mut tiles = Vec::new();
-        collect_tiles(gallery.folder_root.upcast_ref(), &mut tiles);
-        let anchor_tile = tiles
-            .into_iter()
-            .find(|tile| {
-                tile.is_mapped()
-                    && tile.is_visible()
-                    && tile.width() > 0
-                    && tile.height() > 0
-                    && tile
-                        .imp()
-                        .photo
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|photo| photo.id() == scrolled)
-            })
-            .expect("overlapping column changes unrealized the anchor photo");
-        let anchor_bounds = anchor_tile
-            .compute_bounds(&gallery.folder_root)
-            .expect("anchor photo bounds");
-        assert!(
-            anchor_bounds.y().abs() <= 10.0,
-            "overlapping column changes lost the original anchor: photo={scrolled} bounds={anchor_bounds:?} scroll={:.1}",
-            scroll.vadjustment().value(),
-        );
+        assert_eq!(gallery.current_columns.get(), columns);
         window.close();
     }
 
@@ -686,122 +523,6 @@ mod folder_stream_tests {
     }
 
     #[test]
-    fn exact_folder_row_offset_uses_header_and_photo_heights() {
-        let rows = vec![
-            FolderVirtualRow {
-                kind: FolderRowKind::Header,
-                start: 0,
-                end: 0,
-            },
-            FolderVirtualRow {
-                kind: FolderRowKind::Photos,
-                start: 0,
-                end: 5,
-            },
-            FolderVirtualRow {
-                kind: FolderRowKind::Photos,
-                start: 5,
-                end: 10,
-            },
-            FolderVirtualRow {
-                kind: FolderRowKind::Header,
-                start: 10,
-                end: 10,
-            },
-            FolderVirtualRow {
-                kind: FolderRowKind::Photos,
-                start: 10,
-                end: 15,
-            },
-        ];
-
-        // At tile height 88 photo rows are 100 px while headers stay at 70 px.
-        // Before row 4 there are two headers and two photo rows: 70+100+100+70.
-        assert_eq!(super::folder_row_offset(&rows, 4, 88, false), 340.0);
-        // With the filename row visible every photo line is 24 px taller, so
-        // the same rows land 48 px lower.
-        assert_eq!(super::folder_row_offset(&rows, 4, 88, true), 388.0);
-    }
-
-    #[test]
-    fn folder_model_rows_use_compact_headers_and_zoomed_photo_lines() {
-        assert_eq!(
-            super::folder_model_row_height(FolderRowKind::Header, 88, false),
-            super::FOLDER_HEADER_HEIGHT
-        );
-        assert_eq!(
-            super::folder_model_row_height(FolderRowKind::Photos, 88, false),
-            100
-        );
-        assert_eq!(
-            super::folder_model_row_height(FolderRowKind::Header, 155, false),
-            super::FOLDER_HEADER_HEIGHT
-        );
-        assert_eq!(
-            super::folder_model_row_height(FolderRowKind::Photos, 155, false),
-            167
-        );
-        // Headers never grow for captions; photo lines carry the caption row
-        // below the square thumbnail instead of shrinking it.
-        assert_eq!(
-            super::folder_model_row_height(FolderRowKind::Header, 88, true),
-            super::FOLDER_HEADER_HEIGHT
-        );
-        assert_eq!(
-            super::folder_model_row_height(FolderRowKind::Photos, 88, true),
-            124
-        );
-        assert_eq!(
-            super::folder_model_row_height(FolderRowKind::Photos, 155, true),
-            191
-        );
-    }
-
-    fn sample_ranges() -> Vec<GroupRange> {
-        vec![
-            GroupRange {
-                start: 0,
-                end: 5,
-                label: "Pictures".to_string(),
-                folder_id: 10,
-            },
-            GroupRange {
-                start: 5,
-                end: 18,
-                label: "Drone".to_string(),
-                folder_id: 11,
-            },
-        ]
-    }
-
-    #[test]
-    fn parent_folder_with_recursive_photos_is_navigation_only() {
-        let ranges = vec![GroupRange {
-            start: 0,
-            end: 5,
-            label: "Drone Building".to_string(),
-            folder_id: 274,
-        }];
-        let catalog = vec![
-            FolderCatalogEntry {
-                folder_id: 11,
-                parent_id: None,
-                photo_count: 5,
-            },
-            FolderCatalogEntry {
-                folder_id: 274,
-                parent_id: Some(11),
-                photo_count: 5,
-            },
-        ];
-
-        let plan = folder_section_plan(&ranges, &catalog, &[11, 274]);
-        assert_eq!(plan.len(), 1);
-        assert_eq!(plan[0].folder_id, 274);
-        assert_eq!(plan[0].range_index, Some(0));
-    }
-
-    #[test]
     fn dietpi_uri_alias_navigates_by_folder_relationship_to_nested_photos() {
         let clicked = "smb://DietPi.local:445/4TBP/Work";
         let indexed = "smb://dietpi.local/4tbp/Work/Arise2014";
@@ -824,54 +545,6 @@ mod folder_stream_tests {
     }
 
     #[test]
-    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
-    fn dietpi_uri_alias_scrolls_to_nested_photo_through_folder_relationships() {
-        use super::{gtk, Gallery, GroupMode, PhotoObject};
-        use crate::db::Folder;
-
-        gtk::init().unwrap();
-        let gallery = Gallery::new(
-            &[],
-            148,
-            |_| {},
-            |_, _, _| {},
-            |_, _, _, _| {},
-            |_, _| {},
-            |_| {},
-        );
-        gallery.group_mode.set(GroupMode::Folder);
-        gallery
-            .current_photos
-            .replace(vec![glib::Object::builder::<PhotoObject>()
-                .property("id", 700_i64)
-                .property("folder-id", 180_i64)
-                .property("folder-path", "smb://dietpi.local/4tbp/Work/Arise2014")
-                .property("original-available", true)
-                .build()]);
-        let folder = |id, path: &str, parent_id, photo_count| Folder {
-            id,
-            path: path.to_owned(),
-            name: path.rsplit('/').next().unwrap().to_owned(),
-            parent_id,
-            imported_root: id == 59,
-            watched: true,
-            photo_count,
-            subfolder_count: 0,
-            available: true,
-        };
-        let folders = vec![
-            folder(59, "smb://DietPi.local:445/4TBP/Work", None, 0),
-            folder(60, "smb://dietpi.local/4tbp/Work", Some(59), 0),
-            folder(180, "smb://dietpi.local/4tbp/Work/Arise2014", Some(60), 1),
-        ];
-        gallery.set_folder_catalog(&folders, &[59, 60, 180]);
-        gallery.rebuild_group_ranges();
-        gallery.rebuild_folder_rows();
-
-        assert!(gallery.scroll_to_folder(59, &folders[0].path));
-    }
-
-    #[test]
     fn local_folder_navigation_includes_nested_folders_only() {
         let scope =
             folder_navigation_scope([(10, None), (11, Some(10)), (12, Some(11)), (20, None)], 10);
@@ -883,80 +556,6 @@ mod folder_stream_tests {
     }
 
     #[test]
-    fn filesystem_ancestors_do_not_add_gallery_headers() {
-        let ranges = vec![GroupRange {
-            start: 0,
-            end: 5,
-            label: "Drone Building".to_string(),
-            folder_id: 274,
-        }];
-        let catalog = vec![
-            FolderCatalogEntry {
-                folder_id: 1,
-                parent_id: None,
-                photo_count: 5,
-            },
-            FolderCatalogEntry {
-                folder_id: 11,
-                parent_id: Some(1),
-                photo_count: 5,
-            },
-            FolderCatalogEntry {
-                folder_id: 274,
-                parent_id: Some(11),
-                photo_count: 5,
-            },
-        ];
-
-        let plan = folder_section_plan(&ranges, &catalog, &[1, 11, 274]);
-        assert_eq!(
-            plan.iter()
-                .map(|section| section.folder_id)
-                .collect::<Vec<_>>(),
-            vec![274]
-        );
-    }
-
-    #[test]
-    fn empty_parent_folder_does_not_add_blank_gallery_section() {
-        let ranges = sample_ranges();
-        let catalog = vec![FolderCatalogEntry {
-            folder_id: 99,
-            parent_id: None,
-            photo_count: 0,
-        }];
-        let plan = folder_section_plan(&ranges, &catalog, &[99, 10, 11]);
-        assert_eq!(
-            plan.iter()
-                .map(|section| section.folder_id)
-                .collect::<Vec<_>>(),
-            vec![10, 11]
-        );
-    }
-
-    #[test]
-    fn folder_virtual_stream_uses_one_fixed_photo_line_per_column_width() {
-        let rows = folder_virtual_rows(&sample_ranges(), 3);
-        assert_eq!(rows.len(), 9);
-        assert_eq!(rows[0].kind, FolderRowKind::Header);
-        assert_eq!((rows[1].start, rows[1].end), (0, 3));
-        assert_eq!((rows[2].start, rows[2].end), (3, 5));
-        assert_eq!(rows[3].kind, FolderRowKind::Header);
-        assert_eq!((rows[4].start, rows[4].end), (5, 8));
-        assert_eq!((rows[5].start, rows[5].end), (8, 11));
-        assert_eq!((rows[6].start, rows[6].end), (11, 14));
-        assert_eq!((rows[7].start, rows[7].end), (14, 17));
-        assert_eq!((rows[8].start, rows[8].end), (17, 18));
-    }
-
-    #[test]
-    fn folder_chunk_size_equals_columns() {
-        for columns in 1..=8u32 {
-            assert_eq!(folder_chunk_size(columns), columns as usize);
-        }
-    }
-
-    #[test]
     fn folder_photo_line_height_is_fixed() {
         assert_eq!(folder_line_height(100, false), 112);
         assert_eq!(folder_line_height(163, false), 175);
@@ -965,27 +564,6 @@ mod folder_stream_tests {
         // next row of squares.
         assert_eq!(folder_line_height(100, true), 136);
         assert_eq!(folder_line_height(163, true), 199);
-    }
-
-    #[test]
-    fn folder_virtual_photo_lines_cover_each_range_without_gaps() {
-        for columns in 1..=8u32 {
-            let rows = folder_virtual_rows(&sample_ranges(), folder_chunk_size(columns));
-            for range in sample_ranges() {
-                let covered = rows
-                    .iter()
-                    .filter(|row| row.kind == FolderRowKind::Photos)
-                    .filter(|row| row.start >= range.start && row.end <= range.end)
-                    .flat_map(|row| row.start..row.end)
-                    .collect::<Vec<_>>();
-                assert_eq!(covered, (range.start..range.end).collect::<Vec<_>>());
-                assert!(rows
-                    .iter()
-                    .filter(|row| row.kind == FolderRowKind::Photos)
-                    .filter(|row| row.start >= range.start && row.end <= range.end)
-                    .all(|row| row.end - row.start <= columns as usize));
-            }
-        }
     }
 
     #[test]
@@ -1012,107 +590,4 @@ mod folder_stream_tests {
         );
     }
 
-    #[test]
-    fn folder_drag_selection_returns_intersecting_tiles_in_model_order() {
-        let tiles = vec![
-            FolderTileBounds {
-                position: 0,
-                x: 0.0,
-                y: 0.0,
-                width: 100.0,
-                height: 100.0,
-            },
-            FolderTileBounds {
-                position: 1,
-                x: 110.0,
-                y: 0.0,
-                width: 100.0,
-                height: 100.0,
-            },
-            FolderTileBounds {
-                position: 2,
-                x: 0.0,
-                y: 110.0,
-                width: 100.0,
-                height: 100.0,
-            },
-        ];
-        assert_eq!(
-            folder_dragged_positions(&tiles, (50.0, 50.0), (160.0, 160.0)),
-            vec![0, 1, 2]
-        );
-        assert_eq!(
-            folder_dragged_positions(&tiles, (250.0, 250.0), (300.0, 300.0)),
-            Vec::<u32>::new()
-        );
-        assert_eq!(
-            folder_dragged_positions(&tiles, (160.0, 0.0), (50.0, 50.0)),
-            vec![0, 1]
-        );
-    }
-
-    #[test]
-    fn folder_drag_rectangle_handles_reverse_pointer_direction() {
-        assert_eq!(
-            super::folder_drag_rectangle((120.0, 90.0), (20.0, 10.0)),
-            (20.0, 10.0, 100.0, 80.0)
-        );
-    }
-
-    #[test]
-    fn folder_section_plan_changes_presentation_without_changing_source_ranges() {
-        let original = sample_ranges();
-        let plan = folder_section_plan(&original, &[], &[11, 10]);
-
-        assert_eq!(
-            plan.iter()
-                .map(|section| section.folder_id)
-                .collect::<Vec<_>>(),
-            vec![11, 10]
-        );
-        assert_eq!(plan[0].range_index, Some(1));
-        assert_eq!(plan[1].range_index, Some(0));
-        assert_eq!(
-            original
-                .iter()
-                .map(|range| range.folder_id)
-                .collect::<Vec<_>>(),
-            vec![10, 11]
-        );
-    }
-
-    #[test]
-    fn folder_virtual_row_match_compares_identity_fields() {
-        let base = FolderRowData {
-            kind: FolderRowKind::Header,
-            folder_id: 7,
-            folder_path: "/photos".to_string(),
-            label: "photos".to_string(),
-            count: 3,
-            start: 0,
-            end: 0,
-            photo_ids: Vec::new(),
-        };
-        assert!(folder_virtual_row_matches(&base, &base.clone()));
-
-        let mut different_folder = base.clone();
-        different_folder.folder_id = 8;
-        assert!(!folder_virtual_row_matches(&base, &different_folder));
-
-        let mut different_count = base.clone();
-        different_count.count = 4;
-        assert!(!folder_virtual_row_matches(&base, &different_count));
-
-        let mut different_photos = base.clone();
-        different_photos.kind = FolderRowKind::Photos;
-        different_photos.start = 0;
-        different_photos.end = 2;
-        different_photos.photo_ids = vec![10, 11];
-        let mut same_geometry_new_photos = different_photos.clone();
-        same_geometry_new_photos.photo_ids = vec![10, 12];
-        assert!(!folder_virtual_row_matches(
-            &different_photos,
-            &same_geometry_new_photos
-        ));
-    }
 }

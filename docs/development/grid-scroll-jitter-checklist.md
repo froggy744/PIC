@@ -55,8 +55,7 @@ For each cell:
 - `src/window/build.rs` attaches the default Folder view to its sectioned
   surface. `src/grid/sectioned_folder.rs` refreshes it on adjustment changes;
   section geometry is reused when columns, row height and section count have
-  not changed. `PICASA_LEGACY_FOLDER_LIST=1` selects a legacy comparison path;
-  do not assume that path represents the default.
+  not changed.
 - `src/window/navigation.rs` handles discrete wheel events with a 120 px
   impulse. The photo grid uses a damped spring; Folder uses a separate
   remaining-distance ease and rounds steps to pixels. Touchpad surface events

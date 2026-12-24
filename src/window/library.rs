@@ -362,19 +362,8 @@ fn refresh_grid_inner(
                                 gallery.restore_sectioned_folder_header_anchor(header_anchor)
                             } else if let Some(photo_anchor) = restore_photo_anchor {
                                 gallery.restore_sectioned_folder_anchor(Some(photo_anchor))
-                            } else if gallery.using_sectioned_folder_view() {
-                                gallery.set_sectioned_folder_scroll_position(anchor.scroll_y)
                             } else {
-                                if let Some(adjustment) = gallery.folder_root.vadjustment() {
-                                    let upper = (adjustment.upper() - adjustment.page_size())
-                                        .max(adjustment.lower());
-                                    adjustment.set_value(
-                                        anchor.scroll_y.clamp(adjustment.lower(), upper),
-                                    );
-                                    true
-                                } else {
-                                    false
-                                }
+                                gallery.set_sectioned_folder_scroll_position(anchor.scroll_y)
                             };
                             if restored || attempt >= 240 {
                                 glib::ControlFlow::Break
@@ -416,18 +405,14 @@ fn scroll_gallery_to_folder_when_ready(
     let model_wait_logged = Rc::new(Cell::new(false));
     let model_ready_logged = Rc::new(Cell::new(false));
     let total_attempts = Rc::new(Cell::new(0u32));
-    let legacy_scroll_requested = Rc::new(Cell::new(false));
     // Counts only the attempts made after the progressive stream finished.
     // While rows are still being built, the target folder may legitimately not
     // exist yet, so those attempts must not count toward giving up.
     let settled_attempts = Rc::new(Cell::new(0u32));
-    let unmapped_reveal_logged = Rc::new(Cell::new(false));
     let total_for_timer = total_attempts.clone();
     let settled_for_timer = settled_attempts.clone();
-    let legacy_scroll_requested_for_timer = legacy_scroll_requested.clone();
     let model_wait_logged_for_timer = model_wait_logged.clone();
     let model_ready_logged_for_timer = model_ready_logged.clone();
-    let unmapped_reveal_logged_for_timer = unmapped_reveal_logged.clone();
     glib::timeout_add_local(Duration::from_millis(25), move || {
         // A newer destination/refresh supersedes this timer. Without this
         // guard, an old Albums/Photos -> Folder transition can fire later and
@@ -483,49 +468,10 @@ fn scroll_gallery_to_folder_when_ready(
                 );
                 return glib::ControlFlow::Break;
             }
-            // A folder view can be temporarily unmapped while GTK switches
-            // presentation surfaces. Its scroll adjustment then has no
-            // published extent, so waiting for the header to enter the
-            // viewport cannot succeed. Show the completed filtered model
-            // immediately and keep trying to restore the destination in the
-            // background as the view becomes mapped.
-            if !gallery.using_virtual_photo_surface()
-                && !gallery.folder_root.is_mapped()
-                && !unmapped_reveal_logged_for_timer.replace(true)
-            {
-                gallery.reveal_folder_destination(presentation_generation);
-                crate::nav_transition_trace!(
-                    "stage=folder_scroll_restore_early_reveal refresh_generation={generation} folder_id={folder_id} reason=legacy_view_unmapped attempts={}",
-                    total_for_timer.get(),
-                );
-            }
-            let revealed = if gallery.using_virtual_photo_surface() {
-                if center_folder {
-                    gallery.scroll_to_folder_centered(folder_id, &folder_path)
-                } else {
-                    gallery.scroll_to_folder(folder_id, &folder_path)
-                }
+            let revealed = if center_folder {
+                gallery.scroll_to_folder_centered(folder_id, &folder_path)
             } else {
-                // GtkListView::scroll_to queues its position change. Keep the
-                // presentation held until the requested header reaches the
-                // viewport; a successful call alone is too early.
-                if legacy_scroll_requested_for_timer.get()
-                    && gallery.legacy_folder_header_in_view(folder_id)
-                {
-                    true
-                } else {
-                    if !legacy_scroll_requested_for_timer.get() {
-                        if center_folder {
-                            gallery.scroll_to_folder_centered(folder_id, &folder_path);
-                        } else {
-                            gallery.scroll_to_folder(folder_id, &folder_path);
-                        }
-                        legacy_scroll_requested_for_timer.set(true);
-                    } else {
-                        gallery.align_legacy_folder_header(folder_id);
-                    }
-                    false
-                }
+                gallery.scroll_to_folder(folder_id, &folder_path)
             };
             if revealed {
                 gallery.reveal_folder_destination(presentation_generation);
@@ -553,21 +499,8 @@ fn scroll_gallery_to_folder_when_ready(
                 settled_for_timer.set(settled);
                 if settled == 1 {
                     crate::nav_transition_trace!(
-                        "stage=folder_scroll_restore_wait_target refresh_generation={generation} folder_id={folder_id} value={:.1} legacy_header_y={:?}",
+                        "stage=folder_scroll_restore_wait_target refresh_generation={generation} folder_id={folder_id} value={:.1}",
                         gallery.scroll_position(),
-                        (!gallery.using_virtual_photo_surface())
-                            .then(|| gallery.legacy_folder_header_position(folder_id)),
-                    );
-                }
-                if settled == 8 || settled == 16 {
-                    let adjustment = gallery.folder_root.vadjustment();
-                    crate::nav_transition_trace!(
-                        "stage=folder_scroll_restore_legacy_wait refresh_generation={generation} folder_id={folder_id} attempt={settled} mapped={} header_y={:?} value={:?} upper={:?} page={:?}",
-                        gallery.folder_root.is_mapped(),
-                        gallery.legacy_folder_header_position(folder_id),
-                        adjustment.as_ref().map(|adjustment| adjustment.value()),
-                        adjustment.as_ref().map(|adjustment| adjustment.upper()),
-                        adjustment.as_ref().map(|adjustment| adjustment.page_size()),
                     );
                 }
                 if settled >= 240 {
@@ -953,29 +886,12 @@ mod photo_action_tests {
         std::fs::remove_dir_all(test_dir).unwrap();
     }
 
-    fn check_folder_navigation_presentation(legacy: bool, layout: grid::PhotoLayout, rapid: bool) {
+    fn check_folder_navigation_presentation(layout: grid::PhotoLayout, rapid: bool) {
         use super::*;
 
-        struct LegacyFolderListGuard(Option<std::ffi::OsString>);
-        impl Drop for LegacyFolderListGuard {
-            fn drop(&mut self) {
-                if let Some(value) = self.0.take() {
-                    std::env::set_var("PICASA_LEGACY_FOLDER_LIST", value);
-                } else {
-                    std::env::remove_var("PICASA_LEGACY_FOLDER_LIST");
-                }
-            }
-        }
-
         gtk::init().unwrap();
-        let _legacy_guard = LegacyFolderListGuard(std::env::var_os("PICASA_LEGACY_FOLDER_LIST"));
-        if legacy {
-            std::env::set_var("PICASA_LEGACY_FOLDER_LIST", "1");
-        } else {
-            std::env::remove_var("PICASA_LEGACY_FOLDER_LIST");
-        }
         let test_dir = std::env::temp_dir().join(format!(
-            "pic-folder-presentation-{}-{legacy}-{layout:?}-{rapid}",
+            "pic-folder-presentation-{}-{layout:?}-{rapid}",
             std::process::id(),
         ));
         std::fs::create_dir_all(&test_dir).unwrap();
@@ -999,13 +915,8 @@ mod photo_action_tests {
         let folders = db::folders(&connection.borrow()).unwrap();
         gallery.set_folder_catalog(&folders, &[1, 2]);
         gallery.set_grouping(grid::GroupMode::Folder, grid::GroupDate::Taken);
-        let root: gtk::Widget = if legacy {
-            gallery.folder_root.clone().upcast()
-        } else {
-            gallery.folder_sectioned_root.clone().upcast()
-        };
         let scroll = gtk::ScrolledWindow::builder()
-            .child(&root)
+            .child(&gallery.folder_sectioned_root)
             .build();
         gallery.attach_sectioned_folder_scroll(&scroll);
         let window = gtk::Window::builder()
@@ -1099,7 +1010,7 @@ mod photo_action_tests {
             .expect("restored destination was never painted visibly");
         let final_value = gallery.scroll_position();
         eprintln!(
-            "folder presentation legacy={legacy} layout={layout:?} rapid={rapid}: first_after_paint_ms={first_ms} first_scroll={first_value:.1} first_opacity={first_opacity:.1} first_visible_after_paint_ms={first_visible_ms} first_visible_scroll={first_visible_value:.1} restored_ms={} restored_scroll={final_value:.1}",
+            "folder presentation layout={layout:?} rapid={rapid}: first_after_paint_ms={first_ms} first_scroll={first_value:.1} first_opacity={first_opacity:.1} first_visible_after_paint_ms={first_visible_ms} first_visible_scroll={first_visible_value:.1} restored_ms={} restored_scroll={final_value:.1}",
             started.elapsed().as_millis(),
         );
         assert!(first_visible_value - first_value > 1_000.0, "test did not catch the premature paint");
@@ -1115,31 +1026,25 @@ mod photo_action_tests {
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
     fn folder_navigation_hides_unrestored_destination_paint() {
-        check_folder_navigation_presentation(false, grid::PhotoLayout::Grid, false);
-    }
-
-    #[test]
-    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
-    fn legacy_folder_navigation_hides_unrestored_destination_paint() {
-        check_folder_navigation_presentation(true, grid::PhotoLayout::Grid, false);
+        check_folder_navigation_presentation(grid::PhotoLayout::Grid, false);
     }
 
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
     fn photo_wall_folder_navigation_hides_unrestored_destination_paint() {
-        check_folder_navigation_presentation(false, grid::PhotoLayout::PhotoWall, false);
+        check_folder_navigation_presentation(grid::PhotoLayout::PhotoWall, false);
     }
 
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
     fn masonry_folder_navigation_hides_unrestored_destination_paint() {
-        check_folder_navigation_presentation(false, grid::PhotoLayout::Masonry, false);
+        check_folder_navigation_presentation(grid::PhotoLayout::Masonry, false);
     }
 
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
     fn rapid_folder_navigation_keeps_superseded_destination_hidden() {
-        check_folder_navigation_presentation(false, grid::PhotoLayout::Grid, true);
+        check_folder_navigation_presentation(grid::PhotoLayout::Grid, true);
     }
 
     #[test]

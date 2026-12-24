@@ -721,7 +721,6 @@ impl Gallery {
         self.zoom_anchor_restore_generation
             .set(self.zoom_anchor_restore_generation.get().wrapping_add(1));
         self.stable_zoom_anchor.set(None);
-        self.zoom_anchor.set(None);
         self.zoom_animation_layout_width.set(None);
         for (tile, _) in self.zoom_scale_tiles.borrow_mut().drain(..) {
             tile.set_presentation_scale(1.0);
@@ -760,7 +759,7 @@ impl Gallery {
             );
         }
         if let Some(changed) = self.folder_view_changed.borrow().as_ref() {
-            changed(self.sectioned_groups(), true);
+            changed(self.sectioned_grid(), true);
         }
         // Publish readiness only AFTER a destination renderer has completed
         // its deferred scroll/anchor restoration, not just after set_layout()

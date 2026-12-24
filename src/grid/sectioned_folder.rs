@@ -205,6 +205,8 @@ struct SectionedFolderView {
     selection_anchor: Rc<Cell<Option<u32>>>,
     keyboard_preferred_column: Rc<Cell<Option<u32>>>,
     scroll_animation_generation: Cell<u64>,
+    /// The photo of the last `capture_center_anchor`.
+    center_anchor_photo: Cell<Option<i64>>,
     photo_restore_generation: Cell<u64>,
     reflow_animation_generation: Cell<u64>,
     // Wall/Masonry zoom changes layout once; only tile paint scale animates.
@@ -317,6 +319,7 @@ impl SectionedFolderView {
             selection_anchor: Rc::new(Cell::new(None)),
             keyboard_preferred_column: Rc::new(Cell::new(None)),
             scroll_animation_generation: Cell::new(0),
+            center_anchor_photo: Cell::new(None),
             photo_restore_generation: Cell::new(0),
             reflow_animation_generation: Cell::new(0),
             wall_zoom_active: Cell::new(false),
@@ -1903,11 +1906,21 @@ impl SectionedFolderView {
                     .max(0.0) as u32
             };
             let local = (row * columns).min(range.end.saturating_sub(range.start) as u32 - 1);
-            let index = range.start as u32 + local;
-            let photo = self.current_photos.borrow().get(index as usize)?.clone();
             let y = geom.first_photo_y + f64::from(row) * row_height;
+            // Keep the photo of the capture before while it is still in this
+            // row. Taking the row's first photo anew on every column change
+            // rounds backwards each time and scrolls up the folder.
+            let first = range.start + local as usize;
+            let photos = self.current_photos.borrow();
+            let row_photos = photos.get(first..(first + columns as usize).min(range.end))?;
+            let photo = row_photos
+                .iter()
+                .find(|photo| Some(photo.id()) == self.center_anchor_photo.get())
+                .or_else(|| row_photos.first())?;
+            self.center_anchor_photo.set(Some(photo.id()));
             return Some((photo.id(), y - scroll_y));
-        }        None
+        }
+        None
     }
 
     fn capture_visible_anchors(&self) -> Vec<(i64, f64)> {

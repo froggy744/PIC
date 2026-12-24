@@ -1590,10 +1590,9 @@ impl SquareTile {
         }
     }
 
-    /// Folder ListView bind must stay strictly presentation-only.
+    /// Binding a sectioned tile must stay strictly presentation-only.
     ///
-    /// GtkListView can recycle hundreds or thousands of rows during a large
-    /// scrollbar jump. Do not stat files, probe originals, request thumbnail
+    /// A large scrollbar jump can recycle hundreds or thousands of tiles. Do not stat files, probe originals, request thumbnail
     /// generation, or render RAW/edit transforms here. Those operations turn
     /// harmless widget recycling into synchronous main-thread work.
     fn bind_photo_folder_fast(&self, photo: &PhotoObject, photo_index: usize) {
@@ -1642,7 +1641,7 @@ impl SquareTile {
             child.set_visible(false);
         }
 
-        // RAM-only fast path. Never touch the filesystem from ListView bind,
+        // RAM-only fast path. Never touch the filesystem from a bind,
         // but reuse a paintable that the settled-viewport loader has already
         // decoded. This keeps nearby thumbnails visible during wheel scrolling
         // without restoring the old per-bind I/O/RAW/edit work.
@@ -1718,95 +1717,6 @@ impl SquareTile {
             }
         }
         self.imp().visual_loaded.set(memory_hit.is_some());
-    }
-
-    /// Queue a cached folder thumbnail without blocking the GTK thread.
-    ///
-    /// Fast Folder scrolling can recycle rows faster than the settled viewport
-    /// loader runs. The bind path remains RAM-only; cache-file probing, JPEG
-    /// reading, and decoding happen on a bounded worker set here. The result is
-    /// applied only if this recycled tile still represents the same photo.
-    fn queue_folder_cached_visual_async(&self, visible_priority: bool) -> bool {
-        let Some(photo) = self.imp().photo.borrow().as_ref().cloned() else {
-            return false;
-        };
-        if photo.corrupt() {
-            return false;
-        }
-        let Some(request) = self.presentation_request(&photo, visible_priority) else {
-            return false;
-        };
-
-        if let Some(paintable) = folder_thumbnail_cache_get(&request.key) {
-            self.apply_presentation_paintable(&request.key, &paintable);
-            return true;
-        }
-
-        // Folder ListView rows are recycled aggressively when their model is
-        // rebound. Keep any existing paintable as a temporary visual backstop
-        // until the key-validated async result arrives. Missing/failed results
-        // still clear the tile through mark_presentation_missing().
-        crate::thumbnail_display::submit(request)
-    }
-
-    /// Load the final viewport thumbnail after Folder scrolling settles.
-    ///
-    /// Even after motion settles, thumbnail cache probing, decoding and visual
-    /// transforms stay on the shared worker queue. The GTK thread only updates
-    /// tooltip/badge state and submits a request when RAM has no paintable.
-    fn load_folder_cached_visual(&self) {
-        // Scrolling never probes originals. Offline state comes from the
-        // folder/mount snapshot plus explicit background availability refreshes.
-        if !self.imp().visual_loaded.get() {
-            self.queue_folder_cached_visual_async(true);
-        }
-    }
-
-    /// Reset a recycled Folder tile without blanking its current paintable.
-    ///
-    /// GtkListView can unbind/rebind the same tile pool during a Folder model
-    /// splice. Clearing every image at unbind produces a wall of placeholders
-    /// while async cache decodes catch up. The next bind immediately changes
-    /// the photo identity and queues the correct presentation key; completion
-    /// application validates that key before replacing this temporary backstop.
-    fn clear_photo_folder_recycle(&self) {
-        self.imp().visual_loaded.set(false);
-        self.imp().applied_visual_key.borrow_mut().take();
-        self.imp().photo.take();
-        self.sync_focus_dim(false);
-        self.imp().photo_index.set(None);
-        if let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() {
-            if let Some(picture) = frame.child().and_downcast::<gtk::Picture>() {
-                if let Some(placeholder) = picture.next_sibling().and_downcast::<gtk::Image>() {
-                    let visible = picture.paintable().is_none();
-                    if placeholder.is_visible() != visible {
-                        placeholder.set_visible(visible);
-                    }
-                }
-            }
-            for class_name in ["manual-selected", "folder-photo-selected"] {
-                frame.remove_css_class(class_name);
-            }
-            let mut child = frame.first_child();
-            while let Some(current) = child {
-                if let Some(image) = current.downcast_ref::<gtk::Image>() {
-                    if image.has_css_class("selection-badge") {
-                        image.set_visible(false);
-                    }
-                }
-                if current.has_css_class(STATUS_BAR_CLASS)
-                    || current.has_css_class("thumb-text-warning")
-                {
-                    current.set_visible(false);
-                }
-                if let Some(button) = current.downcast_ref::<gtk::Button>() {
-                    if button.has_css_class("offline-badge") {
-                        button.set_visible(false);
-                    }
-                }
-                child = current.next_sibling();
-            }
-        }
     }
 
     fn set_hex_dimensions(&self, width: f64, height: f64, border_width: f64) {

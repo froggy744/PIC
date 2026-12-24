@@ -36,7 +36,7 @@ use photo_layout::{clear_saved_layouts, restore_section_layout, save_section_lay
 
 mod layout_settle;
 use layout_settle::{
-    should_defer_inspector_folder_grid_reflow, should_observe_width, WidthSettleGate,
+    should_defer_inspector_folder_grid_reflow, should_observe_width,
 };
 
 mod collection_navigation;

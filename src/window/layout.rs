@@ -727,7 +727,6 @@
             Rc::new(move || gallery_for_tab.visible_root()),
             &[
                 gallery.root.clone().upcast::<gtk::Widget>(),
-                gallery.folder_root.clone().upcast::<gtk::Widget>(),
                 gallery.folder_sectioned_root.clone().upcast::<gtk::Widget>(),
             ],
         );
@@ -777,7 +776,6 @@
         root.add_controller(click);
     };
     install_thumbnail_sidebar_focus(gallery.root.upcast_ref());
-    install_thumbnail_sidebar_focus(gallery.folder_root.upcast_ref());
     install_thumbnail_sidebar_focus(gallery.folder_sectioned_root.upcast_ref());
 
     // Initial preview recovery starts after the saved gallery view is ready,
@@ -1904,7 +1902,6 @@
     let sidebar_drag_start_local_begin = sidebar_drag_start_local.clone();
     let sidebar_drag_start_x_begin = sidebar_drag_start_x.clone();
     let sidebar_resize_active_for_begin = sidebar_resize_active.clone();
-    let sidebar_layout_settle_for_drag_begin = sidebar_layout_settle.clone();
     let sidebar_hover_freeze_generation_for_drag = sidebar_hover_freeze_generation.clone();
     let sidebar_hover_layout_freeze_for_drag = sidebar_hover_layout_freeze.clone();
     let gallery_for_drag_begin = gallery.clone();
@@ -1936,7 +1933,6 @@
             gesture.set_state(gtk::EventSequenceState::Denied);
             return;
         };
-        sidebar_layout_settle_for_drag_begin.borrow_mut().cancel();
         // Release the frozen gallery width while the resize guard keeps the
         // temporary sidebar open until the drag ends.
         sidebar_hover_freeze_generation_for_drag.set(
@@ -2093,7 +2089,6 @@
 
     let widgets_for_pin = sidebar_widgets.clone();
     let sidebar_for_hide = sidebar.clone();
-    let sidebar_layout_settle_for_hide = sidebar_layout_settle.clone();
     let sidebar_hover_layout_freeze_for_unpin = sidebar_hover_layout_freeze.clone();
     let sidebar_hover_freeze_generation_for_unpin = sidebar_hover_freeze_generation.clone();
     let gallery_for_unpin = gallery.clone();
@@ -2137,7 +2132,7 @@
             return;
         }
         // Enabling autohide starts a real slide-out. The ordinary Grid can
-        // keep using WidthSettleGate, but Photo Wall's justified rows depend
+        // follow it live, but Photo Wall's justified rows depend
         // on the exact width and must stay frozen for the animation.
         let generation = sidebar_hover_freeze_generation_for_unpin
             .get()
@@ -2145,7 +2140,6 @@
         sidebar_hover_freeze_generation_for_unpin.set(generation);
         sidebar_hover_layout_freeze_for_unpin.set(false);
         gallery_for_unpin.set_photo_wall_width_frozen(grid::SlidingPanel::Sidebar, true);
-        sidebar_layout_settle_for_hide.borrow_mut().begin();
         widgets_for_pin.dispatch(SidebarEvent::PinPressed);
         let gallery = gallery_for_unpin.clone();
         let active_generation = sidebar_hover_freeze_generation_for_unpin.clone();
@@ -2228,7 +2222,6 @@
     sidebar_row::fade_in_when_shown(&show_sidebar, || false);
     let widgets_for_show = sidebar_widgets.clone();
     let gallery_for_show = gallery.clone();
-    let sidebar_layout_settle_for_show = sidebar_layout_settle.clone();
     let sidebar_hover_layout_freeze_for_pin = sidebar_hover_layout_freeze.clone();
     let sidebar_hover_freeze_generation_for_pin = sidebar_hover_freeze_generation.clone();
     let immersive_active_for_show = immersive_active.clone();
@@ -2256,7 +2249,6 @@
         sidebar_hover_freeze_generation_for_pin.set(generation);
         sidebar_hover_layout_freeze_for_pin.set(false);
         gallery_for_show.set_photo_wall_width_frozen(grid::SlidingPanel::Sidebar, true);
-        sidebar_layout_settle_for_show.borrow_mut().begin();
         widgets_for_show.dispatch(SidebarEvent::ShowPressed);
         let gallery = gallery_for_show.clone();
         let active_generation = sidebar_hover_freeze_generation_for_pin.clone();

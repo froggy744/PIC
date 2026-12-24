@@ -1187,24 +1187,13 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     folder_scroll.set_vexpand(true);
     folder_scroll.add_css_class("pic-gallery-scroller");
     folder_scroll.set_hexpand(true);
-    // Folder mode now uses the section-aware flat-photo surface by default.
-    // The legacy ListView remains available behind PICASA_LEGACY_FOLDER_LIST=1.
-    if crate::grid::sectioned_folder_view_enabled() {
-        folder_scroll.set_child(Some(&gallery.folder_sectioned_root));
-    } else {
-        // Keep the virtual surface available for Photo Wall even in legacy Grid mode.
-        folder_scroll.set_child(Some(&gallery.folder_root));
-    }
+    // Every grouped view and every wall layout uses the sectioned surface.
+    folder_scroll.set_child(Some(&gallery.folder_sectioned_root));
     gallery.attach_sectioned_folder_scroll(&folder_scroll);
     let folder_scroll_overlay = gtk::Overlay::new();
     folder_scroll_overlay.set_hexpand(true);
     folder_scroll_overlay.set_vexpand(true);
     folder_scroll_overlay.set_child(Some(&folder_scroll));
-    if !crate::grid::sectioned_folder_view_enabled() {
-        // Legacy Folder ListView owns the external rubber-band overlay.
-        // SectionedFolderView draws and positions its own band inside GtkFixed.
-        folder_scroll_overlay.add_overlay(&gallery.folder_rubberband);
-    }
 
     // A temporary date bubble makes a long chronological All Photos scrollbar
     // usable like a timeline. It is deliberately attached only to the GridView
@@ -1311,9 +1300,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             // focused renderer is hidden. Search and sidebar focus stay put.
             let had_gallery_focus = gallery_owns_focus(&gallery_scroll_stack);
             let wall = gallery_for_folder_view.layout() != grid::PhotoLayout::Grid;
-            let folder_sectioned =
-                wall || (crate::grid::sectioned_folder_view_enabled() && folder_mode);
-            if folder_sectioned {
+            let sectioned = wall || folder_mode;
+            if sectioned {
                 if folder_scroll_for_layout.child().as_ref()
                     != Some(gallery_for_folder_view.folder_sectioned_root.upcast_ref())
                     && (gallery_for_folder_view.layout()!=grid::PhotoLayout::Honeycomb
@@ -1322,72 +1310,35 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     folder_scroll_for_layout
                         .set_child(Some(&gallery_for_folder_view.folder_sectioned_root));
                 }
-            } else if !crate::grid::sectioned_folder_view_enabled() {
-                folder_scroll_for_layout.set_child(Some(&gallery_for_folder_view.folder_root));
             }
-            let folder_grid_experiment = crate::grid::sectioned_folder_view_enabled()
-                && folder_mode
-                && !folder_sectioned;
-            gallery_scroll_stack.set_visible_child_name(
-                if wall || (folder_mode && !folder_grid_experiment) {
-                    "folders"
-                } else {
-                    "grid"
-                },
-            );
+            gallery_scroll_stack.set_visible_child_name(if sectioned { "folders" } else { "grid" });
             crate::nav_transition_trace!(
-                "stage=folder_view_presented folder_mode={folder_mode} layout_changed={layout_changed} layout={:?} wall={wall} sectioned={folder_sectioned} visible={:?}",
+                "stage=folder_view_presented folder_mode={folder_mode} layout_changed={layout_changed} layout={:?} wall={wall} sectioned={sectioned} visible={:?}",
                 gallery_for_folder_view.layout(),
                 gallery_scroll_stack.visible_child_name()
             );
-            if folder_mode || wall {
-                if folder_sectioned {
-                    if std::env::var_os("PICASA_TRACE").is_some() {
-                        eprintln!("PIC_FOLDER_SECTIONED enabled mode=flat_photo_virtualized");
-                    }
-                    transfer_gallery_focus(
-                        had_gallery_focus,
-                        &gallery_for_folder_view.folder_sectioned_root,
-                    );
-                    // In Folder Grid, set_layout() already rebuilt this
-                    // model. Rebuilding it again here invalidates the pending
-                    // Grid anchor restore, so the layout transition never
-                    // reports ready. Other presentation changes still need
-                    // the deferred refresh here.
-                    let folder_grid_layout_switch = layout_changed
-                        && folder_mode
-                        && gallery_for_folder_view.layout() == grid::PhotoLayout::Grid;
-                    if !folder_grid_layout_switch {
-                        let gallery = gallery_for_folder_view.clone();
-                        glib::idle_add_local_once(move || {
-                            gallery.refresh_sectioned_folder();
-                        });
-                    }
-                    return;
+            if sectioned {
+                if std::env::var_os("PICASA_TRACE").is_some() {
+                    eprintln!("PIC_FOLDER_SECTIONED enabled mode=flat_photo_virtualized");
                 }
-                if folder_grid_experiment {
-                    if std::env::var_os("PICASA_TRACE").is_some() {
-                        eprintln!("PIC_FOLDER_GRIDVIEW enabled mode=photo_grid folder_indicator=sticky");
-                    }
-                    transfer_gallery_focus(had_gallery_focus, &gallery_for_folder_view.root);
-                    gallery_for_folder_view
-                        .update_group_header_for_scroll(gallery_for_folder_view.scroll_position());
+                transfer_gallery_focus(
+                    had_gallery_focus,
+                    &gallery_for_folder_view.folder_sectioned_root,
+                );
+                // In Folder Grid, set_layout() already rebuilt this
+                // model. Rebuilding it again here invalidates the pending
+                // Grid anchor restore, so the layout transition never
+                // reports ready. Other presentation changes still need
+                // the deferred refresh here.
+                let folder_grid_layout_switch = layout_changed
+                    && folder_mode
+                    && gallery_for_folder_view.layout() == grid::PhotoLayout::Grid;
+                if !folder_grid_layout_switch {
                     let gallery = gallery_for_folder_view.clone();
-                    glib::timeout_add_local_once(Duration::from_millis(90), move || {
-                        gallery.refresh_visible_grid_tiles();
+                    glib::idle_add_local_once(move || {
+                        gallery.refresh_sectioned_folder();
                     });
-                    return;
                 }
-                // Keep keyboard focus on the widget that is actually shown.
-                // Tab/search helpers used to target the hidden GridView.
-                transfer_gallery_focus(had_gallery_focus, &gallery_for_folder_view.folder_root);
-                // The Folder model rebuild is synchronous. This timeout runs
-                // after that work returns to GTK and paints only the final
-                // visible viewport instead of every intermediate bound row.
-                let gallery = gallery_for_folder_view.clone();
-                glib::timeout_add_local_once(Duration::from_millis(90), move || {
-                    gallery.refresh_visible_folder_tiles();
-                });
             }
         });
     }
@@ -1395,7 +1346,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     scroll_motion_widgets::install(&window, &gallery, &grid_scroll, &folder_scroll);
 
     install_smooth_gallery_scroll(&grid_scroll, gallery.clone(), true);
-    // Folder mode uses a variable-height GtkListView. Use relative wheel
+    // The sectioned surface has rows of different heights. Use relative wheel
     // easing rather than an absolute spring target so GTK anchor corrections
     // cannot pull the viewport backwards. Precision touchpads remain native.
     install_folder_smooth_gallery_scroll(&folder_scroll, gallery.clone());
@@ -1408,14 +1359,12 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let inspector_trace_frames = Rc::new(Cell::new(0_u16));
     // Temporary hover-autohide is presentation only. While that overlay is
     // sliding in or out, keep the gallery's logical width/column model frozen
-    // so Folder mode does not rebuild rows just because the pointer touched
-    // the left edge. Pin/unpin remains a real layout change and uses the settle
-    // gate below to perform one final responsive update after the animation.
+    // so the photos do not reflow just because the pointer touched the left
+    // edge. Pin/unpin remains a real layout change.
     let sidebar_hover_layout_freeze = Rc::new(Cell::new(false));
     // Generation protects against a delayed hide callback unfreezing a newer
     // hover reveal when the pointer returns to the edge very quickly.
     let sidebar_hover_freeze_generation = Rc::new(Cell::new(0u64));
-    let sidebar_layout_settle = Rc::new(RefCell::new(WidthSettleGate::new(3)));
     let gallery_for_resize = gallery.clone();
     let sidebar_resize_active_for_tick = sidebar_resize_active.clone();
     let inspector_resize_active_for_tick = inspector_resize_active.clone();
@@ -1423,7 +1372,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let inspector_trace_last_width_for_tick = inspector_trace_last_width.clone();
     let inspector_trace_frames_for_tick = inspector_trace_frames.clone();
     let sidebar_hover_layout_freeze_for_tick = sidebar_hover_layout_freeze.clone();
-    let sidebar_layout_settle_for_tick = sidebar_layout_settle.clone();
     let inspector_trace_enabled = std::env::var_os("PIC_INSPECTOR_TRACE").is_some();
     gallery_scroll_stack.add_tick_callback(move |surface, _clock| {
         gallery_for_resize.present_frame();
@@ -1479,21 +1427,13 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     // Publish the current columns during divider dragging too,
                     // so Photos Grid keeps fitting its newly allocated width.
                     gallery_for_resize.update_width(width);
-                } else if crate::grid::sectioned_folder_view_enabled() {
-                    // Gallery v2 has no column-sized Folder row model to
-                    // rebuild, so react immediately when the window crosses a
-                    // column boundary. Delaying until the width settles leaves
+                } else {
+                    // React immediately when the window crosses a column
+                    // boundary. Delaying until the width settles leaves
                     // GridView's previous min-column request active while the
                     // window is dragged smaller, causing repeated
                     // GtkOverlay/Adwaita minimum-width negotiation.
                     gallery_for_resize.update_width_with_flip(width);
-                } else if sidebar_layout_settle_for_tick
-                    .borrow_mut()
-                    .observe(width)
-                {
-                    // Legacy Folder ListView still benefits from coalescing
-                    // because a column change rebuilds its row model.
-                    gallery_for_resize.update_width(width);
                 }
             }
         }
@@ -2447,8 +2387,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     }
     properties_resize_handle.add_controller(resize_gesture);
 
-    // The Gallery's width observer and WidthSettleGate already handle
-    // sidebar-style animated allocation. Freeze justified wall layout
+    // The Gallery's width observer already handles sidebar-style animated
+    // allocation. Freeze justified wall layout
     // during the slide, then consume only the final width/scroll anchor.
     // Do not move focus on reveal: grabbing the GridView triggers GTK's
     // implicit scroll-to-focused-tile and can visibly jump the viewport.

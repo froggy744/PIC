@@ -6,7 +6,7 @@ use super::rows::{RowMenu, ROW_MENU_KEY};
 use super::*;
 
 /// Set the widget that receives focus when Tab leaves the sidebar.
-/// The resolver is called on each Tab so Folder mode can target `folder_root`
+/// The resolver is called on each Tab so grouped views can target `folder_sectioned_root`
 /// instead of the hidden GridView. Also installs the Tab handler that returns
 /// focus from the grid into the sidebar — attach it to every grid root.
 pub fn set_keyboard_grid_target(

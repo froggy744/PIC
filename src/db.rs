@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS photos (
   edit_recipe TEXT NOT NULL DEFAULT '',
   favorite BOOLEAN DEFAULT 0,
   rating INTEGER NOT NULL DEFAULT 0,
-  trashed BOOLEAN DEFAULT 0
+  trashed BOOLEAN DEFAULT 0,
+  -- Why a photo with trashed = 1 is not shown; see db::Hidden.
+  hidden_by TEXT
 );
 CREATE TABLE IF NOT EXISTS photo_metadata (
   photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,

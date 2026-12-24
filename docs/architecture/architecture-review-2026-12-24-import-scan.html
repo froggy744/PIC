@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PIC · Import and folder scanning architecture</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose", deterministicIds: true, deterministicIDSeed: "pic" });
+</script>
+<style>
+body{background:#fafaf9;color:#0f172a}
+article{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:26px}
+h2{font-family:Georgia,serif;font-size:1.5rem!important;line-height:1.25!important}
+.b{border:1px solid #94a3b8;border-radius:8px;padding:8px 10px;background:#fff;font-size:.83rem}
+.leak{border-color:#dc2626;color:#991b1b;background:#fef2f2}
+.deep{background:#0f172a;color:#f1f5f9;border:3px solid #0f172a;border-radius:10px;padding:14px}
+.in{border:1px solid #475569;color:#cbd5e1;border-radius:6px;padding:5px 8px;font-size:.8rem;margin-top:6px}
+.seam{border-top:2px dashed #64748b;margin:12px 0;font-size:.72rem;color:#64748b;padding-top:3px}
+.cap{font-size:.72rem;letter-spacing:.07em;text-transform:uppercase;color:#64748b;margin-bottom:8px}
+.tag{display:inline-block;border-radius:99px;padding:2px 10px;font-size:.75rem;font-weight:600}
+.bug{border-left:4px solid #dc2626;background:#fef2f2;padding:10px 14px;font-size:.9rem;margin-top:14px}
+.files{font:.8rem/1.5 ui-monospace,monospace;color:#475569;overflow-wrap:anywhere;margin-top:8px}
+article ul{list-style:disc;padding-left:20px}
+</style>
+</head>
+<body><main class="max-w-5xl mx-auto px-6 py-12 space-y-10">
+<header>
+<h1 class="text-3xl font-serif">PIC: import and folder scanning</h1>
+<p class="text-slate-600 mt-1">24 December 2026 · commit <code>f520d22c</code> · candidates 122 to 130, database included</p>
+<div class="flex flex-wrap gap-3 mt-4 text-sm items-center">
+<span class="b">module</span><span class="b leak">rule leaking or repeated</span>
+<span class="deep" style="padding:6px 10px;font-size:.83rem">deep module</span><span style="border-top:2px dashed #64748b;padding-top:3px">seam</span></div>
+</header>
+
+<article id="c122">
+<span class="tag bg-emerald-100 text-emerald-800">Strong</span> <span class="tag bg-slate-100">local-substitutable</span>
+<h2 class="mt-2">122 · One module decides which photos are gone</h2>
+<p class="files">src/scanner.rs:136-223, 518-735 · src/scanner/progressive.rs:723, 915-968 · src/db/photos.rs:603-680</p>
+<div class="grid md:grid-cols-2 gap-5 mt-5">
+<div><div class="cap">Before: two deleters, each missing one check</div>
+<table class="w-full text-sm"><tr class="text-left border-b"><th class="py-2">Before removing photos</th><th>Local</th><th>Network</th></tr>
+<tr class="border-b"><td class="py-2">Whole listing was read</td><td class="text-red-700 font-semibold">missing</td><td>yes</td></tr>
+<tr class="border-b"><td class="py-2">Storage still holds known photos</td><td>yes</td><td class="text-red-700 font-semibold">missing</td></tr>
+<tr class="border-b"><td class="py-2">Root still reachable</td><td>yes</td><td>yes</td></tr>
+<tr><td class="py-2">Deletes rows itself</td><td>yes</td><td>yes</td></tr></table></div>
+<div><div class="cap">After: both scans ask one module</div>
+<div class="flex gap-3"><div class="b flex-1">Local scan</div><div class="b flex-1">Network scan</div></div>
+<div class="seam">seam: what was listed, what could not be read</div>
+<div class="deep">Missing photos<div class="in">keep what is under an unread folder</div><div class="in">storage check</div><div class="in">bounded deletes, removed ids</div></div></div>
+</div>
+<div class="bug"><b>Two bugs, both confirmed by a test. They lose edits.</b>
+<ul><li>Local: a subfolder that cannot be read during a refresh is skipped, then its photos are removed with their edits. Access returning brings the photos back without them.</li>
+<li>Network: a share that answers but lists nothing (as when the server's disk is not mounted) removes every photo of that root.</li></ul></div>
+<p class="mt-4"><b>Problem.</b> The rule for deleting catalogue rows is written twice, and each copy lacks a check the other has.</p>
+<p class="mt-2"><b>Solution.</b> One module takes what a scan saw and could not see, and removes only what is proven gone.</p>
+<ul class="mt-3"><li>Locality: one deletion rule</li><li>Leverage: two scans, one interface</li><li>Tests need no real share</li></ul>
+</article>
+
+<article id="c123">
+<span class="tag bg-emerald-100 text-emerald-800">Strong</span> <span class="tag bg-slate-100">local-substitutable</span>
+<h2 class="mt-2">123 · Card copy leaves the import dialog</h2>
+<p class="files">src/sd_import.rs (1,240 lines, no tests)</p>
+<div class="grid md:grid-cols-2 gap-5 mt-5">
+<div><div class="cap">Before: copy rules inside a dialog file</div>
+<div class="b" style="padding:14px">sd_import.rs
+<div class="b mt-2">Dialog: about 770 lines</div><div class="b mt-2">update_selection: 10 arguments, 5 callers</div>
+<div class="b leak mt-2">Duplicate check: looks at one name only</div><div class="b leak mt-2">Copy error: ends the import</div><div class="b leak mt-2">Outcome: decided again in the 50 ms timer</div></div></div>
+<div><div class="cap">After: the dialog only shows it</div>
+<div class="b">Import dialog</div><div class="seam">seam: files, destination, stop · outcome per file</div>
+<div class="deep">Card copy<div class="in">already imported, under any name</div><div class="in">free name</div><div class="in">write whole files or none</div><div class="in">carry on after a bad file</div><div class="in">end result: what to add to the library</div></div></div>
+</div>
+<div class="bug"><b>Two bugs, both confirmed by a test.</b>
+<ul><li>Two different photos with one name (100/IMG_0001 and 101/IMG_0001): each new import of the card copies the second one again, with Skip duplicates on.</li>
+<li>One unreadable file ends the import: later files are not copied. By reading: the photos already copied are not added to the library, and a half-written file can stay behind.</li></ul></div>
+<p class="mt-4"><b>Problem.</b> The rules that protect a photographer's card photos have no interface, so nothing tests them.</p>
+<p class="mt-2"><b>Solution.</b> A Card copy module without GTK owns duplicates, names, errors and the end result.</p>
+<ul class="mt-3"><li>Tests use two temporary folders</li><li>Locality: copy bugs in one module</li><li>Dialog shrinks to an adapter</li></ul>
+</article>
+
+<article id="c124">
+<span class="tag bg-amber-100 text-amber-800">Worth exploring</span> <span class="tag bg-slate-100">in-process</span>
+<h2 class="mt-2">124 · One rule for what a scan takes in</h2>
+<p class="files">src/scanner.rs:923-1109 · src/scanner/progressive.rs:50-94, 809-895</p>
+<div class="grid md:grid-cols-2 gap-5 mt-5">
+<div class="b"><div class="cap">Before</div><pre class="mermaid">flowchart TD
+L[Local listing] --> A[Skip .lrdata, previews, cache]
+D[Network branch in local listing: never reached] --> B[Same skip list]
+N[Network listing] --> C[Same skip list]
+L --> P[RAW+JPEG pairs in memory]
+N --> Q[RAW+JPEG pairs in SQL]
+classDef bad stroke:#dc2626,fill:#fef2f2
+class A,B,C,D,P,Q bad</pre></div>
+<div class="b"><div class="cap">After</div><pre class="mermaid">flowchart TD
+L[Local listing] --> R[Scan intake]
+N[Network listing] --> R
+R --> S[Folder, photo or skip, and pair half]
+classDef deep fill:#0f172a,color:#f1f5f9
+class R deep</pre></div></div>
+<p class="mt-4"><b>Problem.</b> The folder skip list is written three times; one copy sits in a branch no scan reaches, because network roots leave earlier.</p>
+<p class="mt-2"><b>Solution.</b> One pure rule sorts each listed entry; the unreachable branch goes.</p>
+<ul class="mt-3"><li>Deletes about 45 unreachable lines</li><li>One table test covers both</li><li>Open: a user's own "cache" folder is skipped silently</li></ul>
+</article>
+
+<article id="c125">
+<span class="tag bg-amber-100 text-amber-800">Worth exploring</span> <span class="tag bg-slate-100">in-process</span>
+<h2 class="mt-2">125 · Photo metadata reading leaves the scanner</h2>
+<p class="files">src/scanner.rs:1126-1526, 2335-2428 · src/scanner/network_raw.rs · callers: metadata_index.rs, window/open_files.rs, edit/export_metadata.rs, thumbnail/nef.rs, thumbnail/viewer.rs</p>
+<div class="grid md:grid-cols-2 gap-5 mt-5">
+<div><div class="cap">Before: five other modules import the scanner</div>
+<div class="b" style="padding:14px">scanner.rs<div class="grid grid-cols-2 gap-2 mt-2"><div class="b">Scan a folder</div><div class="b">Storage identity</div><div class="b leak col-span-2">EXIF, RAW and JPEG header reading, about 500 lines</div></div></div>
+<div class="flex flex-wrap gap-2 mt-3"><span class="b">backfill</span><span class="b">open file</span><span class="b">export</span><span class="b">NEF</span><span class="b">viewer</span></div></div>
+<div><div class="cap">After</div><div class="flex flex-wrap gap-2"><span class="b">scans</span><span class="b">backfill</span><span class="b">open file</span><span class="b">export</span><span class="b">NEF</span><span class="b">viewer</span></div>
+<div class="seam">seam: read a photo's metadata · read its EXIF</div>
+<div class="deep">Photo metadata<div class="in">local, RAW and bounded network reads</div><div class="in">display-oriented size</div></div></div></div>
+<p class="mt-4"><b>Problem.</b> A deep piece of code is hidden inside an unrelated module, so scanner.rs is hard to read.</p>
+<p class="mt-2"><b>Solution.</b> Move only: same functions, same tests, own module. No bug found.</p>
+<ul class="mt-3"><li>Locality: EXIF rules in one place</li><li>Scanner loses about 500 lines</li></ul>
+</article>
+
+<article id="c126">
+<span class="tag bg-slate-200 text-slate-700">Speculative</span> <span class="tag bg-slate-100">in-process</span>
+<h2 class="mt-2">126 · A scan reports its own end</h2>
+<p class="files">src/scanner.rs:852-897 · src/scanner/progressive.rs:421 · src/window.rs:288-340</p>
+<div class="grid md:grid-cols-2 gap-5 mt-5">
+<div class="b"><div class="cap">Before</div><pre class="mermaid">sequenceDiagram
+participant S as Scanner
+participant W as window.rs relay
+participant V as Scan view
+S->>W: Failed, then channel closes
+W->>W: no end seen, so make one up
+W->>V: Failed, Finished</pre></div>
+<div class="b"><div class="cap">After</div><pre class="mermaid">sequenceDiagram
+participant S as Scanner
+participant V as Scan view
+S->>V: Failed, Finished</pre></div></div>
+<p class="mt-4"><b>Problem.</b> The scanner's interface has a hidden rule: it may close without an end, and callers must repair that.</p>
+<p class="mt-2"><b>Solution.</b> Send the one end event from the place that starts the scan. Works today, so tidying only.</p>
+<ul class="mt-3"><li>Interface loses a hidden rule</li><li>Relay only adds the generation</li></ul>
+</article>
+
+<h2 style="padding-top:8px">The database side</h2>
+
+<article id="c127">
+<span class="tag bg-emerald-100 text-emerald-800">Strong</span> <span class="tag bg-slate-100">local-substitutable</span>
+<h2 class="mt-2">127 · Moved photos keep their edits</h2>
+<p class="files">src/scanner.rs:196-223, 518-575 · src/scanner/progressive.rs:915-968 · src/db/photos.rs:603-732</p>
+<div class="grid md:grid-cols-2 gap-5 mt-5">
+<div class="b"><div class="cap">Before: a new path is a new photo</div><pre class="mermaid">flowchart TD
+A[trip/a.jpg, edited, 5 stars] -->|folder renamed on disk| B[Refresh]
+B --> C[Delete row: edits, rating, albums]
+B --> D[Insert holiday/a.jpg, empty]
+classDef bad stroke:#dc2626,fill:#fef2f2
+class C,D bad</pre></div>
+<div class="b"><div class="cap">After: match first, delete last</div><pre class="mermaid">flowchart TD
+A[Gone paths] --> M[Missing photos, 122]
+B[New paths] --> M
+M --> C[Certain match: change the path]
+M --> D[No match: remove]
+classDef deep fill:#0f172a,color:#f1f5f9
+class M deep</pre></div></div>
+<div class="bug"><b>Bug confirmed by a test. It loses edits.</b> Rename or move a folder in the file manager, then refresh: the photos stay, their edits and ratings are gone. By the table layout, tags, album places and history go too.</div>
+<p class="mt-4"><b>Problem.</b> The path is a photo's only identity, and the delete runs before new files are looked at.</p>
+<p class="mt-2"><b>Solution.</b> Inside 122, compare gone and new photos before deleting. How sure a match must be is a decision for the owner.</p>
+<ul class="mt-3"><li>Builds on 122</li><li>Locality: identity decided once</li></ul>
+</article>
+
+<article id="c128">
+<span class="tag bg-emerald-100 text-emerald-800">Strong</span> <span class="tag bg-slate-100">local-substitutable</span>
+<h2 class="mt-2">128 · One module writes a scan to the database</h2>
+<p class="files">src/scanner.rs:228-250, 466-516 · src/scanner/progressive.rs:391-968 · src/db/network_import.rs · src/db/settings.rs:110-139</p>
+<div class="grid md:grid-cols-2 gap-5 mt-5">
+<div><div class="cap">Before: network scans that failed while another connection wrote</div>
+<table class="w-full text-sm"><tr class="text-left border-b"><th class="py-2">Other write every</th><th>Scans</th><th>Failed</th></tr>
+<tr class="border-b"><td class="py-2">about 50 ms</td><td>15</td><td class="text-red-700 font-semibold">4</td></tr>
+<tr class="border-b"><td class="py-2">about 9 ms</td><td>42</td><td class="text-red-700 font-semibold">42</td></tr>
+<tr><td class="py-2">nonstop</td><td>76</td><td class="text-red-700 font-semibold">76</td></tr></table>
+<p class="text-sm mt-2 text-slate-600">Stress test: busier than normal use.</p></div>
+<div><div class="cap">After</div><div class="flex gap-3"><div class="b flex-1">Local scan</div><div class="b flex-1">Network scan</div></div>
+<div class="seam">seam: photos found, photos read, folder done</div>
+<div class="deep">Scan catalogue<div class="in">takes the write lock first, then waits its turn</div><div class="in">all scan SQL</div><div class="in">running counts</div></div></div></div>
+<div class="bug"><b>Bug confirmed by a test.</b> A network scan reads first and writes second in one transaction. If anything else saves in between, SQLite refuses at once, the 750 ms wait does not apply, and the scan ends with "database is locked".</div>
+<p class="mt-4"><b>Also slow.</b> A local import recounts the whole library after every 32 photos: about 125 ms with 200,000 made-up photos, so roughly 40 s of counting for 10,000 new ones. The network scan already keeps a running count.</p>
+<p class="mt-2"><b>Solution.</b> One module owns scan transactions, SQL and counts for both scans.</p>
+<ul class="mt-3"><li>Locality: one locking rule</li><li>SQL leaves the network scan</li><li>Leverage: running counts for both</li></ul>
+</article>
+
+<article id="c129">
+<span class="tag bg-amber-100 text-amber-800">Worth exploring</span> <span class="tag bg-slate-100">in-process</span>
+<h2 class="mt-2">129 · One rule for "this folder is inside that one"</h2>
+<p class="files">src/db/photos.rs:83, 161, 180, 476 · src/db/core.rs:266-282, 341 · src/db.rs:329</p>
+<div class="grid md:grid-cols-2 gap-5 mt-5">
+<div><div class="cap">Before</div><div class="b leak">SQL LIKE: _ matches any character, capitals ignored</div><div class="b mt-2">is_descendant_path: exact</div><div class="b mt-2">path_is_excluded: exact</div></div>
+<div><div class="cap">After</div><div class="seam">seam: is this path inside that one?</div><div class="deep">Folder scope<div class="in">exact, for SQL and Rust</div></div></div></div>
+<div class="bug"><b>Bug confirmed by a test.</b> Import <code>/p/my_photos</code> and <code>/p/my-photos/2020</code>: PIC takes one for a parent of the other, and one stops being an imported folder, so Refresh skips it.</div>
+<ul class="mt-4"><li>One table test covers all callers</li><li>Smallest fix in this review</li></ul>
+</article>
+
+<article id="c130">
+<span class="tag bg-amber-100 text-amber-800">Worth exploring</span> <span class="tag bg-slate-100">in-process</span>
+<h2 class="mt-2">130 · "In Trash" and "removed from the library" are two states</h2>
+<p class="files">src/db/settings.rs:161 · src/window/availability.rs:190 · src/window/photo_actions.rs:1981, 2028 · src/db/photos.rs:691</p>
+<div class="grid md:grid-cols-2 gap-5 mt-5">
+<div><div class="cap">Before</div><div class="flex gap-3"><div class="b flex-1">Moved to Trash</div><div class="b flex-1">Removed from library</div></div><div class="b leak mt-3">one mark: trashed = 1, never cleared by a scan</div></div>
+<div><div class="cap">After</div><div class="deep">Photo state<div class="in">in Trash: shown again when the file returns</div><div class="in">removed: stays hidden</div></div></div></div>
+<div class="bug"><b>Confirmed by a test.</b> A photo restored from the Trash before the next refresh stays hidden in PIC. Whether a removed photo should ever return is the owner's choice.</div>
+</article>
+
+<section id="top-recommendation" class="deep" style="padding:26px">
+<div class="cap" style="color:#94a3b8">Top recommendation</div>
+<h2><a href="#c122" class="underline">122</a> with <a href="#c127" class="underline">127</a> · Which photos are gone, and which only moved</h2>
+<p class="mt-2">Three ways an ordinary refresh loses a photographer's edits, in one place in the code. Then <a href="#c128" class="underline">128</a>, then <a href="#c123" class="underline">123</a>.</p>
+</section>
+</main></body></html>

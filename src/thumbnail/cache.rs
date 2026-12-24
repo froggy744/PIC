@@ -165,6 +165,23 @@ fn existing_cache_path_in(
     Ok(legacy.is_file().then_some(legacy))
 }
 
+/// Keep the thumbnail of a photo whose file was moved or renamed. Best effort:
+/// without it, the thumbnail is made again when the photo is shown.
+pub fn follow_moved_photo(old: &str, new: &str, mtime: Option<i64>, size_bytes: Option<i64>) {
+    let (Ok(Some(from)), Ok(to)) = (
+        existing_cache_path_untraced(old, mtime, size_bytes),
+        cache_path(new, mtime, size_bytes),
+    ) else {
+        return;
+    };
+    if from != to && !to.exists() {
+        if let Some(folder) = to.parent() {
+            let _ = fs::create_dir_all(folder);
+        }
+        let _ = fs::rename(from, to);
+    }
+}
+
 pub fn create(path: &str, mtime: Option<i64>, size_bytes: Option<i64>) -> Result<PathBuf> {
     let _cache_guard = cache_generation_guard()?;
     let started = std::time::Instant::now();

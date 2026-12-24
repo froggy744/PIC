@@ -15,6 +15,7 @@ use rusqlite::Connection;
 use crate::db::{self, PhotoMetadata};
 use crate::thumbnail;
 
+mod missing_photos;
 mod network_raw;
 #[cfg(target_os = "linux")]
 mod progressive;
@@ -144,8 +145,14 @@ fn scan_with_control(
         return progressive::scan(root, database, events, control, false);
     }
     if !root_is_available(root) {
-        if !control.is_cancelled() && reconcile_deleted_root(root, database, events)? {
-            return Ok(0);
+        let connection = db::open_existing(database)?;
+        let known = db::folders(&connection)?
+            .into_iter()
+            .find(|folder| folder.path == root);
+        if known.is_some_and(|folder| root_was_deleted(&connection, folder.id, root)) {
+            anyhow::bail!(
+                "This folder was renamed, moved or deleted. PIC keeps its photos and edits: add the folder from its new place, or remove it from the library"
+            );
         }
         anyhow::bail!("scan root is unavailable: {root}");
     }
@@ -169,9 +176,9 @@ fn scan_with_control(
         send(events, ScanEvent::FolderStarted { folder });
     }
     verify_scan_devices(&connection, folder_id)?;
-    let indexed = db::photo_fingerprints(&connection)?;
+    let newest_before = missing_photos::newest_photo(&connection)?;
     let root_file = crate::source::file(root);
-    let (mut files, mut discovered_folders) =
+    let (mut files, mut discovered_folders, unread) =
         collect_files_filtered(&root_file, events, control, &excluded)?;
     // Reload rules after enumeration: exclusions may have changed mid-scan.
     let excluded = db::excluded_folders(&connection)?;
@@ -195,31 +202,6 @@ fn scan_with_control(
         anyhow::bail!("scan root became unavailable: {root}");
     }
     verify_scan_devices(&connection, folder_id)?;
-    let present_paths = files
-        .iter()
-        .map(|(file, _, _)| crate::source::reference(file))
-        .collect::<HashSet<_>>();
-    let removed = db::remove_missing_photos(&connection, folder_id, &present_paths)?;
-    let present_folders = discovered_folders
-        .iter()
-        .map(|(path, _)| path.clone())
-        .collect::<HashSet<_>>();
-    let removed_folders = db::remove_missing_folders(&connection, folder_id, &present_folders)?;
-    if removed_folders > 0 {
-        send(events, ScanEvent::FoldersRemoved);
-    }
-    if !removed.is_empty() {
-        send(
-            events,
-            ScanEvent::PhotosRemoved {
-                ids: removed.clone(),
-            },
-        );
-    }
-    if !removed.is_empty() || removed_folders > 0 {
-        send_library_counts(events, &connection);
-    }
-
     let mut imported = 0;
     let mut failed = 0;
     let mut thumbnails = Vec::new();
@@ -244,6 +226,49 @@ fn scan_with_control(
         }
         transaction.commit()?;
     }
+    let mut indexed = db::photo_fingerprints(&connection)?;
+    let outcome = {
+        let photos = files
+            .iter()
+            .map(|(file, _, _)| crate::source::reference(file))
+            .collect::<HashSet<_>>();
+        let folders = discovered_folders
+            .iter()
+            .map(|(path, _)| path.as_str())
+            .collect::<HashSet<_>>();
+        let new_files = files
+            .iter()
+            .filter_map(|(file, info, folder)| {
+                let path = crate::source::reference(file);
+                let (mtime, size) = file_fingerprint(info);
+                (!indexed.contains_key(&path)).then(|| missing_photos::NewFile {
+                    path,
+                    folder_id: folder_ids.get(folder).copied().unwrap_or(folder_id),
+                    mtime,
+                    size,
+                })
+            })
+            .collect();
+        missing_photos::reconcile(
+            &connection,
+            &missing_photos::Listing {
+                root_id: folder_id,
+                newest_before,
+                photo_listed: &|path| Ok(photos.contains(path)),
+                folder_listed: &|path| Ok(folders.contains(path)),
+                new_files,
+                unread: &unread,
+                // verify_scan_devices, before and after the listing.
+                storage_proven: true,
+            },
+            control,
+        )?
+    };
+    if !outcome.moved.is_empty() || !outcome.returned.is_empty() {
+        // Followed photos have their file's path now: nothing to read again.
+        indexed = db::photo_fingerprints(&connection)?;
+    }
+    send_missing_photos(events, &connection, outcome);
     // Pair detection reuses the discovery result that is already in memory.
     // Header visibility therefore never triggers a filesystem/network rescan.
     db::set_raw_jpeg_pair_counts(&connection, &raw_jpeg_pair_counts)?;
@@ -272,10 +297,7 @@ fn scan_with_control(
             folder_ids.insert(folder_path.clone(), folder_id);
             folder_id
         };
-        let fingerprint = (
-            info.modification_date_time().map(|time| time.to_unix()),
-            Some(info.size()),
-        );
+        let fingerprint = file_fingerprint(&info);
         let existing = indexed.get(&path);
         let fingerprint_matches =
             existing.is_some_and(|(mtime, size, _, _, _, _)| (*mtime, *size) == fingerprint);
@@ -396,7 +418,10 @@ fn scan_with_control(
         send(events, ScanEvent::Cancelled { imported });
         return Ok(imported);
     }
-    remember_scan_devices(&connection, folder_id, &discovered_folders)?;
+    remember_scan_devices(&connection, folder_id, &discovered_folders, &unread)?;
+    if unread.is_empty() {
+        missing_photos::remember_finished(&connection, folder_id)?;
+    }
     send_library_counts(events, &connection);
     send(events, ScanEvent::IndexingFinished { imported });
     send(
@@ -513,60 +538,82 @@ fn commit_prepared(
     Ok(counts)
 }
 
-/// A missing local root can be a deletion only when its recorded filesystem
-/// still backs the nearest existing ancestor. Unknown/offline roots survive.
-fn reconcile_deleted_root(
-    root: &str,
-    database: &Path,
+fn file_fingerprint(info: &gio::FileInfo) -> (Option<i64>, Option<i64>) {
+    (
+        info.modification_date_time().map(|time| time.to_unix()),
+        Some(info.size()),
+    )
+}
+
+/// Report what became of the photos a scan did not find in place.
+fn send_missing_photos(
     events: Option<&Sender<ScanEvent>>,
-) -> Result<bool> {
+    connection: &Connection,
+    outcome: missing_photos::Outcome,
+) {
+    let changed = outcome.folders_removed
+        || !outcome.removed.is_empty()
+        || !outcome.moved.is_empty()
+        || !outcome.returned.is_empty();
+    if !outcome.removed.is_empty() {
+        send(
+            events,
+            ScanEvent::PhotosRemoved {
+                ids: outcome.removed,
+            },
+        );
+    }
+    if !outcome.moved.is_empty() {
+        send(
+            events,
+            ScanEvent::PhotosUpdated {
+                photos: outcome.moved,
+            },
+        );
+    }
+    if !outcome.returned.is_empty() {
+        if let Ok(counts) = db::sidebar_counts(connection) {
+            let photos = outcome
+                .returned
+                .into_iter()
+                .map(|photo| IndexedPhoto {
+                    photo,
+                    newly_discovered: true,
+                })
+                .collect();
+            send(events, ScanEvent::PhotosIndexed { photos, counts });
+        }
+    }
+    if outcome.folders_removed {
+        send(events, ScanEvent::FoldersRemoved);
+    }
+    if changed {
+        send_library_counts(events, connection);
+    }
+}
+
+/// Whether an imported folder is gone while the storage it was on is still
+/// connected: it was renamed, moved or deleted. Unknown or offline storage
+/// says no.
+fn root_was_deleted(connection: &Connection, folder_id: i64, root: &str) -> bool {
     #[cfg(unix)]
     {
         if root.contains("://")
             || !matches!(fs::metadata(root), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
         {
-            return Ok(false);
+            return false;
         }
-        let connection = db::open_existing(database)?;
-        let Some(folder) = db::folders(&connection)?
-            .into_iter()
-            .find(|folder| folder.path == root)
-        else {
-            return Ok(false);
+        let Ok(Some(saved)) = db::setting(connection, &format!("scan-devices:{folder_id}")) else {
+            return false;
         };
-        let Some(saved) = db::setting(&connection, &format!("scan-devices:{}", folder.id))? else {
-            return Ok(false);
-        };
-        let devices: HashMap<String, ScanStorageIdentity> = serde_json::from_str(&saved)?;
-        if !devices.contains_key(root) {
-            return Ok(false);
-        }
-        verify_scan_devices(&connection, folder.id)?;
-        let ids = connection.prepare(
-            "WITH RECURSIVE descendants(id) AS (
-               SELECT id FROM folders WHERE id = ?1
-               UNION ALL
-               SELECT child.id FROM folders child JOIN descendants ON child.parent_id = descendants.id
-             )
-             SELECT id FROM photos WHERE folder_id IN (SELECT id FROM descendants)"
-        )?.query_map([folder.id], |row| row.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        db::remove_folder(&connection, folder.id)?;
-        send(events, ScanEvent::PhotosRemoved { ids });
-        send(events, ScanEvent::FoldersRemoved);
-        send_library_counts(events, &connection);
-        send(
-            events,
-            ScanEvent::Finished {
-                imported: 0,
-                failed: 0,
-            },
-        );
-        return Ok(true);
+        let recorded = serde_json::from_str::<HashMap<String, ScanStorageIdentity>>(&saved)
+            .is_ok_and(|devices| devices.contains_key(root));
+        recorded && verify_scan_devices(connection, folder_id).is_ok()
     }
     #[cfg(not(unix))]
     {
-        let _ = (root, database, events);
-        Ok(false)
+        let _ = (connection, folder_id, root);
+        false
     }
 }
 
@@ -593,7 +640,14 @@ fn verify_scan_devices(connection: &Connection, folder_id: i64) -> Result<()> {
                 let metadata = loop {
                     match fs::metadata(ancestor) {
                         Ok(metadata) => break metadata,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        // Below a folder without access, the nearest folder
+                        // that can be asked speaks for the storage.
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+                            ) =>
+                        {
                             ancestor = ancestor.parent().context("scan storage is unavailable")?;
                         }
                         Err(error) => return Err(error.into()),
@@ -701,11 +755,18 @@ fn remember_scan_devices(
     connection: &Connection,
     folder_id: i64,
     folders: &[(String, Option<String>)],
+    unread: &[String],
 ) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let mut devices = HashMap::new();
+        // What is known of folders this scan could not read stays known.
+        let mut devices = db::setting(connection, &format!("scan-devices:{folder_id}"))?
+            .and_then(|saved| {
+                serde_json::from_str::<HashMap<String, ScanStorageIdentity>>(&saved).ok()
+            })
+            .unwrap_or_default();
+        devices.retain(|path, _| db::path_is_excluded(path, unread));
         #[cfg(target_os = "linux")]
         let mounts = read_mounts()?;
         for (path, _) in folders {
@@ -728,7 +789,7 @@ fn remember_scan_devices(
             &serde_json::to_string(&devices)?,
         )?;
     }
-    let _ = (connection, folder_id, folders);
+    let _ = (connection, folder_id, folders, unread);
     Ok(())
 }
 
@@ -916,6 +977,7 @@ fn collect_files(
 ) -> Result<(
     Vec<(gio::File, gio::FileInfo, String)>,
     Vec<(String, Option<String>)>,
+    Vec<String>,
 )> {
     collect_files_filtered(root, events, control, &[])
 }
@@ -928,11 +990,13 @@ fn collect_files_filtered(
 ) -> Result<(
     Vec<(gio::File, gio::FileInfo, String)>,
     Vec<(String, Option<String>)>,
+    Vec<String>,
 )> {
     let root_path = crate::source::reference(root);
     let mut pending = vec![(root.clone(), root_path.clone(), None, Vec::<PathBuf>::new())];
     let mut files = Vec::new();
     let mut folders = Vec::new();
+    let mut unread = Vec::new();
     let mut last_reported = 0usize;
     let mut last_report = std::time::Instant::now();
     while let Some((directory, folder_path, parent_path, mut ancestors)) = pending.pop() {
@@ -985,8 +1049,17 @@ fn collect_files_filtered(
         }
         // Follow directory links unless they lead back to an ancestor.
         if let Some(path) = directory.path() {
-            let resolved = std::fs::canonicalize(&path)
-                .with_context(|| format!("could not resolve {}", path.display()))?;
+            let resolved = match std::fs::canonicalize(&path) {
+                Ok(resolved) => resolved,
+                Err(error) if parent_path.is_some() => {
+                    skip_unread(events, &mut unread, folder_path, &error);
+                    continue;
+                }
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("could not resolve {}", path.display()))
+                }
+            };
             if ancestors.contains(&resolved) {
                 continue;
             }
@@ -1001,14 +1074,7 @@ fn collect_files_filtered(
             // One unreadable subfolder (e.g. a root-owned build sandbox)
             // must not abort the whole import; only the root is fatal.
             Err(error) if parent_path.is_some() => {
-                eprintln!("WARNING: skipping unreadable folder {folder_path}: {error}");
-                send(
-                    events,
-                    ScanEvent::Failed {
-                        path: PathBuf::from(&folder_path),
-                        error: format!("Folder could not be read and was skipped: {error}"),
-                    },
-                );
+                skip_unread(events, &mut unread, folder_path, &error);
                 continue;
             }
             Err(error) => {
@@ -1049,6 +1115,16 @@ fn collect_files_filtered(
                         &mut last_report,
                     );
                 }
+                // A folder that lists names but gives no access to what they
+                // are: nothing in it is known to be there, or gone.
+                gio::FileType::Unknown if unread.last() != Some(&folder_path) => {
+                    skip_unread(
+                        events,
+                        &mut unread,
+                        folder_path.clone(),
+                        &"no access to its files",
+                    );
+                }
                 _ => {}
             }
         }
@@ -1056,7 +1132,26 @@ fn collect_files_filtered(
     if files.len() != last_reported {
         send(events, ScanEvent::DiscoveryProgress { found: files.len() });
     }
-    Ok((files, folders))
+    Ok((files, folders, unread))
+}
+
+/// Report a folder the scan could not read, and remember that nothing is
+/// known of what is in it.
+fn skip_unread(
+    events: Option<&Sender<ScanEvent>>,
+    unread: &mut Vec<String>,
+    folder: String,
+    error: &dyn std::fmt::Display,
+) {
+    eprintln!("WARNING: skipping unreadable folder {folder}: {error}");
+    send(
+        events,
+        ScanEvent::Failed {
+            path: PathBuf::from(&folder),
+            error: format!("Folder could not be read and was skipped: {error}"),
+        },
+    );
+    unread.push(folder);
 }
 
 fn raw_jpeg_pair_counts(
@@ -1806,7 +1901,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn refresh_removes_deleted_root_when_saved_storage_is_still_connected() {
+    fn refresh_keeps_an_imported_folder_that_is_gone_from_connected_storage() {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -1839,19 +1934,16 @@ mod tests {
         )
         .unwrap();
         fs::remove_dir_all(&root).unwrap();
-        let (sender, receiver) = std::sync::mpsc::channel();
-        assert!(scan_with_control(
+        let error = scan_with_control(
             root.to_str().unwrap(),
             &database,
-            Some(&sender),
-            &ScanControl::default()
+            None,
+            &ScanControl::default(),
         )
-        .is_ok());
-        assert!(!db::folder_exists(&connection, folder_id).unwrap());
-        assert!(db::photo(&connection, photo_id).unwrap().is_none());
-        assert!(receiver.try_iter().any(
-            |event| matches!(event, ScanEvent::PhotosRemoved { ids } if ids == vec![photo_id])
-        ));
+        .unwrap_err();
+        assert!(error.to_string().contains("renamed, moved or deleted"));
+        assert!(db::folder_exists(&connection, folder_id).unwrap());
+        assert!(!db::photo(&connection, photo_id).unwrap().unwrap().trashed);
         drop(connection);
         fs::remove_dir_all(workspace).unwrap();
     }
@@ -2150,7 +2242,7 @@ mod tests {
         symlink(&root, nested.join("loop")).unwrap();
         symlink(&nested, root.join("alias")).unwrap();
 
-        let (files, folders) =
+        let (files, folders, _) =
             collect_files(&gio::File::for_path(&root), None, &ScanControl::default()).unwrap();
         assert_eq!(files.len(), 2);
         assert!(folders.iter().any(|(path, _)| path.ends_with("alias")));
@@ -2173,7 +2265,7 @@ mod tests {
         let photo = nested.join("photo.jpg");
         fs::write(&photo, []).unwrap();
 
-        let (files, folders) =
+        let (files, folders, _) =
             collect_files(&gio::File::for_path(&root), None, &ScanControl::default()).unwrap();
         assert!(files
             .iter()
@@ -2211,7 +2303,8 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         drop(sender);
 
-        let (files, folders) = result.unwrap();
+        let (files, folders, unread) = result.unwrap();
+        assert_eq!(unread, [locked.to_str().unwrap()]);
         assert_eq!(files.len(), 1);
         assert!(!folders.iter().any(|(path, _)| path.ends_with("locked")));
         // The skipped folder appears in the import log.
@@ -2237,7 +2330,7 @@ mod tests {
         }
         let (sender, receiver) = std::sync::mpsc::channel();
 
-        let (files, _) = collect_files(
+        let (files, _, _) = collect_files(
             &gio::File::for_path(&root),
             Some(&sender),
             &ScanControl::default(),

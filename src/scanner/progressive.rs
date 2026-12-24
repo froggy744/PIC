@@ -422,6 +422,7 @@ fn run_with_source(
         return Ok(0);
     }
     let folder_id = db::insert_folder(&connection, root)?;
+    let newest_before = super::missing_photos::newest_photo(&connection)?;
     let job = db::start_network_job(&connection, root, resume)?;
     let available = source.available(root);
     if control.is_cancelled() {
@@ -773,7 +774,8 @@ fn run_with_source(
         return Ok(imported);
     }
     if !incomplete && available && !suspended && !job.recovered {
-        reconcile(&connection, root, folder_id, events, control)?;
+        let settled = reconcile(&connection, root, folder_id, newest_before, events, control)?;
+        failed += usize::from(!settled);
     }
     connection.execute(
         "UPDATE network_import_jobs SET status=?2 WHERE root=?1 AND status!='paused'",
@@ -912,59 +914,54 @@ fn flush(
     Ok(())
 }
 
+/// Settle what a complete listing did not find. Returns false when the share
+/// listed none of its photos, which is reported and changes nothing.
 fn reconcile(
     connection: &Connection,
     root: &str,
     folder_id: i64,
+    newest_before: i64,
     events: Option<&mpsc::Sender<ScanEvent>>,
     control: &ScanControl,
-) -> Result<()> {
+) -> Result<bool> {
     // Seen paths live in SQLite rather than retaining the full tree in Rust.
-    // Bounded deletes keep normal editing writes responsive.
-    loop {
-        if control.is_cancelled() {
-            return Ok(());
-        }
-        let ids=connection.prepare("WITH RECURSIVE descendants(id) AS (
-            SELECT ?1 UNION ALL SELECT f.id FROM folders f JOIN descendants d ON f.parent_id=d.id)
-            SELECT p.id FROM photos p WHERE p.folder_id IN descendants
-            AND NOT EXISTS(SELECT 1 FROM network_import_seen s WHERE s.root=?2 AND s.path=p.path AND s.kind='photo') LIMIT 128")?
-            .query_map(params![folder_id,root],|row|row.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        if ids.is_empty() {
-            break;
-        }
-        let transaction = connection.unchecked_transaction()?;
-        for id in &ids {
-            transaction.execute("DELETE FROM photos WHERE id=?1", [id])?;
-        }
-        transaction.commit()?;
-        send(events, ScanEvent::PhotosRemoved { ids });
+    let listed = |path: &str, kind: &str| -> Result<bool> {
+        Ok(connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM network_import_seen
+                 WHERE root = ?1 AND path = ?2 AND kind = ?3)",
+            )?
+            .query_row(params![root, path, kind], |row| row.get(0))?)
+    };
+    let outcome = super::missing_photos::reconcile(
+        connection,
+        &super::missing_photos::Listing {
+            root_id: folder_id,
+            newest_before,
+            photo_listed: &|path| listed(path, "photo"),
+            folder_listed: &|path| listed(path, "folder"),
+            // The catalogue has a row for every listed photo by now.
+            new_files: Vec::new(),
+            unread: &[],
+            storage_proven: false,
+        },
+        control,
+    )?;
+    if outcome.listed_nothing {
+        send(
+            events,
+            ScanEvent::Failed {
+                path: PathBuf::from(root),
+                error: "The network share answered but listed no photos, so PIC kept the ones it knows. If the share really is empty, remove the folder from the library".into(),
+            },
+        );
+        return Ok(false);
     }
-    let mut removed_folders = false;
-    loop {
-        if control.is_cancelled() {
-            return Ok(());
-        }
-        let ids=connection.prepare("WITH RECURSIVE descendants(id) AS (
-            SELECT ?1 UNION ALL SELECT f.id FROM folders f JOIN descendants d ON f.parent_id=d.id)
-            SELECT f.id FROM folders f WHERE f.id IN descendants AND f.id!=?1
-            AND NOT EXISTS(SELECT 1 FROM folders child WHERE child.parent_id=f.id)
-            AND NOT EXISTS(SELECT 1 FROM network_import_seen s WHERE s.root=?2 AND s.path=f.path AND s.kind='folder') LIMIT 128")?
-            .query_map(params![folder_id,root],|row|row.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        if ids.is_empty() {
-            break;
-        }
-        let transaction = connection.unchecked_transaction()?;
-        for id in ids {
-            transaction.execute("DELETE FROM folders WHERE id=?1", [id])?;
-        }
-        transaction.commit()?;
-        removed_folders = true;
+    super::send_missing_photos(events, connection, outcome);
+    if !control.is_cancelled() {
+        super::missing_photos::remember_finished(connection, folder_id)?;
     }
-    if removed_folders {
-        send(events, ScanEvent::FoldersRemoved);
-    }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

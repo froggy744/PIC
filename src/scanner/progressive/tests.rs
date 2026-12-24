@@ -541,3 +541,67 @@ fn stop_during_metadata_does_not_start_another_network_probe_or_thumbnail() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn a_share_that_lists_nothing_keeps_its_photos_and_edits() {
+    let fixture = Fixture::new();
+    let connection = db::open_existing(&fixture.0).unwrap();
+    let root = "nfs://nas/photos";
+    db::mark_import_root(&connection, root).unwrap();
+    let refresh = |records| {
+        let (sender, receiver) = mpsc::channel();
+        run_with_source(
+            root,
+            &fixture.0,
+            Some(&sender),
+            &ScanControl::default(),
+            false,
+            source(records, None, false),
+        )
+        .unwrap();
+        drop(sender);
+        receiver
+            .iter()
+            .any(|event| matches!(event, ScanEvent::Failed { path, .. } if path == Path::new(root)))
+    };
+    refresh(vec![photo_record("nfs://nas/photos/a.jpg")]);
+    let id = db::photos(&connection, None, false, None).unwrap()[0].id;
+    db::set_edit_recipe(&connection, id, r#"{"exposure":0.5}"#).unwrap();
+
+    let reported = refresh(vec![]);
+
+    let photos = db::photos(&connection, None, false, None).unwrap();
+    assert_eq!(photos.len(), 1);
+    assert_eq!(photos[0].edit_recipe, r#"{"exposure":0.5}"#);
+    assert!(reported, "the scan says the share listed nothing");
+}
+
+#[test]
+fn photos_renamed_on_a_share_keep_their_edits() {
+    let fixture = Fixture::new();
+    let connection = db::open_existing(&fixture.0).unwrap();
+    let root = "nfs://nas/photos";
+    db::mark_import_root(&connection, root).unwrap();
+    let refresh = |records| {
+        run_with_source(
+            root,
+            &fixture.0,
+            None,
+            &ScanControl::default(),
+            false,
+            source(records, None, false),
+        )
+        .unwrap();
+    };
+    refresh(vec![photo_record("nfs://nas/photos/a.jpg")]);
+    let id = db::photos(&connection, None, false, None).unwrap()[0].id;
+    db::set_edit_recipe(&connection, id, r#"{"exposure":0.5}"#).unwrap();
+
+    refresh(vec![photo_record("nfs://nas/photos/b.jpg")]);
+
+    let photos = db::photos(&connection, None, false, None).unwrap();
+    assert_eq!(photos.len(), 1);
+    assert_eq!(photos[0].id, id);
+    assert_eq!(photos[0].path, "nfs://nas/photos/b.jpg");
+    assert_eq!(photos[0].edit_recipe, r#"{"exposure":0.5}"#);
+}

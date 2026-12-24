@@ -189,6 +189,11 @@ The minimum glibc version and the host libraries are read from the AppImage.
 If it needs a host library the script does not know, the script stops; add the
 Debian and Arch package names to `HOST_LIBRARIES` in the script.
 
+Libraries that are opened only at run time (libGL, libEGL, libGLESv2,
+libfontconfig) cannot be found that way and are listed in the script by hand,
+as is `gsettings-desktop-schemas`, which GTK needs for the text size on
+Wayland.
+
 The script also stops if the AppImage needs a glibc newer than 2.39, the
 Ubuntu 24.04 ceiling the GitHub build enforces; an AppImage built on Fedora
 does. Pass `--allow-new-glibc` to package it anyway for a local test, but do

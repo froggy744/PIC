@@ -117,6 +117,7 @@ libmount.so.1 libmount1 util-linux-libs
 libdrm.so.2 libdrm2 libdrm
 libEGL.so.1 libegl1 libglvnd
 libGL.so.1 libgl1 libglvnd
+libGLESv2.so.2 libgles2 libglvnd
 libGLX.so.0 libglx0 libglvnd
 libgbm.so.1 libgbm1 mesa
 libfontconfig.so.1 libfontconfig1 fontconfig
@@ -138,10 +139,11 @@ libasound.so.2 libasound2t64 alsa-lib
 mapfile -d '' elf_files < <(find "$APPDIR/usr" -type f -print0)
 dynamic="$(readelf -dW "${elf_files[@]}" 2>/dev/null || true)"
 bundled="$(find "$APPDIR/usr/lib" -printf '%f\n')"
-# libGL and libfontconfig are opened at run time and never appear as NEEDED.
+# These are opened at run time and never appear as NEEDED. With libEGL but
+# without libGLESv2, PIC stops at startup.
 needed="$(
     { sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' <<<"$dynamic"
-      printf '%s\n' libGL.so.1 libfontconfig.so.1; } | sort -u |
+      printf '%s\n' libGL.so.1 libEGL.so.1 libGLESv2.so.2 libfontconfig.so.1; } | sort -u |
         grep -vxFf <(printf '%s\n' "$bundled")
 )"
 glibc="$({ readelf -VW "${elf_files[@]}" 2>/dev/null || true; } | grep -oE 'GLIBC_[0-9]+\.[0-9]+' |
@@ -155,10 +157,12 @@ built by GitHub, or pass --allow-new-glibc for a local test package."
     printf 'WARNING: packages need glibc %s; for local tests only, do not publish.\n' "$glibc" >&2
 fi
 
-deb=("libc6 (>= $glibc)" shared-mime-info hicolor-icon-theme)
-rpm=("glibc >= $glibc" shared-mime-info hicolor-icon-theme)
+# Without the desktop schemas GTK has no text DPI on Wayland and libadwaita's
+# sidebar widths become 0.
+deb=("libc6 (>= $glibc)" shared-mime-info hicolor-icon-theme gsettings-desktop-schemas)
+rpm=("glibc >= $glibc" shared-mime-info hicolor-icon-theme gsettings-desktop-schemas)
 # Arch's fontconfig installs no font; without one PIC falls back to Scrapbook's.
-arch=("glibc>=$glibc" shared-mime-info hicolor-icon-theme ttf-font)
+arch=("glibc>=$glibc" shared-mime-info hicolor-icon-theme gsettings-desktop-schemas ttf-font)
 while read -r soname; do
     entry="$(awk -v name="$soname" '$1 == name { print $2, $3 }' <<<"$HOST_LIBRARIES")"
     # An unlisted library must not silently become a missing dependency.

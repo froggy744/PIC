@@ -541,7 +541,7 @@ fn root_was_deleted(connection: &Connection, folder_id: i64, root: &str) -> bool
         {
             return false;
         }
-        let Ok(Some(saved)) = db::setting(connection, &format!("scan-devices:{folder_id}")) else {
+        let Ok(Some(saved)) = db::scan_memory::storage(connection, folder_id) else {
             return false;
         };
         let recorded = serde_json::from_str::<HashMap<String, ScanStorageIdentity>>(&saved)
@@ -567,8 +567,7 @@ fn verify_scan_devices(connection: &Connection, folder_id: i64) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let key = format!("scan-devices:{folder_id}");
-        if let Some(saved) = db::setting(connection, &key)? {
+        if let Some(saved) = db::scan_memory::storage(connection, folder_id)? {
             let mut devices: HashMap<String, ScanStorageIdentity> = serde_json::from_str(&saved)?;
             #[cfg(target_os = "linux")]
             let mounts = read_mounts()?;
@@ -659,7 +658,11 @@ fn verify_scan_devices(connection: &Connection, folder_id: i64) -> Result<()> {
                 "SCAN: storage for {} folder(s) changed and still holds the library's photos; recorded the new storage",
                 accepted.len()
             );
-            db::set_setting(connection, &key, &serde_json::to_string(&devices)?)?;
+            db::scan_memory::remember_storage(
+                connection,
+                folder_id,
+                &serde_json::to_string(&devices)?,
+            )?;
         }
     }
     let _ = (connection, folder_id);
@@ -699,7 +702,7 @@ fn remember_scan_devices(
     {
         use std::os::unix::fs::MetadataExt;
         // What is known of folders this scan could not read stays known.
-        let mut devices = db::setting(connection, &format!("scan-devices:{folder_id}"))?
+        let mut devices = db::scan_memory::storage(connection, folder_id)?
             .and_then(|saved| {
                 serde_json::from_str::<HashMap<String, ScanStorageIdentity>>(&saved).ok()
             })
@@ -721,9 +724,9 @@ fn remember_scan_devices(
                 devices.insert(path.clone(), identity);
             }
         }
-        db::set_setting(
+        db::scan_memory::remember_storage(
             connection,
-            &format!("scan-devices:{folder_id}"),
+            folder_id,
             &serde_json::to_string(&devices)?,
         )?;
     }
@@ -1435,7 +1438,7 @@ mod tests {
 
         // Without a saved storage identity, an unavailable root is ambiguous.
         connection
-            .execute("DELETE FROM settings WHERE key LIKE 'scan-devices:%'", [])
+            .execute("DELETE FROM folder_scan_memory", [])
             .unwrap();
         fs::remove_dir_all(&root).unwrap();
         assert!(scan_with_control(root_path, &database, None, &ScanControl::default()).is_err());
@@ -1571,9 +1574,9 @@ mod tests {
             root_path.to_string(),
             fs::metadata(&root).unwrap().dev().wrapping_add(1),
         )]);
-        db::set_setting(
+        db::scan_memory::remember_storage(
             &connection,
-            &format!("scan-devices:{root_id}"),
+            root_id,
             &serde_json::to_string(&devices).unwrap(),
         )
         .unwrap();
@@ -1628,9 +1631,9 @@ mod tests {
                 mount: mount.clone(),
             },
         )]);
-        db::set_setting(
+        db::scan_memory::remember_storage(
             &connection,
-            &format!("scan-devices:{folder_id}"),
+            folder_id,
             &serde_json::to_string(&identity).unwrap(),
         )
         .unwrap();
@@ -1642,13 +1645,51 @@ mod tests {
                 mount: format!("{mount}-other"),
             },
         )]);
-        db::set_setting(
+        db::scan_memory::remember_storage(
             &connection,
-            &format!("scan-devices:{folder_id}"),
+            folder_id,
             &serde_json::to_string(&wrong_mount).unwrap(),
         )
         .unwrap();
         assert!(verify_scan_devices(&connection, folder_id).is_err());
+        drop(connection);
+        fs::remove_dir_all(workspace).unwrap();
+    }
+
+    /// Folder ids start again after Clear all: a new folder must not inherit
+    /// what a scan remembered about an old folder's drive.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn clear_all_forgets_what_scans_remembered_about_folders() {
+        let workspace =
+            std::env::temp_dir().join(format!("pic-scan-memory-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&workspace);
+        let folder = workspace.join("photos");
+        fs::create_dir_all(&folder).unwrap();
+        let database = workspace.join("library.db");
+        let connection = db::open(&database).unwrap();
+        // A folder on a drive that is not connected now.
+        let drive = workspace.join("drive").to_str().unwrap().to_string();
+        let old = db::insert_folder(&connection, &drive).unwrap();
+        let devices = HashMap::from([(
+            drive,
+            ScanStorageIdentity::Mount {
+                device: 56,
+                mount: "ext4|uuid:elsewhere|/|/media/drive".to_owned(),
+            },
+        )]);
+        db::scan_memory::remember_storage(
+            &connection,
+            old,
+            &serde_json::to_string(&devices).unwrap(),
+        )
+        .unwrap();
+
+        db::clear_all(&connection).unwrap();
+        let root = folder.to_str().unwrap();
+        assert!(db::insert_folder(&connection, root).unwrap() <= old);
+        scan_with_control(root, &database, None, &ScanControl::default()).unwrap();
+
         drop(connection);
         fs::remove_dir_all(workspace).unwrap();
     }
@@ -1682,13 +1723,17 @@ mod tests {
             device: 56,
             mount: "btrfs|uuid:elsewhere|/home01|/home".to_owned(),
         };
-        let key = format!("scan-devices:{folder_id}");
         let record_elsewhere = || {
             let devices = HashMap::from([
                 (root.clone(), elsewhere.clone()),
                 (sub.clone(), elsewhere.clone()),
             ]);
-            db::set_setting(&connection, &key, &serde_json::to_string(&devices).unwrap()).unwrap();
+            db::scan_memory::remember_storage(
+                &connection,
+                folder_id,
+                &serde_json::to_string(&devices).unwrap(),
+            )
+            .unwrap();
         };
 
         // An empty mount point: none of the library's photos are there.
@@ -1698,7 +1743,9 @@ mod tests {
             error.to_string().contains("is the drive mounted"),
             "{error:#}"
         );
-        let saved = db::setting(&connection, &key).unwrap().unwrap();
+        let saved = db::scan_memory::storage(&connection, folder_id)
+            .unwrap()
+            .unwrap();
         let unchanged: HashMap<String, ScanStorageIdentity> = serde_json::from_str(&saved).unwrap();
         assert!(unchanged.values().all(|identity| identity == &elsewhere));
 
@@ -1706,7 +1753,9 @@ mod tests {
         // every path on the old one, and later checks pass without photos.
         fs::write(&photo, b"jpeg").unwrap();
         verify_scan_devices(&connection, folder_id).unwrap();
-        let saved = db::setting(&connection, &key).unwrap().unwrap();
+        let saved = db::scan_memory::storage(&connection, folder_id)
+            .unwrap()
+            .unwrap();
         let recorded: HashMap<String, ScanStorageIdentity> = serde_json::from_str(&saved).unwrap();
         assert_eq!(recorded.len(), 2);
         assert!(recorded.values().all(|identity| identity != &elsewhere));

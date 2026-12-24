@@ -51,6 +51,11 @@ CREATE TABLE IF NOT EXISTS folders (
   watched BOOLEAN NOT NULL DEFAULT 0,
   raw_jpeg_pair_count INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS folder_scan_memory (
+  folder_id INTEGER PRIMARY KEY REFERENCES folders(id) ON DELETE CASCADE,
+  storage TEXT,
+  newest_photo INTEGER
+);
 CREATE TABLE IF NOT EXISTS albums (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -410,3 +415,4 @@ pub use library_arrival::LibraryArrival;
 pub mod library_stats;
 pub mod metadata;
 pub mod metadata_csv;
+pub mod scan_memory;

@@ -23,6 +23,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     migrate_activity_failure_schema(&connection)?;
     metadata::seed_existing(&connection)?;
     migrate_folder_schema(&connection)?;
+    scan_memory::migrate(&connection)?;
     migrate_album_schema(&connection)?;
     migrate_stored_paths(&connection)?;
     Ok(connection)

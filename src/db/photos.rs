@@ -569,19 +569,6 @@ pub fn folder_availability_by_id(
 pub fn remove_folder(connection: &Connection, folder_id: i64) -> Result<()> {
     let transaction = write(connection)?;
     transaction.execute(
-        "DELETE FROM settings WHERE key IN (
-           WITH RECURSIVE descendants(id) AS (
-             SELECT id FROM folders WHERE id = ?1
-             UNION ALL
-             SELECT child.id FROM folders child
-             JOIN descendants ON child.parent_id = descendants.id
-           )
-           SELECT 'scan-devices:' || id FROM descendants
-           UNION ALL SELECT 'scan-newest-photo:' || id FROM descendants
-         )",
-        [folder_id],
-    )?;
-    transaction.execute(
         "DELETE FROM photos
          WHERE folder_id IN (
            WITH RECURSIVE descendants(id) AS (
@@ -611,13 +598,8 @@ pub fn remove_folder(connection: &Connection, folder_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Remove one folder's row and what its scans remembered. The folder must
-/// have no photos or subfolders left.
+/// Remove one folder's row. The folder must have no photos or subfolders left.
 pub fn forget_folder(connection: &Connection, folder_id: i64) -> Result<()> {
-    connection.execute(
-        "DELETE FROM settings WHERE key IN ('scan-devices:' || ?1, 'scan-newest-photo:' || ?1)",
-        [folder_id],
-    )?;
     connection.execute("DELETE FROM folders WHERE id = ?1", [folder_id])?;
     Ok(())
 }

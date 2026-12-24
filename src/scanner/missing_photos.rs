@@ -108,18 +108,10 @@ pub(super) fn newest_photo(connection: &Connection) -> Result<i64> {
     )
 }
 
-fn finished_key(root_id: i64) -> String {
-    format!("scan-newest-photo:{root_id}")
-}
-
 /// Note that everything under the root has been accounted for: a photo added
 /// after this can be where one of the root's photos moved to.
 pub(super) fn remember_finished(connection: &Connection, root_id: i64) -> Result<()> {
-    db::set_setting(
-        connection,
-        &finished_key(root_id),
-        &newest_photo(connection)?.to_string(),
-    )
+    db::scan_memory::remember_newest_photo(connection, root_id, newest_photo(connection)?)
 }
 
 pub(super) fn reconcile(
@@ -202,7 +194,7 @@ fn gone_elsewhere(connection: &Connection, root_id: i64) -> Result<Vec<Gone>> {
     let roots = connection
         .prepare(
             "SELECT id, path FROM folders WHERE id <> ?1
-             AND EXISTS(SELECT 1 FROM settings WHERE key = 'scan-devices:' || folders.id)",
+             AND id IN (SELECT folder_id FROM folder_scan_memory WHERE storage IS NOT NULL)",
         )?
         .query_map([root_id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
@@ -256,8 +248,7 @@ fn follow_moves(
     }
     // A photo of this root can have moved to anything added since the root was
     // last scanned; one found missing earlier only to what this scan found.
-    let since_finished = db::setting(connection, &finished_key(listing.root_id))?
-        .and_then(|value| value.parse().ok())
+    let since_finished = db::scan_memory::newest_photo(connection, listing.root_id)?
         .unwrap_or(listing.newest_before)
         .min(listing.newest_before);
     let gone_ids = gone.iter().map(|photo| photo.id).collect::<HashSet<_>>();

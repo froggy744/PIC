@@ -105,8 +105,9 @@ fn narrowed(kind: ChangeKind, view: &ChangeView) -> bool {
         || (matches!(kind, ChangeKind::Recipes { .. })
             && (view.sidebar == SidebarFilter::History
                 || photo_sort::reorders(view.sort, Reorder::Edited)))
-        || (kind == ChangeKind::Renamed
-            && (view.search_active || photo_sort::reorders(view.sort, Reorder::Renamed)))
+        // A search matches file names and tags.
+        || (matches!(kind, ChangeKind::Renamed | ChangeKind::Tagged) && view.search_active)
+        || (kind == ChangeKind::Renamed && photo_sort::reorders(view.sort, Reorder::Renamed))
 }
 
 pub(super) fn plan(kind: ChangeKind, view: &ChangeView) -> FanOut {
@@ -301,7 +302,7 @@ mod tests {
                     search_active: true,
                     ..plain
                 },
-                KeepPhotos,
+                Rebuild,
             ),
         ] {
             assert_eq!(

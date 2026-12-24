@@ -35,7 +35,7 @@ PIC is Linux-focused; Windows builds are experimental and are not a supported V1
 ## A photo library made for browsing
 
 - **Browse** — Grid, Photo Wall, Masonry and Honeycomb layouts, Focus mode for culling, plus a fullscreen viewer with zoom and navigation.
-- **Organise** — Albums and rule-based Smart Albums, favourites, star ratings, tags, metadata filters, search by name, date or album, sorting, and multiple libraries with one-click switching.
+- **Organise** — Albums and rule-based Smart Albums, favourites, star ratings, tags, metadata filters, search by name, date, album or tag, sorting, and multiple libraries with one-click switching.
 - **Edit** — Exposure and colour adjustments, filters, crop and straighten, and layers of drawings, text and overlays. Recipes keep edits non-destructive; export makes a separate file.
 - **Create** — Grid, Mosaic and Smart AI collages, screensavers, printing and export.
 - **Make it yours** — Appearance themes, album covers, Bookshelf and Cover Flow layouts. The screensaver also offers a photo Cover Flow.

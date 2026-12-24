@@ -504,7 +504,8 @@ mod tests {
              INSERT INTO albums(id,name) VALUES (1,'Trip');
              INSERT INTO album_photos(album_id,photo_id) VALUES (1,1),(1,2);
              INSERT INTO editing_events(id,action,edited_at) VALUES (1,'Edit',10);
-             INSERT INTO recently_edited(photo_id,edited_at,event_id) VALUES (4,10,1);",
+             INSERT INTO recently_edited(photo_id,edited_at,event_id) VALUES (4,10,1);
+             INSERT INTO scrapbook_details(photo_id,tags) VALUES (3,'[\"Beach day\",\"Family\"]');",
         )
         .unwrap();
         c
@@ -559,6 +560,9 @@ mod tests {
             // A search matches album names too, as the grid always did.
             (search(AllPhotos, "trip", All), vec![1, 2]),
             (search(Album(1), "two", All), vec![2]),
+            // And tags, in part and in any case, but not across two tags.
+            (search(AllPhotos, "beach", All), vec![3]),
+            (search(AllPhotos, "day\",\"fam", All), vec![]),
         ] {
             assert_eq!(members(&c, &scope), expected, "{scope:?}");
         }

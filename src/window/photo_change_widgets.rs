@@ -35,8 +35,8 @@ pub(super) enum PhotoChange<'a> {
     Rotated(&'a PhotoObject),
     /// The file and its path were renamed.
     Renamed(&'a PhotoObject),
-    /// A tag was added to or removed from this photo.
-    Tagged(i64),
+    /// A tag was added to or removed from these photos.
+    Tagged(&'a [i64]),
     /// Moved to the system Trash.
     Trashed(&'a [i64]),
     /// The scanner re-read these photos.
@@ -66,8 +66,7 @@ impl PhotoChange<'_> {
             Self::Marks { plan, .. } => plan.ids.clone(),
             Self::Recipes { updates, .. } => updates.iter().map(|(id, _)| *id).collect(),
             Self::Rotated(photo) | Self::Renamed(photo) => vec![photo.id()],
-            Self::Tagged(id) => vec![*id],
-            Self::Trashed(ids) | Self::Removed(ids) => ids.to_vec(),
+            Self::Tagged(ids) | Self::Trashed(ids) | Self::Removed(ids) => ids.to_vec(),
             Self::Indexed(records) => records.iter().map(|record| record.id).collect(),
         }
     }
@@ -485,7 +484,7 @@ mod tests {
         };
 
         db::scrapbook_remove_tag(&connection.borrow(), 1, "Trip").unwrap();
-        photo_changed(&context, PhotoChange::Tagged(1));
+        photo_changed(&context, PhotoChange::Tagged(&[1]));
         settle(|| !gallery.contains_photo(1) && gallery.contains_photo(2));
 
         assert!(

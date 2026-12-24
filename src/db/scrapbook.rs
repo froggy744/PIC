@@ -49,6 +49,20 @@ pub fn scrapbook_add_tag(connection: &Connection, photo_id: i64, new_tag: &str) 
     Ok(())
 }
 
+/// Add one tag to every photo in one transaction: all of them or none.
+pub fn scrapbook_add_tag_to_photos(
+    connection: &Connection,
+    photo_ids: &[i64],
+    new_tag: &str,
+) -> Result<()> {
+    let transaction = connection.unchecked_transaction()?;
+    for photo_id in photo_ids {
+        scrapbook_add_tag(&transaction, *photo_id, new_tag)?;
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
 pub fn scrapbook_remove_tag(connection: &Connection, photo_id: i64, tag: &str) -> Result<()> {
     let (mut tags, _) = scrapbook_details(connection, photo_id)?;
     tags.retain(|old| old != tag);
@@ -92,6 +106,14 @@ mod scrapbook_detail_tests {
         assert_eq!(scrapbook_details(&connection, 1).unwrap(),
             (vec!["Family".to_string(), "Holiday".to_string()], "Beach day".to_string()));
         scrapbook_remove_tag(&connection, 1, "Family").unwrap();
+        assert_eq!(scrapbook_details(&connection, 1).unwrap().0, vec!["Holiday".to_string()]);
+        connection.execute("INSERT INTO photos(id,path) VALUES (2,'/two.jpg')", []).unwrap();
+        scrapbook_add_tag_to_photos(&connection, &[1, 2], "holiday").unwrap();
+        assert_eq!(scrapbook_details(&connection, 1).unwrap().0, vec!["Holiday".to_string()]);
+        assert_eq!(scrapbook_details(&connection, 2).unwrap().0, vec!["holiday".to_string()]);
+        // Photo 99 is not in the library: photo 1 must not keep the tag either.
+        connection.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        assert!(scrapbook_add_tag_to_photos(&connection, &[1, 99], "Beach").is_err());
         assert_eq!(scrapbook_details(&connection, 1).unwrap().0, vec!["Holiday".to_string()]);
         connection.execute("DELETE FROM photos WHERE id=1", []).unwrap();
         assert!(connection.query_row(

@@ -819,8 +819,8 @@ fn search_like_pattern(value: &str) -> String {
 
 /// SQL condition for the free-text search bound at `?{param}` (NULL = no
 /// search). A photo matches on its path, its capture date (the date part
-/// only, so `2023-05` finds May 2023 without hitting clock times), or the
-/// name of any album it belongs to. `?{date_param}` carries the query read
+/// only, so `2023-05` finds May 2023 without hitting clock times), the name
+/// of any album it belongs to, or any of its tags. `?{date_param}` carries the query read
 /// as a written date (`search_date_pattern`), or NULL when it is not one.
 fn search_text_predicate(param: usize, date_param: usize) -> String {
     format!(
@@ -833,6 +833,13 @@ fn search_text_predicate(param: usize, date_param: usize) -> String {
             JOIN albums search_album ON search_album.id = search_ap.album_id
             WHERE search_ap.photo_id = p.id
               AND search_album.name LIKE ?{param} ESCAPE '\\'
+          )
+          OR EXISTS (
+            SELECT 1 FROM scrapbook_details search_sd
+            JOIN json_each(CASE WHEN json_valid(search_sd.tags)
+                           THEN search_sd.tags ELSE '[]' END) search_tag
+            WHERE search_sd.photo_id = p.id
+              AND search_tag.value LIKE ?{param} ESCAPE '\\'
           ))"
     )
 }

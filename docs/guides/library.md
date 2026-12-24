@@ -76,11 +76,12 @@ For an event with thousands of photos, add a **Time blocks** condition to a new 
 - The photo menu keeps its album items together: **Add to Album**, **Set as Album Cover** and **Remove from Album** (inside an album), and **In Albums**.
 - **In Albums** in the photo menu lists the albums and Smart Albums the photo is in; choose one to open it.
 - **Add to Album** is the same list everywhere (InfoBar, photo menu, Properties) and offers manual albums only. **New Album…** at its end creates one with the photo in it.
+- **Add Tag…** in the photo menu adds one tag to every selected photo.
 - In **Properties → Tags & albums**, the photo's tags and albums are listed under each other. Click an album to open it. The small × removes a tag, or takes the photo out of a manual album. **Add tag** and **Add to album** sit below.
 
 ## Search and return to a folder
 
-Search matches photo and folder names and, since v1.0.5, capture dates ("May 2023", "14 May 2023", "14/05/2023") and album names. Matching albums appear in the suggestions and open the album. Choose a folder suggestion with the keyboard and press Enter to navigate there; Esc clears search. **Open in Folder** on a photo returns to its folder section. Closing the viewer restores the photo selection and browsing position.
+Search matches photo and folder names and, since v1.0.5, capture dates ("May 2023", "14 May 2023", "14/05/2023"), album names and tags. Matching albums appear in the suggestions and open the album. Choose a folder suggestion with the keyboard and press Enter to navigate there; Esc clears search. **Open in Folder** on a photo returns to its folder section. Closing the viewer restores the photo selection and browsing position.
 
 History shows recently edited photos and recorded operations, including saved edits and collage work. It is distinct from Recently Added, which reflects catalogue additions. Since v1.0.7, the switch at the top shows **All**, **Collages** or **Photos**, each with its count.
 

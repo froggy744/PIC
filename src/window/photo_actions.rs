@@ -600,6 +600,17 @@ fn show_photo_context_menu(
         );
     });
 
+    let add_tag = add_action("Add Tag…");
+    {
+        let context = context.clone();
+        let ids = selection_ids.clone();
+        let dismiss = dismiss_menu.clone();
+        add_tag.connect_clicked(move |_| {
+            dismiss();
+            show_add_tag_dialog(&context, ids.clone(), || {});
+        });
+    }
+
     // The Album section: every album item together. Inside an album, its
     // cover and (manual albums) Remove from Album follow Add to Album.
     if let (true, sidebar::SidebarFilter::Album(album_id)) =
@@ -1194,6 +1205,8 @@ fn show_photo_context_menu(
 
     let allowed = [
         (Some(&add_to_album), can.albums),
+        // Tags are stored against the catalogue row.
+        (Some(&add_tag), can.albums),
         // Versions are looked up from the photo's own catalogue row.
         (Some(&find_similar), can.albums),
         // The hero needs a catalogue photo of this library.
@@ -2911,7 +2924,7 @@ fn populate_properties_tags(tag_rows: &gtk::Box, context: &PhotoActionContext, p
                 if let Some(rows) = rows.upgrade() {
                     populate_properties_tags(&rows, &context, photo_id);
                 }
-                photo_changed(&context, PhotoChange::Tagged(photo_id));
+                photo_changed(&context, PhotoChange::Tagged(&[photo_id]));
             }
         });
         tag_rows.append(&properties_item(
@@ -2929,59 +2942,93 @@ fn properties_add_tag_button(
     photo_id: i64,
 ) -> gtk::Button {
     let add_tag = properties_action_button("list-add-symbolic", "Add tag");
-    {
-        let context = context.clone();
-        let rows_for_dialog = tag_rows.downgrade();
-        add_tag.connect_clicked(move |_| {
-            let dialog = adw::AlertDialog::new(Some("Add a photo tag"), Some("Keep your scrapbook organised with short tags."));
-            let entry = gtk::Entry::new();
-            entry.set_placeholder_text(Some("e.g. Family, Holiday, Project"));
-            entry.set_max_length(40);
-            let selector = gtk::Box::new(gtk::Orientation::Vertical, 7);
-            let existing = db::scrapbook_existing_tags(&context.connection.borrow())
-                .unwrap_or_default();
-            if !existing.is_empty() {
-                let mut labels = vec!["Choose an existing tag…".to_string()];
-                labels.extend(existing);
-                let names: Vec<&str> = labels.iter().map(String::as_str).collect();
-                let dropdown = gtk::DropDown::from_strings(&names);
-                dropdown.set_tooltip_text(Some("Choose an existing tag"));
-                let entry_for_dropdown = entry.clone();
-                dropdown.connect_selected_notify(move |dropdown| {
-                    let index = dropdown.selected() as usize;
-                    if let Some(name) = labels.get(index).filter(|_| index > 0) {
-                        entry_for_dropdown.set_text(name);
-                    }
-                });
-                selector.append(&dropdown);
+    let context = context.clone();
+    let rows = tag_rows.downgrade();
+    add_tag.connect_clicked(move |_| {
+        let refresh_context = context.clone();
+        let rows = rows.clone();
+        show_add_tag_dialog(&context, vec![photo_id], move || {
+            if let Some(rows) = rows.upgrade() {
+                populate_properties_tags(&rows, &refresh_context, photo_id);
             }
-            selector.append(&entry);
-            dialog.set_extra_child(Some(&selector));
-            dialog.add_response("cancel", "Cancel");
-            dialog.add_response("add", "Add tag");
-            dialog.set_response_appearance("add", adw::ResponseAppearance::Suggested);
-            let connection = context.connection.clone();
-            let context_for_response = context.clone();
-            let rows_for_response = rows_for_dialog.clone();
-            dialog.connect_response(None, move |_, response| {
-                if response == "add" {
-                    if let Err(error) = db::scrapbook_add_tag(
-                        &connection.borrow(), photo_id, entry.text().as_str()
-                    ) {
-                        eprintln!("PIC Scrapbook: could not add tag: {error:#}");
-                    } else {
-                        if let Some(rows) = rows_for_response.upgrade() {
-                            populate_properties_tags(&rows, &context_for_response, photo_id);
-                        }
-                        photo_changed(&context_for_response, PhotoChange::Tagged(photo_id));
-                    }
-                }
-            });
-            let window = context.window.upgrade();
-            dialog.present(window.as_ref());
         });
-    }
+    });
     add_tag
+}
+
+/// The one Add tag dialog, for Properties (one photo) and the photo menu
+/// (the selection). `on_added` runs after the tag is saved, before the
+/// photo change is reported.
+fn show_add_tag_dialog(
+    context: &PhotoActionContext,
+    photo_ids: Vec<i64>,
+    on_added: impl Fn() + 'static,
+) {
+    let heading = match photo_ids.len() {
+        1 => "Add a photo tag".to_string(),
+        count => format!("Add a tag to {count} photos"),
+    };
+    let dialog = adw::AlertDialog::new(
+        Some(&heading),
+        Some("Keep your scrapbook organised with short tags."),
+    );
+    let entry = gtk::Entry::new();
+    entry.set_placeholder_text(Some("e.g. Family, Holiday, Project"));
+    entry.set_max_length(40);
+    entry.set_activates_default(true);
+    let selector = gtk::Box::new(gtk::Orientation::Vertical, 7);
+    let existing =
+        db::scrapbook_existing_tags(&context.connection.borrow()).unwrap_or_default();
+    if !existing.is_empty() {
+        let mut labels = vec!["Choose an existing tag…".to_string()];
+        labels.extend(existing);
+        let names: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let dropdown = gtk::DropDown::from_strings(&names);
+        dropdown.set_tooltip_text(Some("Choose an existing tag"));
+        let entry_for_dropdown = entry.clone();
+        dropdown.connect_selected_notify(move |dropdown| {
+            let index = dropdown.selected() as usize;
+            if let Some(name) = labels.get(index).filter(|_| index > 0) {
+                entry_for_dropdown.set_text(name);
+            }
+        });
+        selector.append(&dropdown);
+    }
+    selector.append(&entry);
+    dialog.set_extra_child(Some(&selector));
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("add", "Add tag");
+    dialog.set_response_appearance("add", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("add"));
+    dialog.set_response_enabled("add", false);
+    let dialog_for_entry = dialog.downgrade();
+    entry.connect_changed(move |entry| {
+        if let Some(dialog) = dialog_for_entry.upgrade() {
+            dialog.set_response_enabled("add", !entry.text().trim().is_empty());
+        }
+    });
+    let context_for_response = context.clone();
+    dialog.connect_response(None, move |_, response| {
+        if response != "add" {
+            return;
+        }
+        let context = &context_for_response;
+        let added = db::scrapbook_add_tag_to_photos(
+            &context.connection.borrow(),
+            &photo_ids,
+            entry.text().as_str(),
+        );
+        if let Err(error) = added {
+            if let Some(window) = context.window.upgrade() {
+                show_error(window.upcast_ref(), "Could not add tag", &error.to_string());
+            }
+            return;
+        }
+        on_added();
+        photo_changed(context, PhotoChange::Tagged(&photo_ids));
+    });
+    let window = context.window.upgrade();
+    dialog.present(window.as_ref());
 }
 
 /// The albums and Smart Albums this photo is in, under its tags. Each
@@ -3718,6 +3765,7 @@ mod photo_actions_tests {
             } else if widget.is::<gtk::Button>() {
                 let text = [
                     "Add to Album",
+                    "Add Tag…",
                     "Set as Album Cover",
                     "Remove from Album",
                     "Create Collage…",
@@ -4082,6 +4130,7 @@ mod photo_actions_tests {
             album_section,
             [
                 "Add to Album",
+                "Add Tag…",
                 "Set as Album Cover",
                 "Remove from Album",
                 "In Albums",

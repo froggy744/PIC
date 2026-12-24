@@ -1,16 +1,15 @@
 //! The scan catalogue: everything a scan writes to the database, for local
 //! folders and network shares, with the counts it reports.
 //!
-//! A scan runs next to the window's own writes. It takes the write lock before
-//! it reads, and waits its turn for it: a transaction that reads first and
-//! writes second is refused at once when anything was saved in between.
+//! A scan runs next to the window's own writes, and waits its turn for each
+//! save (`db::write`).
 
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::Connection;
 
 use super::{is_raw, send, IndexedPhoto, ScanEvent};
 use crate::db::{self, PhotoMetadata};
@@ -23,14 +22,6 @@ pub(super) fn open(database: &Path) -> Result<Connection> {
     let connection = db::open_existing(database)?;
     connection.busy_timeout(WAIT)?;
     Ok(connection)
-}
-
-/// Begin a write: the lock first, then the reads it is based on.
-pub(super) fn write(connection: &Connection) -> Result<Transaction<'_>> {
-    Ok(Transaction::new_unchecked(
-        connection,
-        TransactionBehavior::Immediate,
-    )?)
 }
 
 /// The Library counts while a scan adds photos. New photos are added up;
@@ -111,7 +102,7 @@ pub(super) fn commit_prepared(
         return Ok(());
     }
     let mut indexed_photos = Vec::new();
-    let transaction = write(connection)?;
+    let transaction = db::write(connection)?;
     for item in prepared.drain(..) {
         match item {
             PreparedPhoto::Existing { path, folder_id } => {
@@ -241,7 +232,7 @@ mod network {
 
         pub fn folder_begun(&mut self, path: &str, parent: Option<&str>) -> Result<()> {
             self.flush()?;
-            let transaction = write(self.connection)?;
+            let transaction = db::write(self.connection)?;
             // Asked at commit time: a user may exclude this folder while
             // discovery is in progress.
             if !db::path_is_excluded(path, &db::excluded_folders(&transaction)?) {
@@ -254,7 +245,7 @@ mod network {
         /// The folder is a checkpoint once this returns.
         pub fn folder_ended(&mut self, path: &str, failed: bool) -> Result<()> {
             self.flush()?;
-            let transaction = write(self.connection)?;
+            let transaction = db::write(self.connection)?;
             transaction.execute(
                 "UPDATE network_import_dirs SET state=?3 WHERE root=?1 AND path=?2",
                 params![self.root, path, if failed { "failed" } else { "done" }],
@@ -266,7 +257,7 @@ mod network {
 
         /// Write what was read of a photo; `None` when it is out of date.
         pub fn enriched(&mut self, result: &Enriched) -> Result<Option<db::Photo>> {
-            let transaction = write(self.connection)?;
+            let transaction = db::write(self.connection)?;
             let photo = db::finish_network_work(
                 &transaction,
                 &result.work,
@@ -291,7 +282,7 @@ mod network {
             if self.batch.is_empty() {
                 return Ok(());
             }
-            let transaction = write(self.connection)?;
+            let transaction = db::write(self.connection)?;
             let excluded = db::excluded_folders(&transaction)?;
             let mut photos = Vec::new();
             let mut folder_ids = Vec::new();

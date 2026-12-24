@@ -104,7 +104,7 @@ pub fn apply_backfill(
     size: Option<i64>,
     metadata: &PhotoMetadata,
 ) -> Result<bool> {
-    let tx = connection.unchecked_transaction()?;
+    let tx = super::write(connection)?;
     let changed = tx.execute(
         "UPDATE photos SET camera=COALESCE(?5,camera),lens=COALESCE(?6,lens),
          aperture=COALESCE(?7,aperture,0),shutter_speed=COALESCE(?8,shutter_speed,0),
@@ -123,7 +123,7 @@ pub fn apply_backfill(
 /// Seed search keys from metadata already in the catalog. No original-file I/O.
 /// Version stays zero until the expanded EXIF fields have actually been read.
 pub fn seed_existing(connection: &Connection) -> Result<()> {
-    let tx = connection.unchecked_transaction()?;
+    let tx = super::write(connection)?;
     let rows = tx
         .prepare(
             "SELECT p.id,p.path,p.camera,p.lens FROM photos p

@@ -218,7 +218,7 @@ fn scan_root(
     // In particular, no network enumeration or metadata read occurs while a
     // write transaction is active.
     for chunk in discovered_folders.chunks(128) {
-        let transaction = scan_catalogue::write(&connection)?;
+        let transaction = db::write(&connection)?;
         for (path, parent_path) in chunk {
             if path == root {
                 continue;
@@ -836,8 +836,8 @@ pub(crate) fn index_saved_photo(database: &Path, path: &Path) -> Result<i64> {
     )?;
     let metadata = read_metadata(name, &info)?;
     let _guard = acquire_scan_lock(SCAN_LOCK.get_or_init(|| Mutex::new(())));
-    let mut connection = db::open_existing(database)?;
-    let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let connection = db::open_existing(database)?;
+    let tx = db::write(&connection)?;
     anyhow::ensure!(
         !db::path_is_excluded(name, &db::excluded_folders(&tx)?),
         "The destination is excluded from this library"

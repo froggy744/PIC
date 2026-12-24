@@ -409,7 +409,7 @@ pub fn create_time_block_albums(
     connection: &Connection,
     albums: &[TimeBlockAlbum],
 ) -> Result<usize> {
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     let mut created = 0;
     for album in albums {
         if check_new_album_name(&transaction, &album.name).is_err() {
@@ -624,7 +624,7 @@ pub fn delete_album(connection: &Connection, album_id: i64) -> Result<()> {
 /// Delete several albums in one transaction: all or none. PIC's own albums
 /// refuse, as with [`delete_album`]. Photos are never touched.
 pub fn delete_albums(connection: &Connection, album_ids: &[i64]) -> Result<usize> {
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     let mut deleted = 0;
     for album_id in album_ids {
         ensure_user_album(&transaction, *album_id)?;
@@ -640,7 +640,7 @@ pub fn add_photos_to_album(
     photo_ids: &[i64],
 ) -> Result<usize> {
     ensure_manual_album(connection, album_id)?;
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     let mut added = 0;
     for photo_id in photo_ids {
         added += transaction.execute(
@@ -658,7 +658,7 @@ pub fn remove_photos_from_album(
     photo_ids: &[i64],
 ) -> Result<usize> {
     ensure_manual_album(connection, album_id)?;
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     let mut removed = 0;
     for photo_id in photo_ids {
         removed += transaction.execute(

@@ -43,7 +43,7 @@ pub fn commit_edit_recipes(
     action: &str,
     event_id: Option<i64>,
 ) -> Result<Option<i64>> {
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     let mut event = event_id;
     for (id, recipe) in updates {
         let changed = transaction.execute(
@@ -116,7 +116,7 @@ pub fn history_photos_limited(connection: &Connection, limit: i64) -> Result<Vec
 
 /// Remove the edit timeline while preserving photos, edit recipes, and collage projects.
 pub fn clear_edit_history(connection: &Connection) -> Result<()> {
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     transaction.execute("DELETE FROM recently_edited", [])?;
     transaction.execute("DELETE FROM editing_events", [])?;
     transaction.commit()?;
@@ -206,7 +206,7 @@ fn save_collage_project_inner(
 ) -> Result<i64> {
     let mut saved_draft: serde_json::Value = serde_json::from_str(draft)?;
     anyhow::ensure!(saved_draft.is_object(), "Invalid collage project JSON");
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     let previous = photo_id
         .map(|id| collage_project(&transaction, id))
         .transpose()?
@@ -272,7 +272,7 @@ pub(crate) fn commit_raw_auto(
     event: Option<i64>,
 ) -> Result<Option<i64>> {
     anyhow::ensure!(!recipe.is_empty(), "empty Auto result");
-    let tx = connection.unchecked_transaction()?;
+    let tx = write(connection)?;
     if tx.execute(
         "UPDATE photos SET edit_recipe=?1 WHERE id=?2 AND path=?3 AND mtime IS ?4
          AND size_bytes IS ?5 AND added_at=?6 AND trashed=0 AND edit_recipe=''",
@@ -313,7 +313,7 @@ pub(crate) fn undo_raw_auto(
     recipe: &str,
     event: i64,
 ) -> Result<bool> {
-    let tx = connection.unchecked_transaction()?;
+    let tx = write(connection)?;
     if tx.execute(
         "UPDATE photos SET edit_recipe='' WHERE id=?1 AND trashed=0 AND edit_recipe=?2
          AND EXISTS (SELECT 1 FROM recently_edited r JOIN editing_events e ON e.id=r.event_id

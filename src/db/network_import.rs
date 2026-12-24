@@ -33,7 +33,7 @@ pub fn register_network_import(connection: &Connection, root: &str) -> Result<()
         root.starts_with("nfs://") || root.starts_with("smb://"),
         "not a direct network import root"
     );
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     // Re-adding a completed root is a new discovery, while re-adding an
     // interrupted root resumes its acknowledged directory checkpoints.
     for table in [
@@ -82,11 +82,7 @@ pub fn suspend_network_import(connection: &Connection, root: &str) -> Result<()>
 }
 
 pub fn start_network_job(connection: &Connection, root: &str, resume: bool) -> Result<NetworkJob> {
-    // It reads the job before it writes: take the write lock first.
-    let transaction = rusqlite::Transaction::new_unchecked(
-        connection,
-        rusqlite::TransactionBehavior::Immediate,
-    )?;
+    let transaction = write(connection)?;
     let previous: Option<(i64, String)> = transaction
         .query_row(
             "SELECT generation, status FROM network_import_jobs WHERE root=?1",

@@ -48,6 +48,17 @@ pub fn open_existing(path: &Path) -> Result<Connection> {
     Ok(connection)
 }
 
+/// **Catalogue write**: begin a save of several steps. It takes the write lock
+/// before anything is read and waits its turn for it, as long as the
+/// connection's busy timeout: a save that reads first and writes second is
+/// refused at once when a scan saved something in between.
+pub fn write(connection: &Connection) -> Result<rusqlite::Transaction<'_>> {
+    Ok(rusqlite::Transaction::new_unchecked(
+        connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )?)
+}
+
 fn configure_connection(connection: &Connection) -> Result<()> {
     // Every application connection participates in the same WAL database.
     // A bounded busy handler absorbs the tiny overlap between short writers;
@@ -138,7 +149,7 @@ fn migrate_photo_schema(connection: &Connection) -> Result<()> {
         )
         .optional()?;
     if remote_exif_backfilled.is_none() {
-        let transaction = connection.unchecked_transaction()?;
+        let transaction = write(connection)?;
         transaction.execute(
             "UPDATE photos SET iso = NULL WHERE iso = 0
              AND (path LIKE 'smb://%' OR path LIKE 'nfs://%')",
@@ -161,7 +172,7 @@ fn migrate_photo_schema(connection: &Connection) -> Result<()> {
         )
         .optional()?;
     if partial_exif_backfilled.is_none() {
-        let transaction = connection.unchecked_transaction()?;
+        let transaction = write(connection)?;
         transaction.execute(
             "UPDATE photos SET iso = NULL WHERE iso = 0 AND camera IS NULL
              AND taken_at LIKE '____-__-__T%'",
@@ -402,4 +413,75 @@ fn migrate_album_schema(connection: &Connection) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod catalogue_write_tests {
+    use super::*;
+
+    /// A scan saves a batch while the user saves something that reads before
+    /// it writes: the save waits for the batch and is not refused.
+    #[test]
+    fn a_save_during_a_scan_waits_its_turn() {
+        let directory =
+            std::env::temp_dir().join(format!("pic-catalogue-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let path = directory.join("library.db");
+        let window = open(&path).unwrap();
+        window
+            .execute_batch("INSERT INTO photos(id, path) VALUES (1, '/1.jpg'), (2, '/2.jpg')")
+            .unwrap();
+        let first = create_album(&window, "First").unwrap().id;
+        let second = create_album(&window, "Second").unwrap().id;
+        let draft = |spacing: i32| format!("{{\"spacing\":{spacing}}}");
+        let details = PhotoMetadata::default();
+        let collage =
+            save_collage_project(&window, None, Path::new("/collage.jpg"), &details, &draft(1))
+                .unwrap();
+        let block = |name: &str| TimeBlockAlbum {
+            name: name.into(),
+            rules: filters::AlbumRules {
+                rating: "5".into(),
+                ..Default::default()
+            },
+            photos: 0,
+            exists: false,
+        };
+        let saves: Vec<(&str, Box<dyn Fn() -> Result<()> + '_>)> = vec![
+            ("collage", Box::new(|| {
+                save_collage_project(
+                    &window, Some(collage), Path::new("/collage.jpg"), &details, &draft(2),
+                ).map(drop)
+            })),
+            ("one tag", Box::new(|| scrapbook_add_tag(&window, 1, "Beach"))),
+            ("tag on several", Box::new(|| scrapbook_add_tag_to_photos(&window, &[1, 2], "Sea"))),
+            ("tag removed", Box::new(|| scrapbook_remove_tag(&window, 1, "Sea"))),
+            ("albums deleted", Box::new(|| delete_albums(&window, &[first, second]).map(drop))),
+            ("time blocks", Box::new(|| {
+                create_time_block_albums(&window, &[block("Morning")]).map(drop)
+            })),
+        ];
+        let mut refused = Vec::new();
+        for (name, save) in &saves {
+            let (started, scanning) = std::sync::mpsc::channel();
+            let scan_path = path.clone();
+            let scan = std::thread::spawn(move || {
+                let scan = open_existing(&scan_path).unwrap();
+                scan.execute_batch("BEGIN IMMEDIATE; UPDATE photos SET camera = 'scan'").unwrap();
+                started.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                scan.execute_batch("COMMIT").unwrap();
+            });
+            scanning.recv().unwrap();
+            if let Err(error) = save() {
+                refused.push(format!("{name}: {error:#}"));
+            }
+            scan.join().unwrap();
+        }
+        assert!(refused.is_empty(), "{refused:?}");
+        assert_eq!(scrapbook_details(&window, 1).unwrap().0, ["Beach"]);
+        drop(saves);
+        drop(window);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 }

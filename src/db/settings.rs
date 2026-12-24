@@ -192,7 +192,7 @@ pub fn unhide_photo(connection: &Connection, id: i64) -> Result<()> {
 }
 
 pub fn clear_photos(connection: &Connection) -> Result<()> {
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     transaction.execute("DELETE FROM album_photos", [])?;
     // Reset persisted scan progress so a future refresh can repopulate every
     // registered folder after the indexed photos are cleared.
@@ -206,7 +206,7 @@ pub fn clear_photos(connection: &Connection) -> Result<()> {
 }
 
 pub fn clear_all(connection: &Connection) -> Result<()> {
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     transaction.execute("DELETE FROM album_photos", [])?;
     transaction.execute("DELETE FROM albums", [])?;
     transaction.execute("DELETE FROM photos", [])?;

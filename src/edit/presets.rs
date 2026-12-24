@@ -100,7 +100,7 @@ pub fn import_lightroom(
     files: &[(String, Option<Vec<u8>>)],
 ) -> anyhow::Result<ImportReport> {
     let mut report = ImportReport::default();
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = crate::db::write(connection)?;
     let mut saved = crate::db::edit_presets(&transaction)?;
     for (file, content) in files {
         let style = content

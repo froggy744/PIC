@@ -14,7 +14,7 @@ fn migrate_stored_paths(connection: &Connection) -> Result<()> {
     {
         return Ok(());
     }
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     let config = dirs::config_dir().context("could not determine configuration directory")?;
     for (root, kind) in [
         (dirs::data_dir(), "data"),

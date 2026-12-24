@@ -182,7 +182,7 @@ pub fn insert_folder(connection: &Connection, path: &str) -> Result<i64> {
 /// this folder (and any other explicitly imported descendants).
 pub fn mark_import_root(connection: &Connection, path: &str) -> Result<i64> {
     let id = insert_folder(connection, path)?;
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     transaction.execute(
         &format!(
             "UPDATE folders SET imported_root = 0 WHERE imported_root = 1 AND {}",
@@ -290,7 +290,7 @@ pub fn set_raw_jpeg_pair_counts(
     if counts_by_path.is_empty() {
         return Ok(());
     }
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     for (path, count) in counts_by_path {
         transaction.execute(
             "UPDATE folders SET raw_jpeg_pair_count = ?1 WHERE path = ?2",
@@ -567,7 +567,7 @@ pub fn folder_availability_by_id(
 /// Remove a folder and its indexed descendants from the application database.
 /// This only deletes database rows; it never touches the filesystem.
 pub fn remove_folder(connection: &Connection, folder_id: i64) -> Result<()> {
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     transaction.execute(
         "DELETE FROM settings WHERE key IN (
            WITH RECURSIVE descendants(id) AS (
@@ -972,7 +972,7 @@ pub fn set_rating_for_photos(connection: &Connection, ids: &[i64], rating: i32) 
         return Ok(());
     }
 
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     {
         let mut statement = transaction.prepare(
             "UPDATE photos SET rating = ?1 WHERE id = ?2 AND trashed = 0",
@@ -992,7 +992,7 @@ pub fn set_favorite_for_photos(connection: &Connection, ids: &[i64], favorite: b
         return Ok(());
     }
 
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     {
         let mut statement = transaction.prepare(
             "UPDATE photos SET favorite = ?1 WHERE id = ?2 AND trashed = 0",
@@ -1072,7 +1072,7 @@ pub fn rotate_photo(connection: &Connection, id: i64, rotation: i32, recipe: &st
     if ![0, 90, 180, 270].contains(&normalized) {
         anyhow::bail!("invalid rotation: {rotation}");
     }
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     let changed = transaction.execute(
         "UPDATE photos SET rotation = ?1, edit_recipe = ?2 WHERE id = ?3 AND trashed=0",
         params![normalized, recipe, id],

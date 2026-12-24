@@ -320,7 +320,7 @@
 | `folder_scope.rs` | 50 | **Folder scope** (candidate 129): `path_is_inside` / `inside_sql`, the one exact rule for a path inside a folder. |
 | `network_import.rs` | 506 | Network import job state (resumable, pause, catalog). |
 | `library_arrival.rs` | 250 | **Library arrival** (candidate 131): `LibraryArrival::{Create, Open, Restore}.bring_in()`, the one way a library comes into PIC; used by `settings/database.rs` and `src/library_recovery.rs` (the recovery window at startup). |
-| `core.rs` | 347 | `database_path`, `open`/`open_existing`, connection config, legacy schema migration. |
+| `core.rs` | 490 | `database_path`, `open`/`open_existing`, **catalogue write** (`write`: every save of several steps begins with it, never with `unchecked_transaction`), connection config, legacy schema migration. |
 | `migration.rs` | 345 | **Orphan file** (GVfs FUSE-path -> `smb://`/`nfs://` rewrite) - tracked but referenced by nothing; not compiled. |
 | `settings.rs` | 237 | Generic settings table + `library_counts`/`sidebar_counts`. |
 | `history.rs` | 223 | Edit history, collage project storage. |

@@ -32,6 +32,11 @@ pub fn scrapbook_existing_tags(connection: &Connection) -> Result<Vec<String>> {
 }
 
 pub fn scrapbook_add_tag(connection: &Connection, photo_id: i64, new_tag: &str) -> Result<()> {
+    scrapbook_add_tag_to_photos(connection, &[photo_id], new_tag)
+}
+
+/// One step of a save that has begun.
+fn add_tag(connection: &Connection, photo_id: i64, new_tag: &str) -> Result<()> {
     let tag = new_tag.trim();
     if tag.is_empty() || tag.chars().count() > 40 {
         anyhow::bail!("Tag must contain 1 to 40 characters");
@@ -55,22 +60,24 @@ pub fn scrapbook_add_tag_to_photos(
     photo_ids: &[i64],
     new_tag: &str,
 ) -> Result<()> {
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = write(connection)?;
     for photo_id in photo_ids {
-        scrapbook_add_tag(&transaction, *photo_id, new_tag)?;
+        add_tag(&transaction, *photo_id, new_tag)?;
     }
     transaction.commit()?;
     Ok(())
 }
 
 pub fn scrapbook_remove_tag(connection: &Connection, photo_id: i64, tag: &str) -> Result<()> {
-    let (mut tags, _) = scrapbook_details(connection, photo_id)?;
+    let transaction = write(connection)?;
+    let (mut tags, _) = scrapbook_details(&transaction, photo_id)?;
     tags.retain(|old| old != tag);
-    connection.execute(
+    transaction.execute(
         "INSERT INTO scrapbook_details(photo_id,tags) VALUES (?1,?2)
          ON CONFLICT(photo_id) DO UPDATE SET tags=excluded.tags",
         params![photo_id, serde_json::to_string(&tags)?],
     )?;
+    transaction.commit()?;
     Ok(())
 }
 

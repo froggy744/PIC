@@ -19,7 +19,6 @@ use std::path::Path;
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::scan_catalogue::write;
 use super::ScanControl;
 use crate::db;
 
@@ -302,7 +301,7 @@ fn follow_moves(
         if control.is_cancelled() {
             break;
         }
-        let transaction = write(connection)?;
+        let transaction = db::write(connection)?;
         let mut done = Vec::new();
         for &(from, to) in chunk {
             let (photo, file) = (&gone[from], &found[to]);
@@ -411,7 +410,7 @@ fn remove_or_hide(
         if control.is_cancelled() {
             break;
         }
-        let transaction = write(connection)?;
+        let transaction = db::write(connection)?;
         for photo in chunk {
             hidden += usize::from(give_up_path(&transaction, photo.id, &photo.path)?);
         }
@@ -495,7 +494,7 @@ pub(super) fn files_found(
     let mut returned = Vec::new();
     for path in paths {
         if let Some((mtime, size)) = listed.get(&path) {
-            let transaction = write(connection)?;
+            let transaction = db::write(connection)?;
             returned.extend(file_found(&transaction, &path, *mtime, *size, started)?);
             transaction.commit()?;
         }
@@ -531,7 +530,7 @@ fn remove_folders(
         if control.is_cancelled() {
             break;
         }
-        let transaction = write(connection)?;
+        let transaction = db::write(connection)?;
         for id in chunk {
             db::forget_folder(&transaction, *id)?;
         }

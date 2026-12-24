@@ -148,6 +148,8 @@ impl FailureActions {
                 library.to_path_buf(),
             ),
             Retry::ScanFolder => {
+                // The scan would trust an earlier decode failure.
+                crate::thumbnail::forget_decode_failure(library, &path.to_string_lossy());
                 let action = self.scan_retry.borrow().clone();
                 if let Some(action) = action {
                     action(path);
@@ -354,5 +356,44 @@ mod tests {
                 .unread_count(Path::new("/libraries/one.db")),
             0
         );
+    }
+
+    #[test]
+    fn retry_after_an_import_forgets_that_the_photo_could_not_be_decoded() {
+        let folder = std::env::temp_dir().join(format!("pic-retry-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let library = folder.join("library.db");
+        let photo = "nfs://nas/retry-forgets/a.jpg";
+        let connection = crate::db::open(&library).unwrap();
+        let metadata = crate::db::PhotoMetadata {
+            mtime: Some(12),
+            size_bytes: Some(34),
+            ..Default::default()
+        };
+        crate::db::upsert_photo(&connection, Path::new(photo), None, &metadata).unwrap();
+        let preview = crate::thumbnail::cache_path(photo, Some(12), Some(34)).unwrap();
+        std::fs::create_dir_all(preview.parent().unwrap()).unwrap();
+        crate::thumbnail::mark_decode_failure(photo, &preview);
+
+        let activity = ActivityState::in_memory();
+        activity.switch_library(library.clone());
+        let actions = FailureActions::new(&activity);
+        let known_at_scan = Rc::new(RefCell::new(None));
+        let record = known_at_scan.clone();
+        let marked = preview.clone();
+        actions.set_scan_retry(Rc::new(move |_| {
+            record.replace(Some(crate::thumbnail::known_decode_failure(photo, &marked)));
+        }));
+        actions.retry(
+            Retry::ScanFolder,
+            &library,
+            photo.into(),
+            &OperationKind::Import,
+        );
+
+        let _ = std::fs::remove_file(preview.with_extension("failed"));
+        assert_eq!(*known_at_scan.borrow(), Some(false));
+        drop(connection);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

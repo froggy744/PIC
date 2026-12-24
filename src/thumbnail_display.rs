@@ -989,7 +989,7 @@ mod tests {
         let cached = crate::thumbnail::cache_path(&source, Some(123), Some(456)).unwrap();
         std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
         let marker = cached.with_extension("failed");
-        std::fs::write(&marker, b"thumbnail decode failed v2\n").unwrap();
+        crate::thumbnail::mark_decode_failure(&source, &cached);
         let request = request_for(
             cached.to_string_lossy().into_owned(),
             source,

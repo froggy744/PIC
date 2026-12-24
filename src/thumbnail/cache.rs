@@ -241,15 +241,13 @@ pub fn create(path: &str, mtime: Option<i64>, size_bytes: Option<i64>) -> Result
         entries.remove(&destination);
     }
     if let Err(error) = &result {
-        let source_available = !error
-            .chain()
-            .any(|cause| cause.is::<std::io::Error>() || cause.is::<glib::Error>())
+        let source_available = is_damaged_source(error)
             && crate::source::file_available(path);
         if source_available {
             // Avoid retrying a known corrupt/unsupported source on every launch.
             // The marker is keyed by the source fingerprint, so a changed file
             // naturally gets a new cache key and can be attempted again.
-            let _ = fs::write(&failure_marker, DECODE_FAILURE_MARKER);
+            mark_decode_failure(path, &destination);
             if let Some(reason) = confirmed_decode_failure_reason(error) {
                 if let Err(report_error) = append_decode_issue(path, &reason) {
                     eprintln!("Could not write thumbnail issue report: {report_error}");
@@ -273,6 +271,14 @@ pub fn create(path: &str, mtime: Option<i64>, size_bytes: Option<i64>) -> Result
     };
     crate::thumbnail_trace::event(path, "cache_generation", &outcome);
     result
+}
+
+/// Whether `error` says the file itself cannot be decoded. A file that could
+/// not be read is no such thing: it may be fine the next time.
+fn is_damaged_source(error: &anyhow::Error) -> bool {
+    !error
+        .chain()
+        .any(|cause| cause.is::<std::io::Error>() || cause.is::<glib::Error>())
 }
 
 fn confirmed_decode_failure_reason(error: &anyhow::Error) -> Option<String> {
@@ -332,11 +338,46 @@ fn append_decode_issue(path: &str, reason: &str) -> std::io::Result<()> {
 }
 
 const DECODE_FAILURE_MARKER: &[u8] = b"thumbnail decode failed v2\n";
+/// Before v3 a stopped or broken read from a share was marked as well.
+const NETWORK_DECODE_FAILURE_MARKER: &[u8] = b"thumbnail decode failed v3\n";
+
+fn decode_failure_marker(path: &str) -> &'static [u8] {
+    if path.starts_with("nfs://") || path.starts_with("smb://") {
+        NETWORK_DECODE_FAILURE_MARKER
+    } else {
+        DECODE_FAILURE_MARKER
+    }
+}
+
+/// Remember that this version of the photo cannot be decoded.
+pub(crate) fn mark_decode_failure(path: &str, destination: &Path) {
+    let _ = fs::write(destination.with_extension("failed"), decode_failure_marker(path));
+}
 
 pub(crate) fn known_decode_failure(path: &str, destination: &Path) -> bool {
     !is_heif(path)
         && fs::read(destination.with_extension("failed"))
-            .is_ok_and(|contents| contents == DECODE_FAILURE_MARKER)
+            .is_ok_and(|contents| contents == decode_failure_marker(path))
+}
+
+/// Forget that a catalogued photo could not be decoded, so it is tried again.
+/// Returns the photo's modification time and size.
+pub(crate) fn forget_decode_failure(library: &Path, path: &str) -> (Option<i64>, Option<i64>) {
+    let (mtime, size_bytes) = crate::db::open_existing(library)
+        .ok()
+        .and_then(|db| crate::db::photo_by_path(&db, path).ok().flatten())
+        .map(|photo| (photo.mtime, photo.size_bytes))
+        .unwrap_or((None, None));
+    for preview in [
+        cache_path(path, mtime, size_bytes),
+        flat_cache_path(path, mtime, size_bytes),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let _ = fs::remove_file(preview.with_extension("failed"));
+    }
+    (mtime, size_bytes)
 }
 
 fn create_uncached(path: &str, destination: &PathBuf) -> Result<PathBuf> {

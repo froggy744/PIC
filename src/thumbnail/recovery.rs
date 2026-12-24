@@ -114,6 +114,45 @@ mod recovery_tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
+    fn a_failed_network_read_never_marks_the_photo_as_damaged() {
+        // Nothing listens there: each read fails before it has the file.
+        for uri in ["nfs://127.0.0.1/photos/a.nef", "smb://127.0.0.1/photos/a.jpg"] {
+            for error in [
+                crate::network_shares::read(uri).unwrap_err(),
+                crate::network_shares::read_range(uri, 0, 16).unwrap_err(),
+                crate::network_shares::stat(uri).unwrap_err(),
+            ] {
+                assert!(!is_damaged_source(&error), "{uri}: {error:#}");
+            }
+        }
+        // A Stop in the middle of a scan, as private_nfs.c reports it.
+        let stopped = crate::scanner::ScanControl::default();
+        stopped.cancel();
+        let _reads = crate::private_nfs::cancel_scan_reads(&stopped);
+        let error = crate::network_shares::read("nfs://127.0.0.1/photos/a.jpg").unwrap_err();
+        assert!(!is_damaged_source(&error), "{error:#}");
+    }
+
+    #[test]
+    fn network_photos_marked_before_stopped_reads_were_told_apart_get_another_try() {
+        let folder = std::env::temp_dir().join(format!("pic-old-marks-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let preview = folder.join("a.jpg");
+        fs::write(preview.with_extension("failed"), b"thumbnail decode failed v2\n").unwrap();
+
+        assert!(!known_decode_failure("nfs://nas/photos/a.jpg", &preview));
+        assert!(!known_decode_failure("smb://nas/photos/a.jpg", &preview));
+        assert!(known_decode_failure("/photos/a.jpg", &preview));
+        // A mark made from now on counts for network photos too.
+        for path in ["nfs://nas/photos/a.jpg", "/photos/a.jpg"] {
+            mark_decode_failure(path, &preview);
+            assert!(known_decode_failure(path, &preview), "{path}");
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn legacy_offline_failure_marker_is_retried() {
         let fixture = Fixture::new(false);
         fs::create_dir_all(fixture.destination.parent().unwrap()).unwrap();

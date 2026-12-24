@@ -281,16 +281,9 @@ pub fn request_priority(path: String, mtime: Option<i64>, size_bytes: Option<i64
 pub fn retry_priority(path: String, library: PathBuf) {
     resume_priority_generation();
     std::thread::spawn(move || {
-        let fingerprint = crate::db::open_existing(&library)
-            .ok()
-            .and_then(|db| crate::db::photo_by_path(&db, &path).ok().flatten())
-            .map(|photo| (photo.mtime, photo.size_bytes))
-            .unwrap_or((None, None));
+        let (mtime, size_bytes) = forget_decode_failure(&library, &path);
         clear_priority_network_failure(&path);
-        if let Ok(destination) = cache_path(&path, fingerprint.0, fingerprint.1) {
-            let _ = fs::remove_file(destination.with_extension("failed"));
-        }
-        request_priority_impl(path, fingerprint.0, fingerprint.1, true, false);
+        request_priority_impl(path, mtime, size_bytes, true, false);
     });
 }
 

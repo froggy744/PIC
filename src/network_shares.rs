@@ -240,13 +240,25 @@ pub fn list(uri: &str) -> Result<Vec<Entry>> {
     }
     Ok(entries)
 }
+/// Say that a request to the share failed, as an I/O error: whoever reads the
+/// file can tell it from a file that is damaged. A file over the size limit
+/// stays as it is, since reading it again would not help.
+fn request_failed(error: anyhow::Error) -> anyhow::Error {
+    let text = format!("{error:#}");
+    if text.contains("exceeds") {
+        error
+    } else {
+        std::io::Error::other(text).into()
+    }
+}
+
 pub fn read(uri: &str) -> Result<Vec<u8>> {
     let routed = resolved_uri(uri);
     if uri.starts_with("nfs://") {
-        return crate::private_nfs::read(&routed);
+        return crate::private_nfs::read(&routed).map_err(request_failed);
     }
     if uri.starts_with("smb://") {
-        return crate::private_smb::read(&routed);
+        return crate::private_smb::read(&routed).map_err(request_failed);
     }
     anyhow::bail!("Not a direct SMB/NFS URI: {uri}")
 }
@@ -254,20 +266,20 @@ pub fn read(uri: &str) -> Result<Vec<u8>> {
 pub fn read_range(uri: &str, offset: u64, length: usize) -> Result<Vec<u8>> {
     let routed = resolved_uri(uri);
     if uri.starts_with("nfs://") {
-        return crate::private_nfs::read_range(&routed, offset, length);
+        return crate::private_nfs::read_range(&routed, offset, length).map_err(request_failed);
     }
     if uri.starts_with("smb://") {
-        return crate::private_smb::read_range(&routed, offset, length);
+        return crate::private_smb::read_range(&routed, offset, length).map_err(request_failed);
     }
     anyhow::bail!("Not a direct SMB/NFS URI: {uri}")
 }
 pub fn stat(uri: &str) -> Result<Metadata> {
     let routed = resolved_uri(uri);
     if uri.starts_with("nfs://") {
-        return crate::private_nfs::stat(&routed);
+        return crate::private_nfs::stat(&routed).map_err(request_failed);
     }
     if uri.starts_with("smb://") {
-        return crate::private_smb::stat(&routed);
+        return crate::private_smb::stat(&routed).map_err(request_failed);
     }
     anyhow::bail!("Not a direct SMB/NFS URI: {uri}")
 }
@@ -465,6 +477,20 @@ pub fn scan_subnet() -> Result<Vec<Entry>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_file_that_is_too_large_is_no_failed_request() {
+        for (text, io) in [
+            ("NFS scan cancelled", true),
+            ("nfs_read: Connection reset", true),
+            ("NFS image exceeds 128 MiB safety limit", false),
+            ("File exceeds maximum thumbnail input size", false),
+        ] {
+            let error = request_failed(anyhow::anyhow!(text));
+            assert_eq!(error.is::<std::io::Error>(), io, "{text}");
+            assert_eq!(error.to_string(), text);
+        }
+    }
 
     #[test]
     #[ignore = "live network scan"]

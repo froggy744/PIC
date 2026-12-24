@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en" data-resolution="landscape">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face { font-family: 'PIC Display'; src: url('assets/InterDisplay-BlackItalic.ttf'); font-weight: 900; font-style: italic; }
+      @font-face { font-family: 'PIC Text'; src: url('assets/Inter-ExtraBold.ttf'); font-weight: 800; }
+      :root { --bg: #0b0d12; --bg2: #151a24; --blue: #2f6bff; --sky: #7fb2ff; --ink: #ffffff; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: 'PIC Text', sans-serif; color: var(--ink);
+        background: radial-gradient(90% 80% at 50% 70%, #18223a 0%, var(--bg2) 45%, var(--bg) 100%); }
+
+      #glow { position: absolute; left: 360px; top: 260px; width: 1200px; height: 800px; border-radius: 50%;
+        background: radial-gradient(circle, rgba(47,107,255,.35), rgba(127,178,255,.08) 45%, transparent 70%); filter: blur(40px); }
+      #bigword { position: absolute; top: 640px; left: 0; white-space: nowrap; font: 900 italic 420px/1 'PIC Display'; color: transparent;
+        -webkit-text-stroke: 3px rgba(127,178,255,.07); letter-spacing: -.03em; }
+
+      #logo { position: absolute; top: 70px; right: 216px; height: 36px; }
+
+      /* captions (top band) */
+      .cap { position: absolute; left: 216px; top: 44px; width: 1300px; height: 150px; }
+      .kick { display: inline-flex; align-items: center; gap: 14px; font: 800 28px/1 'PIC Text'; letter-spacing: .18em; color: var(--sky); text-transform: uppercase; }
+      .kick::before { content: ''; width: 46px; height: 5px; background: var(--blue); border-radius: 3px; }
+      .new { background: var(--blue); color: #fff; padding: 7px 12px; border-radius: 8px; letter-spacing: .12em; margin-right: -2px; }
+      .ttl { margin-top: 16px; font: 900 italic 76px/1.0 'PIC Display'; letter-spacing: -.03em; white-space: nowrap; }
+      .line { display: inline-block; overflow: hidden; padding: 4px 6px 12px 0; }
+      .w { display: inline-block; margin-right: .22em; will-change: transform; }
+      .hl { color: var(--sky); position: relative; }
+      .hl::after { content: ''; position: absolute; left: 0; right: 4px; bottom: 2px; height: 10px; background: var(--blue); opacity: .55; transform: scaleX(var(--u, 0)); transform-origin: left; }
+      .chip { position: absolute; left: 720px; top: -12px; display: inline-flex; align-items: center; gap: 12px; padding: 10px 20px; border-radius: 999px; white-space: nowrap;
+        background: rgba(255,255,255,.08); border: 2px solid rgba(127,178,255,.55); font: 800 28px/1 'PIC Text'; color: #fff; }
+      .chip b { color: var(--sky); }
+
+      /* app window */
+      #stage { position: absolute; inset: 0; perspective: 2400px; }
+      #win { position: absolute; left: 216px; top: 216px; width: 1488px; height: 837px; border-radius: 22px; overflow: hidden;
+        background: #fff url('assets/poster.jpg') center/cover; box-shadow: 0 50px 120px rgba(0,0,0,.6), 0 0 0 2px rgba(255,255,255,.10); transform-origin: 50% 50%; }
+      #win video { position: absolute; inset: 0; width: 1488px; height: 837px; object-fit: cover; }
+      #shine { position: absolute; inset: 0; background: linear-gradient(110deg, transparent 38%, rgba(255,255,255,.20) 49%, transparent 60%); pointer-events: none; }
+
+      #wipe { position: absolute; top: -400px; left: 0; width: 420px; height: 1900px; background: var(--blue); transform: translateX(-900px) rotate(16deg); z-index: 20; }
+
+      #outro { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; z-index: 10; }
+      #o-logo { height: 110px; }
+      #outro .ttl { font-size: 96px; margin-top: 34px; }
+      #outro .tag { margin-top: 26px; font: 800 28px/1 'PIC Text'; letter-spacing: .32em; color: var(--sky); }
+      #o-chip { position: static; margin-top: 54px; font-size: 30px; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="34.45" data-width="1920" data-height="1080">
+      <div id="glow"></div>
+      <div id="bigword" data-layout-ignore>PIC · EDIT · PIC · COLOUR · PIC · LIGHT</div>
+
+      <div class="cap clip" id="c0" data-start="2.6" data-duration="3.21" data-track-index="1">
+        <div class="kick"><span class="new">New</span> Edit in v1.0.9</div>
+        <h2 class="ttl"><span class="line"><span class="w">Meet</span><span class="w">the</span><span class="w">new</span><span class="w hl">editor.</span></span></h2>
+        
+      </div>
+      <div class="cap clip" id="c1" data-start="5.81" data-duration="5.4" data-track-index="1">
+        <div class="kick">Light</div>
+        <h2 class="ttl"><span class="line"><span class="w">Shape</span><span class="w">the</span><span class="w hl">light.</span></span></h2>
+        <div class="chip" id="c1chip0"><b>Curve</b> + <b>faders</b> on the histogram</div>
+      </div>
+      <div class="cap clip" id="c2" data-start="11.21" data-duration="5.06" data-track-index="1">
+        <div class="kick">Colour Mixer</div>
+        <h2 class="ttl"><span class="line"><span class="w">Pick</span><span class="w">a</span><span class="w">colour.</span><span class="w hl">Change</span><span class="w hl">it.</span></span></h2>
+        <div class="chip" id="c2chip0">Click it <b>in the photo</b></div>
+      </div>
+      <div class="cap clip" id="c3" data-start="16.27" data-duration="6.08" data-track-index="1">
+        <div class="kick"><span class="new">New</span> Colour Grading</div>
+        <h2 class="ttl"><span class="line"><span class="w">Grade</span><span class="w">it</span><span class="w">like</span><span class="w hl">film.</span></span></h2>
+        <div class="chip" id="c3chip0"><b>Near</b> · <b>Split</b> · <b>One</b> · <b>Triad</b> · <b>Free</b></div>
+      </div>
+      <div class="cap clip" id="c4" data-start="22.35" data-duration="4.87" data-track-index="1">
+        <div class="kick">Detail</div>
+        <h2 class="ttl"><span class="line"><span class="w">Bring</span><span class="w">out</span><span class="w hl">every</span><span class="w hl">spark.</span></span></h2>
+        <div class="chip" id="c4chip0"><b>Texture</b> · <b>Clarity</b> · <b>Dehaze</b></div>
+      </div>
+      <div class="cap clip" id="c5" data-start="27.22" data-duration="4.23" data-track-index="1">
+        <div class="kick">Side by side</div>
+        <h2 class="ttl"><span class="line"><span class="w hl">Edited.</span><span class="w">Original.</span></span></h2>
+        <div class="chip" id="c5chip0">Your original file is <b>never changed</b></div>
+      </div>
+
+      <div id="stage">
+        <div id="win">
+          <div id="zoom" style="position: absolute; inset: 0; transform-origin: 0 0">
+            <video class="clip" id="app" data-start="2.6" data-duration="28.83" data-track-index="0" src="assets/app.mp4" muted playsinline></video>
+          </div>
+          <div id="shine"></div>
+        </div>
+      </div>
+
+      <div id="outro" class="clip" data-start="31.45" data-duration="3.0" data-track-index="2">
+        <img src="assets/logo.png" alt="" id="o-logo" />
+        <h2 class="ttl"><span class="line"><span class="w">Rediscover</span><span class="w">your</span><span class="w hl">photography.</span></span></h2>
+        <div class="tag" id="o-tag">FREE · OPEN SOURCE · MADE FOR LINUX</div>
+        <div class="chip" id="o-chip">⬇️ github.com/<b>froggy744/PIC</b></div>
+      </div>
+
+
+      <div id="introwrap" class="clip" data-start="0" data-duration="2.7" data-track-index="4" style="position: absolute; inset: 0; overflow: hidden; background: #0b0d12">
+        <div id="wall" data-layout-ignore style="position: absolute; left: -120px; top: -80px; width: 2400px; display: grid; grid-template-columns: repeat(6, 384px); gap: 16px; transform: rotate(-8deg)"><img src="assets/wall/00.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/01.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/02.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/03.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/04.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/06.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/07.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/08.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/09.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/10.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/11.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/12.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/13.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/14.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/15.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/16.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/03.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/04.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/06.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/07.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/08.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/09.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/10.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/11.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/12.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/13.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/14.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/15.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/16.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/00.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/01.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/02.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/07.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/08.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/09.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /><img src="assets/wall/10.jpg" alt="" style="width: 384px; height: 216px; border-radius: 10px; object-fit: cover" /></div>
+        <div style="position: absolute; inset: 0; background: radial-gradient(60% 60% at 50% 50%, rgba(8,10,14,.84), rgba(8,10,14,.38))"></div>
+        <div style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center">
+          <img id="i-logo" src="assets/logo.png" alt="" style="height: 60px; margin-bottom: 34px" />
+          <h2 class="ttl" id="i-title" style="margin: 0; font-size: 190px; letter-spacing: -.04em"><span class="line"><span class="w">New</span><span class="w hl">editing.</span></span></h2>
+        </div>
+      </div>
+
+      <div id="wipe"></div>
+      <audio id="music" data-start="0" data-duration="34.45" data-track-index="3" data-volume="1" src="assets/soundtrack.mp3"></audio>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const E = 'power3.out';
+      const T = 34.45;
+
+      tl.fromTo('#bigword', { x: 0 }, { x: -1800, duration: T, ease: 'none' }, 0);
+      tl.fromTo('#glow', { scale: .85, opacity: .6 }, { scale: 1.1, opacity: 1, duration: T / 2, ease: 'sine.inOut', yoyo: true, repeat: 1 }, 0);
+
+      function caption(id, start, end) {
+        const s = '#' + id;
+        tl.from(s + ' .kick', { clipPath: 'inset(0 100% 0 0)', duration: .35, ease: E }, start);
+        tl.from(s + ' .w', { yPercent: 115, rotate: 6, opacity: 0, duration: .5, stagger: .06, ease: 'back.out(1.8)' }, start + .08);
+        tl.fromTo(s + ' .hl', { '--u': 0 }, { '--u': 1, duration: .35, ease: E }, start + .55);
+        tl.to(s + ' .w', { yPercent: -115, opacity: 0, duration: .25, stagger: .02, ease: 'power2.in' }, end - .32);
+        tl.to(s + ' .kick, ' + s + ' .chip', { opacity: 0, x: -30, duration: .25, ease: 'power2.in' }, end - .3);
+      }
+      caption('c0', 2.75, 5.81);
+      caption('c1', 5.86, 11.21);
+      tl.from('#c1chip0', { y: 30, scale: .7, opacity: 0, duration: .45, ease: 'back.out(2.2)' }, 7.01);
+      caption('c2', 11.26, 16.27);
+      tl.from('#c2chip0', { y: 30, scale: .7, opacity: 0, duration: .45, ease: 'back.out(2.2)' }, 12.21);
+      caption('c3', 16.32, 22.35);
+      tl.from('#c3chip0', { y: 30, scale: .7, opacity: 0, duration: .45, ease: 'back.out(2.2)' }, 17.27);
+      caption('c4', 22.4, 27.22);
+      tl.from('#c4chip0', { y: 30, scale: .7, opacity: 0, duration: .45, ease: 'back.out(2.2)' }, 23.25);
+      caption('c5', 27.27, 30.9);
+      tl.from('#c5chip0', { y: 30, scale: .7, opacity: 0, duration: .45, ease: 'back.out(2.2)' }, 28.42);
+
+      // window moves
+      tl.set('#win', { transformPerspective: 2400 }, 0);
+      tl.from('#win', { y: 60, rotateX: 8, scale: .94, opacity: 0, duration: 1.0, ease: 'expo.out' }, 2.6);
+      // title screen: complete on the first frame, so it also works as the preview picture of a post
+      tl.fromTo('#wall', { x: 0, y: 0 }, { x: -260, y: -60, duration: 2.7, ease: 'none' }, 0);
+      tl.fromTo('#i-logo', { y: -10 }, { y: 0, duration: .8, ease: E }, 0);
+      tl.fromTo('#i-title', { scale: 1.12 }, { scale: 1, duration: 1.2, ease: 'expo.out' }, 0);
+      tl.fromTo('#i-title .hl', { '--u': 0 }, { '--u': 1, duration: .4, ease: E }, .5);
+      tl.to('#introwrap', { opacity: 0, duration: .3 }, 2.35);
+
+      tl.to('#win', { rotateY: -4, duration: 2.16, ease: 'sine.inOut' }, 3.6);
+      tl.to('#zoom', { scale: 1.32, xPercent: 0.0, yPercent: -5.94, duration: .9, ease: 'power3.inOut' }, 5.91);
+      tl.to('#win', { rotateY: 0, scale: 1.0, duration: .7, ease: 'power2.inOut' }, 5.81);
+      tl.to('#win', { rotateY: 4, duration: 4.6, ease: 'sine.inOut' }, 6.56);
+      tl.to('#win', { rotateY: 0, scale: 1.0, duration: .7, ease: 'power2.inOut' }, 11.21);
+      tl.to('#win', { rotateY: -4, duration: 4.26, ease: 'sine.inOut' }, 11.96);
+      tl.to('#win', { rotateY: 0, scale: 1.0, duration: .7, ease: 'power2.inOut' }, 16.27);
+      tl.to('#win', { rotateY: 4, duration: 5.28, ease: 'sine.inOut' }, 17.02);
+      tl.to('#win', { rotateY: 0, scale: 1.0, duration: .7, ease: 'power2.inOut' }, 22.35);
+      tl.to('#win', { rotateY: -4, duration: 4.07, ease: 'sine.inOut' }, 23.1);
+      tl.to('#zoom', { scale: 1, xPercent: 0, yPercent: 0, duration: .9, ease: 'power3.inOut' }, 27.32);
+      tl.to('#win', { rotateY: 0, scale: 1.0, duration: .7, ease: 'power2.inOut' }, 27.22);
+      tl.to('#win', { rotateY: 4, duration: 1.62, ease: 'sine.inOut' }, 27.97);
+      tl.to('#win', { rotateY: 0, scale: 1.06, y: 12, duration: 1.62, ease: 'sine.inOut' }, 29.59);
+      tl.to('#win', { y: 900, rotateX: -18, scale: .85, opacity: 0, duration: .7, ease: 'expo.in' }, 30.87);
+
+      tl.set('#shine', { xPercent: -120 }, 0);
+      [5.81, 11.21, 16.27, 22.35, 27.22].forEach((t, i) => tl.fromTo('#shine', { xPercent: -120 }, { xPercent: 120, duration: .8, ease: 'power2.inOut', immediateRender: i === 0 }, t));
+      [31.12].forEach((t, i) => tl.fromTo('#wipe', { x: -900 }, { x: 2400, duration: .6, ease: 'power3.inOut', immediateRender: i === 0 }, t));
+
+      tl.from('#o-logo', { scale: .4, opacity: 0, duration: .7, ease: 'back.out(1.8)' }, 31.52);
+      tl.from('#outro .w', { yPercent: 115, opacity: 0, duration: .55, stagger: .1, ease: 'back.out(1.8)' }, 31.77);
+      tl.fromTo('#outro .hl', { '--u': 0 }, { '--u': 1, duration: .4, ease: E }, 32.27);
+      tl.from('#o-tag', { y: 30, scale: 1.2, opacity: 0, duration: .6, ease: E }, 31.87);
+      tl.from('#o-chip', { y: 40, opacity: 0, scale: .7, duration: .5, ease: 'back.out(2.2)' }, 32.02);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines['main'] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

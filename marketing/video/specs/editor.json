@@ -1,0 +1,11 @@
+{"name": "editor", "take": "/home/peet/PIC-marketing/takes/take-editor.mp4", "bigword": "PIC · EDIT · PIC · COLOUR · PIC · LIGHT",
+ "intro": {"title": [["New", 0], ["editing.", 1]], "wall": "/home/peet/PIC-marketing/takes/editor-wall"},
+ "segments": [[0.5, 5.0, 1.4], [5.0, 15.8, 2.0], [15.8, 25.4, 1.9], [25.4, 39.4, 2.3], [39.4, 50.1, 2.2], [50.1, 55.6, 1.3]],
+ "scenes": [
+  {"seg": [0, 0], "kicker": "Edit in v1.0.9", "new": true, "title": [["Meet", 0], ["the", 0], ["new", 0], ["editor.", 1]]},
+  {"seg": [1, 1], "kicker": "Light", "title": [["Shape", 0], ["the", 0], ["light.", 1]], "chips": [["<b>Curve</b> + <b>faders</b> on the histogram", 1.2]], "zoom": [1.32, 0, 4.5]},
+  {"seg": [2, 2], "kicker": "Colour Mixer", "title": [["Pick", 0], ["a", 0], ["colour.", 0], ["Change", 1], ["it.", 1]], "chips": [["Click it <b>in the photo</b>", 1.0]], "zoom": [1.32, 0, 4.5]},
+  {"seg": [3, 3], "kicker": "Colour Grading", "new": true, "title": [["Grade", 0], ["it", 0], ["like", 0], ["film.", 1]], "chips": [["<b>Near</b> · <b>Split</b> · <b>One</b> · <b>Triad</b> · <b>Free</b>", 1.0]], "zoom": [1.32, 0, 4.5]},
+  {"seg": [4, 4], "kicker": "Detail", "title": [["Bring", 0], ["out", 0], ["every", 1], ["spark.", 1]], "chips": [["<b>Texture</b> · <b>Clarity</b> · <b>Dehaze</b>", 0.9]], "zoom": [1.32, 0, 4.5]},
+  {"seg": [5, 5], "kicker": "Side by side", "title": [["Edited.", 1], ["Original.", 0]], "chips": [["Your original file is <b>never changed</b>", 1.2]]}
+ ]}

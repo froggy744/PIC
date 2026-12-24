@@ -52,6 +52,11 @@ Projects so far:
   registers copies of the neutral RAW and old Demo libraries (`extra-libs.sh`): never show the owner's other
   library names, they are personal.
 
+- **editor** (34.5 s, 2026-12-24, v1.0.9): title screen "New editing.", then Edit > Tools on `232_Fireworks_Lakeside.jpg` from the "Demo Showcase"
+  library: Light, Colour Mixer picker, Grading, Detail, side by side. Uses the spec key `zoom` to make the tools readable.
+  **Every new video needs a title screen** (owner, 2026-12-24: without one it looks unfinished when posted): spec key
+  `intro` (title words + a folder of screenshots for the tilted wall, made here by `capture/takes/editor-wall.sh`).
+
 ### Generator: `make_project.py`
 
 `python3 -I make_project.py specs/<name>.json` cuts the take (`segments`: from, to, speed), writes
@@ -103,6 +108,9 @@ Gotchas found while filming (installed build 1.0.8-alpha):
 - The compact rail's drag handle is a 16 px strip ending **on** the visible edge line. Find the line's x in
   a screenshot (`magick shot.png -crop 400x1+0+600 txt:-`) and grab on or left of it; x = rail width is
   already the gallery and selects a photo. "Compact with titles" resets the rail to ~150–157 px.
+- `lib.sh` starts PIC through its launcher with `APPDIR` set: without it most toolbar icons are broken placeholders.
+- `LIBRARY="Demo Showcase"` before sourcing `fresh.sh` films another library; a `before_start` function can edit
+  the library copy (for example clear an edit) while PIC is stopped.
 - Bottom-bar gear = Settings; ⋮ = toolbar menu (Customise / Hide toolbar).
 
 ### 2. Footage → `assets/app.mp4`

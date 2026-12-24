@@ -2,7 +2,7 @@
 # Helpers for capture scripts: `source capture/lib.sh`.
 # All input goes to the private Xvfb display :99 only; never to the desktop.
 CAP=${PIC_CAPTURE_DIR:-$HOME/.cache/pic-capture}
-PIC_BIN=${PIC_BIN:-/opt/pic/usr/libexec/pic-rs}
+PIC_BIN=${PIC_BIN:-/opt/pic/usr/bin/pic-rs}               # the launcher: it sets up the bundled icons (needs APPDIR)
 PIC_SHARE=${PIC_SHARE:-/opt/pic/usr/share/pic-rs}   # themes/ resolve from the working directory
 DB=$(cat "$CAP/db")
 export DISPLAY=:99
@@ -14,7 +14,7 @@ pic_start() {   # start PIC on :99; waits for the first scan to finish
   local H=$CAP/home
   ( cd "$PIC_SHARE" && env -i PATH=/usr/bin:/bin HOME=$H XDG_DATA_HOME=$H/.local/share XDG_CONFIG_HOME=$H/.config \
       XDG_CACHE_HOME=$H/.cache XDG_RUNTIME_DIR=$CAP/rt DISPLAY=:99 GDK_BACKEND=x11 GSK_RENDERER=${GSK_RENDERER:-cairo} \
-      LIBGL_ALWAYS_SOFTWARE=1 LANG=en_US.UTF-8 NO_AT_BRIDGE=1 DBUS_SESSION_BUS_ADDRESS=$(cat "$CAP/dbus.addr") \
+      LIBGL_ALWAYS_SOFTWARE=1 LANG=en_US.UTF-8 NO_AT_BRIDGE=1 APPDIR=${PIC_APPDIR:-/opt/pic} DBUS_SESSION_BUS_ADDRESS=$(cat "$CAP/dbus.addr") \
       "$PIC_BIN" >"$CAP/pic.log" 2>&1 & echo $! >"$CAP/pic.pid" )
   for _ in $(seq 1 40); do grep -q "SCAN COMPLETE" "$CAP/pic.log" 2>/dev/null && break; sleep 0.5; done
   sleep "${PIC_SETTLE:-2}"

@@ -1485,13 +1485,8 @@ impl SectionedFolderView {
         snapshot: SectionedReflowSnapshot,
         anchor: Option<(i64, f64)>,
     ) {
-        const ZOOM_SETTLE_US: i64 = 180_000;
-        const COLUMN_SETTLE_US: i64 = 220_000;
-        const COLUMN_GROW_START: f32 = 0.88;
-        const COLUMN_SHRINK_START: f32 = 1.12;
-
         let old_columns = snapshot.old_columns;
-        let old_width = snapshot.tile_width.max(1) as f32;
+        let old_width = snapshot.tile_width;
         let old_visual_px = snapshot.visual_px.clone();
         self.apply_reflow_without_animation(snapshot, anchor);
 
@@ -1524,79 +1519,46 @@ impl SectionedFolderView {
             );
         }
 
-        let new_columns = self.current_columns.get().max(1);
-        let columns_changed = old_columns != new_columns;
-        let new_width = self.tile_width.get().max(1) as f32;
-        let normal_start = (old_width / new_width).clamp(0.25, 4.0);
-        let column_start = if new_columns > old_columns {
-            COLUMN_GROW_START
-        } else {
-            COLUMN_SHRINK_START
-        };
-        let known = Rc::new(RefCell::new(HashSet::<u32>::new()));
+        let settle = ZoomSettle::grid(
+            old_width,
+            self.tile_width.get(),
+            old_columns,
+            self.current_columns.get().max(1),
+        );
+        let known = RefCell::new(HashSet::new());
         for (index, entry) in self.live_tiles.borrow().iter() {
             known.borrow_mut().insert(*index);
-            entry.tile.set_presentation_scale(if let Some(visual_px) = old_visual_px.get(index) {
-                (*visual_px / new_width).clamp(0.25, 4.0)
-            } else if columns_changed {
-                column_start
-            } else {
-                normal_start
-            });
+            let old_px = old_visual_px.get(index).copied();
+            entry.tile.set_presentation_scale(settle.scale(old_px, 0));
         }
         motion::set_zooming(true);
 
         let weak = Rc::downgrade(self);
-        let started_at = Cell::new(None);
         self.root.add_tick_callback(move |_, clock| {
             let Some(view) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            if view.reflow_animation_generation.get() != generation
-                || !view.zoom_animations_enabled.get()
-            {
+            if view.reflow_animation_generation.get() != generation {
                 return glib::ControlFlow::Break;
             }
-            let start_time = started_at.get().unwrap_or_else(|| {
-                let now = clock.frame_time();
-                started_at.set(Some(now));
-                now
-            });
-            let elapsed = clock.frame_time().saturating_sub(start_time);
-            let normal_t = (elapsed as f64 / ZOOM_SETTLE_US as f64).clamp(0.0, 1.0);
-            let normal_scale = normal_start
-                + (1.0 - normal_start) * ease_in_out_cubic(normal_t) as f32;
-            let column_t = (elapsed as f64 / COLUMN_SETTLE_US as f64).clamp(0.0, 1.0);
-            let column_scale = column_start
-                + (1.0 - column_start) * ease_in_out_cubic(column_t) as f32;
-
+            let elapsed = settle.elapsed(clock.frame_time());
+            // Turning zoom animations off ends this one at its final size.
+            let finished = settle.finished(elapsed) || !view.zoom_animations_enabled.get();
             // Folder virtualization can realize the new edge column after the
             // destination reflow. Enrol those tiles at the current animation
             // scale so they do not pop into view at full size.
             for (index, entry) in view.live_tiles.borrow().iter() {
                 let is_new = known.borrow_mut().insert(*index);
-                let scale = if let Some(visual_px) = old_visual_px.get(index) {
-                    let start = (*visual_px / new_width).clamp(0.25, 4.0);
-                    start + (1.0 - start) * ease_in_out_cubic(normal_t) as f32
-                } else if columns_changed {
-                    column_scale
-                } else {
-                    normal_scale
-                };
-                if is_new || (entry.tile.presentation_scale() - 1.0).abs() > 0.001 {
-                    entry.tile.set_presentation_scale(scale);
+                if finished {
+                    entry.tile.set_presentation_scale(1.0);
+                } else if is_new || (entry.tile.presentation_scale() - 1.0).abs() > 0.001 {
+                    let old_px = old_visual_px.get(index).copied();
+                    entry
+                        .tile
+                        .set_presentation_scale(settle.scale(old_px, elapsed));
                 }
             }
-
-            let duration = if columns_changed {
-                ZOOM_SETTLE_US.max(COLUMN_SETTLE_US)
-            } else {
-                ZOOM_SETTLE_US
-            };
-            if elapsed >= duration {
-                for entry in view.live_tiles.borrow().values() {
-                    entry.tile.set_presentation_scale(1.0);
-                }
+            if finished {
                 motion::set_zooming(false);
                 glib::ControlFlow::Break
             } else {
@@ -1634,14 +1596,12 @@ impl SectionedFolderView {
             return None;
         }
 
-        // Start 3% oversize in either zoom direction. SquareTile clips the
-        // image to its destination cell, preventing exposed background/gaps.
-        // Preserve the current scale when retargeted during a wheel burst.
-        let scale = if self.wall_zoom_active.get() {
-            self.wall_zoom_scale.get()
-        } else {
-            1.03
-        };
+        // Go on from the current scale when retargeted during a wheel burst.
+        let current = self
+            .wall_zoom_active
+            .get()
+            .then(|| self.wall_zoom_scale.get());
+        let scale = ZoomSettle::wall(current).scale(None, 0);
         self.wall_zoom_scale.set(scale);
         self.wall_zoom_active.set(true);
         Some(generation)
@@ -1653,10 +1613,9 @@ impl SectionedFolderView {
         let Some(generation) = generation else {
             return;
         };
-        const DURATION_US: i64 = 180_000;
         let from_scale = self.wall_zoom_scale.get();
+        let settle = ZoomSettle::wall(Some(from_scale));
         let weak = Rc::downgrade(self);
-        let started = Cell::new(None::<i64>);
         // The zoom changes the tile geometry, so every queued Honeycomb mask
         // rasterisation would be discarded. Mark the motion so the mask
         // pipeline stops asking for new rasterisations until it settles.
@@ -1679,20 +1638,13 @@ impl SectionedFolderView {
                 motion::set_zooming(false);
                 return glib::ControlFlow::Break;
             }
-            let start = started.get().unwrap_or_else(|| {
-                let now = clock.frame_time();
-                started.set(Some(now));
-                now
-            });
-            let t = (clock.frame_time().saturating_sub(start) as f64
-                / DURATION_US as f64).clamp(0.0, 1.0);
-            let eased = ease_in_out_cubic(t);
-            let scale = from_scale + (1.0 - from_scale) * eased as f32;
+            let elapsed = settle.elapsed(clock.frame_time());
+            let scale = settle.scale(None, elapsed);
             view.wall_zoom_scale.set(scale);
             for entry in view.live_tiles.borrow().values() {
                 entry.tile.set_presentation_scale(scale);
             }
-            if t >= 1.0 {
+            if settle.finished(elapsed) {
                 view.wall_zoom_active.set(false);
                 view.wall_zoom_scale.set(1.0);
                 motion::set_zooming(false);

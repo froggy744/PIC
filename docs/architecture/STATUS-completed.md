@@ -394,6 +394,15 @@ Review: `mattpocock-skills:improve-codebase-architecture` on `src/collage/` (rep
 | 76 | Collage photo source: aspect and visual weight as plain values, computed once off the GTK thread | Worth exploring | merged 2026-12-11 (scope cut after measuring) | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/editor.rs` |
 | 77 | One collage settings value; the draft is settings + arrangement, one serialiser, one `saved_photo_id` owner | Speculative | merged 2026-12-11 (narrowed) | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/mod.rs`, `src/collage/editor.rs`, `src/db/history.rs` |
 
+## Candidates 117 to 121 (2026-12-24): gallery grid and scrolling, on `main` as `ea25b48b`, `0b690ebb`, `f143341e`, `1e230ca6` and the zoom settle commit
+
+- **117, gallery motion.** One owner for "the gallery is moving". Fixed: a wheel scroll in All Photos never settled, and background workers read their own thread's copy of the flag.
+- **118, legacy Folder list retired.** About 3,700 lines, with `PICASA_LEGACY_FOLDER_LIST` and the orphan `grid/grid.rs`. Its width test, ported to the sectioned surface, found a real drift: each change of the column count took the row's first photo as the new anchor and scrolled up the folder. The anchor photo is now kept while it is in the row.
+- **119, viewport restore.** `Requests` (newest wins), `Restore` (pure rules), `run` (GTK side). Nine loops moved: anchor after a reflow, after a layout switch on both surfaces, Honeycomb width, Properties slide, refresh in place, folder destination, All Photos zoom, viewer return on both surfaces. Changed on purpose: a scroll by the user ends all of them. A refresh takes a background ticket (`latest`), so it ends no viewer return. Not moved: `show_from_top`, `restore_view`, `restore_context_view`, `schedule_scroll_restore`; they do not retry for a place.
+- **120, surface layout.** `SurfaceLayout::{Grid, Wall}` is borrowed from the surface's live state for one question, not a stored copy, so no question can be answered from an older column count. Fixed: Masonry kept the old shape of a photo whose size a scan found late.
+- **121, zoom settle.** The time line only; the two Grid surfaces keep their own frame callback, because GtkGridView recycles tiles and must check which photo a tile shows.
+- **Verified:** unit tests (1,615), and the gallery display tests one per process under Xvfb: 62 of 65 pass. The other three failed before too: `photo_wall_view_toggle_keeps_selection_and_grid_scroll_context` (known), and two that need a real library (`actual_library_honeycomb_cached_scroll_benchmark`, `live_network_wall_browsing_keeps_prefetch_bounded`). Scrolling speed was not measured.
+
 ## Candidates 1 to 61
 
 | # | Candidate | Strength | State | Merged as | Owning modules |

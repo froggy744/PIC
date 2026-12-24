@@ -790,40 +790,10 @@ impl Gallery {
         from_columns: u32,
         to_columns: u32,
     ) -> u64 {
-        const ZOOM_IN_US: i64 = 180_000;
-        const ZOOM_OUT_US: i64 = 180_000;
-        // The normal in-cell thumbnail ease stays exactly as before. When a
-        // column boundary is crossed, tiles that did not exist in the old
-        // realized set get a much shorter presentation-only settle. This is
-        // deliberately scale-only: GTK owns the destination cell positions,
-        // so there is still no X/Y interpolation and therefore no flying.
-        const COLUMN_SETTLE_US: i64 = 220_000;
-        const COLUMN_GROW_START: f32 = 0.88;
-        const COLUMN_SHRINK_START: f32 = 1.12;
-
-        // Zoom-out starts above 1.0 and is clipped to the cell, so the same
-        // duration reads faster than zoom-in; give it more time.
-        let duration_us: i64 = if to_width < from_width {
-            ZOOM_OUT_US
-        } else {
-            ZOOM_IN_US
-        };
-        let columns_changed = from_columns != to_columns;
-        let column_start_scale = if to_columns > from_columns {
-            // A newly exposed column grows into its already-final cell.
-            COLUMN_GROW_START
-        } else {
-            // When a column disappears, destination-only tiles settle down
-            // into their already-final cells instead of popping at full size.
-            COLUMN_SHRINK_START
-        };
+        let settle = ZoomSettle::grid(from_width, to_width, from_columns, to_columns);
 
         let generation = self.zoom_animation_generation.get().wrapping_add(1);
         self.zoom_animation_generation.set(generation);
-
-        let from_width = from_width.max(1) as f32;
-        let to_width = to_width.max(1) as f32;
-        let identity_start = in_cell_zoom_start_scale(from_width as i32, to_width as i32);
 
         for (tile, _) in self.zoom_scale_tiles.borrow_mut().drain(..) {
             tile.set_presentation_scale(1.0);
@@ -846,56 +816,33 @@ impl Gallery {
         let root_widget: gtk::Widget = self.root.clone().upcast();
         collect_tiles(&root_widget, &mut widgets);
 
+        // Each settling tile with its photo and the width that had on screen.
         let mut entries = Vec::new();
-        let column_entries: Rc<RefCell<Vec<(SquareTile, i64)>>> = Rc::new(RefCell::new(Vec::new()));
-        let known_ids: Rc<RefCell<HashSet<i64>>> = Rc::new(RefCell::new(HashSet::new()));
+        let mut known_ids = HashSet::new();
         for tile in widgets {
             if !tile.is_mapped() {
                 continue;
             }
             let Some(photo) = tile.photo() else { continue };
-            let photo_id = photo.id();
-            known_ids.borrow_mut().insert(photo_id);
-
-            if let Some(old_visual_px) = visual_px.get(&photo_id).copied() {
-                let start = (old_visual_px / to_width).clamp(0.25, 4.0);
-                if (start - 1.0).abs() < 0.001 {
-                    tile.set_presentation_scale(1.0);
-                    continue;
-                }
-                tile.set_presentation_scale(start);
-                entries.push((tile, photo_id, start));
-            } else if columns_changed {
-                // This tile belongs to destination geometry but was not part
-                // of the pre-reflow realized set. Give it the short column
-                // grow/shrink settle instead of letting it pop in at 1.0.
-                tile.set_presentation_scale(column_start_scale);
-                column_entries.borrow_mut().push((tile, photo_id));
-            } else {
-                let start = identity_start.clamp(0.25, 4.0);
-                if (start - 1.0).abs() < 0.001 {
-                    tile.set_presentation_scale(1.0);
-                    continue;
-                }
-                tile.set_presentation_scale(start);
-                entries.push((tile, photo_id, start));
+            known_ids.insert(photo.id());
+            let old_px = visual_px.get(&photo.id()).copied();
+            let start = settle.scale(old_px, 0);
+            if (start - 1.0).abs() < 0.001 {
+                tile.set_presentation_scale(1.0);
+                continue;
             }
+            tile.set_presentation_scale(start);
+            entries.push((tile, photo.id(), old_px));
         }
 
         self.zoom_scale_tiles.replace(
             entries
                 .iter()
                 .map(|(tile, id, _)| (tile.clone(), *id))
-                .chain(
-                    column_entries
-                        .borrow()
-                        .iter()
-                        .map(|(tile, id)| (tile.clone(), *id)),
-                )
                 .collect(),
         );
 
-        if entries.is_empty() && column_entries.borrow().is_empty() {
+        if entries.is_empty() {
             if std::env::var_os("PICASA_TRACE").is_some() {
                 eprintln!(
                     "PIC_ZOOM_ANIM status=skipped mode=grid reason=no_mapped_tiles from={} to={} columns={}=>{}",
@@ -908,101 +855,55 @@ impl Gallery {
         motion::set_zooming(true);
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!(
-                "PIC_ZOOM_CELL start generation={} tiles={} column_tiles={} duration_ms={} column_duration_ms={} from={} to={} columns={}=>{} scale_from={:.3} column_scale_from={:.3}",
+                "PIC_ZOOM_CELL start generation={} tiles={} duration_ms={} from={} to={} columns={}=>{} scale_from={:.3}",
                 generation,
                 entries.len(),
-                column_entries.borrow().len(),
-                duration_us / 1000,
-                COLUMN_SETTLE_US / 1000,
+                settle.duration() / 1000,
                 from_width,
                 to_width,
                 from_columns,
                 to_columns,
-                identity_start,
-                column_start_scale,
+                settle.scale(None, 0),
             );
         }
 
         let active_tiles = self.zoom_scale_tiles.clone();
         let generation_cell = self.zoom_animation_generation.clone();
         let root_for_late_tiles = self.root.clone();
-        let column_entries_for_tick = column_entries.clone();
-        let known_ids_for_tick = known_ids.clone();
-        let started_at = Cell::new(None);
+        let entries = RefCell::new(entries);
+        let known_ids = RefCell::new(known_ids);
         self.root.add_tick_callback(move |_, clock| {
             if generation_cell.get() != generation {
                 return glib::ControlFlow::Break;
             }
-            let start_time = match started_at.get() {
-                Some(start_time) => start_time,
-                None => {
-                    let start_time = clock.frame_time();
-                    started_at.set(Some(start_time));
-                    start_time
+            let elapsed = settle.elapsed(clock.frame_time());
+            let finished = settle.finished(elapsed);
+
+            // GtkGridView may realize the new edge column one frame after
+            // the destination column count is committed. Pick those tiles
+            // up while the settle is active so they never get a one-frame
+            // full-size pop before joining the transition.
+            if settle.columns_changed() && !finished {
+                let mut late_widgets = Vec::new();
+                collect_tiles(root_for_late_tiles.upcast_ref(), &mut late_widgets);
+                for tile in late_widgets {
+                    if !tile.is_mapped() {
+                        continue;
+                    }
+                    let Some(photo) = tile.photo() else { continue };
+                    if known_ids.borrow_mut().insert(photo.id()) {
+                        active_tiles.borrow_mut().push((tile.clone(), photo.id()));
+                        entries.borrow_mut().push((tile, photo.id(), None));
+                    }
                 }
-            };
-            let elapsed = clock.frame_time().saturating_sub(start_time);
-            let t = (elapsed as f64 / duration_us as f64).clamp(0.0, 1.0);
-            let eased = ease_in_out_cubic(t);
-            for (tile, id, start) in &entries {
+            }
+            for (tile, id, old_px) in entries.borrow().iter() {
                 if tile.photo().is_some_and(|photo| photo.id() == *id) {
-                    let scale = *start + (1.0 - *start) * eased as f32;
-                    tile.set_presentation_scale(scale);
+                    tile.set_presentation_scale(settle.scale(*old_px, elapsed));
                 }
             }
 
-            if columns_changed {
-                let column_t =
-                    (elapsed as f64 / COLUMN_SETTLE_US as f64).clamp(0.0, 1.0);
-                let column_eased = ease_in_out_cubic(column_t) as f32;
-                let column_scale =
-                    column_start_scale + (1.0 - column_start_scale) * column_eased;
-
-                // GtkGridView may realize the new edge column one frame after
-                // the destination column count is committed. Pick those tiles
-                // up while the short settle is active so they never get a
-                // one-frame full-size pop before joining the transition.
-                if column_t < 1.0 {
-                    let mut late_widgets = Vec::new();
-                    let root_widget: gtk::Widget = root_for_late_tiles.clone().upcast();
-                    collect_tiles(&root_widget, &mut late_widgets);
-                    for tile in late_widgets {
-                        if !tile.is_mapped() {
-                            continue;
-                        }
-                        let Some(photo) = tile.photo() else { continue };
-                        let photo_id = photo.id();
-                        if known_ids_for_tick.borrow_mut().insert(photo_id) {
-                            tile.set_presentation_scale(column_scale);
-                            active_tiles.borrow_mut().push((tile.clone(), photo_id));
-                            column_entries_for_tick.borrow_mut().push((tile, photo_id));
-                        }
-                    }
-                }
-
-                for (tile, id) in column_entries_for_tick.borrow().iter() {
-                    if tile.photo().is_some_and(|photo| photo.id() == *id) {
-                        tile.set_presentation_scale(column_scale);
-                    }
-                }
-            }
-
-            let finished = elapsed >= if columns_changed {
-                duration_us.max(COLUMN_SETTLE_US)
-            } else {
-                duration_us
-            };
             if finished {
-                for (tile, id, _) in &entries {
-                    if tile.photo().is_some_and(|photo| photo.id() == *id) {
-                        tile.set_presentation_scale(1.0);
-                    }
-                }
-                for (tile, id) in column_entries_for_tick.borrow().iter() {
-                    if tile.photo().is_some_and(|photo| photo.id() == *id) {
-                        tile.set_presentation_scale(1.0);
-                    }
-                }
                 active_tiles.borrow_mut().clear();
                 motion::set_zooming(false);
                 glib::ControlFlow::Break

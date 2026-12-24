@@ -189,6 +189,7 @@
 | `grouping.rs` | 551 | `GroupMode`/`GroupDate` - date grouping ranges + group headers. |
 | `navigation.rs` | 259 | Scroll restore, row heights, realized-row tracking. |
 | `motion.rs` | 80 | **Gallery motion**: scrolling, scrubbing, zooming; `keeps_stand_ins`, `scrolling` (read by worker threads too). |
+| `zoom_settle.rs` | 170 | **Zoom settle**: `ZoomSettle::{grid, wall}`, `scale(old_px, elapsed)`, `finished`. Pure, table tests; the frame callbacks are in `view.rs` (All Photos) and `sectioned_folder.rs` (grouped Grid, walls). |
 | `surface_layout.rs` | 436 | **Surface layout**: `SurfaceLayout::{Grid, Wall}` answers `place`, `photo_at`, `visible`, `vertical_neighbor`, `page_target`; `GridLayout::stack` places Grid's sections. Pure, table tests. Asked through `SectionedFolderView::with_layout`. |
 | `viewport_restore.rs` | 360 | **Viewport restore**: `Requests`/`Ticket` (newest wins), `Restore` (pure: user scroll, tries, hold, building; table tests), `run` (GTK side, per frame or timer). Adapters: `SectionedFolderView::restore_when_ready`, `restore_grid_view_when_ready` (`navigation.rs`), `Gallery::restore_when_built`. |
 | `metadata_index.rs` | 99 | Grid-side metadata index view. |

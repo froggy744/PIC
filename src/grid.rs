@@ -18,6 +18,7 @@ use surface_layout::{
     SurfaceLayout,
 };
 use viewport_restore::{Attempt, Every, Limits, Stop, Ticket, Viewport};
+use zoom_settle::ZoomSettle;
 
 static FIRST_VISIBLE_THUMBNAIL_TRACE_STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -56,6 +57,7 @@ pub(crate) mod motion;
 mod photo_wall_layout;
 mod surface_layout;
 pub(crate) mod viewport_restore;
+mod zoom_settle;
 #[cfg(test)]
 #[path = "grid/photo_drag_tests.rs"]
 pub(crate) mod photo_drag_tests;
@@ -169,25 +171,6 @@ fn grid_columns(width: i32, tile_width: i32) -> u32 {
         .clamp(1.0, 12.0) as u32
 }
 
-/// Cubic ease-in-out in `t ∈ [0, 1]`. Symmetric, no overshoot.
-fn ease_in_out_cubic(t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        4.0 * t * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
-    }
-}
-
-/// In-cell start scale after GTK has already committed `to_width`.
-///
-/// `from_width / to_width` keeps the thumbnail's on-screen size equal to the
-/// previous ladder step, so zoom-in grows in place and zoom-out shrinks in
-/// place. No position interpolation — that is what makes tiles fly.
-fn in_cell_zoom_start_scale(from_width: i32, to_width: i32) -> f32 {
-    from_width.max(1) as f32 / to_width.max(1) as f32
-}
-
 // Pointer travel (px) required before a folder press becomes a rubberband drag
 // instead of a click. Keeps double-click detection intact.
 const DRAG_CLAIM_THRESHOLD: f64 = 6.0;
@@ -223,10 +206,9 @@ include!("grid/selection.rs");
 #[cfg(test)]
 mod zoom_ladder_tests {
     use super::{
-        clamp_zoom_for_layout, ease_in_out_cubic, folder_line_height, grid_columns,
-        in_cell_zoom_start_scale, nearest_zoom_level, next_zoom_level, prev_zoom_level,
-        zoom_level_for_four_columns, zoom_levels, PhotoLayout, DEFAULT_TILE_HEIGHT,
-        DEFAULT_TILE_WIDTH, ZOOM_LEVELS,
+        clamp_zoom_for_layout, folder_line_height, grid_columns, nearest_zoom_level,
+        next_zoom_level, prev_zoom_level, zoom_level_for_four_columns, zoom_levels, PhotoLayout,
+        DEFAULT_TILE_HEIGHT, DEFAULT_TILE_WIDTH, ZOOM_LEVELS,
     };
 
     #[test]
@@ -304,32 +286,6 @@ mod zoom_ladder_tests {
         assert_eq!(clamp_zoom_for_layout(PhotoLayout::Grid, 470), 470);
     }
 
-    #[test]
-    fn ease_in_out_cubic_is_symmetric_and_bounded() {
-        assert!((ease_in_out_cubic(0.0) - 0.0).abs() < 1e-9);
-        assert!((ease_in_out_cubic(1.0) - 1.0).abs() < 1e-9);
-        assert!((ease_in_out_cubic(0.5) - 0.5).abs() < 1e-9);
-        let early = ease_in_out_cubic(0.25);
-        let late = ease_in_out_cubic(0.75);
-        assert!(early < 0.5 && late > 0.5);
-        assert!((early + late - 1.0).abs() < 1e-9);
-        assert!(early < 0.25, "ease-in should lag the linear ramp");
-        assert!(late > 0.75, "ease-out should lead the linear ramp");
-    }
-
-    #[test]
-    fn in_cell_start_scale_preserves_old_visual_size() {
-        // Zoom in: old 160 in a 187 cell starts smaller, then grows to 1.
-        let zoom_in = in_cell_zoom_start_scale(160, 187);
-        assert!((zoom_in - 160.0 / 187.0).abs() < 1e-5);
-        assert!(zoom_in < 1.0);
-        // Zoom out: old 187 in a 160 cell starts larger (clipped), then shrinks.
-        let zoom_out = in_cell_zoom_start_scale(187, 160);
-        assert!((zoom_out - 187.0 / 160.0).abs() < 1e-5);
-        assert!(zoom_out > 1.0);
-        // One ladder step either way is ~17%, not a FLIP translation.
-        assert!(zoom_in > 0.80 && zoom_out < 1.25);
-    }
 }
 
 #[cfg(test)]

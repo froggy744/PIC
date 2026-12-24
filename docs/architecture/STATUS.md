@@ -25,7 +25,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 
 ## State (2026-12-24)
 
-- **v1.0.9 released 2026-12-24** (tag on `a906108f`), with AppImage, Flatpak, .deb, .rpm and Arch packages; the website points to it. `main` still carries version `1.0.9`. The unpublished `v1.0.9-alpha` draft and its tag were deleted. v1.0.8 was released 2026-12-20 (tag on `61e52df2`).
+- **v1.0.9 released 2026-12-24** (tag on `a906108f`), with AppImage, Flatpak, .deb, .rpm and Arch packages; the website points to it. `main` carries the test version `1.10.0-alpha`. The unpublished `v1.0.9-alpha` draft and its tag were deleted. v1.0.8 was released 2026-12-20 (tag on `61e52df2`).
 - **GitHub issues (2026-12-22):** #309 to #316 are closed; #313 (slider colours) by decision, the sliders keep their thin strokes, no code change. Open: #240 (video and plugins, a request for later).
 - **Released in v1.0.9:** all the work after v1.0.8. Write-ups in [`STATUS-completed.md`](STATUS-completed.md): `grep -n "after v1.0.8\|Edit Tools round"`. The Edit Tools commits say candidates 98 to 101, numbers other work already had: refer to that round by name.
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.

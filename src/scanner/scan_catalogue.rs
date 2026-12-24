@@ -413,7 +413,9 @@ mod tests {
         let running = counts.now(&connection).unwrap();
         assert_eq!((running.photos, running.recently_added), (2, 2));
 
-        db::set_favorite(&connection, 1, true).unwrap();
+        connection
+            .execute("UPDATE photos SET favorite = 1 WHERE id = 1", [])
+            .unwrap();
         assert_eq!(counts.now(&connection).unwrap().favorites, 0, "not due");
         counts.recount_at = Instant::now();
         assert_eq!(counts.now(&connection).unwrap().favorites, 1);

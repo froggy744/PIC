@@ -617,7 +617,9 @@ mod tests {
         fn edit(&self, name: &str) -> i64 {
             let id = self.shown(name).expect("photo to edit").id;
             db::set_edit_recipe(&self.connection, id, r#"{"exposure":0.5}"#).unwrap();
-            db::set_rating_for_photos(&self.connection, &[id], 5).unwrap();
+            self.connection
+                .execute("UPDATE photos SET rating = 5 WHERE id = ?1", [id])
+                .unwrap();
             id
         }
 

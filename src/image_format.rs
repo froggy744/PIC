@@ -152,8 +152,15 @@ pub fn for_path(path: impl AsRef<Path>) -> Option<&'static ImageFormat> {
     })
 }
 
+/// Whether scans, network listings and card import take this file as a photo.
+/// macOS leaves a `._name.jpg` beside `name.jpg` on drives and shares: it holds
+/// Finder data, not a picture.
 pub fn supported(path: impl AsRef<Path>) -> bool {
-    for_path(path).is_some()
+    let path = path.as_ref();
+    let mac_companion = path
+        .file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"._"));
+    !mac_companion && for_path(path).is_some()
 }
 
 pub fn uses(path: impl AsRef<Path>, decoder: DecoderKind) -> bool {

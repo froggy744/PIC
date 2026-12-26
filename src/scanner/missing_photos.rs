@@ -648,6 +648,29 @@ mod tests {
         }
     }
 
+    /// The files macOS leaves beside photos are not photos: not taken, and an
+    /// entry from before that rule goes at the next refresh, its file untouched.
+    #[test]
+    fn files_macos_leaves_beside_photos_are_not_taken() {
+        let library = Library::new("macos");
+        library.photo("a.jpg", 40);
+        library.refresh("").unwrap();
+        let companion = library.photo("._a.jpg", 41);
+        library
+            .connection
+            .execute(
+                "INSERT INTO photos(path, folder_id)
+                 SELECT ?1, folder_id FROM photos LIMIT 1",
+                [companion.to_string_lossy()],
+            )
+            .unwrap();
+        assert_eq!(library.shown_count(), 2);
+        library.refresh("").unwrap();
+        assert_eq!(library.shown_count(), 1);
+        assert!(library.shown("a.jpg").is_some());
+        assert!(companion.is_file());
+    }
+
     #[test]
     fn photos_in_a_folder_renamed_outside_pic_keep_their_edits() {
         let library = Library::new("renamed");

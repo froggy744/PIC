@@ -231,9 +231,7 @@ pub(super) fn attach_row_menu(row: &gtk::ListBoxRow, fill: impl Fn(&gtk::Popover
             {
                 row.grab_focus();
             }
-            // The chosen item may still be running its action.
-            let popover = popover.clone();
-            glib::idle_add_local_once(move || popover.unparent());
+            crate::closed_popover::free(popover);
         });
         popover.popup();
     });

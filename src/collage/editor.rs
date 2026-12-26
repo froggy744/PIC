@@ -1735,7 +1735,10 @@ fn rebuild_preview(
                 popover.set_parent(&frame_for_menu);
                 let pointing = gtk::gdk::Rectangle::new(x as i32 - 8, y as i32 - 8, 16, 16);
                 popover.set_pointing_to(Some(&pointing));
-                popover.connect_closed(|popover| popover.unparent());
+                popover.connect_closed(|popover| {
+                    popover.unparent();
+                    crate::closed_popover::free(popover);
+                });
                 {
                     let open_edit = open_edit.clone();
                     let popover = popover.clone();

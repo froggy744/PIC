@@ -34,6 +34,7 @@ Startup, from `src/main.rs`:
 | `src/app_paths.rs` | Storage locations (`~/.local/share/pic-rs` etc.) + legacy folder-name migration. **With:** used by `db`, thumbnail cache |
 | `src/diagnostics.rs` | RSS MiB reader (`/proc/self/statm`). |
 | `src/background_job.rs` | **Background job**: `run(work, done)`, work off the GTK thread with its result or failure (a panic included) handed back on it. No progress or Stop: that is `window/activity`. **With:** `settings`, `window/operation_report` |
+| `src/closed_popover.rs` | **Closed popovers**: `connect_closed(closed_popover::free)` for a menu built each time it opens, so it leaves memory too. **With:** `sidebar/rows`, `albums/actions`, `window/albums`, `window/photo_actions`, `collage/editor` |
 | `src/update_check.rs` | **Update check** (#309): version order, files each package waits for, once a day, remembered in `~/.local/share/pic-rs/updates.json`; GitHub through `ureq`. `update_check/notice.rs`: the running app's one check, its listeners and the dot on Settings; About page rows in `settings/updates.rs`, the bell's dot, words and notice in `window/operation_progress.rs`. **With:** `settings`, `infobar`, `background_job` |
 | `src/save_dialog.rs` | Shared Save picker for photo/collage export. **With:** `edit/export_batch`, `collage` |
 | `src/startup_trace.rs` | `PIC_STARTUP_TRACE` markers. |

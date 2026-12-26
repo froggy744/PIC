@@ -190,10 +190,7 @@ fn show_preset_popover(
     popover.set_parent(host);
     popover.set_position(gtk::PositionType::Right);
     popover.set_pointing_to(row);
-    popover.connect_closed(|popover| {
-        let popover = popover.clone();
-        glib::idle_add_local_once(move || popover.unparent());
-    });
+    popover.connect_closed(crate::closed_popover::free);
     popover.popup();
     popover
 }
@@ -496,11 +493,13 @@ fn show_photo_context_menu(
         button
     };
 
-    let menu_to_hide: Rc<RefCell<Option<gtk::Widget>>> = Rc::new(RefCell::new(None));
+    // Weak: the menu's own items hold this.
+    let menu_to_hide: Rc<RefCell<Option<glib::WeakRef<gtk::Widget>>>> = Rc::default();
     let dismiss_menu: Rc<dyn Fn()> = {
         let menu_to_hide = menu_to_hide.clone();
         Rc::new(move || {
-            if let Some(menu) = menu_to_hide.borrow_mut().take() {
+            let menu = menu_to_hide.borrow_mut().take();
+            if let Some(menu) = menu.and_then(|menu| menu.upgrade()) {
                 menu.set_visible(false);
                 if menu.parent().is_some() {
                     menu.unparent();
@@ -1333,12 +1332,12 @@ fn show_photo_context_menu(
         }
     });
     let timer_for_leave = leave_timer.clone();
-    let menu_for_leave = menu_host.clone().upcast::<gtk::Widget>();
+    let menu_for_leave = menu_host.clone().upcast::<gtk::Widget>().downgrade();
     hover.connect_leave(move |_| {
         if let Some(timer) = timer_for_leave.borrow_mut().take() {
             timer.remove();
         }
-        let departing = menu_for_leave.clone();
+        let Some(departing) = menu_for_leave.upgrade() else { return };
         let timer_slot = timer_for_leave.clone();
         let timer = glib::timeout_add_local_once(Duration::from_millis(180), move || {
             timer_slot.borrow_mut().take();
@@ -1354,7 +1353,7 @@ fn show_photo_context_menu(
     menu_host.add_controller(hover);
 
     let menu_widget = menu_host.clone().upcast::<gtk::Widget>();
-    menu_to_hide.borrow_mut().replace(menu_widget.clone());
+    menu_to_hide.borrow_mut().replace(menu_widget.downgrade());
     ACTIVE_PHOTO_MENU.with(|active| {
         active.borrow_mut().replace(menu_widget);
     });
@@ -3863,6 +3862,37 @@ mod photo_actions_tests {
         let stored = db::photo(&connection.borrow(), 1).unwrap().unwrap().edit_recipe;
         let edit = crate::edit::EditRecipe::decode(&stored);
         assert_eq!((edit.contrast, edit.sharpen, edit.exposure), (-0.2, 0.0, 0.5));
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn a_dismissed_photo_menu_is_freed() {
+        adw::init().unwrap();
+        let connection = Rc::new(RefCell::new(
+            rusqlite::Connection::open_in_memory().unwrap(),
+        ));
+        connection.borrow().execute_batch(db::SCHEMA).unwrap();
+        connection
+            .borrow()
+            .execute_batch("INSERT INTO photos (id, path) VALUES (1, 'a.jpg');")
+            .unwrap();
+        let photo = crate::photo_object::PhotoObject::from_photo(
+            &db::photo(&connection.borrow(), 1).unwrap().unwrap(),
+        );
+        let overlay = gtk::Overlay::new();
+        let window = gtk::Window::builder().child(&overlay).build();
+        window.present();
+        settle_gtk_layout();
+        let context = PhotoActionContext {
+            context_menu_host: Rc::new(RefCell::new(Some(overlay.downgrade()))),
+            ..PhotoActionContext::for_tests(&connection)
+        };
+        show_photo_context_menu(photo, overlay.clone().upcast(), context, 10.0, 10.0);
+        settle_gtk_layout();
+        let menu = menu().downgrade();
+        assert!(dismiss_active_photo_context_menu());
+        settle_gtk_layout();
+        assert!(menu.upgrade().is_none(), "the closed menu is kept");
     }
 
     #[test]

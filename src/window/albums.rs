@@ -90,10 +90,7 @@ fn show_album_popover(
         popover.set_pointing_to(Some(rect));
         popover.set_position(gtk::PositionType::Right);
     }
-    popover.connect_closed(|popover| {
-        let popover = popover.clone();
-        glib::idle_add_local_once(move || popover.unparent());
-    });
+    popover.connect_closed(crate::closed_popover::free);
     popover.popup();
     popover
 }

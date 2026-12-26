@@ -263,7 +263,10 @@ fn show_album_context_menu(
 
     popover.set_child(Some(&menu));
     popover.set_parent(anchor);
-    popover.connect_closed(|popover| popover.unparent());
+    popover.connect_closed(|popover| {
+        popover.unparent();
+        crate::closed_popover::free(popover);
+    });
     popover.popup();
 }
 
@@ -438,7 +441,10 @@ fn show_context_menu(
 
     popover.set_child(Some(&menu));
     popover.set_parent(anchor);
-    popover.connect_closed(|popover| popover.unparent());
+    popover.connect_closed(|popover| {
+        popover.unparent();
+        crate::closed_popover::free(popover);
+    });
     popover.popup();
 }
 

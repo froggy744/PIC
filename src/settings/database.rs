@@ -640,8 +640,12 @@ pub(super) fn show_default_database_files(
 
     let close = gtk::Button::with_label("Close");
     close.set_halign(gtk::Align::End);
-    let window_for_close = window.clone();
-    close.connect_clicked(move |_| window_for_close.close());
+    let window_for_close = window.downgrade();
+    close.connect_clicked(move |_| {
+        if let Some(window) = window_for_close.upgrade() {
+            window.close();
+        }
+    });
     content.append(&close);
     window.set_child(Some(&content));
     window.present();

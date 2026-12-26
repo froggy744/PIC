@@ -690,7 +690,7 @@ pub fn present(
 
     let source_name_for_dialog = source_name.clone();
     let source_path_for_dialog = source_path.clone();
-    let parent_for_source = window.clone();
+    let parent_for_source = window.downgrade();
     let start_scan_for_dialog = start_scan.clone();
     choose_source.connect_clicked(move |_| {
         let dialog = gtk::FileDialog::builder()
@@ -702,7 +702,7 @@ pub fn present(
         let source_path = source_path_for_dialog.clone();
         let start_scan = start_scan_for_dialog.clone();
         dialog.select_folder(
-            Some(&parent_for_source),
+            parent_for_source.upgrade().as_ref(),
             None::<&gio::Cancellable>,
             move |result| {
                 if let Ok(folder) = result {
@@ -724,7 +724,7 @@ pub fn present(
 
     {
         let destination_value = destination_value.clone();
-        let parent_for_destination = window.clone();
+        let parent_for_destination = window.downgrade();
         let destination = destination.clone();
         let photos = photos.clone();
         let selection_label = selection_label.clone();
@@ -753,7 +753,7 @@ pub fn present(
             let sources = sources.clone();
             let busy = busy.clone();
             dialog.select_folder(
-                Some(&parent_for_destination),
+                parent_for_destination.upgrade().as_ref(),
                 None::<&gio::Cancellable>,
                 move |result| {
                     if let Ok(folder) = result {
@@ -786,7 +786,7 @@ pub fn present(
         let busy = busy.clone();
         let on_imported = on_imported.clone();
         let progress = progress.clone();
-        let window = window.clone();
+        let window = window.downgrade();
 
         Rc::new(move |files: Vec<PathBuf>| {
             if files.is_empty() || busy.get() {
@@ -819,7 +819,9 @@ pub fn present(
             copy.set_stop(None, None);
             let cancelled = copy.cancel_token();
             let mut copy = Some(copy);
-            window.close();
+            if let Some(window) = window.upgrade() {
+                window.close();
+            }
 
             let (sender, receiver) = mpsc::channel::<ImportMessage>();
             std::thread::spawn({
@@ -934,8 +936,12 @@ pub fn present(
         deselect_all.connect_clicked(move |_| photos.unselect_all());
     }
 
-    let window_for_cancel = window.clone();
-    cancel.connect_clicked(move |_| window_for_cancel.close());
+    let window_for_cancel = window.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(window) = window_for_cancel.upgrade() {
+            window.close();
+        }
+    });
 
     let volume_monitor = gio::VolumeMonitor::get();
     let added_handler = Rc::new(RefCell::new(None::<glib::SignalHandlerId>));
@@ -1017,7 +1023,12 @@ pub fn present(
         let monitor = volume_monitor.clone();
         let added_handler = added_handler.clone();
         let removed_handler = removed_handler.clone();
+        let (photos, sources) = (photos.clone(), sources.clone());
         window.connect_close_request(move |_| {
+            // The buttons' handlers hold each other and the photo list: let
+            // go of the card's previews here.
+            sources.borrow_mut().clear();
+            clear_flow(&photos);
             if let Some(handler) = added_handler.borrow_mut().take() {
                 monitor.disconnect(handler);
             }
@@ -1044,5 +1055,38 @@ pub fn present(
         source_path.set_visible(false);
         status.set_visible(false);
         empty.set_text("Insert a camera or SD card, or choose one manually");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn a_closed_card_import_window_is_freed() {
+        adw::init().unwrap();
+        let parent = adw::ApplicationWindow::builder().build();
+        present(
+            &parent,
+            Rc::new(|_| {}),
+            crate::window::OperationProgressUi::new(),
+        );
+        let window = gtk::Window::list_toplevels()
+            .into_iter()
+            .filter_map(|window| window.downcast::<gtk::Window>().ok())
+            .find(|window| window.title().as_deref() == Some("Import Photos"))
+            .unwrap();
+        window.close();
+        let window = {
+            let weak = window.downgrade();
+            drop(window);
+            weak
+        };
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        while window.upgrade().is_some() && std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+        }
+        assert!(window.upgrade().is_none(), "the closed window is kept");
     }
 }

@@ -33,6 +33,64 @@ fn recovery_items_with_probe(
     (ready, offline)
 }
 
+/// A photo to check for [`all_missing_items`].
+pub struct CataloguedPhoto {
+    pub path: String,
+    pub mtime: Option<i64>,
+    pub size_bytes: Option<i64>,
+    pub long_edge: Option<i64>,
+}
+
+/// Every photo whose thumbnail is missing or smaller than the quality setting,
+/// for "Make all thumbnails". Network photos count too, unlike at startup: the
+/// user asked for them. `offline` answers per photo from its root's known
+/// state, so no file is probed. Empty and undecodable files are left out.
+pub fn all_missing_items(
+    photos: Vec<CataloguedPhoto>, cancelled: impl Fn() -> bool, offline: impl Fn(&str) -> bool,
+) -> (Vec<RecoveryItem>, usize) {
+    let mut ready = Vec::new();
+    let mut skipped = 0;
+    for photo in photos {
+        if cancelled() { break; }
+        let CataloguedPhoto { path, mtime, size_bytes, long_edge } = photo;
+        if size_bytes == Some(0) || decode_failed_before(&path, mtime, size_bytes) { continue; }
+        if let Some(existing) = existing_cache_path_untraced(&path, mtime, size_bytes).ok().flatten() {
+            let sharp = image::image_dimensions(&existing).is_ok_and(|(width, height)| {
+                !thumbnail_needs_quality_upgrade(width, height)
+                    // A small photo cannot give a larger thumbnail.
+                    || long_edge.is_some_and(|edge| edge > 0 && i64::from(width.max(height)) >= edge)
+            });
+            if sharp { continue; }
+        }
+        if offline(&path) { skipped += 1; } else { ready.push((path, mtime, size_bytes)); }
+    }
+    (ready, skipped)
+}
+
+/// [`create_many_cancellable`], replacing thumbnails that are too small.
+pub fn replace_many_cancellable(
+    items: &[RecoveryItem], cancelled: impl Fn() -> bool + Sync, completed: impl Fn(&str) + Sync,
+) -> Vec<Option<Result<PathBuf>>> {
+    let replaced: Vec<PathBuf> = items
+        .iter()
+        .filter(|(path, mtime, size)| existing_cache_path_untraced(path, *mtime, *size).ok().flatten().is_some())
+        .filter_map(|(path, mtime, size)| cache_path(path, *mtime, *size).ok())
+        .collect();
+    replaced.iter().for_each(|destination| mark_priority_upgrade(destination));
+    let results = create_many_cancellable(items, cancelled, completed);
+    // Those stopped or failed: nothing may wait for them.
+    replaced.iter().for_each(|destination| clear_priority_upgrade(destination));
+    results
+}
+
+/// Whether the cache remembers that this file could not be decoded.
+pub fn decode_failed_before(path: &str, mtime: Option<i64>, size_bytes: Option<i64>) -> bool {
+    [cache_path(path, mtime, size_bytes), flat_cache_path(path, mtime, size_bytes)]
+        .into_iter()
+        .flatten()
+        .any(|destination| known_decode_failure(path, &destination))
+}
+
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
@@ -200,5 +258,35 @@ mod startup_recovery_tests {
         let (ready,offline)=recovery_items_with_probe(vec![item],||true,|_| {probes+=1;true});
         assert!(ready.is_empty());
         assert_eq!((probes,offline),(0,0));
+    }
+
+    #[test]
+    fn making_all_covers_network_photos_and_small_thumbnails_only_when_needed() {
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) { set_high_quality_thumbnails_enabled(self.0); }
+        }
+        let _restore = Restore(high_quality_thumbnails_enabled());
+        set_high_quality_thumbnails_enabled(true);
+        let name = |photo: &str| format!("nfs://pic-test.invalid/{}/{photo}.jpg", std::process::id());
+        let photo = |name: &str, size, long_edge| CataloguedPhoto {
+            path: name.into(), mtime: Some(1), size_bytes: Some(size), long_edge: Some(long_edge),
+        };
+        let mut cached = Vec::new();
+        for (photo, edge) in [("sharp", 640), ("small", 320), ("tiny-original", 300)] {
+            let file = cache_path(&name(photo), Some(1), Some(9)).unwrap();
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            image::RgbImage::new(edge, 200).save(&file).unwrap();
+            cached.push(file);
+        }
+        let photos = vec![
+            photo(&name("new"), 9, 4000), photo(&name("sharp"), 9, 4000),
+            photo(&name("small"), 9, 4000), photo(&name("tiny-original"), 9, 300),
+            photo(&name("empty"), 0, 0), photo("nfs://asleep.invalid/a.jpg", 9, 4000),
+        ];
+        let (ready, offline) = all_missing_items(photos, || false, |path| path.contains("asleep"));
+        cached.iter().for_each(|file| { let _ = fs::remove_file(file); });
+        let ready: Vec<_> = ready.into_iter().map(|item| item.0).collect();
+        assert_eq!((ready, offline), (vec![name("new"), name("small")], 1));
     }
 }

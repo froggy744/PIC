@@ -302,6 +302,15 @@ impl OperationProgressUi {
         self.rebuild_activity_popover();
     }
 
+    /// List the damaged photos of `library`.
+    pub fn show_damaged_photos(
+        &self,
+        parent: &impl IsA<gtk::Window>,
+        library: std::path::PathBuf,
+    ) {
+        damaged_photos::present(parent, library, self.failure_actions.clone());
+    }
+
     /// Press a report row's Locate photo.
     #[cfg(test)]
     pub fn locate_for_tests(&self, path: std::path::PathBuf) {

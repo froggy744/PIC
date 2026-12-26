@@ -903,7 +903,26 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // behaviour stays here where the gallery and refresh context live.
     let maintenance_cancel_scans: Rc<RefCell<Option<Rc<dyn Fn()>>>> =
         Rc::new(RefCell::new(None));
+    // The library whose thumbnails the user asked to make, until that starts.
+    let make_all_thumbnails: Rc<RefCell<Option<std::path::PathBuf>>> = Rc::new(RefCell::new(None));
     let settings_maintenance = crate::settings::LibraryMaintenance {
+        make_thumbnails: {
+            let connection = connection.clone();
+            let wanted = make_all_thumbnails.clone();
+            Rc::new(move || {
+                // The next tick without a running scan takes it up.
+                wanted.replace(db::connection_path(&connection.borrow()).ok());
+            })
+        },
+        show_damaged_photos: {
+            let connection = connection.clone();
+            let operation_progress = operation_progress.clone();
+            Rc::new(move |parent| {
+                if let Ok(library) = db::connection_path(&connection.borrow()) {
+                    operation_progress.show_damaged_photos(parent, library);
+                }
+            })
+        },
         clear_database: {
             let connection = connection.clone();
             let context = action_context.clone();
@@ -4928,8 +4947,12 @@ fn start_photo_export_single(
         let requested = thumbnail_recovery_requested.clone();
         let operation_progress = operation_progress.clone();
         let loading = Rc::new(Cell::new(false));
+        let make_all = make_all_thumbnails.clone();
         Rc::new(move || {
-            if loading.get() || !scan_job.borrow().is_idle() || !requested.get() {
+            if loading.get()
+                || !scan_job.borrow().is_idle()
+                || !(requested.get() || make_all.borrow().is_some())
+            {
                 return;
             }
             crate::startup_trace::mark("thumbnail_recovery_start", None);
@@ -4937,6 +4960,11 @@ fn start_photo_export_single(
             let Ok(database) = db::connection_path(&connection.borrow()) else {
                 return;
             };
+            // Asked for in a library that is no longer open: dropped.
+            let everything = make_all.take().is_some_and(|library| library == database);
+            if !everything && !requested.get() {
+                return;
+            }
             let asked_in = database.clone();
             // Off the GTK thread: 0.5 s for 100,000 photos.
             loading.set(true);
@@ -4944,14 +4972,26 @@ fn start_photo_export_single(
                 (connection.clone(), scan_job.clone(), requested.clone(), loading.clone());
             let (startup_paths, sender) = (startup_paths.clone(), sender.clone());
             let operation_progress = operation_progress.clone();
+            let make_all = make_all.clone();
             crate::background_job::run(
                 move || {
                     let connection = db::open_existing(&database)?;
                     let mut photos = db::photos(&connection, None, false, None)?;
                     retain_enabled_formats(&connection, &mut photos);
-                    Ok(photos)
+                    let scope = if everything {
+                        RecoveryScope::All(
+                            db::folders(&connection)?
+                                .into_iter()
+                                .filter(|folder| folder.imported_root)
+                                .map(|folder| folder.path)
+                                .collect(),
+                        )
+                    } else {
+                        RecoveryScope::Missing
+                    };
+                    Ok((photos, scope))
                 },
-                move |photos| {
+                move |found| {
                     loading.set(false);
                     crate::startup_trace::mark(
                         "thumbnail_recovery_photo_query",
@@ -4960,15 +5000,20 @@ fn start_photo_export_single(
                     // Meanwhile a scan began, a Refresh withdrew the request or
                     // another library opened: a request that still stands is
                     // taken up by a later tick.
-                    if !requested.get()
+                    let same_library =
+                        db::connection_path(&connection.borrow()).ok().as_ref() == Some(&asked_in);
+                    if !(requested.get() || everything)
                         || !scan_job.borrow().is_idle()
-                        || db::connection_path(&connection.borrow()).ok() != Some(asked_in)
+                        || !same_library
                     {
+                        if everything && same_library {
+                            make_all.replace(Some(asked_in));
+                        }
                         return;
                     }
                     requested.set(false);
-                    let photos = match photos {
-                        Ok(photos) => photos,
+                    let (photos, scope) = match found {
+                        Ok(found) => found,
                         Err(error) => {
                             eprintln!("Could not read the photos for preview recovery: {error}");
                             return;
@@ -4986,7 +5031,7 @@ fn start_photo_export_single(
                     activity.set_preparing(true);
                     activity.set_preparing_status("Checking previews…");
                     activity.set_preparing_stoppable(true);
-                    spawn_thumbnail_recovery(photos, startup_paths, generation, sender, control);
+                    spawn_thumbnail_recovery(photos, scope, startup_paths, generation, sender, control);
                 },
             );
         })

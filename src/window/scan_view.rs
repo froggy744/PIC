@@ -457,6 +457,11 @@ impl ScanView {
                 }));
                 self.scan_count = 0;
                 self.thumbnail_total = *total;
+                // Previews have no scan of their own: an earlier network
+                // scan must not keep their count hidden.
+                if job.kind() == Some(ScanJobKind::Maintenance) {
+                    self.network_scan = false;
+                }
                 effects.extend([
                     ScanEffect::Status(format!("Creating thumbnails 0 / {total}")),
                     ScanEffect::Spinning(true),
@@ -2106,6 +2111,25 @@ mod tests {
             finish(Maintenance, 10, 0, 4, false),
             "Thumbnail recovery complete · 4 failed"
         );
+    }
+
+    #[test]
+    fn preview_progress_shows_after_an_earlier_network_scan() {
+        let now = Instant::now();
+        let mut view = ScanView::new(now);
+        view.network_scan = true;
+        let mut job = job(ScanJobKind::Maintenance);
+        let started = ScanEvent::ThumbnailsStarted { total: 2 };
+        step(&mut view, &mut job, 7, &started, &Facts::default(), now);
+        let effects = step(
+            &mut view,
+            &mut job,
+            7,
+            &ScanEvent::ThumbnailCreated { path: "/a.jpg".into() },
+            &Facts::default(),
+            now + PROGRESS_INTERVAL,
+        );
+        assert_eq!(statuses(&effects), ["Creating thumbnails 1 / 2"]);
     }
 
     #[test]

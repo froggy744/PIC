@@ -148,6 +148,10 @@ impl CornerStylePickers {
 pub struct LibraryMaintenance {
     pub clear_database: Rc<dyn Fn() -> std::result::Result<(), String>>,
     pub clear_all: Rc<dyn Fn() -> std::result::Result<(), String>>,
+    /// Make every missing or too small thumbnail of the open library.
+    pub make_thumbnails: Rc<dyn Fn()>,
+    /// Show the open library's damaged photos in a window over this one.
+    pub show_damaged_photos: Rc<dyn Fn(&adw::Window)>,
 }
 
 #[derive(Clone)]

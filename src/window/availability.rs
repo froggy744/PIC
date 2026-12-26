@@ -69,8 +69,32 @@ mod availability_tests {
     }
 }
 
+/// Which photos preview recovery works on.
+enum RecoveryScope {
+    /// Local photos without a thumbnail, at startup and after a reconnect.
+    Missing,
+    /// "Make all thumbnails": network photos and too small thumbnails as well.
+    /// Holds the imported roots, whose known state says what is offline.
+    All(Vec<String>),
+}
+
+/// Whether the imported root holding `path` is known to be offline.
+fn root_is_offline(roots: &[String], path: &str) -> bool {
+    roots
+        .iter()
+        .filter(|root| {
+            path.strip_prefix(root.trim_end_matches('/'))
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .max_by_key(|root| root.len())
+        .is_some_and(|root| {
+            crate::source::roots().state(root) == crate::source::root_availability::RootState::Offline
+        })
+}
+
 fn spawn_thumbnail_recovery(
     photos: Vec<db::Photo>,
+    scope: RecoveryScope,
     startup_paths: std::sync::Arc<std::collections::HashSet<String>>,
     generation: u64,
     sender: std::sync::mpsc::Sender<ScanUiEvent>,
@@ -85,12 +109,29 @@ fn spawn_thumbnail_recovery(
                 queued_at: std::time::Instant::now(),
             });
         };
-        let items: Vec<(String, Option<i64>, Option<i64>)> = photos
-            .into_iter()
-            .map(|photo| (photo.path, photo.mtime, photo.size_bytes))
-            .collect();
-        let item_count = items.len();
-        let (mut ready, mut offline) = crate::thumbnail::recovery_items_cancellable(items, || control.is_cancelled());
+        let item_count = photos.len();
+        let (mut ready, mut offline) = match &scope {
+            RecoveryScope::Missing => crate::thumbnail::recovery_items_cancellable(
+                photos
+                    .into_iter()
+                    .map(|photo| (photo.path, photo.mtime, photo.size_bytes))
+                    .collect(),
+                || control.is_cancelled(),
+            ),
+            RecoveryScope::All(roots) => crate::thumbnail::all_missing_items(
+                photos
+                    .into_iter()
+                    .map(|photo| crate::thumbnail::CataloguedPhoto {
+                        long_edge: photo.width.max(photo.height),
+                        path: photo.path,
+                        mtime: photo.mtime,
+                        size_bytes: photo.size_bytes,
+                    })
+                    .collect(),
+                || control.is_cancelled(),
+                |path| root_is_offline(roots, path),
+            ),
+        };
         crate::startup_trace::mark("thumbnail_recovery_index_complete", Some(recovery_started));
         if std::env::var_os("PIC_STARTUP_TRACE").is_some() {
             eprintln!(
@@ -110,18 +151,46 @@ fn spawn_thumbnail_recovery(
             if control.is_cancelled() {
                 break;
             }
-            let results = crate::thumbnail::create_many_cancellable(
-                chunk,
-                || control.is_cancelled(),
-                |path| {
-                    send(scanner::ScanEvent::ThumbnailCreated { path: path.into() });
-                },
-            );
+            let finished = |path: &str| {
+                send(scanner::ScanEvent::ThumbnailCreated { path: path.into() });
+            };
+            let online: Vec<_>;
+            let (chunk, results) = match &scope {
+                RecoveryScope::Missing => (
+                    chunk,
+                    crate::thumbnail::create_many_cancellable(
+                        chunk,
+                        || control.is_cancelled(),
+                        finished,
+                    ),
+                ),
+                RecoveryScope::All(roots) => {
+                    // A share that went offline meanwhile is passed over.
+                    online = chunk
+                        .iter()
+                        .filter(|(path, _, _)| !root_is_offline(roots, path))
+                        .cloned()
+                        .collect();
+                    offline += chunk.len() - online.len();
+                    let results = crate::thumbnail::replace_many_cancellable(
+                        &online,
+                        || control.is_cancelled(),
+                        finished,
+                    );
+                    // All failed: ask again which shares are there.
+                    if !results.is_empty() && results.iter().all(|result| matches!(result, Some(Err(_)))) {
+                        crate::source::roots().refresh();
+                    }
+                    (online.as_slice(), results)
+                }
+            };
             created += results.iter().filter(|result| result.is_some()).count();
             for ((path, _, _), result) in chunk.iter().zip(results) {
                 if let Some(Err(error)) = result {
                     // The drive can disappear during an active thumbnail pass.
-                    if !crate::source::file_available(path) {
+                    let known_offline =
+                        matches!(&scope, RecoveryScope::All(roots) if root_is_offline(roots, path));
+                    if known_offline || !crate::source::file_available(path) {
                         offline += 1;
                         continue;
                     }

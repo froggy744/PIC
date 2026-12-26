@@ -30,6 +30,15 @@ pub(super) fn maintenance_page(
 
     let thumbnail_actions = super::settings_list();
 
+    let make_button = gtk::Button::with_label("Make now");
+    make_button.set_valign(gtk::Align::Center);
+    super::append_row(
+        &thumbnail_actions,
+        "Make all thumbnails",
+        Some("Make the missing thumbnails of this library now, and replace those smaller than the quality you chose. A large library on a network share can take hours; you can stop at any time and continue later."),
+        Some(make_button.upcast_ref()),
+    );
+
     let clean_button = gtk::Button::with_label("Clean cache");
     clean_button.set_valign(gtk::Align::Center);
     super::append_row(
@@ -56,6 +65,41 @@ pub(super) fn maintenance_page(
     thumbnail_status.set_wrap(true);
     thumbnail_status.add_css_class("dim-label");
     content.append(&thumbnail_status);
+
+    {
+        let make_thumbnails = maintenance.make_thumbnails.clone();
+        let thumbnail_status = thumbnail_status.clone();
+        make_button.connect_clicked(move |_| {
+            make_thumbnails();
+            thumbnail_status
+                .set_text("Making thumbnails in the background. Activity shows the progress and Stop.");
+        });
+    }
+
+    let photos_title = gtk::Label::new(Some("Photos"));
+    photos_title.set_xalign(0.0);
+    photos_title.add_css_class("settings-section-title");
+    content.append(&photos_title);
+    let photo_actions = super::settings_list();
+    let damaged_button = gtk::Button::with_label("Show");
+    damaged_button.set_valign(gtk::Align::Center);
+    super::append_row(
+        &photo_actions,
+        "Damaged photos",
+        Some("List the photos whose file is empty or cannot be read, so you can restore them from a backup."),
+        Some(damaged_button.upcast_ref()),
+    );
+    photo_actions.set_margin_bottom(22);
+    content.append(&photo_actions);
+    {
+        let show_damaged_photos = maintenance.show_damaged_photos.clone();
+        let parent = parent.downgrade();
+        damaged_button.connect_clicked(move |_| {
+            if let Some(parent) = parent.upgrade() {
+                show_damaged_photos(&parent);
+            }
+        });
+    }
 
     let cleanup_running = Rc::new(Cell::new(false));
     {

@@ -473,6 +473,15 @@ pub(in crate::window) fn load_failures(
     .collect()
 }
 
+/// Photos with an unresolved failure that says the file itself is damaged.
+pub(in crate::window) fn corrupt_paths(
+    db: &Connection,
+) -> rusqlite::Result<std::collections::HashSet<String>> {
+    db.prepare("SELECT path FROM activity_failures WHERE resolved=0 AND kind=?1")?
+        .query_map([FailureKind::Corrupt.key()], |row| row.get(0))?
+        .collect()
+}
+
 /// A saved report's header.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::window) struct ReportHeader {

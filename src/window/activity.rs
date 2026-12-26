@@ -14,8 +14,8 @@ pub(crate) use operation::{ActivityChange, ActivityState, Operation};
 pub(super) use report_store::flush as flush_report_writes;
 pub(crate) use report_store::shutdown as shutdown_persistence;
 pub(super) use report_store::{
-    for_each_file, load_failures, load_reports, open as open_reports, report_header, FileQuery,
-    ReportHeader,
+    corrupt_paths, for_each_file, load_failures, load_reports, open as open_reports, report_header,
+    FileQuery, ReportHeader,
 };
 use report_store::{ReportRecorder, ReportWrite};
 pub(super) use view::{

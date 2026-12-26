@@ -71,9 +71,7 @@
     let destination_click_with_target: Rc<dyn Fn(sidebar::SidebarFilter, bool, bool) -> Option<u64>> = {
         let search_entry = search_entry_slot.clone();
         let search_text = search_text.clone();
-        let suppressed = search_suppressed.clone();
-        let debounce = search_debounce.clone();
-        let cleared_query = cleared_search_query.clone();
+        let search_session = search_session.clone();
         let filter = filter.clone();
         let connection = connection.clone();
         let folder_cache = folder_cache.clone();
@@ -110,8 +108,6 @@
             // reuse, which otherwise would not bump the refresh generation.
             invalidate_pending_grid_navigation();
             gallery.cancel_folder_destination_hold();
-            let query = search_text.borrow().clone();
-            cleared_query.replace(Some(query.clone()));
             if !exact_photo_target {
                 open_in_folder_exact_target.set(None);
                 gallery.set_pending_open_in_folder_photo(None);
@@ -158,27 +154,14 @@
                 nav_fade_cancel();
             }
 
-            if let Some(source) = debounce.borrow_mut().take() {
-                source.remove();
-            }
-            suppressed.set(true);
+            search_session.end();
             if let Some(entry) = search_entry.borrow().as_ref() {
-                entry.set_text("");
                 leave_search_field(entry, None);
             }
-            suppressed.set(false);
-            search_text.replace(String::new());
-            gallery.set_search_result_activation(false);
             let close_viewer = viewer_return.borrow_mut().navigation_started();
             if close_viewer {
                 lightbox.close();
             }
-            let cleared_query_for_timeout = cleared_query.clone();
-            glib::timeout_add_local_once(Duration::from_millis(500), move || {
-                if cleared_query_for_timeout.borrow().as_deref() == Some(query.as_str()) {
-                    cleared_query_for_timeout.replace(None);
-                }
-            });
             enter_destination(new_filter);
             if new_filter == sidebar::SidebarFilter::Library {
                 show_index();
@@ -2737,12 +2720,9 @@
     let info_for_search = info.clone();
     let connection_for_search = connection.clone();
     let filter_for_search = filter.clone();
-    let search_text_for_search = search_text.clone();
+    let session_for_search = search_session.clone();
     let sort_for_search = sort.clone();
     let group_mode_for_search = group_mode.clone();
-    let search_suppressed_for_search = search_suppressed.clone();
-    let cleared_search_query_for_search = cleared_search_query.clone();
-    let search_debounce_for_search = search_debounce.clone();
     let destination_click_for_search = search_destination_click.clone();
     let sidebar_selection_for_search = sidebar_selection_slot.clone();
     let suggestion_popover_for_search = suggestion_popover.clone();
@@ -2756,26 +2736,12 @@
 
     search.connect_search_changed(move |entry| {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            if search_suppressed_for_search.get() {
-                return;
-            }
-            if let Some(source) = search_debounce_for_search.borrow_mut().take() {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    source.remove();
-                }));
-            }
             let query = entry.text().to_string();
-            if should_ignore_cleared_search_event(
-                false,
-                cleared_search_query_for_search.borrow().as_deref(),
-                &query,
-            ) {
-                cleared_search_query_for_search.replace(None);
+            let Some(previous) = session_for_search.typed(&query) else {
                 return;
-            }
+            };
             if let Some(exit) = exit_browser_for_search.borrow().as_ref() { exit(); }
             date_browser_button_for_search.set_sensitive(query.is_empty());
-            gallery_for_search.set_search_result_activation(!query.is_empty());
             // Folder suggestions come directly from the library database.
             // This is intentionally a lightweight lookup: do not call db::folders()
             // here because it also calculates recursive counts and availability.
@@ -2786,7 +2752,6 @@
             )
             .unwrap_or_default();
             let similar = crate::similar::queried_photo(&query).is_some();
-            let previous = search_text_for_search.replace(query.clone());
             if similar {
                 info_for_search.set_photo_layout(grid::PhotoLayout::Grid);
             } else if crate::similar::queried_photo(&previous).is_some() {
@@ -2919,33 +2884,11 @@
             } else {
                 let connection = connection_for_search.clone();
                 let filter = filter_for_search.clone();
-                let search_text = search_text_for_search.clone();
                 let sort = sort_for_search.clone();
                 let gallery = gallery_for_search.clone();
-                let debounce_slot = search_debounce_for_search.clone();
-                let query_for_refresh = query.clone();
-                let source = glib::timeout_add_local(
-                    Duration::from_millis(SEARCH_DEBOUNCE_MS),
-                    move || {
-                        // The source removes itself after returning Break. Clear
-                        // the slot now so a later keystroke never tries to remove
-                        // an already-finished SourceId.
-                        debounce_slot.borrow_mut().take();
-                        if search_text.borrow().as_str() != query_for_refresh {
-                            return glib::ControlFlow::Break;
-                        }
-                        refresh_grid(
-                            &connection,
-                            filter.get(),
-                            &query_for_refresh,
-                            sort.get(),
-                            &gallery,
-                        );
-                        
-                        glib::ControlFlow::Break
-                    },
-                );
-                search_debounce_for_search.replace(Some(source));
+                session_for_search.run_later(move |query| {
+                    refresh_grid(&connection, filter.get(), query, sort.get(), &gallery);
+                });
             }
             
         }));
@@ -2959,8 +2902,7 @@
         }
     });
 
-    let search_text_for_activate = search_text.clone();
-    let search_debounce_for_activate = search_debounce.clone();
+    let session_for_activate = search_session.clone();
     let filter_for_activate = filter.clone();
     let connection_for_activate = connection.clone();
     let sort_for_activate = sort.clone();
@@ -2970,12 +2912,8 @@
     let suggestion_list_for_activate = suggestion_list.clone();
     let stack_for_home_activate = main_stack.clone();
     search.connect_activate(move |entry| {
-        if let Some(source) = search_debounce_for_activate.borrow_mut().take() {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| source.remove()));
-        }
         let query = entry.text().to_string();
-        gallery_for_activate.set_search_result_activation(!query.is_empty());
-        search_text_for_activate.replace(query.clone());
+        session_for_activate.begin(&query);
 
         if suggestion_popover_for_activate.is_visible() {
             if let Some(button) = suggestion_list_for_activate
@@ -2995,13 +2933,16 @@
             );
         }
         suggestion_popover_for_activate.popdown();
-        apply_gallery_grouping(
-            &gallery_for_activate,
-            filter_for_activate.get(),
-            sort_for_activate.get(),
-            group_mode_for_activate.get(),
-            query.is_empty(),
-        );
+        // Similar photos keep the sections their result brought.
+        if crate::similar::queried_photo(&query).is_none() {
+            apply_gallery_grouping(
+                &gallery_for_activate,
+                filter_for_activate.get(),
+                sort_for_activate.get(),
+                group_mode_for_activate.get(),
+                query.is_empty(),
+            );
+        }
         refresh_grid(
             &connection_for_activate,
             filter_for_activate.get(),

@@ -765,7 +765,6 @@ enum FolderDestinationPlan {
     RefreshWithoutFolderScroll,
 }
 
-const SEARCH_DEBOUNCE_MS: u64 = 120;
 
 /// Select the presentation prerequisites for a sidebar transition.
 /// First bool: wait for the Folder header/scroll reveal.
@@ -835,21 +834,13 @@ fn search_folder_focus_should_stop(
     focused || attempt >= 240
 }
 
-fn should_ignore_cleared_search_event(
-    suppressed: bool,
-    cleared_query: Option<&str>,
-    query: &str,
-) -> bool {
-    suppressed || cleared_query.is_some_and(|cleared| cleared == query)
-}
-
 #[cfg(test)]
 mod open_in_folder_retry_tests {
     use crate::sidebar;
     use super::{
         can_reuse_folder_stream_for_destination, folder_destination_plan,
         open_in_folder_should_stop, search_folder_focus_should_stop, sidebar_crossfade_target,
-        FolderDestinationPlan, should_ignore_cleared_search_event, SEARCH_DEBOUNCE_MS,
+        FolderDestinationPlan,
     };
 
     #[test]
@@ -866,11 +857,6 @@ mod open_in_folder_retry_tests {
     #[test]
     fn hard_limit_still_stops_missing_photo_retry_loop() {
         assert!(open_in_folder_should_stop(false, false, 800));
-    }
-
-    #[test]
-    fn search_debounce_stays_responsive() {
-        assert!(SEARCH_DEBOUNCE_MS <= 150);
     }
 
     #[test]
@@ -892,13 +878,6 @@ mod open_in_folder_retry_tests {
     fn search_folder_focus_stops_if_user_moves_on() {
         assert!(search_folder_focus_should_stop(false, true, true, true, false, 1));
         assert!(search_folder_focus_should_stop(true, false, true, true, false, 1));
-    }
-
-    #[test]
-    fn stale_event_for_the_query_just_cleared_is_ignored_once() {
-        assert!(should_ignore_cleared_search_event(true, None, "marianne"));
-        assert!(should_ignore_cleared_search_event(false, Some("marianne"), "marianne"));
-        assert!(!should_ignore_cleared_search_event(false, Some("marianne"), "maria"));
     }
 
     #[test]

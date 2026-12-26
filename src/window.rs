@@ -83,6 +83,7 @@ mod library_change_widgets;
 mod library_opening;
 use library_opening::{LibraryCatalogue, OpenedLibrary};
 mod library_settings;
+mod search_session;
 mod session_state;
 mod viewer_return;
 mod viewer_return_widgets;

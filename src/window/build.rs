@@ -234,12 +234,14 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let front_for_grid_selection = front.clone();
     let properties_for_grid_selection = properties.clone();
     let search_text = Rc::new(RefCell::new(String::new()));
-    let search_suppressed = Rc::new(Cell::new(false));
-    let cleared_search_query = Rc::new(RefCell::new(None::<String>));
-    let search_debounce: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
     // Where the gallery lands when the viewer closes (candidate 86).
     let viewer_return = Rc::new(RefCell::new(ViewerReturn::new()));
     let gallery_for_actions: Rc<RefCell<Weak<grid::Gallery>>> = Rc::new(RefCell::new(Weak::new()));
+    let search_session = search_session::SearchSession::new(
+        search_text.clone(),
+        search_entry_slot.clone(),
+        gallery_for_actions.clone(),
+    );
     let sidebar_for_unavailable: Rc<RefCell<Option<gtk::ScrolledWindow>>> =
         Rc::new(RefCell::new(None));
     let sidebar_selection_slot: Rc<RefCell<Option<gtk::ScrolledWindow>>> =
@@ -525,11 +527,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let clear_search_after_result: Rc<dyn Fn()> = {
         let search_entry = search_entry_slot.clone();
         let search_text = search_text.clone();
-        let suppressed = search_suppressed.clone();
-        let debounce = search_debounce.clone();
-        let gallery = gallery_for_actions.clone();
+        let session = search_session.clone();
         let viewer_return = viewer_return.clone();
-        let cleared_query = cleared_search_query.clone();
         let hide_search = immersive_hide_search_slot.clone();
         Rc::new(move || {
             // Versions are looked at one after the other: opening one keeps
@@ -537,26 +536,21 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             if crate::similar::queried_photo(&search_text.borrow()).is_some() {
                 return;
             }
-            if let Some(source) = debounce.borrow_mut().take() {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| source.remove()));
-            }
-            if let Some(gallery) = gallery.borrow().upgrade() {
-                gallery.set_search_result_activation(false);
-            }
-            if let Some(entry) = search_entry.borrow().as_ref() {
-                if !entry.text().is_empty() {
-                    if let Some(hide) = hide_search.borrow().as_ref() {
-                        hide();
-                    }
-                    viewer_return.borrow_mut().search_cleared_for_viewer();
-                    cleared_query.replace(None);
-                    suppressed.set(true);
-                    entry.set_text("");
-                    suppressed.set(false);
+            // Told first: emptying the field may close it.
+            let has_text = search_entry
+                .borrow()
+                .as_ref()
+                .is_some_and(|entry| !entry.text().is_empty());
+            if has_text {
+                if let Some(hide) = hide_search.borrow().as_ref() {
+                    hide();
                 }
+                viewer_return.borrow_mut().search_cleared_for_viewer();
+            }
+            session.end_for_result();
+            if let Some(entry) = search_entry.borrow().as_ref() {
                 leave_search_field(entry, None);
             }
-            search_text.replace(String::new());
         })
     };
 
@@ -5264,8 +5258,7 @@ fn start_photo_export_single(
         let on_unavailable = availability_refresh.clone();
         let album_list = album_list.clone();
         let filter = filter.clone();
-        let search_text = search_text.clone();
-        let search_entry = search_entry_slot.clone();
+        let search_session = search_session.clone();
         let sort = sort.clone();
         let group_mode = group_mode.clone();
         let last_activated_photo_id = last_activated_photo_id.clone();
@@ -5353,10 +5346,7 @@ fn start_photo_export_single(
             sort.set(new_sort);
             group_mode.set(new_group);
             last_activated_photo_id.set(new_session.activated_photo);
-            search_text.replace(String::new());
-            if let Some(entry) = search_entry.borrow().as_ref() {
-                entry.set_text("");
-            }
+            search_session.end();
             // Bring the session's rating picker back to Clear too (it only
             // fires when another choice was active).
             if let Some(panel) = metadata_panel_for_switch.upgrade() {

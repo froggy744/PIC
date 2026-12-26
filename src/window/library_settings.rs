@@ -728,6 +728,27 @@ mod switch_tests {
         if page() == "edit" {
             wrong.push("B's editor opened over A".to_owned());
         }
+
+        // Locate opens the photo's folder, in the library it was asked in.
+        let locate = |library: &std::path::Path| {
+            let photo = db::photo(&db::open_existing(library).unwrap(), 2);
+            let path = photo.unwrap().unwrap().path;
+            let progress = &probe.context.operation_progress;
+            progress.locate_for_tests(path.into());
+        };
+        let in_folder = || matches!(probe.filter.get(), crate::sidebar::SidebarFilter::Folder(_));
+        assert!(!in_folder());
+        locate(&a.path);
+        (probe.switch)(&b.id).unwrap();
+        settle();
+        if in_folder() {
+            wrong.push("a photo located in A opened a folder of B".to_owned());
+        }
+        locate(&b.path);
+        settle();
+        if !in_folder() {
+            wrong.push("Locate did not open the photo's folder".to_owned());
+        }
         assert!(wrong.is_empty(), "{wrong:#?}");
         window.close();
     }

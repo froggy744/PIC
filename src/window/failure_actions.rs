@@ -133,6 +133,12 @@ impl FailureActions {
         }
     }
 
+    #[cfg(test)]
+    pub fn locate_for_tests(&self, path: PathBuf) {
+        let action = self.locate.borrow().clone();
+        action.expect("Locate is set up")(path);
+    }
+
     /// Resolve the failure, then try the file again.
     pub fn retry(&self, retry: Retry, library: &Path, path: PathBuf, kind: &OperationKind) {
         let Some(activity) = self.activity.upgrade() else {

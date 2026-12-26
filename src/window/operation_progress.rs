@@ -302,6 +302,12 @@ impl OperationProgressUi {
         self.rebuild_activity_popover();
     }
 
+    /// Press a report row's Locate photo.
+    #[cfg(test)]
+    pub fn locate_for_tests(&self, path: std::path::PathBuf) {
+        self.failure_actions.locate_for_tests(path);
+    }
+
     /// While a finished report is being saved, collect its saved summary
     /// (or incomplete-report warning) every 50 ms.
     fn poll_saved_reports(self: &Rc<Self>) {

@@ -416,25 +416,28 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let operation_progress = OperationProgressUi::new();
     operation_progress.show_library(&connection.borrow());
     {
-        let (located_sender, located_receiver) = std::sync::mpsc::channel::<(i64, i64)>();
-        let sender = located_sender.clone();
-        let connection_for_lookup = connection.clone();
-        operation_progress.set_locate_handler(Rc::new(move |path| {
-            let sender = sender.clone();
-            let database = db::connection_path(&connection_for_lookup.borrow()).unwrap_or_default();
-            std::thread::spawn(move || {
-                let Ok(connection) = db::open_existing(&database) else { return };
-                let Ok(Some(photo)) = db::photo_by_path(&connection, &path.to_string_lossy()) else { return };
-                if let Some(folder_id) = photo.folder_id { let _ = sender.send((folder_id, photo.id)); }
-            });
-        }));
+        let connection = connection.clone();
         let navigate = navigate_to_folder.clone();
-        glib::timeout_add_local(Duration::from_millis(50), move || {
-            while let Ok((folder_id, photo_id)) = located_receiver.try_recv() {
-                navigate(folder_id, photo_id);
-            }
-            glib::ControlFlow::Continue
-        });
+        operation_progress.set_locate_handler(Rc::new(move |path| {
+            let database = db::connection_path(&connection.borrow()).unwrap_or_default();
+            let asked_in = database.clone();
+            let connection = connection.clone();
+            let navigate = navigate.clone();
+            crate::background_job::run(
+                move || {
+                    let connection = db::open_existing(&database)?;
+                    let photo = db::photo_by_path(&connection, &path.to_string_lossy())?;
+                    Ok(photo.and_then(|photo| Some((photo.folder_id?, photo.id))))
+                },
+                move |found| {
+                    let Ok(Some((folder_id, photo_id))) = found else { return };
+                    // The ids mean nothing in a library opened meanwhile.
+                    if db::connection_path(&connection.borrow()).ok() == Some(asked_in) {
+                        navigate(folder_id, photo_id);
+                    }
+                },
+            );
+        }));
     }
     // Similar photos are shown as a search: the entry's own handler runs it,
     // and clearing it goes back to the view it was asked from.

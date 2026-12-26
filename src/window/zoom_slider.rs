@@ -168,7 +168,7 @@ mod tests {
             spec(SliderMode::Thumbnails),
             SliderSpec {
                 lower: 0.0,
-                upper: 10.0,
+                upper: 12.0,
                 step: 1.0,
                 page: 1.0,
                 round_digits: 0,
@@ -217,8 +217,7 @@ mod tests {
 
     #[test]
     fn thumbnail_widths_map_to_zoom_level_stops() {
-        // ZOOM_LEVELS = [100, 117, 137, 160, 187, 219, 256, 300, 350, 405, 470]
-        for (width, value) in [(100, 0.0), (117, 1.0), (160, 3.0), (300, 7.0), (470, 10.0)] {
+        for (width, value) in [(100, 0.0), (117, 1.0), (160, 3.0), (300, 7.0), (640, 12.0)] {
             assert_eq!(thumbnail_value(width), value, "width {width}");
         }
         for (value, width) in [
@@ -227,7 +226,8 @@ mod tests {
             (3.5, 187),
             (7.0, 300),
             (10.0, 470),
-            (12.0, 470),
+            (12.0, 640),
+            (14.0, 640),
             (-1.0, 100),
         ] {
             assert_eq!(thumbnail_width(value), width, "value {value}");

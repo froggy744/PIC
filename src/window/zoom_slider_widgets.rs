@@ -221,7 +221,7 @@ mod tests {
         lightbox.root.set_visible(false);
         assert_eq!(
             (range(), scale.value()),
-            ((0.0, 10.0), 4.0),
+            ((0.0, 12.0), 4.0),
             "back on thumbnails (187)"
         );
         assert_eq!(tooltip(), "Thumbnail size (Ctrl + wheel)");
@@ -251,7 +251,7 @@ mod tests {
         stack.set_visible_child_name("collage");
         assert_eq!(
             range(),
-            (0.0, 10.0),
+            (0.0, 12.0),
             "Collage takes the thumbnail range at once"
         );
         slider.show_thumbnail_width(100);

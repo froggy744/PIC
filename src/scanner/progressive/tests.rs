@@ -232,9 +232,9 @@ fn incomplete_listing_keeps_committed_photos_and_never_reconciles_deletions() {
     );
 }
 
-#[test]
-fn restart_uses_committed_directory_checkpoints_and_preserves_unseen_photos() {
-    let fixture = Fixture::new();
+/// An import of `nfs://nas/photos` that stopped after listing the top folder.
+/// The library knows `old.jpg` and `gone.jpg` there, neither of them listed.
+fn half_listed_import(fixture: &Fixture) -> Connection {
     let connection = db::open_existing(&fixture.0).unwrap();
     let root = "nfs://nas/photos";
     let folder = db::mark_import_root(&connection, root).unwrap();
@@ -248,37 +248,76 @@ fn restart_uses_committed_directory_checkpoints_and_preserves_unseen_photos() {
             [root],
         )
         .unwrap();
-    db::upsert_photo(
-        &connection,
-        Path::new("nfs://nas/photos/old.jpg"),
-        Some(folder),
-        &db::PhotoMetadata::default(),
-    )
-    .unwrap();
-    let source = Arc::new(FakeSource {
-        directories: HashMap::from([(
-            "nfs://nas/photos/remaining".into(),
-            vec![photo_record("nfs://nas/photos/remaining/new.jpg")],
-        )]),
-        blocked: None,
-        release: Arc::new(AtomicBool::new(true)),
-        visits: AtomicUsize::new(0),
-        fail_directory: false,
-    });
-    run_with_source(
-        root,
-        &fixture.0,
-        None,
-        &ScanControl::default(),
-        true,
-        source.clone(),
-    )
-    .unwrap();
-    assert_eq!(source.visits.load(Ordering::Relaxed), 1);
-    assert_eq!(db::photos(&connection, None, false, None).unwrap().len(), 2);
-    assert!(db::resumable_network_imports(&connection)
+    for name in ["old.jpg", "gone.jpg"] {
+        db::upsert_photo(
+            &connection,
+            &Path::new(root).join(name),
+            Some(folder),
+            &db::PhotoMetadata::default(),
+        )
+        .unwrap();
+    }
+    connection
+}
+
+fn shown_names(connection: &Connection) -> Vec<String> {
+    let mut names: Vec<_> = db::photos(connection, None, false, None)
         .unwrap()
-        .is_empty());
+        .iter()
+        .map(|photo| photo.path.rsplit('/').next().unwrap().to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_continued_import_lists_the_share_again_before_photos_count_as_gone() {
+    let root = "nfs://nas/photos";
+    let remaining = (
+        "nfs://nas/photos/remaining".to_owned(),
+        vec![photo_record("nfs://nas/photos/remaining/new.jpg")],
+    );
+    let top = vec![
+        photo_record("nfs://nas/photos/old.jpg"),
+        Record {
+            is_dir: true,
+            ..photo_record("nfs://nas/photos/remaining")
+        },
+    ];
+    // With the top folder readable, and with a share that fails on it.
+    for (readable, shown, visits) in [
+        (true, vec!["new.jpg", "old.jpg"], 3),
+        (false, vec!["gone.jpg", "new.jpg", "old.jpg"], 2),
+    ] {
+        let fixture = Fixture::new();
+        let connection = half_listed_import(&fixture);
+        let mut directories = HashMap::from([remaining.clone()]);
+        if readable {
+            directories.insert(root.into(), top.clone());
+        }
+        let source = Arc::new(FakeSource {
+            directories,
+            blocked: None,
+            release: Arc::new(AtomicBool::new(true)),
+            visits: AtomicUsize::new(0),
+            fail_directory: false,
+        });
+        run_with_source(
+            root,
+            &fixture.0,
+            None,
+            &ScanControl::default(),
+            true,
+            source.clone(),
+        )
+        .unwrap();
+        // The continued part reads only the folder that was left.
+        assert_eq!(source.visits.load(Ordering::Relaxed), visits);
+        assert_eq!(shown_names(&connection), shown, "readable={readable}");
+        assert!(db::resumable_network_imports(&connection)
+            .unwrap()
+            .is_empty());
+    }
 }
 
 #[test]

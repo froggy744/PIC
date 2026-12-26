@@ -6,6 +6,7 @@ use super::{send, ScanControl, ScanEvent, Scanned};
 use crate::{db, thumbnail};
 use anyhow::Result;
 use rusqlite::Connection;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
@@ -639,9 +640,32 @@ fn run_with_source(
         scanned.stopped = true;
         return Ok(());
     }
-    if !incomplete && available && !suspended && !job.recovered {
-        let settled = reconcile(&connection, root, folder_id, newest_before, events, control)?;
-        scanned.failed += usize::from(!settled);
+    if !incomplete && available && !suspended {
+        // A continued scan listed its folders at different times, maybe days
+        // apart. What it did not see is looked for once more in one go.
+        let again = if job.recovered {
+            list_again(&connection, root, source.as_ref(), control)
+        } else {
+            Ok(HashSet::new())
+        };
+        match again {
+            Ok(again) if !control.is_cancelled() => {
+                let settled = reconcile(
+                    &connection,
+                    root,
+                    folder_id,
+                    newest_before,
+                    &again,
+                    events,
+                    control,
+                )?;
+                scanned.failed += usize::from(!settled);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("SCAN: missing photos of {root} were not looked for: {error:#}");
+            }
+        }
     }
     if control.is_cancelled() && !control.should_resume() {
         db::pause_network_import(&connection, root)?;
@@ -666,19 +690,51 @@ fn run_with_source(
     Ok(())
 }
 
-/// Settle what a complete listing did not find. Returns false when the share
+/// Every folder and photo on the share now. A folder that cannot be read is an
+/// error, so nothing is concluded from half a listing; a cancelled one is
+/// incomplete and must not be used.
+fn list_again(
+    connection: &Connection,
+    root: &str,
+    source: &dyn Source,
+    control: &ScanControl,
+) -> Result<HashSet<String>> {
+    let _session = DiscoverySession;
+    let excluded = db::excluded_folders(connection)?;
+    let mut listed = HashSet::new();
+    let mut folders = vec![root.to_owned()];
+    while let Some(folder) = folders.pop() {
+        if control.is_cancelled() {
+            break;
+        }
+        source.visit(&folder, control, &mut |record| {
+            if !db::path_is_excluded(&record.path, &excluded) {
+                if record.is_dir {
+                    folders.push(record.path.clone());
+                }
+                listed.insert(record.path);
+            }
+            true
+        })?;
+    }
+    Ok(listed)
+}
+
+/// Settle what a complete listing did not find; `again` holds what a second
+/// listing found, if there was one. Returns false when the share
 /// listed none of its photos, which is reported and changes nothing.
 fn reconcile(
     connection: &Connection,
     root: &str,
     folder_id: i64,
     newest_before: i64,
+    again: &HashSet<String>,
     events: Option<&mpsc::Sender<ScanEvent>>,
     control: &ScanControl,
 ) -> Result<bool> {
     // Seen paths live in SQLite rather than retaining the full tree in Rust.
     let listed = |path: &str, kind: db::NetworkListed| -> Result<bool> {
-        Ok(db::network_listed(connection, root, path)? == Some(kind))
+        Ok(again.contains(path) || db::network_listed(connection, root, path)? == Some(kind))
     };
     let outcome = super::missing_photos::reconcile(
         connection,

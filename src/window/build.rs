@@ -5012,8 +5012,13 @@ fn start_photo_export_single(
             let imported: Rc<dyn Fn(String)> = {
                 let (parent, connection, queue) = (parent.clone(), connection.clone(), queue.clone());
                 let activity = operation_progress.activity().clone();
+                let library = db::connection_path(&connection.borrow()).ok();
                 Rc::new(move |root| {
-                    if !ImportSource::Card.import(&parent, &connection, root, queue.clone()) {
+                    let elsewhere =
+                        local_import::register_elsewhere(&connection.borrow(), library.as_deref(), &root);
+                    if elsewhere
+                        || !ImportSource::Card.import(&parent, &connection, root, queue.clone())
+                    {
                         // The copy shows preparation until its scan starts;
                         // none does while the folder stays excluded.
                         activity.set_preparing(false);

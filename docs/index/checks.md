@@ -41,5 +41,6 @@ Read the `paths:` of a workflow for the exact list. Never trigger one.
 
 - **`include!` files share one flat module.** `grid/view.rs` is part of `grid`, not `grid::view`. The root files are `db.rs`, `grid.rs`, `lightbox.rs`, `thumbnail.rs`, `window.rs`, `window/build.rs` and `edit/editor.rs`. A name must be unique across the whole group.
 - **Not compiled:** `src/db/migration.rs` and `src/thumbnail/texture.rs` are in Git but no file declares them. Edits there do nothing.
+- **Work that ends later and then writes to the library:** the user may have switched library meanwhile, and ids repeat between libraries. Keep `db::connection_path` from the start and compare it at the end; write to that library, or drop the result. Examples: `record_erased` (`window/photo_actions.rs`), `register_elsewhere` (`window/local_import.rs`), Locate in `window/build.rs`.
 - **Search, do not read through:** `window/build.rs`, `edit/editor.rs`, `edit/live_gpu.rs`, `window/photo_actions.rs`.
 - **An installed Flatpak PIC shares the application ID.** While it runs, `cargo run` hands over to it and exits without output. Run `pgrep -af pic-rs` first.

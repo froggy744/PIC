@@ -6,6 +6,7 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 use rusqlite::Connection;
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 
 use super::scan_job::ScanJob;
@@ -113,6 +114,27 @@ pub(super) fn queue_local_import(
     Ok(())
 }
 
+/// A card copy that ends after another library was opened: register `root` in
+/// `library`, where it was started, which shows the photos at its next
+/// Refresh. False when `library` is still the open one. A folder excluded
+/// there stays excluded.
+pub(super) fn register_elsewhere(open: &Connection, library: Option<&Path>, root: &str) -> bool {
+    let Some(library) = library else { return false };
+    if crate::db::connection_path(open).is_ok_and(|open| open == library) {
+        return false;
+    }
+    let registered = crate::db::open_existing(library).and_then(|connection| {
+        if exclusions_of(&connection, root)?.is_empty() {
+            crate::db::mark_import_root(&connection, root)?;
+        }
+        Ok(())
+    });
+    if let Err(error) = registered {
+        eprintln!("Could not add {root} to the library it was imported for: {error:#}");
+    }
+    true
+}
+
 /// Save stopped network imports as paused, so they do not start again by
 /// themselves when the library is opened. Local folders have nothing to save.
 pub(super) fn pause_network_imports(connection: &Connection, roots: &[String]) {
@@ -135,6 +157,24 @@ mod tests {
             crate::db::register_network_import(&connection, root).unwrap();
         }
         connection
+    }
+
+    #[test]
+    fn a_card_copy_goes_to_the_library_it_was_started_in() {
+        let folder = std::env::temp_dir().join(format!("pic-card-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let a = crate::db::open(&folder.join("a.db")).unwrap();
+        let b = crate::db::open(&folder.join("b.db")).unwrap();
+        let started_in = crate::db::connection_path(&a).unwrap();
+        let roots = |connection| crate::db::imported_root_paths(connection).unwrap();
+        // Still open: the normal import does it.
+        assert!(!register_elsewhere(&a, Some(&started_in), "/card/one"));
+        assert!(roots(&a).is_empty());
+        assert!(register_elsewhere(&b, Some(&started_in), "/card/one"));
+        assert_eq!(roots(&a), ["/card/one"]);
+        assert!(roots(&b).is_empty());
+        drop((a, b));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

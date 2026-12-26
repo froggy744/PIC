@@ -374,12 +374,17 @@ pub struct Lightbox {
     pane: ViewerPane,
     backdrop: gtk::Box,
     photos: Rc<RefCell<Vec<PhotoObject>>>,
+    /// Each photo's id and place in `photos`, sorted; `None` until asked for
+    /// after the list changed.
+    places: RefCell<Option<Vec<(i64, usize)>>>,
     index: Rc<Cell<usize>>,
     last_width: Rc<Cell<i32>>,
     last_height: Rc<Cell<i32>>,
     steps: ViewerSteps,
     // The photos being browsed, or facts about them, changed.
     photos_changed: RefCell<Option<Rc<dyn Fn()>>>,
+    /// A [`Lightbox::photos_updated_soon`] is waiting.
+    update_waiting: Rc<Cell<bool>>,
     context_menu: ContextMenuHandler,
     collection_navigation: CollectionNavigationHandler,
     // Normal user closes fade out; programmatic close() remains immediate.

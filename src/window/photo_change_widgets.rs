@@ -192,7 +192,11 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
     }
 
     if let Some(lightbox) = &lightbox {
-        lightbox.photos_updated();
+        if matches!(change, PhotoChange::Indexed(_)) {
+            lightbox.photos_updated_soon();
+        } else {
+            lightbox.photos_updated();
+        }
     }
 
     // Compare keeps its own photos: they stay when a rebuild drops them
@@ -228,12 +232,7 @@ fn other_objects(
     let mut objects = Vec::new();
     if lightbox_shown {
         if let Some(lightbox) = context.lightbox.upgrade() {
-            objects.extend(
-                lightbox
-                    .photos()
-                    .into_iter()
-                    .filter(|photo| wanted.contains(&photo.id())),
-            );
+            objects.extend(lightbox.photos_with_ids(wanted));
         }
     }
     // Compare's photos, even when a rebuild has replaced the gallery's.
@@ -436,6 +435,46 @@ mod tests {
             Some(1),
             "the gallery panel keeps its own photo"
         );
+        lightbox.close();
+    }
+
+    /// Scan batches find the viewer's photos also after its list changed,
+    /// and a run of them updates its strips once.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn scan_batches_follow_the_viewers_list_and_update_its_strips_once() {
+        gtk::init().unwrap();
+        let photo = |id: i64| {
+            glib::Object::builder::<crate::photo_object::PhotoObject>()
+                .property("id", id)
+                .build()
+        };
+        let lightbox = Rc::new(crate::lightbox::Lightbox::new());
+        let found = |ids: &[i64]| -> Vec<i64> {
+            let photos = lightbox.photos_with_ids(ids);
+            photos.iter().map(|photo| photo.id()).collect()
+        };
+        lightbox.open(vec![photo(9), photo(4), photo(7), photo(4)], 0);
+        assert_eq!(found(&[4, 5, 9]), [4, 4, 9]);
+        lightbox.remove_photo(9);
+        assert_eq!(found(&[7, 9]), [7]);
+        lightbox.replace_photos(vec![photo(7), photo(2)]);
+        assert_eq!(found(&[2, 4, 7]), [2, 7]);
+        lightbox.open(vec![photo(5)], 0);
+        assert_eq!(found(&[5, 7]), [5]);
+
+        let updates = Rc::new(Cell::new(0));
+        let count = updates.clone();
+        lightbox.set_photos_changed_handler(move || count.set(count.get() + 1));
+        for _ in 0..20 {
+            lightbox.photos_updated_soon();
+        }
+        assert_eq!(updates.get(), 0);
+        settle(|| updates.get() > 0);
+        assert_eq!(updates.get(), 1);
+        lightbox.photos_updated_soon();
+        settle(|| updates.get() > 1);
+        assert_eq!(updates.get(), 2, "a later batch is not lost");
         lightbox.close();
     }
 

@@ -479,6 +479,8 @@ impl Lightbox {
             root,
             backdrop,
             photos,
+            places: RefCell::new(None),
+            update_waiting: Rc::default(),
             index,
             last_width,
             last_height,
@@ -533,6 +535,25 @@ impl Lightbox {
         if let Some(handler) = handler {
             handler();
         }
+    }
+
+    /// [`Lightbox::photos_updated`] for a scan, whose batches arrive many
+    /// times a second: at most once a second, as the strips lay out every
+    /// photo again.
+    pub fn photos_updated_soon(&self) {
+        let Some(handler) = self.photos_changed.borrow().as_ref().map(Rc::downgrade) else {
+            return;
+        };
+        if self.update_waiting.replace(true) {
+            return;
+        }
+        let waiting = self.update_waiting.clone();
+        glib::timeout_add_local_once(Duration::from_secs(1), move || {
+            waiting.set(false);
+            if let Some(handler) = handler.upgrade() {
+                handler();
+            }
+        });
     }
 
     pub fn set_one_to_one_sync_handler(&self, handler: impl Fn(bool) + 'static) {
@@ -704,6 +725,26 @@ impl Lightbox {
         self.photos.borrow().clone()
     }
 
+    /// The browsed photos with these ids. A scan asks this for every batch,
+    /// so it looks them up: walking a large library's list each time held
+    /// the interface thread.
+    pub fn photos_with_ids<'a>(&self, ids: impl IntoIterator<Item = &'a i64>) -> Vec<PhotoObject> {
+        let photos = self.photos.borrow();
+        let mut places = self.places.borrow_mut();
+        let places = places.get_or_insert_with(|| {
+            let mut places: Vec<_> = photos.iter().map(PhotoObject::id).zip(0..).collect();
+            places.sort_unstable();
+            places
+        });
+        let mut found = Vec::new();
+        for id in ids {
+            let first = places.partition_point(|(other, _)| other < id);
+            let same = places[first..].iter().take_while(|(other, _)| other == id);
+            found.extend(same.filter_map(|(_, place)| photos.get(*place).cloned()));
+        }
+        found
+    }
+
     /// The shown photo's place in [`Lightbox::photos`].
     pub fn position(&self) -> usize {
         self.index.get()
@@ -744,6 +785,7 @@ impl Lightbox {
         self.visit.end(&self.root);
         self.root.set_opacity(1.0);
         self.photos.replace(photos);
+        self.places.replace(None);
 
         let len = self.photos.borrow().len();
         if len == 0 {
@@ -928,6 +970,7 @@ impl Lightbox {
                 return;
             };
             photos.remove(position);
+            self.places.replace(None);
             (position, photos.len())
         };
 
@@ -982,6 +1025,7 @@ impl Lightbox {
             photos[next] = shown;
         }
         self.photos.replace(photos);
+        self.places.replace(None);
         self.index.set(next);
         if stays {
             self.steps.wheel.borrow_mut().cancel();

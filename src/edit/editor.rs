@@ -348,7 +348,7 @@ struct EditedFrame {
 /// The Original button: hold it to look at the original, click it to stay
 /// there and again to come back; the keyboard and assistive tools toggle it.
 /// `strip` is the box holding the button. `ready` is false while the editor is
-/// still opening.
+/// still opening; the original asked for then shows once it is true.
 fn connect_original_button(
     strip: &gtk::Box,
     button: &gtk::ToggleButton,
@@ -360,6 +360,31 @@ fn connect_original_button(
     show: Rc<dyn Fn()>,
 ) {
     let ready = Rc::new(ready);
+    let wait: Rc<dyn Fn()> = {
+        let (view, show, sync) = (view.clone(), show.clone(), sync.clone());
+        let (ready, button) = (ready.clone(), button.downgrade());
+        let polling = Rc::new(Cell::new(false));
+        Rc::new(move || {
+            sync();
+            if !view.borrow().is_waiting() || polling.replace(true) {
+                return;
+            }
+            let (view, show, ready) = (view.clone(), show.clone(), ready.clone());
+            let (button, polling) = (button.clone(), polling.clone());
+            glib::timeout_add_local(Duration::from_millis(30), move || {
+                let waiting = view.borrow().is_waiting();
+                if waiting && button.upgrade().is_some() && !ready() {
+                    return glib::ControlFlow::Continue;
+                }
+                polling.set(false);
+                if waiting && ready() {
+                    view.borrow_mut().picture_ready();
+                    show();
+                }
+                glib::ControlFlow::Break
+            });
+        })
+    };
     // On the strip, not the button: a press claimed there never reaches the
     // button, whose own click would toggle it back. The end comes after every
     // press, wherever the pointer went.
@@ -368,7 +393,7 @@ fn connect_original_button(
     press.set_propagation_phase(gtk::PropagationPhase::Capture);
     press.connect_drag_begin({
         let (view, session, show) = (view.clone(), session.clone(), show.clone());
-        let ready = ready.clone();
+        let (ready, wait) = (ready.clone(), wait.clone());
         let button = button.downgrade();
         move |gesture, x, y| {
             let on_button = button.upgrade().is_some_and(|button| {
@@ -382,10 +407,16 @@ fn connect_original_button(
                 return;
             }
             gesture.set_state(gtk::EventSequenceState::Claimed);
-            if ready() {
-                view.borrow_mut()
-                    .press(&session.borrow().recipe, gesture.current_event_time());
+            let is_ready = ready();
+            view.borrow_mut().press(
+                &session.borrow().recipe,
+                gesture.current_event_time(),
+                is_ready,
+            );
+            if is_ready {
                 show();
+            } else {
+                wait();
             }
         }
     });
@@ -393,9 +424,12 @@ fn connect_original_button(
         let (view, show) = (view.clone(), show.clone());
         move |gesture, _| {
             let was_on = view.borrow().is_on();
+            let was_waiting = view.borrow().is_waiting();
             view.borrow_mut().release(gesture.current_event_time());
             if was_on && !view.borrow().is_on() {
                 show();
+            } else if was_waiting && !view.borrow().is_waiting() {
+                sync();
             }
         }
     });
@@ -404,12 +438,13 @@ fn connect_original_button(
         if syncing.get() {
             return;
         }
-        if ready() {
-            view.borrow_mut()
-                .set(button.is_active(), &session.borrow().recipe);
+        let is_ready = ready();
+        view.borrow_mut()
+            .set(button.is_active(), &session.borrow().recipe, is_ready);
+        if is_ready {
             show();
         } else {
-            sync();
+            wait();
         }
     });
 }
@@ -1559,7 +1594,7 @@ pub fn build(
             let on = original_view.borrow().is_on();
             if let Some(button) = button.upgrade() {
                 syncing.set(true);
-                button.set_active(on);
+                button.set_active(original_view.borrow().is_wanted());
                 syncing.set(false);
                 // Side by side already shows it.
                 button.set_sensitive(!original_pane.is_shown());
@@ -2134,10 +2169,10 @@ pub fn build(
                 active_rotation.get(),
             );
             // The canvas beside the original is the edit.
-            if original_pane.is_shown() && original_view.borrow().is_on() {
+            if original_pane.is_shown() && original_view.borrow().is_wanted() {
                 original_view
                     .borrow_mut()
-                    .set(false, &session.borrow().recipe);
+                    .set(false, &session.borrow().recipe, true);
                 queue_preview();
             }
             sync_original();
@@ -2160,10 +2195,10 @@ pub fn build(
         let session = session.clone();
         let queue_preview = queue_preview.clone();
         tab.connect_toggled(move |tab| {
-            if tab.is_active() && original_view.borrow().is_on() {
+            if tab.is_active() && original_view.borrow().is_wanted() {
                 original_view
                     .borrow_mut()
-                    .set(false, &session.borrow().recipe);
+                    .set(false, &session.borrow().recipe, true);
                 queue_preview();
             }
         });
@@ -2647,10 +2682,7 @@ pub fn build(
                     .borrow_mut()
                     .reframe(|recipe| super::rotation::rotate_recipe(recipe, delta));
                 // The same edit in a new frame: the original stays on.
-                let shows_original = original_view.borrow().is_on();
-                original_view
-                    .borrow_mut()
-                    .set(shows_original, &session.borrow().recipe);
+                original_view.borrow_mut().reframe(&session.borrow().recipe);
                 follow_recipe();
             }
             zoom.show(Zoom::Fit);
@@ -3586,6 +3618,50 @@ mod panel_tests {
         input(&["key", "Down"]);
         assert!((exposure.value() + 0.05).abs() < 0.001, "{}", exposure.value());
         assert!(faders.iter().filter(|fader| fader.value() != 0.0).count() == 1);
+    }
+
+    /// Pressed while the photo loads, the button stays pressed and the
+    /// original shows once there is a picture.
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn original_button_pressed_while_loading_shows_when_ready() {
+        gtk::init().unwrap();
+        let strip = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let button = gtk::ToggleButton::new();
+        strip.append(&button);
+        let view = Rc::new(RefCell::new(OriginalView::default()));
+        let (ready, shown) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+        connect_original_button(
+            &strip,
+            &button,
+            Rc::new(Cell::new(false)),
+            view.clone(),
+            Rc::new(RefCell::new(EditSession::new(EditRecipe::default()))),
+            {
+                let ready = ready.clone();
+                move || ready.get()
+            },
+            Rc::new(|| {}),
+            Rc::new({
+                let shown = shown.clone();
+                move || shown.set(shown.get() + 1)
+            }),
+        );
+        let pump = || {
+            let until = std::time::Instant::now() + Duration::from_millis(150);
+            while std::time::Instant::now() < until {
+                settle_gtk();
+                std::thread::sleep(Duration::from_millis(4));
+            }
+        };
+        button.emit_clicked();
+        pump();
+        assert!(button.is_active() && !view.borrow().is_on());
+        assert_eq!(shown.get(), 0);
+        ready.set(true);
+        pump();
+        assert!(view.borrow().is_on());
+        assert_eq!(shown.get(), 1);
     }
 
     /// The Original button with a real pointer: hold and release, click and

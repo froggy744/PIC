@@ -9,7 +9,8 @@
 //!
 //! [`OriginalView`] is Edit mode's button: hold to look, click to stay. It
 //! remembers the edit it was turned on for, so any change to the edit (a
-//! slider, Undo, a layer) ends it without each control having to say so.
+//! slider, Undo, a layer) ends it without each control having to say so. Asked
+//! for while the photo still loads, it waits and shows with the first picture.
 //!
 //! [`viewer_recipes`] is Compare's side: the recipe texts of view-only photo
 //! copies. The viewer shows the camera JPEG of an unedited RAW; a text with
@@ -64,6 +65,8 @@ pub fn always_develops(recipe: &str) -> bool {
 pub struct OriginalView {
     /// The edit the original is shown instead of; `None` shows the edit.
     edit: Option<EditRecipe>,
+    /// Asked for with this edit while there was no picture yet.
+    waiting: Option<EditRecipe>,
     /// The event time (ms) of the press that turned the original on.
     pressed: Option<u32>,
 }
@@ -73,18 +76,47 @@ impl OriginalView {
         self.edit.is_some()
     }
 
-    /// Turn the original on for `edit`, or off.
-    pub fn set(&mut self, on: bool, edit: &EditRecipe) {
-        self.pressed = None;
-        self.edit = on.then(|| edit.clone());
+    /// Whether the original waits for the photo to finish loading.
+    pub fn is_waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// Shown or waited for: what the button says.
+    pub fn is_wanted(&self) -> bool {
+        self.is_on() || self.is_waiting()
+    }
+
+    /// Turn the original on for `edit`, or off. Without a picture to show
+    /// (`ready` false) it waits for [`Self::picture_ready`].
+    pub fn set(&mut self, on: bool, edit: &EditRecipe, ready: bool) {
+        *self = Self::default();
+        if on && ready {
+            self.edit = Some(edit.clone());
+        } else if on {
+            self.waiting = Some(edit.clone());
+        }
+    }
+
+    /// The photo has loaded: show the original if it was asked for.
+    pub fn picture_ready(&mut self) {
+        if let Some(edit) = self.waiting.take() {
+            self.edit = Some(edit);
+        }
+    }
+
+    /// The same edit in a new frame (a library rotation): stay as it is.
+    pub fn reframe(&mut self, edit: &EditRecipe) {
+        for before in [&mut self.edit, &mut self.waiting].into_iter().flatten() {
+            *before = edit.clone();
+        }
     }
 
     /// The button went down: the original shows at once; pressed while it
     /// stays on, the edit comes back. `time` is the event's own time, not the
     /// time it is handled: drawing the original may delay the release.
-    pub fn press(&mut self, edit: &EditRecipe, time: u32) {
-        let on = !self.is_on();
-        self.set(on, edit);
+    pub fn press(&mut self, edit: &EditRecipe, time: u32, ready: bool) {
+        let on = !self.is_wanted();
+        self.set(on, edit, ready);
         self.pressed = on.then_some(time);
     }
 
@@ -93,6 +125,7 @@ impl OriginalView {
         if let Some(pressed) = self.pressed.take() {
             if time.wrapping_sub(pressed) >= HOLD {
                 self.edit = None;
+                self.waiting = None;
             }
         }
     }
@@ -100,8 +133,10 @@ impl OriginalView {
     /// The recipe to draw for `edit`. An edit that changed since the
     /// original was turned on ends it.
     pub fn shown(&mut self, edit: &EditRecipe) -> EditRecipe {
-        if self.edit.as_ref().is_some_and(|before| before != edit) {
+        let mut asked = self.edit.iter().chain(&self.waiting);
+        if asked.any(|before| before != edit) {
             self.edit = None;
+            self.waiting = None;
             self.pressed = None;
         }
         if self.is_on() {
@@ -158,18 +193,47 @@ mod tests {
         let mut view = OriginalView::default();
         assert_eq!(view.shown(&edit), edit);
 
-        view.press(&edit, start);
+        view.press(&edit, start, true);
         assert_eq!(view.shown(&edit), original_of(&edit), "shown at once");
         view.release(start.wrapping_add(HOLD));
         assert_eq!(view.shown(&edit), edit, "a hold goes back");
 
-        view.press(&edit, start);
+        view.press(&edit, start, true);
         view.release(start.wrapping_add(80));
         assert!(view.is_on(), "a click stays");
-        view.press(&edit, start);
+        view.press(&edit, start, true);
         assert!(!view.is_on(), "the next click goes back at once");
         view.release(start.wrapping_add(HOLD * 4));
         assert!(!view.is_on());
+    }
+
+    #[test]
+    fn asked_for_while_loading_it_shows_with_the_first_picture() {
+        let edit = edited();
+        let mut view = OriginalView::default();
+        view.press(&edit, 0, false);
+        view.release(80);
+        assert!(view.is_wanted() && !view.is_on());
+        assert_eq!(view.shown(&edit), edit, "nothing to show yet");
+        view.picture_ready();
+        assert_eq!(view.shown(&edit), original_of(&edit));
+
+        // A second click, a hold let go and a changed edit each end the wait.
+        let waiting = || {
+            let mut view = OriginalView::default();
+            view.press(&edit, 0, false);
+            view
+        };
+        let mut clicked = waiting();
+        clicked.press(&edit, 90, false);
+        let mut held = waiting();
+        held.release(HOLD);
+        let mut changed = waiting();
+        changed.shown(&EditRecipe::default());
+        for mut view in [clicked, held, changed] {
+            view.picture_ready();
+            assert!(!view.is_wanted());
+        }
     }
 
     #[test]
@@ -177,7 +241,7 @@ mod tests {
         let edit = edited();
         let mut session = EditSession::new(edit.clone());
         let mut view = OriginalView::default();
-        view.press(&session.recipe, 0);
+        view.press(&session.recipe, 0, true);
         view.shown(&session.recipe);
         assert_eq!(session.recipe, edit);
         assert!(!session.can_undo(), "no undo step");

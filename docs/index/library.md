@@ -70,6 +70,7 @@ Network path: `network_picker` (UI) -> `network_shares` -> `smb_transport` / `pr
 | `src/db/library_home.rs` | Home dashboard aggregate queries. Library Hero: pin setting (`library_hero_pin`, `set_library_hero_pin`, old single-id value read as-is), shuffle seed, Reset, the system album (`ensure_library_hero_album`, `add_photos_to_library_hero`, `albums.system = 'library-hero'`) and its bounded seeded sample. |
 | `src/db/path_migration.rs` | Stored path rewrite after relocating application storage. |
 | `src/db/albums.rs` | Album CRUD + cover frames/photos; Smart Album rules (`create_smart_album`, `set_album_rules`, `album_rules`), the one membership predicate `album_membership`, `manual_albums` (destinations only), `albums_containing_photo` (the photo menu's In Albums). |
+| `src/db/album_sets.rs` | **Album sets**: the one rule behind Smart Albums made together (`album_sets` table, `albums.set_id`). `create_planned_albums` makes them, `saved_album_set` finds an album's set (also recognises older ones), `plan_album_set_change` + `change_album_set` edit the rule for all of them. |
 | `src/db/metadata.rs` | photo_metadata store/normalize/backfill. |
 | `src/db/metadata_csv.rs` | **Metadata export**: `export(library, destination)` writes one CSV row per photo not in the trash, from a read-only snapshot of any library; older catalogues leave missing columns blank. |
 | `src/db/scrapbook.rs` | Scrapbook tags/notes. |

@@ -389,6 +389,10 @@ fn migrate_album_schema(connection: &Connection) -> Result<()> {
     if !columns.iter().any(|column| column == "system") {
         connection.execute("ALTER TABLE albums ADD COLUMN system TEXT", [])?;
     }
+    // Which rule made the album (`album_sets`): NULL for one made on its own.
+    if !columns.iter().any(|column| column == "set_id") {
+        connection.execute("ALTER TABLE albums ADD COLUMN set_id INTEGER", [])?;
+    }
 
     let foreign_key_count: i64 = connection.query_row(
         "SELECT COUNT(*) FROM pragma_foreign_key_list('album_photos')",
@@ -459,7 +463,16 @@ mod catalogue_write_tests {
             ("tag removed", Box::new(|| scrapbook_remove_tag(&window, 1, "Sea"))),
             ("albums deleted", Box::new(|| delete_albums(&window, &[first, second]).map(drop))),
             ("time blocks", Box::new(|| {
-                create_planned_albums(&window, &[block("Morning")]).map(drop)
+                create_planned_albums(
+                    &window,
+                    &AlbumSet {
+                        name: String::new(),
+                        rules: block("").rules,
+                        names: TimeBlockNames::Time,
+                    },
+                    &[block("Morning")],
+                )
+                .map(drop)
             })),
         ];
         let mut refused = Vec::new();

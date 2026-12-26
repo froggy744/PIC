@@ -777,7 +777,7 @@ mod tests {
 
     #[test]
     fn album_per_year_makes_one_december_album_for_each_year() {
-        use crate::db::{create_planned_albums, plan_albums, TimeBlockNames};
+        use crate::db::{create_planned_albums, plan_albums, AlbumSet, TimeBlockNames};
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(SCHEMA).unwrap();
         c.execute_batch(
@@ -805,7 +805,12 @@ mod tests {
         // 2020 has no December photos, so it gets no album.
         let planned: Vec<_> = plan().iter().map(|a| (a.name.clone(), a.photos)).collect();
         assert_eq!(planned, [("Dec 2018".into(), 1), ("Dec 2019".into(), 2)]);
-        assert_eq!(create_planned_albums(&c, &plan()).unwrap(), 2);
+        let set = AlbumSet {
+            name: "Dec".into(),
+            rules: rules.clone(),
+            names: TimeBlockNames::Time,
+        };
+        assert_eq!(create_planned_albums(&c, &set, &plan()).unwrap(), 2);
         let saved: Vec<_> = crate::db::albums(&c)
             .unwrap()
             .into_iter()
@@ -823,7 +828,7 @@ mod tests {
             .unwrap();
         assert_eq!(unnamed[0].name, "2018-12 December");
         // Again: nothing new. Without the condition: one ordinary album.
-        assert_eq!(create_planned_albums(&c, &plan()).unwrap(), 0);
+        assert_eq!(create_planned_albums(&c, &set, &plan()).unwrap(), 0);
         rules.categories.remove(&Field::YearAlbums);
         let single = plan_albums(&c, "Dec", &rules, TimeBlockNames::Time).unwrap();
         assert!(single.is_none());

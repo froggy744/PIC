@@ -1915,6 +1915,8 @@ pub(crate) fn smart_album_icon_name() -> &'static str {
 
 /// Window action that opens a Smart Album's rules (target: the album id).
 pub(crate) const EDIT_ALBUM_RULES_ACTION: &str = "win.edit-album-rules";
+/// Deletes every album made with the same rule as this one, after asking.
+pub(crate) const DELETE_RULE_ALBUMS_ACTION: &str = "win.delete-rule-albums";
 
 /// Window action that renames an album (target: the album id).
 pub(crate) const RENAME_ALBUM_ACTION: &str = "win.rename-album";

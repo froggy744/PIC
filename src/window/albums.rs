@@ -324,6 +324,7 @@ fn show_new_smart_album_rules(
             accept_label: if saving_filters { "Save" } else { "Create" },
             notice,
             time_blocks: true,
+            edited_set: None,
         },
         rules,
         Rc::new(move |name, rules, names| {
@@ -331,8 +332,13 @@ fn show_new_smart_album_rules(
             let planned = db::plan_albums(&context.connection.borrow(), name, rules, names)?;
             if let Some(albums) = planned {
                 let connection = context.connection.borrow();
+                let set = db::AlbumSet {
+                    name: name.to_owned(),
+                    rules: rules.clone(),
+                    names,
+                };
                 anyhow::ensure!(
-                    db::create_planned_albums(&connection, &albums)? > 0,
+                    db::create_planned_albums(&connection, &set, &albums)? > 0,
                     "These albums already exist"
                 );
                 drop(connection);
@@ -399,8 +405,8 @@ fn show_rename_album(parent: &gtk::Widget, album_id: i64, context: PhotoActionCo
 }
 
 /// Open a Smart Album's rules from the sidebar or album card menu
-/// (`sidebar::EDIT_ALBUM_RULES_ACTION`). Saving refreshes album counts and,
-/// when that album is open, its photos.
+/// (`sidebar::EDIT_ALBUM_RULES_ACTION`), or the one rule of every album made
+/// with it. Saving refreshes album counts and the open album's photos.
 fn show_edit_album_rules(parent: &gtk::Widget, album_id: i64, context: PhotoActionContext) {
     let Some(album) = db::album_list(&context.connection.borrow(), None)
         .unwrap_or_default()
@@ -416,7 +422,8 @@ fn show_edit_album_rules(parent: &gtk::Widget, album_id: i64, context: PhotoActi
         &album,
         Rc::new(move || {
             albums_edited(&context);
-            if context.filter.get() == sidebar::SidebarFilter::Album(album_id) {
+            if matches!(context.filter.get(), sidebar::SidebarFilter::Album(_)) {
+                library_change_widgets::leave_gone_destination(&context);
                 refresh_photo_actions_grid(&context);
             }
         }),
@@ -444,6 +451,47 @@ fn show_delete_album_confirmation(parent: gtk::Widget, album_id: i64, context: P
             show_error(
                 &parent_for_response,
                 "Could not delete album",
+                &error.to_string(),
+            );
+            return;
+        }
+        albums_deleted(&context);
+    });
+    dialog.present(Some(&parent));
+}
+
+/// Delete Smart Albums… (`sidebar::DELETE_RULE_ALBUMS_ACTION`): every
+/// album made with the same rule, or just this one when it was made alone.
+fn show_delete_rule_albums(parent: gtk::Widget, album_id: i64, context: PhotoActionContext) {
+    let set = db::saved_album_set(&context.connection.borrow(), album_id);
+    let albums = match set {
+        Ok(Some(saved)) if saved.albums.len() > 1 => saved.albums,
+        Ok(_) => return show_delete_album_confirmation(parent, album_id, context),
+        Err(error) => {
+            return show_error(&parent, "Could not read the rule", &error.to_string());
+        }
+    };
+    let count = albums.len();
+    let dialog = adw::AlertDialog::builder()
+        .heading(format!("Delete all {count} albums from this rule?"))
+        .body(format!(
+            "“{}” to “{}”. Photos will remain in their original folders.",
+            albums[0].name,
+            albums[count - 1].name
+        ))
+        .close_response("cancel")
+        .build();
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("delete", &format!("Delete {count} Albums"));
+    dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    let ids: Vec<i64> = albums.iter().map(|album| album.id).collect();
+    let parent_for_response = parent.clone();
+    dialog.connect_response(Some("delete"), move |_, _| {
+        let deleted = db::delete_albums(&context.connection.borrow(), &ids);
+        if let Err(error) = deleted {
+            show_error(
+                &parent_for_response,
+                "Could not delete albums",
                 &error.to_string(),
             );
             return;

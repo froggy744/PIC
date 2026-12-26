@@ -198,6 +198,19 @@ pub(super) fn append_album_filter(list: &gtk::ListBox, album: &Album, on_delete:
         });
         menu.append(&export);
         menu.append(&delete);
+        if smart {
+            let delete_all = gtk::Button::with_label("Delete Smart Albums…");
+            delete_all.add_css_class("flat");
+            delete_all.add_css_class("destructive-action");
+            delete_all.add_css_class("delete-rule-albums-action");
+            let popover_for_all = popover.clone();
+            delete_all.connect_clicked(move |button| {
+                let _ =
+                    button.activate_action(DELETE_RULE_ALBUMS_ACTION, Some(&album_id.to_variant()));
+                popover_for_all.popdown();
+            });
+            menu.append(&delete_all);
+        }
         popover.set_child(Some(&menu));
     });
 }

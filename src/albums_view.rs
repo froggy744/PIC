@@ -224,6 +224,16 @@ mod tests {
             exported_in.set(target.and_then(|value| value.get::<i64>()));
         });
         window.add_action(&export);
+        let deleting = Rc::new(Cell::new(None));
+        let delete = gtk::gio::SimpleAction::new(
+            crate::sidebar::DELETE_RULE_ALBUMS_ACTION.trim_start_matches("win."),
+            Some(gtk::glib::VariantTy::INT64),
+        );
+        let deleting_in = deleting.clone();
+        delete.connect_activate(move |_, target| {
+            deleting_in.set(target.and_then(|value| value.get::<i64>()));
+        });
+        window.add_action(&delete);
         let card = gtk::Button::with_label("Race 09:00–09:30");
         window.set_content(Some(&card));
         window.present();
@@ -258,7 +268,15 @@ mod tests {
             Some(9),
             "Edit Rules… must open the rules dialog"
         );
-        show_album_context_menu(&card, 12.0, 12.0, connection, album, Rc::new(|| {}), true);
+        show_album_context_menu(
+            &card,
+            12.0,
+            12.0,
+            connection.clone(),
+            album.clone(),
+            Rc::new(|| {}),
+            true,
+        );
         settle_gtk_layout();
         find_descendant_with_css_class(card.upcast_ref(), "export-album-action")
             .and_downcast::<gtk::Button>()
@@ -269,6 +287,18 @@ mod tests {
             exported.get(),
             Some(9),
             "Export Album… must start the album export"
+        );
+        show_album_context_menu(&card, 12.0, 12.0, connection, album, Rc::new(|| {}), true);
+        settle_gtk_layout();
+        find_descendant_with_css_class(card.upcast_ref(), "delete-rule-albums-action")
+            .and_downcast::<gtk::Button>()
+            .unwrap()
+            .emit_clicked();
+        settle_gtk_layout();
+        assert_eq!(
+            deleting.get(),
+            Some(9),
+            "Delete Smart Albums… must ask to delete the rule's albums"
         );
         window.close();
     }

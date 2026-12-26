@@ -224,6 +224,7 @@ pub fn clear_all(connection: &Connection) -> Result<()> {
     let transaction = write(connection)?;
     transaction.execute("DELETE FROM album_photos", [])?;
     transaction.execute("DELETE FROM albums", [])?;
+    transaction.execute("DELETE FROM album_sets", [])?;
     transaction.execute("DELETE FROM photos", [])?;
     transaction.execute("DELETE FROM editing_events", [])?;
     transaction.execute("DELETE FROM folders", [])?;

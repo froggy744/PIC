@@ -167,7 +167,8 @@ fn show_album_context_menu(
     // PIC's own albums (Library Hero) keep their name.
     rename.set_visible(!album.is_system());
     menu.append(&rename);
-    if album.is_smart() {
+    let smart = album.is_smart();
+    if smart {
         let edit_rules = gtk::Button::with_label("Edit Rules…");
         edit_rules.set_halign(gtk::Align::Fill);
         edit_rules.add_css_class("flat");
@@ -259,6 +260,27 @@ fn show_album_context_menu(
             reset_appearance_changed();
         });
         menu.append(&reset_frame);
+    }
+    if smart {
+        // Without cover actions, the line above is already there.
+        if allow_custom_cover {
+            menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        }
+        let delete_all = gtk::Button::with_label("Delete Smart Albums…");
+        delete_all.set_halign(gtk::Align::Fill);
+        delete_all.add_css_class("flat");
+        delete_all.add_css_class("destructive-action");
+        delete_all.add_css_class("delete-rule-albums-action");
+        let popover_for_all = popover.clone();
+        delete_all.connect_clicked(move |button| {
+            // Activate before closing: closing unparents the menu.
+            let _ = button.activate_action(
+                crate::sidebar::DELETE_RULE_ALBUMS_ACTION,
+                Some(&export_album_id.to_variant()),
+            );
+            popover_for_all.popdown();
+        });
+        menu.append(&delete_all);
     }
 
     popover.set_child(Some(&menu));

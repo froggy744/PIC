@@ -1892,7 +1892,12 @@ mod tests {
 
         // Each album is an ordinary Smart Album: a photo indexed later in
         // that time joins it.
-        assert_eq!(create_planned_albums(&connection, &plan).unwrap(), 3);
+        let set = AlbumSet {
+            name: "Race".into(),
+            rules: chosen.clone(),
+            names: TimeBlockNames::NameDateTime,
+        };
+        assert_eq!(create_planned_albums(&connection, &set, &plan).unwrap(), 3);
         let first = albums(&connection)
             .unwrap()
             .into_iter()
@@ -1912,7 +1917,7 @@ mod tests {
             plan_time_block_albums(&connection, "Race", &chosen, TimeBlockNames::NameDateTime)
                 .unwrap();
         assert!(again.iter().all(|album| album.exists));
-        assert_eq!(create_planned_albums(&connection, &again).unwrap(), 0);
+        assert_eq!(create_planned_albums(&connection, &set, &again).unwrap(), 0);
 
         // Names: time only, or ddmmyy and time. Time-only names would repeat
         // across days, so they need one day.
@@ -1965,6 +1970,95 @@ mod tests {
             },
         );
         assert!(plan_time_block_albums(&connection, "Race", &timed, TimeBlockNames::Time).is_err());
+    }
+
+    #[test]
+    fn editing_a_rule_changes_every_album_it_made() {
+        use filters::Field;
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch(
+            "INSERT INTO photos(id,path,rating,taken_at) VALUES
+                (1,'1',5,'2018-12-24 18-00-00'),(2,'2',0,'2019-12-01 09-00-00'),
+                (3,'3',5,'2020-12-31 09-00-00'),(4,'4',5,'2021-12-30 09-00-00');",
+        )
+        .unwrap();
+        let rule = |name: &str, years: &[&str], rating: &str| {
+            let mut rules = filters::AlbumRules {
+                rating: rating.into(),
+                ..Default::default()
+            };
+            for (field, values) in [(Field::CaptureMonth, &["12"][..]), (Field::YearAlbums, years)] {
+                let chosen = rules.categories.entry(field).or_default();
+                chosen.values = values.iter().map(|value| value.to_string()).collect();
+            }
+            AlbumSet {
+                name: name.into(),
+                rules,
+                names: TimeBlockNames::Time,
+            }
+        };
+        let smart = || -> Vec<(i64, String, i64)> {
+            let all = albums(&c).unwrap().into_iter();
+            all.map(|a| (a.id, a.name, a.photo_count)).collect()
+        };
+        let named = |albums: &[(i64, String, i64)]| -> Vec<(String, i64)> {
+            albums.iter().map(|a| (a.1.clone(), a.2)).collect()
+        };
+        let made = rule("7", &["2018", "2019", "2020"], "");
+        let plan = plan_albums(&c, &made.name, &made.rules, made.names).unwrap();
+        create_planned_albums(&c, &made, &plan.unwrap()).unwrap();
+        let before = smart();
+        assert_eq!(before.len(), 3);
+        let id = before[1].0;
+        set_album_cover_photo(&c, id, 2).unwrap();
+
+        for remembered in [true, false] {
+            if !remembered {
+                // As made before PIC kept sets: recognised by name and rules.
+                c.execute_batch("UPDATE albums SET set_id=NULL; DELETE FROM album_sets")
+                    .unwrap();
+            }
+            let saved = saved_album_set(&c, id).unwrap().unwrap();
+            assert_eq!(saved.set, made, "remembered={remembered}");
+            assert_eq!(saved.albums.len(), 3);
+        }
+
+        // Another name, five stars, without 2018 and with 2021. 2019 has no
+        // such photo but is still chosen: it stays, with its cover.
+        let saved = saved_album_set(&c, id).unwrap().unwrap();
+        change_album_set(&c, &saved, &rule("", &["2019", "2020", "2021"], "5")).unwrap();
+        let after = smart();
+        assert_eq!(
+            named(&after),
+            [
+                ("2019-12 December".into(), 0),
+                ("2020-12 December".into(), 1),
+                ("2021-12 December".into(), 1)
+            ]
+        );
+        assert_eq!(after[0].0, id);
+        assert_eq!(album_list(&c, None).unwrap()[0].cover_photo_id, Some(2));
+
+        // An album renamed by hand keeps its name; a deleted one stays away.
+        rename_album(&c, id, "Cape Town").unwrap();
+        delete_album(&c, after[2].0).unwrap();
+        let saved = saved_album_set(&c, id).unwrap().unwrap();
+        let mut again = saved.set.clone();
+        assert_eq!(again.rules.categories[&Field::YearAlbums].values, ["2019", "2020"]);
+        again.name = "Xmas".into();
+        change_album_set(&c, &saved, &again).unwrap();
+        assert_eq!(
+            named(&smart()),
+            [("Cape Town".into(), 0), ("Xmas 2020".into(), 1)]
+        );
+
+        // A name another album has is refused and nothing changes.
+        create_album(&c, "Trip 2020").unwrap();
+        let saved = saved_album_set(&c, id).unwrap().unwrap();
+        again.name = "Trip".into();
+        assert!(change_album_set(&c, &saved, &again).is_err());
+        assert!(smart().iter().any(|album| album.1 == "Xmas 2020"));
     }
 
     #[test]

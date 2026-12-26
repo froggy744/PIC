@@ -64,7 +64,14 @@ CREATE TABLE IF NOT EXISTS albums (
   cover_frame TEXT,
   cover_photo_id INTEGER REFERENCES photos(id) ON DELETE SET NULL,
   rules TEXT,
-  system TEXT
+  system TEXT,
+  set_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS album_sets (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  rules TEXT NOT NULL,
+  names INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS album_photos (
   album_id INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
@@ -393,6 +400,7 @@ include!("db/folder_scope.rs");
 include!("db/core.rs");
 include!("db/libraries.rs");
 include!("db/albums.rs");
+include!("db/album_sets.rs");
 include!("db/photos.rs");
 include!("db/history.rs");
 include!("db/library_home.rs");

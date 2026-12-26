@@ -801,6 +801,21 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         show_edit_album_rules(parent.upcast_ref(), album_id, rules_context.clone());
     });
     window.add_action(&edit_rules);
+    let rule_albums_context = action_context.clone();
+    let rule_albums_parent = window.downgrade();
+    let delete_rule_albums = gio::SimpleAction::new(
+        sidebar::DELETE_RULE_ALBUMS_ACTION.trim_start_matches("win."),
+        Some(glib::VariantTy::INT64),
+    );
+    delete_rule_albums.connect_activate(move |_, target| {
+        let (Some(album_id), Some(parent)) =
+            (target.and_then(|value| value.get::<i64>()), rule_albums_parent.upgrade())
+        else {
+            return;
+        };
+        show_delete_rule_albums(parent.upcast(), album_id, rule_albums_context.clone());
+    });
+    window.add_action(&delete_rule_albums);
     let rename_context = action_context.clone();
     let rename_parent = window.downgrade();
     let rename_album = gio::SimpleAction::new(

@@ -361,19 +361,14 @@ pub fn plan_time_block_albums(
     );
     let mut base = rules.clone();
     base.categories.remove(&Field::TimeBlocks);
-    let name = name.trim();
+    let set = AlbumSet {
+        name: name.to_owned(),
+        rules: rules.clone(),
+        names,
+    };
     let albums: Vec<PlannedAlbum> = found
         .into_iter()
         .map(|((day, start, end), photos)| {
-            // The block's end shown as the next block's start (09:00–09:30).
-            let shown_end = chrono::NaiveTime::parse_from_str(&end, "%H:%M")
-                .map(|time| {
-                    (time + chrono::Duration::minutes(1))
-                        .format("%H:%M")
-                        .to_string()
-                })
-                .unwrap_or_else(|_| end.clone());
-            let album_name = names.name(name, &day, &format!("{start}–{shown_end}"));
             let mut rules = base.clone();
             rules.categories.insert(
                 Field::CaptureDate,
@@ -390,9 +385,10 @@ pub fn plan_time_block_albums(
                     ..Default::default()
                 },
             );
+            let name = planned_name(&set, &rules);
             PlannedAlbum {
-                exists: check_new_album_name(connection, &album_name).is_err(),
-                name: album_name,
+                exists: check_new_album_name(connection, &name).is_err(),
+                name,
                 rules,
                 photos,
             }
@@ -460,14 +456,11 @@ fn plan_calendar_albums(
         );
         base.categories.remove(each);
     }
-    let fixed = |field| match rules.categories.get(&field) {
-        Some(chosen) if name.trim().is_empty() => match chosen.values.as_slice() {
-            [only] if only != filters::MISSING => Some(only.clone()),
-            _ => None,
-        },
-        _ => None,
+    let set = AlbumSet {
+        name: name.to_owned(),
+        rules: rules.clone(),
+        names: TimeBlockNames::Time,
     };
-    let (fixed_year, fixed_month) = (fixed(Field::CaptureYear), fixed(Field::CaptureMonth));
     let (membership, params) = rules.predicate(1);
     let columns: Vec<_> = parts.iter().map(|(_, saved)| saved.expression()).collect();
     let mut statement = connection.prepare(&format!(
@@ -494,21 +487,6 @@ fn plan_calendar_albums(
     Ok(found
         .into_iter()
         .map(|(values, photos)| {
-            let value = |field, fixed: &Option<String>| {
-                let part = parts.iter().position(|(_, saved)| *saved == field);
-                part.map(|part| values[part].clone()).or(fixed.clone())
-            };
-            let year = value(Field::CaptureYear, &fixed_year);
-            let month = value(Field::CaptureMonth, &fixed_month);
-            let date = match (year, month) {
-                (Some(year), Some(month)) => {
-                    format!("{year}-{month} {}", Field::CaptureMonth.display(&month))
-                }
-                (year, month) => year
-                    .or(month.map(|month| Field::CaptureMonth.display(&month)))
-                    .unwrap_or_default(),
-            };
-            let album_name = format!("{} {date}", name.trim()).trim().to_owned();
             let mut rules = base.clone();
             for ((_, saved), value) in parts.iter().zip(values) {
                 let chosen = Selection {
@@ -517,34 +495,15 @@ fn plan_calendar_albums(
                 };
                 rules.categories.insert(*saved, chosen);
             }
+            let name = planned_name(&set, &rules);
             PlannedAlbum {
-                exists: check_new_album_name(connection, &album_name).is_err(),
-                name: album_name,
+                exists: check_new_album_name(connection, &name).is_err(),
+                name,
                 rules,
                 photos,
             }
         })
         .collect())
-}
-
-/// Create the planned albums in one transaction. An album
-/// whose name is already taken (an earlier run) is left alone, so running
-/// the same condition again adds only new ones. Returns how many were made.
-pub fn create_planned_albums(
-    connection: &Connection,
-    albums: &[PlannedAlbum],
-) -> Result<usize> {
-    let transaction = write(connection)?;
-    let mut created = 0;
-    for album in albums {
-        if check_new_album_name(&transaction, &album.name).is_err() {
-            continue;
-        }
-        create_smart_album(&transaction, &album.name, &album.rules)?;
-        created += 1;
-    }
-    transaction.commit()?;
-    Ok(created)
 }
 
 /// The checks a new album name must pass, so a two-step creation can report

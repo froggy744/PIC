@@ -265,8 +265,10 @@ pub struct RulesDialogSpec {
     /// A banner above the conditions, e.g. filters that could not be saved.
     pub notice: Option<String>,
     /// Offer Time blocks, Album per year and Album per month, which make one
-    /// Smart Album per chosen value (new Smart Albums only).
+    /// Smart Album per chosen value (new Smart Albums, and sets of them).
     pub time_blocks: bool,
+    /// The albums made together whose one rule this dialog edits.
+    pub edited_set: Option<Rc<db::SavedAlbumSet>>,
 }
 
 /// Gets the album name, the validated rules and how a Time blocks
@@ -285,6 +287,7 @@ struct Editor {
     /// Album names of a Time blocks condition; shown only with one.
     names_group: adw::PreferencesGroup,
     names: adw::ComboRow,
+    edited_set: Option<Rc<db::SavedAlbumSet>>,
     pending_count: RefCell<Option<glib::SourceId>>,
 }
 
@@ -376,6 +379,12 @@ pub fn present_rules_dialog(
         .build();
     names.add_css_class("smart-album-time-block-names");
     names.set_list_factory(Some(&untruncated_choices(&names)));
+    if let Some(saved) = &spec.edited_set {
+        let chosen = db::TimeBlockNames::ALL
+            .iter()
+            .position(|names| *names == saved.set.names);
+        names.set_selected(chosen.unwrap_or(0) as u32);
+    }
     names_group.add(&names);
     names_group.set_visible(false);
     page.add(&names_group);
@@ -410,6 +419,7 @@ pub fn present_rules_dialog(
         time_blocks: spec.time_blocks,
         names_group,
         names: names.clone(),
+        edited_set: spec.edited_set.clone(),
         pending_count: RefCell::new(None),
     });
     if editor.conditions.borrow().is_empty() {
@@ -880,6 +890,16 @@ impl Editor {
                     .map(|row| row.text().to_string())
                     .unwrap_or_default();
                 let names = self.time_block_names();
+                if let Some(saved) = &self.edited_set {
+                    let set = db::AlbumSet { name, rules, names };
+                    let change = db::plan_album_set_change(&self.connection.borrow(), saved, &set);
+                    self.accept.set_sensitive(change.is_ok());
+                    self.status.set_text(&match change {
+                        Ok(change) => format!("{photos}. {}", set_change_text(&change)),
+                        Err(error) => error.to_string(),
+                    });
+                    return;
+                }
                 let has = |field| rules.categories.contains_key(&field);
                 let kind = if has(Field::MonthAlbums) {
                     "monthly"
@@ -938,6 +958,34 @@ impl Editor {
             }
         }
     }
+}
+
+/// What saving an edited rule does to its albums, e.g. "Changes 23 albums,
+/// such as “Xmas 2002”. Adds 1. Deletes 1: “7 2001”."
+fn set_change_text(change: &db::AlbumSetChange) -> String {
+    let albums = |count: usize| format!("{count} album{}", if count == 1 { "" } else { "s" });
+    let mut parts = Vec::new();
+    if let Some(first) = change.keep.first() {
+        parts.push(format!(
+            "Changes {}, such as “{}”.",
+            albums(change.keep.len()),
+            first.name
+        ));
+    }
+    if let Some(first) = change.add.first() {
+        parts.push(format!(
+            "Adds {}, such as “{}”.",
+            albums(change.add.len()),
+            first.name
+        ));
+    }
+    if let Some((_, first)) = change.remove.first() {
+        parts.push(format!(
+            "Deletes {}, such as “{first}”; the photos stay.",
+            albums(change.remove.len())
+        ));
+    }
+    parts.join(" ")
 }
 
 /// A combo row's popup list that shows each choice in full (the default
@@ -1003,13 +1051,48 @@ fn values_summary(condition: &Condition) -> String {
 }
 
 /// Edit a Smart Album's rules in place: its id, name, cover and presentation
-/// settings are kept. Unreadable saved rules open as a fresh set to replace.
+/// settings are kept. For one of several albums made together, edit the rule
+/// that made them, for all of them. Unreadable saved rules open as a fresh set to replace.
 pub fn present_edit_rules(
     parent: &gtk::Widget,
     connection: Rc<RefCell<Connection>>,
     album: &Album,
     on_changed: Rc<dyn Fn()>,
 ) {
+    let set = db::saved_album_set(&connection.borrow(), album.id)
+        .ok()
+        .flatten();
+    if let Some(saved) = set.map(Rc::new) {
+        let rules = saved.set.rules.clone();
+        present_rules_dialog(
+            parent,
+            connection.clone(),
+            RulesDialogSpec {
+                title: "Edit Rules".into(),
+                subtitle: None,
+                name: Some(saved.set.name.clone()),
+                accept_label: "Save",
+                notice: Some(match saved.albums.len() {
+                    1 => "This rule makes one album for each chosen value".into(),
+                    count => format!("Changes all {count} albums made with this rule"),
+                }),
+                time_blocks: true,
+                edited_set: Some(saved.clone()),
+            },
+            Some(&rules),
+            Rc::new(move |name, rules, names| {
+                let set = db::AlbumSet {
+                    name: name.to_owned(),
+                    rules: rules.clone(),
+                    names,
+                };
+                db::change_album_set(&connection.borrow(), &saved, &set)?;
+                on_changed();
+                Ok(())
+            }),
+        );
+        return;
+    }
     let (rules, notice) = match db::album_rules(&connection.borrow(), album.id) {
         Ok(rules) => (rules, None),
         Err(_) => (
@@ -1029,6 +1112,7 @@ pub fn present_edit_rules(
             accept_label: "Save",
             notice,
             time_blocks: false,
+            edited_set: None,
         },
         rules.as_ref(),
         Rc::new(move |_, rules, _| {
@@ -1217,6 +1301,7 @@ mod tests {
                 accept_label: "Save",
                 notice: Some("Online, offline and corrupt photo filters cannot be saved.".into()),
                 time_blocks: false,
+                edited_set: None,
             },
             Some(&AlbumRules {
                 rating: "stars".into(),
@@ -1340,6 +1425,7 @@ mod tests {
                 accept_label: "Create",
                 notice: None,
                 time_blocks: true,
+                edited_set: None,
             },
             Some(&start),
             Rc::new(move |name, rules, names| {

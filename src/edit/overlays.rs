@@ -27,6 +27,18 @@ pub const OVERLAY_DIR_ENV_VAR: &str = "PIC_OVERLAY_DIR";
 
 const ASSET_CACHE_CAPACITY: usize = 12;
 const SCALED_CACHE_CAPACITY: usize = 64;
+/// Limit of each of the two caches in bytes: a full-size overlay of a 24 MP
+/// export is 96 MB, a logo a few.
+const CACHE_BYTES: usize = 256 * 1024 * 1024;
+
+/// Drop the oldest images (first in the list) over `capacity` or `bytes`. The
+/// newest always stays: it is in use.
+fn trim_cache<K>(cache: &mut Vec<(K, Arc<RgbaImage>)>, capacity: usize, bytes: usize) {
+    let mut total: usize = cache.iter().map(|(_, image)| image.as_raw().len()).sum();
+    while cache.len() > 1 && (cache.len() > capacity || total > bytes) {
+        total -= cache.remove(0).1.as_raw().len();
+    }
+}
 
 fn overlay_trace() -> bool {
     std::env::var("PIC_OVERLAY_TRACE").is_ok_and(|value| value == "1")
@@ -95,9 +107,7 @@ fn resize_cached(hash: &str, source: &RgbaImage, width: u32, height: u32) -> Arc
         );
     }
     cache.push((key, Arc::clone(&result)));
-    while cache.len() > SCALED_CACHE_CAPACITY {
-        cache.remove(0);
-    }
+    trim_cache(&mut cache, SCALED_CACHE_CAPACITY, CACHE_BYTES);
     result
 }
 
@@ -347,9 +357,7 @@ pub fn load_overlay_keyed(overlay: &OverlaySpec) -> Option<(String, Arc<RgbaImag
         let prefix = format!("{}\u{0}", path.display());
         cache.retain(|(entry, _)| !entry.starts_with(&prefix));
         cache.push((key.clone(), image.clone()));
-        while cache.len() > ASSET_CACHE_CAPACITY {
-            cache.remove(0);
-        }
+        trim_cache(&mut cache, ASSET_CACHE_CAPACITY, CACHE_BYTES);
     }
     Some((key, image))
 }
@@ -779,6 +787,23 @@ mod tests {
             )
             .unwrap();
         bytes
+    }
+
+    #[test]
+    fn the_caches_are_limited_in_bytes_and_keep_the_newest() {
+        let image = |side| Arc::new(RgbaImage::new(side, side));
+        let keys = |cache: &Vec<(u32, Arc<RgbaImage>)>| -> Vec<u32> {
+            cache.iter().map(|(key, _)| *key).collect()
+        };
+        // 10 x 10 is 400 bytes.
+        let mut cache: Vec<_> = (0..4).map(|key| (key, image(10))).collect();
+        trim_cache(&mut cache, 8, 1_000);
+        assert_eq!(keys(&cache), [2, 3]);
+        trim_cache(&mut cache, 1, 1_000);
+        assert_eq!(keys(&cache), [3]);
+        cache.push((4, image(100)));
+        trim_cache(&mut cache, 8, 1_000);
+        assert_eq!(keys(&cache), [4], "larger than the limit, but in use");
     }
 
     #[test]

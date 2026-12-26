@@ -123,6 +123,7 @@ impl Workspace {
         if let Ok(mut editor) = self.parts.collage_editor.try_borrow_mut() {
             *editor = None;
         }
+        crate::collage::forget_previews();
     }
 
     // ----- Photo editor -----

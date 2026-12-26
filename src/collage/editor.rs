@@ -24,8 +24,42 @@ thread_local! {
     static COLLAGE_CSS_INSTALLED: Cell<bool> = const { Cell::new(false) };
     // Sharper preview textures keyed by (path, rotation, recipe). Reused across
     // preview rebuilds so dragging does not re-decode every photo.
-    static PREVIEW_SHARP_CACHE: RefCell<std::collections::HashMap<(String, i32, String), gtk::gdk::Paintable>> =
+    // Emptied when the collage closes (`forget_previews`): about 3 MB a photo.
+    static PREVIEW_SHARP_CACHE: RefCell<std::collections::HashMap<SharpKey, gtk::gdk::Paintable>> =
         RefCell::new(std::collections::HashMap::new());
+}
+
+/// A photo as the preview shows it: path, rotation, recipe.
+type SharpKey = (String, i32, String);
+
+/// How many sharp previews of photos no longer in the collage stay for Undo.
+const SHARP_SPARE: usize = 24;
+
+/// Drop the previews the collage no longer shows, once there are many.
+fn trim_sharp<V>(
+    cache: &mut std::collections::HashMap<SharpKey, V>,
+    shown: &std::collections::HashSet<SharpKey>,
+) {
+    if cache.len() > shown.len() + SHARP_SPARE {
+        cache.retain(|key, _| shown.contains(key));
+    }
+}
+
+/// The collage closed: give its sharp previews back, and let decodes still
+/// on their way arrive nowhere.
+pub fn forget_previews() {
+    next_preview_generation();
+    PREVIEW_SHARP_CACHE.with(|cache| cache.take());
+}
+
+fn next_preview_generation() -> u64 {
+    let generation = PREVIEW_GENERATION.with(|cell| {
+        let value = cell.get().wrapping_add(1);
+        cell.set(value);
+        value
+    });
+    SHARPEN_GENERATION.store(generation, std::sync::atomic::Ordering::Relaxed);
+    generation
 }
 
 /// The preview generation the sharpen workers serve (mirrors
@@ -1406,12 +1440,7 @@ fn rebuild_preview(
     project: &Rc<RefCell<CollageProject>>,
     hooks: &TileHooks,
 ) {
-    let generation = PREVIEW_GENERATION.with(|cell| {
-        let value = cell.get().wrapping_add(1);
-        cell.set(value);
-        value
-    });
-    SHARPEN_GENERATION.store(generation, std::sync::atomic::Ordering::Relaxed);
+    let generation = next_preview_generation();
     while let Some(child) = canvas.first_child() {
         canvas.remove(&child);
     }
@@ -1420,6 +1449,18 @@ fn rebuild_preview(
     canvas.remove_css_class("collage-black");
     canvas.remove_css_class("collage-light-gray");
     let project_data = project.borrow();
+    let shown = project_data
+        .items
+        .iter()
+        .map(|item| {
+            (
+                item.photo.path.clone(),
+                item.photo.library_rotation,
+                item.photo.edit_recipe.clone(),
+            )
+        })
+        .collect();
+    PREVIEW_SHARP_CACHE.with(|cache| trim_sharp(&mut cache.borrow_mut(), &shown));
     canvas.add_css_class(match project_data.background {
         Background::White => "collage-white",
         Background::Black => "collage-black",
@@ -2987,5 +3028,24 @@ mod command_display_tests {
             }
         }
         assert!(checked >= 4, "only {checked} gap pixels checked");
+    }
+}
+
+#[cfg(test)]
+mod sharp_preview_tests {
+    use super::*;
+
+    #[test]
+    fn previews_no_longer_shown_go_once_there_are_many() {
+        let key = |index: usize| (format!("/{index}.nef"), 0, String::new());
+        let mut cache: std::collections::HashMap<SharpKey, ()> =
+            (0..2 + SHARP_SPARE).map(|index| (key(index), ())).collect();
+        let shown = [key(0), key(1)].into_iter().collect();
+        trim_sharp(&mut cache, &shown);
+        assert_eq!(cache.len(), 2 + SHARP_SPARE, "kept for Undo");
+        cache.insert(key(99), ());
+        trim_sharp(&mut cache, &shown);
+        let left: std::collections::HashSet<_> = cache.keys().cloned().collect();
+        assert_eq!(left, shown);
     }
 }

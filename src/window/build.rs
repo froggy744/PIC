@@ -1033,18 +1033,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 .unwrap_or(false);
                 let high_quality =
                     crate::db::high_quality_thumbnails_enabled(&thumbs_connection.borrow());
-                let quality_changed =
-                    crate::thumbnail::high_quality_thumbnails_enabled() != high_quality;
-                crate::thumbnail::set_high_quality_thumbnails_enabled(high_quality);
-                if quality_changed {
-                    // 320 and 640 deliberately share one canonical cache path.
-                    // Rebuild in place instead of keeping a second Photo Wall cache.
-                    if let Err(error) = crate::thumbnail::clear_cache() {
-                        eprintln!("Could not rebuild thumbnail cache for quality change: {error}");
-                    }
-                    crate::grid::clear_folder_thumbnail_cache();
-                    thumbs_gallery.refresh_thumbnails();
-                }
+                library_settings::change_quality(&thumbs_gallery, high_quality);
                 corner_style.apply(&thumbs_window);
                 crate::window::debug_log(&format!(
                     "THUMB SETTINGS: corner style applied ({corner_style:?}), deferring fit={fit} to idle, high_quality={high_quality}"

@@ -67,7 +67,12 @@ static PRIORITY_DISPATCHES: AtomicUsize = AtomicUsize::new(0);
 static HIGH_QUALITY_THUMBNAILS: AtomicBool = AtomicBool::new(false);
 
 pub fn set_high_quality_thumbnails_enabled(enabled: bool) {
-    HIGH_QUALITY_THUMBNAILS.store(enabled, Ordering::Relaxed);
+    if HIGH_QUALITY_THUMBNAILS.swap(enabled, Ordering::Relaxed) != enabled {
+        // An upgrade asked for before may have ended at the other quality.
+        if let Some(Ok(mut attempts)) = QUALITY_UPGRADE_ATTEMPTS.get().map(Mutex::lock) {
+            attempts.clear();
+        }
+    }
 }
 
 pub fn high_quality_thumbnails_enabled() -> bool {

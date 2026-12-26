@@ -110,6 +110,18 @@ pub(super) fn apply_process_wide(preferences: &ThumbnailPreferences) {
     crate::thumbnail::set_high_quality_thumbnails_enabled(preferences.high_quality);
 }
 
+/// The High quality switch. The saved thumbnails stay: every library shares
+/// them, and those of an offline drive cannot be made again. One that is too
+/// small is replaced when it is shown, as after a library switch.
+pub(super) fn change_quality(gallery: &grid::Gallery, high_quality: bool) {
+    if crate::thumbnail::high_quality_thumbnails_enabled() == high_quality {
+        return;
+    }
+    crate::thumbnail::set_high_quality_thumbnails_enabled(high_quality);
+    grid::clear_folder_thumbnail_cache();
+    gallery.refresh_thumbnails();
+}
+
 /// Apply the active library's display preferences without saving them again.
 pub(super) fn apply_to_gallery(gallery: &Rc<grid::Gallery>, settings: &LibrarySettings) {
     crate::settings::tooltips::apply(settings.show_tooltips);
@@ -390,6 +402,74 @@ mod switch_tests {
             super::super::SessionChange::View(crate::sidebar::SidebarFilter::All),
         )
         .unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display and private XDG directories; see the module comment"]
+    fn high_quality_sharpens_saved_thumbnails_and_deletes_none() {
+        private_directory("XDG_CACHE_HOME");
+        adw::init().unwrap();
+        let folder = std::env::temp_dir().join(format!("pic-quality-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(db::SCHEMA).unwrap();
+        for id in 1..=2 {
+            let path = folder.join(format!("{id}.jpg"));
+            image::RgbImage::from_pixel(1200, 800, image::Rgb([80, 140, 210]))
+                .save(&path)
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO photos(id,path,width,height,mtime,size_bytes)
+                     VALUES (?1,?2,1200,800,5,6)",
+                    rusqlite::params![id, path.to_str().unwrap()],
+                )
+                .unwrap();
+        }
+        crate::thumbnail::set_high_quality_thumbnails_enabled(false);
+        let photos = db::photos(&connection, None, false, None).unwrap();
+        let saved: Vec<_> = photos
+            .iter()
+            .map(|photo| crate::thumbnail::create(&photo.path, photo.mtime, photo.size_bytes))
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let size = |path| image::image_dimensions(path).unwrap().0;
+        assert_eq!(size(&saved[0]), 320);
+
+        // Only the first photo is shown; the other stands for the rest.
+        let gallery = grid::Gallery::new(
+            &photos[..1],
+            220,
+            |_| {},
+            |_, _, _| {},
+            |_, _, _, _| {},
+            |_, _| {},
+            |_| {},
+        );
+        let window = adw::Window::builder()
+            .default_width(900)
+            .default_height(700)
+            .content(&gallery.root)
+            .build();
+        window.present();
+        settle();
+        let shown = photos[0].path.clone();
+        let (shown, other) = saved.iter().partition::<Vec<_>, _>(|path| {
+            **path == crate::thumbnail::cache_path(&shown, Some(5), Some(6)).unwrap()
+        });
+        change_quality(&gallery, true);
+        assert!(
+            saved.iter().all(|path| path.is_file()),
+            "a thumbnail is gone"
+        );
+        let until = Instant::now() + Duration::from_secs(8);
+        while size(shown[0]) != 640 && Instant::now() < until {
+            settle();
+        }
+        assert_eq!((size(shown[0]), size(other[0])), (640, 320));
+        crate::thumbnail::set_high_quality_thumbnails_enabled(false);
+        window.close();
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     fn find_class(widget: &gtk4::Widget, class: &str) -> Option<gtk4::Widget> {

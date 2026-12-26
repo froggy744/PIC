@@ -988,7 +988,8 @@ fn collect_files_filtered(
             break;
         }
 
-        // Follow directory links unless they lead back to an ancestor.
+        // Follow directory links unless they lead to a folder this one is in,
+        // also above the root: Wine's `z:` is a link to `/`, the whole disk.
         if let Some(path) = directory.path() {
             let resolved = match std::fs::canonicalize(&path) {
                 Ok(resolved) => resolved,
@@ -1001,7 +1002,7 @@ fn collect_files_filtered(
                         .with_context(|| format!("could not resolve {}", path.display()))
                 }
             };
-            if ancestors.contains(&resolved) {
+            if ancestors.iter().any(|inside| inside.starts_with(&resolved)) {
                 continue;
             }
             ancestors.push(resolved);
@@ -1783,12 +1784,15 @@ mod tests {
         fs::write(nested.join("photo.jpg"), []).unwrap();
         symlink(&root, nested.join("loop")).unwrap();
         symlink(&nested, root.join("alias")).unwrap();
+        // As Wine's `z:`: a link to what the root itself is in.
+        symlink(root.parent().unwrap(), nested.join("above")).unwrap();
 
         let (files, folders, _) =
             collect_files(&gio::File::for_path(&root), None, &ScanControl::default()).unwrap();
         assert_eq!(files.len(), 2);
         assert!(folders.iter().any(|(path, _)| path.ends_with("alias")));
         assert!(!folders.iter().any(|(path, _)| path.ends_with("loop")));
+        assert!(!folders.iter().any(|(path, _)| path.contains("above")));
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -1954,6 +1954,7 @@ fn delete_question(
 fn erase_photos(parent: &gtk::Widget, context: PhotoActionContext, photos: Vec<(i64, String)>) {
     let parent = parent.clone();
     let selected = photos.len();
+    let library = db::connection_path(&context.connection.borrow()).ok();
     crate::background_job::run(
         move || {
             Ok(photos
@@ -1978,12 +1979,10 @@ fn erase_photos(parent: &gtk::Widget, context: PhotoActionContext, photos: Vec<(
                     failures.push(failure);
                     continue;
                 }
-                if let Err(error) = db::hide_photo(&context.connection.borrow(), id, db::Hidden::Trash) {
-                    eprintln!("Could not remove an erased photo from the library: {error}");
-                }
                 erased.push(id);
             }
-            if !erased.is_empty() {
+            let shown = record_erased(&context.connection.borrow(), library.as_deref(), &erased);
+            if shown && !erased.is_empty() {
                 photo_changed(&context, PhotoChange::Trashed(&erased));
             }
             if !failures.is_empty() {
@@ -1999,6 +1998,34 @@ fn erase_photos(parent: &gtk::Widget, context: PhotoActionContext, photos: Vec<(
 }
 #[cfg(not(target_os = "linux"))]
 fn erase_photos(_: &gtk::Widget, _: PhotoActionContext, _: Vec<(i64, String)>) {}
+
+/// Mark photos erased from their share in `library`, where they were chosen:
+/// another library may have been opened since, whose photos have the same
+/// ids. True when `library` is still the open one.
+#[cfg(target_os = "linux")]
+fn record_erased(
+    open: &Connection,
+    library: Option<&std::path::Path>,
+    erased: &[i64],
+) -> bool {
+    let is_open = db::connection_path(open).ok().as_deref() == library;
+    let hide = |connection: &Connection| {
+        for id in erased {
+            if let Err(error) = db::hide_photo(connection, *id, db::Hidden::Trash) {
+                eprintln!("Could not remove an erased photo from the library: {error}");
+            }
+        }
+    };
+    if is_open {
+        hide(open);
+    } else if let Some(library) = library {
+        match db::open_existing(library) {
+            Ok(connection) => hide(&connection),
+            Err(error) => eprintln!("Could not remove erased photos from their library: {error}"),
+        }
+    }
+    is_open
+}
 
 /// Move the photos to the system Trash and mark them trashed, then report
 /// the photos trashed as one photo change. A photo that cannot be moved stays
@@ -4345,6 +4372,31 @@ mod photo_actions_tests {
         assert_eq!(plan(), (vec![], vec![2], 2));
         let (_, body, _) = delete_question("b.jpg", 0, 1, 2);
         assert!(body.contains("2 photos of the selection stay: Delete is off there"));
+    }
+
+    /// A library opened while a share was still erasing keeps its own photos
+    /// of the same ids.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn erased_photos_are_recorded_in_the_library_they_were_chosen_in() {
+        let folder = std::env::temp_dir().join(format!("pic-erased-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let library = |name: &str| {
+            let connection = db::open(&folder.join(name)).unwrap();
+            connection
+                .execute_batch("INSERT INTO photos(id,path) VALUES (1,'smb://s/a'),(2,'smb://s/b')")
+                .unwrap();
+            connection
+        };
+        let left = |connection: &Connection| db::sidebar_counts(connection).unwrap().photos;
+        let (a, b) = (library("a.db"), library("b.db"));
+        let chosen_in = db::connection_path(&a).unwrap();
+        assert!(!record_erased(&b, Some(&chosen_in), &[1]));
+        assert_eq!((left(&a), left(&b)), (1, 2));
+        assert!(record_erased(&a, Some(&chosen_in), &[2]));
+        assert_eq!((left(&a), left(&b)), (0, 2));
+        drop((a, b));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// Delete on a share: greyed out until Settings allows it, then it erases

@@ -140,6 +140,25 @@ impl Source {
             Self::Folder(id) => db::photos(connection, Some(*id), false, None),
         }
     }
+    /// The slides to show, in show order.
+    fn slides(
+        &self,
+        connection: &Connection,
+        exclude_portraits: bool,
+        shuffled: bool,
+    ) -> anyhow::Result<Vec<Slide>> {
+        let mut photos = self.photos(connection)?;
+        if exclude_portraits {
+            photos.retain(|photo| {
+                displayed_is_portrait(photo.width, photo.height, photo.rotation, &photo.edit_recipe)
+                    != Some(true)
+            });
+        }
+        if shuffled {
+            shuffle(&mut photos);
+        }
+        Ok(photos.into_iter().map(Slide::from).collect())
+    }
 }
 
 #[derive(Clone)]
@@ -1206,7 +1225,7 @@ pub fn open(
 
     let parent = parent.clone();
     let dialog_for_start = dialog.downgrade();
-    start.connect_clicked(move |_| {
+    start.connect_clicked(move |button| {
         let source_index = source.selected() as usize;
         let Some((_, photo_source)) = sources.get(source_index) else {
             return;
@@ -1238,37 +1257,53 @@ pub fn open(
             start_screensaver(&parent, Vec::new(), prefs, style);
             return;
         }
-        let mut photos = match photo_source.photos(&connection.borrow()) {
-            Ok(photos) => photos,
+        // Off the GTK thread: about 0.5 s for 100,000 photos.
+        let database = match db::connection_path(&connection.borrow()) {
+            Ok(database) => database,
             Err(error) => {
                 notice.set_text(&format!("Could not load photos: {error}"));
                 notice.set_visible(true);
                 return;
             }
         };
-        if prefs.exclude_portraits {
-            photos.retain(|photo| displayed_is_portrait(
-                photo.width, photo.height, photo.rotation, &photo.edit_recipe,
-            ) != Some(true));
-        }
-        if photos.is_empty() {
-            notice.set_text(if prefs.exclude_portraits {
-                "No landscape or square photos in this collection. Choose another source or turn off Exclude portrait photos."
-            } else {
-                "This collection has no photos. Choose another source."
-            });
-            notice.set_visible(true);
-            return;
-        }
-        prefs.save(&connection.borrow(), terminal);
-        if prefs.shuffle {
-            shuffle(&mut photos);
-        }
-        let slides = photos.into_iter().map(Slide::from).collect();
-        if let Some(dialog) = dialog_for_start.upgrade() {
-            dialog.close();
-        }
-        start_screensaver(&parent, slides, prefs, style);
+        notice.set_visible(false);
+        button.set_sensitive(false);
+        let photo_source = photo_source.clone();
+        let (exclude_portraits, shuffled) = (prefs.exclude_portraits, prefs.shuffle);
+        let (button, notice) = (button.downgrade(), notice.downgrade());
+        let (parent, connection) = (parent.clone(), connection.clone());
+        let dialog = dialog_for_start.clone();
+        crate::background_job::run(
+            move || {
+                let connection = db::open_existing(&database)?;
+                photo_source.slides(&connection, exclude_portraits, shuffled)
+            },
+            move |slides| {
+                // Cancelled meanwhile: nothing starts and nothing is saved.
+                let (Some(dialog), Some(button), Some(notice)) =
+                    (dialog.upgrade(), button.upgrade(), notice.upgrade())
+                else {
+                    return;
+                };
+                if !dialog.is_visible() {
+                    return;
+                }
+                button.set_sensitive(true);
+                let problem = match slides {
+                    Ok(slides) if !slides.is_empty() => {
+                        prefs.save(&connection.borrow(), terminal);
+                        dialog.close();
+                        start_screensaver(&parent, slides, prefs, style);
+                        return;
+                    }
+                    Ok(_) if exclude_portraits => "No landscape or square photos in this collection. Choose another source or turn off Exclude portrait photos.".to_owned(),
+                    Ok(_) => "This collection has no photos. Choose another source.".to_owned(),
+                    Err(error) => format!("Could not load photos: {error}"),
+                };
+                notice.set_text(&problem);
+                notice.set_visible(true);
+            },
+        );
     });
     dialog.present();
 }
@@ -2732,6 +2767,32 @@ mod tests {
             assert_eq!(style.key(), key);
             assert!(style.single_photo());
         }
+    }
+
+    #[test]
+    fn slides_leave_out_portraits_and_trashed_photos() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(db::SCHEMA).unwrap();
+        for (id, width, height, trashed) in [(1, 30, 20, 0), (2, 20, 30, 0), (3, 30, 20, 1)] {
+            connection
+                .execute(
+                    "INSERT INTO photos(id,path,width,height,trashed) VALUES(?1,?2,?3,?4,?5)",
+                    rusqlite::params![id, format!("/p/{id}.jpg"), width, height, trashed],
+                )
+                .unwrap();
+        }
+        let shown = |exclude_portraits| {
+            let mut paths: Vec<String> = Source::All
+                .slides(&connection, exclude_portraits, true)
+                .unwrap()
+                .into_iter()
+                .map(|slide| slide.path)
+                .collect();
+            paths.sort();
+            paths
+        };
+        assert_eq!(shown(false), ["/p/1.jpg", "/p/2.jpg"]);
+        assert_eq!(shown(true), ["/p/1.jpg"]);
     }
 
     #[test]

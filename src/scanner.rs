@@ -1899,12 +1899,25 @@ mod tests {
     }
 }
 
-/// Held while no scan may start; `None` while one runs.
-fn no_scan_running() -> Option<std::sync::MutexGuard<'static, ()>> {
-    match SCAN_LOCK.get_or_init(|| Mutex::new(())).try_lock() {
-        Ok(guard) => Some(guard),
-        Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
-        Err(std::sync::TryLockError::WouldBlock) => None,
+/// Whether a scan holds its turn now.
+pub fn scan_running() -> bool {
+    matches!(
+        SCAN_LOCK.get_or_init(|| Mutex::new(())).try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    )
+}
+
+/// A turn of its own between scans: while it is held, no scan runs.
+pub struct NoScan {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+impl NoScan {
+    /// Waits for a running scan to finish, so never on the GTK thread.
+    pub fn wait() -> Self {
+        Self {
+            _guard: acquire_scan_lock(SCAN_LOCK.get_or_init(|| Mutex::new(()))),
+        }
     }
 }
 

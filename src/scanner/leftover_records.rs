@@ -150,11 +150,8 @@ fn same_file(
 }
 
 /// Do what [`find`] planned. A record that changed since then is left alone.
-/// Refused while a scan runs: a scan decides about missing photos itself.
-pub fn tidy(connection: &Connection, leftovers: &[Leftover]) -> Result<Tidied> {
-    let _guard = super::no_scan_running().ok_or_else(|| {
-        anyhow::anyhow!("PIC is scanning folders. Try again when the scan is finished")
-    })?;
+/// Not while a scan runs: a scan decides about missing photos itself.
+pub fn tidy(connection: &Connection, leftovers: &[Leftover], _: &super::NoScan) -> Result<Tidied> {
     let mut tidied = Tidied::default();
     // Work first: it needs the copy's record, which removals never touch.
     let (work, plain): (Vec<_>, Vec<_>) = leftovers
@@ -226,6 +223,7 @@ pub fn tidy(connection: &Connection, leftovers: &[Leftover]) -> Result<Tidied> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::NoScan;
     use super::*;
 
     /// Records: (path, size, rating). A path under `/new` exists, under
@@ -277,7 +275,7 @@ mod tests {
         let found = find(&db, exists).unwrap();
         assert_eq!(shown(&db).len(), 7, "looking changes nothing");
         assert_eq!(
-            tidy(&db, &found).unwrap(),
+            tidy(&db, &found, &NoScan::wait()).unwrap(),
             Tidied {
                 removed: 2,
                 work_kept: 1
@@ -324,7 +322,10 @@ mod tests {
         let before = shown(&db);
         let found = find(&db, exists).unwrap();
         assert_eq!(found.len(), 5, "the drive that is away is not missing");
-        assert_eq!(tidy(&db, &found).unwrap(), Tidied::default());
+        assert_eq!(
+            tidy(&db, &found, &NoScan::wait()).unwrap(),
+            Tidied::default()
+        );
         assert_eq!(shown(&db), before);
     }
 
@@ -335,7 +336,10 @@ mod tests {
         assert_eq!(found[0].tidy, Tidy::KeepWork);
         db.execute("UPDATE photos SET rating=2 WHERE path='/new/a.jpg'", [])
             .unwrap();
-        assert_eq!(tidy(&db, &found).unwrap(), Tidied::default());
+        assert_eq!(
+            tidy(&db, &found, &NoScan::wait()).unwrap(),
+            Tidied::default()
+        );
         assert_eq!(shown(&db).len(), 2);
     }
 }

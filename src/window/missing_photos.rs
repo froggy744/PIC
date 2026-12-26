@@ -4,7 +4,7 @@
 //! (`scanner::leftover_records` decides). The library is backed up first; no
 //! photo file is changed.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -12,7 +12,10 @@ use adw::prelude::*;
 use gtk4 as gtk;
 use libadwaita as adw;
 
-use crate::scanner::leftover_records::{self, Leftover, Tidied, Tidy};
+use crate::scanner::{
+    leftover_records::{self, Leftover, Tidied, Tidy},
+    NoScan,
+};
 
 fn explain(photo: &Leftover) -> String {
     let copy = photo.copy_path().unwrap_or_default();
@@ -63,6 +66,16 @@ fn finished(done: Tidied, backup: &Path) -> String {
     )
 }
 
+/// What the window is doing, or the result; the spinner before the text turns
+/// while something runs.
+fn say(heading: &gtk::Label, text: &str, busy: bool) {
+    heading.set_text(text);
+    if let Some(spinner) = heading.prev_sibling().and_downcast::<gtk::Spinner>() {
+        spinner.set_spinning(busy);
+        spinner.set_visible(busy);
+    }
+}
+
 /// Look at the files. Local folders and shares are listed once each.
 fn look(library: &Path) -> anyhow::Result<Vec<Leftover>> {
     let connection = crate::db::open_existing(library)?;
@@ -95,11 +108,17 @@ pub(super) fn present(
     content.set_margin_bottom(18);
     content.set_margin_start(18);
     content.set_margin_end(18);
-    let heading = gtk::Label::new(Some("Checking which photos are missing…"));
+    let state = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let spinner = gtk::Spinner::new();
+    spinner.set_valign(gtk::Align::Center);
+    state.append(&spinner);
+    let heading = gtk::Label::new(None);
     heading.set_xalign(0.0);
     heading.set_wrap(true);
     heading.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    content.append(&heading);
+    state.append(&heading);
+    content.append(&state);
+    say(&heading, "Checking which photos are missing…", true);
     let advice = gtk::Label::new(Some(
         "These files are no longer where this library knows them. Tidy up removes the old records of photos the library also has at a new place. Your photo files are not changed.",
     ));
@@ -215,13 +234,17 @@ pub(super) fn present(
                     };
                     match result {
                         Ok(found) => {
-                            heading.set_text(&note.unwrap_or_else(|| summary(&found)));
+                            say(&heading, &note.unwrap_or_else(|| summary(&found)), false);
                             tidy.set_sensitive(found.iter().any(tidied));
                             photos.replace(found);
                             refill();
                         }
                         Err(error) => {
-                            heading.set_text(&format!("Could not list the photos: {error}"));
+                            say(
+                                &heading,
+                                &format!("Could not list the photos: {error}"),
+                                false,
+                            );
                         }
                     }
                 },
@@ -238,32 +261,63 @@ pub(super) fn present(
                 return;
             };
             tidy_now.set_sensitive(false);
-            heading_now.set_text("Backing up the library, then tidying up…");
-            let (library, chosen) = (library.clone(), photos.borrow().clone());
+            let waited = Cell::new(false);
+            let (library, photos) = (library.clone(), photos.clone());
             let (heading, tidy) = (heading.clone(), tidy.clone());
             let (load, changed) = (load.clone(), changed.clone());
-            crate::background_job::run(
-                move || {
-                    let backup = back_up(&library)?;
-                    let connection = crate::db::open_existing(&library)?;
-                    leftover_records::tidy(&connection, &chosen).map(|done| (done, backup))
-                },
-                move |result| {
-                    // Also when it stopped partway: what was saved stays.
-                    changed();
-                    match result {
-                        Ok((done, backup)) => load(Some(finished(done, &backup))),
-                        Err(error) => {
-                            if let Some(heading) = heading.upgrade() {
-                                heading.set_text(&format!("Could not tidy up: {error}"));
-                            }
-                            if let Some(tidy) = tidy.upgrade() {
-                                tidy.set_sensitive(true);
+            let run = move |waited: bool| {
+                let (library, chosen) = (library.clone(), photos.borrow().clone());
+                let (heading, tidy) = (heading.clone(), tidy.clone());
+                let (load, changed) = (load.clone(), changed.clone());
+                crate::background_job::run(
+                    move || {
+                        let turn = NoScan::wait();
+                        // The scan may have changed what is missing.
+                        let chosen = if waited { look(&library)? } else { chosen };
+                        let backup = back_up(&library)?;
+                        let connection = crate::db::open_existing(&library)?;
+                        leftover_records::tidy(&connection, &chosen, &turn)
+                            .map(|done| (done, backup))
+                    },
+                    move |result| {
+                        // Also when it stopped partway: what was saved stays.
+                        changed();
+                        match result {
+                            Ok((done, backup)) => load(Some(finished(done, &backup))),
+                            Err(error) => {
+                                if let Some(heading) = heading.upgrade() {
+                                    say(&heading, &format!("Could not tidy up: {error}"), false);
+                                }
+                                if let Some(tidy) = tidy.upgrade() {
+                                    tidy.set_sensitive(true);
+                                }
                             }
                         }
-                    }
-                },
-            );
+                    },
+                );
+            };
+            // Closing the window ends the wait.
+            let heading = heading_now.downgrade();
+            let step = move || {
+                let Some(heading) = heading.upgrade() else {
+                    return gtk::glib::ControlFlow::Break;
+                };
+                if crate::scanner::scan_running() {
+                    waited.set(true);
+                    say(
+                        &heading,
+                        "Waiting for the scan to finish. Tidy up then starts by itself; keep this window open.",
+                        true,
+                    );
+                    return gtk::glib::ControlFlow::Continue;
+                }
+                say(&heading, "Backing up the library, then tidying up…", true);
+                run(waited.get());
+                gtk::glib::ControlFlow::Break
+            };
+            if step().is_continue() {
+                gtk::glib::timeout_add_local(std::time::Duration::from_millis(300), step);
+            }
         })
     };
     {
@@ -298,7 +352,6 @@ pub(super) fn present(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
     use std::time::{Duration, Instant};
 
     fn widgets(root: &gtk::Widget) -> Vec<gtk::Widget> {
@@ -383,7 +436,12 @@ mod tests {
         click("Tidy up…");
         wait_for("Tidy up 1 old records?");
         assert!(!library.with_extension("backup").exists());
+        // A scan runs: no backup yet, and it goes on by itself afterwards.
+        let scan = NoScan::wait();
         click("Tidy up");
+        wait_for("Waiting for the scan to finish.");
+        assert!(!library.with_extension("backup").exists());
+        drop(scan);
         wait_for("Done: 0 old records removed, 1 moved to the new place with your work.");
         assert_eq!(changes.get(), 1);
         assert!(library.with_extension("backup").exists());

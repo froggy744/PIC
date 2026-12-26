@@ -17,7 +17,7 @@ All facts below were verified from `Cargo.toml`, `build.rs`, `.cargo/config.toml
 ## Commands
 
 - Compile check: `cargo check` (CI uses `cargo check --locked`).
-- Full test suite: `cargo test --locked -- --test-threads=1`. `--test-threads=1` is **mandatory**: the ~1,900 inline unit tests (about 360 of them `#[ignore]`d) share GTK/GLib globals.
+- Full test suite: `cargo test --locked -- --test-threads=1`. `--test-threads=1` is **mandatory**: the inline unit tests share GTK/GLib globals.
 - Single module: `cargo test --locked edit::render::tests -- --test-threads=1`.
 - Single test: `cargo test --locked -- --test-threads=1 <exact_test_name>`.
 - Format check: `cargo fmt --all -- --check` (17 older files differ; known). Never run `cargo fmt` without `--check`: it rewrites those too. Format only your own files: `rustfmt --edition 2021 --config skip_children=true <files>`.
@@ -41,7 +41,8 @@ Opt-in environment variables read at runtime. Never remove them. `PICASA_TRACE` 
 
 ## Architecture
 
-- Single entrypoint `src/main.rs` (~350 lines) declaring every module; feature areas are directories: `edit/`, `develop/`, `grid/`, `lightbox/`, `thumbnail/`, `db/`, `collage/`, `window/`, `scanner/`, `screensaver/`, `sidebar/`, `css/`, `settings/`, `source/`, `albums/`, `library_home/`, `platform/`.
+- Single entrypoint `src/main.rs` declaring every module; feature areas are directories under `src/`, mapped in `AUDIT-INDEX.md`.
+- **Decision and adapter pairs:** in `src/window/`, `x.rs` is a pure module that decides (table tests, no GTK) and `x_widgets.rs` is its one GTK adapter, the only writer of those widgets. Put a new rule in the pure module.
 - Module layout is mixed and **intentional**: `db`, `grid`, `lightbox`, `thumbnail` use `<name>.rs` + sibling `<name>/` directory; `edit` and `collage` use `<name>/mod.rs`. Match the style you are already in; never convert one style to the other.
 - **`edit::render::render_decoded` (`src/edit/render.rs`; `apply_recipe` is its short form for tests) is the single rendering chokepoint.** Thumbnails, lightbox, main viewer, export, print, collage, and filter preview tiles all flow through it, so an edit appears identically everywhere. The editor's live preview deliberately skips the overlay step and draws on a canvas layer. Add rendering here, not in a caller.
 - **`db::album_membership` (`src/db/albums.rs`) is the single album membership predicate.** Manual albums read `album_photos`; Smart Albums (`albums.rules` JSON, `filters::AlbumRules`) reuse the metadata filter predicate. Every album photo or count query goes through it. Smart Albums are read-only photo sources: list destinations with `db::manual_albums`. See `docs/metadata-filters.md`.
@@ -72,14 +73,19 @@ Opt-in environment variables read at runtime. Never remove them. `PICASA_TRACE` 
 - Never claim visual parity, export fidelity, or GPU correctness from a successful compile or GUI launch alone — use the smallest targeted test that verifies the behaviour.
 - Report concisely: what changed, how it was verified, and the state of the branch/uncommitted changes. Then stop.
 
-## Codebase Index
+## Finding code and docs
 
-Before investigating or changing a feature, consult
-`AUDIT-INDEX.md` to identify its implementation,
-dependencies and relevant tests.
+Before investigating or changing a feature, look it up in `AUDIT-INDEX.md` (short: one row per feature, with the file to start in). Then read that area's map in `docs/index/` for the neighbouring files, rules and tests. To find a word in all of them: `grep -rn "<word>" AUDIT-INDEX.md docs/index`. The source wins over the index. A change that adds, renames or deletes a `src/` file updates its row in the same change.
 
-Treat the index as a navigation guide, not as the
-source of truth. Verify against current source code.
+| I need... | Read |
+|---|---|
+| Where a feature lives | `AUDIT-INDEX.md` |
+| What a domain term means | `GLOSSARY.md` |
+| Which check to run, CI filters, traps | `docs/index/checks.md` |
+| Open bugs, parked and proposed refactors, known test failures, release steps | `docs/architecture/STATUS.md` |
+| Why something was built this way | `docs/architecture/STATUS-completed.md`: over 2,000 lines, so `grep -n` the candidate number or topic and read only that section |
+| Trace variables | `docs/development/TRACING.md` |
+| Themes and CSS | `docs/THEMES.md` |
+| GUI and display tests | `scripts/README-gui-tests.md` |
 
-Architecture refactors (deepening candidates) and the open review bugs: `docs/architecture/STATUS.md` is the status tracker. Finished candidates and their write-ups are archived in `docs/architecture/STATUS-completed.md` (over 2,000 lines): never read it whole; `grep -n` for the candidate number or topic and read only that section. Read it before proposing or continuing a candidate or fixing a listed bug, and update it when a candidate starts or merges or a bug is fixed.
-
+Read `STATUS.md` before proposing or continuing a candidate (a refactor that deepens a module) or fixing a listed bug, and update it when a candidate starts or merges or a bug is fixed.

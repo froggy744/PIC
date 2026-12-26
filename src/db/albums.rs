@@ -705,20 +705,22 @@ fn ensure_user_album(connection: &Connection, album_id: i64) -> Result<()> {
 }
 
 pub fn delete_album(connection: &Connection, album_id: i64) -> Result<()> {
-    ensure_user_album(connection, album_id)?;
-    connection.execute("DELETE FROM albums WHERE id = ?1", [album_id])?;
+    delete_albums(connection, &[album_id])?;
     Ok(())
 }
 
 /// Delete several albums in one transaction: all or none. PIC's own albums
-/// refuse, as with [`delete_album`]. Photos are never touched.
+/// refuse, as with [`delete_album`]. Photos are never touched. The rule that
+/// made an album remembers it was deleted, and goes with its last album.
 pub fn delete_albums(connection: &Connection, album_ids: &[i64]) -> Result<usize> {
     let transaction = write(connection)?;
     let mut deleted = 0;
     for album_id in album_ids {
         ensure_user_album(&transaction, *album_id)?;
+        remember_deleted(&transaction, *album_id)?;
         deleted += transaction.execute("DELETE FROM albums WHERE id = ?1", [album_id])?;
     }
+    drop_empty_album_sets(&transaction)?;
     transaction.commit()?;
     Ok(deleted)
 }

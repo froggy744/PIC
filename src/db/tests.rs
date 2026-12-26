@@ -2062,6 +2062,70 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_album_of_a_rule_stays_deleted_until_chosen_again() {
+        use filters::Field;
+        for remembered in [true, false] {
+            let c = Connection::open_in_memory().unwrap();
+            c.execute_batch(SCHEMA).unwrap();
+            c.execute_batch(
+                "INSERT INTO photos(path,taken_at) VALUES
+                    ('1','2018-11-24 18-00-00'),('2','2018-12-01 09-00-00'),
+                    ('3','2019-11-01 09-00-00'),('4','2019-12-01 09-00-00')",
+            )
+            .unwrap();
+            let rule = |name: &str, months: &[&str]| {
+                let mut rules = filters::AlbumRules::default();
+                for (field, values) in
+                    [(Field::YearAlbums, &["2018", "2019"][..]), (Field::MonthAlbums, months)]
+                {
+                    let chosen = rules.categories.entry(field).or_default();
+                    chosen.values = values.iter().map(|value| value.to_string()).collect();
+                }
+                AlbumSet { name: name.into(), rules, names: TimeBlockNames::Time }
+            };
+            let named = || -> Vec<String> {
+                let all = album_list(&c, None).unwrap().into_iter();
+                all.map(|album| album.name).collect()
+            };
+            let sets = || -> i64 {
+                c.query_row("SELECT COUNT(*) FROM album_sets", [], |row| row.get(0)).unwrap()
+            };
+            let made = rule("Cal", &["11", "12"]);
+            let plan = plan_albums(&c, &made.name, &made.rules, made.names).unwrap();
+            create_planned_albums(&c, &made, &plan.unwrap()).unwrap();
+            if !remembered {
+                // As made before PIC kept sets.
+                c.execute_batch("UPDATE albums SET set_id=NULL; DELETE FROM album_sets").unwrap();
+            }
+            let last = album_list(&c, None).unwrap().pop().unwrap();
+            assert_eq!(last.name, "Cal 2019-12 December");
+            delete_album(&c, last.id).unwrap();
+
+            // Edited twice, only the name: the other December is still
+            // chosen, but the deleted album is not made again.
+            let id = album_list(&c, None).unwrap()[0].id;
+            for name in ["Diary", "Days"] {
+                let saved = saved_album_set(&c, id).unwrap().unwrap();
+                change_album_set(&c, &saved, &rule(name, &["11", "12"])).unwrap();
+                let left = ["2018-11 November", "2018-12 December", "2019-11 November"];
+                assert_eq!(named(), left.map(|date| format!("{name} {date}")));
+            }
+            // No longer chosen, then chosen again: it has its album again.
+            for (months, albums) in [(&["11"][..], 2), (&["11", "12"][..], 4)] {
+                let saved = saved_album_set(&c, id).unwrap().unwrap();
+                change_album_set(&c, &saved, &rule("Days", months)).unwrap();
+                assert_eq!(named().len(), albums);
+            }
+            // The rule goes with its last album.
+            let all: Vec<_> = album_list(&c, None).unwrap().iter().map(|album| album.id).collect();
+            delete_albums(&c, &all[1..]).unwrap();
+            assert_eq!(sets(), 1);
+            delete_album(&c, all[0]).unwrap();
+            assert_eq!(sets(), 0);
+        }
+    }
+
+    #[test]
     fn delete_albums_removes_several_but_never_photos_or_pic_albums() {
         let connection = smart_album_catalog();
         let manual = create_album(&connection, "Kept photos").unwrap();

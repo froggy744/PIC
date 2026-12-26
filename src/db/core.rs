@@ -393,6 +393,18 @@ fn migrate_album_schema(connection: &Connection) -> Result<()> {
     if !columns.iter().any(|column| column == "set_id") {
         connection.execute("ALTER TABLE albums ADD COLUMN set_id INTEGER", [])?;
     }
+    // Which of a rule's albums were deleted, so editing it leaves them away.
+    let sets_without_deleted: bool = connection.query_row(
+        "SELECT COUNT(*) > 0 AND SUM(name = 'deleted') = 0 FROM pragma_table_info('album_sets')",
+        [],
+        |row| Ok(row.get::<_, Option<bool>>(0)?.unwrap_or(false)),
+    )?;
+    if sets_without_deleted {
+        connection.execute(
+            "ALTER TABLE album_sets ADD COLUMN deleted TEXT NOT NULL DEFAULT '[]'",
+            [],
+        )?;
+    }
 
     let foreign_key_count: i64 = connection.query_row(
         "SELECT COUNT(*) FROM pragma_foreign_key_list('album_photos')",

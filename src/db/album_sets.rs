@@ -18,6 +18,8 @@ pub struct SavedAlbumSet {
     id: Option<i64>,
     pub set: AlbumSet,
     pub albums: Vec<Album>,
+    /// Albums deleted since, as the conditions that told them apart.
+    deleted: Vec<filters::AlbumRules>,
 }
 
 /// An album of a set as an edited rule leaves it. Its id and cover stay.
@@ -35,6 +37,9 @@ pub struct AlbumSetChange {
     pub add: Vec<PlannedAlbum>,
     /// Albums whose year, month or time block is no longer chosen.
     pub remove: Vec<(i64, String)>,
+    /// Albums deleted by hand whose year, month or block is still chosen:
+    /// they are not made again.
+    deleted: Vec<filters::AlbumRules>,
 }
 
 /// Albums one creation made are stored within a moment of each other.
@@ -55,6 +60,67 @@ fn telling_fields(rules: &filters::AlbumRules) -> Vec<filters::Field> {
         fields.extend([Field::CaptureDate, Field::CaptureTime]);
     }
     fields
+}
+
+/// The part of `album`'s rules that tells it apart from its set's others.
+fn told_part(fields: &[filters::Field], album: &filters::AlbumRules) -> filters::AlbumRules {
+    let mut part = filters::AlbumRules::default();
+    for field in fields {
+        if let Some(selection) = album.categories.get(field) {
+            part.categories.insert(*field, selection.clone());
+        }
+    }
+    part
+}
+
+/// Before an album is deleted: its set, if any, remembers it.
+fn remember_deleted(connection: &Connection, album_id: i64) -> Result<()> {
+    let found = connection
+        .query_row(
+            "SELECT s.id,s.rules,s.deleted,a.rules FROM albums a
+             JOIN album_sets s ON s.id=a.set_id WHERE a.id=?1 AND a.rules IS NOT NULL",
+            [album_id],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((set, rules, deleted, album)) = found else {
+        return Ok(());
+    };
+    // Unreadable rules must not keep an album from being deleted.
+    let (Ok(rules), Ok(album)) = (
+        filters::AlbumRules::parse(&rules),
+        filters::AlbumRules::parse(&album),
+    ) else {
+        return Ok(());
+    };
+    let mut deleted = deleted_albums(&deleted);
+    deleted.push(told_part(&telling_fields(&rules), &album));
+    connection.execute(
+        "UPDATE album_sets SET deleted=?2 WHERE id=?1",
+        params![set, serde_json::to_string(&deleted)?],
+    )?;
+    Ok(())
+}
+
+fn deleted_albums(json: &str) -> Vec<filters::AlbumRules> {
+    serde_json::from_str(json).unwrap_or_default()
+}
+
+/// A rule goes with its last album.
+fn drop_empty_album_sets(connection: &Connection) -> Result<()> {
+    connection.execute(
+        "DELETE FROM album_sets
+         WHERE id NOT IN (SELECT set_id FROM albums WHERE set_id IS NOT NULL)",
+        [],
+    )?;
+    Ok(())
 }
 
 /// The one value an album's rules choose for `field`.
@@ -149,15 +215,16 @@ pub fn saved_album_set(connection: &Connection, album_id: i64) -> Result<Option<
     let Some(id) = set_id else {
         return recognised_set(connection, album_id);
     };
-    let Some((name, rules, names)) = connection
+    let Some((name, rules, names, deleted)) = connection
         .query_row(
-            "SELECT name,rules,names FROM album_sets WHERE id=?1",
+            "SELECT name,rules,names,deleted FROM album_sets WHERE id=?1",
             [id],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, usize>(2)?,
+                    row.get::<_, String>(3)?,
                 ))
             },
         )
@@ -202,6 +269,7 @@ pub fn saved_album_set(connection: &Connection, album_id: i64) -> Result<Option<
         id: Some(id),
         set: AlbumSet { name, rules, names },
         albums,
+        deleted: deleted_albums(&deleted),
     }))
 }
 
@@ -287,6 +355,7 @@ fn recognised_set(connection: &Connection, album_id: i64) -> Result<Option<Saved
                 .into_iter()
                 .map(|(album, _)| album.clone())
                 .collect(),
+            deleted: Vec::new(),
         }));
     }
     Ok(None)
@@ -294,7 +363,8 @@ fn recognised_set(connection: &Connection, album_id: i64) -> Result<Option<Saved
 
 /// What changing `saved`'s rule to `new` does. An album stays while its year,
 /// month or block is still chosen, even without matching photos. An album
-/// renamed by hand keeps its name.
+/// renamed by hand keeps its name, and one deleted by hand is made again only
+/// when it is newly chosen.
 pub fn plan_album_set_change(
     connection: &Connection,
     saved: &SavedAlbumSet,
@@ -320,6 +390,7 @@ pub fn plan_album_set_change(
         keep: Vec::new(),
         add: Vec::new(),
         remove: Vec::new(),
+        deleted: Vec::new(),
     };
     for album in &saved.albums {
         let own = album_own_rules(album);
@@ -348,6 +419,22 @@ pub fn plan_album_set_change(
             id: album.id,
             name: if by_hand { album.name.clone() } else { name },
             rules,
+        });
+    }
+    if fields == telling_fields(&saved.set.rules) {
+        let chosen_before = |album: &_| still_chosen(&saved.set.rules, album);
+        change.deleted = saved.deleted.clone();
+        change
+            .deleted
+            .retain(|album| chosen_before(album) && still_chosen(&new.rules, album));
+        planned.retain(|plan| {
+            let part = told_part(&fields, &plan.rules);
+            // A recognised set kept no list: what it chooses but does not
+            // have was deleted.
+            if saved.id.is_none() && chosen_before(&part) && !change.deleted.contains(&part) {
+                change.deleted.push(part.clone());
+            }
+            !change.deleted.contains(&part)
         });
     }
     change.add = planned;
@@ -389,7 +476,7 @@ pub fn change_album_set(
     let set_id = if telling_fields(&new.rules).is_empty() {
         None
     } else {
-        Some(store_album_set(&transaction, saved.id, new)?)
+        Some(store_album_set(&transaction, saved.id, new, &change.deleted)?)
     };
     for (id, _) in &change.remove {
         transaction.execute("DELETE FROM albums WHERE id=?1", [id])?;
@@ -411,18 +498,31 @@ pub fn change_album_set(
             params![made.id, set_id],
         )?;
     }
+    drop_empty_album_sets(&transaction)?;
     transaction.commit()?;
     Ok(())
 }
 
-fn store_album_set(connection: &Connection, id: Option<i64>, set: &AlbumSet) -> Result<i64> {
+fn store_album_set(
+    connection: &Connection,
+    id: Option<i64>,
+    set: &AlbumSet,
+    deleted: &[filters::AlbumRules],
+) -> Result<i64> {
     let names = TimeBlockNames::ALL
         .iter()
         .position(|names| *names == set.names);
     connection.execute(
-        "INSERT INTO album_sets(id,name,rules,names) VALUES (?1,?2,?3,?4)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name,rules=excluded.rules,names=excluded.names",
-        params![id, set.name.trim(), set.rules.to_json()?, names.unwrap_or(0) as i64],
+        "INSERT INTO album_sets(id,name,rules,names,deleted) VALUES (?1,?2,?3,?4,?5)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name,rules=excluded.rules,
+            names=excluded.names,deleted=excluded.deleted",
+        params![
+            id,
+            set.name.trim(),
+            set.rules.to_json()?,
+            names.unwrap_or(0) as i64,
+            serde_json::to_string(deleted)?
+        ],
     )?;
     Ok(id.unwrap_or_else(|| connection.last_insert_rowid()))
 }
@@ -471,14 +571,23 @@ pub fn create_planned_albums(
     }
     let transaction = write(connection)?;
     let mut made = Vec::new();
+    let fields = telling_fields(&set.rules);
+    let mut deleted = earlier.as_ref().map_or_else(Vec::new, |set| set.deleted.clone());
     for album in albums {
         if check_new_album_name(&transaction, &album.name).is_err() {
             continue;
         }
         made.push(create_smart_album(&transaction, &album.name, &album.rules)?.id);
+        let part = told_part(&fields, &album.rules);
+        deleted.retain(|gone| *gone != part);
     }
     if !made.is_empty() {
-        let id = store_album_set(&transaction, earlier.as_ref().and_then(|set| set.id), &set)?;
+        let id = store_album_set(
+            &transaction,
+            earlier.as_ref().and_then(|set| set.id),
+            &set,
+            &deleted,
+        )?;
         let members = earlier
             .iter()
             .flat_map(|set| &set.albums)

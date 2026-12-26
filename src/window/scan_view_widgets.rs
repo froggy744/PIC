@@ -18,8 +18,8 @@ use super::scan_job::{RefreshStart, ScanJob};
 use super::scan_view::{ScanEffect, ScanTrace, ScanView, ScanViewFacts};
 use super::{
     browse_scope, photo_changed, refresh_grid, refresh_grid_preserving_folder_viewport,
-    refresh_smart_album_counts, restore_section_layout, run_ui_guarded, PhotoActionContext,
-    PhotoChange, RefreshPrepareEvent, ScanUiEvent,
+    refresh_smart_album_counts, run_ui_guarded, PhotoActionContext, PhotoChange,
+    RefreshPrepareEvent, ScanUiEvent,
 };
 use crate::operation_outcome::FileOutcome;
 use crate::{db, grid, sidebar};
@@ -563,13 +563,7 @@ impl ScanTimer {
                 ScanEffect::RecountSmartAlbums => refresh_smart_album_counts(context),
                 ScanEffect::RefreshAvailability => (parts.availability_refresh)(),
                 ScanEffect::ShowAllPhotos => {
-                    context.filter.set(sidebar::SidebarFilter::All);
-                    restore_section_layout(
-                        &context.connection.borrow(),
-                        &parts.gallery,
-                        &context.info,
-                        sidebar::SidebarFilter::All,
-                    );
+                    (context.show_all_photos)();
                 }
                 ScanEffect::RefreshGrid => refresh_grid(
                     &context.connection,

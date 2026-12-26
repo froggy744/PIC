@@ -23,17 +23,6 @@ fn albums_edited(context: &PhotoActionContext) {
     context.albums.changed(AlbumChange::Edited);
 }
 
-/// A folder was removed: the sidebar's folders and counts, then the album
-/// surfaces (album photos may have gone with it).
-fn refresh_sidebar_after_folder_change(context: &PhotoActionContext) {
-    let folders = db::folders(&context.connection.borrow()).unwrap_or_default();
-    let counts = db::sidebar_counts(&context.connection.borrow()).unwrap_or_default();
-    if let Some(sidebar) = context.sidebar.borrow().as_ref() {
-        sidebar::refresh(sidebar, &folders, counts, context.on_unavailable.clone());
-    }
-    albums_edited(context);
-}
-
 /// The InfoBar's Add to Album list, built each time it opens, so it lists
 /// the open library's manual albums as they are now (like the photo menu
 /// and Properties); no album change has to rebuild it.
@@ -452,7 +441,7 @@ fn show_delete_album_confirmation(parent: gtk::Widget, album_id: i64, context: P
             );
             return;
         }
-        albums_deleted(&context, &[album_id]);
+        albums_deleted(&context);
     });
     dialog.present(Some(&parent));
 }
@@ -463,26 +452,14 @@ fn show_delete_albums(parent: &gtk::Widget, context: PhotoActionContext) {
     crate::albums_view::present_delete_albums(
         parent,
         connection,
-        Rc::new(move |album_ids| albums_deleted(&context, album_ids)),
+        Rc::new(move |_| albums_deleted(&context)),
     );
 }
 
 /// After albums were deleted: leave an open one for All Photos, then
 /// refresh the album lists.
-fn albums_deleted(context: &PhotoActionContext, album_ids: &[i64]) {
-    if album_ids
-        .iter()
-        .any(|id| context.filter.get() == sidebar::SidebarFilter::Album(*id))
-    {
-        context.filter.set(sidebar::SidebarFilter::All);
-        if let Some(gallery) = context.gallery.borrow().upgrade() {
-            restore_section_layout(
-                &context.connection.borrow(),
-                &gallery,
-                &context.info,
-                sidebar::SidebarFilter::All,
-            );
-        }
+fn albums_deleted(context: &PhotoActionContext) {
+    if library_change_widgets::leave_gone_destination(context) {
         refresh_photo_actions_grid(context);
     }
     albums_edited(context);
@@ -525,32 +502,7 @@ fn show_remove_folder_confirmation(
             return;
         }
 
-        let current_filter = context.filter.get();
-        let current_folder_removed = match current_filter {
-            sidebar::SidebarFilter::Folder(current_id) => {
-                !db::folder_exists(&context.connection.borrow(), current_id).unwrap_or(true)
-            }
-            _ => false,
-        };
-        if current_folder_removed {
-            context.filter.set(sidebar::SidebarFilter::All);
-            if let Some(gallery) = context.gallery.borrow().upgrade() {
-                restore_section_layout(
-                    &context.connection.borrow(),
-                    &gallery,
-                    &context.info,
-                    sidebar::SidebarFilter::All,
-                );
-            }
-            if let Some(sidebar) = context.sidebar.borrow().as_ref() {
-                sidebar::set_active_filter(sidebar, sidebar::SidebarFilter::All);
-            }
-        }
-
-        refresh_sidebar_after_folder_change(&context);
-        if context.filter.get() != sidebar::SidebarFilter::Albums {
-            refresh_photo_actions_grid(&context);
-        }
+        library_changed(&context, LibraryChange::FolderRemoved);
     });
     dialog.present(Some(&parent));
 }

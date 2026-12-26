@@ -318,6 +318,7 @@ pub(super) struct SwitchProbe {
     pub(super) open_edit: Rc<dyn Fn(i64)>,
     pub(super) edit_editor: Rc<std::cell::RefCell<Option<crate::edit::EditEditor>>>,
     pub(super) main_stack: gtk4::Stack,
+    pub(super) context: super::PhotoActionContext,
 }
 
 /// The real window switching A → B → A. Each library differs in the three
@@ -726,6 +727,127 @@ mod switch_tests {
         }
         if page() == "edit" {
             wrong.push("B's editor opened over A".to_owned());
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        window.close();
+    }
+
+    /// What is shown follows the library: the Sort menu after a switch, the
+    /// Albums page after a rating filter, and every surface after the library
+    /// is cleared under an open folder. Needs the same private directories as
+    /// the tests above.
+    #[test]
+    #[ignore = "requires a GTK display and private XDG directories; see the module comment"]
+    fn a_library_switch_or_clear_reaches_every_surface() {
+        use crate::sidebar::SidebarFilter;
+        let data = private_directory("XDG_DATA_HOME");
+        private_directory("XDG_CACHE_HOME");
+        adw::init().unwrap();
+        let app = adw::Application::builder()
+            .application_id("io.pic.LibraryChangeTest")
+            .build();
+        app.register(None::<&gio::Cancellable>).unwrap();
+
+        let root = data.join(format!("library-change-{}", std::process::id()));
+        let a = db::create_library(&root.join("a.db"), "A", "").unwrap();
+        let b = db::create_library(&root.join("b.db"), "B", "").unwrap();
+        let connection_a = db::open(&a.path).unwrap();
+        add_photos(&connection_a, &root.join("photos-a"));
+        db::set_setting(&connection_a, SORT_FIELD_SETTING_KEY, "date-taken").unwrap();
+        db::set_setting(&connection_a, GROUP_MODE_SETTING_KEY, "month").unwrap();
+        {
+            let connection = db::open(&b.path).unwrap();
+            add_photos(&connection, &root.join("photos-b"));
+            db::set_setting(&connection, SORT_FIELD_SETTING_KEY, "name").unwrap();
+            let album = db::create_album(&connection, "Trip").unwrap().id;
+            db::add_photos_to_album(&connection, album, &[1, 2]).unwrap();
+        }
+        db::select_library(&a.id).unwrap();
+        let window = super::super::build(&app, connection_a);
+        window.present();
+        settle();
+        let window_widget = window.clone().upcast::<gtk4::Widget>();
+        let probe = unsafe { window.data::<SwitchProbe>(SWITCH_PROBE).unwrap().as_ref() };
+        let radios = |text: &str| -> Vec<gtk4::CheckButton> {
+            widgets(&window_widget)
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk4::CheckButton>().ok())
+                .filter(|radio| radio.label().is_some_and(|label| label == text))
+                .collect()
+        };
+        let ticked = |text: &str| radios(text).iter().any(|radio| radio.is_active());
+        assert!(ticked("Date taken") && ticked("Month"), "startup");
+
+        let mut wrong = Vec::new();
+        (probe.switch)(&b.id).unwrap();
+        settle();
+        if !ticked("Name") || !ticked("None") {
+            wrong.push("143: the Sort menu still shows A's choices");
+        }
+
+        let enter = |filter| {
+            let connection = probe.context.connection.borrow();
+            super::super::record_session(&*connection, super::super::SessionChange::View(filter))
+                .unwrap();
+            drop(connection);
+            probe.filter.set(filter);
+        };
+        // The Albums page counts what the rating filter lets through.
+        let card_count = |count: &str| {
+            widgets(&window_widget).iter().any(|widget| {
+                widget.has_css_class("album-photo-count")
+                    && widget
+                        .downcast_ref::<gtk4::Label>()
+                        .is_some_and(|label| label.label().starts_with(count))
+            })
+        };
+        enter(SidebarFilter::Albums);
+        probe
+            .context
+            .albums
+            .changed(super::super::AlbumChange::Shown);
+        settle();
+        assert!(card_count("2"), "the album starts with its two photos");
+        // No test photo has a rating.
+        radios("★★★★★ 5")
+            .first()
+            .expect("the rating filter")
+            .set_active(true);
+        settle();
+        if card_count("2") {
+            wrong.push("145: the Albums page ignores the rating filter");
+        }
+
+        // Clear all, with a folder open.
+        enter(SidebarFilter::Folder(1));
+        db::clear_all(&probe.context.connection.borrow()).unwrap();
+        super::super::library_changed(&probe.context, super::super::LibraryChange::Cleared);
+        settle();
+        if probe.filter.get() != SidebarFilter::All {
+            wrong.push("142: the removed folder is still the open destination");
+        }
+        let saved: i64 = probe
+            .context
+            .connection
+            .borrow()
+            .query_row(
+                "SELECT count(*) FROM settings WHERE value = 'folder:1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        if saved > 0 {
+            wrong.push("142: the removed folder is still the saved view");
+        }
+        if !probe.gallery.photo_objects().is_empty() {
+            wrong.push("144: the gallery still shows cleared photos");
+        }
+        let row = widgets(&window_widget)
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk4::ListBoxRow>().ok())
+            .any(|row| has_label(row.upcast_ref(), "Trip"));
+        if row {
+            wrong.push("144: the sidebar still lists a cleared album");
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
         window.close();

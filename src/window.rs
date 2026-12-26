@@ -70,12 +70,16 @@ mod scan_view;
 mod scan_view_widgets;
 use album_list::AlbumChange;
 use album_list_widgets::AlbumList;
+use library_change::LibraryChange;
+use library_change_widgets::library_changed;
 use photo_change_widgets::{photo_changed, recount_library, PhotoChange};
 use photo_list::{photo_list, photo_list_has_photos, PhotoList, PhotoListRequest};
 mod folder_watch;
 mod folder_watch_gio;
 mod front_mirrors;
 mod front_surface;
+mod library_change;
+mod library_change_widgets;
 mod library_opening;
 use library_opening::{LibraryCatalogue, OpenedLibrary};
 mod library_settings;
@@ -335,6 +339,10 @@ struct PhotoActionContext {
     /// The one owner of the album surfaces (sidebar rows, Albums home).
     albums: Rc<AlbumList>,
     navigate_to_folder: Rc<dyn Fn(i64, i64)>,
+    /// Make All Photos the open destination, with all that follows it
+    /// (`enter_destination`) and its grouping. The gallery is not read again.
+    show_all_photos: Rc<dyn Fn()>,
+    rebuild_folder_watches: Rc<dyn Fn()>,
     open_collage: Rc<dyn Fn(Vec<i64>)>,
     open_edit: Rc<dyn Fn(i64)>,
     /// Show the photos similar to this one in the gallery (`crate::similar`).
@@ -380,6 +388,8 @@ impl PhotoActionContext {
                 NavigationFilter::new(sidebar::SidebarFilter::All),
             ),
             navigate_to_folder: Rc::new(|_, _| {}),
+            show_all_photos: Rc::new(|| {}),
+            rebuild_folder_watches: Rc::new(|| {}),
             open_collage: Rc::new(|_| {}),
             open_edit: Rc::new(|_| {}),
             find_similar: Rc::new(|_| {}),

@@ -1138,31 +1138,6 @@ pub fn refresh(
     }
 }
 
-pub fn refresh_library_counts(
-    scrolled: &gtk::ScrolledWindow,
-    counts: SidebarCounts,
-    on_unavailable: &Rc<dyn Fn()>,
-) {
-    let Some(library_list) = stored_widget::<gtk::ListBox>(scrolled, LIBRARY_LIST_KEY) else {
-        return;
-    };
-
-    replace_rows(scrolled, || {
-        clear_list(&library_list);
-        populate_library(
-            &library_list,
-            counts,
-            on_unavailable,
-            &stored_history_clear_callback(scrolled),
-            scrolled,
-        );
-        apply_library_visibility(scrolled, sidebar_visibility(scrolled));
-        if let Some(SidebarFilter::Rating(_)) = current_filter(scrolled) {
-            set_rating_expanded(scrolled, true);
-        }
-    });
-}
-
 /// Update library counters without replacing sidebar rows. Scan
 /// progress calls this frequently, so preserving row identity avoids repeated
 /// layout, selection changes, and signal reconnection on the GTK thread.

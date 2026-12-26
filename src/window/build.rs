@@ -459,6 +459,29 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             }
         })
     };
+    let show_all_photos: Rc<dyn Fn()> = {
+        let enter = enter_destination_slot.clone();
+        let gallery = gallery_for_actions.clone();
+        let search = search_text.clone();
+        let sort = sort.clone();
+        let group_mode = group_mode.clone();
+        Rc::new(move || {
+            // Copied: entering a destination may run anything.
+            let enter = enter.borrow().clone();
+            if let Some(enter) = enter {
+                enter(sidebar::SidebarFilter::All);
+            }
+            if let Some(gallery) = gallery.borrow().upgrade() {
+                apply_gallery_grouping(
+                    &gallery,
+                    sidebar::SidebarFilter::All,
+                    sort.get(),
+                    group_mode.get(),
+                    search.borrow().is_empty(),
+                );
+            }
+        })
+    };
     let action_context = PhotoActionContext {
         connection: connection.clone(),
         gallery: gallery_for_actions.clone(),
@@ -473,6 +496,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         sidebar: sidebar_for_unavailable.clone(),
         on_unavailable: availability_refresh.clone(),
         navigate_to_folder: navigate_to_folder.clone(),
+        show_all_photos,
+        rebuild_folder_watches: rebuild_folder_watches.clone(),
         open_collage: open_collage.clone(),
         open_edit: open_edit.clone(),
         find_similar,
@@ -884,11 +909,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let settings_maintenance = crate::settings::LibraryMaintenance {
         clear_database: {
             let connection = connection.clone();
-            let gallery = gallery.clone();
-            let filter = filter.clone();
-            let search = search_text.clone();
-            let sort = sort.clone();
-            let availability_refresh = availability_refresh.clone();
+            let context = action_context.clone();
             let cancel_scans = maintenance_cancel_scans.clone();
             Rc::new(move || {
                 let traced = std::env::var_os("PIC_LIBRARY_MAINTENANCE_TRACE").is_some();
@@ -907,25 +928,13 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     }
                 }
                 result?;
-                refresh_grid(
-                    &connection,
-                    filter.get(),
-                    &search.borrow(),
-                    sort.get(),
-                    &gallery,
-                );
-                availability_refresh();
+                library_changed(&context, LibraryChange::PhotosCleared);
                 Ok(())
             })
         },
         clear_all: {
             let connection = connection.clone();
-            let gallery = gallery.clone();
-            let filter = filter.clone();
-            let search = search_text.clone();
-            let sort = sort.clone();
-            let availability_refresh = availability_refresh.clone();
-            let rebuild_folder_watches = rebuild_folder_watches.clone();
+            let context = action_context.clone();
             let cancel_scans = maintenance_cancel_scans.clone();
             Rc::new(move || {
                 let traced = std::env::var_os("PIC_LIBRARY_MAINTENANCE_TRACE").is_some();
@@ -939,15 +948,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 if traced {
                     eprintln!("PIC_LIBRARY_MAINTENANCE action=clear_all phase=database_delete_complete");
                 }
-                refresh_grid(
-                    &connection,
-                    filter.get(),
-                    &search.borrow(),
-                    sort.get(),
-                    &gallery,
-                );
-                availability_refresh();
-                rebuild_folder_watches();
+                library_changed(&context, LibraryChange::Cleared);
                 Ok(())
             })
         },
@@ -989,11 +990,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let settings_surface = window.clone();
     let settings_gallery_for_thumbs = gallery.clone();
     let settings_connection = connection.clone();
-    let settings_gallery = gallery.clone();
-    let settings_filter = filter.clone();
-    let settings_search = search_text.clone();
-    let settings_sort = sort.clone();
-    let settings_lightbox = lightbox.clone();
+    let settings_context = action_context.clone();
+    let settings_zoom_gallery = gallery.clone();
     let settings_sidebar = sidebar_for_unavailable.clone();
     let settings_on_unavailable = availability_refresh.clone();
     let settings_album_list = album_list.clone();
@@ -1002,14 +1000,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let settings_switch_library_slot = switch_library_slot.clone();
     let settings_clear_saved_views = clear_saved_views.clone();
     let present_settings: Rc<dyn Fn(Option<&'static str>)> = Rc::new(move |initial_page| {
-        let connection = settings_connection.clone();
-        let gallery = settings_gallery.clone();
-        let filter = settings_filter.clone();
-        let search = settings_search.clone();
-        let sort = settings_sort.clone();
-        let lightbox = settings_lightbox.clone();
-        let sidebar = settings_sidebar.clone();
-        let on_unavailable = settings_on_unavailable.clone();
+        let formats_context = settings_context.clone();
         let theme_album_list = settings_album_list.clone();
         let watch_connection = settings_connection.clone();
         let watch_sidebar = settings_sidebar.clone();
@@ -1027,24 +1018,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         settings_window.present(
             &settings_parent,
             settings_connection.clone(),
-            Rc::new(move || {
-                lightbox.close();
-                refresh_grid(
-                    &connection,
-                    filter.get(),
-                    &search.borrow(),
-                    sort.get(),
-                    &gallery,
-                );
-                if let Some(sidebar) = sidebar.borrow().as_ref().cloned() {
-                    if let Ok(folders) = db::folders(&connection.borrow()) {
-                        sidebar::refresh_folder_rows(&sidebar, &folders, &on_unavailable);
-                    }
-                    if let Ok(counts) = db::sidebar_counts(&connection.borrow()) {
-                        sidebar::refresh_library_counts(&sidebar, counts, &on_unavailable);
-                    }
-                }
-            }),
+            Rc::new(move || library_changed(&formats_context, LibraryChange::FormatsChanged)),
             Rc::new(move || theme_album_list.changed(AlbumChange::Appearance)),
             Rc::new(move || {
                 crate::window::debug_log("THUMB SETTINGS: apply callback entered");
@@ -1093,7 +1067,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 crate::window::debug_log("THUMB SETTINGS: apply callback exit");
             }),
             {
-                let gallery = settings_gallery.clone();
+                let gallery = settings_zoom_gallery.clone();
                 let connection = settings_connection.clone();
                 Rc::new(move || {
                     gallery.set_zoom_animations_enabled(db::zoom_animations_enabled(
@@ -5473,6 +5447,7 @@ fn start_photo_export_single(
                 open_edit: open_edit.clone(),
                 edit_editor: edit_editor.clone(),
                 main_stack: main_stack.clone(),
+                context: action_context.clone(),
             },
         );
     }

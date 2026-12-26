@@ -118,11 +118,16 @@
     // Grouping belongs to the Library section, not to a particular sort field.
     // Date grouping will use Date Taken (or Date Added when that sort is active).
     // Albums and Folders keep the controls disabled.
+    let group_buttons = Rc::new([
+        (grid::GroupMode::None, group_none.clone()),
+        (grid::GroupMode::Day, group_day.clone()),
+        (grid::GroupMode::Month, group_month.clone()),
+        (grid::GroupMode::Year, group_year.clone()),
+    ]);
     let group_available = group_by_applies(filter.get());
-    group_none.set_sensitive(group_available);
-    group_day.set_sensitive(group_available);
-    group_month.set_sensitive(group_available);
-    group_year.set_sensitive(group_available);
+    for (_, button) in group_buttons.iter() {
+        button.set_sensitive(group_available);
+    }
     sort_box.append(&group_none);
     sort_box.append(&group_day);
     sort_box.append(&group_month);
@@ -231,6 +236,7 @@
     connect_sort_direction(&descending_sort, SortDirection::Descending);
 
     let connect_group_mode = |button: &gtk::CheckButton, mode: grid::GroupMode| {
+        let syncing = syncing_sort.clone();
         let exit_browser = discard_date_browser.clone();
         let group_mode = group_mode.clone();
         let sort = sort.clone();
@@ -240,7 +246,7 @@
         let search = search_text.clone();
         let gallery = gallery.clone();
         button.connect_toggled(move |button| {
-            if !button.is_active() {
+            if !button.is_active() || syncing.get() {
                 return;
             }
             exit_browser();
@@ -361,7 +367,9 @@
         })
     };
     // The Sort menu shows the destination's saved sort (History keeps its
-    // own); the radios follow without counting as the user's choice.
+    // own) and the Group by in use; the radios follow without counting as
+    // the user's choice. Always all of them: after a library switch the
+    // values are already the new ones while the menu still shows the old.
     let sync_view_sort: Rc<dyn Fn()> = {
         let filter = filter.clone();
         let connection = connection.clone();
@@ -371,11 +379,10 @@
         let descending = descending_sort.clone();
         let sort_icon = sort_icon.clone();
         let syncing = syncing_sort.clone();
+        let group_mode = group_mode.clone();
+        let group_buttons = group_buttons.clone();
         Rc::new(move || {
             let saved = saved_sort(&connection.borrow(), filter.get());
-            if saved == sort.get() {
-                return;
-            }
             sort.set(saved);
             syncing.set(true);
             for (field, radio) in sort_field_buttons.iter() {
@@ -386,6 +393,13 @@
             match saved.direction {
                 SortDirection::Ascending => ascending.set_active(true),
                 SortDirection::Descending => descending.set_active(true),
+            }
+            let grouped = group_by_applies(filter.get());
+            for (mode, radio) in group_buttons.iter() {
+                radio.set_sensitive(grouped);
+                if *mode == group_mode.get() {
+                    radio.set_active(true);
+                }
             }
             syncing.set(false);
             sort_icon.set_icon_name(Some(match saved.direction {
@@ -431,16 +445,38 @@
         rating_filter_box.append(button);
     }
 
+    // What the open destination shows was narrowed or widened: the Albums
+    // page counts again (on a worker), any other gallery is read again.
+    let browse_changed: Rc<dyn Fn()> = {
+        let connection = connection.clone();
+        let filter = filter.clone();
+        let search = search_text.clone();
+        let sort = sort.clone();
+        let gallery = gallery.clone();
+        let album_list = album_list.clone();
+        let viewer_follows = viewer_follows_gallery.clone();
+        Rc::new(move || {
+            if filter.get() == sidebar::SidebarFilter::Albums {
+                album_list.changed(AlbumChange::BrowseChanged);
+                return;
+            }
+            refresh_grid_preserving_folder_viewport(
+                &connection,
+                filter.get(),
+                &search.borrow(),
+                sort.get(),
+                &gallery,
+            );
+            viewer_follows();
+        })
+    };
     let connect_rating_filter = |button: &gtk::CheckButton, value: RatingFilter| {
         let exit_browser = discard_date_browser.clone();
         let rating_filter = rating_filter.clone();
         let rating_filter_button = rating_filter_button.clone();
         let connection = connection.clone();
         let filter = filter.clone();
-        let search = search_text.clone();
-        let sort = sort.clone();
-        let gallery = gallery.clone();
-        let viewer_follows = viewer_follows_gallery.clone();
+        let browse_changed = browse_changed.clone();
         button.connect_toggled(move |button| {
             if !button.is_active() {
                 return;
@@ -454,14 +490,7 @@
             {
                 eprintln!("Could not save photo rating filter: {error}");
             }
-            refresh_grid_preserving_folder_viewport(
-                &connection,
-                filter.get(),
-                &search.borrow(),
-                sort.get(),
-                &gallery,
-            );
-            viewer_follows();
+            browse_changed();
         });
     };
     for (value, button) in rating_checks.iter() {
@@ -481,33 +510,18 @@
             Rc::new(move || browse_scope(&connection.borrow(), filter.get(), &search.borrow()))
         },
         {
-            let connection = connection.clone();
             let filter = filter.clone();
-            let search = search_text.clone();
-            let sort = sort.clone();
             let gallery = gallery.clone();
             let navigate = library_navigation_slot.clone();
-            let album_list = album_list.clone();
-            let viewer_follows = viewer_follows_gallery.clone();
+            let browse_changed = browse_changed.clone();
             Rc::new(move || {
                 gallery.invalidate_folder_cache();
                 if filter.get() == sidebar::SidebarFilter::Library {
                     if let Some(navigate) = navigate.borrow().as_ref() {
                         navigate(sidebar::SidebarFilter::All);
                     }
-                } else if filter.get() == sidebar::SidebarFilter::Albums {
-                    // The home's counts follow the browse scope (worker,
-                    // stale results dropped by the album list).
-                    album_list.changed(AlbumChange::BrowseChanged);
                 } else {
-                    refresh_grid_preserving_folder_viewport(
-                        &connection,
-                        filter.get(),
-                        &search.borrow(),
-                        sort.get(),
-                        &gallery,
-                    );
-                    viewer_follows();
+                    browse_changed();
                 }
             })
         },

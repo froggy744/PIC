@@ -23,10 +23,10 @@ use super::ScanControl;
 use crate::db;
 
 /// Rows per write transaction, so other writers never wait long.
-const BATCH: usize = 128;
+pub(super) const BATCH: usize = 128;
 
 /// Whether photo `p` carries anything the user made.
-const HAS_WORK: &str = "(p.edit_recipe <> '' OR COALESCE(p.rotation, 0) <> 0
+pub(super) const HAS_WORK: &str = "(p.edit_recipe <> '' OR COALESCE(p.rotation, 0) <> 0
     OR COALESCE(p.favorite, 0) <> 0 OR p.rating <> 0
     OR EXISTS(SELECT 1 FROM album_photos a WHERE a.photo_id = p.id)
     OR EXISTS(SELECT 1 FROM albums a WHERE a.cover_photo_id = p.id)
@@ -77,26 +77,26 @@ pub(super) struct Outcome {
 }
 
 /// A photo whose file is not where the catalogue says.
-struct Gone {
-    id: i64,
-    path: String,
-    mtime: Option<i64>,
-    size: Option<i64>,
-    shown: bool,
+pub(super) struct Gone {
+    pub id: i64,
+    pub path: String,
+    pub mtime: Option<i64>,
+    pub size: Option<i64>,
+    pub shown: bool,
     /// Taken out of the library by the user.
-    removed: bool,
+    pub removed: bool,
     /// From the root being scanned, rather than found missing earlier.
-    in_root: bool,
+    pub in_root: bool,
 }
 
 /// A file that may be where a gone photo went.
-struct Found {
-    path: String,
-    folder_id: Option<i64>,
-    mtime: Option<i64>,
-    size: Option<i64>,
+pub(super) struct Found {
+    pub path: String,
+    pub folder_id: Option<i64>,
+    pub mtime: Option<i64>,
+    pub size: Option<i64>,
     /// Its row, when a scan already added it as a new photo.
-    row: Option<i64>,
+    pub row: Option<i64>,
 }
 
 /// The newest photo row, to tell a scan's own finds from what was there.
@@ -336,7 +336,7 @@ fn follow_moves(
 /// modified time and file type must be equal; the path, then the name, choose
 /// between several. What is still unclear is left alone: a wrong pair would
 /// put one photo's edits on another.
-fn certain_moves(
+pub(super) fn certain_moves(
     gone: &[Gone],
     found: &[Found],
     allowed: impl Fn(&Gone, &Found) -> bool,

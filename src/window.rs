@@ -45,6 +45,7 @@ mod collection_navigation_widgets;
 use collection_navigation_widgets::{CollectionNavigation, CollectionNavigationParts};
 mod activity;
 mod damaged_photos;
+mod missing_photos;
 pub(crate) use activity::OperationKind;
 mod failure_actions;
 mod history_switch;

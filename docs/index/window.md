@@ -75,6 +75,7 @@ Owner rules: an adapter is the only writer of its widgets. `scripts/check-presen
 | `src/window/activity/operation.rs` | **Operation**: `ActivityState::begin` gives every producer one handle for progress, file outcomes, failures and the end. Start new background work here. |
 | `src/window/activity/report_store.rs` | **Report store**: the only SQL for `operation_reports`, `operation_report_files` and `activity_failures`. |
 | `src/window/damaged_photos.rs` | **Damaged photos** (Settings > Maintenance): the photos whose file is empty or cannot be decoded. `find` decides from the catalogue, the cache's failure markers and the open failures, never by opening a photo; `present` is the window. |
+| `src/window/missing_photos.rs` | **Missing photos** (Settings > Maintenance): the photos whose file is gone, each with its new place, and Tidy up (library backup first, `db::backup_before_tidy`). `scanner/leftover_records.rs` decides; `present` is the window. |
 | `src/window/operation_report.rs` | The Operation Report window: paged file outcomes of one operation (`present`). |
 | `src/window/failure_actions.rs` | **Failure actions**: what a failed file row offers (`offer`: Locate, Open folder, Retry, Copy) and does (`FailureActions`), for the Activity popover and the report window. |
 | `src/operation_outcome.rs` | `FileOutcome`: the stored meaning of one file's result in an operation. |

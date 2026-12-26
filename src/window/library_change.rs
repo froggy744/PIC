@@ -13,6 +13,8 @@ pub(super) enum LibraryChange {
     Cleared,
     /// The user removed an imported folder.
     FolderRemoved,
+    /// Old records of moved photos were tidied.
+    RecordsTidied,
     /// Other file formats are shown.
     FormatsChanged,
 }
@@ -36,6 +38,7 @@ pub(super) fn plan(change: LibraryChange) -> Follow {
         LibraryChange::PhotosCleared => (true, true, false),
         LibraryChange::Cleared => (true, true, true),
         LibraryChange::FolderRemoved => (false, true, true),
+        LibraryChange::RecordsTidied => (true, true, false),
         LibraryChange::FormatsChanged => (true, true, false),
     };
     Follow {
@@ -56,6 +59,7 @@ mod tests {
             (PhotosCleared, true, false),
             (Cleared, true, true),
             (FolderRemoved, false, true),
+            (RecordsTidied, true, false),
             (FormatsChanged, true, false),
         ] {
             let follow = plan(change);

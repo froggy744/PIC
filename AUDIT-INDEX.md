@@ -28,6 +28,7 @@ Source code and `AGENTS.md` override this index. Domain terms are in `GLOSSARY.m
 | Albums page, bookshelf, Cover Flow | `albums/view.rs`, `albums_view.rs` | sidebar-home-albums |
 | Album rows and counts, when they refresh | `window/album_list.rs` | sidebar-home-albums |
 | Backup, restore, opening another library | `db/library_arrival.rs`, `window/library_opening.rs` | library |
+| Missing and damaged photo lists, tidying records of moved photos | `window/missing_photos.rs`, `scanner/leftover_records.rs`, `window/damaged_photos.rs` | window |
 | Card / SD import | `card_copy.rs` (rules), `sd_import.rs` (dialog) | library |
 | Collage | `collage/commands.rs`, `collage/editor.rs`, `collage/layout.rs` | app |
 | Colour mixer, grading, tone curve, white balance | `edit/colour_mixer.rs`, `edit/colour_grading.rs`, `edit/tone_curve.rs`, `edit/white_balance.rs` | editor |

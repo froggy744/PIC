@@ -5,6 +5,7 @@ const BACKUP_HISTORY: usize = 5;
 #[derive(Clone, Copy)]
 enum BackupKind {
     Automatic,
+    BeforeTidy,
     #[cfg(test)]
     Manual,
 }
@@ -13,6 +14,7 @@ impl BackupKind {
     fn prefix(self) -> &'static str {
         match self {
             Self::Automatic => "auto",
+            Self::BeforeTidy => "before-tidy",
             #[cfg(test)]
             Self::Manual => "manual",
         }
@@ -426,6 +428,16 @@ fn backup_library_to(
         prune_automatic_backups(&directory, &known_libraries()?)?;
     }
     Ok(destination)
+}
+
+/// Back up the library at `database` before its old records are tidied. It is
+/// never removed on its own.
+pub fn backup_before_tidy(database: &Path) -> Result<PathBuf> {
+    let library = known_libraries()?
+        .into_iter()
+        .find(|library| library.path == database)
+        .context("this library is not in the library list")?;
+    backup_library_with_kind(&library, BackupKind::BeforeTidy)
 }
 
 /// Run the five-day policy on a worker thread. A source signature avoids a

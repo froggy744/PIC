@@ -923,6 +923,29 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 }
             })
         },
+        show_missing_photos: {
+            let connection = connection.clone();
+            let context = action_context.clone();
+            Rc::new(move |parent| {
+                if let Ok(library) = db::connection_path(&connection.borrow()) {
+                    let context = context.clone();
+                    let shown = library.clone();
+                    missing_photos::present(
+                        parent,
+                        library,
+                        db::backup_before_tidy,
+                        Rc::new(move || {
+                            // Another library may be open by now.
+                            if db::connection_path(&context.connection.borrow()).ok()
+                                == Some(shown.clone())
+                            {
+                                library_changed(&context, LibraryChange::RecordsTidied);
+                            }
+                        }),
+                    );
+                }
+            })
+        },
         clear_database: {
             let connection = connection.clone();
             let context = action_context.clone();

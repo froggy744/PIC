@@ -16,6 +16,7 @@ use intake::{intake, pair_half, Intake};
 use scan_catalogue::{commit_prepared, PreparedPhoto, RunningCounts};
 
 mod intake;
+pub mod leftover_records;
 mod missing_photos;
 #[cfg(target_os = "linux")]
 mod progressive;
@@ -1895,6 +1896,15 @@ mod tests {
         assert!(progress.contains(&50));
         assert_eq!(progress.last(), Some(&51));
         let _ = fs::remove_dir_all(&root);
+    }
+}
+
+/// Held while no scan may start; `None` while one runs.
+fn no_scan_running() -> Option<std::sync::MutexGuard<'static, ()>> {
+    match SCAN_LOCK.get_or_init(|| Mutex::new(())).try_lock() {
+        Ok(guard) => Some(guard),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
     }
 }
 

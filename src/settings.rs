@@ -152,6 +152,8 @@ pub struct LibraryMaintenance {
     pub make_thumbnails: Rc<dyn Fn()>,
     /// Show the open library's damaged photos in a window over this one.
     pub show_damaged_photos: Rc<dyn Fn(&adw::Window)>,
+    /// Show the open library's missing photos, to tidy their old records.
+    pub show_missing_photos: Rc<dyn Fn(&adw::Window)>,
 }
 
 #[derive(Clone)]

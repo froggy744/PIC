@@ -89,14 +89,30 @@ pub(super) fn maintenance_page(
         Some("List the photos whose file is empty or cannot be read, so you can restore them from a backup."),
         Some(damaged_button.upcast_ref()),
     );
+    let missing_button = gtk::Button::with_label("Show");
+    missing_button.set_valign(gtk::Align::Center);
+    super::append_row(
+        &photo_actions,
+        "Missing photos",
+        Some("List the photos whose file is gone, and tidy the old records of photos that were moved."),
+        Some(missing_button.upcast_ref()),
+    );
     photo_actions.set_margin_bottom(22);
     content.append(&photo_actions);
     {
         let show_damaged_photos = maintenance.show_damaged_photos.clone();
         let parent = parent.downgrade();
+        let parent_for_missing = parent.clone();
         damaged_button.connect_clicked(move |_| {
             if let Some(parent) = parent.upgrade() {
                 show_damaged_photos(&parent);
+            }
+        });
+        let show_missing_photos = maintenance.show_missing_photos.clone();
+        let parent = parent_for_missing;
+        missing_button.connect_clicked(move |_| {
+            if let Some(parent) = parent.upgrade() {
+                show_missing_photos(&parent);
             }
         });
     }

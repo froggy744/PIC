@@ -255,11 +255,12 @@ fn suggestion_button(icon: &str, title: &str, detail: &str) -> gtk::Button {
     button
 }
 
-fn album_suggestion_detail(photo_count: i64) -> String {
-    match photo_count {
-        1 => "Album · 1 photo".to_owned(),
-        count => format!("Album · {count} photos"),
+fn album_suggestion_detail(album: &db::Album) -> String {
+    // Counting a Smart Album's photos would hold up typing.
+    if album.is_smart() {
+        return "Smart Album".to_owned();
     }
+    format!("Album · {}", album.count_text())
 }
 
 /// Destination suggestions for the gallery search: matching albums first,
@@ -306,7 +307,7 @@ fn update_folder_suggestions(
         let button = suggestion_button(
             "folder-pictures-symbolic",
             &album.name,
-            &album_suggestion_detail(album.photo_count),
+            &album_suggestion_detail(album),
         );
         let album_id = album.id;
         let popover = popover.clone();

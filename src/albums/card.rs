@@ -719,13 +719,7 @@ fn album_card(
     }
 
     // Photo count below album name.
-    let count_text = if album.photo_count == 1 {
-        "1 photo".to_string()
-    } else {
-        format!("{} photos", album.photo_count)
-    };
-
-    let photo_count = gtk::Label::new(Some(&count_text));
+    let photo_count = gtk::Label::new(Some(&album.count_text()));
     photo_count.add_css_class("album-photo-count");
     photo_count.set_xalign(0.0);
     photo_count.add_css_class("dim-label");

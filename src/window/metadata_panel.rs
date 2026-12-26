@@ -2026,7 +2026,7 @@ mod tests {
         let (rules, unsaved) = db::filters::AlbumRules::capture(&browsing);
         assert_eq!(unsaved, db::filters::Unsaved::default());
         let album = db::create_smart_album(&c.borrow(), "Loved", &rules).unwrap();
-        assert_eq!(album.photo_count, 1);
+        assert_eq!(db::albums(&c.borrow()).unwrap()[0].id, album.id);
         // Later browsing changes leave the saved album alone.
         panel
             .state

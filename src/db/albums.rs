@@ -3,14 +3,18 @@
 const ALBUM_COLUMNS: &str = "a.id,a.name,a.created_at,COUNT(p.id),a.cover_frame,a.cover_photo_id,a.rules,a.system";
 
 fn album_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Album> {
+    let rules: Option<String> = row.get(6)?;
     Ok(Album {
         id: row.get(0)?,
         name: row.get(1)?,
         created_at: row.get(2)?,
-        photo_count: row.get(3)?,
+        photo_count: match rules {
+            Some(_) => NOT_COUNTED,
+            None => row.get(3)?,
+        },
         cover_frame: row.get(4)?,
         cover_photo_id: row.get(5)?,
-        rules: row.get(6)?,
+        rules,
         system: row.get(7)?,
     })
 }
@@ -44,17 +48,23 @@ fn smart_membership(
     json: &str,
     first: usize,
 ) -> (String, Vec<rusqlite::types::Value>) {
-    match filters::AlbumRules::parse(json) {
-        Ok(rules) => rules.predicate(first),
-        Err(error) => {
-            eprintln!("Smart Album {album_id} has unusable rules and shows no photos: {error}");
-            ("0".into(), Vec::new())
-        }
+    match usable_rules(album_id, json) {
+        Some(rules) => rules.predicate(first),
+        None => ("0".into(), Vec::new()),
     }
 }
 
+fn usable_rules(album_id: i64, json: &str) -> Option<filters::AlbumRules> {
+    filters::AlbumRules::parse(json)
+        .inspect_err(|error| {
+            eprintln!("Smart Album {album_id} has unusable rules and shows no photos: {error}")
+        })
+        .ok()
+}
+
 /// Smart Albums hold no `album_photos` rows; count what their rules match,
-/// narrowed by `browse` (`None`: whole-album counts).
+/// narrowed by `browse` (`None`: whole-album counts). One read of the library
+/// for all of them, with `album_membership`'s conditions.
 fn fill_smart_album_counts(
     connection: &Connection,
     albums: &mut [Album],
@@ -62,26 +72,27 @@ fn fill_smart_album_counts(
 ) -> Result<()> {
     let mut browse_args = Vec::new();
     let browse_sql = browse.map_or_else(|| "1".to_owned(), |scope| scope.narrowing(&mut browse_args));
+    let mut counted = Vec::new();
+    let mut rules = Vec::new();
     for album in albums.iter_mut() {
         let Some(json) = album.rules.as_deref() else {
             continue;
         };
-        let (sql, args) = smart_membership(album.id, json, browse_args.len() + 1);
-        let mut values = browse_args.clone();
-        values.extend(args);
-        album.photo_count = connection.query_row(
-            &format!(
-                "SELECT COUNT(*) FROM photos p WHERE p.trashed = 0 AND ({browse_sql}) AND ({sql})"
-            ),
-            rusqlite::params_from_iter(values),
-            |row| row.get(0),
-        )?;
+        album.photo_count = 0;
+        if let Some(readable) = usable_rules(album.id, json) {
+            counted.push(album);
+            rules.push(readable);
+        }
+    }
+    let counts = filters::count_each(connection, (&browse_sql, &browse_args), &rules)?;
+    for (album, count) in counted.into_iter().zip(counts) {
+        album.photo_count = count;
     }
     Ok(())
 }
 
 /// The albums without counting Smart Albums' photos, which reads the whole
-/// library once for each: their `photo_count` is 0. For callers that need
+/// library: their `photo_count` is [`NOT_COUNTED`]. For callers that need
 /// names, kinds or covers. `scope` narrows the manual albums' counts.
 pub fn album_list(connection: &Connection, scope: Option<&BrowseScope>) -> Result<Vec<Album>> {
     let mut args = Vec::new();
@@ -170,7 +181,8 @@ pub fn browse_albums(connection: &Connection, scope: &BrowseScope) -> Result<Vec
 }
 
 /// Albums whose name contains `query` (case-insensitive), for the search
-/// suggestions. Counts are narrowed by `scope` like `browse_albums`.
+/// suggestions. Counts are narrowed by `scope` like `browse_albums`, but
+/// Smart Albums are not counted: this runs while typing.
 /// Exact names rank first, then prefix matches, then the rest by name.
 pub fn search_albums(
     connection: &Connection,
@@ -199,10 +211,9 @@ pub fn search_albums(
            a.name COLLATE NOCASE, a.id
          LIMIT ?2"
     ))?;
-    let mut albums = statement
+    let albums = statement
         .query_map(rusqlite::params_from_iter(values), album_from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    fill_smart_album_counts(connection, &mut albums, Some(scope))?;
     Ok(albums)
 }
 
@@ -211,7 +222,7 @@ pub fn create_album(connection: &Connection, name: &str) -> Result<Album> {
 }
 
 /// Create a Smart Album whose photos are chosen by `rules`. Zero matching
-/// photos is fine; an album without a valid rule is not.
+/// photos is fine; an album without a valid rule is not. They are not counted.
 pub fn create_smart_album(
     connection: &Connection,
     name: &str,
@@ -222,13 +233,7 @@ pub fn create_smart_album(
         !rules.categories.keys().any(|field| field.makes_albums()),
         "These conditions make several albums"
     );
-    let mut album = insert_album(connection, name, Some(rules.to_json()?))?;
-    fill_smart_album_counts(
-        connection,
-        std::slice::from_mut(&mut album),
-        None,
-    )?;
-    Ok(album)
+    insert_album(connection, name, Some(rules.to_json()?))
 }
 
 /// Most albums one set of new rules may make, so conditions that are
@@ -543,7 +548,7 @@ fn insert_album(connection: &Connection, name: &str, rules: Option<String>) -> R
             [id],
             |row| row.get(0),
         )?,
-        photo_count: 0,
+        photo_count: if rules.is_some() { NOT_COUNTED } else { 0 },
         cover_frame: None,
         cover_photo_id: None,
         rules,

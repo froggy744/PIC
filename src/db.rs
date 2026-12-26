@@ -229,6 +229,7 @@ pub struct Album {
     pub id: i64,
     pub name: String,
     pub created_at: i64,
+    /// [`NOT_COUNTED`] for a Smart Album nobody counted yet.
     pub photo_count: i64,
     pub cover_frame: Option<String>,
     /// Photo the album shows on its card, chosen from the thumbnail menu.
@@ -241,7 +242,25 @@ pub struct Album {
     pub system: Option<String>,
 }
 
+/// `Album::photo_count` before a Smart Album's photos are counted: shown as no
+/// number, never as 0.
+pub const NOT_COUNTED: i64 = -1;
+
 impl Album {
+    /// The photo count once it is known.
+    pub fn counted(&self) -> Option<i64> {
+        (self.photo_count != NOT_COUNTED).then_some(self.photo_count)
+    }
+
+    /// "1 photo", "12 photos", or nothing while not counted.
+    pub fn count_text(&self) -> String {
+        match self.counted() {
+            None => String::new(),
+            Some(1) => "1 photo".into(),
+            Some(count) => format!("{count} photos"),
+        }
+    }
+
     pub fn is_system(&self) -> bool {
         self.system.is_some()
     }

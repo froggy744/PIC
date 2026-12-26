@@ -1787,7 +1787,7 @@ mod tests {
         );
         let album = create_smart_album(&connection, "Rated in A", &rules).unwrap();
         assert!(album.is_smart());
-        assert_eq!(album.photo_count, 2);
+        assert_eq!(albums(&connection).unwrap()[0].photo_count, 2);
         assert_eq!(album_ids(&connection, album.id), vec![1, 2]);
 
         // Membership is dynamic: a rating change moves the photo out.
@@ -2099,10 +2099,89 @@ mod tests {
     fn smart_albums_allow_zero_matches_but_need_a_valid_rule() {
         let connection = smart_album_catalog();
         let empty = create_smart_album(&connection, "Four stars", &rated("4")).unwrap();
-        assert_eq!(empty.photo_count, 0);
+        assert_eq!(empty.counted(), None);
+        assert_eq!(albums(&connection).unwrap()[0].counted(), Some(0));
         assert!(create_smart_album(&connection, "Nothing", &filters::AlbumRules::default()).is_err());
         assert!(create_smart_album(&connection, "Offline", &rated("offline")).is_err());
         assert!(create_smart_album(&connection, "four stars", &rated("5")).is_err());
+    }
+
+    /// Counts are read for all albums at once; each must be the number of
+    /// photos the album shows when it is opened.
+    #[test]
+    fn every_smart_album_counts_the_photos_it_shows() {
+        use filters::Field;
+        let c = smart_album_catalog();
+        c.execute_batch(
+            r#"INSERT INTO folders(id,path,parent_id) VALUES (8,'/a/sub',1);
+               INSERT INTO photos(id,path,folder_id,rating,iso,width,height,camera,taken_at,trashed) VALUES
+                 (11,'/a/sub/k.jpg',8,5,800,30,20,' Nikon Z5 ','2019-12-24 23-30-00',0),
+                 (12,'/a/l.jpg',1,0,100,20,30,NULL,'2019-12-25 01-10-00',0),
+                 (13,'/a/m.jpg',1,3,NULL,NULL,NULL,NULL,'2021-12-26T15:06:34+02:00',0),
+                 (14,'/a/n.jpg',1,5,800,30,20,'Nikon Z5','2019-12-24 23-30-00',1);
+               INSERT INTO photo_metadata(photo_id,captured_at,flash) VALUES (13,'2020-01-05 22-15-00',1);
+               INSERT INTO scrapbook_details(photo_id,tags) VALUES (11,'["Beach","Family"]'),(12,'[]');"#,
+        )
+        .unwrap();
+        type Choice = (Field, Vec<&'static str>, Option<&'static str>, Option<&'static str>);
+        fn choose(field: Field, values: &[&'static str]) -> Choice {
+            (field, values.to_vec(), None, None)
+        }
+        let missing = filters::MISSING;
+        let range = |field, min, max| (field, vec![], min, max);
+        let one = |choice: Choice| {
+            let mut rules = filters::AlbumRules::default();
+            let selection = filters::Selection {
+                values: choice.1.iter().map(|v| v.to_string()).collect(),
+                min: choice.2.map(str::to_owned),
+                max: choice.3.map(str::to_owned),
+            };
+            rules.categories.insert(choice.0, selection);
+            rules
+        };
+        // Each with the photos it must show among 11, 12 and 13.
+        let mut cases = vec![
+            (one(choose(Field::Camera, &["nikon z5"])), vec![11]),
+            (one(choose(Field::Iso, &["100", "800"])), vec![11, 12]),
+            (one(choose(Field::Iso, &["100", missing])), vec![12, 13]),
+            (one(range(Field::Iso, Some("200"), None)), vec![11]),
+            (one(choose(Field::CaptureYear, &["2019"])), vec![11, 12]),
+            (one(choose(Field::CaptureMonth, &["01"])), vec![13]),
+            (one(range(Field::CaptureDate, None, Some("2019-12-24"))), vec![11]),
+            (one(range(Field::CaptureTime, Some("22:00"), Some("01:00"))), vec![11, 13]),
+            (one(choose(Field::CaptureTime, &["01"])), vec![12]),
+            (one(choose(Field::SourceFolder, &["/a/sub"])), vec![11]),
+            (one(choose(Field::Tags, &["Beach"])), vec![11]),
+            (one(choose(Field::Tags, &[missing])), vec![12, 13]),
+            (one(choose(Field::Orientation, &["Portrait"])), vec![12]),
+            (one(choose(Field::Flash, &["1"])), vec![13]),
+        ];
+        let mut both = one(choose(Field::CaptureYear, &["2019"]));
+        both.rating = "stars".into();
+        cases.push((both, vec![11]));
+        for (index, (rules, _)) in cases.iter().enumerate() {
+            create_smart_album(&c, &format!("{index:02}"), rules).unwrap();
+        }
+        // More albums than one read takes.
+        for index in 0..200 {
+            create_smart_album(&c, &format!("more {index:03}"), &rated("5")).unwrap();
+        }
+        let listed = albums(&c).unwrap();
+        for ((rules, expected), album) in cases.iter().zip(&listed) {
+            let shown = album_ids(&c, album.id);
+            let mut added: Vec<_> = shown.iter().copied().filter(|id| *id > 10).collect();
+            added.sort();
+            assert_eq!(&added, expected, "{rules:?}");
+            assert_eq!(album.photo_count, shown.len() as i64, "{rules:?}");
+        }
+        let fives = album_ids(&c, listed[214].id).len() as i64;
+        assert!(listed[15..].iter().all(|album| album.photo_count == fives));
+        // Narrowed by the browsing filters, as the Albums home shows them.
+        let mut filters = filters::Filters::default();
+        filters.toggle(Field::SourceFolder, "/a/sub".into(), true);
+        let scope = BrowseScope { filters, ..Default::default() };
+        let narrowed = browse_albums(&c, &scope).unwrap();
+        assert_eq!((narrowed[0].photo_count, narrowed[5].photo_count), (1, 0));
     }
 
     #[test]

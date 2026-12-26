@@ -144,17 +144,13 @@ fn show_album_focus(
     if let Some(icon) = name.prev_sibling() {
         icon.set_visible(selected.is_smart());
     }
-    count.set_text(&format!(
-        "{} photo{}",
-        selected.photo_count,
-        if selected.photo_count == 1 { "" } else { "s" }
-    ));
+    count.set_text(&selected.count_text());
     canvas.widget().update_property(&[gtk::accessible::Property::Label(&format!(
-        "Album {} of {}: {}. {} photos. Arrow keys browse, Enter opens.",
+        "Album {} of {}: {}. {}. Arrow keys browse, Enter opens.",
         state.selected + 1,
         state.albums.len(),
         selected.name,
-        selected.photo_count,
+        selected.count_text(),
     ))]);
     let visible = visible_album_indices(state.selected, state.albums.len());
     state.cached.retain(|index, _| visible.contains(index));

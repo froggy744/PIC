@@ -16,7 +16,9 @@ use gtk4 as gtk;
 use gtk4::glib;
 use rusqlite::Connection;
 
-use super::album_list::{plan, AlbumChange, AlbumListState, AlbumRefresh, AlbumTicket, Timing};
+use super::album_list::{
+    plan, AlbumChange, AlbumListState, AlbumRefresh, AlbumTicket, Batch, Timing,
+};
 use super::albums_home_scope;
 use super::navigation_filter::NavigationFilter;
 use crate::albums_view::AlbumCovers;
@@ -44,7 +46,9 @@ struct Known {
 
 fn smart_counts(albums: &[db::Album]) -> HashMap<i64, i64> {
     let smart = albums.iter().filter(|album| album.is_smart());
-    smart.map(|album| (album.id, album.photo_count)).collect()
+    smart
+        .filter_map(|album| Some((album.id, album.counted()?)))
+        .collect()
 }
 
 /// How long a burst of photo changes shares one Smart Album recount.
@@ -85,10 +89,10 @@ impl AlbumList {
         });
     }
 
-    /// The sidebar's albums: whole albums, unfiltered. For building or fully
-    /// rebuilding the sidebar (startup, library switch, folder changes).
+    /// The sidebar's albums: whole albums, unfiltered, Smart Albums not
+    /// counted. For opening a library; [`Self::changed`] counts them after.
     pub(super) fn sidebar_albums(connection: &Connection) -> Vec<db::Album> {
-        db::albums(connection).unwrap_or_default()
+        db::album_list(connection, None).unwrap_or_default()
     }
 
     /// Write album rows into the sidebar held by `sidebar` (once built).
@@ -177,15 +181,19 @@ impl AlbumList {
                     return; // the waiting recount covers this change too
                 };
                 let list = self.clone();
-                glib::timeout_add_local_once(RECOUNT_BATCH, move || {
-                    if !list.state.borrow_mut().take_batch(library) {
-                        return;
+                glib::timeout_add_local(RECOUNT_BATCH, move || {
+                    let batch = list.state.borrow_mut().take_batch(library);
+                    match batch {
+                        Batch::Run => {}
+                        Batch::Wait => return glib::ControlFlow::Continue,
+                        Batch::Drop => return glib::ControlFlow::Break,
                     }
                     // The home may have been opened or left meanwhile.
                     if let Some(refresh) = plan(AlbumChange::PhotosChanged, list.home_shown(), true)
                     {
                         list.refresh_on_worker(refresh);
                     }
+                    glib::ControlFlow::Break
                 });
             }
         }
@@ -223,7 +231,7 @@ impl AlbumList {
                 for album in albums.iter_mut().filter(|album| album.is_smart()) {
                     let shown = known.home.get(&album.id).filter(|_| home);
                     let count = shown.or_else(|| known.sidebar.get(&album.id));
-                    album.photo_count = count.copied().unwrap_or(0);
+                    album.photo_count = count.copied().unwrap_or(db::NOT_COUNTED);
                 }
                 albums
             };
@@ -276,13 +284,18 @@ impl AlbumList {
         };
         let (sender, receiver) = std::sync::mpsc::channel();
         let worker_path = path.clone();
+        self.state.borrow_mut().worker_started();
         std::thread::spawn(move || {
             let counted = db::open_existing(&worker_path).and_then(|connection| count(&connection));
             let _ = sender.send(counted.ok());
         });
         let list = self.clone();
         glib::timeout_add_local(Duration::from_millis(25), move || {
-            match receiver.try_recv() {
+            let received = receiver.try_recv();
+            if !matches!(received, Err(std::sync::mpsc::TryRecvError::Empty)) {
+                list.state.borrow_mut().worker_finished(ticket);
+            }
+            match received {
                 Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
                 Ok(Some(counted))
                     if db::connection_path(&list.connection.borrow()).ok().as_ref()
@@ -388,10 +401,10 @@ mod tests {
         // The album is there before `changed` returns, not counted yet, and
         // its card is told not to pick a cover itself.
         list.changed(AlbumChange::Shown);
-        assert_eq!(*shown.borrow(), [0]);
+        assert_eq!(*shown.borrow(), [db::NOT_COUNTED]);
         assert_eq!(*covers.borrow(), [Some(0)]);
         wait_for(2);
-        assert_eq!(*shown.borrow(), [0, 2]);
+        assert_eq!(*shown.borrow(), [db::NOT_COUNTED, 2]);
         assert_eq!(*covers.borrow(), [Some(0), Some(1)]);
 
         // Next time the last count shows until the worker has the new one.
@@ -400,9 +413,9 @@ mod tests {
             .execute("INSERT INTO photos(path,rating) VALUES ('/c.jpg',5)", [])
             .unwrap();
         list.changed(AlbumChange::Shown);
-        assert_eq!(*shown.borrow(), [0, 2, 2]);
+        assert_eq!(*shown.borrow(), [db::NOT_COUNTED, 2, 2]);
         wait_for(4);
-        assert_eq!(*shown.borrow(), [0, 2, 2, 3]);
+        assert_eq!(*shown.borrow(), [db::NOT_COUNTED, 2, 2, 3]);
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

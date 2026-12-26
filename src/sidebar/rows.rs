@@ -137,7 +137,7 @@ pub(super) fn append_album_filter(list: &gtk::ListBox, album: &Album, on_delete:
         },
         &album.name,
         None,
-        Some(album.photo_count),
+        album.counted(),
         SidebarFilter::Album(album.id),
         false,
         &no_unavailable_action,

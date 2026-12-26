@@ -390,6 +390,9 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let album_list = AlbumList::new(connection.clone(), filter.clone());
     album_list.opened_with(&startup.albums);
     album_list.attach_sidebar(sidebar_for_unavailable.clone(), delete_album.clone());
+    // The sidebar opens without Smart Album counts; a worker counts them once
+    // the window runs.
+    album_list.changed(AlbumChange::PhotosChanged);
     let album_home_click_slot: Rc<RefCell<Option<Rc<dyn Fn(i64)>>>> =
         Rc::new(RefCell::new(None));
     // Set by the toolbar: shows the current destination's rating filter

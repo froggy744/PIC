@@ -167,6 +167,7 @@ Display tests that fail on `main`:
 | `album_appearance_controls_persist_and_notify` | `settings.rs` | 2026-12-26, `3856fc3a` | expects theme buttons on the Interface page, which now has only "Clear all saved views" |
 | `theme_engine_survives_rapid_switching_rescans_and_deletions` | `theme.rs` | 2026-12-26, `3856fc3a` | expects picking the theme that is already active to save it; `select` returns early |
 | `infobar_exports_and_prints_an_outside_photo` | `open_files.rs` | 2026-12-26, `3856fc3a` | "the file is where it was saved": no exported file in time |
+| `album_view_modes_preserve_albums_and_click_navigation` | `albums_view.rs` | 2026-12-26, `7e3c73f3` | passes alone; "misses the shelf surface" now and then with several display tests at once |
 
 Other checks:
 

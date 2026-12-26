@@ -416,11 +416,25 @@ impl Filters {
         Ok(())
     }
     fn clauses(&self, first: usize) -> (String, Vec<Value>) {
+        self.clauses_reading(first, &mut |expression| expression.to_owned())
+    }
+    /// The conditions with each field's expression as `read` names it, so
+    /// many albums can share values worked out once ([`count_each`]).
+    fn clauses_reading(
+        &self,
+        first: usize,
+        read: &mut dyn FnMut(&'static str) -> String,
+    ) -> (String, Vec<Value>) {
         let mut args = Vec::new();
         let mut and = Vec::new();
         for (field, selection) in &self.categories {
-            let expr = field.expression();
+            let expr = if selection.values.is_empty() || *field == Field::Tags {
+                String::new()
+            } else {
+                read(field.expression())
+            };
             let mut or = Vec::new();
+            let mut listed = Vec::new();
             for value in &selection.values {
                 if *field == Field::Tags {
                     if value == MISSING {
@@ -459,13 +473,22 @@ impl Filters {
                 } else {
                     let n = first + args.len();
                     args.push(Value::Text(value.clone()));
-                    or.push(format!("CAST({expr} AS TEXT)=?{n}"));
+                    listed.push(format!("?{n}"));
                 }
+            }
+            // One list, so the expression is worked out once per photo
+            // however many values are chosen.
+            if !listed.is_empty() {
+                or.push(format!("CAST({expr} AS TEXT) IN ({})", listed.join(",")));
             }
             if !or.is_empty() {
                 and.push(format!("({})", or.join(" OR ")));
             }
-            let range_expr = field.range_expression();
+            let range_expr = if selection.min.is_some() || selection.max.is_some() {
+                read(field.range_expression())
+            } else {
+                String::new()
+            };
             let mut bounds = Vec::new();
             for (value, op) in [(&selection.min, ">="), (&selection.max, "<=")] {
                 if let Some(value) = value {
@@ -654,6 +677,69 @@ impl AlbumRules {
             args,
         )
     }
+}
+
+/// How many photos each of `rules` matches, narrowed by `browse` (a condition
+/// over `p` whose parameters are numbered from 1). The same conditions as
+/// [`AlbumRules::predicate`], but the library is read once for many albums and
+/// each field's value is worked out once per photo.
+pub(super) fn count_each(
+    c: &Connection,
+    (browse, browse_args): (&str, &[Value]),
+    rules: &[AlbumRules],
+) -> Result<Vec<i64>> {
+    // Well within SQLite's limits on columns and parameters.
+    const ALBUMS: usize = 200;
+    const PARAMETERS: usize = 10_000;
+    let mut counts = Vec::with_capacity(rules.len());
+    while counts.len() < rules.len() {
+        let mut args = browse_args.to_vec();
+        let mut read: Vec<&'static str> = Vec::new();
+        let mut columns = Vec::new();
+        for rules in &rules[counts.len()..] {
+            if columns.len() == ALBUMS || (!columns.is_empty() && args.len() > PARAMETERS) {
+                break;
+            }
+            let (sql, values) =
+                rules
+                    .to_filters()
+                    .clauses_reading(args.len() + 1, &mut |expression| {
+                        let known = read.iter().position(|known| *known == expression);
+                        let index = known.unwrap_or_else(|| {
+                            read.push(expression);
+                            read.len() - 1
+                        });
+                        format!("mp.v{index}")
+                    });
+            args.extend(values);
+            let rating = rules.rating_filter().sql("mp");
+            columns.push(format!("COUNT(CASE WHEN ({sql}) AND {rating} THEN 1 END)"));
+        }
+        let values: String = read
+            .iter()
+            .enumerate()
+            .map(|(index, expression)| format!(",{expression} AS v{index}"))
+            .collect();
+        let sql = format!(
+            "WITH valued AS {} (
+                SELECT mp.id AS id,mp.folder_id AS folder_id,mp.rating AS rating{values} {FILTERED}
+                WHERE mp.trashed=0 AND mp.id IN (SELECT p.id FROM photos p WHERE {browse})
+             ) SELECT {} FROM valued mp",
+            if columns.len() > 1 {
+                "MATERIALIZED"
+            } else {
+                ""
+            },
+            columns.join(",")
+        );
+        let found = c.query_row(&sql, rusqlite::params_from_iter(args), |row| {
+            (0..columns.len())
+                .map(|column| row.get::<_, i64>(column))
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })?;
+        counts.extend(found);
+    }
+    Ok(counts)
 }
 
 #[derive(Debug, Clone)]

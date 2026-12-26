@@ -95,6 +95,19 @@ pub(super) struct AlbumListState {
     home: u64,
     library: u64,
     batch_pending: bool,
+    /// Workers counting for the open library.
+    counting: usize,
+}
+
+/// What a scheduled batch does when its delay is over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Batch {
+    Run,
+    /// A worker is still counting: ask again after another delay, so
+    /// recounts of a large library never pile up.
+    Wait,
+    /// It was for another library, or ran already.
+    Drop,
 }
 
 impl AlbumListState {
@@ -132,6 +145,18 @@ impl AlbumListState {
         self.sidebar += 1;
         self.home += 1;
         self.batch_pending = false;
+        self.counting = 0;
+    }
+
+    /// A worker counts for `ticket`; [`Self::worker_finished`] when it is done.
+    pub(super) fn worker_started(&mut self) {
+        self.counting += 1;
+    }
+
+    pub(super) fn worker_finished(&mut self, ticket: AlbumTicket) {
+        if ticket.library == self.library {
+            self.counting = self.counting.saturating_sub(1);
+        }
     }
 
     /// Ask for a batched recount. `Some(library)` when the caller must
@@ -145,14 +170,17 @@ impl AlbumListState {
         Some(self.library)
     }
 
-    /// The scheduled batch is due: whether to run it. A batch scheduled for
+    /// The scheduled batch is due: what to do with it. A batch scheduled for
     /// another library never runs.
-    pub(super) fn take_batch(&mut self, library: u64) -> bool {
+    pub(super) fn take_batch(&mut self, library: u64) -> Batch {
         if library != self.library || !self.batch_pending {
-            return false;
+            return Batch::Drop;
+        }
+        if self.counting > 0 {
+            return Batch::Wait;
         }
         self.batch_pending = false;
-        true
+        Batch::Run
     }
 }
 
@@ -235,14 +263,33 @@ mod tests {
         let waiting = state.request_batch().expect("schedule a batch");
         state.library_opened();
         assert!(!state.sidebar_current(recount) && !state.home_current(recount));
-        assert!(
-            !state.take_batch(waiting),
+        assert_eq!(
+            state.take_batch(waiting),
+            Batch::Drop,
             "a batch for the old library never runs"
         );
         // The new library batches again; the old timer firing late changes nothing.
         let fresh = state.request_batch().expect("schedule a batch");
-        assert!(!state.take_batch(waiting));
-        assert!(state.take_batch(fresh));
+        assert_eq!(state.take_batch(waiting), Batch::Drop);
+        assert_eq!(state.take_batch(fresh), Batch::Run);
+    }
+
+    #[test]
+    fn a_recount_waits_for_the_one_still_counting() {
+        let mut state = AlbumListState::default();
+        let running = state.begin(both(Timing::Batched));
+        state.worker_started();
+        let next = state.request_batch().expect("schedule a batch");
+        assert_eq!(state.take_batch(next), Batch::Wait);
+        assert_eq!(state.request_batch(), None, "it covers later changes too");
+        state.worker_finished(running);
+        assert_eq!(state.take_batch(next), Batch::Run);
+        // A worker left behind by another library holds nothing up.
+        state.worker_started();
+        state.library_opened();
+        let fresh = state.request_batch().expect("schedule a batch");
+        state.worker_finished(running);
+        assert_eq!(state.take_batch(fresh), Batch::Run);
     }
 
     #[test]
@@ -251,8 +298,8 @@ mod tests {
         let first = state.request_batch().expect("schedule a batch");
         assert_eq!(state.request_batch(), None);
         assert_eq!(state.request_batch(), None);
-        assert!(state.take_batch(first));
-        assert!(!state.take_batch(first), "it runs once");
+        assert_eq!(state.take_batch(first), Batch::Run);
+        assert_eq!(state.take_batch(first), Batch::Drop, "it runs once");
         assert!(
             state.request_batch().is_some(),
             "the next change batches again"

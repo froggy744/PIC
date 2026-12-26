@@ -434,7 +434,7 @@ mod tests {
         // The edit is newer: the older recount's lists are dropped. Only the
         // edit's own two land, at once and counted on its worker.
         let loved = |count| vec![("Loved".to_string(), count)];
-        assert_eq!(*home.borrow(), [loved(0), loved(2)]);
+        assert_eq!(*home.borrow(), [loved(db::NOT_COUNTED), loved(2)]);
     }
 
     #[test]

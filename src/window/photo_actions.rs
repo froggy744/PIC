@@ -1696,13 +1696,15 @@ fn show_open_with_dialog(parent: &gtk::Widget, file: &gio::File) {
         for (button, app) in app_buttons {
             let app_for_launch = app.clone();
             let file_for_launch = file.clone();
-            let dialog_for_launch = dialog.clone();
+            let dialog_for_launch = dialog.downgrade();
             button.connect_clicked(move |_| {
                 let _ = app_for_launch.launch(
                     std::slice::from_ref(&file_for_launch),
                     None::<&gio::AppLaunchContext>,
                 );
-                dialog_for_launch.close();
+                if let Some(dialog) = dialog_for_launch.upgrade() {
+                    dialog.close();
+                }
             });
         }
         dialog

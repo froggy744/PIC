@@ -215,9 +215,10 @@ fn show_create_album_dialog(parent: gtk::Widget, photo_ids: Vec<i64>, context: P
     dialog.set_response_appearance("create", adw::ResponseAppearance::Suggested);
     dialog.set_response_enabled("create", false);
     {
-        let dialog = dialog.clone();
+        let dialog = dialog.downgrade();
         let connection = context.connection.clone();
         entry.connect_changed(move |entry| {
+            let Some(dialog) = dialog.upgrade() else { return };
             let name = entry.text();
             if name.trim().is_empty() {
                 name_error.set_visible(false);
@@ -505,4 +506,38 @@ fn show_remove_folder_confirmation(
         library_changed(&context, LibraryChange::FolderRemoved);
     });
     dialog.present(Some(&parent));
+}
+
+#[cfg(test)]
+mod new_album_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn a_closed_new_album_dialog_is_freed() {
+        adw::init().unwrap();
+        let connection = Rc::new(RefCell::new(Connection::open_in_memory().unwrap()));
+        connection.borrow().execute_batch(db::SCHEMA).unwrap();
+        let anchor = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let window = adw::Window::builder()
+            .default_width(800)
+            .default_height(700)
+            .content(&anchor)
+            .build();
+        window.present();
+        let context = PhotoActionContext::for_tests(&connection);
+        show_create_album_dialog(anchor.upcast(), Vec::new(), context);
+        let dialog = window.visible_dialog().unwrap();
+        dialog.force_close();
+        let dialog = {
+            let weak = dialog.downgrade();
+            drop(dialog);
+            weak
+        };
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while dialog.upgrade().is_some() && std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+        }
+        assert!(dialog.upgrade().is_none(), "the closed dialog is kept");
+    }
 }

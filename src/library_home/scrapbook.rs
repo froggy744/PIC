@@ -564,9 +564,11 @@ impl ScrapbookDashboard {
             dialog.set_response_appearance("create", libadwaita::ResponseAppearance::Suggested);
             dialog.set_response_enabled("create", false);
             {
-                let dialog = dialog.clone();
+                let dialog = dialog.downgrade();
                 entry.connect_changed(move |entry| {
-                    dialog.set_response_enabled("create", !entry.text().trim().is_empty());
+                    if let Some(dialog) = dialog.upgrade() {
+                        dialog.set_response_enabled("create", !entry.text().trim().is_empty());
+                    }
                 });
             }
             let dashboard_for_create = dashboard.clone();

@@ -812,11 +812,15 @@ fn run_print_dialog(
     );
     let print_requested = Rc::new(Cell::new(false));
     if let Some(print_button) = dialog.default_widget().and_downcast::<gtk::Button>() {
-        let dialog_for_print = dialog.clone();
+        // Weak, as every handler inside a dialog: a strong one keeps the
+        // closed dialog and its page images in memory.
+        let dialog_for_print = dialog.downgrade();
         let requested = print_requested.clone();
         print_button.connect_clicked(move |_| {
             requested.set(true);
-            dialog_for_print.close();
+            if let Some(dialog) = dialog_for_print.upgrade() {
+                dialog.close();
+            }
         });
     }
     dialog.connect_closed(move |_| {
@@ -870,9 +874,11 @@ fn build_print_dialog(
     let title = adw::WindowTitle::new(&dialog.title(), job_name);
     header.set_title_widget(Some(&title));
     let cancel_button = gtk::Button::with_mnemonic("_Cancel");
-    let dialog_for_cancel = dialog.clone();
+    let dialog_for_cancel = dialog.downgrade();
     cancel_button.connect_clicked(move |_| {
-        dialog_for_cancel.close();
+        if let Some(dialog) = dialog_for_cancel.upgrade() {
+            dialog.close();
+        }
     });
     header.pack_start(&cancel_button);
     let print_button = gtk::Button::with_mnemonic("_Print");
@@ -978,13 +984,20 @@ fn build_preview_pane(
     pane.append(&caption);
 
     let redraw_preview: Rc<dyn Fn()> = {
-        let preview = preview.clone();
+        // Weak: the widgets' own handlers hold this closure, and the preview
+        // holds the page images.
+        let preview = preview.downgrade();
         let extras = extras.clone();
         let page = current_page.clone();
-        let previous = previous.clone();
-        let next = next.clone();
+        let previous = previous.downgrade();
+        let next = next.downgrade();
         let count = photo_count.clone();
         Rc::new(move || {
+            let (Some(preview), Some(previous), Some(next)) =
+                (preview.upgrade(), previous.upgrade(), next.upgrade())
+            else {
+                return;
+            };
             let current = extras.borrow();
             let pages = print_page_count(count.get(), current.per_page).max(1);
             let shown = bounded_preview_page(page.get(), count.get(), current.per_page);
@@ -2192,6 +2205,42 @@ mod print_extras_tests {
         assert!(landscape_a4.0 * scale <= viewport_width - 2.0 * PREVIEW_MARGIN + 1e-9);
         assert!(landscape_a4.1 * scale <= viewport_height - 2.0 * PREVIEW_MARGIN + 1e-9);
         assert_eq!(preview_page_scale(0.0, 420.0, landscape_a4), 0.0);
+    }
+
+    /// The page images of a large selection must not outlive the dialog.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn a_closed_print_dialog_frees_its_page_images() {
+        adw::init().unwrap();
+        let window = gtk::Window::new();
+        window.set_default_size(1100, 760);
+        window.present();
+        let surfaces = Rc::new(RefCell::new(vec![print_placeholder_surface(); 3]));
+        let (dialog, redraw) = build_print_dialog(
+            &Rc::default(),
+            surfaces.clone(),
+            Rc::new(Cell::new(3)),
+            "three.jpg",
+            None,
+        );
+        drop(redraw);
+        dialog.present(Some(&window));
+        let pump = |done: &dyn Fn() -> bool| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while !done() && std::time::Instant::now() < until {
+                glib::MainContext::default().iteration(false);
+            }
+            done()
+        };
+        assert!(pump(&|| dialog.is_mapped()));
+        dialog.force_close();
+        let dialog = {
+            let weak = dialog.downgrade();
+            drop(dialog);
+            weak
+        };
+        assert!(pump(&|| dialog.upgrade().is_none()), "the dialog is kept");
+        assert!(pump(&|| Rc::strong_count(&surfaces) == 1), "the images are kept");
     }
 
     /// The options dialog: header-bar Print as the default, every option

@@ -821,8 +821,12 @@ fn folders_page(
         content.append(&scroll);
         let done = gtk::Button::with_label("Done");
         done.set_halign(gtk::Align::End);
-        let dialog_for_done = dialog.clone();
-        done.connect_clicked(move |_| { dialog_for_done.close(); });
+        let dialog_for_done = dialog.downgrade();
+        done.connect_clicked(move |_| {
+            if let Some(dialog) = dialog_for_done.upgrade() {
+                dialog.close();
+            }
+        });
         content.append(&done);
         dialog.set_child(Some(&content));
         dialog.present(Some(button));

@@ -324,12 +324,12 @@ pub fn plan_time_block_albums(
     }
     anyhow::ensure!(!blocks.is_empty(), "Choose at least one time block");
     let (membership, params) = rules.predicate(1);
-    let time = "replace(substr(m.captured_at,12,5),'-',':')";
+    let taken = filters::CAPTURED;
     let mut statement = connection.prepare(&format!(
-        "SELECT substr(m.captured_at,1,10), {time}, COUNT(*)
-         FROM photos p JOIN photo_metadata m ON m.photo_id=p.id
+        "SELECT substr({taken},1,10), replace(substr({taken},12,5),'-',':'), COUNT(*)
+         FROM photos p JOIN photos mp ON mp.id=p.id LEFT JOIN photo_metadata m ON m.photo_id=p.id
          WHERE p.trashed=0 AND ({membership})
-           AND m.captured_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]?[0-2][0-9][-:][0-5][0-9]*'
+           AND {taken} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]?[0-2][0-9][-:][0-5][0-9]*'
          GROUP BY 1,2"
     ))?;
     let rows = statement.query_map(rusqlite::params_from_iter(params), |row| {

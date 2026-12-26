@@ -7,6 +7,18 @@ use std::collections::BTreeMap;
 pub const SETTING: &str = "photo-metadata-filters";
 pub const MISSING: &str = "\u{2400}";
 
+/// When the camera took the photo. Photos from before the expanded EXIF fields
+/// have it in `taken_at` only; a file date there is written "…T…" and is no
+/// capture date.
+macro_rules! captured {
+    () => {
+        "COALESCE(m.captured_at,CASE WHEN mp.taken_at GLOB '????-??-?? *' THEN mp.taken_at END)"
+    };
+}
+/// The capture date and time in terms of `mp` (photos) and `m`
+/// (photo_metadata), for queries outside this module.
+pub(super) const CAPTURED: &str = captured!();
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Field {
     Camera,
@@ -130,10 +142,14 @@ impl Field {
             Self::Aperture => "NULLIF(mp.aperture,0)",
             Self::Shutter => "NULLIF(mp.shutter_speed,0)",
             Self::FocalLength => "NULLIF(mp.focal_length,0)",
-            Self::CaptureDate => "substr(m.captured_at,1,10)",
+            Self::CaptureDate => concat!("substr(", captured!(), ",1,10)"),
             // Values and facets are whole hours ("00".."23"); ranges compare
             // `range_expression`'s "HH:MM".
-            Self::CaptureTime => "CASE WHEN substr(m.captured_at,12,2) GLOB '[0-2][0-9]' THEN substr(m.captured_at,12,2) END",
+            Self::CaptureTime => concat!(
+                "(SELECT CASE WHEN substr(d,12,2) GLOB '[0-2][0-9]' THEN substr(d,12,2) END FROM (SELECT ",
+                captured!(),
+                " AS d))"
+            ),
             Self::FileType => "m.file_type",
             Self::Rating => "mp.rating",
             Self::Files => "NULL",
@@ -153,16 +169,14 @@ impl Field {
             // json_each rather than treating the whole array as one value.
             Self::Tags => "NULL",
             Self::TimeBlocks => Self::CaptureTime.range_expression(),
-            // Photos from before the expanded EXIF fields have their camera
-            // date in `taken_at` only; a file date there is written "…T…".
             Self::CaptureMonth => concat!(
                 "(SELECT CASE WHEN substr(d,6,2) BETWEEN '01' AND '12' THEN substr(d,6,2) END FROM (SELECT ",
-                "COALESCE(m.captured_at,CASE WHEN mp.taken_at GLOB '????-??-?? *' THEN mp.taken_at END)",
+                captured!(),
                 " AS d))"
             ),
             Self::CaptureYear => concat!(
                 "(SELECT CASE WHEN substr(d,1,4) GLOB '[12][0-9][0-9][0-9]' THEN substr(d,1,4) END FROM (SELECT ",
-                "COALESCE(m.captured_at,CASE WHEN mp.taken_at GLOB '????-??-?? *' THEN mp.taken_at END)",
+                captured!(),
                 " AS d))"
             ),
         }
@@ -175,7 +189,11 @@ impl Field {
     /// (EXIF times are stored as "HH-MM-SS"), every other field its value.
     fn range_expression(self) -> &'static str {
         match self {
-            Self::CaptureTime => "CASE WHEN substr(m.captured_at,12,5) GLOB '[0-2][0-9][-:][0-5][0-9]' THEN replace(substr(m.captured_at,12,5),'-',':') END",
+            Self::CaptureTime => concat!(
+                "(SELECT CASE WHEN substr(d,12,5) GLOB '[0-2][0-9][-:][0-5][0-9]' THEN replace(substr(d,12,5),'-',':') END FROM (SELECT ",
+                captured!(),
+                " AS d))"
+            ),
             _ => self.expression(),
         }
     }
@@ -291,7 +309,7 @@ pub fn time_block_facets(c: &Connection, minutes: u32) -> Result<Vec<Facet>> {
         "(CAST(substr({time},1,2) AS INTEGER)*60+CAST(substr({time},4,2) AS INTEGER))/{minutes}*{minutes}"
     );
     let mut stmt = c.prepare(&format!(
-        "SELECT {start}, COUNT(*) FROM photos mp JOIN photo_metadata m ON m.photo_id=mp.id
+        "SELECT {start}, COUNT(*) FROM photos mp LEFT JOIN photo_metadata m ON m.photo_id=mp.id
          WHERE mp.trashed=0 AND {time} IS NOT NULL AND substr({time},1,2) < '24'
          GROUP BY 1 ORDER BY 1"
     ))?;
@@ -761,6 +779,19 @@ mod tests {
         assert_eq!(count(&[(month, "12"), (year, "2019")]), 1);
         assert_eq!(count(&[(month, "11"), (month, "12"), (year, "2019")]), 2);
         assert_eq!(count(&[(month, MISSING)]), 3);
+        // Capture date and time find the older import's photo too.
+        assert_eq!(count(&[(Field::CaptureDate, "2004-12-25")]), 1);
+        assert_eq!(count(&[(Field::CaptureDate, "2025-12-26")]), 0);
+        assert_eq!(count(&[(Field::CaptureTime, "09")]), 1);
+        let mut blocks = AlbumRules::default();
+        let block = blocks.categories.entry(Field::TimeBlocks).or_default();
+        block.values.push("09:00-09:59".into());
+        let albums =
+            crate::db::plan_time_block_albums(&c, "", &blocks, crate::db::TimeBlockNames::Time)
+                .unwrap();
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].photos, 1);
+        assert_eq!(count_matching(&c, &albums[0].rules.to_scope()).unwrap(), 1);
         let values: Vec<_> = facets(&c, &BrowseScope::default(), month)
             .unwrap()
             .iter()

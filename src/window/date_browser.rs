@@ -423,7 +423,12 @@ impl DateBrowser {
                 // Request only the cover, through the same deduplicated worker
                 // as gallery thumbnails. These bounded retries never decode an
                 // original on the GTK thread and stop when the tile is gone.
-                crate::thumbnail::request_priority(source.clone(), mtime, size, true);
+                // Off the GTK thread: it checks that the original is reachable,
+                // which can wait on a sleeping drive.
+                let wanted = source.clone();
+                gio::spawn_blocking(move || {
+                    crate::thumbnail::request_priority(wanted, mtime, size, true);
+                });
                 for delay in [2, 8] {
                     let picture = picture.downgrade();
                     let source = source.clone();

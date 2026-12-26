@@ -215,8 +215,8 @@ pub fn create_smart_album(
 ) -> Result<Album> {
     rules.validate()?;
     anyhow::ensure!(
-        !rules.categories.contains_key(&filters::Field::TimeBlocks),
-        "Time blocks make one album per block"
+        !rules.categories.keys().any(|field| field.makes_albums()),
+        "These conditions make several albums"
     );
     let mut album = insert_album(connection, name, Some(rules.to_json()?))?;
     fill_smart_album_counts(
@@ -227,15 +227,16 @@ pub fn create_smart_album(
     Ok(album)
 }
 
-/// Most albums one Time blocks condition may make, so conditions that are
+/// Most albums one set of new rules may make, so conditions that are
 /// too broad (every block over years) are refused instead of flooding the
 /// sidebar.
-pub const MAX_TIME_BLOCK_ALBUMS: usize = 200;
+pub const MAX_PLANNED_ALBUMS: usize = 200;
 
-/// One album of a Time blocks condition: the other rules plus that block's
-/// date and inclusive "HH:MM" capture time range.
+/// One of the albums a condition makes ([`plan_albums`]). A Time blocks
+/// condition's has the other rules plus that block's date and inclusive
+/// "HH:MM" capture time range; an Album per year condition's, plus that year.
 #[derive(Clone, Debug, PartialEq)]
-pub struct TimeBlockAlbum {
+pub struct PlannedAlbum {
     pub name: String,
     pub rules: filters::AlbumRules,
     pub photos: i64,
@@ -308,7 +309,7 @@ pub fn plan_time_block_albums(
     name: &str,
     rules: &filters::AlbumRules,
     names: TimeBlockNames,
-) -> Result<Vec<TimeBlockAlbum>> {
+) -> Result<Vec<PlannedAlbum>> {
     use filters::{Field, Selection};
     let chosen = rules
         .categories
@@ -350,14 +351,14 @@ pub fn plan_time_block_albums(
         }
     }
     anyhow::ensure!(
-        found.len() <= MAX_TIME_BLOCK_ALBUMS,
-        "That would make {} albums. Narrow the conditions, for example with a Capture date, to at most {MAX_TIME_BLOCK_ALBUMS}.",
+        found.len() <= MAX_PLANNED_ALBUMS,
+        "That would make {} albums. Narrow the conditions, for example with a Capture date, to at most {MAX_PLANNED_ALBUMS}.",
         found.len()
     );
     let mut base = rules.clone();
     base.categories.remove(&Field::TimeBlocks);
     let name = name.trim();
-    let albums: Vec<TimeBlockAlbum> = found
+    let albums: Vec<PlannedAlbum> = found
         .into_iter()
         .map(|((day, start, end), photos)| {
             // The block's end shown as the next block's start (09:00–09:30).
@@ -385,7 +386,7 @@ pub fn plan_time_block_albums(
                     ..Default::default()
                 },
             );
-            TimeBlockAlbum {
+            PlannedAlbum {
                 exists: check_new_album_name(connection, &album_name).is_err(),
                 name: album_name,
                 rules,
@@ -402,12 +403,116 @@ pub fn plan_time_block_albums(
     Ok(albums)
 }
 
-/// Create the albums of a Time blocks condition in one transaction. A block
-/// whose name is already taken (an earlier run) is left alone, so running
-/// the same condition again adds only new blocks. Returns how many were made.
-pub fn create_time_block_albums(
+/// The albums that new rules make instead of one album: one per time block
+/// and day, or one per year, month or month of each year. `None` when they
+/// make one ordinary album.
+pub fn plan_albums(
     connection: &Connection,
-    albums: &[TimeBlockAlbum],
+    name: &str,
+    rules: &filters::AlbumRules,
+    names: TimeBlockNames,
+) -> Result<Option<Vec<PlannedAlbum>>> {
+    use filters::Field;
+    let has = |field| rules.categories.contains_key(&field);
+    let calendar = has(Field::YearAlbums) || has(Field::MonthAlbums);
+    if has(Field::TimeBlocks) {
+        anyhow::ensure!(
+            !calendar,
+            "Time blocks cannot be used with Album per year or Album per month"
+        );
+        plan_time_block_albums(connection, name, rules, names).map(Some)
+    } else if calendar {
+        plan_calendar_albums(connection, name, rules).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// One album per chosen year, month, or month of each year that has photos
+/// matching all of `rules`, in date order: "Dec 2019", "Photos December",
+/// "Photos 2019-12 December".
+fn plan_calendar_albums(
+    connection: &Connection,
+    name: &str,
+    rules: &filters::AlbumRules,
+) -> Result<Vec<PlannedAlbum>> {
+    use filters::{Field, Selection};
+    // What makes the albums, and the condition each album is saved with.
+    let parts: Vec<(Field, Field)> = [
+        (Field::YearAlbums, Field::CaptureYear),
+        (Field::MonthAlbums, Field::CaptureMonth),
+    ]
+    .into_iter()
+    .filter(|(each, _)| rules.categories.contains_key(each))
+    .collect();
+    let mut base = rules.clone();
+    for (each, saved) in &parts {
+        anyhow::ensure!(
+            !rules.categories.contains_key(saved),
+            "Use {} or {}, not both",
+            each.label(),
+            saved.label()
+        );
+        base.categories.remove(each);
+    }
+    let (membership, params) = rules.predicate(1);
+    let columns: Vec<_> = parts.iter().map(|(_, saved)| saved.expression()).collect();
+    let mut statement = connection.prepare(&format!(
+        "SELECT COUNT(*), {} FROM photos p JOIN photos mp ON mp.id=p.id
+         LEFT JOIN photo_metadata m ON m.photo_id=p.id
+         WHERE p.trashed=0 AND ({membership}) GROUP BY {} ORDER BY {}",
+        columns.join(","),
+        if parts.len() == 2 { "2,3" } else { "2" },
+        if parts.len() == 2 { "2,3" } else { "2" },
+    ))?;
+    let found = statement
+        .query_map(rusqlite::params_from_iter(params), |row| {
+            let values = (0..parts.len())
+                .map(|part| row.get::<_, String>(part + 1))
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok((values, row.get::<_, i64>(0)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    anyhow::ensure!(
+        found.len() <= MAX_PLANNED_ALBUMS,
+        "That would make {} albums. Choose fewer years or months, to make at most {MAX_PLANNED_ALBUMS}.",
+        found.len()
+    );
+    Ok(found
+        .into_iter()
+        .map(|(values, photos)| {
+            let date = match values.as_slice() {
+                [year, month] => {
+                    format!("{year}-{month} {}", Field::CaptureMonth.display(month))
+                }
+                [only] => parts[0].1.display(only),
+                _ => String::new(),
+            };
+            let album_name = format!("{} {date}", name.trim()).trim().to_owned();
+            let mut rules = base.clone();
+            for ((_, saved), value) in parts.iter().zip(values) {
+                let chosen = Selection {
+                    values: vec![value],
+                    ..Default::default()
+                };
+                rules.categories.insert(*saved, chosen);
+            }
+            PlannedAlbum {
+                exists: check_new_album_name(connection, &album_name).is_err(),
+                name: album_name,
+                rules,
+                photos,
+            }
+        })
+        .collect())
+}
+
+/// Create the planned albums in one transaction. An album
+/// whose name is already taken (an earlier run) is left alone, so running
+/// the same condition again adds only new ones. Returns how many were made.
+pub fn create_planned_albums(
+    connection: &Connection,
+    albums: &[PlannedAlbum],
 ) -> Result<usize> {
     let transaction = write(connection)?;
     let mut created = 0;

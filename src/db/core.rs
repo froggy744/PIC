@@ -439,7 +439,7 @@ mod catalogue_write_tests {
         let collage =
             save_collage_project(&window, None, Path::new("/collage.jpg"), &details, &draft(1))
                 .unwrap();
-        let block = |name: &str| TimeBlockAlbum {
+        let block = |name: &str| PlannedAlbum {
             name: name.into(),
             rules: filters::AlbumRules {
                 rating: "5".into(),
@@ -459,7 +459,7 @@ mod catalogue_write_tests {
             ("tag removed", Box::new(|| scrapbook_remove_tag(&window, 1, "Sea"))),
             ("albums deleted", Box::new(|| delete_albums(&window, &[first, second]).map(drop))),
             ("time blocks", Box::new(|| {
-                create_time_block_albums(&window, &[block("Morning")]).map(drop)
+                create_planned_albums(&window, &[block("Morning")]).map(drop)
             })),
         ];
         let mut refused = Vec::new();

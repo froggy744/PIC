@@ -315,16 +315,13 @@ fn show_new_smart_album_rules(
         rules,
         Rc::new(move |entered, rules, names| {
             let name = if ask_name { entered } else { name.as_str() };
-            // A Time blocks condition makes one Smart Album per chosen block.
-            if rules
-                .categories
-                .contains_key(&db::filters::Field::TimeBlocks)
-            {
+            // Time blocks and Album per year make several Smart Albums.
+            let planned = db::plan_albums(&context.connection.borrow(), name, rules, names)?;
+            if let Some(albums) = planned {
                 let connection = context.connection.borrow();
-                let albums = db::plan_time_block_albums(&connection, name, rules, names)?;
                 anyhow::ensure!(
-                    db::create_time_block_albums(&connection, &albums)? > 0,
-                    "These time albums already exist"
+                    db::create_planned_albums(&connection, &albums)? > 0,
+                    "These albums already exist"
                 );
                 drop(connection);
                 albums_edited(&context);

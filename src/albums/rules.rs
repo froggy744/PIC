@@ -33,6 +33,7 @@ impl RuleOp {
         match self {
             Self::AnyOf if is_flag(field) => "is",
             Self::AnyOf if field == Field::Tags => "has any of",
+            Self::AnyOf if field.makes_albums() => "one for each of",
             Self::AnyOf => "is any of",
             Self::Between => "between",
             Self::AtLeast if field == Field::CaptureDate => "on or after",
@@ -67,13 +68,21 @@ fn is_flag(field: Field) -> bool {
 
 /// Fields a Smart Album can use: every metadata filter field except Files
 /// (online, offline and corrupt are not stored metadata), Capture month and
-/// Capture year after Capture date, and Time blocks when the dialog makes new
-/// albums (`time_blocks`).
+/// Capture year after Capture date, and the conditions that make several
+/// albums (`Field::makes_albums`) when the dialog makes new ones
+/// (`time_blocks`).
 pub fn rule_fields(time_blocks: bool) -> Vec<Field> {
     Field::ALL
         .into_iter()
         .filter(|field| *field != Field::Files)
         .flat_map(|field| match field {
+            Field::CaptureDate if time_blocks => vec![
+                field,
+                Field::CaptureMonth,
+                Field::CaptureYear,
+                Field::YearAlbums,
+                Field::MonthAlbums,
+            ],
             Field::CaptureDate => vec![field, Field::CaptureMonth, Field::CaptureYear],
             _ => vec![field],
         })
@@ -255,8 +264,8 @@ pub struct RulesDialogSpec {
     pub accept_label: &'static str,
     /// A banner above the conditions, e.g. filters that could not be saved.
     pub notice: Option<String>,
-    /// Offer the Time blocks condition, which makes one Smart Album per
-    /// chosen block (new Smart Albums only).
+    /// Offer Time blocks, Album per year and Album per month, which make one
+    /// Smart Album per chosen value (new Smart Albums only).
     pub time_blocks: bool,
 }
 
@@ -670,6 +679,8 @@ impl Editor {
         }
         .unwrap_or_default()
         .into_iter()
+        // Photos without a date have no year or month to make an album of.
+        .filter(|facet| !field.makes_albums() || facet.value != filters::MISSING)
         .map(|facet| (facet.value, Some(facet.count)))
         .collect::<Vec<_>>();
         // Saved values the library no longer has stay visible and removable.
@@ -761,9 +772,13 @@ impl Editor {
             })
         };
         populate("");
-        if block.is_some() {
-            // All times: every block photos were taken in, one album each.
-            let all = gtk::CheckButton::with_label("All times");
+        if field.makes_albums() {
+            // Every block, year or month photos were taken in, one album each.
+            let all = gtk::CheckButton::with_label(match field {
+                Field::YearAlbums => "All years",
+                Field::MonthAlbums => "All months",
+                _ => "All times",
+            });
             all.add_css_class("smart-album-all-values");
             let every: Vec<String> = choices
                 .iter()
@@ -850,31 +865,41 @@ impl Editor {
                     Ok(count) => format!("{count} matching photos"),
                     Err(_) => String::new(),
                 };
-                if !rules.categories.contains_key(&Field::TimeBlocks) {
-                    self.status.set_text(&photos);
-                    self.accept.set_sensitive(named);
-                    return;
-                }
                 let name = self
                     .name
                     .as_ref()
                     .map(|row| row.text().to_string())
                     .unwrap_or_else(|| self.given_name.clone());
                 let names = self.time_block_names();
-                match db::plan_time_block_albums(&self.connection.borrow(), &name, &rules, names) {
-                    Ok(albums) if albums.is_empty() => {
-                        self.status
-                            .set_text(&format!("{photos}, none with a capture time"));
+                let has = |field| rules.categories.contains_key(&field);
+                let kind = if has(Field::MonthAlbums) {
+                    "monthly"
+                } else if has(Field::YearAlbums) {
+                    "yearly"
+                } else {
+                    "time"
+                };
+                match db::plan_albums(&self.connection.borrow(), &name, &rules, names) {
+                    Ok(None) => {
+                        self.status.set_text(&photos);
+                        self.accept.set_sensitive(named);
+                    }
+                    Ok(Some(albums)) if albums.is_empty() => {
+                        self.status.set_text(&if kind == "time" {
+                            format!("{photos}, none with a capture time")
+                        } else {
+                            photos
+                        });
                         self.accept.set_sensitive(false);
                     }
-                    Ok(albums) => {
+                    Ok(Some(albums)) => {
                         let new: Vec<_> = albums.iter().filter(|album| !album.exists).collect();
                         let existing = albums.len() - new.len();
                         let mut text = match new.as_slice() {
                             [] => "These albums already exist.".to_string(),
-                            [only] => format!("{photos} in 1 time album: “{}”", only.name),
+                            [only] => format!("{photos} in 1 {kind} album: “{}”", only.name),
                             [first, ..] => format!(
-                                "{photos} in {} time albums, such as “{}”",
+                                "{photos} in {} {kind} albums, such as “{}”",
                                 new.len(),
                                 first.name
                             ),
@@ -1027,6 +1052,8 @@ mod tests {
         // Time blocks only where new albums are made; hour blocks first.
         assert!(!rule_fields(false).contains(&Field::TimeBlocks));
         assert!(rule_fields(true).contains(&Field::TimeBlocks));
+        assert!(!rule_fields(false).contains(&Field::YearAlbums));
+        assert!(rule_fields(true).contains(&Field::YearAlbums));
         assert_eq!(
             Condition::new(Field::TimeBlocks).op.block_minutes(),
             Some(60)

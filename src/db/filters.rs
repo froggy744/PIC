@@ -59,6 +59,13 @@ pub enum Field {
     CaptureMonth,
     /// The year a photo was taken in. As [`Field::CaptureMonth`].
     CaptureYear,
+    /// Years that each become an album of their own. Only a new Smart
+    /// Album's condition, as [`Field::TimeBlocks`]: saved as Capture year
+    /// rules (`db::plan_albums`).
+    YearAlbums,
+    /// As [`Field::YearAlbums`], for months ("01".."12"): of each chosen year
+    /// when both are used, otherwise whatever the year.
+    MonthAlbums,
 }
 impl Field {
     pub const ALL: [Self; 25] = [
@@ -118,7 +125,16 @@ impl Field {
             Self::TimeBlocks => "Time blocks",
             Self::CaptureMonth => "Capture month",
             Self::CaptureYear => "Capture year",
+            Self::YearAlbums => "Album per year",
+            Self::MonthAlbums => "Album per month",
         }
+    }
+    /// A condition that makes several albums and is never saved in one.
+    pub fn makes_albums(self) -> bool {
+        matches!(
+            self,
+            Self::TimeBlocks | Self::YearAlbums | Self::MonthAlbums
+        )
     }
     pub fn numeric(self) -> bool {
         matches!(
@@ -169,12 +185,12 @@ impl Field {
             // json_each rather than treating the whole array as one value.
             Self::Tags => "NULL",
             Self::TimeBlocks => Self::CaptureTime.range_expression(),
-            Self::CaptureMonth => concat!(
+            Self::CaptureMonth | Self::MonthAlbums => concat!(
                 "(SELECT CASE WHEN substr(d,6,2) BETWEEN '01' AND '12' THEN substr(d,6,2) END FROM (SELECT ",
                 captured!(),
                 " AS d))"
             ),
-            Self::CaptureYear => concat!(
+            Self::CaptureYear | Self::YearAlbums => concat!(
                 "(SELECT CASE WHEN substr(d,1,4) GLOB '[12][0-9][0-9][0-9]' THEN substr(d,1,4) END FROM (SELECT ",
                 captured!(),
                 " AS d))"
@@ -223,7 +239,7 @@ impl Field {
                 Err(_) => value.into(),
             };
         }
-        if self == Self::CaptureMonth {
+        if matches!(self, Self::CaptureMonth | Self::MonthAlbums) {
             const MONTHS: [&str; 12] = [
                 "January",
                 "February",
@@ -733,6 +749,91 @@ mod tests {
         .unwrap();
         c.execute_batch("INSERT INTO album_photos VALUES (1,1),(1,3); UPDATE photos SET rating=3 WHERE id=1; UPDATE photos SET favorite=1 WHERE id=2;").unwrap();
         c
+    }
+
+    #[test]
+    fn album_per_year_makes_one_december_album_for_each_year() {
+        use crate::db::{create_planned_albums, plan_albums, TimeBlockNames};
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch(
+            "INSERT INTO photos(id,path,taken_at) VALUES
+                (1,'1','2018-12-24 18-00-00'),(2,'2','2019-12-01 09-00-00'),
+                (3,'3','2019-12-31 09-00-00'),(4,'4','2019-11-30 09-00-00'),
+                (5,'5','2020-06-01 09-00-00'),(6,'6','2021-12-26T15:06:34+02:00');",
+        )
+        .unwrap();
+        let mut rules = AlbumRules::default();
+        let mut choose = |field, values: &[&str]| {
+            let selection = rules
+                .categories
+                .entry(field)
+                .or_insert_with(Selection::default);
+            selection.values = values.iter().map(|value| value.to_string()).collect();
+        };
+        choose(Field::CaptureMonth, &["12"]);
+        choose(Field::YearAlbums, &["2018", "2019", "2020"]);
+        let plan = || {
+            plan_albums(&c, "Dec", &rules, TimeBlockNames::Time)
+                .unwrap()
+                .unwrap()
+        };
+        // 2020 has no December photos, so it gets no album.
+        let planned: Vec<_> = plan().iter().map(|a| (a.name.clone(), a.photos)).collect();
+        assert_eq!(planned, [("Dec 2018".into(), 1), ("Dec 2019".into(), 2)]);
+        assert_eq!(create_planned_albums(&c, &plan()).unwrap(), 2);
+        let saved: Vec<_> = crate::db::albums(&c)
+            .unwrap()
+            .into_iter()
+            .filter(|album| album.is_smart())
+            .map(|album| (album.name, album.photo_count))
+            .collect();
+        assert_eq!(saved.len(), 2);
+        assert!(
+            planned.iter().all(|album| saved.contains(album)),
+            "{saved:?}"
+        );
+        // Again: nothing new. Without the condition: one ordinary album.
+        assert_eq!(create_planned_albums(&c, &plan()).unwrap(), 0);
+        rules.categories.remove(&Field::YearAlbums);
+        let single = plan_albums(&c, "Dec", &rules, TimeBlockNames::Time).unwrap();
+        assert!(single.is_none());
+
+        // A calendar: every month of the chosen year that has photos.
+        let named = |rules: &AlbumRules, name| -> Vec<_> {
+            plan_albums(&c, name, rules, TimeBlockNames::Time)
+                .unwrap()
+                .unwrap()
+                .into_iter()
+                .map(|a| (a.name, count_matching(&c, &a.rules.to_scope()).unwrap()))
+                .collect()
+        };
+        let choice = |values: &[&str]| Selection {
+            values: values.iter().map(|value| value.to_string()).collect(),
+            ..Default::default()
+        };
+        let mut rules = AlbumRules::default();
+        rules
+            .categories
+            .insert(Field::MonthAlbums, choice(&["06", "11", "12"]));
+        assert_eq!(
+            named(&rules, ""),
+            [
+                ("June".into(), 1),
+                ("November".into(), 1),
+                ("December".into(), 3)
+            ]
+        );
+        rules
+            .categories
+            .insert(Field::YearAlbums, choice(&["2019"]));
+        assert_eq!(
+            named(&rules, "Photos"),
+            [
+                ("Photos 2019-11 November".into(), 1),
+                ("Photos 2019-12 December".into(), 2)
+            ]
+        );
     }
 
     #[test]

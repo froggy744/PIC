@@ -1892,7 +1892,7 @@ mod tests {
 
         // Each album is an ordinary Smart Album: a photo indexed later in
         // that time joins it.
-        assert_eq!(create_time_block_albums(&connection, &plan).unwrap(), 3);
+        assert_eq!(create_planned_albums(&connection, &plan).unwrap(), 3);
         let first = albums(&connection)
             .unwrap()
             .into_iter()
@@ -1912,7 +1912,7 @@ mod tests {
             plan_time_block_albums(&connection, "Race", &chosen, TimeBlockNames::NameDateTime)
                 .unwrap();
         assert!(again.iter().all(|album| album.exists));
-        assert_eq!(create_time_block_albums(&connection, &again).unwrap(), 0);
+        assert_eq!(create_planned_albums(&connection, &again).unwrap(), 0);
 
         // Names: time only, or ddmmyy and time. Time-only names would repeat
         // across days, so they need one day.

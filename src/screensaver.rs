@@ -159,14 +159,21 @@ struct Preferences {
     background_colour: Option<[u8; 3]>,
 }
 impl Preferences {
-    fn load(connection: &Connection) -> Self {
+    /// `own_style`: the active theme keeps a style of its own (Terminal);
+    /// until it has one it starts from the other themes' style.
+    fn load(connection: &Connection, own_style: bool) -> Self {
         let setting = |key| {
             db::setting(connection, key)
                 .ok()
                 .flatten()
                 .unwrap_or_default()
         };
-        let style = Style::from_saved(&setting(STYLE_KEY));
+        // First: the tile count below belongs to the style.
+        let own = own_style.then(|| setting(TERMINAL_STYLE_KEY));
+        let style = Style::from_saved(
+            &own.filter(|own| !own.is_empty())
+                .unwrap_or_else(|| setting(STYLE_KEY)),
+        );
         Self {
             style,
             source: setting(SOURCE_KEY),
@@ -204,7 +211,12 @@ impl Preferences {
             background_colour: parse_background_colour(&setting(BACKGROUND_COLOUR_KEY)),
         }
     }
-    fn save(&self, connection: &Connection) {
+    fn save(&self, connection: &Connection, own_style: bool) {
+        let style_key = if own_style {
+            TERMINAL_STYLE_KEY
+        } else {
+            STYLE_KEY
+        };
         if let Err(error) = db::set_setting(
             connection,
             &tile_count_setting_key(self.style),
@@ -213,7 +225,7 @@ impl Preferences {
             eprintln!("PIC screensaver: could not save per-style tile count: {error}");
         }
         for (key, value) in [
-            (STYLE_KEY, self.style.key().to_owned()),
+            (style_key, self.style.key().to_owned()),
             (SOURCE_KEY, self.source.clone()),
             (DURATION_KEY, self.seconds.to_string()),
             (SHUFFLE_KEY, self.shuffle.to_string()),
@@ -694,12 +706,7 @@ pub fn open(
     own_style: bool,
 ) {
     let terminal = own_style;
-    let mut current = Preferences::load(&connection.borrow());
-    if terminal {
-        if let Ok(Some(saved)) = db::setting(&connection.borrow(), TERMINAL_STYLE_KEY) {
-            current.style = Style::from_saved(&saved);
-        }
-    }
+    let current = Preferences::load(&connection.borrow(), terminal);
     let mut sources = vec![
         ("All Photos".to_owned(), Source::All),
         ("Favourites".to_owned(), Source::Favorites),
@@ -1226,12 +1233,7 @@ pub fn open(
         };
         let style = prefs.style.resolved();
         if !style.uses_photos() {
-            prefs.save(&connection.borrow());
-            if terminal {
-                if let Err(error) = db::set_setting(&connection.borrow(), TERMINAL_STYLE_KEY, prefs.style.key()) {
-                    eprintln!("PIC screensaver: could not remember Terminal style: {error}");
-                }
-            }
+            prefs.save(&connection.borrow(), terminal);
             if let Some(dialog) = dialog_for_start.upgrade() { dialog.close(); }
             start_screensaver(&parent, Vec::new(), prefs, style);
             return;
@@ -1258,12 +1260,7 @@ pub fn open(
             notice.set_visible(true);
             return;
         }
-        prefs.save(&connection.borrow());
-        if terminal {
-            if let Err(error) = db::set_setting(&connection.borrow(), TERMINAL_STYLE_KEY, prefs.style.key()) {
-                eprintln!("PIC screensaver: could not remember Terminal style: {error}");
-            }
-        }
+        prefs.save(&connection.borrow(), terminal);
         if prefs.shuffle {
             shuffle(&mut photos);
         }
@@ -2206,11 +2203,11 @@ mod tests {
         connection
             .execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             .unwrap();
-        let mut preferences = Preferences::load(&connection);
+        let mut preferences = Preferences::load(&connection, false);
         preferences.style = Style::CoverFlow;
         preferences.source = Source::Album(37).key();
-        preferences.save(&connection);
-        let loaded = Preferences::load(&connection);
+        preferences.save(&connection, false);
+        let loaded = Preferences::load(&connection, false);
         assert_eq!(loaded.style, Style::CoverFlow);
         assert_eq!(loaded.source, "album:37");
     }
@@ -2271,8 +2268,8 @@ mod tests {
             background_colour: None,
             exclude_portraits: true,
         };
-        prefs.save(&connection);
-        let restored = Preferences::load(&connection);
+        prefs.save(&connection, false);
+        let restored = Preferences::load(&connection, false);
         assert_eq!(restored.style, Style::Floating);
         assert_eq!(restored.source, "album:42");
         assert_eq!(restored.seconds, 14);
@@ -2290,8 +2287,8 @@ mod tests {
             style: Style::Fade,
             ..prefs
         };
-        another.save(&connection);
-        let restored = Preferences::load(&connection);
+        another.save(&connection, false);
+        let restored = Preferences::load(&connection, false);
         assert_eq!(restored.style, Style::Fade);
         assert!(!restored.clock);
         assert!(restored.captions);
@@ -2313,13 +2310,34 @@ mod tests {
         ] {
             db::set_setting(&connection, STYLE_KEY, style).unwrap();
             assert_eq!(
-                Preferences::load(&connection).mosaic_tiles,
+                Preferences::load(&connection, false).mosaic_tiles,
                 expected,
                 "{style}"
             );
         }
         db::set_setting(&connection, MOSAIC_TILES_KEY, "17").unwrap();
-        assert_eq!(Preferences::load(&connection).mosaic_tiles, 17);
+        assert_eq!(Preferences::load(&connection, false).mosaic_tiles, 17);
+    }
+
+    #[test]
+    fn a_theme_with_its_own_style_gets_that_styles_tiles() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .unwrap();
+        let load = |own| {
+            let prefs = Preferences::load(&connection, own);
+            (prefs.style, prefs.mosaic_tiles)
+        };
+        let mut prefs = Preferences::load(&connection, false);
+        (prefs.style, prefs.mosaic_tiles) = (Style::Mosaic, 10_000);
+        prefs.save(&connection, false);
+        assert_eq!(load(true), (Style::Mosaic, 10_000), "no own style yet");
+
+        (prefs.style, prefs.mosaic_tiles) = (Style::Grid, 30);
+        prefs.save(&connection, true);
+        assert_eq!(load(false), (Style::Mosaic, 10_000));
+        assert_eq!(load(true), (Style::Grid, 30));
     }
 
     #[test]
@@ -2328,19 +2346,19 @@ mod tests {
         connection
             .execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             .unwrap();
-        let mut mosaic = Preferences::load(&connection);
+        let mut mosaic = Preferences::load(&connection, false);
         mosaic.mosaic_tiles = 42;
-        mosaic.save(&connection);
+        mosaic.save(&connection, false);
         let grid = Preferences {
             style: Style::Grid,
             mosaic_tiles: 9,
             ..mosaic.clone()
         };
-        grid.save(&connection);
+        grid.save(&connection, false);
         db::set_setting(&connection, STYLE_KEY, Style::Mosaic.key()).unwrap();
-        assert_eq!(Preferences::load(&connection).mosaic_tiles, 42);
+        assert_eq!(Preferences::load(&connection, false).mosaic_tiles, 42);
         db::set_setting(&connection, STYLE_KEY, Style::Grid.key()).unwrap();
-        assert_eq!(Preferences::load(&connection).mosaic_tiles, 9);
+        assert_eq!(Preferences::load(&connection, false).mosaic_tiles, 9);
     }
 
     #[test]
@@ -2371,11 +2389,11 @@ mod tests {
         connection
             .execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             .unwrap();
-        let prefs = Preferences::load(&connection);
+        let prefs = Preferences::load(&connection, false);
         assert_eq!(prefs.seconds, 3);
         assert_eq!(prefs.transition_ms, 900);
-        prefs.save(&connection);
-        assert_eq!(Preferences::load(&connection).transition_ms, 900);
+        prefs.save(&connection, false);
+        assert_eq!(Preferences::load(&connection, false).transition_ms, 900);
     }
 
     #[test]
@@ -2384,12 +2402,12 @@ mod tests {
         connection
             .execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             .unwrap();
-        let mut prefs = Preferences::load(&connection);
+        let mut prefs = Preferences::load(&connection, false);
         assert_eq!(prefs.background_colour, None);
         prefs.background_colour = Some([18, 52, 86]);
-        prefs.save(&connection);
+        prefs.save(&connection, false);
         assert_eq!(
-            Preferences::load(&connection).background_colour,
+            Preferences::load(&connection, false).background_colour,
             Some([18, 52, 86])
         );
     }

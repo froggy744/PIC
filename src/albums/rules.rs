@@ -2,8 +2,9 @@
 //! dialog that edits them. One condition per field, mapped one-to-one onto a
 //! filter category, so a saved album keeps PIC's filter semantics: AND
 //! between conditions, OR between the values chosen for one condition.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -268,7 +269,7 @@ pub struct RulesDialogSpec {
     /// Smart Album per chosen value (new Smart Albums, and sets of them).
     pub time_blocks: bool,
     /// The albums made together whose one rule this dialog edits.
-    pub edited_set: Option<Rc<db::SavedAlbumSet>>,
+    pub edited_set: Option<Arc<db::SavedAlbumSet>>,
 }
 
 /// Gets the album name, the validated rules and how a Time blocks
@@ -281,14 +282,17 @@ struct Editor {
     list: gtk::ListBox,
     status: gtk::Label,
     error: gtk::Label,
-    accept: gtk::Button,
+    /// Weak: the button's click handler holds the editor.
+    accept: glib::WeakRef<gtk::Button>,
     name: Option<adw::EntryRow>,
     time_blocks: bool,
     /// Album names of a Time blocks condition; shown only with one.
     names_group: adw::PreferencesGroup,
     names: adw::ComboRow,
-    edited_set: Option<Rc<db::SavedAlbumSet>>,
+    edited_set: Option<Arc<db::SavedAlbumSet>>,
     pending_count: RefCell<Option<glib::SourceId>>,
+    /// Which preview is current; a worker's older answer is dropped.
+    asked: Cell<u64>,
 }
 
 /// Present the Smart Album rules dialog. `on_accept` gets the album name
@@ -414,13 +418,14 @@ pub fn present_rules_dialog(
         list,
         status,
         error,
-        accept: accept.clone(),
+        accept: accept.downgrade(),
         name: name.clone(),
         time_blocks: spec.time_blocks,
         names_group,
         names: names.clone(),
         edited_set: spec.edited_set.clone(),
         pending_count: RefCell::new(None),
+        asked: Cell::new(0),
     });
     if editor.conditions.borrow().is_empty() {
         editor
@@ -828,6 +833,7 @@ impl Editor {
     }
 
     fn schedule_status(self: &Rc<Self>) {
+        self.ask_again();
         if let Some(source) = self.pending_count.borrow_mut().take() {
             source.remove();
         }
@@ -841,7 +847,6 @@ impl Editor {
         self.pending_count.replace(Some(source));
     }
 
-    /// Validate the conditions and show how many photos they match.
     fn time_block_names(&self) -> db::TimeBlockNames {
         db::TimeBlockNames::ALL
             .get(self.names.selected() as usize)
@@ -849,7 +854,10 @@ impl Editor {
             .unwrap_or(db::TimeBlockNames::Time)
     }
 
-    fn refresh_status_now(&self) {
+    /// Validate the conditions, then ask a worker how many photos they match
+    /// and what saving does ([`preview`]).
+    fn refresh_status_now(self: &Rc<Self>) {
+        self.ask_again();
         self.error.set_visible(false);
         self.names_group.set_visible(
             self.time_blocks
@@ -859,10 +867,6 @@ impl Editor {
                     .iter()
                     .any(|condition| condition.field == Field::TimeBlocks),
         );
-        let named = self
-            .name
-            .as_ref()
-            .map_or(true, |row| !row.text().trim().is_empty());
         let several = self
             .conditions
             .borrow()
@@ -876,87 +880,172 @@ impl Editor {
                 "Album name"
             });
         }
-        match rules_from_conditions(&self.conditions.borrow()) {
-            Ok(rules) => {
-                let count = filters::count_matching(&self.connection.borrow(), &rules.to_scope());
-                let photos = match count {
-                    Ok(1) => "1 matching photo".to_string(),
-                    Ok(count) => format!("{count} matching photos"),
-                    Err(_) => String::new(),
-                };
-                let name = self
-                    .name
-                    .as_ref()
-                    .map(|row| row.text().to_string())
-                    .unwrap_or_default();
-                let names = self.time_block_names();
-                if let Some(saved) = &self.edited_set {
-                    let set = db::AlbumSet { name, rules, names };
-                    let change = db::plan_album_set_change(&self.connection.borrow(), saved, &set);
-                    self.accept.set_sensitive(change.is_ok());
-                    self.status.set_text(&match change {
-                        Ok(change) => format!("{photos}. {}", set_change_text(&change)),
-                        Err(error) => error.to_string(),
-                    });
-                    return;
-                }
-                let has = |field| rules.categories.contains_key(&field);
-                let kind = if has(Field::MonthAlbums) {
-                    "monthly"
-                } else if has(Field::YearAlbums) {
-                    "yearly"
-                } else {
-                    "time"
-                };
-                match db::plan_albums(&self.connection.borrow(), &name, &rules, names) {
-                    Ok(None) => {
-                        self.status.set_text(&if named {
-                            photos
-                        } else {
-                            format!("{photos}. Enter an album name.")
-                        });
-                        self.accept.set_sensitive(named);
-                    }
-                    Ok(Some(albums)) if albums.is_empty() => {
-                        self.status.set_text(&if kind == "time" {
-                            format!("{photos}, none with a capture time")
-                        } else {
-                            photos
-                        });
-                        self.accept.set_sensitive(false);
-                    }
-                    Ok(Some(albums)) => {
-                        let new: Vec<_> = albums.iter().filter(|album| !album.exists).collect();
-                        let existing = albums.len() - new.len();
-                        let mut text = match new.as_slice() {
-                            [] => "These albums already exist.".to_string(),
-                            [only] => format!("{photos} in 1 {kind} album: “{}”", only.name),
-                            [first, ..] => format!(
-                                "{photos} in {} {kind} albums, such as “{}”",
-                                new.len(),
-                                first.name
-                            ),
-                        };
-                        if existing > 0 && !new.is_empty() {
-                            text.push_str(&format!(
-                                ". {existing} already exist{} and will be left alone.",
-                                if existing == 1 { "s" } else { "" }
-                            ));
-                        }
-                        self.status.set_text(&text);
-                        self.accept.set_sensitive(!new.is_empty());
-                    }
-                    Err(error) => {
-                        self.status.set_text(&error.to_string());
-                        self.accept.set_sensitive(false);
-                    }
-                }
-            }
+        let rules = match rules_from_conditions(&self.conditions.borrow()) {
+            Ok(rules) => rules,
             Err(error) => {
-                self.status.set_text(&error.to_string());
-                self.accept.set_sensitive(false);
+                self.show_preview(Preview::refused(error.to_string()));
+                return;
             }
+        };
+        let question = Question {
+            rules,
+            name: self.name.as_ref().map(|row| row.text().to_string()),
+            names: self.time_block_names(),
+            edited_set: self.edited_set.clone(),
+        };
+        let path = db::connection_path(&self.connection.borrow());
+        let Ok(path) = path else {
+            // No file behind the connection (tests): answered in place.
+            let answer = preview(&self.connection.borrow(), &question);
+            self.show_preview(answer);
+            return;
+        };
+        if self.status.text().is_empty() {
+            self.status.set_text("Counting photos…");
         }
+        let asked = self.asked.get();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let answer = db::open_existing(&path)
+                .map(|connection| preview(&connection, &question))
+                .unwrap_or_else(|error| Preview::refused(error.to_string()));
+            let _ = sender.send(answer);
+        });
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(25), move || {
+            let Some(editor) = weak.upgrade().filter(|editor| editor.asked.get() == asked) else {
+                return glib::ControlFlow::Break;
+            };
+            match receiver.try_recv() {
+                Ok(answer) => editor.show_preview(answer),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                Err(_) => {}
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// The conditions, name or naming changed: older answers no longer count.
+    /// Saving an edited set can delete albums, so it waits for the answer
+    /// that says which; a new album's Create checks everything itself.
+    fn ask_again(&self) {
+        self.asked.set(self.asked.get().wrapping_add(1));
+        if self.edited_set.is_some() {
+            self.set_accept_sensitive(false);
+        }
+    }
+
+    fn show_preview(&self, preview: Preview) {
+        self.status.set_text(&preview.text);
+        self.set_accept_sensitive(preview.accept);
+    }
+
+    fn set_accept_sensitive(&self, sensitive: bool) {
+        if let Some(accept) = self.accept.upgrade() {
+            accept.set_sensitive(sensitive);
+        }
+    }
+}
+
+/// What the rules dialog wants to know while it is edited.
+struct Question {
+    rules: AlbumRules,
+    /// `None` when the dialog has no name field.
+    name: Option<String>,
+    names: db::TimeBlockNames,
+    edited_set: Option<Arc<db::SavedAlbumSet>>,
+}
+
+/// The line under the conditions, and whether they can be saved.
+#[derive(Debug, PartialEq, Eq)]
+struct Preview {
+    text: String,
+    accept: bool,
+}
+
+impl Preview {
+    fn refused(text: String) -> Self {
+        Self {
+            text,
+            accept: false,
+        }
+    }
+}
+
+/// How many photos the rules match and which albums saving makes, changes or
+/// deletes. Reads the whole library: call it off the GTK thread.
+fn preview(connection: &Connection, question: &Question) -> Preview {
+    let rules = &question.rules;
+    let name = question.name.as_deref().unwrap_or_default();
+    let photos = match filters::count_matching(connection, &rules.to_scope()) {
+        Ok(1) => "1 matching photo".to_string(),
+        Ok(count) => format!("{count} matching photos"),
+        Err(_) => String::new(),
+    };
+    if let Some(saved) = &question.edited_set {
+        let set = db::AlbumSet {
+            name: name.to_owned(),
+            rules: rules.clone(),
+            names: question.names,
+        };
+        return match db::plan_album_set_change(connection, saved, &set) {
+            Ok(change) => Preview {
+                text: format!("{photos}. {}", set_change_text(&change)),
+                accept: true,
+            },
+            Err(error) => Preview::refused(error.to_string()),
+        };
+    }
+    let has = |field| rules.categories.contains_key(&field);
+    let kind = if has(Field::MonthAlbums) {
+        "monthly"
+    } else if has(Field::YearAlbums) {
+        "yearly"
+    } else {
+        "time"
+    };
+    let albums = match db::plan_albums(connection, name, rules, question.names) {
+        Ok(None) => {
+            let named = question.name.is_none() || !name.trim().is_empty();
+            return Preview {
+                text: if named {
+                    photos
+                } else {
+                    format!("{photos}. Enter an album name.")
+                },
+                accept: named,
+            };
+        }
+        Ok(Some(albums)) => albums,
+        Err(error) => return Preview::refused(error.to_string()),
+    };
+    if albums.is_empty() {
+        return Preview::refused(if kind == "time" {
+            format!("{photos}, none with a capture time")
+        } else {
+            photos
+        });
+    }
+    let new: Vec<_> = albums.iter().filter(|album| !album.exists).collect();
+    let existing = albums.len() - new.len();
+    let mut text = match new.as_slice() {
+        [] => "These albums already exist.".to_string(),
+        [only] => format!("{photos} in 1 {kind} album: “{}”", only.name),
+        [first, ..] => format!(
+            "{photos} in {} {kind} albums, such as “{}”",
+            new.len(),
+            first.name
+        ),
+    };
+    if existing > 0 && !new.is_empty() {
+        text.push_str(&format!(
+            ". {existing} already exist{} and will be left alone.",
+            if existing == 1 { "s" } else { "" }
+        ));
+    }
+    Preview {
+        text,
+        accept: !new.is_empty(),
     }
 }
 
@@ -1062,7 +1151,7 @@ pub fn present_edit_rules(
     let set = db::saved_album_set(&connection.borrow(), album.id)
         .ok()
         .flatten();
-    if let Some(saved) = set.map(Rc::new) {
+    if let Some(saved) = set.map(Arc::new) {
         let rules = saved.set.rules.clone();
         present_rules_dialog(
             parent,
@@ -1270,6 +1359,81 @@ mod tests {
         while std::time::Instant::now() < until {
             context.iteration(false);
         }
+    }
+
+    /// The preview comes from a worker (a library on disk), and closing the
+    /// dialog lets go of it and of what its Save holds.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn a_closed_rules_dialog_is_freed_after_its_preview() {
+        adw::init().unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("pic-rules-dialog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let connection = db::open(&directory.join("library.db")).unwrap();
+        connection
+            .execute_batch("INSERT INTO photos(path,rating) VALUES ('/a.jpg',5),('/b.jpg',0)")
+            .unwrap();
+        let window = adw::ApplicationWindow::builder()
+            .default_width(900)
+            .default_height(700)
+            .build();
+        window.present();
+        let held = Rc::new(());
+        let still_held = Rc::downgrade(&held);
+        let dialog = present_rules_dialog(
+            window.upcast_ref(),
+            Rc::new(RefCell::new(connection)),
+            RulesDialogSpec {
+                title: "New Smart Album".into(),
+                subtitle: None,
+                name: Some("Best".into()),
+                accept_label: "Create",
+                notice: None,
+                time_blocks: true,
+                edited_set: None,
+            },
+            Some(&AlbumRules {
+                rating: "5".into(),
+                ..Default::default()
+            }),
+            Rc::new(move |_, _, _| {
+                let _held = &held;
+                Ok(())
+            }),
+        );
+        let status = {
+            let mut labels = Vec::<gtk::Label>::new();
+            descendants(dialog.upcast_ref(), &mut labels);
+            labels
+                .into_iter()
+                .find(|label| label.has_css_class("smart-album-match-count"))
+                .unwrap()
+        };
+        let wait = |done: &dyn Fn() -> bool| {
+            let until = std::time::Instant::now() + Duration::from_secs(5);
+            while !done() && std::time::Instant::now() < until {
+                glib::MainContext::default().iteration(false);
+            }
+            done()
+        };
+        assert_eq!(status.text(), "Counting photos…");
+        assert!(
+            wait(&|| status.text() == "1 matching photo"),
+            "{}",
+            status.text()
+        );
+        dialog.force_close();
+        let dialog = {
+            let weak = dialog.downgrade();
+            drop((dialog, status));
+            weak
+        };
+        assert!(
+            wait(&|| dialog.upgrade().is_none() && still_held.upgrade().is_none()),
+            "the closed dialog is kept"
+        );
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

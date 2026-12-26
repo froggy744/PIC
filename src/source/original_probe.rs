@@ -15,6 +15,7 @@
 //! file. Paths that cannot be listed fall back to the per-file check.
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -108,7 +109,7 @@ impl OriginalProbe {
         SHARED.get_or_init(|| {
             Self::with_listing(
                 Arc::new(super::file_available),
-                list_local_folder,
+                list_folder,
                 Duration::from_secs(2),
                 Duration::from_secs(60),
                 4,
@@ -123,7 +124,7 @@ impl OriginalProbe {
     pub fn check(&self, path: &str, folder_id: i64) -> Option<bool> {
         let exists = self.exists.clone();
         let owned = path.to_owned();
-        self.run(folder_id, path, move || exists(&owned))
+        self.run(folder_id, path, self.stall, move || exists(&owned))
     }
 
     /// Many checks, answered from one listing per folder. Same blocking
@@ -135,11 +136,12 @@ impl OriginalProbe {
         }
     }
 
-    /// Run `work` on this thread's helper, waiting at most the stall limit.
+    /// Run `work` on this thread's helper, waiting at most `stall`.
     fn run<T: Send + 'static>(
         &self,
         folder_id: i64,
         path: &str,
+        stall: Duration,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Option<T> {
         if self.folder_stalled(folder_id) || self.stuck.load(Ordering::SeqCst) >= self.max_stuck {
@@ -160,7 +162,7 @@ impl OriginalProbe {
         if !sent {
             return None;
         }
-        match answered.recv_timeout(self.stall) {
+        match answered.recv_timeout(stall) {
             Ok(answer) => Some(answer),
             Err(_) => {
                 // Set the helper aside. The flag and the count go up before
@@ -207,6 +209,12 @@ impl OriginalProbe {
                     break;
                 }
             }
+            // A folder listing keeps this thread's share connection open.
+            #[cfg(target_os = "linux")]
+            {
+                crate::private_nfs::close_scan_session();
+                crate::private_smb::close_scan_session();
+            }
             // Ends when its caller set it aside (its job channel closed or
             // its answer was no longer wanted) or when the calling thread
             // ended. Only a set-aside helper held a stuck slot.
@@ -233,19 +241,60 @@ impl OriginalBatch<'_> {
             let listing = self.listings.entry(dir.to_owned()).or_insert_with(|| {
                 let list = probe.list.clone();
                 let owned = dir.to_owned();
-                probe.run(folder_id, dir, move || list(&owned)).flatten()
+                // One answer for a whole folder may take longer than one file's.
+                let stall = probe.stall * LISTING_STALLS;
+                probe
+                    .run(folder_id, dir, stall, move || list(&owned))
+                    .flatten()
             });
             if let Some(names) = listing {
-                return Some(names.contains(std::ffi::OsStr::new(name)));
+                if !path.contains("://") {
+                    return Some(names.contains(std::ffi::OsStr::new(name)));
+                }
+                let name = share_name(name);
+                // A share's listing leaves out files PIC no longer imports.
+                if names.contains(&name) || crate::image_format::supported(Path::new(&name)) {
+                    return Some(names.contains(&name));
+                }
             }
         }
         self.probe.check(path, folder_id)
     }
 }
 
-/// The names of the non-directory entries of a local folder; `None` for a
-/// URI (network shares are checked file by file) or an unreadable folder.
-fn list_local_folder(dir: &str) -> Listing {
+/// How many times longer than one file's check a folder's listing may take.
+const LISTING_STALLS: u32 = 8;
+
+/// The name that ends a share's URI, without percent-encoding: which
+/// characters are encoded may differ between a stored path and a listing.
+fn share_name(encoded: &str) -> OsString {
+    gio::glib::Uri::unescape_bytes(encoded, None).map_or_else(
+        |_| encoded.into(),
+        |bytes| std::os::unix::ffi::OsStringExt::from_vec(bytes.to_vec()),
+    )
+}
+
+/// The names of the non-directory entries of a folder; `None` when it cannot
+/// be listed.
+fn list_folder(dir: &str) -> Listing {
+    #[cfg(target_os = "linux")]
+    if crate::network_shares::private(dir) {
+        // The scanner's listing keeps this thread's connection; opening one
+        // takes longer than reading a folder.
+        let mut names = HashSet::new();
+        let listed = crate::network_shares::visit_scan(dir, &mut |found| {
+            if let Some((_, name)) = found.entry.uri.rsplit_once('/') {
+                names.insert(share_name(name));
+            }
+            true
+        });
+        return match listed {
+            Ok(()) => Some(names),
+            // The share answered: the folder is gone, and its files with it.
+            Err(error) if crate::network_shares::not_found(&error) => Some(HashSet::new()),
+            Err(_) => None,
+        };
+    }
     if dir.contains("://") {
         return None;
     }
@@ -364,5 +413,33 @@ mod tests {
         probe.mark_stalled(3);
         assert_eq!(probe.check("here/a.jpg", 3), None);
         assert_eq!(probe.check("here/a.jpg", 4), Some(true));
+    }
+
+    #[test]
+    fn a_share_is_answered_from_its_listing_however_a_name_is_encoded() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let checks = calls.clone();
+        let probe = OriginalProbe::with_listing(
+            Arc::new(move |_: &str| {
+                checks.fetch_add(1, Ordering::SeqCst);
+                true
+            }),
+            |_: &str| {
+                Some(
+                    ["a.jpg", "Mens%20Camp%2C%20%281%29.jpg"]
+                        .map(share_name)
+                        .into(),
+                )
+            },
+            Duration::from_secs(2),
+            Duration::from_secs(60),
+            4,
+        );
+        let mut batch = probe.batch();
+        let mut check = |name: &str| batch.check(&format!("nfs://host/p/{name}"), 1);
+        assert_eq!(check("a.jpg"), Some(true));
+        assert_eq!(check("Mens%20Camp,%20(1).jpg"), Some(true));
+        assert_eq!(check("gone.jpg"), Some(false));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 }

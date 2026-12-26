@@ -17,6 +17,7 @@ pub(super) enum ResultHeading {
     #[default]
     Off,
     LookingForDuplicates,
+    LookingForMissing,
     Duplicates {
         copies: usize,
         /// The copies of each picture, the one to keep first.
@@ -171,6 +172,7 @@ fn content(heading: &ResultHeading) -> Option<Content> {
     Some(match heading {
         ResultHeading::Off => return None,
         ResultHeading::LookingForDuplicates => looking("Looking for duplicates…"),
+        ResultHeading::LookingForMissing => looking("Checking which photos are missing…"),
         ResultHeading::LookingForSimilar => looking("Looking for similar photos…"),
         ResultHeading::Duplicates {
             copies,

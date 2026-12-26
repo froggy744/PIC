@@ -246,6 +246,9 @@ fn refresh_grid_inner(
         ResultHeading::LookingForSimilar
     } else if request.scope.files_check() == Some(db::FilesChoice::Duplicates) {
         ResultHeading::LookingForDuplicates
+    } else if request.scope.files_check() == Some(db::FilesChoice::Missing) {
+        // Every folder is listed: seconds or more on a large share.
+        ResultHeading::LookingForMissing
     } else {
         ResultHeading::Off
     });

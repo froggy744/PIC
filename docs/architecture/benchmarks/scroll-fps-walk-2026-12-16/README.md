@@ -157,3 +157,19 @@ property reads through the `Properties`-derived getters (~3 %, every `photo.id()
 `ObjectExt::property`) and `SectionedFolderView::refresh` (~2.7 %). Neither is large enough alone. Next step if
 this matters: find which style changes Masonry makes per frame (`GTK_DEBUG=css`/style-change tracing on one
 recycled tile).
+
+## Fast flicks again, 2026-12-26 (HEAD `4a0ab25a`)
+
+Same screen and method, 36 notches/s, one run each. Library "New Test" (2,835 local photos, all present; thumbnails
+made beforehand, Standard quality), because the Walk photos were not mounted. A library with missing photos measures
+placeholders, so check that first.
+
+| View | fps | Missed | Worst ms |
+|---|---:|---:|---:|
+| All Photos Masonry 219 | 119 | 1 % | 20 |
+| Folder Masonry 100 | 119 | 2 % | 18 |
+| Folder Grid 100 | 118 | 2 % | 19 |
+| All Photos Grid 219 | 119 | 1 % | 18 |
+
+Masonry's dip (104 and 94 fps on 2026-12-16) did not show here. The library differs, so this does not prove which
+change removed it. Keep the window uncovered: GNOME gives a covered window one frame per 250 ms.

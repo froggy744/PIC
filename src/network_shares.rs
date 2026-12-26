@@ -219,6 +219,15 @@ pub fn trace(area: &str, message: impl std::fmt::Display) {
     }
 }
 
+/// Whether a share answered that the file or folder does not exist, unlike a
+/// share that did not answer.
+pub fn not_found(error: &anyhow::Error) -> bool {
+    let text = format!("{error:#}");
+    ["ERR_NOENT", "No such file"]
+        .iter()
+        .any(|reason| text.contains(reason))
+}
+
 pub fn list(uri: &str) -> Result<Vec<Entry>> {
     let routed = resolved_uri(uri);
     let mut entries = if uri.starts_with("nfs://") {

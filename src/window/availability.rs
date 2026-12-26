@@ -92,6 +92,20 @@ fn root_is_offline(roots: &[String], path: &str) -> bool {
         })
 }
 
+/// "Make all thumbnails" stops when the cache's disk has less free than this:
+/// a large library at Extra quality can need tens of GB.
+const THUMBNAIL_DISK_RESERVE: u64 = 5 * 1024 * 1024 * 1024;
+
+/// The thumbnail cache folder, when its disk is nearly full.
+fn nearly_full_thumbnail_disk(reserve: u64) -> Option<std::path::PathBuf> {
+    let folder = crate::thumbnail::cache_dir().ok()?;
+    let free = gio::File::for_path(&folder)
+        .query_filesystem_info("filesystem::free", gio::Cancellable::NONE)
+        .ok()?
+        .attribute_uint64("filesystem::free");
+    (free < reserve).then_some(folder)
+}
+
 fn spawn_thumbnail_recovery(
     photos: Vec<db::Photo>,
     scope: RecoveryScope,
@@ -149,6 +163,16 @@ fn spawn_thumbnail_recovery(
         let create_started = std::time::Instant::now();
         for chunk in ready.chunks(64) {
             if control.is_cancelled() {
+                break;
+            }
+            if let (RecoveryScope::All(_), Some(folder)) =
+                (&scope, nearly_full_thumbnail_disk(THUMBNAIL_DISK_RESERVE))
+            {
+                failed += 1;
+                send(scanner::ScanEvent::Failed {
+                    path: folder,
+                    error: "Stopped making thumbnails: less than 5 GB is free on this disk".into(),
+                });
                 break;
             }
             let finished = |path: &str| {

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{BufReader, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use anyhow::{Context, Result};
@@ -18,6 +18,7 @@ use turbojpeg::{Decompressor, Image as TurboImage, PixelFormat, ScalingFactor};
 
 const NORMAL_THUMBNAIL_SIZE: u32 = 320;
 const HIGH_QUALITY_THUMBNAIL_SIZE: u32 = 640;
+const EXTRA_QUALITY_THUMBNAIL_SIZE: u32 = 1024;
 const THUMBNAIL_CACHE_VERSION: &[u8] = b"picasa-thumb-v5-icc-srgb";
 const REMOTE_RAW_THUMBNAIL_CACHE_VERSION: &[u8] = b"picasa-thumb-v1-remote-raw";
 const RAW_THUMBNAIL_CACHE_VERSION: &[u8] = b"picasa-thumb-v6-generic-raw";
@@ -62,12 +63,39 @@ static NEF_ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static VISIBLE_GENERATION_WANTED: OnceLock<Mutex<Option<HashMap<String, usize>>>> = OnceLock::new();
 static PRIORITY_DISPATCHES: AtomicUsize = AtomicUsize::new(0);
 // Grid, Photo Wall and Masonry share one canonical cache. The setting only changes
-// that cache's generated longest edge (320 or 640); it never creates a
+// that cache's generated longest edge (320, 640 or 1024); it never creates a
 // second view-specific thumbnail file.
-static HIGH_QUALITY_THUMBNAILS: AtomicBool = AtomicBool::new(false);
+static THUMBNAIL_EDGE: AtomicU32 = AtomicU32::new(NORMAL_THUMBNAIL_SIZE);
 
+/// How large thumbnails are made (Settings > Interface > Thumbnail quality).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThumbnailQuality {
+    #[default]
+    Standard,
+    High,
+    Extra,
+}
+
+impl ThumbnailQuality {
+    pub const ALL: [Self; 3] = [Self::Standard, Self::High, Self::Extra];
+
+    /// Longest edge in pixels.
+    pub fn edge(self) -> u32 {
+        match self {
+            Self::Standard => NORMAL_THUMBNAIL_SIZE,
+            Self::High => HIGH_QUALITY_THUMBNAIL_SIZE,
+            Self::Extra => EXTRA_QUALITY_THUMBNAIL_SIZE,
+        }
+    }
+}
+
+#[cfg(test)]
 pub fn set_high_quality_thumbnails_enabled(enabled: bool) {
-    if HIGH_QUALITY_THUMBNAILS.swap(enabled, Ordering::Relaxed) != enabled {
+    set_thumbnail_quality(if enabled { ThumbnailQuality::High } else { ThumbnailQuality::Standard });
+}
+
+pub fn set_thumbnail_quality(quality: ThumbnailQuality) {
+    if THUMBNAIL_EDGE.swap(quality.edge(), Ordering::Relaxed) != quality.edge() {
         // An upgrade asked for before may have ended at the other quality.
         if let Some(Ok(mut attempts)) = QUALITY_UPGRADE_ATTEMPTS.get().map(Mutex::lock) {
             attempts.clear();
@@ -76,20 +104,17 @@ pub fn set_high_quality_thumbnails_enabled(enabled: bool) {
 }
 
 pub fn high_quality_thumbnails_enabled() -> bool {
-    HIGH_QUALITY_THUMBNAILS.load(Ordering::Relaxed)
+    thumbnail_size() > NORMAL_THUMBNAIL_SIZE
 }
 
-fn thumbnail_size() -> u32 {
-    if high_quality_thumbnails_enabled() {
-        HIGH_QUALITY_THUMBNAIL_SIZE
-    } else {
-        NORMAL_THUMBNAIL_SIZE
-    }
+/// Longest edge, in pixels, thumbnails are made at now.
+pub fn thumbnail_size() -> u32 {
+    THUMBNAIL_EDGE.load(Ordering::Relaxed)
 }
 
 /// Whether a decoded cache entry is smaller than the current quality setting.
 pub(crate) fn thumbnail_needs_quality_upgrade(width: u32, height: u32) -> bool {
-    high_quality_thumbnails_enabled() && width.max(height) < HIGH_QUALITY_THUMBNAIL_SIZE
+    high_quality_thumbnails_enabled() && width.max(height) < thumbnail_size()
 }
 
 fn priority_upgrade_marked(destination: &Path) -> bool {

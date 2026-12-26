@@ -64,11 +64,11 @@ fn valid_cache_paths_in(directory: &Path, connection: &Connection) -> Result<Has
     for row in rows {
         let (path, mtime, size_bytes, recipe) = row?;
         keep(cache_file_name(&path, mtime, size_bytes));
-        // A Scene2 edit's stored thumbnail (candidate 46), at either quality;
+        // A Scene2 edit's stored thumbnail (candidate 46), at each quality;
         // entries for earlier RAW settings are no longer referenced.
         let recipe = crate::edit::EditRecipe::decode(recipe.as_deref().unwrap_or_default());
         if let Some(settings) = scene2_thumbnail_settings(&path, &recipe) {
-            for max_edge in [NORMAL_THUMBNAIL_SIZE, HIGH_QUALITY_THUMBNAIL_SIZE] {
+            for max_edge in ThumbnailQuality::ALL.map(ThumbnailQuality::edge) {
                 keep(scene2_cache_file_name(&path, mtime, size_bytes, &settings, max_edge));
             }
         }

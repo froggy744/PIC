@@ -1050,12 +1050,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     crate::db::THUMBNAIL_FILE_NAMES_SETTING_KEY,
                 )
                 .unwrap_or(false);
-                let high_quality =
-                    crate::db::high_quality_thumbnails_enabled(&thumbs_connection.borrow());
-                library_settings::change_quality(&thumbs_gallery, high_quality);
+                let quality = crate::db::thumbnail_quality(&thumbs_connection.borrow());
+                library_settings::change_quality(&thumbs_gallery, quality);
                 corner_style.apply(&thumbs_window);
                 crate::window::debug_log(&format!(
-                    "THUMB SETTINGS: corner style applied ({corner_style:?}), deferring fit={fit} to idle, high_quality={high_quality}"
+                    "THUMB SETTINGS: corner style applied ({corner_style:?}), deferring fit={fit} to idle, quality={quality:?}"
                 ));
                 // Defer the tile walk out of the switch notification so the
                 // settings UI settles before the gallery relayouts.

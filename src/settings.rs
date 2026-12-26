@@ -2650,23 +2650,22 @@ fn interface_page_with_corner_style(
         Some(show_file_names.upcast_ref()),
     );
 
-    let high_quality = gtk::Switch::new();
-    high_quality.set_valign(gtk::Align::Center);
-    high_quality.set_active(crate::db::high_quality_thumbnails_enabled(
-        &connection.borrow(),
-    ));
+    let qualities = crate::thumbnail::ThumbnailQuality::ALL;
+    let quality =
+        gtk::DropDown::from_strings(&["Standard (320 px)", "High (640 px)", "Extra (1024 px)"]);
+    quality.set_valign(gtk::Align::Center);
+    let saved = crate::db::thumbnail_quality(&connection.borrow());
+    quality.set_selected(qualities.iter().position(|quality| *quality == saved).unwrap_or(0) as u32);
     {
         let connection = connection.clone();
         let thumbnail_changed = thumbnail_changed.clone();
-        high_quality.connect_active_notify(move |toggle| {
-            let state = toggle.is_active();
-            crate::window::debug_log(&format!("SETTINGS: high quality thumbnails -> {state}"));
-            if let Err(error) = crate::db::set_setting(
-                &connection.borrow(),
-                crate::db::THUMBNAIL_HIGH_QUALITY_SETTING_KEY,
-                &state.to_string(),
-            ) {
-                eprintln!("Could not save high quality thumbnail setting: {error}");
+        quality.connect_selected_notify(move |dropdown| {
+            let Some(quality) = qualities.get(dropdown.selected() as usize) else {
+                return;
+            };
+            crate::window::debug_log(&format!("SETTINGS: thumbnail quality -> {quality:?}"));
+            if let Err(error) = crate::db::set_thumbnail_quality(&connection.borrow(), *quality) {
+                eprintln!("Could not save thumbnail quality setting: {error}");
                 return;
             }
             thumbnail_changed();
@@ -2674,9 +2673,9 @@ fn interface_page_with_corner_style(
     }
     append_row(
         &thumbnail_list,
-        "High quality thumbnails (640 px)",
-        Some("Use 640 px thumbnails instead of 320 px in Grid, Photo Wall and Masonry."),
-        Some(high_quality.upcast_ref()),
+        "Thumbnail quality",
+        Some("Larger thumbnails are sharper at big zoom levels but use more disk space. Extra suits a Grid of two or three columns."),
+        Some(quality.upcast_ref()),
     );
     let honeycomb_border = gtk::DropDown::from_strings(&[
         "None", "2 px", "3 px", "4 px", "5 px", "6 px", "7 px", "8 px", "9 px", "10 px", "12 px",

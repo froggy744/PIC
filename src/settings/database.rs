@@ -35,7 +35,7 @@ pub(super) fn maintenance_page(
     super::append_row(
         &thumbnail_actions,
         "Make all thumbnails",
-        Some("Make the missing thumbnails of this library now, and replace those smaller than the quality you chose. A large library on a network share can take hours; you can stop at any time and continue later."),
+        Some("Make the missing thumbnails of this library now, and replace those smaller than the quality you chose. A large library can take hours and many GB of disk space; you can stop at any time and continue later."),
         Some(make_button.upcast_ref()),
     );
 

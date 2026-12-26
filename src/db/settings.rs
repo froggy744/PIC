@@ -16,12 +16,27 @@ pub const FOLDER_WATCHING_ENABLED_SETTING_KEY: &str = "folder-watching-enabled";
 /// Settings > Interface).
 pub const START_ON_HOME_SETTING_KEY: &str = "start-on-home";
 
-pub fn high_quality_thumbnails_enabled(connection: &Connection) -> bool {
-    setting(connection, THUMBNAIL_HIGH_QUALITY_SETTING_KEY)
+/// The library's thumbnail quality. "true" and "false" are what the earlier
+/// High quality switch saved.
+pub fn thumbnail_quality(connection: &Connection) -> ThumbnailQuality {
+    match setting(connection, THUMBNAIL_HIGH_QUALITY_SETTING_KEY)
         .ok()
         .flatten()
         .as_deref()
-        == Some("true")
+    {
+        Some("true") => ThumbnailQuality::High,
+        Some("extra") => ThumbnailQuality::Extra,
+        _ => ThumbnailQuality::Standard,
+    }
+}
+
+pub fn set_thumbnail_quality(connection: &Connection, quality: ThumbnailQuality) -> Result<()> {
+    let value = match quality {
+        ThumbnailQuality::Standard => "false",
+        ThumbnailQuality::High => "true",
+        ThumbnailQuality::Extra => "extra",
+    };
+    set_setting(connection, THUMBNAIL_HIGH_QUALITY_SETTING_KEY, value)
 }
 
 pub fn start_on_home_enabled(connection: &Connection) -> bool {
@@ -227,11 +242,14 @@ mod zoom_animation_tests {
             .execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             .unwrap();
 
-        assert!(!high_quality_thumbnails_enabled(&connection));
+        assert_eq!(thumbnail_quality(&connection), ThumbnailQuality::Standard);
+        for quality in ThumbnailQuality::ALL {
+            set_thumbnail_quality(&connection, quality).unwrap();
+            assert_eq!(thumbnail_quality(&connection), quality);
+        }
+        // As the High quality switch saved it.
         set_setting(&connection, THUMBNAIL_HIGH_QUALITY_SETTING_KEY, "true").unwrap();
-        assert!(high_quality_thumbnails_enabled(&connection));
-        set_setting(&connection, THUMBNAIL_HIGH_QUALITY_SETTING_KEY, "false").unwrap();
-        assert!(!high_quality_thumbnails_enabled(&connection));
+        assert_eq!(thumbnail_quality(&connection), ThumbnailQuality::High);
     }
 
     #[test]

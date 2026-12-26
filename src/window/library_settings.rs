@@ -18,14 +18,15 @@ use super::{
     RatingFilter, GROUP_MODE_SETTING_KEY, RATING_FILTER_SETTING_KEY,
 };
 use crate::db;
+use crate::thumbnail::ThumbnailQuality;
 
 /// How a library's gallery draws its thumbnails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ThumbnailPreferences {
     pub(super) fit_whole_photo: bool,
     pub(super) show_file_names: bool,
-    /// Generate 640 px cache thumbnails instead of 320 px (process-wide).
-    pub(super) high_quality: bool,
+    /// How large cache thumbnails are made (process-wide).
+    pub(super) quality: ThumbnailQuality,
     pub(super) zoom_animations: bool,
     pub(super) honeycomb_border_width: u32,
     /// The thumbnail size the user picked. `None`: no size of their own, so
@@ -93,7 +94,7 @@ impl LibrarySettings {
             thumbnails: ThumbnailPreferences {
                 fit_whole_photo: saved_bool(db::THUMBNAIL_FIT_WHOLE_PHOTO_SETTING_KEY),
                 show_file_names: saved_bool(db::THUMBNAIL_FILE_NAMES_SETTING_KEY),
-                high_quality: db::high_quality_thumbnails_enabled(connection),
+                quality: db::thumbnail_quality(connection),
                 zoom_animations: db::zoom_animations_enabled(connection),
                 honeycomb_border_width: crate::settings::honeycomb_border_width(connection),
                 grid_size: grid_thumbnail_size_from_setting(connection),
@@ -107,17 +108,17 @@ impl LibrarySettings {
 /// an entry smaller than the new quality is rebuilt in place when shown
 /// (`thumbnail_needs_quality_upgrade`), as at startup.
 pub(super) fn apply_process_wide(preferences: &ThumbnailPreferences) {
-    crate::thumbnail::set_high_quality_thumbnails_enabled(preferences.high_quality);
+    crate::thumbnail::set_thumbnail_quality(preferences.quality);
 }
 
-/// The High quality switch. The saved thumbnails stay: every library shares
+/// The Thumbnail quality setting. The saved thumbnails stay: every library shares
 /// them, and those of an offline drive cannot be made again. One that is too
 /// small is replaced when it is shown, as after a library switch.
-pub(super) fn change_quality(gallery: &grid::Gallery, high_quality: bool) {
-    if crate::thumbnail::high_quality_thumbnails_enabled() == high_quality {
+pub(super) fn change_quality(gallery: &grid::Gallery, quality: ThumbnailQuality) {
+    if crate::thumbnail::thumbnail_size() == quality.edge() {
         return;
     }
-    crate::thumbnail::set_high_quality_thumbnails_enabled(high_quality);
+    crate::thumbnail::set_thumbnail_quality(quality);
     grid::clear_folder_thumbnail_cache();
     gallery.refresh_thumbnails();
 }
@@ -171,7 +172,7 @@ mod tests {
             ThumbnailPreferences {
                 fit_whole_photo: false,
                 show_file_names: false,
-                high_quality: false,
+                quality: ThumbnailQuality::Standard,
                 zoom_animations: true,
                 honeycomb_border_width: crate::settings::honeycomb_border_width(&library(&[])),
                 grid_size: None,
@@ -210,7 +211,7 @@ mod tests {
             ThumbnailPreferences {
                 fit_whole_photo: true,
                 show_file_names: true,
-                high_quality: true,
+                quality: ThumbnailQuality::High,
                 zoom_animations: false,
                 honeycomb_border_width: 0,
                 grid_size: Some(256),
@@ -457,7 +458,7 @@ mod switch_tests {
         let (shown, other) = saved.iter().partition::<Vec<_>, _>(|path| {
             **path == crate::thumbnail::cache_path(&shown, Some(5), Some(6)).unwrap()
         });
-        change_quality(&gallery, true);
+        change_quality(&gallery, ThumbnailQuality::High);
         assert!(
             saved.iter().all(|path| path.is_file()),
             "a thumbnail is gone"

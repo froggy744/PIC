@@ -16,7 +16,7 @@ The regular grid uses consistent thumbnail slots. **Photo Wall** arranges photos
 
 ![PIC V1 — grid metadata view](../../screenshots/screenshots-V1/grid%20metadata%20view.jpg)
 
-Resize previews with the zoom slider or **Ctrl + wheel**. **Settings → Interface** controls filenames below thumbnails, portrait presentation and optional **High quality thumbnails (640 px)** for Photo Wall. Normal thumbnails remain 320 px. High-quality previews are generated as needed rather than regenerating the whole library at startup.
+Resize previews with the zoom slider or **Ctrl + wheel**. **Settings → Interface** controls filenames below thumbnails, portrait presentation and **Thumbnail quality**: Standard (320 px), High (640 px) or Extra (1024 px, for a Grid of two or three columns). Larger previews are made as photos are shown; **Settings → Maintenance → Make all thumbnails** makes them for the whole library at once, and **Damaged photos** there lists the files that are empty or cannot be read.
 
 ![PIC V1 — settings - interface](../../screenshots/screenshots-V1/settings%20-%20interface.jpg)
 

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
+use crate::thumbnail::ThumbnailQuality;
 
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS photos (

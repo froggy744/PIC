@@ -479,24 +479,24 @@ impl ThumbnailPaintableCache {
     }
 
     /// Roughly how many entries fit before eviction starts, judged from the
-    /// average size of what is cached now (a full 640 px thumbnail when
-    /// empty).
+    /// average size of what is cached now (a full thumbnail when empty).
     fn entry_capacity(&self) -> usize {
         if !crate::thumbnail::high_quality_thumbnails_enabled() {
             return FOLDER_THUMBNAIL_CACHE_CAPACITY;
         }
         let average = if self.entries.is_empty() {
-            640 * 427 * 4
+            let edge = crate::thumbnail::thumbnail_size() as usize;
+            edge * (edge * 2 / 3) * 4
         } else {
             (self.bytes / self.entries.len()).max(1)
         };
-        (FOLDER_THUMBNAIL_CACHE_QUALITY_BYTES / average).min(FOLDER_THUMBNAIL_CACHE_CAPACITY)
+        (folder_thumbnail_cache_quality_bytes() / average).min(FOLDER_THUMBNAIL_CACHE_CAPACITY)
     }
 
     fn evict_to_budget(&mut self) {
         loop {
             let over_quality_budget = crate::thumbnail::high_quality_thumbnails_enabled()
-                && self.bytes > FOLDER_THUMBNAIL_CACHE_QUALITY_BYTES;
+                && self.bytes > folder_thumbnail_cache_quality_bytes();
             if self.len() <= FOLDER_THUMBNAIL_CACHE_CAPACITY && !over_quality_budget {
                 break;
             }
@@ -515,6 +515,16 @@ impl ThumbnailPaintableCache {
 
 /// Byte budget of the decoded-thumbnail RAM cache with High quality on.
 const FOLDER_THUMBNAIL_CACHE_QUALITY_BYTES: usize = 64 * 1024 * 1024;
+
+/// Whether thumbnails are larger than High quality makes them.
+fn extra_quality() -> bool {
+    crate::thumbnail::thumbnail_size() > crate::thumbnail::ThumbnailQuality::High.edge()
+}
+
+/// Extra quality gets twice the budget: one full thumbnail is 2.7 MB.
+fn folder_thumbnail_cache_quality_bytes() -> usize {
+    FOLDER_THUMBNAIL_CACHE_QUALITY_BYTES * if extra_quality() { 2 } else { 1 }
+}
 
 fn folder_thumbnail_cache_entry_capacity() -> usize {
     FOLDER_THUMBNAIL_CACHE.with(|cache| cache.borrow().entry_capacity())
@@ -565,6 +575,10 @@ fn folder_thumbnail_cache_insert_for_target(
 /// Above the largest one the cached thumbnail is used at full size.
 const PRESENTATION_TARGET_BUCKETS: [u32; 4] = [128, 192, 256, 384];
 
+/// One more size for Extra quality, whose full thumbnails (683 px short edge)
+/// would fill the RAM cache with a screen of mid-sized tiles.
+const EXTRA_PRESENTATION_TARGET: u32 = 512;
+
 /// Headroom over the tile width. Masonry and Photo Wall size items from the
 /// tile width but justify rows and columns, so an item can be drawn somewhat
 /// larger than the nominal tile; Cover-fit Grid tiles need exactly the width.
@@ -579,6 +593,7 @@ fn presentation_target_for_tile(tile_width: i32, scale_factor: i32) -> Option<u3
     let needed = f64::from(tile_width) * f64::from(scale_factor.max(1)) * PRESENTATION_TARGET_HEADROOM;
     PRESENTATION_TARGET_BUCKETS
         .into_iter()
+        .chain(extra_quality().then_some(EXTRA_PRESENTATION_TARGET))
         .find(|bucket| f64::from(*bucket) >= needed)
 }
 
@@ -978,6 +993,13 @@ mod folder_thumbnail_cache_tests {
         // Tiles beyond the largest bucket use the full cached thumbnail.
         assert_eq!(presentation_target_for_tile(300, 1), None);
         assert_eq!(presentation_target_for_tile(0, 1), None);
+
+        // Extra quality keeps mid-sized tiles below its full size.
+        let previous = crate::thumbnail::high_quality_thumbnails_enabled();
+        crate::thumbnail::set_thumbnail_quality(crate::thumbnail::ThumbnailQuality::Extra);
+        let extra = [300, 640].map(|tile| presentation_target_for_tile(tile, 1));
+        crate::thumbnail::set_high_quality_thumbnails_enabled(previous);
+        assert_eq!(extra, [Some(512), None]);
     }
 
     #[test]

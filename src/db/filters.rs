@@ -42,6 +42,11 @@ pub enum Field {
     /// chosen block becomes its own album (`db::plan_time_block_albums`),
     /// saved as Capture date and Capture time rules. Not in [`Field::ALL`].
     TimeBlocks,
+    /// The month a photo was taken in ("01".."12"), whatever the year. A
+    /// Smart Album condition only, not in [`Field::ALL`].
+    CaptureMonth,
+    /// The year a photo was taken in. As [`Field::CaptureMonth`].
+    CaptureYear,
 }
 impl Field {
     pub const ALL: [Self; 25] = [
@@ -99,6 +104,8 @@ impl Field {
             Self::SourceFolder => "Source folder",
             Self::Tags => "Tags",
             Self::TimeBlocks => "Time blocks",
+            Self::CaptureMonth => "Capture month",
+            Self::CaptureYear => "Capture year",
         }
     }
     pub fn numeric(self) -> bool {
@@ -146,6 +153,18 @@ impl Field {
             // json_each rather than treating the whole array as one value.
             Self::Tags => "NULL",
             Self::TimeBlocks => Self::CaptureTime.range_expression(),
+            // Photos from before the expanded EXIF fields have their camera
+            // date in `taken_at` only; a file date there is written "…T…".
+            Self::CaptureMonth => concat!(
+                "(SELECT CASE WHEN substr(d,6,2) BETWEEN '01' AND '12' THEN substr(d,6,2) END FROM (SELECT ",
+                "COALESCE(m.captured_at,CASE WHEN mp.taken_at GLOB '????-??-?? *' THEN mp.taken_at END)",
+                " AS d))"
+            ),
+            Self::CaptureYear => concat!(
+                "(SELECT CASE WHEN substr(d,1,4) GLOB '[12][0-9][0-9][0-9]' THEN substr(d,1,4) END FROM (SELECT ",
+                "COALESCE(m.captured_at,CASE WHEN mp.taken_at GLOB '????-??-?? *' THEN mp.taken_at END)",
+                " AS d))"
+            ),
         }
     }
     /// Whether the field takes min/max bounds.
@@ -184,6 +203,26 @@ impl Field {
             return match parse_time_block(value) {
                 Ok((start, end)) => format!("{start} – {end}"),
                 Err(_) => value.into(),
+            };
+        }
+        if self == Self::CaptureMonth {
+            const MONTHS: [&str; 12] = [
+                "January",
+                "February",
+                "March",
+                "April",
+                "May",
+                "June",
+                "July",
+                "August",
+                "September",
+                "October",
+                "November",
+                "December",
+            ];
+            return match value.parse::<usize>() {
+                Ok(month @ 1..=12) => MONTHS[month - 1].into(),
+                _ => value.into(),
             };
         }
         if self == Self::CaptureTime {
@@ -676,6 +715,65 @@ mod tests {
         .unwrap();
         c.execute_batch("INSERT INTO album_photos VALUES (1,1),(1,3); UPDATE photos SET rating=3 WHERE id=1; UPDATE photos SET favorite=1 WHERE id=2;").unwrap();
         c
+    }
+
+    #[test]
+    fn a_smart_album_takes_a_month_of_every_year_or_of_one() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        for (id, taken) in [
+            (1, Some("2001-12-24T18-00-00")),
+            (2, Some("2019-12-01")),
+            (3, Some("2019-11-30T10-00-00")),
+            (4, None),
+            (5, Some("0000-00-00")),
+        ] {
+            c.execute(
+                "INSERT INTO photos(id,path) VALUES(?1,?1)",
+                rusqlite::params![id],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO photo_metadata(photo_id,captured_at) VALUES(?1,?2)",
+                rusqlite::params![id, taken],
+            )
+            .unwrap();
+        }
+        // Not read again since the older import: only `taken_at` has the
+        // camera date (6), or a file date, which is no capture date (7).
+        c.execute_batch(
+            "INSERT INTO photos(id,path,taken_at) VALUES
+                (6,'6','2004-12-25 09-00-00'),(7,'7','2025-12-26T15:06:34+02:00');",
+        )
+        .unwrap();
+        let count = |chosen: &[(Field, &str)]| {
+            let mut rules = AlbumRules::default();
+            for (field, value) in chosen {
+                let selection = rules.categories.entry(*field).or_default();
+                selection.values.push((*value).to_owned());
+            }
+            let saved = AlbumRules::parse(&rules.to_json().unwrap()).unwrap();
+            count_matching(&c, &saved.to_scope()).unwrap()
+        };
+        let (month, year) = (Field::CaptureMonth, Field::CaptureYear);
+        assert_eq!(count(&[(month, "12")]), 3);
+        assert_eq!(count(&[(month, "12"), (year, "2004")]), 1);
+        assert_eq!(count(&[(month, "12"), (year, "2019")]), 1);
+        assert_eq!(count(&[(month, "11"), (month, "12"), (year, "2019")]), 2);
+        assert_eq!(count(&[(month, MISSING)]), 3);
+        let values: Vec<_> = facets(&c, &BrowseScope::default(), month)
+            .unwrap()
+            .iter()
+            .map(|facet| (month.display(&facet.value), facet.count))
+            .collect();
+        assert_eq!(
+            values,
+            [
+                ("Missing / unknown".to_owned(), 3),
+                ("November".to_owned(), 1),
+                ("December".to_owned(), 3)
+            ]
+        );
     }
 
     #[test]

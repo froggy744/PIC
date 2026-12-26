@@ -66,12 +66,17 @@ fn is_flag(field: Field) -> bool {
 }
 
 /// Fields a Smart Album can use: every metadata filter field except Files
-/// (online, offline and corrupt are not stored metadata), and Time blocks
-/// when the dialog makes new albums (`time_blocks`).
+/// (online, offline and corrupt are not stored metadata), Capture month and
+/// Capture year after Capture date, and Time blocks when the dialog makes new
+/// albums (`time_blocks`).
 pub fn rule_fields(time_blocks: bool) -> Vec<Field> {
     Field::ALL
         .into_iter()
         .filter(|field| *field != Field::Files)
+        .flat_map(|field| match field {
+            Field::CaptureDate => vec![field, Field::CaptureMonth, Field::CaptureYear],
+            _ => vec![field],
+        })
         .chain(time_blocks.then_some(Field::TimeBlocks))
         .collect()
 }
@@ -1016,6 +1021,9 @@ mod tests {
         assert_eq!(RuleOp::AnyOf.label(Field::Favorite), "is");
         assert_eq!(RuleOp::AtLeast.label(Field::CaptureDate), "on or after");
         assert!(!rule_fields(true).contains(&Field::Files));
+        // Month and year are Smart Album conditions, not panel filters.
+        assert!(rule_fields(false).contains(&Field::CaptureMonth));
+        assert!(!Field::ALL.contains(&Field::CaptureMonth));
         // Time blocks only where new albums are made; hour blocks first.
         assert!(!rule_fields(false).contains(&Field::TimeBlocks));
         assert!(rule_fields(true).contains(&Field::TimeBlocks));

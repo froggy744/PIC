@@ -314,6 +314,10 @@ pub(super) struct SwitchProbe {
     pub(super) gallery: Rc<grid::Gallery>,
     pub(super) group_mode: Rc<std::cell::Cell<grid::GroupMode>>,
     pub(super) filter: Rc<super::NavigationFilter>,
+    pub(super) open_collage: Rc<dyn Fn(Vec<i64>)>,
+    pub(super) open_edit: Rc<dyn Fn(i64)>,
+    pub(super) edit_editor: Rc<std::cell::RefCell<Option<crate::edit::EditEditor>>>,
+    pub(super) main_stack: gtk4::Stack,
 }
 
 /// The real window switching A → B → A. Each library differs in the three
@@ -613,6 +617,115 @@ mod switch_tests {
         settle();
         if probe.filter.get() != crate::sidebar::SidebarFilter::Album(album) {
             wrong.push(format!("B opened on {:?}", probe.filter.get()));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        window.close();
+    }
+
+    /// Work open in one library ends there: its collage is saved as that
+    /// library's draft, its edit on that library's photo, and nothing of it
+    /// reaches the library that opens. Needs the same private directories as
+    /// the tests above.
+    #[test]
+    #[ignore = "requires a GTK display and private XDG directories; see the module comment"]
+    fn a_library_switch_ends_open_work_in_its_own_library() {
+        let data = private_directory("XDG_DATA_HOME");
+        private_directory("XDG_CACHE_HOME");
+        adw::init().unwrap();
+        let app = adw::Application::builder()
+            .application_id("io.pic.LibrarySwitchWorkTest")
+            .build();
+        app.register(None::<&gio::Cancellable>).unwrap();
+
+        let root = data.join(format!("library-work-{}", std::process::id()));
+        let a = db::create_library(&root.join("a.db"), "A", "").unwrap();
+        let b = db::create_library(&root.join("b.db"), "B", "").unwrap();
+        let connection_a = db::open(&a.path).unwrap();
+        add_photos(&connection_a, &root.join("photos-a"));
+        add_photos(&db::open(&b.path).unwrap(), &root.join("photos-b"));
+        let draft_key = crate::collage::DRAFT_SETTING_KEY;
+        let setting = |path: &std::path::Path| {
+            db::setting(&db::open_existing(path).unwrap(), draft_key).unwrap()
+        };
+        let recipe = |path: &std::path::Path| {
+            db::photo(&db::open_existing(path).unwrap(), 2)
+                .unwrap()
+                .unwrap()
+                .edit_recipe
+        };
+        db::select_library(&a.id).unwrap();
+        let window = super::super::build(&app, connection_a);
+        window.present();
+        settle();
+        let probe = unsafe { window.data::<SwitchProbe>(SWITCH_PROBE).unwrap().as_ref() };
+        let page = || probe.main_stack.visible_child_name().unwrap().to_string();
+
+        let mut wrong = Vec::new();
+        (probe.open_collage)(vec![1, 2, 3]);
+        settle();
+        assert_eq!(page(), "collage");
+        (probe.switch)(&b.id).unwrap();
+        settle();
+        if setting(&a.path).is_none() {
+            wrong.push("A lost its collage draft".to_owned());
+        }
+        if setting(&b.path).is_some() {
+            wrong.push("A's collage became B's draft".to_owned());
+        }
+
+        // The collage picking photos in the gallery ends too.
+        db::set_setting(&db::open_existing(&b.path).unwrap(), draft_key, "").unwrap();
+        (probe.open_collage)(vec![1, 2, 3]);
+        settle();
+        let window_widget = window.clone().upcast::<gtk4::Widget>();
+        let button = |text: &str| {
+            widgets(&window_widget)
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk4::Button>().ok())
+                .find(|button| {
+                    button.is_mapped()
+                        && (has_label(button.upcast_ref(), text)
+                            || button.tooltip_text().is_some_and(|tip| tip == text))
+                })
+        };
+        button("Add photos from library")
+            .expect("Add Photos")
+            .emit_clicked();
+        settle();
+        assert!(button("Add Selected to Collage").is_some());
+        (probe.switch)(&a.id).unwrap();
+        settle();
+        if button("Add Selected to Collage").is_some() {
+            wrong.push("B's collage still picks photos in A".to_owned());
+        }
+
+        // An unsaved edit is saved on the photo it was made on.
+        (probe.open_edit)(2);
+        settle();
+        assert_eq!(page(), "edit");
+        probe
+            .edit_editor
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .change_for_tests();
+        (probe.switch)(&b.id).unwrap();
+        settle();
+        if recipe(&a.path).is_empty() {
+            wrong.push("the edit made in A was lost".to_owned());
+        }
+        if !recipe(&b.path).is_empty() {
+            wrong.push("the edit made in A was saved in B".to_owned());
+        }
+
+        // An editor still on its way in does not arrive in the next library.
+        (probe.open_edit)(3);
+        (probe.switch)(&a.id).unwrap();
+        for _ in 0..3 {
+            settle();
+        }
+        if page() == "edit" {
+            wrong.push("B's editor opened over A".to_owned());
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
         window.close();

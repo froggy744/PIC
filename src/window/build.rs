@@ -2643,6 +2643,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         })));
     }
     let edit_editor: Rc<RefCell<Option<crate::edit::EditEditor>>> = Rc::new(RefCell::new(None));
+    // Bumped by every editor open and end, so a page switch still waiting
+    // for an earlier editor's preview gives up.
+    let edit_open_serial = Rc::new(Cell::new(0_u64));
+    // Filled by layout.rs once the gallery's collage button exists.
+    let end_photo_picking_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
     // The Collage and photo editor sessions: where the editor returns to and
     // what leaving a page tears down (candidate 21).
     let workspace = Workspace::new(WorkspaceParts {
@@ -2651,7 +2656,27 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         collage_editor: collage_editor.clone(),
         detach_editor: {
             let (stack, page, editor) = (main_stack.clone(), edit_page.clone(), edit_editor.clone());
-            Rc::new(move || detach_photo_editor(&stack, &page, &editor))
+            let serial = edit_open_serial.clone();
+            Rc::new(move || {
+                serial.set(serial.get().wrapping_add(1));
+                detach_photo_editor(&stack, &page, &editor);
+            })
+        },
+        save_editor: {
+            let editor = edit_editor.clone();
+            Rc::new(move || {
+                // Release the borrow first: saving runs editor callbacks.
+                let save = editor.borrow().as_ref().map(|editor| editor.save_changes_handle());
+                save.is_none_or(|save| save())
+            })
+        },
+        end_photo_picking: {
+            let slot = end_photo_picking_slot.clone();
+            Rc::new(move || {
+                if let Some(end) = slot.borrow().as_ref() {
+                    end();
+                }
+            })
         },
         edit_space: edit_space_slot.clone(),
         edit_escape: edit_escape_slot.clone(),
@@ -2901,9 +2926,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let workspace = workspace.clone();
         let collage_editor = collage_editor.clone();
         let lightbox_properties_panel = lightbox_properties_panel.clone();
-        // Bumped by every editor open and close, so a page switch still
-        // waiting for an earlier editor's preview gives up.
-        let edit_open_serial = Rc::new(Cell::new(0_u64));
+        let edit_open_serial = edit_open_serial.clone();
         // Where the editor was opened from: the page under the viewer when
         // it was the viewer, the gallery's scroll position, and the photo.
         // Moving to another photo in the strip keeps it.
@@ -5259,6 +5282,7 @@ fn start_photo_export_single(
         let scan_job = scan_job.clone();
         let lightbox = lightbox.clone();
         let compare_for_switch = compare.clone();
+        let workspace = workspace.clone();
         let info = info.clone();
         let folder_cache = folder_cache.clone();
         let gallery = gallery.clone();
@@ -5291,6 +5315,11 @@ fn start_photo_export_single(
                 .map_err(|error| format!("{error:#}"))?;
             crate::startup_trace::mark("switch_database_open", Some(switch_started));
             let catalogue = LibraryCatalogue::read(&new_connection)?;
+            if !workspace.save_before_leaving_library() {
+                return Err("The photo open in the editor has edits that are not saved. \
+                            Close the editor first, then switch."
+                    .to_owned());
+            }
             db::activate_library(&library).map_err(|error| format!("{error:#}"))?;
 
             // The outgoing library keeps its view and viewport, as on close.
@@ -5300,6 +5329,8 @@ fn start_photo_export_single(
             ) {
                 eprintln!("Could not save the session before switching library: {error}");
             }
+            // While the connection is still this library's.
+            workspace.leave_library();
             let stopped = scan_job.borrow_mut().leave_library();
             local_import::pause_network_imports(&connection.borrow(), &stopped);
             nav_fade_cancel();
@@ -5438,6 +5469,10 @@ fn start_photo_export_single(
                 gallery: gallery.clone(),
                 group_mode: group_mode.clone(),
                 filter: filter.clone(),
+                open_collage: open_collage.clone(),
+                open_edit: open_edit.clone(),
+                edit_editor: edit_editor.clone(),
+                main_stack: main_stack.clone(),
             },
         );
     }

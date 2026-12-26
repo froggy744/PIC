@@ -183,6 +183,16 @@ impl WorkspaceSession {
             drop_collage,
         }
     }
+
+    /// Another library opens: everything open belongs to the old one and
+    /// ends, a collage that is picking photos or waits behind an editor too.
+    pub(super) fn leave_library(&mut self) -> Teardown {
+        let left = std::mem::take(self);
+        Teardown {
+            end_editor: left.editor.is_some(),
+            drop_collage: left.collage.is_some(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -287,6 +297,36 @@ mod tests {
         assert_eq!(s.collage(), None);
         s.photos_added();
         assert_eq!(s.collage(), None);
+    }
+
+    #[test]
+    fn leaving_the_library_ends_everything_open() {
+        let mut session = session();
+        assert_eq!(session.leave_library(), Teardown::default());
+
+        session.collage_opened();
+        session.start_adding_photos();
+        assert_eq!(
+            session.leave_library(),
+            Teardown {
+                end_editor: false,
+                drop_collage: true
+            }
+        );
+        assert!(!session.adding_photos());
+
+        session.collage_opened();
+        session.request_collage_edit();
+        session.open_editor(false, false, false);
+        assert_eq!(
+            session.leave_library(),
+            Teardown {
+                end_editor: true,
+                drop_collage: true
+            }
+        );
+        // The page change that follows finds nothing left to end.
+        assert_eq!(session.leave_page("photos"), Teardown::default());
     }
 
     #[test]

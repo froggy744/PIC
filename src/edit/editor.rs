@@ -125,6 +125,13 @@ impl EditEditor {
         self.tools[view.tool].set_active(true);
     }
 
+    /// An edit as a slider makes it, for window tests.
+    #[cfg(test)]
+    pub(crate) fn change_for_tests(&self) {
+        self.changes
+            .edit(EditChange::Settled, |recipe| recipe.contrast = 0.4);
+    }
+
     /// Updates the icon-only Back button's tooltip for its return context.
     pub fn set_back_label(&self, label: &str, tooltip: &str) {
         self.back_button.update_property(&[gtk::accessible::Property::Label(label)]);

@@ -2528,6 +2528,10 @@
         let connection = connection.clone();
         let collage_editor = collage_editor.clone();
         let workspace = workspace.clone();
+        end_photo_picking_slot.replace(Some({
+            let button = button.clone();
+            Rc::new(move || button.set_visible(false))
+        }));
         add_selected_to_collage.connect_clicked(move |_| {
             let photos = gallery
                 .selected_photo_ids(None)

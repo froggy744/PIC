@@ -25,6 +25,11 @@ pub(super) struct WorkspaceParts {
     pub(super) collage_editor: Rc<RefCell<Option<crate::collage::CollageEditor>>>,
     /// Detach the photo editor (after the page's fade away from it).
     pub(super) detach_editor: Rc<dyn Fn()>,
+    /// Save the open editor's edit when it changed. False when it could not
+    /// be saved; true when no editor is open.
+    pub(super) save_editor: Rc<dyn Fn() -> bool>,
+    /// The Add Selected to Collage button over the gallery goes away.
+    pub(super) end_photo_picking: Rc<dyn Fn()>,
     pub(super) edit_space: EditSpaceSlot,
     pub(super) edit_escape: EditEscapeSlot,
     pub(super) gallery: Rc<grid::Gallery>,
@@ -194,6 +199,29 @@ impl Workspace {
     fn clear_edit_keys(&self) {
         self.parts.edit_space.borrow_mut().take();
         self.parts.edit_escape.borrow_mut().take();
+    }
+
+    // ----- Library -----
+
+    /// Another library is about to open: save the open edit first. False
+    /// when it cannot be saved, and the open library must stay.
+    pub(super) fn save_before_leaving_library(&self) -> bool {
+        (self.parts.save_editor)()
+    }
+
+    /// End the collage and the photo editor in the library they belong to:
+    /// call this while the shared connection still is that library's. The
+    /// collage's draft is saved there.
+    pub(super) fn leave_library(&self) {
+        let teardown = self.session.borrow_mut().leave_library();
+        if teardown.end_editor {
+            self.end_editor_session();
+        }
+        if teardown.drop_collage {
+            self.parts.gallery.set_collage_selection_mode(false);
+            (self.parts.end_photo_picking)();
+            self.drop_collage();
+        }
     }
 
     // ----- Pages -----

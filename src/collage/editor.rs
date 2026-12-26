@@ -2348,9 +2348,11 @@ fn choose_export_destination(
         super::render::ExportFormat::Png => "png",
     };
     let chooser_window = window.clone();
+    // The collage's own library, also when another one is open by the time
+    // a place is chosen.
+    let database = crate::db::active_database_path().map_err(|error| error.to_string());
     let saved_path = saved_photo_id.get().and_then(|id| {
-        let database = crate::db::active_database_path().ok()?;
-        let connection = crate::db::open_existing(&database).ok()?;
+        let connection = crate::db::open_existing(database.as_ref().ok()?).ok()?;
         crate::db::photo(&connection, id)
             .ok()
             .flatten()
@@ -2393,12 +2395,13 @@ fn choose_export_destination(
         progress.set_can_close(false);
         progress.present(Some(&selected_window));
         let (sender, receiver) = std::sync::mpsc::channel();
-        let database = crate::db::active_database_path();
+        let database = database.clone();
         let shown_path = path.clone();
         let worker_done = done.clone();
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<i64> {
-                let connection = crate::db::open_existing(&database?)?;
+                let connection =
+                    crate::db::open_existing(&database.map_err(anyhow::Error::msg)?)?;
                 let id = super::persistence::export_project(
                     &connection,
                     &project,

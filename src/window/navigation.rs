@@ -145,7 +145,7 @@ impl WheelGlider {
             let glide = glider.glide.clone();
             let written = written.clone();
             let adjustment = scrolled.vadjustment();
-            scrolled.add_tick_callback(move |_, clock| {
+            crate::frame_watch::watch(scrolled, move |_, clock| {
                 let mut state = glide.get();
                 if !state.active {
                     return glib::ControlFlow::Continue;

@@ -270,7 +270,7 @@ fn build_inner(
     let runtime_for_resize = bookshelf_runtime.clone();
     let bookshelf_viewport = scrolled.clone();
     let standard_cards = cards.clone();
-    scrolled.add_tick_callback(move |_, _| {
+    crate::frame_watch::watch(&scrolled, move |_, _| {
         let preferred = runtime_for_resize.standard_width.get();
         if preferred > 0 && standard_cards.width() > 0 {
             let width = standard_cards.width();

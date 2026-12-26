@@ -77,6 +77,7 @@ Source code and `AGENTS.md` override this index. Domain terms are in `GLOSSARY.m
 | Smart Albums | `db/albums.rs` (`album_membership`), `albums/rules.rs` | sidebar-home-albums |
 | Sort and grouping | `window/photo_sort.rs`, `grid/grouping.rs` | library |
 | Startup | `main.rs`, `window/startup.rs` | app |
+| Per-frame check, idle CPU | `frame_watch.rs` | app |
 | Themes, colours, CSS | `css/theme_discovery.rs`, `window/theme.rs`, `docs/THEMES.md` | app |
 | Toolbar buttons | `toolbar_action.rs`, `window/toolbar.rs` | window |
 | Updates check | `update_check.rs` | app |

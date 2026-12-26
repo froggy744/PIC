@@ -986,7 +986,7 @@ impl InfoBar {
         let overflow_for_resize = overflow.clone();
         let order_for_resize = toolbar_order.clone();
         let applied_order = Cell::new(usize::MAX);
-        root.add_tick_callback(move |bar, _| {
+        crate::frame_watch::watch(&root, move |bar, _| {
             let overflow = &overflow_for_resize;
             if selection_mode_for_resize.get() {
                 for (index, (control, row)) in overflow_entries.iter().enumerate() {

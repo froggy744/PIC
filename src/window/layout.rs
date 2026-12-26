@@ -1712,7 +1712,7 @@
     {
         // A collapsed drawer's width cap follows the split's width.
         let widgets = sidebar_widgets.clone();
-        main_split.add_tick_callback(move |_, _| {
+        crate::frame_watch::watch(&main_split, move |_, _| {
             widgets.sync_drawer_cap();
             glib::ControlFlow::Continue
         });

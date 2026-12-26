@@ -823,7 +823,7 @@ impl CinematicHome {
         let queue = previews.clone();
         let card_views = cards.clone();
         let hero_area = hero.clone();
-        root.add_tick_callback(move |root, _| {
+        crate::frame_watch::watch(root, move |root, _| {
             let Some(content) = weak_content.upgrade() else {
                 return glib::ControlFlow::Break;
             };

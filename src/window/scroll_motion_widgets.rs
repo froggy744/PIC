@@ -186,7 +186,7 @@ fn install_all_photos(gallery: &Rc<grid::Gallery>, grid_scroll: &gtk::ScrolledWi
 
     let gallery_for_grid_motion_tick = gallery.clone();
     let grid_motion_for_tick = grid_motion.clone();
-    grid_scroll.add_tick_callback(move |_, _| {
+    crate::frame_watch::watch(grid_scroll, move |_, _| {
         let frame = grid_motion_for_tick.borrow_mut().frame(Instant::now());
         let Some(frame) = frame else {
             return glib::ControlFlow::Continue;
@@ -261,7 +261,7 @@ fn install_folders(gallery: &Rc<grid::Gallery>, folder_scroll: &gtk::ScrolledWin
     // recycled rows and async cache decodes to catch up.
     let gallery_for_thumbnail_motion_tick = gallery.clone();
     let folder_scroll_direction_for_tick = folder_scroll_direction.clone();
-    folder_scroll.add_tick_callback(move |_, _| {
+    crate::frame_watch::watch(folder_scroll, move |_, _| {
         let frame = folder_motion.borrow_mut().frame(Instant::now());
         let Some(frame) = frame else {
             return glib::ControlFlow::Continue;

@@ -13,6 +13,7 @@ mod develop;
 mod diagnostics;
 mod duplicate_files;
 mod edit;
+mod frame_watch;
 mod full_resolution;
 mod grid;
 mod image_format;

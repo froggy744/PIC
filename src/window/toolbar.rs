@@ -675,7 +675,7 @@
         let squeezed = Cell::new(0usize);
         let search_narrow = Cell::new(false);
         let search_slot = search_entry_slot.clone();
-        right_header.add_tick_callback(move |header, _| {
+        crate::frame_watch::watch(&right_header, move |header, _| {
             // Rows follow their tool's own visibility (Top-bar choices, the
             // date browser's filter gate) while the tool sits in the menu.
             for (tool, row) in &tools {

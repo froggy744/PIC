@@ -317,7 +317,7 @@ impl Lightbox {
         let pane_for_fit = pane.clone();
         let visit_for_fit = visit.clone();
 
-        root.add_tick_callback(move |root, _| {
+        crate::frame_watch::watch(&root, move |root, _| {
             if !root.is_visible() {
                 return glib::ControlFlow::Continue;
             }

@@ -579,7 +579,7 @@ impl SectionedFolderView {
         let scrolled_for_tick = scrolled.clone();
         let last_width = Rc::new(Cell::new(0_i32));
         let last_width_for_tick = last_width.clone();
-        scrolled.add_tick_callback(move |_, _| {
+        crate::frame_watch::watch(scrolled, move |_, _| {
             if this.model_refresh_pending.get() && this.is_wall() {
                 this.refresh_model();
             }

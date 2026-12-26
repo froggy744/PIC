@@ -1341,7 +1341,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let inspector_trace_frames_for_tick = inspector_trace_frames.clone();
     let sidebar_hover_layout_freeze_for_tick = sidebar_hover_layout_freeze.clone();
     let inspector_trace_enabled = std::env::var_os("PIC_INSPECTOR_TRACE").is_some();
-    gallery_scroll_stack.add_tick_callback(move |surface, _clock| {
+    crate::frame_watch::watch(&gallery_scroll_stack, move |surface, _clock| {
         gallery_for_resize.present_frame();
         let live_resize =
             (sidebar_resize_active_for_tick.get() || inspector_resize_active_for_tick.get())
@@ -4772,7 +4772,7 @@ fn start_photo_export_single(
         // breakpoint while immersive, where the sidebar must stay a
         // collapsed overlay); its adapter times the two-phase transitions.
         let widgets = sidebar_widgets.clone();
-        window.add_tick_callback(move |window, _| {
+        crate::frame_watch::watch(&window, move |window, _| {
             widgets.dispatch(SidebarEvent::BreakpointCrossed {
                 window_width: window.width(),
             });

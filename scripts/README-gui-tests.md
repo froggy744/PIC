@@ -89,6 +89,8 @@ Inline tests that need a display, OpenGL, real photos or hardware are `#[ignore]
 xvfb-run -a -s "-screen 0 1920x1080x24" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 GSK_RENDERER=cairo cargo test --locked <name> -- --ignored --test-threads=1
 ```
 
+Running several at the same time: give each its own number with `xvfb-run -n <number>` in place of `-a`, which can hand two runs the same display.
+
 - Keep the screen size: Xvfb defaults to 640×480, below the 1050 px sidebar breakpoint, so window tests start with a collapsed sidebar and fail misleadingly.
 - Keep `-u WAYLAND_DISPLAY GDK_BACKEND=x11`: on a Wayland session GTK otherwise ignores Xvfb and opens the test windows on the real desktop.
 - `selected_photos_drag_onto_an_album_and_clicks_still_work` moves the pointer with `xdotool`: add `PIC_PRIVATE_DISPLAY=1` to the `env` above, and never set it on the real desktop. `scripts/test-wayland-drag.sh TEST-BINARY [TEST-NAME]` runs it (or the named drag test) on native Wayland, in a headless Mutter with its own D-Bus.

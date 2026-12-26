@@ -162,6 +162,12 @@ Display tests that fail on `main`:
 | `windowed_sidebar_slides_for_pin_hover_peek_and_breakpoint` | `immersive_tests.rs` | 2026-12-22, `6bda4c73` | "narrow hides the drawer": the last part asks for a 960 px window; the slides before it pass |
 | `editor_toolbar_has_tool_tabs_and_sidebar_keeps_crop_workspace` | `editor.rs` | 2026-12-24, `d539c617` | the filter tiles sit in four columns at the default width, three expected |
 | `standard_index_controls_preserve_size_and_sort_after_refresh`, `metadata_panel_theme_layout_and_close_reopen` | | before Smart Albums | |
+| `framed_album_photo_uses_its_skin_opening` | `albums_view.rs` | 2026-12-26, `3856fc3a` | names `frame-light/frame-white-panel-frame.png`, which is not in `images/theme/album-covers` |
+| `bookshelf_reflection_fades_below_a_live_album_cover` | `albums_view.rs` | 2026-12-26, `3856fc3a` | the reflection is not fainter at the bottom than at the top; cause not looked into |
+| `album_layout_control_shows_coverflow_and_persists_it` | `albums_view.rs` | 2026-12-26, `3856fc3a` | no result within 100 s |
+| `album_appearance_controls_persist_and_notify` | `settings.rs` | 2026-12-26, `3856fc3a` | expects theme buttons on the Interface page, which now has only "Clear all saved views" |
+| `theme_engine_survives_rapid_switching_rescans_and_deletions` | `theme.rs` | 2026-12-26, `3856fc3a` | expects picking the theme that is already active to save it; `select` returns early |
+| `infobar_exports_and_prints_an_outside_photo` | `open_files.rs` | 2026-12-26, `3856fc3a` | "the file is where it was saved": no exported file in time |
 
 Other checks:
 

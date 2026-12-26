@@ -1,9 +1,34 @@
+/// The dialog opens at once and fills in: a large folder's photos and one file
+/// check per photo take long, longest on a slow or sleeping drive.
 fn show_folder_statistics(
     parent: &gtk::Widget,
     connection: Rc<RefCell<Connection>>,
     folder: db::Folder,
 ) {
-    let photos = db::photos(&connection.borrow(), Some(folder.id), false, None).unwrap_or_default();
+    let dialog = adw::AlertDialog::builder()
+        .heading(format!("{} statistics", folder.name))
+        .body(format!("{}\n\nCounting photos\u{2026}", folder.path))
+        .close_response("close")
+        .build();
+    dialog.add_response("close", "Close");
+    dialog.present(Some(parent));
+    let database = db::connection_path(&connection.borrow());
+    let shown = dialog.downgrade();
+    let path = folder.path.clone();
+    crate::background_job::run(
+        move || folder_statistics(&db::open_existing(&database?)?, &folder),
+        move |body| {
+            if let Some(dialog) = shown.upgrade() {
+                dialog.set_body(&body.unwrap_or_else(|error| {
+                    format!("{path}\n\nCould not count the photos: {error}")
+                }));
+            }
+        },
+    );
+}
+
+fn folder_statistics(connection: &Connection, folder: &db::Folder) -> anyhow::Result<String> {
+    let photos = db::photos(connection, Some(folder.id), false, None)?;
     let direct_photos = photos
         .iter()
         .filter(|photo| photo.folder_id == Some(folder.id))
@@ -17,7 +42,7 @@ fn show_folder_statistics(
         .filter_map(|photo| photo.size_bytes)
         .filter_map(|size| u64::try_from(size).ok())
         .sum();
-    let body = format!(
+    Ok(format!(
         "{}\n\nTotal photos: {}\nPhotos directly in this folder: {}\nSubfolders: {}\nOriginals available: {}\nOriginals unavailable: {}\nTotal file size: {}",
         folder.path,
         photos.len(),
@@ -26,15 +51,9 @@ fn show_folder_statistics(
         available,
         photos.len().saturating_sub(available),
         format_folder_bytes(total_bytes),
-    );
-    let dialog = adw::AlertDialog::builder()
-        .heading(format!("{} statistics", folder.name))
-        .body(body)
-        .close_response("close")
-        .build();
-    dialog.add_response("close", "Close");
-    dialog.present(Some(parent));
+    ))
 }
+
 
 fn format_folder_bytes(bytes: u64) -> String {
     const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
@@ -107,4 +126,40 @@ fn install_close_confirmation(
         glib::Propagation::Stop
     });
 
+}
+
+#[cfg(test)]
+mod folder_statistics_tests {
+    use super::*;
+
+    #[test]
+    fn statistics_count_subfolders_and_what_can_be_opened() {
+        let root = std::env::temp_dir().join(format!("pic-statistics-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("a.jpg"), "x").unwrap();
+        let path = root.to_string_lossy();
+        let connection = db::open(&root.join("library.db")).unwrap();
+        connection
+            .execute_batch(&format!(
+                "INSERT INTO folders(id,path,name,parent_id) VALUES
+                    (1,'{path}','photos',NULL),(2,'{path}/sub','sub',1);
+                 INSERT INTO photos(path,folder_id,size_bytes) VALUES
+                    ('{path}/a.jpg',1,1024),('{path}/sub/gone.jpg',2,1024);"
+            ))
+            .unwrap();
+        let folders = db::folders(&connection).unwrap();
+        let folder = folders.iter().find(|folder| folder.id == 1).unwrap();
+        let text = folder_statistics(&connection, folder).unwrap();
+        for line in [
+            "Total photos: 2",
+            "Photos directly in this folder: 1",
+            "Originals available: 1",
+            "Originals unavailable: 1",
+            "Total file size: 2.0 KB",
+        ] {
+            assert!(text.lines().any(|shown| shown == line), "{line} in {text}");
+        }
+        drop(connection);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

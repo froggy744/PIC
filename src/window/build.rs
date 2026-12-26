@@ -4938,38 +4938,67 @@ fn start_photo_export_single(
         let sender = scan_sender.clone();
         let requested = thumbnail_recovery_requested.clone();
         let operation_progress = operation_progress.clone();
+        let loading = Rc::new(Cell::new(false));
         Rc::new(move || {
-            if !scan_job.borrow().is_idle() || !requested.get() {
+            if loading.get() || !scan_job.borrow().is_idle() || !requested.get() {
                 return;
             }
             crate::startup_trace::mark("thumbnail_recovery_start", None);
             let recovery_query_started = Instant::now();
-            let Ok(mut photos) = db::photos(&connection.borrow(), None, false, None) else {
+            let Ok(database) = db::connection_path(&connection.borrow()) else {
                 return;
             };
-            crate::startup_trace::mark(
-                "thumbnail_recovery_photo_query",
-                Some(recovery_query_started),
-            );
-            retain_enabled_formats(&connection.borrow(), &mut photos);
-            requested.set(false);
-            // No enabled photos need no cache checks, worker, or progress UI.
-            if photos.is_empty() {
-                return;
-            }
-            let Some((generation, control)) = scan_job.borrow_mut().begin_maintenance() else {
-                return;
-            };
-            let activity = operation_progress.activity();
-            activity.set_preparing(true);
-            activity.set_preparing_status("Checking previews…");
-            activity.set_preparing_stoppable(true);
-            spawn_thumbnail_recovery(
-                photos,
-                startup_paths.clone(),
-                generation,
-                sender.clone(),
-                control,
+            let asked_in = database.clone();
+            // Off the GTK thread: 0.5 s for 100,000 photos.
+            loading.set(true);
+            let (connection, scan_job, requested, loading) =
+                (connection.clone(), scan_job.clone(), requested.clone(), loading.clone());
+            let (startup_paths, sender) = (startup_paths.clone(), sender.clone());
+            let operation_progress = operation_progress.clone();
+            crate::background_job::run(
+                move || {
+                    let connection = db::open_existing(&database)?;
+                    let mut photos = db::photos(&connection, None, false, None)?;
+                    retain_enabled_formats(&connection, &mut photos);
+                    Ok(photos)
+                },
+                move |photos| {
+                    loading.set(false);
+                    crate::startup_trace::mark(
+                        "thumbnail_recovery_photo_query",
+                        Some(recovery_query_started),
+                    );
+                    // Meanwhile a scan began, a Refresh withdrew the request or
+                    // another library opened: a request that still stands is
+                    // taken up by a later tick.
+                    if !requested.get()
+                        || !scan_job.borrow().is_idle()
+                        || db::connection_path(&connection.borrow()).ok() != Some(asked_in)
+                    {
+                        return;
+                    }
+                    requested.set(false);
+                    let photos = match photos {
+                        Ok(photos) => photos,
+                        Err(error) => {
+                            eprintln!("Could not read the photos for preview recovery: {error}");
+                            return;
+                        }
+                    };
+                    // No enabled photos need no cache checks, worker, or progress UI.
+                    if photos.is_empty() {
+                        return;
+                    }
+                    let Some((generation, control)) = scan_job.borrow_mut().begin_maintenance()
+                    else {
+                        return;
+                    };
+                    let activity = operation_progress.activity();
+                    activity.set_preparing(true);
+                    activity.set_preparing_status("Checking previews…");
+                    activity.set_preparing_stoppable(true);
+                    spawn_thumbnail_recovery(photos, startup_paths, generation, sender, control);
+                },
             );
         })
     };

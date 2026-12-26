@@ -457,7 +457,7 @@ pub fn present_delete_albums(
     connection: Rc<RefCell<Connection>>,
     on_deleted: Rc<dyn Fn(&[i64])>,
 ) -> adw::Dialog {
-    let albums: Vec<Album> = db::albums(&connection.borrow())
+    let albums: Vec<Album> = db::album_list(&connection.borrow(), None)
         .unwrap_or_default()
         .into_iter()
         .filter(|album| !album.is_system())
@@ -531,16 +531,13 @@ pub fn present_delete_albums(
     };
     let mut rows = Vec::new();
     for album in &albums {
-        let photos = match album.photo_count {
+        let kind = match album.photo_count {
+            // Counting its photos would hold the dialog up.
+            _ if album.is_smart() => "Smart Album".to_string(),
             1 => "1 photo".to_string(),
             count => format!("{count} photos"),
         };
-        let kind = if album.is_smart() {
-            "Smart Album · "
-        } else {
-            ""
-        };
-        let check = gtk::CheckButton::with_label(&format!("{}  ({kind}{photos})", album.name));
+        let check = gtk::CheckButton::with_label(&format!("{}  ({kind})", album.name));
         check.add_css_class("delete-albums-choice");
         check.set_margin_top(6);
         check.set_margin_bottom(6);

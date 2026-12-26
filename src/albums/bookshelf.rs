@@ -97,6 +97,8 @@ struct BookshelfRuntime {
     /// The albums the home was last given by the Album list, before its
     /// Type filter and sort: its own controls redraw from these.
     shown_albums: Rc<RefCell<Vec<Album>>>,
+    /// Their covers, when the Album list picked them ([`set_covers`]).
+    covers: Rc<RefCell<Option<Rc<AlbumCovers>>>>,
 }
 
 #[derive(Clone)]

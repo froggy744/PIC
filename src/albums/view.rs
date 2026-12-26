@@ -195,6 +195,7 @@ fn build_inner(
         standard_width: Rc::new(Cell::new(0)),
         last_standard_width: Rc::new(Cell::new(0)),
         shown_albums: Rc::new(RefCell::new(Vec::new())),
+        covers: Rc::default(),
     };
     unsafe {
         scrolled.set_data(BOOKSHELF_RUNTIME_KEY, bookshelf_runtime.clone());
@@ -415,6 +416,14 @@ fn bookshelf_frame_index(
     }
 
     automatic_frame_index(album, root, frames, cover_index)
+}
+
+/// Covers for the next [`refresh`] and the redraws after it. `None`: each card
+/// picks its own, which is slow for large Smart Albums.
+pub fn set_covers(scrolled: &gtk::ScrolledWindow, covers: Option<Rc<AlbumCovers>>) {
+    if let Some(runtime) = unsafe { scrolled.data::<BookshelfRuntime>(BOOKSHELF_RUNTIME_KEY) } {
+        unsafe { runtime.as_ref() }.covers.replace(covers);
+    }
 }
 
 pub fn refresh(
@@ -656,7 +665,7 @@ fn populate(
         clear_box(&bookshelf_runtime.coverflow);
         let focus = restored_album_focus(&albums,
             bookshelf_runtime.focused_album_id.get(), bookshelf_runtime.focused_index.get());
-        let flow = build_album_coverflow(&albums, connection.clone(),
+        let flow = build_album_coverflow(&albums, bookshelf_runtime.covers.borrow().clone(), connection.clone(),
             fit_whole_photo, focus, bookshelf_runtime.focused_album_id.clone(),
             bookshelf_runtime.focused_index.clone(), on_album);
         bookshelf_runtime.coverflow.append(&flow);
@@ -715,6 +724,7 @@ fn populate(
         .unwrap_or_else(|| cover_width(thumbnail_width));
     let frame_paths: Vec<_> = frames.iter().map(|frame| frame.path.clone()).collect();
     let mut bookshelf_cards = Vec::with_capacity(albums.len());
+    let covers = bookshelf_runtime.covers.borrow().clone();
 
     for album in &albums {
         let selected_frame = if layout == settings::AlbumLayout::Bookshelf {
@@ -726,6 +736,7 @@ fn populate(
         .map(|index| &frames[index]);
         let card = album_card(
             album,
+            covers.as_deref(),
             &connection.borrow(),
             thumbnail_width,
             on_album.clone(),

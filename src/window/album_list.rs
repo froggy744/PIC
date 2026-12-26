@@ -33,6 +33,9 @@ pub(super) enum AlbumChange {
 pub(super) enum Timing {
     /// On the GTK thread, before the caller continues.
     Now,
+    /// What is already known now, the counts and covers from a worker:
+    /// Smart Albums take too long to count on the GTK thread.
+    KnownThenWorker,
     /// On a worker; the result is applied while still current.
     Worker,
     /// On a worker after a short delay that one burst of changes shares.
@@ -49,8 +52,8 @@ pub(super) struct AlbumRefresh {
 
 /// The refresh `change` needs. `home_shown`: the Albums home is the current
 /// destination (a hidden home is reloaded when it is shown). `has_smart`:
-/// the library has Smart Albums (photo changes cannot move other albums'
-/// counts). `None`: nothing to refresh.
+/// the library has Smart Albums (slow to count; photo changes cannot move
+/// other albums' counts). `None`: nothing to refresh.
 pub(super) fn plan(change: AlbumChange, home_shown: bool, has_smart: bool) -> Option<AlbumRefresh> {
     let refresh = |sidebar, home, timing| {
         (sidebar || home).then_some(AlbumRefresh {
@@ -59,14 +62,19 @@ pub(super) fn plan(change: AlbumChange, home_shown: bool, has_smart: bool) -> Op
             timing,
         })
     };
+    let now = if has_smart {
+        Timing::KnownThenWorker
+    } else {
+        Timing::Now
+    };
     match change {
         AlbumChange::Edited | AlbumChange::Appearance | AlbumChange::LibraryOpened => {
-            refresh(true, home_shown, Timing::Now)
+            refresh(true, home_shown, now)
         }
         AlbumChange::PhotosChanged if has_smart => refresh(true, home_shown, Timing::Batched),
         AlbumChange::PhotosChanged => None,
         AlbumChange::BrowseChanged => refresh(false, home_shown, Timing::Worker),
-        AlbumChange::Shown => refresh(false, true, Timing::Now),
+        AlbumChange::Shown => refresh(false, true, now),
     }
 }
 
@@ -167,6 +175,7 @@ mod tests {
         for (change, home_shown, has_smart, expected) in [
             (Edited, false, false, r(true, false, Now)),
             (Edited, true, false, r(true, true, Now)),
+            (Edited, true, true, r(true, true, KnownThenWorker)),
             (PhotosChanged, true, true, r(true, true, Batched)),
             (PhotosChanged, false, true, r(true, false, Batched)),
             // Without Smart Albums photo changes move no album counts.
@@ -177,9 +186,9 @@ mod tests {
             (Appearance, false, false, r(true, false, Now)),
             (Appearance, true, false, r(true, true, Now)),
             (Shown, false, false, r(false, true, Now)),
-            (Shown, true, true, r(false, true, Now)),
+            (Shown, true, true, r(false, true, KnownThenWorker)),
             (LibraryOpened, false, false, r(true, false, Now)),
-            (LibraryOpened, true, true, r(true, true, Now)),
+            (LibraryOpened, true, true, r(true, true, KnownThenWorker)),
         ] {
             assert_eq!(
                 plan(change, home_shown, has_smart),

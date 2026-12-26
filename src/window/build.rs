@@ -388,6 +388,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     // The one owner of the album surfaces; the sidebar and the Albums home
     // are attached once they are built.
     let album_list = AlbumList::new(connection.clone(), filter.clone());
+    album_list.opened_with(&startup.albums);
     album_list.attach_sidebar(sidebar_for_unavailable.clone(), delete_album.clone());
     let album_home_click_slot: Rc<RefCell<Option<Rc<dyn Fn(i64)>>>> =
         Rc::new(RefCell::new(None));
@@ -5417,8 +5418,7 @@ fn start_photo_export_single(
                 sort: new_sort,
                 list,
                 unfinished_imports,
-                // The album list counts them again below, after the swap.
-                albums: _,
+                albums,
             } = opened;
             let new_group = new_settings.group_mode;
 
@@ -5486,6 +5486,7 @@ fn start_photo_export_single(
             // After the connection swap and the rating reset: nothing counted
             // for the old library lands; the sidebar's album rows and the
             // home are counted for the new one.
+            album_list.opened_with(&albums);
             album_list.changed(AlbumChange::LibraryOpened);
             library_home.reload(library.path.clone());
             main_stack.set_visible_child_name(page);

@@ -2125,6 +2125,7 @@ mod tests {
 
         let flow_album = db::albums(&connection.borrow()).unwrap().remove(0);
         let flow_state = AlbumFlowState {
+            covers: None,
             albums: vec![flow_album.clone()],
             connection: connection.clone(),
             placeholder_color: gtk::gdk::RGBA::new(0.9, 0.9, 0.9, 1.0),

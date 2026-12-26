@@ -617,7 +617,7 @@ fn show_photo_context_menu(
     {
         // The cover only makes sense inside an album, and always applies to
         // the album being viewed: no album list, no cross-album choices.
-        let viewed_album = db::albums(&context.connection.borrow())
+        let viewed_album = db::album_list(&context.connection.borrow(), None)
             .unwrap_or_default()
             .into_iter()
             .find(|album| album.id == album_id);

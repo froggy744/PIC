@@ -1541,7 +1541,7 @@
                     while let Some(child) = inline_list.first_child() { inline_list.remove(&child); }
                     let entries: Vec<(String, sidebar::SidebarFilter)> = match destination {
                         sidebar::SidebarFilter::Ratings => (1..=5).map(|n| (format!("★ {n}"), sidebar::SidebarFilter::Rating(n))).collect(),
-                        sidebar::SidebarFilter::Albums => db::albums(&inline_connection.borrow()).unwrap_or_default().into_iter().map(|a| (a.name, sidebar::SidebarFilter::Album(a.id))).collect(),
+                        sidebar::SidebarFilter::Albums => db::album_list(&inline_connection.borrow(), None).unwrap_or_default().into_iter().map(|a| (a.name, sidebar::SidebarFilter::Album(a.id))).collect(),
                         _ => db::folders(&inline_connection.borrow()).unwrap_or_default().into_iter().filter(|f| if is_shared { db::is_remote_path(&f.path) } else { f.imported_root && !db::is_remote_path(&f.path) }).map(|f| (f.name, sidebar::SidebarFilter::Folder(f.id))).collect(),
                     };
                     for (name, filter) in entries {
@@ -1660,7 +1660,7 @@
                 list.remove(&child);
             }
             let mut entries = vec![("All albums".to_string(), sidebar::SidebarFilter::Albums)];
-            if let Ok(albums) = db::albums(&connection.borrow()) {
+            if let Ok(albums) = db::album_list(&connection.borrow(), None) {
                 entries.extend(albums.into_iter().map(|album| {
                     (album.name, sidebar::SidebarFilter::Album(album.id))
                 }));

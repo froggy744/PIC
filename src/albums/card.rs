@@ -422,6 +422,46 @@ fn album_cover_photo(
     automatic_album_cover_photo(photos)
 }
 
+/// The photo on an album's card, and whether the album has any photos.
+#[derive(Clone, Default)]
+pub struct AlbumCover {
+    photo: Option<db::Photo>,
+    empty: bool,
+}
+
+/// Album covers by album id, picked before the cards are built.
+pub type AlbumCovers = HashMap<i64, AlbumCover>;
+
+fn pick_cover(connection: &Connection, album: &Album) -> AlbumCover {
+    let photos = db::browse_photos(
+        connection,
+        &db::BrowseScope::load(connection, db::Destination::Album(album.id), ""),
+    )
+    .unwrap_or_default();
+    AlbumCover {
+        photo: album_cover_photo(connection, album, &photos),
+        empty: photos.is_empty(),
+    }
+}
+
+/// Every album's cover. It lists each album's photos, so the Album list
+/// calls it on its worker.
+pub fn pick_covers(connection: &Connection, albums: &[Album]) -> AlbumCovers {
+    albums
+        .iter()
+        .map(|album| (album.id, pick_cover(connection, album)))
+        .collect()
+}
+
+/// The cover to draw: from `covers` when the Album list picked them (an album
+/// it has not seen yet draws none), otherwise picked here.
+fn cover_of(covers: Option<&AlbumCovers>, connection: &Connection, album: &Album) -> AlbumCover {
+    match covers {
+        Some(covers) => covers.get(&album.id).cloned().unwrap_or_default(),
+        None => pick_cover(connection, album),
+    }
+}
+
 fn automatic_album_cover_photo(photos: &[db::Photo]) -> Option<db::Photo> {
     photos
         .iter()
@@ -436,6 +476,7 @@ fn automatic_album_cover_photo(photos: &[db::Photo]) -> Option<db::Photo> {
 
 fn album_card(
     album: &Album,
+    covers: Option<&AlbumCovers>,
     connection: &Connection,
     thumbnail_width: i32,
     on_album: Rc<dyn Fn(i64)>,
@@ -514,14 +555,12 @@ fn album_card(
     picture.set_overflow(gtk::Overflow::Hidden);
     picture.add_css_class("thumbnail");
 
-    let photos = db::browse_photos(
-        connection,
-        &db::BrowseScope::load(connection, db::Destination::Album(album.id), ""),
-    )
-    .unwrap_or_default();
     // The chosen cover wins over the automatic pick, even before its cached
     // thumbnail exists.
-    let selected_photo = album_cover_photo(connection, album, &photos);
+    let AlbumCover {
+        photo: selected_photo,
+        empty,
+    } = cover_of(covers, connection, album);
     let cover_photo = selected_photo.map(|photo| {
         let cached =
             crate::thumbnail::existing_cache_path(&photo.path, photo.mtime, photo.size_bytes)
@@ -582,8 +621,9 @@ fn album_card(
     cover.add_overlay(&placeholder);
     cover.set_measure_overlay(&placeholder, false);
 
-    if frame.is_none() && !responsive_bookshelf && cover_photo.is_none() {
-        let empty_label = gtk::Label::new(Some(if photos.is_empty() {
+    let still_picking = covers.is_some_and(|covers| !covers.contains_key(&album.id));
+    if frame.is_none() && !responsive_bookshelf && cover_photo.is_none() && !still_picking {
+        let empty_label = gtk::Label::new(Some(if empty {
             "No photos yet"
         } else {
             "Preview unavailable"

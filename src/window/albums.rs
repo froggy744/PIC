@@ -383,7 +383,7 @@ fn photos_dropped(context: &PhotoActionContext, album: Option<i64>, ids: Vec<i64
 /// Rename an album from the sidebar (`sidebar::RENAME_ALBUM_ACTION`). PIC's
 /// own albums keep their name.
 fn show_rename_album(parent: &gtk::Widget, album_id: i64, context: PhotoActionContext) {
-    let Some(album) = db::albums(&context.connection.borrow())
+    let Some(album) = db::album_list(&context.connection.borrow(), None)
         .unwrap_or_default()
         .into_iter()
         .find(|album| album.id == album_id && !album.is_system())
@@ -402,7 +402,7 @@ fn show_rename_album(parent: &gtk::Widget, album_id: i64, context: PhotoActionCo
 /// (`sidebar::EDIT_ALBUM_RULES_ACTION`). Saving refreshes album counts and,
 /// when that album is open, its photos.
 fn show_edit_album_rules(parent: &gtk::Widget, album_id: i64, context: PhotoActionContext) {
-    let Some(album) = db::albums(&context.connection.borrow())
+    let Some(album) = db::album_list(&context.connection.borrow(), None)
         .unwrap_or_default()
         .into_iter()
         .find(|album| album.id == album_id && album.is_smart())
@@ -424,7 +424,7 @@ fn show_edit_album_rules(parent: &gtk::Widget, album_id: i64, context: PhotoActi
 }
 
 fn show_delete_album_confirmation(parent: gtk::Widget, album_id: i64, context: PhotoActionContext) {
-    let name = db::albums(&context.connection.borrow())
+    let name = db::album_list(&context.connection.borrow(), None)
         .unwrap_or_default()
         .into_iter()
         .find(|album| album.id == album_id)

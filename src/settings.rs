@@ -1063,13 +1063,17 @@ fn albums_page(
     heading.add_css_class("settings-section-title");
     content.append(&heading);
 
-    let albums = crate::db::albums(&connection.borrow()).unwrap_or_default();
+    let albums = crate::db::album_list(&connection.borrow(), None).unwrap_or_default();
     let list = settings_list();
     for album in &albums {
         append_row(
             &list,
             &album.name,
-            Some(&format!("{} photos", album.photo_count)),
+            Some(&if album.is_smart() {
+                "Smart Album".to_string()
+            } else {
+                format!("{} photos", album.photo_count)
+            }),
             None,
         );
     }

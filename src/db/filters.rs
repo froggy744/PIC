@@ -504,9 +504,27 @@ impl Filters {
             return ("1".into(), vec![]);
         }
         let (sql, args) = self.clauses(first);
-        (format!("p.id IN (SELECT mp.id FROM photos mp LEFT JOIN photo_metadata m ON m.photo_id=mp.id LEFT JOIN folders sf ON sf.id=mp.folder_id WHERE {sql})"),args)
+        (
+            format!("p.id IN (SELECT mp.id {FILTERED} WHERE {sql})"),
+            args,
+        )
+    }
+    /// [`Self::predicate`] for a query about one photo: it reads that photo
+    /// only. Over many photos it is about twice as slow.
+    fn photo_predicate(&self, first: usize) -> (String, Vec<Value>) {
+        if self.is_empty() {
+            return ("1".into(), vec![]);
+        }
+        let (sql, args) = self.clauses(first);
+        (
+            format!("EXISTS (SELECT 1 {FILTERED} WHERE mp.id=p.id AND ({sql}))"),
+            args,
+        )
     }
 }
+
+/// The tables a filter's clauses read.
+const FILTERED: &str = "FROM photos mp LEFT JOIN photo_metadata m ON m.photo_id=mp.id LEFT JOIN folders sf ON sf.id=mp.folder_id";
 
 /// Rating choices a Smart Album can save. The Files choices
 /// ([`super::FilesChoice`]) share the rating setting but are not SQL, so they
@@ -624,7 +642,13 @@ impl AlbumRules {
     }
     /// Membership in terms of `p`, parameters numbered from `first`.
     pub fn predicate(&self, first: usize) -> (String, Vec<Value>) {
-        let (metadata, args) = self.to_filters().predicate(first);
+        self.with_rating(self.to_filters().predicate(first))
+    }
+    /// [`Self::predicate`] for a query about one photo.
+    pub fn photo_predicate(&self, first: usize) -> (String, Vec<Value>) {
+        self.with_rating(self.to_filters().photo_predicate(first))
+    }
+    fn with_rating(&self, (metadata, args): (String, Vec<Value>)) -> (String, Vec<Value>) {
         (
             format!("({metadata}) AND {}", self.rating_filter().sql("p")),
             args,

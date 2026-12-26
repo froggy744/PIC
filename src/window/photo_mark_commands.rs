@@ -320,14 +320,18 @@ mod tests {
             }
         };
 
-        // An album edit refreshes the home with filtered counts.
+        // An album edit shows the albums at once (the Smart Album not counted
+        // yet) and then, from a worker, with filtered counts.
         albums_edited(&context);
+        assert_eq!(home.borrow().len(), 1);
+        assert_eq!(home.borrow()[0][1], filtered[1]);
+        spin(&|| home.borrow().len() == 2);
         assert_eq!(home.borrow().last(), Some(&filtered));
 
         // A Smart Album recount (worker) does too.
         refresh_smart_album_counts(&context);
-        spin(&|| home.borrow().len() == 2);
-        assert_eq!(home.borrow().len(), 2);
+        spin(&|| home.borrow().len() == 3);
+        assert_eq!(home.borrow().len(), 3);
         assert_eq!(home.borrow().last(), Some(&filtered));
 
         // A recount started under the old filters never overwrites a newer
@@ -338,7 +342,7 @@ mod tests {
         while std::time::Instant::now() < settle {
             main.iteration(false);
         }
-        assert_eq!(home.borrow().len(), 2);
+        assert_eq!(home.borrow().len(), 3);
 
         // The sidebar's unfiltered list and the manual chooser are unchanged.
         let whole = db::albums(&connection.borrow())
@@ -426,15 +430,11 @@ mod tests {
         context.albums.recount_now();
         db::delete_album(&connection.borrow(), trips.id).unwrap();
         albums_edited(&context);
-        assert_eq!(home.borrow().last(), Some(&vec![("Loved".to_string(), 2)]));
         spin_for(600);
-        // The edit is newer: the older recount's lists are dropped.
-        assert_eq!(
-            home.borrow().len(),
-            1,
-            "an older recount landed: {:?}",
-            home.borrow()
-        );
+        // The edit is newer: the older recount's lists are dropped. Only the
+        // edit's own two land, at once and counted on its worker.
+        let loved = |count| vec![("Loved".to_string(), count)];
+        assert_eq!(*home.borrow(), [loved(0), loved(2)]);
     }
 
     #[test]

@@ -22,6 +22,7 @@ impl AlbumFlowCanvas {
 
 struct AlbumFlowState {
     albums: Vec<Album>,
+    covers: Option<Rc<AlbumCovers>>,
     connection: Rc<RefCell<Connection>>,
     placeholder_color: gdk::RGBA,
     fit_whole_photo: bool,
@@ -85,12 +86,7 @@ fn album_flow_node(state: &AlbumFlowState, album: &Album) -> gsk::RenderNode {
     let full = graphene::Rect::new(0.0, 0.0, 300.0, 300.0);
     let photo = {
         let connection = state.connection.borrow();
-        let photos = db::browse_photos(
-            &connection,
-            &db::BrowseScope::load(&connection, db::Destination::Album(album.id), ""),
-        )
-        .unwrap_or_default();
-        album_cover_photo(&connection, album, &photos)
+        cover_of(state.covers.as_deref(), &connection, album).photo
     };
     let mut has_cover = false;
     if let Some(photo) = photo {
@@ -176,6 +172,7 @@ fn show_album_focus(
 
 fn build_album_coverflow(
     albums: &[Album],
+    covers: Option<Rc<AlbumCovers>>,
     connection: Rc<RefCell<Connection>>,
     fit_whole_photo: bool,
     focus: usize,
@@ -220,6 +217,7 @@ fn build_album_coverflow(
     }
     let state = Rc::new(RefCell::new(AlbumFlowState {
         albums: albums.to_vec(),
+        covers,
         connection,
         placeholder_color: crate::coverflow::lookup_theme_color(
             canvas.widget().upcast_ref(),

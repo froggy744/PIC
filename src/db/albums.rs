@@ -80,28 +80,42 @@ fn fill_smart_album_counts(
     Ok(())
 }
 
-pub fn albums(connection: &Connection) -> Result<Vec<Album>> {
+/// The albums without counting Smart Albums' photos, which reads the whole
+/// library once for each: their `photo_count` is 0. For callers that need
+/// names, kinds or covers. `scope` narrows the manual albums' counts.
+pub fn album_list(connection: &Connection, scope: Option<&BrowseScope>) -> Result<Vec<Album>> {
+    let mut args = Vec::new();
+    let predicate = scope.map_or_else(|| "1".to_owned(), |scope| scope.narrowing(&mut args));
     let mut statement = connection.prepare(&format!(
         "SELECT {ALBUM_COLUMNS}
-         FROM albums a
-         LEFT JOIN album_photos ap ON ap.album_id = a.id
-         LEFT JOIN photos p ON p.id = ap.photo_id AND p.trashed = 0
-         GROUP BY a.id
-         ORDER BY a.name COLLATE NOCASE, a.id"
+         FROM albums a LEFT JOIN album_photos ap ON ap.album_id=a.id
+         LEFT JOIN photos p ON p.id=ap.photo_id AND p.trashed=0 AND ({predicate})
+         GROUP BY a.id ORDER BY a.name COLLATE NOCASE,a.id"
     ))?;
-    let mut albums = statement
-        .query_map([], album_from_row)?
+    let albums = statement
+        .query_map(rusqlite::params_from_iter(args), album_from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(albums)
+}
+
+/// The albums with their photo counts. Slow with many Smart Albums in a large
+/// library: call it off the GTK thread, or use [`album_list`].
+pub fn albums(connection: &Connection) -> Result<Vec<Album>> {
+    let mut albums = album_list(connection, None)?;
     fill_smart_album_counts(connection, &mut albums, None)?;
     Ok(albums)
 }
 
 /// The albums, manual and Smart, that hold `photo_id`, ordered like `albums`.
-/// Membership is `album_membership`, so this agrees with every album view.
+/// Membership is `album_membership`'s, so this agrees with every album view.
+/// Their counts are not read (`album_list`): this runs for each photo shown.
 pub fn albums_containing_photo(connection: &Connection, photo_id: i64) -> Result<Vec<Album>> {
     let mut containing = Vec::new();
-    for album in albums(connection)? {
-        let (membership, args) = album_membership(connection, album.id, 2)?;
+    for album in album_list(connection, None)? {
+        let (membership, args) = match album.rules.as_deref().map(filters::AlbumRules::parse) {
+            Some(Ok(rules)) => rules.photo_predicate(2),
+            _ => album_membership(connection, album.id, 2)?,
+        };
         let mut values: Vec<rusqlite::types::Value> = vec![photo_id.into()];
         values.extend(args);
         let holds: bool = connection.query_row(
@@ -150,17 +164,7 @@ pub fn manual_albums(connection: &Connection) -> Result<Vec<Album>> {
 /// Album counts narrowed by `scope`'s metadata filters and rating
 /// (`BrowseScope::narrowing`); administrative album APIs stay unfiltered.
 pub fn browse_albums(connection: &Connection, scope: &BrowseScope) -> Result<Vec<Album>> {
-    let mut args = Vec::new();
-    let predicate = scope.narrowing(&mut args);
-    let mut statement = connection.prepare(&format!(
-        "SELECT {ALBUM_COLUMNS}
-         FROM albums a LEFT JOIN album_photos ap ON ap.album_id=a.id
-         LEFT JOIN photos p ON p.id=ap.photo_id AND p.trashed=0 AND ({predicate})
-         GROUP BY a.id ORDER BY a.name COLLATE NOCASE,a.id"
-    ))?;
-    let mut albums = statement
-        .query_map(rusqlite::params_from_iter(args), album_from_row)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut albums = album_list(connection, Some(scope))?;
     fill_smart_album_counts(connection, &mut albums, Some(scope))?;
     Ok(albums)
 }

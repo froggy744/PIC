@@ -8,6 +8,7 @@
 //! results are applied only while their surface's generation, the library
 //! and (for the home) the browse scope are unchanged.
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -18,12 +19,33 @@ use rusqlite::Connection;
 use super::album_list::{plan, AlbumChange, AlbumListState, AlbumRefresh, AlbumTicket, Timing};
 use super::albums_home_scope;
 use super::navigation_filter::NavigationFilter;
+use crate::albums_view::AlbumCovers;
 use crate::db;
 use crate::sidebar::{self, SidebarFilter};
 
 type AlbumSink = Rc<dyn Fn(&[db::Album])>;
-/// What a refresh counted: the sidebar's and the home's lists, when asked.
-type Counted = (Option<Vec<db::Album>>, Option<Vec<db::Album>>);
+/// What a refresh counted: the sidebar's and the home's lists, when asked,
+/// and the home's covers when a worker picked them.
+#[derive(Default)]
+struct Counted {
+    sidebar: Option<Vec<db::Album>>,
+    home: Option<Vec<db::Album>>,
+    covers: Option<AlbumCovers>,
+}
+
+/// Smart Album counts and covers as last shown, to show again at once while
+/// a worker counts.
+#[derive(Default)]
+struct Known {
+    sidebar: HashMap<i64, i64>,
+    home: HashMap<i64, i64>,
+    covers: Rc<AlbumCovers>,
+}
+
+fn smart_counts(albums: &[db::Album]) -> HashMap<i64, i64> {
+    let smart = albums.iter().filter(|album| album.is_smart());
+    smart.map(|album| (album.id, album.photo_count)).collect()
+}
 
 /// How long a burst of photo changes shares one Smart Album recount.
 const RECOUNT_BATCH: Duration = Duration::from_millis(150);
@@ -34,6 +56,8 @@ pub(super) struct AlbumList {
     state: RefCell<AlbumListState>,
     sidebar_rows: RefCell<Option<AlbumSink>>,
     home: RefCell<Option<AlbumSink>>,
+    home_covers: RefCell<Option<Rc<dyn Fn(Option<Rc<AlbumCovers>>)>>>,
+    known: RefCell<Known>,
 }
 
 impl AlbumList {
@@ -48,7 +72,17 @@ impl AlbumList {
             state: RefCell::default(),
             sidebar_rows: RefCell::new(None),
             home: RefCell::new(None),
+            home_covers: RefCell::new(None),
+            known: RefCell::default(),
         })
+    }
+
+    /// A library opened with these albums in the sidebar.
+    pub(super) fn opened_with(&self, albums: &[db::Album]) {
+        self.known.replace(Known {
+            sidebar: smart_counts(albums),
+            ..Known::default()
+        });
     }
 
     /// The sidebar's albums: whole albums, unfiltered. For building or fully
@@ -81,6 +115,10 @@ impl AlbumList {
         on_appearance_changed: Rc<dyn Fn()>,
     ) {
         let connection = self.connection.clone();
+        let covers_home = albums_home.clone();
+        self.home_covers.replace(Some(Rc::new(move |covers| {
+            crate::albums_view::set_covers(&covers_home, covers);
+        })));
         self.home.replace(Some(Rc::new(move |albums: &[db::Album]| {
             let on_album = on_album
                 .borrow()
@@ -119,13 +157,20 @@ impl AlbumList {
         if change == AlbumChange::LibraryOpened {
             self.state.borrow_mut().library_opened();
         }
-        let has_smart = change == AlbumChange::PhotosChanged
+        let has_smart = change != AlbumChange::BrowseChanged
             && db::has_smart_albums(&self.connection.borrow()).unwrap_or(false);
         let Some(refresh) = plan(change, self.home_shown(), has_smart) else {
             return;
         };
         match refresh.timing {
             Timing::Now => self.refresh_now(refresh),
+            Timing::KnownThenWorker => {
+                // No file behind the connection (tests): counted in place.
+                if db::connection_path(&self.connection.borrow()).is_ok() {
+                    self.show_known(refresh);
+                }
+                self.refresh_on_worker(refresh);
+            }
             Timing::Worker => self.refresh_on_worker(refresh),
             Timing::Batched => {
                 let Some(library) = self.state.borrow_mut().request_batch() else {
@@ -154,15 +199,43 @@ impl AlbumList {
         let ticket = self.state.borrow_mut().begin(refresh);
         let counted = {
             let connection = self.connection.borrow();
-            (
-                refresh.sidebar.then(|| Self::sidebar_albums(&connection)),
-                refresh.home.then(|| {
+            Counted {
+                sidebar: refresh.sidebar.then(|| Self::sidebar_albums(&connection)),
+                home: refresh.home.then(|| {
                     db::browse_albums(&connection, &albums_home_scope(&connection))
                         .unwrap_or_default()
                 }),
-            )
+                covers: None,
+            }
         };
         self.apply(ticket, counted, None);
+    }
+
+    /// Show the albums as they are now with the Smart Album counts and covers
+    /// known from before; a worker's follow.
+    fn show_known(&self, refresh: AlbumRefresh) {
+        let ticket = self.state.borrow_mut().begin(refresh);
+        let known = {
+            let connection = self.connection.borrow();
+            let known = self.known.borrow();
+            let list = |scope: Option<&db::BrowseScope>, home: bool| {
+                let mut albums = db::album_list(&connection, scope).unwrap_or_default();
+                for album in albums.iter_mut().filter(|album| album.is_smart()) {
+                    let shown = known.home.get(&album.id).filter(|_| home);
+                    let count = shown.or_else(|| known.sidebar.get(&album.id));
+                    album.photo_count = count.copied().unwrap_or(0);
+                }
+                albums
+            };
+            Counted {
+                sidebar: refresh.sidebar.then(|| list(None, false)),
+                home: refresh
+                    .home
+                    .then(|| list(Some(&albums_home_scope(&connection)), true)),
+                covers: Some((*known.covers).clone()),
+            }
+        };
+        self.apply(ticket, known, None);
     }
 
     fn refresh_on_worker(self: &Rc<Self>, refresh: AlbumRefresh) {
@@ -178,11 +251,19 @@ impl AlbumList {
             } else {
                 None
             };
-            let home = match &home_scope {
-                Some(scope) => Some(db::browse_albums(connection, scope)?),
-                None => None,
+            let home = match (&home_scope, &sidebar) {
+                (Some(scope), Some(albums)) if !scope.is_narrowed() => Some(albums.clone()),
+                (Some(scope), _) => Some(db::browse_albums(connection, scope)?),
+                (None, _) => None,
             };
-            Ok((sidebar, home))
+            let covers = home
+                .as_ref()
+                .map(|albums| crate::albums_view::pick_covers(connection, albums));
+            Ok(Counted {
+                sidebar,
+                home,
+                covers,
+            })
         };
         let path = db::connection_path(&self.connection.borrow());
         let Ok(path) = path else {
@@ -220,7 +301,11 @@ impl AlbumList {
     fn apply(
         &self,
         ticket: AlbumTicket,
-        (sidebar, home): Counted,
+        Counted {
+            sidebar,
+            home,
+            covers,
+        }: Counted,
         snapshot: Option<&db::BrowseSnapshot>,
     ) {
         let (sidebar_current, home_current) = {
@@ -236,10 +321,88 @@ impl AlbumList {
         let sidebar_sink = self.sidebar_rows.borrow().clone();
         let home_sink = self.home.borrow().clone();
         if let (Some(albums), true, Some(sink)) = (sidebar, sidebar_current, sidebar_sink) {
+            self.known.borrow_mut().sidebar = smart_counts(&albums);
             sink(&albums);
         }
         if let (Some(albums), true, Some(sink)) = (home, home_current, home_sink) {
+            let covers = covers.map(Rc::new);
+            {
+                let mut known = self.known.borrow_mut();
+                known.home = smart_counts(&albums);
+                known.covers = covers.clone().unwrap_or_default();
+            }
+            let covers_sink = self.home_covers.borrow().clone();
+            if let Some(covers_sink) = covers_sink {
+                covers_sink(covers);
+            }
             sink(&albums);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smart_albums_show_at_once_and_are_counted_on_a_worker() {
+        let directory = std::env::temp_dir().join(format!("pic-album-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let connection = Rc::new(RefCell::new(
+            db::open(&directory.join("library.db")).unwrap(),
+        ));
+        let rules = db::filters::AlbumRules {
+            rating: "5".into(),
+            ..Default::default()
+        };
+        connection
+            .borrow()
+            .execute_batch("INSERT INTO photos(path,rating) VALUES ('/a.jpg',5),('/b.jpg',5)")
+            .unwrap();
+        db::create_smart_album(&connection.borrow(), "Best", &rules).unwrap();
+        let list = AlbumList::new(
+            connection.clone(),
+            NavigationFilter::new(SidebarFilter::Albums),
+        );
+        // The count and the number of covers each time the home is written.
+        let shown: Rc<RefCell<Vec<i64>>> = Rc::default();
+        let shown_in = shown.clone();
+        list.attach_recorders(
+            Rc::new(|_| {}),
+            Rc::new(move |albums: &[db::Album]| shown_in.borrow_mut().push(albums[0].photo_count)),
+        );
+        let covers: Rc<RefCell<Vec<Option<usize>>>> = Rc::default();
+        let covers_in = covers.clone();
+        list.home_covers.replace(Some(Rc::new(move |picked| {
+            covers_in
+                .borrow_mut()
+                .push(picked.map(|covers| covers.len()));
+        })));
+        let wait_for = |count: usize| {
+            let until = std::time::Instant::now() + Duration::from_secs(5);
+            while shown.borrow().len() < count && std::time::Instant::now() < until {
+                glib::MainContext::default().iteration(false);
+            }
+        };
+
+        // The album is there before `changed` returns, not counted yet, and
+        // its card is told not to pick a cover itself.
+        list.changed(AlbumChange::Shown);
+        assert_eq!(*shown.borrow(), [0]);
+        assert_eq!(*covers.borrow(), [Some(0)]);
+        wait_for(2);
+        assert_eq!(*shown.borrow(), [0, 2]);
+        assert_eq!(*covers.borrow(), [Some(0), Some(1)]);
+
+        // Next time the last count shows until the worker has the new one.
+        connection
+            .borrow()
+            .execute("INSERT INTO photos(path,rating) VALUES ('/c.jpg',5)", [])
+            .unwrap();
+        list.changed(AlbumChange::Shown);
+        assert_eq!(*shown.borrow(), [0, 2, 2]);
+        wait_for(4);
+        assert_eq!(*shown.borrow(), [0, 2, 2, 3]);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

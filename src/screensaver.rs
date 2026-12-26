@@ -739,7 +739,7 @@ pub fn open(
             ),
         );
     }
-    if let Ok(albums) = db::albums(&connection.borrow()) {
+    if let Ok(albums) = db::album_list(&connection.borrow(), None) {
         sources.extend(
             albums
                 .into_iter()

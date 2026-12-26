@@ -53,7 +53,7 @@ pub(super) fn leave_gone_destination(context: &PhotoActionContext) -> bool {
             sidebar::SidebarFilter::Folder(id) => {
                 !db::folder_exists(&connection, id).unwrap_or(true)
             }
-            sidebar::SidebarFilter::Album(id) => db::albums(&connection)
+            sidebar::SidebarFilter::Album(id) => db::album_list(&connection, None)
                 .is_ok_and(|albums| !albums.iter().any(|album| album.id == id)),
             _ => false,
         }

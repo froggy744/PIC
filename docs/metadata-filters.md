@@ -95,6 +95,8 @@ A Smart Album is an album whose photos are chosen by saved filter rules instead 
 - Counts and membership follow photo changes through existing events: photo mark commands, Properties and Library Home tags, editor saves, bulk edit/reset, rotation, trash, scanner imports/removals and metadata indexing. `refresh_smart_album_counts` (`window/albums.rs`) recounts on a worker, coalesces bursts, does nothing in libraries without Smart Albums, and never runs while scrolling. Inside an open Smart Album whose rules use the changed field, the gallery is rebuilt. Source-folder rules follow the storage path migration (`path_migration.rs` rewrites `albums.rules`); the old GVFS path migration (`db/migration.rs`) is no longer compiled.
 - Rules dialog and condition model: `src/albums/rules.rs`.
 
+- **Never count Smart Albums on the GTK thread.** Each one reads the whole library (about 50 ms in 174,600 photos), so 26 of them held the window for seconds (issue #322). `db::albums` and `db::browse_albums` count, and belong on a worker; callers that need names, kinds or covers use `db::album_list`. The album surfaces show the last known counts and covers at once and the worker's when they arrive (`Timing::KnownThenWorker` in `window/album_list.rs`; covers through `albums_view::pick_covers`). `db::albums_containing_photo` asks about its one photo only (`AlbumRules::photo_predicate`).
+
 ### Downgrade limitation
 
 Earlier PIC versions ignore `albums.rules` and show a Smart Album as an empty manual album. Photos added to it there are stored as manual members, which this version ignores for Smart Albums. Back on this version the album keeps its rules.

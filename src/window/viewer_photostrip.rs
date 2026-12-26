@@ -780,12 +780,12 @@ mod tests {
         settle();
 
         // The current photo is deleted: the next one takes its place.
-        lightbox.remove_photo(1);
+        lightbox.remove_photos(&HashSet::from([1]));
         settle();
         assert_eq!(lightbox.current_photo().unwrap().id(), 2);
         assert_eq!(track.photo_count(), 59);
         // Then one that is not on screen in the viewer.
-        lightbox.remove_photo(40);
+        lightbox.remove_photos(&HashSet::from([40]));
         assert_eq!(track.photo_count(), 58);
 
         // Immersive Mode, the switch and closing hide it and give the room

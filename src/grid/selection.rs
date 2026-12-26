@@ -1063,6 +1063,13 @@ impl Gallery {
         self.current_photos.borrow().iter().any(|photo| photo.id() == id)
     }
 
+    /// Leave in `ids` only the photos the current view does not hold.
+    pub fn keep_missing(&self, ids: &mut std::collections::HashSet<i64>) {
+        for photo in self.current_photos.borrow().iter() {
+            ids.remove(&photo.id());
+        }
+    }
+
     /// Lightweight sample for the selection strip; never decode thousands of photos.
     pub fn selected_photo_preview(&self, limit: usize) -> (usize, Vec<PhotoObject>) {
         let selection = self.selection.selection();

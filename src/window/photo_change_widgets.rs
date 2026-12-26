@@ -168,9 +168,7 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
                 gallery.remove_photos(&ids);
             }
             if let Some(lightbox) = &lightbox {
-                for id in &ids {
-                    lightbox.remove_photo(*id);
-                }
+                lightbox.remove_photos(&wanted);
             }
         }
         Membership::Rebuild => {
@@ -183,9 +181,9 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
                     gallery,
                 );
                 if let Some(lightbox) = lightbox.as_ref().filter(|_| lightbox_shown) {
-                    for id in ids.iter().filter(|id| !gallery.contains_photo(**id)) {
-                        lightbox.remove_photo(*id);
-                    }
+                    let mut gone = wanted.clone();
+                    gallery.keep_missing(&mut gone);
+                    lightbox.remove_photos(&gone);
                 }
             }
         }
@@ -352,6 +350,7 @@ mod tests {
     use super::super::*;
     use super::{photo_changed, PhotoChange};
     use std::cell::{Cell, RefCell};
+    use std::collections::HashSet;
     use std::rc::Rc;
 
     fn settle(until: impl Fn() -> bool) {
@@ -456,12 +455,17 @@ mod tests {
         };
         lightbox.open(vec![photo(9), photo(4), photo(7), photo(4)], 0);
         assert_eq!(found(&[4, 5, 9]), [4, 4, 9]);
-        lightbox.remove_photo(9);
+        lightbox.remove_photos(&HashSet::from([9]));
         assert_eq!(found(&[7, 9]), [7]);
         lightbox.replace_photos(vec![photo(7), photo(2)]);
         assert_eq!(found(&[2, 4, 7]), [2, 7]);
         lightbox.open(vec![photo(5)], 0);
         assert_eq!(found(&[5, 7]), [5]);
+        // The shown photo and one before it go: the next one takes its place.
+        lightbox.open((1..=5).map(photo).collect(), 3);
+        lightbox.remove_photos(&HashSet::from([1, 4]));
+        assert_eq!((lightbox.position(), found(&[1, 4, 5])), (2, vec![5]));
+        assert_eq!(lightbox.current_photo().map(|photo| photo.id()), Some(5));
 
         let updates = Rc::new(Cell::new(0));
         let count = updates.clone();

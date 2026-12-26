@@ -959,42 +959,47 @@ impl Lightbox {
         self.steps.keys_to(next);
     }
 
-    /// Remove a photo from the lightbox collection while keeping the viewer
-    /// on the nearest remaining photo. This is used when a photo leaves the
+    /// Remove photos from the lightbox collection while keeping the viewer
+    /// on the nearest remaining photo. This is used when photos leave the
     /// collection currently being browsed (for example, removing a Favourite).
-    pub fn remove_photo(&self, photo_id: i64) {
+    /// All at once: each pass walks the whole list and updates the strips.
+    pub fn remove_photos(&self, ids: &HashSet<i64>) {
         let current = self.index.get();
-        let (removed_position, remaining_len) = {
+        let (mut removed, mut before, mut shown_removed) = (0, 0, false);
+        let remaining_len = {
             let mut photos = self.photos.borrow_mut();
-            let Some(position) = photos.iter().position(|photo| photo.id() == photo_id) else {
-                return;
-            };
-            photos.remove(position);
-            self.places.replace(None);
-            (position, photos.len())
+            let mut position = 0;
+            photos.retain(|photo| {
+                let gone = ids.contains(&photo.id());
+                if gone {
+                    removed += 1;
+                    before += usize::from(position < current);
+                    shown_removed |= position == current;
+                }
+                position += 1;
+                !gone
+            });
+            photos.len()
         };
+        if removed == 0 {
+            return;
+        }
+        self.places.replace(None);
 
         if remaining_len == 0 {
             self.close();
             return;
         }
 
-        // If an item before the displayed photo disappeared, compensate for
-        // the shifted vector index. If the displayed photo itself disappeared,
-        // keep the same slot so the next photo replaces it; for the old final
-        // item this naturally selects the previous photo instead.
-        let next = if removed_position < current {
-            current.saturating_sub(1)
-        } else if removed_position == current {
-            current.min(remaining_len - 1)
-        } else {
-            current.min(remaining_len - 1)
-        };
+        // Compensate for the items before the displayed photo. If the
+        // displayed photo itself disappeared, its slot now holds the next
+        // photo; past the end this selects the previous photo instead.
+        let next = (current - before).min(remaining_len - 1);
         self.index.set(next);
 
-        // Removing a photo after the current one does not change what is on
-        // screen. Only re-present when the displayed photo was removed.
-        if removed_position != current || !self.root.is_visible() {
+        // Removing other photos does not change what is on screen. Only
+        // re-present when the displayed photo was removed.
+        if !shown_removed || !self.root.is_visible() {
             self.photos_updated();
             return;
         }

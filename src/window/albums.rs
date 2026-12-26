@@ -211,17 +211,22 @@ fn show_create_album_dialog(parent: gtk::Widget, photo_ids: Vec<i64>, context: P
     dialog.add_response("create", "Create");
     dialog.set_response_appearance("create", adw::ResponseAppearance::Suggested);
     dialog.set_response_enabled("create", false);
-    {
+    // A Smart Album's name is optional here: the next step can still change
+    // it, and albums made for each year, month or time can go without.
+    let check_name: Rc<dyn Fn(&str, bool)> = {
         let dialog = dialog.downgrade();
         let connection = context.connection.clone();
-        entry.connect_changed(move |entry| {
+        Rc::new(move |name, smart| {
             let Some(dialog) = dialog.upgrade() else { return };
-            let name = entry.text();
-            if name.trim().is_empty() {
+            dialog.set_response_label("create", if smart { "Next" } else { "Create" });
+            if smart {
+                name_error.set_visible(false);
+                dialog.set_response_enabled("create", true);
+            } else if name.trim().is_empty() {
                 name_error.set_visible(false);
                 dialog.set_response_enabled("create", false);
             } else {
-                match db::check_new_album_name(&connection.borrow(), name.as_str()) {
+                match db::check_new_album_name(&connection.borrow(), name) {
                     Ok(()) => {
                         name_error.set_visible(false);
                         dialog.set_response_enabled("create", true);
@@ -233,23 +238,32 @@ fn show_create_album_dialog(parent: gtk::Widget, photo_ids: Vec<i64>, context: P
                     }
                 }
             }
+        })
+    };
+    {
+        let (check_name, smart) = (check_name.clone(), smart.downgrade());
+        entry.connect_changed(move |entry| {
+            check_name(&entry.text(), smart.upgrade().is_some_and(|smart| smart.is_active()));
         });
     }
-    let weak_dialog = dialog.downgrade();
-    smart.connect_toggled(move |smart| {
-        if let Some(dialog) = weak_dialog.upgrade() {
-            dialog.set_response_label("create", if smart.is_active() { "Next" } else { "Create" });
-        }
-    });
+    {
+        let entry = entry.downgrade();
+        smart.connect_toggled(move |smart| {
+            if let Some(entry) = entry.upgrade() {
+                entry.set_placeholder_text(Some(if smart.is_active() {
+                    "Album name (optional)"
+                } else {
+                    "Album name"
+                }));
+                check_name(&entry.text(), smart.is_active());
+            }
+        });
+    }
     let parent_for_response = parent.clone();
     let entry_for_response = entry.clone();
     dialog.connect_response(Some("create"), move |_, _| {
         if smart.is_active() {
             let name = entry_for_response.text().trim().to_string();
-            if let Err(error) = db::check_new_album_name(&context.connection.borrow(), &name) {
-                show_error(&parent_for_response, "Could not create album", &error.to_string());
-                return;
-            }
             let parent = parent_for_response.clone();
             let context = context.clone();
             // Present after the name dialog has closed and released its focus.
@@ -290,8 +304,7 @@ fn show_create_album_dialog(parent: gtk::Widget, photo_ids: Vec<i64>, context: P
 }
 
 /// The second step of a new Smart Album (and Save as Smart Album): choose
-/// its rules, then create it. `name` is `None` when the dialog should ask for
-/// one; `rules` prefills the conditions.
+/// its rules and final name, then create it. `rules` prefills the conditions.
 fn show_new_smart_album_rules(
     parent: &gtk::Widget,
     name: String,
@@ -299,22 +312,21 @@ fn show_new_smart_album_rules(
     notice: Option<String>,
     context: PhotoActionContext,
 ) {
-    let ask_name = rules.is_some();
+    let saving_filters = rules.is_some();
     let connection = context.connection.clone();
     crate::albums_view::rules::present_rules_dialog(
         parent,
         connection,
         crate::albums_view::rules::RulesDialogSpec {
-            title: if ask_name { "Save as Smart Album".into() } else { "New Smart Album".into() },
-            subtitle: (!ask_name).then(|| name.clone()),
-            name: ask_name.then(|| name.clone()),
-            accept_label: if ask_name { "Save" } else { "Create" },
+            title: if saving_filters { "Save as Smart Album".into() } else { "New Smart Album".into() },
+            subtitle: None,
+            name: Some(name),
+            accept_label: if saving_filters { "Save" } else { "Create" },
             notice,
             time_blocks: true,
         },
         rules,
-        Rc::new(move |entered, rules, names| {
-            let name = if ask_name { entered } else { name.as_str() };
+        Rc::new(move |name, rules, names| {
             // Time blocks and Album per year make several Smart Albums.
             let planned = db::plan_albums(&context.connection.borrow(), name, rules, names)?;
             if let Some(albums) = planned {

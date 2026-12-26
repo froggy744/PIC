@@ -430,7 +430,8 @@ pub fn plan_albums(
 
 /// One album per chosen year, month, or month of each year that has photos
 /// matching all of `rules`, in date order: "Dec 2019", "Photos December",
-/// "Photos 2019-12 December".
+/// "Photos 2019-12 December". Without a name the date alone names them, with
+/// the one month or year the other conditions choose ("2019-12 December").
 fn plan_calendar_albums(
     connection: &Connection,
     name: &str,
@@ -455,6 +456,14 @@ fn plan_calendar_albums(
         );
         base.categories.remove(each);
     }
+    let fixed = |field| match rules.categories.get(&field) {
+        Some(chosen) if name.trim().is_empty() => match chosen.values.as_slice() {
+            [only] if only != filters::MISSING => Some(only.clone()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (fixed_year, fixed_month) = (fixed(Field::CaptureYear), fixed(Field::CaptureMonth));
     let (membership, params) = rules.predicate(1);
     let columns: Vec<_> = parts.iter().map(|(_, saved)| saved.expression()).collect();
     let mut statement = connection.prepare(&format!(
@@ -481,12 +490,19 @@ fn plan_calendar_albums(
     Ok(found
         .into_iter()
         .map(|(values, photos)| {
-            let date = match values.as_slice() {
-                [year, month] => {
-                    format!("{year}-{month} {}", Field::CaptureMonth.display(month))
+            let value = |field, fixed: &Option<String>| {
+                let part = parts.iter().position(|(_, saved)| *saved == field);
+                part.map(|part| values[part].clone()).or(fixed.clone())
+            };
+            let year = value(Field::CaptureYear, &fixed_year);
+            let month = value(Field::CaptureMonth, &fixed_month);
+            let date = match (year, month) {
+                (Some(year), Some(month)) => {
+                    format!("{year}-{month} {}", Field::CaptureMonth.display(&month))
                 }
-                [only] => parts[0].1.display(only),
-                _ => String::new(),
+                (year, month) => year
+                    .or(month.map(|month| Field::CaptureMonth.display(&month)))
+                    .unwrap_or_default(),
             };
             let album_name = format!("{} {date}", name.trim()).trim().to_owned();
             let mut rules = base.clone();

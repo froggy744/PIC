@@ -282,8 +282,6 @@ struct Editor {
     accept: gtk::Button,
     name: Option<adw::EntryRow>,
     time_blocks: bool,
-    /// The name chosen before this dialog (New Smart Album), for previews.
-    given_name: String,
     /// Album names of a Time blocks condition; shown only with one.
     names_group: adw::PreferencesGroup,
     names: adw::ComboRow,
@@ -364,16 +362,13 @@ pub fn present_rules_dialog(
         .title("Album Names")
         .description("Each chosen time block becomes its own Smart Album.")
         .build();
-    // Each choice is an example name, with the album's name when it was
-    // chosen before this dialog (New Smart Album).
-    let example_name = match &spec.name {
-        None => spec.subtitle.clone().unwrap_or_default(),
-        Some(_) => String::new(),
+    // Each choice is an example name, with the album's name.
+    let examples = |name: &str| {
+        db::TimeBlockNames::ALL
+            .map(|names| names.example(name))
+            .to_vec()
     };
-    let name_labels: Vec<String> = db::TimeBlockNames::ALL
-        .iter()
-        .map(|names| names.example(&example_name))
-        .collect();
+    let name_labels = examples(spec.name.as_deref().unwrap_or_default());
     let name_labels: Vec<&str> = name_labels.iter().map(String::as_str).collect();
     let names = adw::ComboRow::builder()
         .title("Name albums")
@@ -413,11 +408,6 @@ pub fn present_rules_dialog(
         accept: accept.clone(),
         name: name.clone(),
         time_blocks: spec.time_blocks,
-        given_name: if spec.name.is_none() {
-            spec.subtitle.clone().unwrap_or_default()
-        } else {
-            String::new()
-        },
         names_group,
         names: names.clone(),
         pending_count: RefCell::new(None),
@@ -443,10 +433,16 @@ pub fn present_rules_dialog(
     });
     if let Some(name) = &name {
         let weak = Rc::downgrade(&editor);
-        name.connect_changed(move |_| {
-            if let Some(editor) = weak.upgrade() {
-                editor.refresh_status_now();
-            }
+        name.connect_changed(move |name| {
+            let Some(editor) = weak.upgrade() else { return };
+            let chosen = editor.names.selected();
+            let labels = examples(&name.text());
+            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+            editor.names.set_model(Some(&gtk::StringList::new(&labels)));
+            editor.names.set_selected(chosen);
+            // After a short pause: counting a large library takes too long
+            // to do for every key.
+            editor.schedule_status();
         });
     }
     {
@@ -857,6 +853,19 @@ impl Editor {
             .name
             .as_ref()
             .map_or(true, |row| !row.text().trim().is_empty());
+        let several = self
+            .conditions
+            .borrow()
+            .iter()
+            .any(|condition| condition.field.makes_albums());
+        if let Some(row) = &self.name {
+            // Several albums can be named by their dates alone.
+            row.set_title(if several {
+                "Album name (optional)"
+            } else {
+                "Album name"
+            });
+        }
         match rules_from_conditions(&self.conditions.borrow()) {
             Ok(rules) => {
                 let count = filters::count_matching(&self.connection.borrow(), &rules.to_scope());
@@ -869,7 +878,7 @@ impl Editor {
                     .name
                     .as_ref()
                     .map(|row| row.text().to_string())
-                    .unwrap_or_else(|| self.given_name.clone());
+                    .unwrap_or_default();
                 let names = self.time_block_names();
                 let has = |field| rules.categories.contains_key(&field);
                 let kind = if has(Field::MonthAlbums) {
@@ -881,7 +890,11 @@ impl Editor {
                 };
                 match db::plan_albums(&self.connection.borrow(), &name, &rules, names) {
                     Ok(None) => {
-                        self.status.set_text(&photos);
+                        self.status.set_text(&if named {
+                            photos
+                        } else {
+                            format!("{photos}. Enter an album name.")
+                        });
                         self.accept.set_sensitive(named);
                     }
                     Ok(Some(albums)) if albums.is_empty() => {
@@ -911,7 +924,7 @@ impl Editor {
                             ));
                         }
                         self.status.set_text(&text);
-                        self.accept.set_sensitive(named && !new.is_empty());
+                        self.accept.set_sensitive(!new.is_empty());
                     }
                     Err(error) => {
                         self.status.set_text(&error.to_string());
@@ -1311,7 +1324,7 @@ mod tests {
             .default_height(700)
             .build();
         window.present();
-        let saved: Rc<RefCell<Option<(AlbumRules, db::TimeBlockNames)>>> = Rc::default();
+        let saved: Rc<RefCell<Option<(String, AlbumRules, db::TimeBlockNames)>>> = Rc::default();
         let saved_in = saved.clone();
         let mut start = AlbumRules::default();
         start
@@ -1322,15 +1335,15 @@ mod tests {
             connection,
             RulesDialogSpec {
                 title: "New Smart Album".into(),
-                subtitle: Some("Race".into()),
-                name: None,
+                subtitle: None,
+                name: Some("7".into()),
                 accept_label: "Create",
                 notice: None,
                 time_blocks: true,
             },
             Some(&start),
-            Rc::new(move |_, rules, names| {
-                saved_in.replace(Some((rules.clone(), names)));
+            Rc::new(move |name, rules, names| {
+                saved_in.replace(Some((name.to_string(), rules.clone(), names)));
                 Ok(())
             }),
         );
@@ -1390,6 +1403,28 @@ mod tests {
             "3 matching photos in 2 time albums, such as “131226 - 09:00–10:00”"
         );
 
+        // The name from the first step can still be changed; the chosen way
+        // of naming stays.
+        names.set_selected(2);
+        let mut entries = Vec::<adw::EntryRow>::new();
+        descendants(&root, &mut entries);
+        assert_eq!(entries[0].text(), "7");
+        // Several albums need no name; their dates name them.
+        entries[0].set_text("");
+        settle();
+        assert_eq!(entries[0].title(), "Album name (optional)");
+        assert_eq!(
+            status.text(),
+            "3 matching photos in 2 time albums, such as “09:00–10:00”"
+        );
+        entries[0].set_text("Race");
+        settle();
+        assert_eq!(names.selected(), 2);
+        assert_eq!(
+            status.text(),
+            "3 matching photos in 2 time albums, such as “Race 09:00–10:00”"
+        );
+
         let mut buttons = Vec::<gtk::Button>::new();
         descendants(&root, &mut buttons);
         buttons
@@ -1398,8 +1433,9 @@ mod tests {
             .unwrap()
             .emit_clicked();
         settle();
-        let (rules, names) = saved.borrow().clone().unwrap();
-        assert_eq!(names, db::TimeBlockNames::DateTime);
+        let (name, rules, names) = saved.borrow().clone().unwrap();
+        assert_eq!(name, "Race");
+        assert_eq!(names, db::TimeBlockNames::NameTime);
         assert_eq!(
             rules.categories[&Field::TimeBlocks].values,
             ["09:00-09:59", "10:00-10:59"]

@@ -793,6 +793,11 @@ mod tests {
             planned.iter().all(|album| saved.contains(album)),
             "{saved:?}"
         );
+        // Unnamed, the dates name them.
+        let unnamed = plan_albums(&c, " ", &rules, TimeBlockNames::Time)
+            .unwrap()
+            .unwrap();
+        assert_eq!(unnamed[0].name, "2018-12 December");
         // Again: nothing new. Without the condition: one ordinary album.
         assert_eq!(create_planned_albums(&c, &plan()).unwrap(), 0);
         rules.categories.remove(&Field::YearAlbums);
@@ -824,6 +829,11 @@ mod tests {
                 ("December".into(), 3)
             ]
         );
+        let mut yearly = AlbumRules::default();
+        yearly
+            .categories
+            .insert(Field::YearAlbums, choice(&["2018", "2020"]));
+        assert_eq!(named(&yearly, ""), [("2018".into(), 1), ("2020".into(), 1)]);
         rules
             .categories
             .insert(Field::YearAlbums, choice(&["2019"]));

@@ -70,20 +70,6 @@ None is started unless its row says so; each waits for the owner to ask for it b
 | 114 | The Workspace session carries the whole editor visit, not only the route; extends 21 | Speculative | investigated 2026-12-24, no bug found, tidying only; not started | `src/window/build.rs` (`edit_open_slot`), `workspace_session.rs`, `workspace_session_widgets.rs` |
 | 115 | Date browser session: one way in, one way out | Speculative | its bug is fixed (2026-12-24); the refactor is not started | `src/window/build.rs`, `layout.rs`, `toolbar.rs`, `date_browser.rs` |
 
-## Proposed 2026-12-26: window hub, library switch, menus
-
-Review of the parts 107 to 140 left out. None is started; each waits for the owner to ask for it by number. The bugs were found by reading the code and are not reproduced yet: the first step of each is a test that fails.
-
-| # | Candidate | Strength | Owning modules |
-|---|---|---|---|
-| 141 | **Leaving a library**: the open collage and editor end before the database is swapped. Bug: switching library with a collage open saves its draft into the new library, over that library's own draft; a collage that is picking photos stays open over the new library | Strong | `src/window/build.rs` (`switch_library_slot`), `workspace_session_widgets.rs`, `src/collage/editor.rs` (`active_database_path`) |
-| 142 | **Destination arrival**: `enter_destination` is the one way to change the open destination; three places write part of it by hand. Bug: after deleting the open album, All Photos has no Date browser or Focus mode button, no marked sidebar row and not its saved grouping | Strong | `src/window/layout.rs`, `albums.rs` (`albums_deleted`, folder removal), `scan_view_widgets.rs` (`ShowAllPhotos`), `build.rs` |
-| 143 | **Sort and Group by**: the live value and its menu have one owner. Bug: after a library switch the menu still ticks the old library's sort and grouping, and clicking the ticked one does nothing | Strong | `src/window/toolbar.rs` (`sync_view_sort`), `build.rs`, `photo_sort.rs` |
-| 144 | **Library-wide change**: one plan for what follows Clear database, Clear all, a removed folder or changed formats, as 16 does for named photos. Bugs: Clear all leaves the deleted albums in the sidebar; removing a watched folder leaves its monitors running | Worth exploring | `src/window/build.rs`, `albums.rs`, `layout.rs`, `album_list.rs` |
-| 145 | **Browse change**: every filter tells whoever shows the destination. Bug: a toolbar rating on the Albums page does not change the album counts. Small; can go inside 144 | Worth exploring | `src/window/toolbar.rs`, `build.rs`, `album_list.rs` |
-| 146 | **Search session**: the text, its delay and its echo guards in one value; five places end or change a search by hand. No lasting bug found | Worth exploring | `src/window/layout.rs`, `build.rs`, `navigation.rs` |
-| 147 | **Screensaver choices**: which style and tile count are saved, per theme. Bug: Terminal opens its own style with another style's tile count, and Start saves it | Worth exploring | `src/screensaver.rs` (`Preferences`, `open`) |
-
 ## Saved for later (owner, 2026-12-23)
 
 Ideas and open checks after Find Similar Photos and Duplicates. None is started; each waits for the owner to ask.

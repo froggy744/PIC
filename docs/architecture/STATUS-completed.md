@@ -394,6 +394,20 @@ Review: `mattpocock-skills:improve-codebase-architecture` on `src/collage/` (rep
 | 76 | Collage photo source: aspect and visual weight as plain values, computed once off the GTK thread | Worth exploring | merged 2026-12-11 (scope cut after measuring) | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/editor.rs` |
 | 77 | One collage settings value; the draft is settings + arrangement, one serialiser, one `saved_photo_id` owner | Speculative | merged 2026-12-11 (narrowed) | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/mod.rs`, `src/collage/editor.rs`, `src/db/history.rs` |
 
+## Candidates 141 to 147 (2026-12-26): library switch, menus, search, screensaver
+
+On `main`. Display tests: `a_library_switch_ends_open_work_in_its_own_library` (141) and `a_library_switch_or_clear_reaches_every_surface` (142 to 145), both in `src/window/library_settings.rs`.
+
+| # | Candidate | Strength | Owning modules |
+|---|---|---|---|
+| 141 | **Leaving a library**: `Workspace::leave_library` ends the open collage and editor while the connection is still the old library's. Fixed: a switch with a collage open saved its draft into the new library; a collage picking photos stayed open over it. Unsaved edits are saved in the library they were made in; when they cannot be (also a photo from outside the library) the switch is refused with a message. An editor still opening when its session ends gives up. A collage export is filed in the library it was started in | Strong | `src/window/workspace_session.rs`, `workspace_session_widgets.rs`, `build.rs` (`switch_library_slot`), `src/collage/editor.rs` |
+| 142 | **Destination arrival**: `PhotoActionContext::show_all_photos` runs `enter_destination` and the grouping, for a deleted album, a removed folder and a folder the scan found gone. Fixed: All Photos came up without its Date browser button, sidebar mark and grouping, and the gone place stayed the saved view. The library switch still sets its destination itself: it takes the new library's values in one step | Strong | `src/window/build.rs`, `layout.rs`, `library_change_widgets.rs` (`leave_gone_destination`) |
+| 143 | **Sort and Group by**: the menu's sync always shows the sort and grouping in use, and its radios do not count as a choice while it does. Fixed: after a library switch the menu ticked the old library's choices. Values and menu still live in `build.rs` and `toolbar.rs` | Strong | `src/window/toolbar.rs` (`sync_view_sort`) |
+| 144 | **Library-wide change**: `library_changed(context, LibraryChange)` after Clear database, Clear all, a removed folder or changed formats; the plan is a pure table. Fixed: Clear all left deleted albums in the sidebar; a removed folder stayed watched; Properties and the InfoBar kept a photo that was gone | Worth exploring | `src/window/library_change.rs`, `library_change_widgets.rs` |
+| 145 | **Browse change**: the toolbar rating and the filter panel share one closure. Fixed: a toolbar rating did not change the Albums page's counts | Worth exploring | `src/window/toolbar.rs` (`browse_changed`) |
+| 146 | **Search session**: `SearchSession` holds the text, the waiting query and the guards against the field's own late report; `end`, `end_for_result`, `typed`, `begin`, `run_later`. Enter on Similar photos no longer drops the result's sections | Worth exploring | `src/window/search_session.rs`, `layout.rs`, `build.rs` |
+| 147 | **Screensaver choices**: `Preferences::load` and `save` take whether the theme has a style of its own. Fixed: Terminal opened its style with another style's tile count and Start saved it. Terminal's choice no longer replaces the other themes' style | Worth exploring | `src/screensaver.rs` |
+
 ## Candidates 107 to 140 (2026-12-24): editor, libraries, gallery, scan, database, viewer (moved from STATUS.md 2026-12-26)
 
 All on `main`. The refactors of 113, 114 and 115 are not started and stay listed in STATUS.md. More on 117 to 121 in the next section.

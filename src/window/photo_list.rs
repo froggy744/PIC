@@ -318,7 +318,8 @@ fn members(
     Some((photos, pair_mode, found))
 }
 
-/// The photos the database returns for `scope` (taken for `filter`), before
+/// The photos the database returns for `scope` (taken for `filter`), in no
+/// particular order, before
 /// format, RAW+JPEG, Recently Added and Files filtering. `None` for
 /// destinations that show no photo grid (Albums, Library).
 fn collection_photos(
@@ -329,7 +330,8 @@ fn collection_photos(
     if scope.search.is_empty() && matches!(filter, SidebarFilter::Albums | SidebarFilter::Library) {
         return None;
     }
-    Some(db::browse_photos(connection, scope).unwrap_or_default())
+    // Every list is ordered below, after filtering.
+    Some(db::browse_photos_unordered(connection, scope).unwrap_or_default())
 }
 
 fn limit_recently_added(

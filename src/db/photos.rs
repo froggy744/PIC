@@ -725,10 +725,31 @@ pub fn photos_limited(
 pub fn browse_photos(connection: &Connection, scope: &BrowseScope) -> Result<Vec<Photo>> {
     browse_photos_limited(connection, scope, -1)
 }
+
+/// [`browse_photos`] for a caller that orders the photos itself. SQLite sorts
+/// whole rows to order them: 1.2 s of the 1.5 s a 172,494-photo query took.
+pub fn browse_photos_unordered(connection: &Connection, scope: &BrowseScope) -> Result<Vec<Photo>> {
+    browse_photos_with(connection, scope, -1, "")
+}
+
 pub fn browse_photos_limited(
     connection: &Connection,
     scope: &BrowseScope,
     limit: i64,
+) -> Result<Vec<Photo>> {
+    browse_photos_with(
+        connection,
+        scope,
+        limit,
+        "ORDER BY p.taken_at IS NULL, p.taken_at DESC, p.path COLLATE NOCASE",
+    )
+}
+
+fn browse_photos_with(
+    connection: &Connection,
+    scope: &BrowseScope,
+    limit: i64,
+    order: &str,
 ) -> Result<Vec<Photo>> {
     if scope.destination == Destination::History {
         return history_photos_in_scope(connection, limit, scope);
@@ -739,7 +760,7 @@ pub fn browse_photos_limited(
         "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias
          FROM photos p LEFT JOIN folders f ON f.id = p.folder_id
          WHERE p.trashed = 0 AND {membership}
-         ORDER BY p.taken_at IS NULL, p.taken_at DESC, p.path COLLATE NOCASE LIMIT ?1",
+         {order} LIMIT ?1",
     ))?;
     let rows = statement.query_map(rusqlite::params_from_iter(values), photo_from_row)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

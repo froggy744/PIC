@@ -255,9 +255,36 @@ impl Gallery {
         );
     }
 
-    /// A photo changed while other photos are shown. The cached Folder stream
-    /// can hold its own objects for them, with the old values: rebuild it on
-    /// the next visit.
+    /// Photos changed while other photos are shown, and none of them moved in
+    /// the Folder stream: give the cached stream's own objects the new values,
+    /// so returning to it needs no rebuild. `record` reads a photo's saved row.
+    pub fn update_hidden_folder_stream(
+        &self,
+        ids: &HashSet<i64>,
+        record: impl Fn(i64) -> Option<Photo>,
+    ) {
+        if self.group_mode.get() == GroupMode::Folder || ids.is_empty() {
+            return;
+        }
+        let mut current = true;
+        if let Some(cache) = self.folder_cache.borrow().as_ref() {
+            for photo in cache.photos.iter() {
+                if ids.contains(&photo.id_direct()) {
+                    match record(photo.id_direct()) {
+                        Some(record) => photo.set_from_photo(&record),
+                        None => current = false,
+                    }
+                }
+            }
+        }
+        if !current {
+            self.folder_cache.replace(None);
+        }
+    }
+
+    /// Photos changed while other photos are shown, and the cached Folder
+    /// stream may hold others or another order now: rebuild it on the next
+    /// visit.
     pub fn forget_hidden_folder_stream(&self) {
         if self.group_mode.get() != GroupMode::Folder {
             self.folder_cache.replace(None);

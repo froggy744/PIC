@@ -76,6 +76,9 @@ pub(super) struct FanOut {
     /// Recount the Smart Albums (batched by the album list).
     pub(super) album_counts: bool,
     pub(super) membership: Membership,
+    /// The Folder stream kept while other photos are shown still holds the
+    /// same photos in the same order: update it in place, do not drop it.
+    pub(super) keeps_folder_stream: bool,
 }
 
 /// The filter fields a change can move photos across.
@@ -143,6 +146,12 @@ pub(super) fn plan(kind: ChangeKind, view: &ChangeView) -> FanOut {
             ChangeKind::Indexed | ChangeKind::Recipes { more_coming: true }
         ),
         membership,
+        // Whatever narrows or orders the stream does the same to the view
+        // shown, except in History, which has its own sort. A scan can also
+        // change dates and folders.
+        keeps_folder_stream: membership == Membership::Keep
+            && kind != ChangeKind::Indexed
+            && view.sidebar != SidebarFilter::History,
     }
 }
 
@@ -228,6 +237,34 @@ mod tests {
             assert_eq!(
                 (fan_out.library_counts, fan_out.album_counts),
                 (library, albums),
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_hidden_folder_stream_stays_when_no_photo_can_move_in_it() {
+        let none = Filters::default();
+        let edited = on(Field::Edited);
+        let plain = view(&none, None);
+        let history = ChangeView {
+            sidebar: SidebarFilter::History,
+            ..plain
+        };
+        for (kind, change, expected) in [
+            (Marks(KeepPhotos), plain, true),
+            (Marks(Rebuild), plain, false),
+            (Marks(KeepPhotos), history, false),
+            (RECIPES, plain, true),
+            (RECIPES, view(&edited, None), false),
+            (Rotated, plain, true),
+            (Trashed, plain, false),
+            (Removed, plain, false),
+            (Indexed, plain, false),
+        ] {
+            assert_eq!(
+                plan(kind, &change).keeps_folder_stream,
+                expected,
                 "{kind:?}"
             );
         }

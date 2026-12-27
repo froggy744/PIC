@@ -18,6 +18,10 @@ use crate::db;
 use crate::photo_object::PhotoObject;
 use crate::sidebar;
 
+/// More changed photos than this are not read again one by one for the hidden
+/// Folder stream; it is rebuilt on the next visit.
+const FOLDER_STREAM_UPDATE_LIMIT: usize = 500;
+
 /// A change already written to the database, with the values it wrote.
 pub(super) enum PhotoChange<'a> {
     /// New marks; `anchor` is the photo the control acted on.
@@ -134,7 +138,14 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
 
     give_values(context, &change, &wanted, shown.as_ref(), lightbox_shown);
     if let Some(gallery) = context.gallery.borrow().upgrade() {
-        gallery.forget_hidden_folder_stream();
+        if fan_out.keeps_folder_stream && wanted.len() <= FOLDER_STREAM_UPDATE_LIMIT {
+            let connection = context.connection.borrow();
+            gallery.update_hidden_folder_stream(&wanted, |id| {
+                db::photo(&connection, id).ok().flatten()
+            });
+        } else {
+            gallery.forget_hidden_folder_stream();
+        }
     }
 
     match fan_out.shown {
@@ -483,6 +494,76 @@ mod tests {
         settle(|| updates.get() > 1);
         assert_eq!(updates.get(), 2, "a later batch is not lost");
         lightbox.close();
+    }
+
+    /// #323: a photo rated among search results. The Folder stream kept for
+    /// the return shows the rating, and is dropped when the rating can move
+    /// photos in it.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn rating_a_search_result_keeps_the_hidden_folder_stream_up_to_date() {
+        use super::super::photo_marks::{MarkChange, MarkPlan, Membership};
+        gtk::init().unwrap();
+        let connection = Rc::new(RefCell::new(
+            rusqlite::Connection::open_in_memory().unwrap(),
+        ));
+        connection.borrow().execute_batch(db::SCHEMA).unwrap();
+        connection
+            .borrow()
+            .execute_batch(
+                "INSERT INTO folders(id,path,name) VALUES (1,'/p','p');
+                 INSERT INTO photos(id,path,folder_id) VALUES (1,'/p/a.jpg',1),(2,'/p/b.jpg',1);",
+            )
+            .unwrap();
+        let record = |id| db::photo(&connection.borrow(), id).unwrap().unwrap();
+        let gallery = Rc::new(grid::Gallery::new(
+            &[],
+            148,
+            |_| {},
+            |_, _, _| {},
+            |_, _, _, _| {},
+            |_, _| {},
+            |_| {},
+        ));
+        let context = PhotoActionContext {
+            gallery: Rc::new(RefCell::new(Rc::downgrade(&gallery))),
+            ..PhotoActionContext::for_tests(&connection)
+        };
+        gallery.set_grouping(grid::GroupMode::Folder, grid::GroupDate::Taken);
+        gallery.replace(&[record(1), record(2)]);
+        // A search shows its own objects.
+        gallery.set_grouping(grid::GroupMode::None, grid::GroupDate::Taken);
+        gallery.replace(&[record(2)]);
+
+        let rate = |rating: i32, membership| {
+            let sql = format!("UPDATE photos SET rating={rating} WHERE id=2");
+            connection.borrow().execute(&sql, []).unwrap();
+            let plan = MarkPlan {
+                ids: vec![2],
+                change: MarkChange::Rating(rating),
+                membership,
+            };
+            let anchor = gallery.photo_objects().last().cloned().unwrap();
+            photo_changed(
+                &context,
+                PhotoChange::Marks {
+                    plan: &plan,
+                    anchor: &anchor,
+                },
+            );
+        };
+        rate(4, Membership::Keep);
+        assert!(gallery.can_restore_folder_cache());
+        gallery.set_grouping(grid::GroupMode::Folder, grid::GroupDate::Taken);
+        let ratings = |gallery: &grid::Gallery| -> Vec<i32> {
+            let photos = gallery.photo_objects();
+            photos.iter().map(|photo| photo.rating()).collect()
+        };
+        assert_eq!(ratings(&gallery), [0, 4]);
+
+        gallery.set_grouping(grid::GroupMode::None, grid::GroupDate::Taken);
+        rate(5, Membership::Rebuild);
+        assert!(!gallery.can_restore_folder_cache());
     }
 
     /// Removing a tag the metadata filter narrows on takes the photo out of

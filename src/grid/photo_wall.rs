@@ -54,7 +54,7 @@ impl SectionedFolderView {
             && old_width != width
         {
             self.honeycomb_width_anchor.get().and_then(|(id, offset)| {
-                self.current_photos.borrow().iter().position(|photo| photo.id() == id)
+                self.current_photos.borrow().iter().position(|photo| photo.id_direct() == id)
                     .map(|index| (index, offset))
             }).or_else(|| self.scroll.borrow().as_ref().and_then(|scroll| {
                 let value = scroll.vadjustment().value();
@@ -706,7 +706,7 @@ impl Gallery {
     /// Whether the gallery holds exactly these photos, in this order.
     pub(crate) fn shows_photos(&self, ids: &[i64]) -> bool {
         let photos = self.current_photos.borrow();
-        photos.len() == ids.len() && photos.iter().zip(ids).all(|(photo, id)| photo.id() == *id)
+        photos.len() == ids.len() && photos.iter().zip(ids).all(|(photo, id)| photo.id_direct() == *id)
     }
 
     /// Show the first photos of a destination whose photos were just handed
@@ -810,12 +810,12 @@ impl Gallery {
         collect_tiles(self.root.upcast_ref(), &mut tiles);
         let viewport_y_offset = tiles
             .iter()
-            .find(|tile| tile.photo().is_some_and(|p| p.id() == photo.id()))
+            .find(|tile| tile.photo().is_some_and(|p| p.id() == photo.id_direct()))
             .and_then(|tile| tile.compute_bounds(&self.root))
             .map(|bounds| bounds.y() as f64)
             .unwrap_or(0.0);
         Some(ViewAnchor {
-            photo_id: photo.id(),
+            photo_id: photo.id_direct(),
             viewport_y_offset,
             ticket,
         })
@@ -854,7 +854,7 @@ impl Gallery {
                     .current_photos
                     .borrow()
                     .iter()
-                    .position(|photo| photo.id() == anchor.photo_id)
+                    .position(|photo| photo.id_direct() == anchor.photo_id)
                     .or_else(|| {
                         selected_positions(&gallery.selection)
                             .first()
@@ -944,7 +944,7 @@ impl Gallery {
                 .current_photos
                 .borrow()
                 .iter()
-                .position(|photo| photo.id() == anchor.photo_id);
+                .position(|photo| photo.id_direct() == anchor.photo_id);
             if let Some(y) = index.and_then(|index| self.sectioned_folder.y_for_index(index as u32))
             {
                 // Commit the new extent and anchor together. Deferring the

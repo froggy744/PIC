@@ -351,6 +351,10 @@
                     Attempt::Building
                 } else if gallery.select_photo(photo_id) {
                     Attempt::Placed
+                } else if !gallery.contains_photo(photo_id) {
+                    // The list is complete (a filter hides the photo, or it
+                    // was deleted): looking again cannot find it.
+                    Attempt::Drop("photo_not_listed")
                 } else {
                     Attempt::NotYet
                 }
@@ -374,7 +378,7 @@
                     );
                 }
                 viewer_return.borrow_mut().folder_reveal_finished();
-                if matches!(stop, Stop::Dropped(_)) {
+                if stop == Stop::Dropped("other_target") {
                     return;
                 }
                 // Keep the exact target around long enough for the sidebar's
@@ -2867,7 +2871,7 @@
             }
 
             if query.is_empty() {
-                refresh_grid(
+                refresh_grid_for_search(
                     &connection_for_search,
                     filter_for_search.get(),
                     "",

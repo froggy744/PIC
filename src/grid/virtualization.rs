@@ -158,7 +158,7 @@ impl Gallery {
         }
         let selected_positions = gtk::Bitset::new_empty();
         for (position, photo) in photos.iter().enumerate() {
-            if selected.contains(&photo.id()) {
+            if selected.contains(&photo.id_direct()) {
                 selected_positions.add(position as u32);
             }
         }
@@ -256,7 +256,7 @@ impl Gallery {
             let center_y = top + height * 0.5;
             let distance_sq = (center_x - x).powi(2) + (center_y - y).powi(2);
             let anchor = ZoomAnchor {
-                photo_id: photo.id(),
+                photo_id: photo.id_direct(),
                 desired_x: left,
                 desired_y: top,
                 kind,
@@ -348,7 +348,7 @@ impl Gallery {
                 && tile
                     .photo()
                     .as_ref()
-                    .is_some_and(|photo| photo.id() == anchor.photo_id)
+                    .is_some_and(|photo| photo.id_direct() == anchor.photo_id)
         })?;
         let bounds = tile.compute_bounds(&viewport)?;
         let (_, presentation_y) = tile.presentation_offset();
@@ -450,7 +450,7 @@ impl Gallery {
                         .current_photos
                         .borrow()
                         .iter()
-                        .position(|photo| photo.id() == anchor.photo_id);
+                        .position(|photo| photo.id_direct() == anchor.photo_id);
                     if let Some(position) = position {
                         this.root
                             .scroll_to(position as u32, gtk::ListScrollFlags::NONE, None);
@@ -1326,7 +1326,7 @@ impl Gallery {
     pub fn update_favorites(&self, ids: &[i64], favorite: bool) {
         let ids = ids.iter().copied().collect::<HashSet<_>>();
         for photo in self.current_photos.borrow().iter() {
-            if ids.contains(&photo.id()) {
+            if ids.contains(&photo.id_direct()) {
                 photo.set_favorite(favorite);
             }
         }
@@ -1343,7 +1343,7 @@ impl Gallery {
     pub fn update_ratings(&self, ids: &[i64], rating: i32) {
         let ids = ids.iter().copied().collect::<HashSet<_>>();
         for photo in self.current_photos.borrow().iter() {
-            if ids.contains(&photo.id()) {
+            if ids.contains(&photo.id_direct()) {
                 photo.set_rating(rating);
             }
         }
@@ -1367,7 +1367,7 @@ impl Gallery {
             .borrow()
             .iter()
             .enumerate()
-            .filter_map(|(position, photo)| ids.contains(&photo.id()).then_some(position))
+            .filter_map(|(position, photo)| ids.contains(&photo.id_direct()).then_some(position))
             .collect::<Vec<_>>();
         if positions.is_empty() {
             return;
@@ -1379,7 +1379,7 @@ impl Gallery {
 
         self.current_photos
             .borrow_mut()
-            .retain(|photo| !ids.contains(&photo.id()));
+            .retain(|photo| !ids.contains(&photo.id_direct()));
         for position in positions.into_iter().rev() {
             self.store.remove(position as u32);
         }
@@ -1903,7 +1903,7 @@ impl Gallery {
                     if store
                         .item(position)
                         .and_downcast::<PhotoObject>()
-                        .is_some_and(|photo| wanted.contains(&photo.id()))
+                        .is_some_and(|photo| wanted.contains(&photo.id_direct()))
                     {
                         selection.select_item(position, false);
                     }

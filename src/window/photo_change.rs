@@ -14,6 +14,7 @@ use super::photo_marks::Membership;
 use super::photo_sort::{self, Reorder};
 use super::{PropertiesSurface, SortField};
 use crate::db::filters::{AlbumRules, Field, Filters};
+use crate::grid::StreamEffect;
 use crate::sidebar::SidebarFilter;
 
 /// What changed.
@@ -49,6 +50,9 @@ pub(super) struct ChangeView<'a> {
     pub(super) sidebar: SidebarFilter,
     pub(super) sort: SortField,
     pub(super) search_active: bool,
+    /// The toolbar's Files choice compares photos with each other (duplicates),
+    /// so losing one can change others.
+    pub(super) files_check: bool,
     /// The Photo filters (metadata) panel's saved filters.
     pub(super) metadata: &'a Filters,
     /// The open Smart Album's rules; `None` outside a Smart Album.
@@ -76,9 +80,9 @@ pub(super) struct FanOut {
     /// Recount the Smart Albums (batched by the album list).
     pub(super) album_counts: bool,
     pub(super) membership: Membership,
-    /// The Folder stream kept while other photos are shown still holds the
-    /// same photos in the same order: update it in place, do not drop it.
-    pub(super) keeps_folder_stream: bool,
+    /// What the change does to the Folder stream kept while other photos are
+    /// shown.
+    pub(super) folder_stream: StreamEffect,
 }
 
 /// The filter fields a change can move photos across.
@@ -149,9 +153,14 @@ pub(super) fn plan(kind: ChangeKind, view: &ChangeView) -> FanOut {
         // Whatever narrows or orders the stream does the same to the view
         // shown, except in History, which has its own sort. A scan can also
         // change dates and folders.
-        keeps_folder_stream: membership == Membership::Keep
-            && kind != ChangeKind::Indexed
-            && view.sidebar != SidebarFilter::History,
+        folder_stream: match kind {
+            ChangeKind::Trashed | ChangeKind::Removed if !view.files_check => StreamEffect::Gone,
+            ChangeKind::Trashed | ChangeKind::Removed | ChangeKind::Indexed => StreamEffect::Order,
+            _ if membership == Membership::Keep && view.sidebar != SidebarFilter::History => {
+                StreamEffect::Values
+            }
+            _ => StreamEffect::Order,
+        },
     }
 }
 
@@ -171,6 +180,7 @@ mod tests {
             sidebar: SidebarFilter::All,
             sort: SortField::DateTaken,
             search_active: false,
+            files_check: false,
             metadata,
             album_rules,
         }
@@ -243,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hidden_folder_stream_stays_when_no_photo_can_move_in_it() {
+    fn a_change_updates_shortens_or_reorders_the_hidden_folder_stream() {
         let none = Filters::default();
         let edited = on(Field::Edited);
         let plain = view(&none, None);
@@ -251,22 +261,24 @@ mod tests {
             sidebar: SidebarFilter::History,
             ..plain
         };
+        let duplicates = ChangeView {
+            files_check: true,
+            ..plain
+        };
+        use StreamEffect::{Gone, Order, Values};
         for (kind, change, expected) in [
-            (Marks(KeepPhotos), plain, true),
-            (Marks(Rebuild), plain, false),
-            (Marks(KeepPhotos), history, false),
-            (RECIPES, plain, true),
-            (RECIPES, view(&edited, None), false),
-            (Rotated, plain, true),
-            (Trashed, plain, false),
-            (Removed, plain, false),
-            (Indexed, plain, false),
+            (Marks(KeepPhotos), plain, Values),
+            (Marks(Rebuild), plain, Order),
+            (Marks(KeepPhotos), history, Order),
+            (RECIPES, plain, Values),
+            (RECIPES, view(&edited, None), Order),
+            (Rotated, plain, Values),
+            (Trashed, plain, Gone),
+            (Trashed, duplicates, Order),
+            (Removed, plain, Gone),
+            (Indexed, plain, Order),
         ] {
-            assert_eq!(
-                plan(kind, &change).keeps_folder_stream,
-                expected,
-                "{kind:?}"
-            );
+            assert_eq!(plan(kind, &change).folder_stream, expected, "{kind:?}");
         }
     }
 

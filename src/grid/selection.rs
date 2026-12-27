@@ -75,14 +75,14 @@ impl Gallery {
             return false;
         }
         let current = current_photo_id
-            .and_then(|id| photos.iter().position(|photo| photo.id() == id))
+            .and_then(|id| photos.iter().position(|photo| photo.id_direct() == id))
             .or_else(|| {
                 let selected = self.selection.selection();
                 gtk::BitsetIter::init_first(&selected).map(|(_, position)| position as usize)
             })
             .or_else(|| {
                 self.viewport_center_photo()
-                    .and_then(|photo| photos.iter().position(|item| item.id() == photo.id()))
+                    .and_then(|photo| photos.iter().position(|item| item.id() == photo.id_direct()))
             })
             .unwrap_or(0)
             .min(photos.len() - 1);
@@ -144,7 +144,7 @@ impl Gallery {
     }
 
     fn focus_keyboard_photo(&self, photo: &PhotoObject) {
-        self.select_photo(photo.id());
+        self.select_photo(photo.id_direct());
         self.visible_root().grab_focus();
     }
 
@@ -255,7 +255,7 @@ impl Gallery {
         }
         let index = self.current_photos.borrow()
             .iter()
-            .position(|photo| photo.id() == anchor.0)?;
+            .position(|photo| photo.id_direct() == anchor.0)?;
         let y = self.sectioned_folder.y_for_index(index as u32)?;
         Some(y - self.sectioned_folder.scroll_position() - anchor.1)
     }
@@ -329,7 +329,7 @@ impl Gallery {
             .current_photos
             .borrow()
             .iter()
-            .position(|photo| photo.id() == photo_id)
+            .position(|photo| photo.id_direct() == photo_id)
         else {
             return false;
         };
@@ -385,7 +385,7 @@ impl Gallery {
                             .and_then(|root| root.focus())
                             .and_then(|widget| widget.downcast::<SquareTile>().ok())
                             .and_then(|tile| tile.photo())
-                            .is_some_and(|photo| photo.id() == photo_id);
+                            .is_some_and(|photo| photo.id_direct() == photo_id);
                         if focused {
                             surface.restore_anchor(photo_id, offset);
                             crate::nav_transition_trace!(
@@ -481,7 +481,7 @@ impl Gallery {
                     .current_photos
                     .borrow()
                     .iter()
-                    .position(|photo| photo.id() == photo_id)
+                    .position(|photo| photo.id_direct() == photo_id)
                 else {
                     return Attempt::Drop("target_missing");
                 };
@@ -616,7 +616,7 @@ impl Gallery {
                     let focused_photo = root_focus
                         .and_then(|widget| widget.downcast::<SquareTile>().ok())
                         .and_then(|tile| tile.photo())
-                        .map(|photo| photo.id());
+                        .map(|photo| photo.id_direct());
                     eprintln!(
                         "PIC_GALLERY_RESTORE stage=attempt photo={} request={} attempt={} mapped={} restored={} wall={} root={}x{} scroll={}x{} child={}x{} geometry_width={} geometry_generation={} target={:?} focused_photo={:?} total={:.1} upper={:.1} page={:.1} value={:.1}",
                         photo_id,
@@ -661,7 +661,7 @@ impl Gallery {
                             .and_then(|root| root.focus())
                             .and_then(|widget| widget.downcast::<SquareTile>().ok())
                             .and_then(|tile| tile.photo())
-                            .is_some_and(|photo| photo.id() == photo_id);
+                            .is_some_and(|photo| photo.id_direct() == photo_id);
                         if tile.is_mapped() && tile.width() > 0 && !has_focus {
                             tile.grab_focus();
                             has_focus = surface
@@ -670,7 +670,7 @@ impl Gallery {
                                 .and_then(|root| root.focus())
                                 .and_then(|widget| widget.downcast::<SquareTile>().ok())
                                 .and_then(|tile| tile.photo())
-                                .is_some_and(|photo| photo.id() == photo_id);
+                                .is_some_and(|photo| photo.id_direct() == photo_id);
                         }
                         if tile.is_mapped() && tile.width() > 0 && has_focus {
                             // GTK focus can reveal a clipped tile. Preserve the
@@ -811,7 +811,7 @@ impl Gallery {
                     let mut tiles = Vec::new();
                     collect_tiles(&root, &mut tiles);
                     let Some(tile) = tiles.into_iter().find(|tile| {
-                        tile.is_mapped() && tile.photo().is_some_and(|photo| photo.id() == photo_id)
+                        tile.is_mapped() && tile.photo().is_some_and(|photo| photo.id_direct() == photo_id)
                     }) else {
                         return Attempt::NotYet;
                     };
@@ -858,7 +858,7 @@ impl Gallery {
             .current_photos
             .borrow()
             .iter()
-            .position(|photo| photo.id() == photo_id)
+            .position(|photo| photo.id_direct() == photo_id)
         else {
             return;
         };
@@ -895,7 +895,7 @@ impl Gallery {
             .current_photos
             .borrow()
             .iter()
-            .position(|photo| photo.id() == photo_id)
+            .position(|photo| photo.id_direct() == photo_id)
         else {
             return;
         };
@@ -925,7 +925,7 @@ impl Gallery {
             .map(|(id, recipe)| (*id, recipe.as_str()))
             .collect();
         for photo in self.current_photos.borrow().iter() {
-            if let Some(recipe) = wanted.get(&photo.id()) {
+            if let Some(recipe) = wanted.get(&photo.id_direct()) {
                 photo.set_edit_recipe(recipe.to_string());
             }
         }
@@ -936,7 +936,7 @@ impl Gallery {
                 .photo
                 .borrow()
                 .as_ref()
-                .map(|photo| photo.id())
+                .map(|photo| photo.id_direct())
                 .is_some_and(|id| wanted.contains_key(&id));
             if matches {
                 tile.refresh_thumbnail();
@@ -1033,7 +1033,7 @@ impl Gallery {
                     .filter_map(|position| {
                         self.current_photos.borrow().get(position as usize).cloned()
                     })
-                    .map(|photo| photo.id()),
+                    .map(|photo| photo.id_direct()),
             );
         }
         match fallback_id {
@@ -1049,7 +1049,7 @@ impl Gallery {
         let photos = self.current_photos.borrow();
         let by_id = photos
             .iter()
-            .map(|photo| (photo.id(), photo))
+            .map(|photo| (photo.id_direct(), photo))
             .collect::<std::collections::HashMap<_, _>>();
         ids.iter().filter_map(|id| by_id.get(id).map(|photo| (*photo).clone())).collect()
     }
@@ -1060,13 +1060,13 @@ impl Gallery {
 
     /// Whether the current view still holds the photo, e.g. after a rebuild.
     pub fn contains_photo(&self, id: i64) -> bool {
-        self.current_photos.borrow().iter().any(|photo| photo.id() == id)
+        self.current_photos.borrow().iter().any(|photo| photo.id_direct() == id)
     }
 
     /// Leave in `ids` only the photos the current view does not hold.
     pub fn keep_missing(&self, ids: &mut std::collections::HashSet<i64>) {
         for photo in self.current_photos.borrow().iter() {
-            ids.remove(&photo.id());
+            ids.remove(&photo.id_direct());
         }
     }
 
@@ -1123,7 +1123,7 @@ impl Gallery {
     }
 
     pub fn unselect_photo_by_id(&self, photo_id: i64) {
-        if let Some(position) = self.current_photos.borrow().iter().position(|photo| photo.id() == photo_id) {
+        if let Some(position) = self.current_photos.borrow().iter().position(|photo| photo.id_direct() == photo_id) {
             self.selection.unselect_item(position as u32);
             self.collage_selected_ids.borrow_mut().remove(&photo_id);
         }
@@ -1149,7 +1149,7 @@ impl Gallery {
             let Some(photo) = self.store.item(position).and_downcast::<PhotoObject>() else {
                 continue;
             };
-            if wanted.contains(&photo.id()) {
+            if wanted.contains(&photo.id_direct()) {
                 selected.add(position);
             }
         }
@@ -1166,7 +1166,7 @@ impl Gallery {
                 .store
                 .item(position)
                 .and_downcast::<PhotoObject>()
-                .is_some_and(|photo| wanted.contains(&photo.id()))
+                .is_some_and(|photo| wanted.contains(&photo.id_direct()))
             {
                 self.selection.select_item(position, false);
             }

@@ -106,12 +106,25 @@ impl Lightbox {
                 let visit = visit.clone();
                 let ready_for_tick = ready.clone();
                 let started = Cell::new(None::<std::time::Instant>);
+                let dots = pane.raw_loading_spinner.clone();
+                let (requested, dots_shown) = (std::time::Instant::now(), Cell::new(false));
                 root.add_tick_callback(move |root, _| {
                     if !root.is_visible() || !visit.is_current(serial) {
+                        if dots_shown.take() {
+                            crate::photo_loading::set_active(&dots, false);
+                        }
                         return glib::ControlFlow::Break;
                     }
                     if !ready_for_tick.borrow().as_ref().is_none_or(|ready| ready()) {
+                        // The gallery is still loading: say the close was seen.
+                        if !dots_shown.get() && requested.elapsed() >= CLOSE_DOTS_DELAY {
+                            dots_shown.set(true);
+                            crate::photo_loading::set_active(&dots, true);
+                        }
                         return glib::ControlFlow::Continue;
+                    }
+                    if dots_shown.take() {
+                        crate::photo_loading::set_active(&dots, false);
                     }
                     if !root.settings().is_gtk_enable_animations() {
                         root.set_visible(false);

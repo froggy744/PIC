@@ -1015,8 +1015,9 @@ fn show_photo_context_menu(
         open_with.set_sensitive(false);
         open_with.set_tooltip_text(Some("Save locally to open in another app"));
     }
-    let file = crate::source::file(&photo.path());
-    let open_with_file = file.clone();
+    // No `gio::File` for a direct share (see `source::filename`): its photos
+    // reach neither handler.
+    let open_with_path = photo.path();
     let open_with_window = context.window.clone();
     let dismiss_menu_for_open_with = dismiss_menu.clone();
     open_with.connect_clicked(move |_| {
@@ -1025,7 +1026,7 @@ fn show_photo_context_menu(
         // that point and AdwAlertDialog can fall back to a corner placement.
         dismiss_menu_for_open_with();
         if let Some(window) = open_with_window.upgrade() {
-            show_open_with_dialog(window.upcast_ref(), &open_with_file);
+            show_open_with_dialog(window.upcast_ref(), &crate::source::file(&open_with_path));
         }
     });
 
@@ -1084,10 +1085,10 @@ fn show_photo_context_menu(
         dismiss_menu_for_copy();
     });
 
-    let file_for_manager = file.clone();
+    let path_for_manager = photo.path();
     let dismiss_menu_for_manager = dismiss_menu.clone();
     file_manager.connect_clicked(move |_| {
-        open_file_in_manager(&file_for_manager);
+        open_file_in_manager(&crate::source::file(&path_for_manager));
         dismiss_menu_for_manager();
     });
 
@@ -2052,6 +2053,14 @@ fn trash_photos(
             }
         };
         let name = crate::source::filename(&path);
+
+        // Shares have no Trash. Not asked through GIO: see `source::filename`.
+        #[cfg(target_os = "linux")]
+        if crate::network_shares::private(&path) {
+            on_network = true;
+            without_trash.push(name);
+            continue;
+        }
 
         if let Err(error) = db::hide_photo(&context.connection.borrow(), *id, db::Hidden::Trash) {
             failures.push((name, error.to_string()));

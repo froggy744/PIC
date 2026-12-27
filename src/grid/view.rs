@@ -138,7 +138,7 @@ fn transition_source_in(
     collect_tiles(root, &mut tiles);
     tiles.into_iter().find_map(|tile| {
         let photo = tile.photo()?;
-        if !tile.is_mapped() || photo.id() != photo_id {
+        if !tile.is_mapped() || photo.id_direct() != photo_id {
             return None;
         }
         tile.lightbox_transition_source(|| {
@@ -428,7 +428,7 @@ impl Gallery {
                 selection_for_context
                     .item(*position)
                     .and_downcast::<PhotoObject>()
-                    .is_some_and(|item| item.id() == photo.id())
+                    .is_some_and(|item| item.id() == photo.id_direct())
             }) else {
                 return;
             };
@@ -477,14 +477,14 @@ impl Gallery {
             else {
                 return;
             };
-            let Some(photo_id) = tile.imp().photo.borrow().as_ref().map(|photo| photo.id()) else {
+            let Some(photo_id) = tile.imp().photo.borrow().as_ref().map(|photo| photo.id_direct()) else {
                 return;
             };
             let Some(position) = (0..selection_for_click.n_items()).find(|position| {
                 selection_for_click
                     .item(*position)
                     .and_downcast::<PhotoObject>()
-                    .is_some_and(|photo| photo.id() == photo_id)
+                    .is_some_and(|photo| photo.id_direct() == photo_id)
             }) else {
                 return;
             };
@@ -511,7 +511,7 @@ impl Gallery {
             // a multi-selection leaves the lit photo to the pointer.
             if selected.size() == 1 {
                 if let Some(photo) = photo.as_ref() {
-                    focus_mode_follow(photo.id());
+                    focus_mode_follow(photo.id_direct());
                 }
             }
             (selected_for_signal)(photo);
@@ -532,7 +532,7 @@ impl Gallery {
             let photos = current_photos_for_activate.borrow().clone();
             let index = photos
                 .iter()
-                .position(|photo| photo.id() == activated.id())
+                .position(|photo| photo.id_direct() == activated.id())
                 .unwrap_or(position as usize);
             let source = {
                 let mut tiles = Vec::new();
@@ -542,7 +542,7 @@ impl Gallery {
                     .find(|tile| {
                         tile.photo()
                             .as_ref()
-                            .is_some_and(|photo| photo.id() == activated.id())
+                            .is_some_and(|photo| photo.id_direct() == activated.id())
                     })
                     .and_then(|tile| {
                         tile.lightbox_transition_source(|| None)
@@ -757,7 +757,7 @@ impl Gallery {
         let from_width = from_width.max(1) as f32;
         let mut visual_px = std::collections::HashMap::new();
         for (tile, id) in self.zoom_scale_tiles.borrow().iter() {
-            if tile.photo().is_some_and(|photo| photo.id() == *id) {
+            if tile.photo().is_some_and(|photo| photo.id_direct() == *id) {
                 visual_px.insert(*id, tile.presentation_scale() * from_width);
             }
         }
@@ -770,7 +770,7 @@ impl Gallery {
             }
             let Some(photo) = tile.photo() else { continue };
             visual_px
-                .entry(photo.id())
+                .entry(photo.id_direct())
                 .or_insert_with(|| tile.presentation_scale() * from_width);
         }
         visual_px
@@ -824,15 +824,15 @@ impl Gallery {
                 continue;
             }
             let Some(photo) = tile.photo() else { continue };
-            known_ids.insert(photo.id());
-            let old_px = visual_px.get(&photo.id()).copied();
+            known_ids.insert(photo.id_direct());
+            let old_px = visual_px.get(&photo.id_direct()).copied();
             let start = settle.scale(old_px, 0);
             if (start - 1.0).abs() < 0.001 {
                 tile.set_presentation_scale(1.0);
                 continue;
             }
             tile.set_presentation_scale(start);
-            entries.push((tile, photo.id(), old_px));
+            entries.push((tile, photo.id_direct(), old_px));
         }
 
         self.zoom_scale_tiles.replace(
@@ -891,14 +891,14 @@ impl Gallery {
                         continue;
                     }
                     let Some(photo) = tile.photo() else { continue };
-                    if known_ids.borrow_mut().insert(photo.id()) {
-                        active_tiles.borrow_mut().push((tile.clone(), photo.id()));
-                        entries.borrow_mut().push((tile, photo.id(), None));
+                    if known_ids.borrow_mut().insert(photo.id_direct()) {
+                        active_tiles.borrow_mut().push((tile.clone(), photo.id_direct()));
+                        entries.borrow_mut().push((tile, photo.id_direct(), None));
                     }
                 }
             }
             for (tile, id, old_px) in entries.borrow().iter() {
-                if tile.photo().is_some_and(|photo| photo.id() == *id) {
+                if tile.photo().is_some_and(|photo| photo.id_direct() == *id) {
                     tile.set_presentation_scale(settle.scale(*old_px, elapsed));
                 }
             }

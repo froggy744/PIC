@@ -298,7 +298,7 @@ impl SectionedFolderView {
             view.selection_anchor.set(Some(next));
             view.smooth_keep_index_in_center_zone(next);
             if let Some(photo) = view.current_photos.borrow().get(next as usize) {
-                view.focus_photo(photo.id());
+                view.focus_photo(photo.id_direct());
             }
             glib::Propagation::Stop
         });
@@ -754,10 +754,10 @@ impl SectionedFolderView {
                     return;
                 };
                 let mut ids = self_for_click_collage_ids.borrow_mut();
-                if ids.remove(&photo.id()) {
+                if ids.remove(&photo.id_direct()) {
                     selection.unselect_item(position);
                 } else {
-                    ids.insert(photo.id());
+                    ids.insert(photo.id_direct());
                     selection.select_item(position, false);
                 }
                 selection_anchor.set(Some(position));
@@ -1686,7 +1686,7 @@ impl SectionedFolderView {
         let photos = self.current_photos.borrow();
         if let Some((index, offset)) = grid.upper_edge_photo(scroll_y, lower) {
             if let Some(photo) = photos.get(index) {
-                return Some((photo.id(), offset));
+                return Some((photo.id_direct(), offset));
             }
         }
         let (line, y) = grid.line_at(scroll_y + adjustment.page_size() * 0.5)?;
@@ -1696,10 +1696,10 @@ impl SectionedFolderView {
         let line = photos.get(line)?;
         let photo = line
             .iter()
-            .find(|photo| Some(photo.id()) == self.center_anchor_photo.get())
+            .find(|photo| Some(photo.id_direct()) == self.center_anchor_photo.get())
             .or_else(|| line.first())?;
-        self.center_anchor_photo.set(Some(photo.id()));
-        Some((photo.id(), y - scroll_y))
+        self.center_anchor_photo.set(Some(photo.id_direct()));
+        Some((photo.id_direct(), y - scroll_y))
     }
 
     fn capture_visible_anchors(&self) -> Vec<(i64, f64)> {
@@ -1780,7 +1780,7 @@ impl SectionedFolderView {
             .current_photos
             .borrow()
             .iter()
-            .position(|photo| photo.id() == photo_id)
+            .position(|photo| photo.id_direct() == photo_id)
         else {
             return false;
         };
@@ -2094,7 +2094,7 @@ impl SectionedFolderView {
             .current_photos
             .borrow()
             .get(index as usize)
-            .map(|photo| (photo.id(), photo.folder_id(), photo.path()));
+            .map(|photo| (photo.id_direct(), photo.folder_id(), photo.path()));
         let Some(row_top) = self.y_for_index(index) else {
             return false;
         };
@@ -2214,7 +2214,7 @@ impl SectionedFolderView {
                     .tile
                     .photo()
                     .as_ref()
-                    .is_some_and(|photo| photo.id() == photo_id)
+                    .is_some_and(|photo| photo.id_direct() == photo_id)
             })
             .map(|entry| entry.tile.clone());
         if let Some(tile) = tile {
@@ -2241,7 +2241,7 @@ impl SectionedFolderView {
                     .tile
                     .photo()
                     .as_ref()
-                    .is_some_and(|photo| photo.id() == photo_id)
+                    .is_some_and(|photo| photo.id_direct() == photo_id)
         })
     }
 }

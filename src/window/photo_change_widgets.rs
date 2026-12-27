@@ -13,7 +13,10 @@ use std::collections::HashSet;
 
 use super::photo_change::{self, ChangeKind, ChangeView, Shown};
 use super::photo_marks::{MarkChange, MarkPlan, Membership};
-use super::{refresh_grid, AlbumChange, Front, PhotoActionContext, PropertiesSurface};
+use super::{
+    browse_scope, refresh_grid_after_change, reorder_folder_stream, AlbumChange, Front,
+    PhotoActionContext, PropertiesSurface,
+};
 use crate::db;
 use crate::grid::folder_stream::StreamEvent;
 use crate::photo_object::PhotoObject;
@@ -127,6 +130,9 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
                 sidebar: context.filter.get(),
                 sort: context.sort.get().field,
                 search_active: !context.search.borrow().is_empty(),
+                files_check: browse_scope(&connection, sidebar::SidebarFilter::All, "")
+                    .files_check()
+                    .is_some(),
                 metadata: &metadata,
                 album_rules: album_rules.as_ref(),
             },
@@ -136,11 +142,14 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
     give_values(context, &change, &wanted, shown.as_ref(), lightbox_shown);
     if let Some(gallery) = context.gallery.borrow().upgrade() {
         let connection = context.connection.borrow();
-        gallery.folder_stream_event(StreamEvent::PhotosChanged {
+        let reorder = gallery.folder_stream_event(StreamEvent::PhotosChanged {
             ids: &wanted,
-            moved: !fan_out.keeps_folder_stream,
+            effect: fan_out.folder_stream,
             record: &|id| db::photo(&connection, id).ok().flatten(),
         });
+        if !reorder.is_empty() {
+            reorder_folder_stream(&connection, context.sort.get(), &gallery, reorder);
+        }
     }
 
     match fan_out.shown {
@@ -182,7 +191,7 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
         }
         Membership::Rebuild => {
             if let Some(gallery) = &gallery {
-                refresh_grid(
+                refresh_grid_after_change(
                     &context.connection,
                     context.filter.get(),
                     &context.search.borrow(),

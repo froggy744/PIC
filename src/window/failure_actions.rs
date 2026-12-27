@@ -194,10 +194,15 @@ impl FailureActions {
                 "folder-open-symbolic",
                 "Open containing folder",
                 move |_| {
-                    if let Err(error) = gio::AppInfo::launch_default_for_uri(
-                        &crate::source::file(&folder).uri(),
-                        None::<&gio::AppLaunchContext>,
-                    ) {
+                    // No `gio::File` for a share: see `source::filename`.
+                    let uri = if folder.contains("://") {
+                        folder.clone()
+                    } else {
+                        crate::source::file(&folder).uri().to_string()
+                    };
+                    if let Err(error) =
+                        gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>)
+                    {
                         eprintln!("Could not open {folder}: {error}");
                     }
                 },

@@ -77,6 +77,8 @@ enum RefreshCause {
     Search,
     /// Photos, filters or the sort may have changed.
     Reload,
+    /// Some photos changed, and `photo_changed` told the gallery which.
+    PhotosChanged,
 }
 
 fn refresh_grid(
@@ -85,6 +87,29 @@ fn refresh_grid(
     search: &str,
     sort: PhotoSort,
     gallery: &Rc<grid::Gallery>,
+) {
+    refresh_grid_because(connection, filter, search, sort, gallery, RefreshCause::Reload);
+}
+
+/// `refresh_grid` for `photo_changed`, which already updated the kept Folder
+/// stream.
+fn refresh_grid_after_change(
+    connection: &Rc<RefCell<Connection>>,
+    filter: sidebar::SidebarFilter,
+    search: &str,
+    sort: PhotoSort,
+    gallery: &Rc<grid::Gallery>,
+) {
+    refresh_grid_because(connection, filter, search, sort, gallery, RefreshCause::PhotosChanged);
+}
+
+fn refresh_grid_because(
+    connection: &Rc<RefCell<Connection>>,
+    filter: sidebar::SidebarFilter,
+    search: &str,
+    sort: PhotoSort,
+    gallery: &Rc<grid::Gallery>,
+    cause: RefreshCause,
 ) {
     let prepare_started = std::time::Instant::now();
     let folder_target = if search.is_empty() {
@@ -107,7 +132,7 @@ fn refresh_grid(
             prepare_started.elapsed().as_millis()
         );
     }
-    refresh_grid_inner(connection, filter, search, sort, gallery, folder_target, None, RefreshCause::Reload);
+    refresh_grid_inner(connection, filter, search, sort, gallery, folder_target, None, cause);
 }
 
 /// Show History again after its switch chose another kind, scrolled to
@@ -151,8 +176,8 @@ fn refresh_grid_for_navigation(
 
 /// Show what was typed in the search field. Searching changes no photo, so the
 /// cached Folder stream stays: closing a result in the viewer returns to its
-/// folder at once (rebuilding 172,494 photos took 2.7 s). Similar photos bring
-/// their own sections and rebuild as before.
+/// folder at once (rebuilding 172,494 photos took 2.7 s). Similar photos too:
+/// `PhotoObject::listed_as` keeps their captions off the cached photos.
 fn refresh_grid_for_search(
     connection: &Rc<RefCell<Connection>>,
     filter: sidebar::SidebarFilter,
@@ -160,7 +185,7 @@ fn refresh_grid_for_search(
     sort: PhotoSort,
     gallery: &Rc<grid::Gallery>,
 ) {
-    if query.is_empty() || crate::similar::queried_photo(query).is_some() {
+    if query.is_empty() && matches!(filter, sidebar::SidebarFilter::Folder(_)) {
         refresh_grid(connection, filter, query, sort, gallery);
     } else {
         refresh_grid_inner(connection, filter, query, sort, gallery, None, None, RefreshCause::Search);
@@ -240,6 +265,7 @@ fn refresh_grid_inner(
     gallery.folder_stream_event(match cause {
         RefreshCause::ViewSwitch | RefreshCause::Search => StreamEvent::Browsed,
         RefreshCause::Reload => StreamEvent::Reloaded,
+        RefreshCause::PhotosChanged => StreamEvent::ChangeRefreshed,
     });
     // Leaving History (or searching) hides its switch at once; History's
     // own result shows it again with fresh counts.
@@ -531,24 +557,39 @@ fn prepare_folder_stream(
         if stop != Stop::Placed || source.len() <= SMALL_LIBRARY || gallery.folder_stream_kept() {
             return;
         }
-        // Every folder is in the stream, so any folder asks for all of it.
-        let request = PhotoListRequest::for_view(
-            &connection.borrow(), sidebar::SidebarFilter::Folder(0), "", sort);
-        let database = db::connection_path(&connection.borrow()).ok();
-        let Some(database) = database.filter(|_| !request.scope.is_narrowed()) else {
-            return;
-        };
-        let epoch = gallery.folder_stream_epoch();
-        glib::MainContext::default().spawn_local(async move {
-            let list = gio::spawn_blocking(move || {
-                let list = photo_list(&db::open_existing(&database).ok()?, &request)?;
-                let order = list.photos.iter().map(|photo| photo.id).collect::<Vec<_>>();
-                Some((order, list.pair_folders))
-            });
-            if let Ok(Some((order, pair_folders))) = list.await {
-                gallery.prepare_folder_stream(source, order, pair_folders, epoch);
-            }
+        let connection = connection.borrow();
+        if !browse_scope(&connection, sidebar::SidebarFilter::All, "").is_narrowed() {
+            reorder_folder_stream(&connection, sort, &gallery, source);
+        }
+    });
+}
+
+/// Keep the Folder stream made of `photos`, in the order a worker reads from
+/// the library. Nothing is kept when the library has a photo they lack, or
+/// changes meanwhile.
+fn reorder_folder_stream(
+    connection: &Connection,
+    sort: PhotoSort,
+    gallery: &Rc<grid::Gallery>,
+    photos: Vec<crate::photo_object::PhotoObject>,
+) {
+    let Ok(database) = db::connection_path(connection) else {
+        return;
+    };
+    // Every folder is in the stream, so any folder asks for all of it.
+    let request =
+        PhotoListRequest::for_view(connection, sidebar::SidebarFilter::Folder(0), "", sort);
+    let epoch = gallery.folder_stream_epoch();
+    let gallery = gallery.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let list = gio::spawn_blocking(move || {
+            let list = photo_list(&db::open_existing(&database).ok()?, &request)?;
+            let order = list.photos.iter().map(|photo| photo.id).collect::<Vec<_>>();
+            Some((order, list.pair_folders))
         });
+        if let Ok(Some((order, pair_folders))) = list.await {
+            gallery.prepare_folder_stream(photos, order, pair_folders, epoch);
+        }
     });
 }
 
@@ -1709,6 +1750,42 @@ mod photo_action_tests {
         );
         // The same objects, not a second copy of the library.
         assert!(shown.iter().all(|photo| photo.id() != 7 || loaded.contains(photo)));
+
+        // Neither a similar photos search nor clearing it drops the stream.
+        gallery.set_grouping(grid::GroupMode::None, grid::GroupDate::Taken);
+        for query in [crate::similar::query(7, "7.jpg"), String::new()] {
+            refresh_grid_for_search(&connection, sidebar::SidebarFilter::All, &query, sort, &gallery);
+            assert!(gallery.folder_stream_kept(), "{query}");
+            let latest = || REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
+            assert!(run_until(&|| APPLIED_REFRESH_GENERATION
+                .load(std::sync::atomic::Ordering::Relaxed) == latest() && !gallery.stream_building()));
+        }
+
+        // A photo deleted or renamed in a search result: the stream is ready
+        // again without a reload.
+        gallery.set_grouping(grid::GroupMode::None, grid::GroupDate::Taken);
+        let context = PhotoActionContext {
+            gallery: Rc::new(RefCell::new(Rc::downgrade(&gallery))),
+            sort: Rc::new(Cell::new(sort)),
+            search: Rc::new(RefCell::new("9".into())),
+            ..PhotoActionContext::for_tests(&connection)
+        };
+        db::hide_photo(&connection.borrow(), 9, db::Hidden::Trash).unwrap();
+        photo_changed(&context, PhotoChange::Trashed(&[9]));
+        assert!(gallery.folder_stream_kept());
+        db::set_photo_path(&connection.borrow(), 19, "/p/b/0.jpg").unwrap();
+        let renamed = shown.iter().find(|photo| photo.id() == 19).unwrap();
+        photo_changed(&context, PhotoChange::Renamed(renamed));
+        assert!(!gallery.folder_stream_kept());
+        assert!(run_until(&|| gallery.folder_stream_kept()));
+        gallery.set_grouping(grid::GroupMode::Folder, grid::GroupDate::Taken);
+        let expected = photo_list(&connection.borrow(), &PhotoListRequest::for_view(
+            &connection.borrow(), sidebar::SidebarFilter::Folder(1), "", sort)).unwrap();
+        assert_eq!(expected.photos.len(), 1499);
+        assert_eq!(
+            gallery.photo_objects().iter().map(|photo| photo.id()).collect::<Vec<_>>(),
+            expected.photos.iter().map(|photo| photo.id).collect::<Vec<_>>(),
+        );
 
         // A change while it is prepared ends it.
         gallery.set_grouping(grid::GroupMode::None, grid::GroupDate::Taken);

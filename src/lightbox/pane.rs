@@ -23,7 +23,7 @@ struct ViewerPane {
     picture_viewport: gtk::ScrolledWindow,
     opening: ViewerOpening,
     navigator: crate::navigator::Navigator,
-    raw_loading_spinner: gtk::Grid,
+    pub(super) raw_loading_spinner: gtk::Grid,
     zoom_pointer: Rc<Cell<Option<(f64, f64)>>>,
     pending_one_to_one_anchor: Rc<Cell<Option<ViewportZoomAnchor>>>,
     zoom: Rc<Cell<ViewerZoom>>,

@@ -404,6 +404,9 @@ pub struct Lightbox {
 /// Duration of the viewer's close fade when the user closes it.
 const CLOSE_FADE_MS: u32 = 160;
 
+/// A close that waits this long for the gallery shows the loading dots.
+const CLOSE_DOTS_DELAY: Duration = Duration::from_millis(150);
+
 /// Duration of every fade into or out of the editor: the viewer's handoff
 /// and the editor page's crossfades. Shorter than a viewer close because
 /// the editor already shows the photo when the fade starts.

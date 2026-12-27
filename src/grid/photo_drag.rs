@@ -90,7 +90,7 @@ fn install_photo_drag(
             let ids = selected_positions(&selection)
                 .into_iter()
                 .filter_map(|position| selection.item(position).and_downcast::<PhotoObject>())
-                .map(|photo| photo.id())
+                .map(|photo| photo.id_direct())
                 .collect::<Vec<_>>();
             (!ids.is_empty())
                 .then(|| gtk::gdk::ContentProvider::for_value(&PhotoDrag(ids).to_value()))
@@ -149,7 +149,7 @@ fn selected_photo_at(
         selection
             .item(position)
             .and_downcast::<PhotoObject>()
-            .is_some_and(|photo| photo.id() == id)
+            .is_some_and(|photo| photo.id_direct() == id)
     };
     // The tile's own index can be stale after photos were inserted.
     let position = tile

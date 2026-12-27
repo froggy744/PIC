@@ -315,9 +315,10 @@ impl Gallery {
 
     /// Tell the kept Folder stream what happened; it decides whether it can
     /// still be shown again ([`folder_stream`]).
-    pub(crate) fn folder_stream_event(&self, event: StreamEvent) {
+    /// Returns the photos to put in order again (`prepare_folder_stream`).
+    pub(crate) fn folder_stream_event(&self, event: StreamEvent) -> Vec<PhotoObject> {
         self.kept_folder_stream
-            .after(&event, self.group_mode.get() == GroupMode::Folder);
+            .after(&event, self.group_mode.get() == GroupMode::Folder)
     }
 
     /// Whether re-entering Folder mode shows the kept stream, with no rebuild.

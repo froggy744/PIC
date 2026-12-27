@@ -359,41 +359,6 @@ fn rebuild_group_ranges_for(
     append_group_ranges_for(current_photos, group_mode, group_date, group_ranges, 0);
 }
 
-fn update_group_header_for_index_for(
-    group_mode: &Rc<Cell<GroupMode>>,
-    group_ranges: &Rc<RefCell<Vec<GroupRange>>>,
-    group_header: &gtk::Box,
-    group_title: &gtk::Label,
-    group_count: &gtk::Label,
-    index: usize,
-) {
-    if group_mode.get() == GroupMode::None {
-        group_header.set_visible(false);
-        group_title.set_text("");
-        group_count.set_text("");
-        return;
-    }
-
-    let ranges = group_ranges.borrow();
-    let Some(range) = ranges
-        .iter()
-        .find(|range| index >= range.start && index < range.end)
-        .or_else(|| ranges.last())
-    else {
-        group_header.set_visible(false);
-        return;
-    };
-
-    group_header.set_visible(true);
-    group_title.set_text(&range.label);
-    let count = range.end.saturating_sub(range.start);
-    group_count.set_text(&format!(
-        "•  {} {}",
-        format_count(count),
-        if count == 1 { "photo" } else { "photos" }
-    ));
-}
-
 fn group_label(photo: &PhotoObject, mode: GroupMode, date: GroupDate) -> String {
     if mode == GroupMode::History {
         return history_group_label(photo.edited_at());

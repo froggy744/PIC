@@ -1574,7 +1574,7 @@ impl Gallery {
 
     /// Navigation can invalidate a startup query before its next model batch.
     pub fn replace_while_current(&self, photos: &[Photo], is_current: Rc<dyn Fn() -> bool>) {
-        self.replace_catalog(std::borrow::Cow::Borrowed(photos), is_current);
+        self.replace_catalog(photos.to_vec(), is_current);
     }
 
     /// A database worker already owns its result; avoid cloning a whole
@@ -1584,12 +1584,15 @@ impl Gallery {
         photos: Vec<Photo>,
         is_current: Rc<dyn Fn() -> bool>,
     ) {
-        self.replace_catalog(std::borrow::Cow::Owned(photos), is_current);
+        self.replace_catalog(photos, is_current);
     }
 
+    /// Show `photos` instead of the current list. One build for every size:
+    /// a small list is complete on return, a large one is built in idle
+    /// batches so the window stays responsive.
     fn replace_catalog(
         &self,
-        photos: std::borrow::Cow<'_, [Photo]>,
+        photos: Vec<Photo>,
         is_current: Rc<dyn Fn() -> bool>,
     ) {
         if !is_current() {
@@ -1606,155 +1609,25 @@ impl Gallery {
             .set(self.zoom_anchor_restore_generation.get().wrapping_add(1));
         let generation = self.replace_generation.get().wrapping_add(1);
         self.replace_generation.set(generation);
+        let in_batches = photos.len().max(self.current_photos.borrow().len()) > 1_000;
         crate::nav_transition_trace!(
             "stage=model_replace_start generation={generation} incoming_photos={} current_photos={} group={:?} progressive={} visible_root={:?}",
             photos.len(),
             self.current_photos.borrow().len(),
             self.group_mode.get(),
-            photos.len().max(self.current_photos.borrow().len()) > 1_000,
+            in_batches,
             self.visible_root().widget_name(),
         );
         // Assume a build is in progress until each completion path clears it.
         // Callers such as folder navigation wait on this so they do not give
         // up while the virtualized Folder rows are still being constructed.
         self.stream_building.set(true);
-        if photos.len().max(self.current_photos.borrow().len()) > 1_000 {
-            self.replace_progressive(
-                photos.into_owned(),
-                generation,
-                is_current,
-                self.visible_root(),
-            );
-            return;
-        }
-        let unchanged = {
-            let current = self.current_photos.borrow();
-            current.len() == photos.len()
-                && current
-                    .iter()
-                    .zip(photos.iter())
-                    .all(|(object, photo)| object.matches_catalog(photo))
-        };
-        if unchanged {
-            // Entering Folder mode clears the sections while the correctly
-            // ordered stream is prepared. If the DB result happens to have
-            // the same id order (for example a library containing only one
-            // folder), build them here rather than leaving the view blank.
-            if self.group_mode.get() == GroupMode::Folder {
-                self.rebuild_group_ranges();
-                self.rebuild_folder_rows();
-            }
-
-            self.stream_building.set(false);
-            crate::nav_transition_trace!(
-                "stage=model_replace_complete generation={generation} kind=unchanged photos={}",
-                self.current_photos.borrow().len(),
-            );
-            Self::trace_navigation_first_destination_paint(
-                self.visible_root(),
-                self.replace_generation.clone(),
-                generation,
-                self.current_photos.borrow().len(),
-            );
-            return;
-        }
-
-        // Same photo set in a different order (for example Folder <-> All
-        // Photos): reorder the existing PhotoObjects instead of reconstructing
-        // tens of thousands of them. Measured 658-1363 ms to rebuild all 66k.
-        let same_set = {
-            let current = self.current_photos.borrow();
-            current.len() == photos.len() && !current.is_empty() && {
-                let ids = current
-                    .iter()
-                    .map(|object| object.id())
-                    .collect::<std::collections::HashSet<_>>();
-                photos.iter().all(|photo| ids.contains(&photo.id))
-            }
-        };
-        if same_set {
-            let current = self.current_photos.borrow().clone();
-            let mut by_id = current
-                .into_iter()
-                .map(|object| (object.id(), object))
-                .collect::<std::collections::HashMap<_, _>>();
-            let reordered = photos
-                .iter()
-                .filter_map(|photo| {
-                    let object = by_id.remove(&photo.id)?;
-                    object.set_from_photo(photo);
-                    Some(object)
-                })
-                .collect::<Vec<_>>();
-            if !self.collage_selection_mode.get() {
-                (self.selected)(None);
-            }
-            self.current_photos.replace(reordered.clone());
-            if self.sectioned_folder.is_wall() {
-                self.rebuild_group_ranges();
-            }
-            self.store.splice(0, self.store.n_items(), &reordered);
-            if self.collage_selection_mode.get() {
-                self.restore_collage_selection();
-            } else if reordered.is_empty() {
-                self.selection.unselect_all();
-            } else {
-                self.selection.select_item(0, true);
-                // A same-index reorder need not emit selection-changed.
-                (self.selected)(reordered.first().cloned());
-            }
-            if self.group_mode.get() != GroupMode::None {
-                self.rebuild_group_ranges();
-                self.present_group_ranges(self.last_scroll_y.get());
-            }
-
-            self.stream_building.set(false);
-            crate::nav_transition_trace!(
-                "stage=model_replace_complete generation={generation} kind=reordered photos={}",
-                self.current_photos.borrow().len(),
-            );
-            Self::trace_navigation_first_destination_paint(
-                self.visible_root(),
-                self.replace_generation.clone(),
-                generation,
-                self.current_photos.borrow().len(),
-            );
-            return;
-        }
-
-        if !self.collage_selection_mode.get() {
-            (self.selected)(None);
-        }
-        let objects: Vec<PhotoObject> = photos.iter().map(PhotoObject::from_photo).collect();
-        self.current_photos.replace(objects.clone());
-        if self.sectioned_folder.is_wall() {
-            self.rebuild_group_ranges();
-        }
-        self.store.splice(0, self.store.n_items(), &objects);
-        if self.collage_selection_mode.get() {
-            self.restore_collage_selection();
-        } else if objects.is_empty() {
-            self.selection.unselect_all();
+        let mut build = self.catalog_build(photos, generation, is_current, self.visible_root());
+        if in_batches {
+            glib::idle_add_local(build);
         } else {
-            self.selection.select_item(0, true);
-            (self.selected)(objects.first().cloned());
+            while build() == glib::ControlFlow::Continue {}
         }
-        if self.group_mode.get() != GroupMode::None {
-            self.rebuild_group_ranges();
-            self.present_group_ranges(self.last_scroll_y.get());
-        }
-
-        self.stream_building.set(false);
-        crate::nav_transition_trace!(
-            "stage=model_replace_complete generation={generation} kind=replaced photos={}",
-            self.current_photos.borrow().len(),
-        );
-        Self::trace_navigation_first_destination_paint(
-            self.visible_root(),
-            self.replace_generation.clone(),
-            generation,
-            self.current_photos.borrow().len(),
-        );
     }
 
     fn trace_navigation_first_destination_paint(
@@ -1840,13 +1713,14 @@ impl Gallery {
         });
     }
 
-    fn replace_progressive(
+    /// The next batch of a list replacement, each time it is called.
+    fn catalog_build(
         &self,
         photos: Vec<Photo>,
         generation: u64,
         is_current: Rc<dyn Fn() -> bool>,
         destination_root: gtk::Widget,
-    ) {
+    ) -> impl FnMut() -> glib::ControlFlow + 'static {
         // Larger batches finish the model build in far fewer main-loop hops.
         // Each hop is scheduled at idle priority, so with 500-photo batches a
         // 66k stream needed 133 hops and could take >20 s of wall time even
@@ -1876,10 +1750,6 @@ impl Gallery {
         let group_header = self.group_header.clone();
         let group_title = self.group_title.clone();
         let group_count = self.group_count.clone();
-        let last_scroll_y = self.last_scroll_y.clone();
-        let current_columns = self.current_columns.clone();
-        let tile_height = self.tile_height.clone();
-        let show_file_names = self.show_file_names.clone();
         let kept_folder_stream = self.kept_folder_stream.clone();
         let replace_generation = self.replace_generation.clone();
         let replace_generation_for_paint = replace_generation.clone();
@@ -1887,7 +1757,7 @@ impl Gallery {
         let sectioned_folder = self.sectioned_folder.clone();
         let destination_root_for_paint = destination_root.clone();
 
-        glib::idle_add_local(move || {
+        move || {
             if replace_generation.get() != generation {
                 crate::nav_transition_trace!(
                     "stage=model_replace_cancel generation={generation} reason=superseded current_generation={}",
@@ -1964,7 +1834,13 @@ impl Gallery {
                 .map(|photo| {
                     let updated = pending_metadata.borrow_mut().remove(&photo.id);
                     let photo = updated.as_ref().unwrap_or(photo);
-                    if let Some(object) = existing.borrow_mut().remove(&photo.id) {
+                    // The kept Folder stream shares its objects: one never
+                    // takes on another list's caption or section.
+                    let reused = existing
+                        .borrow_mut()
+                        .remove(&photo.id)
+                        .filter(|object| object.listed_as(photo));
+                    if let Some(object) = reused {
                         if !object.matches_catalog(photo) {
                             object.set_from_photo(photo);
                         }
@@ -2010,36 +1886,13 @@ impl Gallery {
             if end >= photos.len() {
                 if group_mode.get() == GroupMode::Folder {
                     kept_folder_stream.keep(&current_photos.borrow(), &group_ranges.borrow());
-
-                    group_header.set_visible(false);
-                    group_title.set_text("");
-                    group_count.set_text("");
+                }
+                // Every grouping shows its headings on the sectioned surface.
+                group_header.set_visible(false);
+                group_title.set_text("");
+                group_count.set_text("");
+                if group_mode.get().in_flow_sections() {
                     sectioned_folder.refresh_model();
-                } else if group_mode.get().in_flow_sections() {
-                    // History's date sections live on the sectioned surface.
-                    group_header.set_visible(false);
-                    group_title.set_text("");
-                    group_count.set_text("");
-                    sectioned_folder.refresh_model();
-                } else {
-                    update_group_header_for_index_for(
-                        &group_mode,
-                        &group_ranges,
-                        &group_header,
-                        &group_title,
-                        &group_count,
-                        (((last_scroll_y.get() - 20.0).max(0.0)
-                            / f64::from(
-                                gallery_tile_block_height(
-                                    tile_height.get(),
-                                    show_file_names.get(),
-                                    photos_caption_lines(&current_photos),
-                                )
-                                    + TILE_ROW_SPACING,
-                            ))
-                        .floor() as usize)
-                            * current_columns.get().max(1) as usize,
-                    );
                 }
             }
             if end >= photos.len() && collage_selection_mode.get() {
@@ -2091,7 +1944,7 @@ impl Gallery {
                 );
                 glib::ControlFlow::Break
             }
-        });
+        }
     }
 
     pub fn append_photos(&self, photos: &[Photo]) {

@@ -179,6 +179,13 @@ impl PhotoObject {
 
     /// Compare catalog state through backing fields during cooperative refresh.
     /// Availability and decoded-preview state are maintained independently.
+    /// Whether this object already carries the caption and section `photo` has
+    /// in its list (History, Similar photos).
+    pub(crate) fn listed_as(&self, photo: &Photo) -> bool {
+        let imp = self.imp();
+        *imp.history_caption.borrow() == photo.history_caption && imp.section.get() == photo.section
+    }
+
     pub(crate) fn matches_catalog(&self, photo: &Photo) -> bool {
         let imp = self.imp();
         imp.id.get() == photo.id

@@ -585,6 +585,59 @@ fn large_gallery_reorder_yields_and_keeps_objects_metadata_and_latest_navigation
 
 #[test]
 #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_replaced_list_keeps_its_photos_but_never_relabels_the_kept_folder_stream() {
+    gtk::init().unwrap();
+    // A small list, complete at once, and one built in batches.
+    for count in [3, 2_500] {
+        let photos = (1..=count)
+            .map(|id| Photo {
+                id,
+                path: format!("/kept/{id}.jpg"),
+                folder_id: Some(1),
+                folder_path: Some("/kept".into()),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        let gallery = Gallery::new(
+            &[],
+            180,
+            |_| {},
+            |_, _, _| {},
+            |_, _, _, _| {},
+            |_, _| {},
+            |_| {},
+        );
+        let show = |photos: &[Photo]| {
+            gallery.replace(photos);
+            while gallery.stream_building() {
+                glib::MainContext::default().iteration(false);
+            }
+        };
+        gallery.set_grouping(GroupMode::Folder, GroupDate::Taken);
+        show(&photos);
+        let folder = gallery.photo_objects();
+
+        gallery.set_grouping(GroupMode::None, GroupDate::Taken);
+        show(&photos[1..]);
+        assert_eq!(gallery.photo_objects()[0], folder[1], "{count}");
+
+        let mut edited = photos[1].clone();
+        edited.section = Some("Similar");
+        show(&[edited]);
+        assert_eq!(
+            gallery.photo_objects()[0].section(),
+            Some("Similar"),
+            "{count}"
+        );
+        assert_eq!(folder[1].section(), None, "{count}");
+
+        gallery.set_grouping(GroupMode::Folder, GroupDate::Taken);
+        assert_eq!(gallery.photo_objects(), folder, "{count}");
+    }
+}
+
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
 fn progressive_gallery_regroups_when_already_published_metadata_changes() {
     gtk::init().unwrap();
     let connection = rusqlite::Connection::open_in_memory().unwrap();

@@ -3180,6 +3180,7 @@ pub fn build(
         // (or none) gets the extra decode, which would otherwise compete with
         // the full-resolution one.
         let standin_for_check = standin.clone();
+        let on_gpu = gpu_canvas.is_some();
         glib::idle_add_local_once(move || {
             let current = standin_for_check
                 .paintable()
@@ -3189,6 +3190,17 @@ pub fn build(
                     eprintln!("PIC_EDIT standin_sharp skipped standin_width={current}");
                 }
                 return;
+            }
+            let mut recipe = recipe;
+            if photo_is_raw && recipe.scene2_settings(true).is_some() {
+                if !recipe.is_default() && on_gpu {
+                    // The full source needs the same develop and is up first.
+                    return;
+                }
+                // Unedited: its camera JPEG, as the viewer shows it, at once.
+                if recipe.is_default() {
+                    recipe.raw_process = crate::develop::RawProcess::Legacy1;
+                }
             }
             std::thread::spawn(move || {
                 let image = super::render::render_for_viewer(

@@ -193,6 +193,63 @@ fn report(scenario: &str, step: &str, ms: Option<u128>) {
     );
 }
 
+/// A RAW the user rests on is developed before Edit or 1:1 asks for it; one
+/// only passed by is not, and reopening the same photo develops it again.
+#[test]
+#[ignore = "needs a GTK display and PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
+fn a_raw_rested_on_is_developed_ahead() {
+    gtk::init().unwrap();
+    let fixtures = bench_env("PIC_RAW_FIXTURES");
+    let paths = ["Z5_DX_lossless.NEF", "DSC_1255.NEF", "DSC_1284.NEF"]
+        .map(|name| format!("{fixtures}/private/{name}"));
+    let photos: Vec<_> = (1..).zip(&paths).map(|(id, path)| bench_photo(path, id)).collect();
+    let lightbox = Lightbox::new();
+    let window = gtk::Window::builder()
+        .default_width(1600)
+        .default_height(900)
+        .child(&lightbox.root)
+        .build();
+    window.present();
+    pump(Duration::from_millis(300));
+    let kept = || crate::develop::kept_develop_paths();
+    let has = |path: &str| kept().iter().any(|kept| kept.as_path() == std::path::Path::new(path));
+    let wait_for = |path: &str| {
+        let started = Instant::now();
+        while !has(path) {
+            assert!(started.elapsed() < Duration::from_secs(20), "{path} not developed");
+            pump(Duration::from_millis(20));
+        }
+        println!("BENCH develop_ahead_ms={}", started.elapsed().as_millis());
+    };
+
+    lightbox.open(photos.clone(), 0);
+    pump(Duration::from_millis(300));
+    lightbox.navigate_photo(1);
+    pump(Duration::from_millis(200));
+    lightbox.navigate_photo(1);
+    wait_for(&paths[2]);
+    assert!(!has(&paths[0]) && !has(&paths[1]), "passed by: {:?}", kept());
+
+    // What Edit asks for is there.
+    let settings = crate::edit::EditRecipe::decode_for_photo("", true)
+        .scene2_settings(true)
+        .unwrap();
+    let started = Instant::now();
+    crate::develop::camera_image_for(std::path::Path::new(&paths[2]), &settings, &|| false)
+        .unwrap();
+    println!("BENCH edit_frame_ms={}", started.elapsed().as_millis());
+    assert!(started.elapsed() < Duration::from_millis(100));
+
+    lightbox.close();
+    let closing = Instant::now();
+    while !kept().is_empty() {
+        assert!(closing.elapsed() < Duration::from_secs(10), "frame not released");
+        pump(Duration::from_millis(20));
+    }
+    lightbox.open(photos, 2);
+    wait_for(&paths[2]);
+}
+
 #[test]
 #[ignore = "benchmark: needs a GTK display and PIC_BENCH_LIGHTBOX_* files"]
 fn bench_lightbox_large_images() {

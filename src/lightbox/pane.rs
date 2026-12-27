@@ -47,6 +47,9 @@ struct ViewerPane {
     settled: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     resize_debounce: Rc<Cell<u64>>,
     decode_cancel: Rc<RefCell<Option<Arc<ViewerRequestLease>>>>,
+    /// Whether a RAW the user rests on is developed for Edit and 1:1. Not in
+    /// Compare: its two photos would push each other's frame out.
+    develops_ahead: Rc<Cell<bool>>,
 }
 
 impl ViewerPane {
@@ -349,6 +352,7 @@ impl ViewerPane {
             settled: Rc::default(),
             resize_debounce: Rc::default(),
             decode_cancel,
+            develops_ahead: Rc::new(Cell::new(true)),
         }
     }
 }

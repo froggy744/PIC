@@ -11,6 +11,7 @@ use anyhow::{bail, Context, Result};
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
 use rawler::imgop::sensor::SensorType;
 use rawler::rawimage::{RawImageData, RawPhotometricInterpretation};
+use half::{f16, slice::HalfFloatSliceExt};
 use rayon::prelude::*;
 
 use super::area_tone::AreaMap;
@@ -42,6 +43,9 @@ pub(crate) struct CameraImage {
     pub(crate) noise: f32,
     /// Built on first use ([`CameraImage::area_map`]).
     pub(super) area: std::sync::OnceLock<AreaMap>,
+    /// `pixels` as the graphics card stores them, made ahead for its next
+    /// upload ([`CameraImage::prepare_upload`]).
+    pub(super) upload: std::sync::Mutex<Option<Vec<[f16; 4]>>>,
 }
 
 pub(super) const BASE_ISO: f32 = 100.0;
@@ -87,6 +91,38 @@ impl CameraImage {
         self.area.get().context("area map")
     }
 
+    /// Convert the pixels for the graphics card off the GTK thread. Handed
+    /// the floats, the driver converts them itself, on one core, while the
+    /// window stands still (~0.3 s for 24 MP).
+    pub(crate) fn prepare_upload(&self) {
+        let mut upload = self.upload.lock().unwrap_or_else(|e| e.into_inner());
+        if upload.is_none() {
+            *upload = Some(self.half_pixels());
+        }
+    }
+
+    /// The pixels for one upload, RGBA; converted now if not prepared.
+    pub(crate) fn take_upload(&self) -> Vec<[f16; 4]> {
+        let prepared = self.upload.lock().unwrap_or_else(|e| e.into_inner()).take();
+        prepared.unwrap_or_else(|| self.half_pixels())
+    }
+
+    fn half_pixels(&self) -> Vec<[f16; 4]> {
+        const CHUNK: usize = 1024;
+        let mut half = vec![[f16::ONE; 4]; self.pixels.len()];
+        half.par_chunks_mut(CHUNK)
+            .zip(self.pixels.par_chunks(CHUNK))
+            .for_each(|(out, pixels)| {
+                let mut rgba = [[1.0f32; 4]; CHUNK];
+                for (rgba, pixel) in rgba.iter_mut().zip(pixels) {
+                    rgba[..3].copy_from_slice(pixel);
+                }
+                out.as_flattened_mut()
+                    .convert_from_f32_slice(rgba[..pixels.len()].as_flattened());
+            });
+        half
+    }
+
     /// This frame with its noise reduced by `noise` (0..=1).
     pub(super) fn cleaned(&self, noise: f32, cancelled: &dyn Fn() -> bool) -> Result<Self> {
         let started = std::time::Instant::now();
@@ -113,6 +149,7 @@ impl CameraImage {
             iso: self.iso,
             noise,
             area: Default::default(),
+            upload: Default::default(),
         })
     }
 
@@ -273,6 +310,7 @@ pub(super) fn develop_camera(
         iso: BASE_ISO,
         noise: 0.0,
         area: Default::default(),
+        upload: Default::default(),
     })
 }
 

@@ -38,6 +38,9 @@ impl ViewerPane {
     fn stop_work(&self) {
         self.opening.skip();
         cancel_lightbox_prefetch();
+        // Not stopped here: the editor may be taking this photo over. It
+        // ends by itself once nothing is open.
+        DEVELOP_AHEAD.with(|slot| slot.borrow_mut().take());
         crate::thumbnail::release_viewer_full_decode(self.id);
         self.load_generation
             .set(self.load_generation.get().wrapping_add(1));

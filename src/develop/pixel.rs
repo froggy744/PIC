@@ -339,6 +339,7 @@ pub(crate) mod tests {
             iso: 100.0,
             noise: 0.0,
             area: Default::default(),
+            upload: Default::default(),
         }
     }
 

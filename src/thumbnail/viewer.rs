@@ -1048,6 +1048,7 @@ pub fn decode_scene2_for_viewer_float(
     edited: bool,
     viewport_width: u32,
     viewport_height: u32,
+    intent: crate::develop::DevelopIntent,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<Option<image::Rgba32FImage>> {
     let key = Scene2ViewerKey::new(reference, settings, edited, viewport_width, viewport_height);
@@ -1067,6 +1068,7 @@ pub fn decode_scene2_for_viewer_float(
         edited,
         viewport_width,
         viewport_height,
+        intent,
         cancelled,
     )?;
     if let (Some(key), Some(image), true) =
@@ -1215,6 +1217,7 @@ fn develop_scene2_for_viewer_float(
     edited: bool,
     viewport_width: u32,
     viewport_height: u32,
+    intent: crate::develop::DevelopIntent,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<Option<image::Rgba32FImage>> {
     if !is_raw(reference) {
@@ -1251,7 +1254,7 @@ fn develop_scene2_for_viewer_float(
         reference,
         settings,
         size,
-        crate::develop::DevelopIntent::Foreground,
+        intent,
         cancelled,
     )?
     else {
@@ -1280,6 +1283,7 @@ pub(crate) fn decode_scene2_for_viewer(
         false,
         viewport_width,
         viewport_height,
+        crate::develop::DevelopIntent::Foreground,
         cancelled,
     )?
     .map(|frame| DynamicImage::ImageRgba32F(frame).into_rgba8()))

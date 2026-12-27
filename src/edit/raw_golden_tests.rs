@@ -265,6 +265,7 @@ fn every_camera_develops_at_native_size_through_scene2() {
             false,
             u32::MAX,
             u32::MAX,
+            crate::develop::DevelopIntent::Foreground,
             &|| false,
         )
         .unwrap()
@@ -286,7 +287,7 @@ fn edited_remote_raw_fit_matches_editor() {
     let settings = recipe.scene2_settings(true).unwrap();
     let (width, height) = (1465, 974);
     let fit = |edited| {
-        thumbnail::decode_scene2_for_viewer_float(&path, &settings, edited, width, height, &|| {
+        thumbnail::decode_scene2_for_viewer_float(&path, &settings, edited, width, height, crate::develop::DevelopIntent::Foreground, &|| {
             false
         })
         .unwrap()
@@ -737,7 +738,7 @@ fn check_gallery_fit_and_editor(path: String, size_bytes: i64, recipe: crate::ed
 
     // Fit: the develop, not the camera JPEG.
     let fit =
-        thumbnail::decode_scene2_for_viewer_float(&path, &settings, true, 1920, 1080, &|| false)
+        thumbnail::decode_scene2_for_viewer_float(&path, &settings, true, 1920, 1080, crate::develop::DevelopIntent::Foreground, &|| false)
             .unwrap()
             .expect("an edited RAW develops at Fit");
     let fit = render::apply_tone_scaled(fit, &recipe.display_stage(), 1.0, || false).unwrap();

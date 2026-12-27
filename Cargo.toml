@@ -20,6 +20,7 @@ glib = "0.21"
 gtk4 = { version = "0.10", features = ["v4_12"] }
 heif-oxide = "0.1"
 image = "0.25"
+half = "2"
 kamadak-exif = "0.6"
 libadwaita = { version = "0.8", features = ["v1_5"] }
 pangocairo = "0.21"

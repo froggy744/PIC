@@ -1368,6 +1368,7 @@ fn decode_original(
             true,
             width,
             height,
+            crate::develop::DevelopIntent::Foreground,
             &stop,
         )?,
         None => None,

@@ -4110,17 +4110,20 @@ unsafe fn render_raw(
         gl::BindTexture(gl::TEXTURE_2D, objects.raw_camera);
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST as i32);
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST as i32);
+        let pixels = raw.frame.take_upload();
         gl::TexImage2D(
             gl::TEXTURE_2D,
             0,
-            gl::RGB16F as i32,
+            gl::RGBA16F as i32,
             raw.frame.width as i32,
             raw.frame.height as i32,
             0,
-            gl::RGB,
-            gl::FLOAT,
-            raw.frame.pixels.as_ptr().cast(),
+            gl::RGBA,
+            gl::HALF_FLOAT,
+            pixels.as_ptr().cast(),
         );
+        // Unmapping 200 MB takes time too.
+        std::thread::spawn(move || drop(pixels));
         gl::BindTexture(gl::TEXTURE_2D, objects.texture);
         gl::TexImage2D(
             gl::TEXTURE_2D,

@@ -213,6 +213,7 @@ fn preview_worker_result(
                 // Built here, not by the GTK thread when it uploads the map.
                 frame.area_map()?;
             }
+            frame.prepare_upload();
             let orientation = crate::thumbnail::exif_orientation(&job.path);
             let (width, height) = if (5..=8).contains(&orientation) {
                 (frame.height, frame.width)

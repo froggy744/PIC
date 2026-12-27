@@ -1922,6 +1922,7 @@ dependencies = [
  "gl",
  "glib",
  "gtk4",
+ "half",
  "heif-oxide",
  "image",
  "kamadak-exif",

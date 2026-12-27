@@ -457,6 +457,13 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                         || crate::edit::original_view::always_develops(&worker_key.pixels.edit_recipe),
                     worker_key.target_width,
                     worker_key.target_height,
+                    // A neighbour must not push out the frame of the photo
+                    // on screen, which Edit starts from.
+                    if request_for_worker.foreground.load(Ordering::Acquire) {
+                        crate::develop::DevelopIntent::Foreground
+                    } else {
+                        crate::develop::DevelopIntent::Background
+                    },
                     &cancelled,
                 )
             });
@@ -609,7 +616,12 @@ thread_local! {
     // `ViewerPane`.
     static PREFETCH_SOURCE: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
     static PREFETCH_CANCEL: RefCell<Vec<Arc<ViewerRequestLease>>> = const { RefCell::new(Vec::new()) };
+    // The RAW being developed ahead, and the flag that stops it.
+    static DEVELOP_AHEAD: RefCell<Option<(String, Arc<AtomicBool>)>> = const { RefCell::new(None) };
 }
+
+/// How long the user rests on a RAW before it is developed ahead.
+const DEVELOP_AHEAD_REST: Duration = Duration::from_millis(500);
 
 /// Cancel the pending prefetch timer and any in-flight prefetch decode.
 /// Called on every navigation (so a stale prefetch never competes with the
@@ -660,6 +672,7 @@ impl ViewerPane {
     /// the next navigation or when the viewer closes.
     fn prefetch_neighbours(&self, direction: i32) {
         cancel_lightbox_prefetch();
+        self.develop_ahead();
         if !self.root.is_visible() {
             return;
         }
@@ -703,6 +716,75 @@ impl ViewerPane {
         });
         PREFETCH_SOURCE.with(|slot| {
             slot.borrow_mut().replace(source);
+        });
+    }
+}
+
+impl ViewerPane {
+    /// Develop the RAW the user rests on, which Fit shows from its camera
+    /// JPEG: Edit and 1:1 then start from a finished frame instead of waiting
+    /// a second or two for it. Pressed earlier, they share the develop in
+    /// progress (`develop::cache`). Moving to another photo or closing the
+    /// viewer stops it. Local files only: a network one is read whole.
+    fn develop_ahead(&self) {
+        let photo = self.current_photo().filter(|photo| {
+            self.develops_ahead.get()
+                && self.root.is_visible()
+                && photo.original_readable()
+                && !photo.corrupt()
+        });
+        let settings = photo.as_ref().and_then(|photo| {
+            let path = photo.path();
+            let raw = crate::image_format::uses(&path, crate::image_format::DecoderKind::Raw);
+            (raw && !path.contains("://"))
+                .then(|| crate::edit::EditRecipe::decode_for_photo(&photo.edit_recipe(), true))
+                .and_then(|recipe| recipe.scene2_settings(true))
+                .map(|settings| (path, settings))
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let started = DEVELOP_AHEAD.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let wanted = settings.as_ref().map(|(path, _)| path);
+            if wanted.is_some() && slot.as_ref().map(|(path, _)| path) == wanted {
+                return false;
+            }
+            let next = wanted.map(|path| (path.clone(), stop.clone()));
+            if let Some((_, previous)) = std::mem::replace(&mut *slot, next) {
+                previous.store(true, Ordering::Relaxed);
+            }
+            true
+        });
+        let Some((path, settings)) = settings.filter(|_| started) else {
+            return;
+        };
+        glib::timeout_add_local(DEVELOP_AHEAD_REST, move || {
+            if stop.load(Ordering::Relaxed) {
+                return glib::ControlFlow::Break;
+            }
+            if viewer_foreground_pending() {
+                return glib::ControlFlow::Continue;
+            }
+            let (path, stop) = (path.clone(), stop.clone());
+            std::thread::spawn(move || {
+                // One at a time: a stopped develop first finishes its stage.
+                static ONE: Mutex<()> = Mutex::new(());
+                let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+                let stopped =
+                    || stop.load(Ordering::Relaxed) || !crate::full_resolution::active();
+                if stopped() {
+                    return;
+                }
+                let begun = std::time::Instant::now();
+                let result =
+                    crate::develop::camera_image_for(std::path::Path::new(&path), &settings, &stopped);
+                viewer_trace(format!(
+                    "develop_ahead ok={} elapsed_ms={} uri={}",
+                    result.is_ok(),
+                    begun.elapsed().as_millis(),
+                    viewer_trace_uri(&path),
+                ));
+            });
+            glib::ControlFlow::Break
         });
     }
 }

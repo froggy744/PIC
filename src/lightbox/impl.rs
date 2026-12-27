@@ -586,6 +586,7 @@ impl Lightbox {
         self.embedded_close.replace(Some(Rc::new(handler)));
         // Two linked photos side by side need no navigator.
         self.pane.navigator.set_enabled(false);
+        self.pane.develops_ahead.set(false);
     }
 
     /// Called once per [`Lightbox::open`] (without a shared-element source),

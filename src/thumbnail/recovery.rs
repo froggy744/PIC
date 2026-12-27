@@ -2,13 +2,14 @@ type RecoveryItem = (String, Option<i64>, Option<i64>);
 
 #[cfg(test)]
 pub fn recovery_items(items: Vec<RecoveryItem>) -> (Vec<RecoveryItem>, usize) {
-    recovery_items_cancellable(items, || false)
+    recovery_items_cancellable(items, || false, crate::source::file_available)
 }
 
 pub fn recovery_items_cancellable(
     items: Vec<RecoveryItem>, cancelled: impl FnMut() -> bool,
+    available: impl FnMut(&str) -> bool,
 ) -> (Vec<RecoveryItem>, usize) {
-    recovery_items_with_probe(items, cancelled, crate::source::file_available)
+    recovery_items_with_probe(items, cancelled, available)
 }
 
 fn recovery_items_with_probe(

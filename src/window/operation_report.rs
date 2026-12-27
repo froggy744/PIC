@@ -317,7 +317,6 @@ impl View {
                         report_time(header.started_at),
                         header
                             .finished_at
-                            .filter(|end| *end != header.started_at)
                             .map(report_time)
                             .unwrap_or_else(|| "In progress".into()),
                         super::format_count(header.completed.max(0) as usize),
@@ -598,7 +597,7 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("pic-report-window-{}.db", std::process::id()));
         let db = crate::db::open(&path).unwrap();
-        db.execute("INSERT INTO operation_reports(id,kind,name,started_at,finished_at,summary,completed,failed) VALUES(1,'import','Import',100,101,'done',1,1)", []).unwrap();
+        db.execute("INSERT INTO operation_reports(id,kind,name,started_at,finished_at,summary,completed,failed) VALUES(1,'import','Import',100,100,'done',1,1)", []).unwrap();
         db.execute("INSERT INTO operation_report_files(report_id,path,outcome,reason) VALUES(1,'/photos/a.jpg','imported','')", []).unwrap();
         db.execute("INSERT INTO operation_report_files(report_id,path,outcome,reason) VALUES(1,'/photos/b.jpg','failed','bad data')", []).unwrap();
         let anchor = gtk::Window::new();
@@ -648,6 +647,8 @@ mod tests {
             }
             if labels.iter().any(|text| text.contains("bad data")) {
                 assert!(labels.iter().any(|text| text.contains("a.jpg")));
+                // It began and ended within one second.
+                assert!(!labels.iter().any(|text| text.contains("In progress")));
                 let mut widgets = vec![window.clone().upcast::<gtk::Widget>()];
                 while let Some(widget) = widgets.pop() {
                     if let Ok(status) = widget.clone().downcast::<gtk::DropDown>() {

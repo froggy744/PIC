@@ -185,6 +185,8 @@ pub(super) struct ScanView {
     /// Thumbnails made while the scan still indexed: they join the count
     /// once the total is known.
     early_thumbnails: usize,
+    /// Photos the thumbnail pass left out because their file is gone.
+    gone_photos: usize,
     network_scan: bool,
     failure_message_shown: bool,
     last_progress_update: Instant,
@@ -208,6 +210,7 @@ impl ScanView {
             scan_count: 0,
             thumbnail_total: 0,
             early_thumbnails: 0,
+            gone_photos: 0,
             network_scan: false,
             failure_message_shown: false,
             last_progress_update: now,
@@ -273,6 +276,7 @@ impl ScanView {
             self.scan_count = 0;
             self.thumbnail_total = 0;
             self.early_thumbnails = 0;
+            self.gone_photos = 0;
             self.failure_message_shown = false;
             self.pending_sidebar_counts = None;
             self.photos_since_sidebar_update = 0;
@@ -456,8 +460,9 @@ impl ScanView {
                 }
                 effects.push(ScanEffect::StatusVisible(true));
             }
-            ScanEvent::ThumbnailsDeferred { total } => {
-                effects.push(ScanEffect::RecoveryDeferred(*total > 0));
+            ScanEvent::ThumbnailsDeferred { offline, gone } => {
+                self.gone_photos = *gone;
+                effects.push(ScanEffect::RecoveryDeferred(*offline > 0));
             }
             ScanEvent::AllThumbnailsMade => effects.push(ScanEffect::AllThumbnailsMade),
             ScanEvent::ThumbnailsStarted { total } => {
@@ -717,6 +722,7 @@ impl ScanView {
                     total_imported,
                     total_failed,
                     facts.recovery_deferred(),
+                    self.gone_photos,
                 );
                 self.next_import(message, facts, effects);
             } else {
@@ -778,6 +784,7 @@ impl ScanView {
             total_imported,
             total_failed,
             facts.recovery_deferred(),
+            self.gone_photos,
         );
         // A folder refresh skips the availability pass, which is the normal
         // owner of folder-row counts, so redraw the rows from the catalogue
@@ -936,6 +943,7 @@ fn completion_message(
     imported: usize,
     failed: usize,
     recovery_deferred: bool,
+    gone_photos: usize,
 ) -> String {
     match kind {
         Some(ScanJobKind::Import) if thumbnail_total > 0 && failed == 0 => {
@@ -957,6 +965,11 @@ fn completion_message(
         }
         Some(ScanJobKind::FolderRefresh) => {
             format!("Folder refresh complete · {imported} updated · {failed} failed")
+        }
+        Some(ScanJobKind::Maintenance) if failed == 0 && gone_photos > 0 => {
+            let photos = if gone_photos == 1 { "photo" } else { "photos" };
+            let offline = if recovery_deferred { " · waiting for offline sources" } else { "" };
+            format!("Thumbnails made · {} {photos} not found{offline}", format_count(gone_photos))
         }
         Some(ScanJobKind::Maintenance) if failed == 0 && recovery_deferred => {
             "Available thumbnails recovered · waiting for offline sources".to_owned()
@@ -2174,6 +2187,26 @@ mod tests {
             finish(Maintenance, 10, 0, 4, false),
             "Thumbnail recovery complete · 4 failed"
         );
+    }
+
+    #[test]
+    fn photos_whose_file_is_gone_are_not_called_offline() {
+        let message = |gone, offline| {
+            completion_message(Some(ScanJobKind::Maintenance), 75, 0, 0, offline, gone)
+        };
+        assert_eq!(message(2, false), "Thumbnails made · 2 photos not found");
+        assert_eq!(message(1, false), "Thumbnails made · 1 photo not found");
+        assert_eq!(
+            message(2, true),
+            "Thumbnails made · 2 photos not found · waiting for offline sources"
+        );
+
+        let folder = std::env::temp_dir();
+        let gone = |path: std::path::PathBuf| crate::window::file_is_gone(&path.to_string_lossy());
+        assert!(gone(folder.join("pic-no-such-photo.jpg")));
+        assert!(!gone(folder.clone()), "still there");
+        assert!(!gone(folder.join("pic-no-such-drive/photo.jpg")), "its folder is away too: a drive");
+        assert!(!crate::window::file_is_gone("nfs://nas/photo.jpg"));
     }
 
     #[test]

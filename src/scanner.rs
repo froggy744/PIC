@@ -70,7 +70,10 @@ pub enum ScanEvent {
         total: usize,
     },
     ThumbnailsDeferred {
-        total: usize,
+        /// Photos whose drive is offline.
+        offline: usize,
+        /// Photos whose file is gone from a drive that is there.
+        gone: usize,
     },
     ThumbnailCreated {
         path: PathBuf,

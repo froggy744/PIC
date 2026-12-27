@@ -97,6 +97,13 @@ fn remember_thumbnails_unfinished(connection: &Connection, unfinished: bool) {
     }
 }
 
+/// Whether a local photo's file is gone while its folder is still there, so
+/// that no drive needs to come back for it.
+fn file_is_gone(path: &str) -> bool {
+    let path = std::path::Path::new(path);
+    path.is_absolute() && !path.exists() && path.parent().is_some_and(|folder| folder.is_dir())
+}
+
 /// Whether the imported root holding `path` is known to be offline.
 fn root_is_offline(roots: &[String], path: &str) -> bool {
     roots
@@ -143,6 +150,7 @@ fn spawn_thumbnail_recovery(
             });
         };
         let item_count = photos.len();
+        let mut gone = 0usize;
         let (mut ready, mut offline) = match &scope {
             RecoveryScope::Missing => crate::thumbnail::recovery_items_cancellable(
                 photos
@@ -150,6 +158,11 @@ fn spawn_thumbnail_recovery(
                     .map(|photo| (photo.path, photo.mtime, photo.size_bytes))
                     .collect(),
                 || control.is_cancelled(),
+                |path| {
+                    let available = crate::source::file_available(path);
+                    gone += usize::from(!available && file_is_gone(path));
+                    available
+                },
             ),
             RecoveryScope::All(roots, _) => crate::thumbnail::all_missing_items(
                 photos
@@ -165,6 +178,8 @@ fn spawn_thumbnail_recovery(
                 |path| root_is_offline(roots, path),
             ),
         };
+        // Counted as unavailable too, up to here.
+        offline -= gone;
         crate::startup_trace::mark("thumbnail_recovery_index_complete", Some(recovery_started));
         if std::env::var_os("PIC_STARTUP_TRACE").is_some() {
             eprintln!(
@@ -235,6 +250,10 @@ fn spawn_thumbnail_recovery(
                     // The drive can disappear during an active thumbnail pass.
                     let known_offline =
                         matches!(&scope, RecoveryScope::All(roots, _) if root_is_offline(roots, path));
+                    if !known_offline && file_is_gone(path) {
+                        gone += 1;
+                        continue;
+                    }
                     if known_offline || !crate::source::file_available(path) {
                         offline += 1;
                         continue;
@@ -255,7 +274,7 @@ fn spawn_thumbnail_recovery(
                 control.is_cancelled(),
             );
         }
-        send(scanner::ScanEvent::ThumbnailsDeferred { total: offline });
+        send(scanner::ScanEvent::ThumbnailsDeferred { offline, gone });
         if let (RecoveryScope::All(_, library), false) = (&scope, disk_full || control.is_cancelled()) {
             if let Ok(connection) = db::open_existing(library) {
                 remember_thumbnails_unfinished(&connection, false);

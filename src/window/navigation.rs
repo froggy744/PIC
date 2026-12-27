@@ -754,21 +754,6 @@ mod grid_wheel_fraction_tests {
     }
 }
 
-/// Repeat `attempt` for something GTK must lay out first. A normal timer
-/// outranks layout and drawing, so an attempt slower than `interval` (a photo
-/// deep in a large library) would run back to back and wait forever for the
-/// layout it holds up. Below their priority, each attempt lets them run first.
-fn retry_after_layout(
-    interval: Duration,
-    attempt: impl FnMut() -> glib::ControlFlow + 'static,
-) -> glib::SourceId {
-    glib::timeout_add_local_full(interval, glib::Priority::DEFAULT_IDLE, attempt)
-}
-
-fn open_in_folder_should_stop(building: bool, revealed: bool, attempt: u32) -> bool {
-    (!building && revealed) || attempt >= 800
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FolderDestinationPlan {
     Normal,
@@ -850,61 +835,9 @@ mod open_in_folder_retry_tests {
     use crate::sidebar;
     use super::{
         can_reuse_folder_stream_for_destination, folder_destination_plan,
-        open_in_folder_should_stop, search_folder_focus_should_stop, sidebar_crossfade_target,
+        search_folder_focus_should_stop, sidebar_crossfade_target,
         FolderDestinationPlan,
     };
-
-    /// Searching, opening a photo and double-clicking back froze a library of
-    /// 174,600 photos: each attempt took longer than the timer's interval.
-    #[test]
-    fn slow_reveal_attempts_let_gtk_lay_out_in_between() {
-        use std::{cell::Cell, rc::Rc, time::Duration};
-        // glib's `*_add_local` functions attach to the default context.
-        let context = glib::MainContext::default();
-        let _owned = context.acquire().unwrap();
-        let laid_out = Rc::new(Cell::new(false));
-        let attempts = Rc::new(Cell::new(0));
-        let (seen, count) = (laid_out.clone(), attempts.clone());
-        super::retry_after_layout(Duration::from_millis(2), move || {
-            count.set(count.get() + 1);
-            if count.get() == 1 {
-                // GTK's layout and drawing sit just below HIGH_IDLE.
-                let seen = seen.clone();
-                glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
-                    seen.set(true);
-                    glib::ControlFlow::Break
-                });
-            }
-            std::thread::sleep(Duration::from_millis(5));
-            if seen.get() || count.get() == 20 {
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
-            }
-        });
-        let end = std::time::Instant::now() + Duration::from_secs(5);
-        while !laid_out.get() && std::time::Instant::now() < end {
-            context.iteration(false);
-        }
-        assert!(laid_out.get(), "the layout never ran");
-        assert_eq!(attempts.get(), 1, "attempts ran ahead of the layout");
-    }
-
-    #[test]
-    fn stops_immediately_after_photo_is_revealed() {
-        assert!(open_in_folder_should_stop(false, true, 1));
-    }
-
-    #[test]
-    fn keeps_retrying_while_stream_is_building_or_photo_is_not_revealed() {
-        assert!(!open_in_folder_should_stop(true, false, 1));
-        assert!(!open_in_folder_should_stop(false, false, 25));
-    }
-
-    #[test]
-    fn hard_limit_still_stops_missing_photo_retry_loop() {
-        assert!(open_in_folder_should_stop(false, false, 800));
-    }
 
     #[test]
     fn folder_destination_reuses_cached_full_stream_even_when_search_was_active() {

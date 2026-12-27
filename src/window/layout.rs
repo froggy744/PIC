@@ -268,22 +268,19 @@
                     let expected = REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
                     let gallery = Rc::downgrade(&gallery);
                     let resume = date_browser_resume_slot.clone();
-                    let attempts = Rc::new(Cell::new(0_u8));
-                    glib::timeout_add_local(Duration::from_millis(80), move || {
-                        let Some(gallery) = gallery.upgrade() else { return glib::ControlFlow::Break; };
+                    viewport_restore::retry(80, Limits::tries(80), move || {
+                        let Some(gallery) = gallery.upgrade() else { return Attempt::Drop("gallery_gone"); };
                         let applied = APPLIED_REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
                         let pending = PENDING_REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
                         if applied == expected && pending == 0 && !gallery.stream_building() {
                             if let Some(resume) = resume.borrow().as_ref() { resume(bucket, photo_id); }
-                            return glib::ControlFlow::Break;
+                            return Attempt::Placed;
                         }
-                        let count = attempts.get() + 1;
-                        attempts.set(count);
-                        if count >= 80 || (pending == 0 && applied != expected) {
-                            return glib::ControlFlow::Break;
+                        if pending == 0 && applied != expected {
+                            return Attempt::Drop("newer_refresh");
                         }
-                        glib::ControlFlow::Continue
-                    });
+                        Attempt::NotYet
+                    }, |_| {});
                 }
             }
             navigation_result
@@ -329,18 +326,14 @@
                 destination_click_with_target(sidebar::SidebarFilter::Folder(folder_id), true, false);
             let gallery = gallery.clone();
             let exact_target_for_timer = exact_target.clone();
+            let exact_target_for_clear = exact_target.clone();
             let reveal_for_timer = revealed_for_navigation.clone();
             let viewer_return = viewer_return.clone();
             let started = std::time::Instant::now();
-            let attempts = Rc::new(Cell::new(0u32));
-            let attempts_for_timer = attempts.clone();
-            retry_after_layout(Duration::from_millis(25), move || {
-                let attempt = attempts_for_timer.get() + 1;
-                attempts_for_timer.set(attempt);
+            let gallery_at_end = gallery.clone();
+            viewport_restore::retry(25, Limits::ONCE_BUILT, move || {
                 if exact_target_for_timer.get() != Some(photo_id) {
-                    viewer_return.borrow_mut().folder_reveal_finished();
-                    gallery.clear_pending_open_in_folder_photo(photo_id);
-                    return glib::ControlFlow::Break;
+                    return Attempt::Drop("other_target");
                 }
                 // A scan can queue a newer refresh after folder navigation
                 // starts. Its old model may stop building before the new
@@ -354,45 +347,45 @@
                             .load(std::sync::atomic::Ordering::Relaxed);
                         applied < generation || applied < latest
                     });
-                let revealed = if building {
-                    false
+                if building {
+                    Attempt::Building
+                } else if gallery.select_photo(photo_id) {
+                    Attempt::Placed
                 } else {
-                    gallery.select_photo(photo_id)
-                };
-
-                if open_in_folder_should_stop(building, revealed, attempt) {
-                    if revealed {
-                        reveal_for_timer.set(true);
-                        crate::nav_transition_trace!(
-                            "stage=exact_photo_reveal folder={folder_id} photo={photo_id} attempts={attempt} elapsed_ms={}",
-                            started.elapsed().as_millis(),
-                        );
-                    }
-                    gallery.clear_pending_open_in_folder_photo(photo_id);
-                    if viewer_return.borrow().close_waiting() && std::env::var_os("PICASA_TRACE").is_some() {
-                        eprintln!(
-                            "PIC_NAV search_close_ready folder={} photo={} revealed={} elapsed_ms={}",
-                            folder_id,
-                            photo_id,
-                            revealed,
-                            started.elapsed().as_millis()
-                        );
-                    }
-                    viewer_return.borrow_mut().folder_reveal_finished();
-                    // Keep the exact target around long enough for the sidebar's
-                    // own Tree-mode/ancestor expansion callbacks to settle.
-                    // Those callbacks may reorder Folder rows, but will reassert
-                    // this photo instead of jumping to the folder header.
-                    let exact_target_for_clear = exact_target_for_timer.clone();
-                    glib::timeout_add_local_once(Duration::from_millis(750), move || {
-                        if exact_target_for_clear.get() == Some(photo_id) {
-                            exact_target_for_clear.set(None);
-                        }
-                    });
-                    glib::ControlFlow::Break
-                } else {
-                    glib::ControlFlow::Continue
+                    Attempt::NotYet
                 }
+            }, move |stop| {
+                let revealed = stop == Stop::Placed;
+                if revealed {
+                    reveal_for_timer.set(true);
+                    crate::nav_transition_trace!(
+                        "stage=exact_photo_reveal folder={folder_id} photo={photo_id} elapsed_ms={}",
+                        started.elapsed().as_millis(),
+                    );
+                }
+                gallery_at_end.clear_pending_open_in_folder_photo(photo_id);
+                if viewer_return.borrow().close_waiting() && std::env::var_os("PICASA_TRACE").is_some() {
+                    eprintln!(
+                        "PIC_NAV search_close_ready folder={} photo={} revealed={} stop={stop:?} elapsed_ms={}",
+                        folder_id,
+                        photo_id,
+                        revealed,
+                        started.elapsed().as_millis()
+                    );
+                }
+                viewer_return.borrow_mut().folder_reveal_finished();
+                if matches!(stop, Stop::Dropped(_)) {
+                    return;
+                }
+                // Keep the exact target around long enough for the sidebar's
+                // own Tree-mode/ancestor expansion callbacks to settle.
+                // Those callbacks may reorder Folder rows, but will reassert
+                // this photo instead of jumping to the folder header.
+                glib::timeout_add_local_once(Duration::from_millis(750), move || {
+                    if exact_target_for_clear.get() == Some(photo_id) {
+                        exact_target_for_clear.set(None);
+                    }
+                });
             });
             if let Some(sidebar) = sidebar_selection.borrow().as_ref().cloned() {
                 // scroll_to_folder() already retries internally if Tree mode or

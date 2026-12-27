@@ -2308,13 +2308,6 @@ impl Gallery {
         mut attempt: impl FnMut(&Rc<Self>) -> Attempt + 'static,
         finished: impl FnOnce(Stop) + 'static,
     ) {
-        // 6 s once the list is built, which is generous; 30 s for a build
-        // that never completes.
-        const LIMITS: Limits = Limits {
-            tries: 240,
-            hold: 1,
-            building: 1200,
-        };
         let requests = &self.sectioned_folder.restores;
         let ticket = if background {
             requests.latest()
@@ -2325,7 +2318,7 @@ impl Gallery {
         self.sectioned_folder.restore_when_ready(
             Every::Millis(25),
             ticket,
-            LIMITS,
+            Limits::ONCE_BUILT,
             move |_, _| weak.upgrade().map_or(Attempt::Drop("gallery_gone"), |gallery| attempt(&gallery)),
             finished,
         );

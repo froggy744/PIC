@@ -11,7 +11,13 @@
 //! - it gives up after a set number of tries.
 //!
 //! [`Restore`] decides and is plain data; [`run`] is its GTK side. The caller
-//! says how to try, for its own surface.
+//! says how to try, for its own surface. [`retry`] is the same loop for a
+//! caller outside the gallery, which says itself when its request is out of
+//! date ([`Attempt::Drop`]); no user scroll ends it.
+//!
+//! Timed tries run after GTK's own layout and drawing. A normal timer outranks
+//! them: a try slower than its interval (a photo deep in a large library) then
+//! runs back to back, and waits forever for the layout it holds up.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -110,6 +116,14 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
+    /// For a try every 25 ms: 6 s once the photo list is built, which is
+    /// generous; 30 s for a build that never completes.
+    pub(crate) const ONCE_BUILT: Self = Self {
+        tries: 240,
+        hold: 1,
+        building: 1200,
+    };
+
     pub(crate) const fn tries(tries: u32) -> Self {
         Self {
             tries,
@@ -160,6 +174,11 @@ impl Restore {
         if let Some(last) = &mut self.last {
             last.scroll = now.scroll;
         }
+        self.count(attempt)
+    }
+
+    /// Count a try: `Some` ends the restore.
+    fn count(&mut self, attempt: Attempt) -> Option<Stop> {
         match attempt {
             Attempt::Drop(reason) => return Some(Stop::Dropped(reason)),
             Attempt::Building => {
@@ -202,7 +221,7 @@ pub(super) fn run(
     let requests = requests.clone();
     let mut restore = Restore::new(limits);
     let mut finished = Some(finished);
-    let mut step = move || {
+    let step = move || {
         let Some(before) = viewport() else {
             return glib::ControlFlow::Break;
         };
@@ -227,10 +246,37 @@ pub(super) fn run(
                 move |_, _| (step.borrow_mut())()
             });
         }
-        Every::Millis(millis) => {
-            glib::timeout_add_local(std::time::Duration::from_millis(millis), move || step());
-        }
+        Every::Millis(millis) => every_millis(millis, step),
     }
+}
+
+/// Try every `millis` until `attempt` says it is placed or dropped, or
+/// `limits` run out. `finished` is told how it ended.
+pub(crate) fn retry(
+    millis: u64,
+    limits: Limits,
+    mut attempt: impl FnMut() -> Attempt + 'static,
+    finished: impl FnOnce(Stop) + 'static,
+) {
+    let mut restore = Restore::new(limits);
+    let mut finished = Some(finished);
+    every_millis(millis, move || {
+        let Some(stop) = restore.count(attempt()) else {
+            return glib::ControlFlow::Continue;
+        };
+        if let Some(finished) = finished.take() {
+            finished(stop);
+        }
+        glib::ControlFlow::Break
+    });
+}
+
+fn every_millis(millis: u64, step: impl FnMut() -> glib::ControlFlow + 'static) {
+    glib::timeout_add_local_full(
+        std::time::Duration::from_millis(millis),
+        glib::Priority::DEFAULT_IDLE,
+        step,
+    );
 }
 
 #[cfg(test)]
@@ -294,6 +340,47 @@ mod tests {
         ] {
             assert_eq!(drive(limits, &attempts), expected, "{attempts:?}");
         }
+    }
+
+    /// Searching, opening a photo and double-clicking back froze a library of
+    /// 174,600 photos: each try took longer than the timer's interval.
+    #[test]
+    fn slow_tries_let_gtk_lay_out_in_between() {
+        use std::time::{Duration, Instant};
+        // glib's `*_add_local` functions attach to the default context.
+        let context = glib::MainContext::default();
+        let _owned = context.acquire().unwrap();
+        let laid_out = Rc::new(Cell::new(false));
+        let tries = Rc::new(Cell::new(0));
+        let stopped = Rc::new(Cell::new(None));
+        let (seen, count, stop) = (laid_out.clone(), tries.clone(), stopped.clone());
+        retry(
+            2,
+            Limits::tries(20),
+            move || {
+                count.set(count.get() + 1);
+                if count.get() == 1 {
+                    // GTK's layout and drawing sit just below HIGH_IDLE.
+                    let seen = seen.clone();
+                    glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+                        seen.set(true);
+                        glib::ControlFlow::Break
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                if seen.get() {
+                    Attempt::Placed
+                } else {
+                    Attempt::NotYet
+                }
+            },
+            move |how| stop.set(Some(how)),
+        );
+        let end = Instant::now() + Duration::from_secs(5);
+        while stopped.get().is_none() && Instant::now() < end {
+            context.iteration(false);
+        }
+        assert_eq!((stopped.get(), tries.get()), (Some(Stop::Placed), 2));
     }
 
     #[test]

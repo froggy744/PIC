@@ -23,7 +23,11 @@ use super::{
     FrontSurface, PhotoList, PhotoListRequest, PhotoSort,
 };
 use crate::db;
-use crate::grid::{self, folder_stream::StreamEvent};
+use crate::grid::{
+    self,
+    folder_stream::StreamEvent,
+    viewport_restore::{self, Attempt, Limits, Stop},
+};
 use crate::lightbox::Lightbox;
 use crate::sidebar::SidebarFilter;
 
@@ -194,32 +198,24 @@ impl Inner {
                 parts.group_mode.get(),
                 true,
             );
-            parts
-                .gallery
-                .folder_stream_event(StreamEvent::Reloaded);
+            parts.gallery.folder_stream_event(StreamEvent::Reloaded);
             show_photo_list_now(&parts.gallery, list);
         }
         if let SidebarFilter::Folder(row) = page {
             (parts.reveal_folder_row)(row);
         }
         let land_id = outcome.land_id;
-        let attempts = Cell::new(0_u32);
-        glib::timeout_add_local(std::time::Duration::from_millis(25), move || {
+        let inner = self.clone();
+        let attempt = move || {
             let parts = &self.parts;
             let current = self.may_navigate()
                 && parts.filter.get() == page
                 && self.database().as_ref() == Some(&database);
             if !current {
-                self.finish(false);
-                return glib::ControlFlow::Break;
+                return Attempt::Drop("not_current");
             }
             if parts.gallery.stream_building() {
-                attempts.set(attempts.get() + 1);
-                if attempts.get() < 1200 {
-                    return glib::ControlFlow::Continue;
-                }
-                self.finish(false);
-                return glib::ControlFlow::Break;
+                return Attempt::Building;
             }
             // The gallery's own objects; inside the Folder stream the
             // viewer's are the same photos.
@@ -230,13 +226,14 @@ impl Inner {
                 let index = objects.iter().position(|photo| photo.id() == land_id)?;
                 Some((objects, index))
             }) else {
-                self.finish(false);
-                return glib::ControlFlow::Break;
+                return Attempt::Drop("photo_not_listed");
             };
             parts.gallery.select_photo(land_id);
             parts.lightbox.open(objects, index);
-            self.finish(true);
-            glib::ControlFlow::Break
+            Attempt::Placed
+        };
+        viewport_restore::retry(25, Limits::ONCE_BUILT, attempt, move |stop| {
+            inner.finish(stop == Stop::Placed);
         });
     }
 

@@ -11,7 +11,7 @@ use rusqlite::Connection;
 use crate::albums_view;
 use crate::{db, grid, infobar::InfoBar, lightbox::Lightbox, scanner, sidebar};
 use crate::grid::folder_stream::StreamEvent;
-use crate::grid::viewport_restore::Attempt;
+use crate::grid::viewport_restore::{self, Attempt, Limits, Stop};
 
 mod brand_heading;
 mod key_dispatch;

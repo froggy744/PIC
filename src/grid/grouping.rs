@@ -245,9 +245,72 @@ impl Gallery {
     /// the already built PhotoObjects.
     fn keep_folder_stream(&self) {
         if self.group_mode.get() == GroupMode::Folder {
-            self.kept_folder_stream
-                .keep(&self.current_photos.borrow(), &self.group_ranges.borrow());
+            self.kept_folder_stream.keep(folder_stream_shown(
+                &self.current_photos,
+                &self.group_ranges,
+                &self.sectioned_folder,
+            ));
         }
+    }
+
+    pub(crate) fn folder_stream_epoch(&self) -> u64 {
+        self.kept_folder_stream.epoch()
+    }
+
+    /// Build the Folder stream before its first visit from `source`, photo
+    /// objects already loaded for another list, so it costs next to no memory.
+    /// `order` is every photo of the stream. Runs in idle batches; dropped
+    /// when `epoch` is over (the library changed or a stream was kept) or when
+    /// `source` lacks a photo.
+    pub(crate) fn prepare_folder_stream(
+        &self,
+        source: Vec<PhotoObject>,
+        order: Vec<i64>,
+        pair_folders: HashSet<i64>,
+        epoch: u64,
+    ) {
+        const BATCH: usize = 4_000;
+        let kept = self.kept_folder_stream.clone();
+        let mode = Rc::new(Cell::new(GroupMode::Folder));
+        let date = self.group_date.clone();
+        let photos = Rc::new(RefCell::new(Vec::with_capacity(order.len())));
+        let ranges = Rc::new(RefCell::new(Vec::new()));
+        let mut by_id = HashMap::with_capacity(source.len());
+        let mut indexed = 0;
+        let mut pair_folders = Some(pair_folders);
+        let started = Instant::now();
+        glib::idle_add_local(move || {
+            if kept.epoch() != epoch {
+                return glib::ControlFlow::Break;
+            }
+            if indexed < source.len() {
+                let end = (indexed + BATCH).min(source.len());
+                by_id.extend(source[indexed..end].iter().map(|photo| (photo.id_direct(), photo.clone())));
+                indexed = end;
+                return glib::ControlFlow::Continue;
+            }
+            let start = photos.borrow().len();
+            let end = (start + BATCH).min(order.len());
+            for id in &order[start..end] {
+                let Some(photo) = by_id.remove(id) else {
+                    return glib::ControlFlow::Break;
+                };
+                photos.borrow_mut().push(photo);
+            }
+            append_group_ranges_for(&photos, &mode, &date, &ranges, start);
+            if end < order.len() {
+                return glib::ControlFlow::Continue;
+            }
+            if std::env::var_os("PICASA_TRACE").is_some() {
+                eprintln!("PIC_NAV folder_stream_prepared photos={end} elapsed_ms={}", started.elapsed().as_millis());
+            }
+            kept.keep(Kept {
+                photos: photos.take(),
+                ranges: ranges.take(),
+                pair_folders: pair_folders.take().unwrap_or_default(),
+            });
+            glib::ControlFlow::Break
+        });
     }
 
     /// Tell the kept Folder stream what happened; it decides whether it can
@@ -269,9 +332,10 @@ impl Gallery {
     /// Show the kept Folder stream again. `selection` reads the photos
     /// through `store`, so both are replaced together.
     fn show_kept_folder_stream(&self) -> bool {
-        let Some((photos, ranges)) = self.kept_folder_stream.stream() else {
+        let Some(Kept { photos, ranges, pair_folders }) = self.kept_folder_stream.stream() else {
             return false;
         };
+        self.sectioned_folder.raw_jpeg_pair_folders.replace(pair_folders);
         self.current_photos.replace(photos.clone());
         self.group_ranges.replace(ranges);
         self.store.splice(0, self.store.n_items(), &photos);
@@ -327,6 +391,19 @@ impl Gallery {
         ));
     }
 }
+/// The Folder stream the gallery shows now, to keep.
+fn folder_stream_shown(
+    current_photos: &RefCell<Vec<PhotoObject>>,
+    group_ranges: &RefCell<Vec<GroupRange>>,
+    sectioned_folder: &SectionedFolderView,
+) -> Kept {
+    Kept {
+        photos: current_photos.borrow().clone(),
+        ranges: group_ranges.borrow().clone(),
+        pair_folders: sectioned_folder.raw_jpeg_pair_folders.borrow().clone(),
+    }
+}
+
 fn append_group_ranges_for(
     current_photos: &Rc<RefCell<Vec<PhotoObject>>>,
     group_mode: &Rc<Cell<GroupMode>>,

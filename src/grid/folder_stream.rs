@@ -5,7 +5,7 @@
 //! Callers say what happened ([`StreamEvent`]); the one rule for keeping,
 //! updating or dropping the stream is here.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 use super::GroupRange;
@@ -34,38 +34,49 @@ pub(crate) enum StreamEvent<'a> {
     },
 }
 
-struct Kept {
-    photos: Vec<PhotoObject>,
-    ranges: Vec<GroupRange>,
+#[derive(Clone)]
+pub(super) struct Kept {
+    pub photos: Vec<PhotoObject>,
+    pub ranges: Vec<GroupRange>,
+    /// Folders whose headers offer the RAW+JPEG toggle.
+    pub pair_folders: HashSet<i64>,
 }
 
 #[derive(Default)]
-pub(super) struct KeptFolderStream(RefCell<Option<Kept>>);
+pub(super) struct KeptFolderStream {
+    kept: RefCell<Option<Kept>>,
+    epoch: Cell<u64>,
+}
 
 impl KeptFolderStream {
     /// Remember the stream just built.
-    pub(super) fn keep(&self, photos: &[PhotoObject], ranges: &[GroupRange]) {
-        self.0.replace(Some(Kept {
-            photos: photos.to_vec(),
-            ranges: ranges.to_vec(),
-        }));
+    pub(super) fn keep(&self, stream: Kept) {
+        self.set(Some(stream));
+    }
+
+    fn set(&self, stream: Option<Kept>) {
+        self.epoch.set(self.epoch.get().wrapping_add(1));
+        self.kept.replace(stream);
     }
 
     pub(super) fn is_kept(&self) -> bool {
-        self.0.borrow().is_some()
+        self.kept.borrow().is_some()
+    }
+
+    /// Changes whenever a stream is kept or one could no longer be right: a
+    /// stream prepared since an older epoch must not be kept.
+    pub(super) fn epoch(&self) -> u64 {
+        self.epoch.get()
     }
 
     /// The photos and folder sections to show again.
-    pub(super) fn stream(&self) -> Option<(Vec<PhotoObject>, Vec<GroupRange>)> {
-        self.0
-            .borrow()
-            .as_ref()
-            .map(|kept| (kept.photos.clone(), kept.ranges.clone()))
+    pub(super) fn stream(&self) -> Option<Kept> {
+        self.kept.borrow().clone()
     }
 
     /// The kept photos `wanted` picks; none when nothing is kept.
     pub(super) fn photos_where(&self, wanted: impl Fn(&PhotoObject) -> bool) -> Vec<PhotoObject> {
-        self.0.borrow().as_ref().map_or_else(Vec::new, |kept| {
+        self.kept.borrow().as_ref().map_or_else(Vec::new, |kept| {
             kept.photos
                 .iter()
                 .filter(|photo| wanted(photo))
@@ -86,7 +97,7 @@ impl KeptFolderStream {
             }
         };
         if !keep {
-            self.0.replace(None);
+            self.set(None);
         }
     }
 
@@ -115,6 +126,14 @@ mod tests {
         photo
     }
 
+    fn stream_of(photos: &[PhotoObject]) -> Kept {
+        Kept {
+            photos: photos.to_vec(),
+            ranges: Vec::new(),
+            pair_folders: HashSet::new(),
+        }
+    }
+
     #[test]
     fn what_happened_decides_whether_the_stream_is_kept_updated_or_dropped() {
         let many = (2..=UPDATE_LIMIT as i64 + 2).collect::<Vec<_>>();
@@ -133,7 +152,7 @@ mod tests {
         for (index, (ids, moved, shown, kept, rating)) in cases.into_iter().enumerate() {
             let objects = [photo(1, 0), photo(2, 0)].map(|photo| PhotoObject::from_photo(&photo));
             let stream = KeptFolderStream::default();
-            stream.keep(&objects, &[]);
+            stream.keep(stream_of(&objects));
             stream.after(
                 &StreamEvent::PhotosChanged {
                     ids: &ids.iter().copied().collect(),
@@ -147,10 +166,11 @@ mod tests {
         }
 
         let stream = KeptFolderStream::default();
-        stream.keep(&[], &[]);
+        stream.keep(stream_of(&[]));
+        let epoch = stream.epoch();
         stream.after(&StreamEvent::Browsed, false);
-        assert!(stream.is_kept());
+        assert!(stream.is_kept() && stream.epoch() == epoch);
         stream.after(&StreamEvent::Reloaded, true);
-        assert!(!stream.is_kept());
+        assert!(!stream.is_kept() && stream.epoch() != epoch);
     }
 }

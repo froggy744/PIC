@@ -275,6 +275,7 @@ fn refresh_grid_inner(
     } else {
         ResultHeading::Off
     });
+    let all_photos = filter == sidebar::SidebarFilter::All && search.is_empty();
     let (sender, receiver) = std::sync::mpsc::channel();
     let database = db::connection_path(&connection.borrow()).ok();
 
@@ -300,6 +301,7 @@ fn refresh_grid_inner(
     });
 
     let gallery = gallery.clone();
+    let connection = connection.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(25), move || {
         match receiver.try_recv() {
             Ok(Some(list)) => {
@@ -324,6 +326,9 @@ fn refresh_grid_inner(
                     }));
                     if from_top {
                         gallery.show_from_top();
+                    }
+                    if all_photos {
+                        prepare_folder_stream(&connection, sort, &gallery);
                     }
                     APPLIED_REFRESH_GENERATION.store(
                         generation,
@@ -501,6 +506,52 @@ fn browse_destination(filter: sidebar::SidebarFilter, search: &str) -> db::Desti
 /// What the window browses now: `filter` and `search` under the saved
 /// metadata filters and the session's toolbar rating. Take it on the GTK
 /// thread and hand the value to workers.
+/// All Photos is being shown: once it is complete, put the same photos in
+/// folder order too, so the first folder opened (or the first return from a
+/// search result) needs no load. A small library loads at once anyway, and a
+/// narrowed one is refreshed too often to be worth it.
+fn prepare_folder_stream(
+    connection: &Rc<RefCell<Connection>>,
+    sort: PhotoSort,
+    gallery: &Rc<grid::Gallery>,
+) {
+    const SMALL_LIBRARY: usize = 1_000;
+    let generation = REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
+    let (waiting, gallery, connection) = (gallery.clone(), gallery.clone(), connection.clone());
+    viewport_restore::retry(100, Limits::ONCE_BUILT, move || {
+        if REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed) != generation {
+            Attempt::Drop("newer_refresh")
+        } else if waiting.stream_building() {
+            Attempt::Building
+        } else {
+            Attempt::Placed
+        }
+    }, move |stop| {
+        let source = gallery.photo_objects();
+        if stop != Stop::Placed || source.len() <= SMALL_LIBRARY || gallery.folder_stream_kept() {
+            return;
+        }
+        // Every folder is in the stream, so any folder asks for all of it.
+        let request = PhotoListRequest::for_view(
+            &connection.borrow(), sidebar::SidebarFilter::Folder(0), "", sort);
+        let database = db::connection_path(&connection.borrow()).ok();
+        let Some(database) = database.filter(|_| !request.scope.is_narrowed()) else {
+            return;
+        };
+        let epoch = gallery.folder_stream_epoch();
+        glib::MainContext::default().spawn_local(async move {
+            let list = gio::spawn_blocking(move || {
+                let list = photo_list(&db::open_existing(&database).ok()?, &request)?;
+                let order = list.photos.iter().map(|photo| photo.id).collect::<Vec<_>>();
+                Some((order, list.pair_folders))
+            });
+            if let Ok(Some((order, pair_folders))) = list.await {
+                gallery.prepare_folder_stream(source, order, pair_folders, epoch);
+            }
+        });
+    });
+}
+
 fn browse_scope(
     connection: &Connection,
     filter: sidebar::SidebarFilter,
@@ -1613,6 +1664,60 @@ mod photo_action_tests {
         gallery.set_grouping(grid::GroupMode::Folder, grid::GroupDate::Taken);
         gallery.replace(&photos);
         assert_eq!(gallery.photo_objects().iter().map(|p| p.id()).collect::<Vec<_>>(), [1]);
+    }
+
+    /// Starting in All Photos, searching and going back to a result's folder
+    /// loaded a library of 172,494 photos again (2.2 s).
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn all_photos_prepares_the_folder_view_it_has_not_shown_yet() {
+        use super::*;
+        gtk::init().unwrap();
+        let directory = std::env::temp_dir().join(format!("pic-prepared-stream-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("library.db");
+        let connection = Connection::open(&path).unwrap();
+        connection.execute_batch(db::SCHEMA).unwrap();
+        connection.execute_batch(
+            "INSERT INTO folders(id,path,name) VALUES (1,'/p/a','a'),(2,'/p/b','b');
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1500)
+             INSERT INTO photos(id,path,folder_id)
+                SELECT i, '/p/'||CASE i%2 WHEN 0 THEN 'a' ELSE 'b' END||'/'||i||'.jpg', 1+i%2 FROM n;",
+        ).unwrap();
+        let sort = PhotoSort { field: SortField::Name, direction: SortDirection::Ascending };
+        let expected = photo_list(&connection, &PhotoListRequest::for_view(
+            &connection, sidebar::SidebarFilter::Folder(1), "", sort)).unwrap();
+        let connection = Rc::new(RefCell::new(connection));
+        let gallery = Rc::new(grid::Gallery::new(&[], 180, |_| {}, |_, _, _| {},
+            |_, _, _, _| {}, |_, _| {}, |_| {}));
+        let run_until = |done: &dyn Fn() -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !done() && std::time::Instant::now() < end {
+                glib::MainContext::default().iteration(false);
+            }
+            done()
+        };
+        refresh_grid(&connection, sidebar::SidebarFilter::All, "", sort, &gallery);
+        assert!(run_until(&|| gallery.folder_stream_kept()));
+        let loaded = gallery.photo_objects();
+
+        gallery.set_grouping(grid::GroupMode::Folder, grid::GroupDate::Taken);
+        let shown = gallery.photo_objects();
+        assert_eq!(
+            shown.iter().map(|photo| photo.id()).collect::<Vec<_>>(),
+            expected.photos.iter().map(|photo| photo.id).collect::<Vec<_>>(),
+        );
+        // The same objects, not a second copy of the library.
+        assert!(shown.iter().all(|photo| photo.id() != 7 || loaded.contains(photo)));
+
+        // A change while it is prepared ends it.
+        gallery.set_grouping(grid::GroupMode::None, grid::GroupDate::Taken);
+        let epoch = gallery.folder_stream_epoch();
+        gallery.folder_stream_event(StreamEvent::Reloaded);
+        gallery.prepare_folder_stream(loaded, vec![1], Default::default(), epoch);
+        while glib::MainContext::default().iteration(false) {}
+        assert!(!gallery.folder_stream_kept());
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

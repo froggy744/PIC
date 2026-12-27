@@ -4805,6 +4805,9 @@ fn start_photo_export_single(
         Rc::new(move || REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed) == startup_generation),
         restore_startup_view,
     );
+    if initial_filter == sidebar::SidebarFilter::All {
+        prepare_folder_stream(&connection, sort.get(), &gallery);
+    }
 
     // Responsive sidebar transition.
     //
@@ -5490,6 +5493,9 @@ fn start_photo_export_single(
             }
             apply_gallery_grouping(&gallery, new_filter, new_sort, new_group, true);
             show_photo_list_now(&gallery, list);
+            if new_filter == sidebar::SidebarFilter::All {
+                prepare_folder_stream(&connection, new_sort, &gallery);
+            }
             if let Some(sidebar) = sidebar_slot.borrow().as_ref() {
                 sidebar::refresh(sidebar, &folders, counts, on_unavailable.clone());
                 sidebar::set_library_name(sidebar, Some(&library.name));

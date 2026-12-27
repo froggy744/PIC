@@ -13,7 +13,7 @@ use gtk4 as gtk;
 
 use crate::db::{Folder, Photo};
 use crate::photo_object::PhotoObject;
-use folder_stream::{KeptFolderStream, StreamEvent};
+use folder_stream::{Kept, KeptFolderStream, StreamEvent};
 use surface_layout::{
     section_index_for_photo, vertical_navigation_target, visible_section_span, GridLayout, Place,
     SurfaceLayout,

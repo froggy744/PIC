@@ -1803,7 +1803,7 @@ impl Gallery {
                             &group_date,
                             &group_ranges,
                         );
-                        kept_folder_stream.keep(&current_photos.borrow(), &group_ranges.borrow());
+                        kept_folder_stream.keep(folder_stream_shown(&current_photos, &group_ranges, &sectioned_folder));
                         sectioned_folder.refresh_model();
                     }
                     if std::env::var_os("PICASA_TRACE").is_some() {
@@ -1886,7 +1886,7 @@ impl Gallery {
 
             if end >= photos.len() {
                 if group_mode.get() == GroupMode::Folder {
-                    kept_folder_stream.keep(&current_photos.borrow(), &group_ranges.borrow());
+                    kept_folder_stream.keep(folder_stream_shown(&current_photos, &group_ranges, &sectioned_folder));
                 }
                 // Every grouping shows its headings on the sectioned surface.
                 group_header.set_visible(false);

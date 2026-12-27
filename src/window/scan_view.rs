@@ -180,6 +180,9 @@ pub(super) struct ScanView {
     displayed_generation: Option<u64>,
     scan_count: usize,
     thumbnail_total: usize,
+    /// Thumbnails made while the scan still indexed: they join the count
+    /// once the total is known.
+    early_thumbnails: usize,
     network_scan: bool,
     failure_message_shown: bool,
     last_progress_update: Instant,
@@ -202,6 +205,7 @@ impl ScanView {
             displayed_generation: None,
             scan_count: 0,
             thumbnail_total: 0,
+            early_thumbnails: 0,
             network_scan: false,
             failure_message_shown: false,
             last_progress_update: now,
@@ -266,6 +270,7 @@ impl ScanView {
             admission.effects.push(ScanEffect::ShowProgress);
             self.scan_count = 0;
             self.thumbnail_total = 0;
+            self.early_thumbnails = 0;
             self.failure_message_shown = false;
             self.pending_sidebar_counts = None;
             self.photos_since_sidebar_update = 0;
@@ -287,6 +292,7 @@ impl ScanView {
             ScanEvent::Started { root } => {
                 self.scan_count = 0;
                 self.thumbnail_total = 0;
+                self.early_thumbnails = 0;
                 self.network_scan = root
                     .to_str()
                     .is_some_and(|path| path.starts_with("nfs://") || path.starts_with("smb://"));
@@ -455,7 +461,7 @@ impl ScanView {
                 effects.push(ScanEffect::Trace(ScanTrace::ThumbnailsStarted {
                     total: *total,
                 }));
-                self.scan_count = 0;
+                self.scan_count = std::mem::take(&mut self.early_thumbnails).min(*total);
                 self.thumbnail_total = *total;
                 // Previews have no scan of their own: an earlier network
                 // scan must not keep their count hidden.
@@ -463,14 +469,22 @@ impl ScanView {
                     self.network_scan = false;
                 }
                 effects.extend([
-                    ScanEffect::Status(format!("Creating thumbnails 0 / {total}")),
+                    ScanEffect::Status(format!(
+                        "Creating thumbnails {} / {total}",
+                        self.scan_count
+                    )),
                     ScanEffect::Spinning(true),
                     ScanEffect::StatusVisible(true),
                     ScanEffect::StopButton(true),
                 ]);
             }
             ScanEvent::ThumbnailCreated { path } => {
-                self.scan_count += 1;
+                let early = !self.network_scan && self.thumbnail_total == 0;
+                if early {
+                    self.early_thumbnails += 1;
+                } else {
+                    self.scan_count += 1;
+                }
                 effects.push(ScanEffect::Trace(ScanTrace::ThumbnailReceived(
                     path.clone(),
                 )));
@@ -479,6 +493,7 @@ impl ScanView {
                 // the background presentation loader when they bind later.
                 self.mark_thumbnail_dirty(path.clone());
                 if !self.network_scan
+                    && !early
                     && now.duration_since(self.last_progress_update) >= PROGRESS_INTERVAL
                 {
                     effects.extend([
@@ -1682,6 +1697,42 @@ mod tests {
         }
         assert_eq!(refreshed.len(), 301);
         assert_eq!(refreshed.last(), Some(&PathBuf::from("/visible.jpg")));
+    }
+
+    #[test]
+    fn thumbnails_made_while_indexing_join_the_count_once_the_total_is_known() {
+        let now = Instant::now();
+        let later = |seconds| now + Duration::from_secs(seconds);
+        let facts = Facts::default();
+        let mut view = ScanView::new(now);
+        let mut job = job(ScanJobKind::Import);
+        let created = |path: &str| ScanEvent::ThumbnailCreated { path: path.into() };
+        let texts: Vec<_> = [
+            indexed(&[(1, 1, "/a.jpg", true)]),
+            created("/a.jpg"),
+            indexed(&[(2, 1, "/b.jpg", true)]),
+            ScanEvent::ThumbnailsStarted { total: 2 },
+            created("/b.jpg"),
+        ]
+        .iter()
+        .zip(1..)
+        .map(|(event, at)| {
+            statuses(&step(&mut view, &mut job, 7, event, &facts, later(at))).join("")
+        })
+        .collect();
+        assert_eq!(
+            texts,
+            [
+                "Indexed 1 photos",
+                "",
+                "Indexed 2 photos",
+                "Creating thumbnails 1 / 2",
+                "Creating thumbnails 2 / 2"
+            ]
+        );
+        // Shown tiles still get the early one at once.
+        let work = view.end_tick(7, Vec::new(), false, later(9));
+        assert_eq!(work.thumbnails.len(), 2);
     }
 
     #[test]

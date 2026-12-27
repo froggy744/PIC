@@ -70,7 +70,7 @@ Source code and `AGENTS.md` override this index. Domain terms are in `GLOSSARY.m
 | Properties | `window/properties_presentation.rs`; content: `window/photo_actions.rs` | window |
 | RAW development, RAW Auto | `develop.rs`, `develop/raw_auto.rs` | thumbnails-raw |
 | Rendering of an edited photo, everywhere | `edit/render.rs` (`render_decoded`) | editor |
-| Scanning | `scanner.rs`, `scanner/intake.rs`, `scanner/file_work.rs`, `scanner/scan_catalogue.rs`; on screen: `window/scan_view.rs` | library |
+| Scanning | `scanner.rs`, `scanner/intake.rs`, `scanner/file_work.rs`, `scanner/scan_catalogue.rs`, `scanner/preview_maker.rs`; on screen: `window/scan_view.rs` | library |
 | Screensaver | `screensaver/style.rs` | app |
 | Selection, arrow keys in the gallery | `grid/selection.rs` | gallery |
 | Settings window, Library Manager | `settings.rs`, `settings/shell.rs`, `settings/library_manager.rs` | app |

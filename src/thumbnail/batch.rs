@@ -57,6 +57,16 @@ struct BatchPass {
     members: Vec<usize>,
 }
 
+/// Whether a batch makes this photo's thumbnail alone and after the others:
+/// a local RAW without a NEF's camera JPEG, see [`batch_passes`].
+pub fn made_one_at_a_time(path: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    if crate::network_shares::private(path) {
+        return false;
+    }
+    is_raw(path) && !is_nikon_raw(path)
+}
+
 /// Split a batch by what a thumbnail costs. The pools are capped, not the
 /// whole machine, because each thumbnail also reads its original.
 fn batch_passes(
@@ -72,7 +82,7 @@ fn batch_passes(
     // seconds and hundreds of megabytes each: one at a time, and last. A
     // NEF's thumbnail comes from the camera JPEG inside it.
     let (heavy, light): (Vec<usize>, Vec<usize>) = (0..items.len())
-        .partition(|&index| is_raw(&items[index].0) && !is_nikon_raw(&items[index].0));
+        .partition(|&index| made_one_at_a_time(&items[index].0));
     let nef = light.iter().any(|&index| is_nikon_raw(&items[index].0));
     // Four were four times as fast as one; more leaves too little for the
     // gallery's own workers.

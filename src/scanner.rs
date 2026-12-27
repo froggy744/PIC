@@ -14,12 +14,14 @@ use crate::photo_metadata::read_metadata;
 use crate::thumbnail;
 use file_work::{file_work, FileWork, Listed};
 use intake::{intake, pair_half, Intake};
+use preview_maker::{Preview, PreviewMaker};
 use scan_catalogue::{commit_prepared, schedule_thumbnail, PreparedPhoto, RunningCounts};
 
 mod file_work;
 mod intake;
 pub mod leftover_records;
 mod missing_photos;
+mod preview_maker;
 #[cfg(target_os = "linux")]
 mod progressive;
 #[cfg(test)]
@@ -147,11 +149,22 @@ struct Scanned {
     failed: usize,
     /// It left work undone because it was stopped.
     stopped: bool,
-    /// Previews still to create: path, modification time and size.
-    thumbnails: Vec<(String, Option<i64>, Option<i64>)>,
+    /// Previews to create that no preview maker has yet.
+    thumbnails: Vec<Preview>,
 }
 
-/// Scan one folder or network share. The caller reports the end.
+impl Scanned {
+    /// The photos these belong to are saved: their previews can be made.
+    fn hand_over_previews(&mut self, previews: &mut Option<&mut PreviewMaker>) {
+        if let Some(previews) = previews {
+            previews.add(std::mem::take(&mut self.thumbnails));
+        }
+    }
+}
+
+/// Scan one folder or network share. The caller reports the end. A local
+/// scan gives its previews to `previews` as it goes, or leaves them in
+/// `scanned`.
 fn scan_root(
     root: &str,
     database: &Path,
@@ -159,6 +172,7 @@ fn scan_root(
     control: &ScanControl,
     resume: bool,
     scanned: &mut Scanned,
+    mut previews: Option<&mut PreviewMaker>,
 ) -> Result<()> {
     #[cfg(target_os = "linux")]
     if crate::network_shares::private(root) {
@@ -395,6 +409,7 @@ fn scan_root(
                 &mut scanned.thumbnails,
                 events,
             )?;
+            scanned.hand_over_previews(&mut previews);
         }
     }
     if !skipped_paths.is_empty() {
@@ -413,6 +428,7 @@ fn scan_root(
         &mut scanned.thumbnails,
         events,
     )?;
+    scanned.hand_over_previews(&mut previews);
     if control.is_cancelled() {
         scanned.stopped = true;
         return Ok(());
@@ -431,39 +447,11 @@ fn scan_root(
     send(
         events,
         ScanEvent::ThumbnailsStarted {
-            total: scanned.thumbnails.len(),
+            total: scanned.thumbnails.len() + previews.map_or(0, |previews| previews.added()),
         },
     );
     scanned.stopped = control.is_cancelled();
     Ok(())
-}
-
-/// Create the previews a scan asked for.
-fn create_thumbnails(scanned: &mut Scanned, events: &Sender<ScanEvent>, control: &ScanControl) {
-    let thumbnails = std::mem::take(&mut scanned.thumbnails);
-    let progress = events.clone();
-    let results = thumbnail::create_many_cancellable(
-        &thumbnails,
-        || control.is_cancelled(),
-        |path| {
-            let _ = progress.send(ScanEvent::ThumbnailCreated {
-                path: PathBuf::from(path),
-            });
-        },
-    );
-    for ((path, _, _), result) in thumbnails.into_iter().zip(results) {
-        if let Some(Err(error)) = result {
-            scanned.failed += 1;
-            send(
-                Some(events),
-                ScanEvent::Failed {
-                    path: PathBuf::from(path),
-                    error: format!("thumbnail: {error}"),
-                },
-            );
-        }
-    }
-    scanned.stopped = control.is_cancelled();
 }
 
 /// Scan for a test, without its previews and its end.
@@ -475,7 +463,7 @@ fn scan_with_control(
     control: &ScanControl,
 ) -> Result<Scanned> {
     let mut scanned = Scanned::default();
-    scan_root(root, database, events, control, false, &mut scanned)?;
+    scan_root(root, database, events, control, false, &mut scanned, None)?;
     Ok(scanned)
 }
 
@@ -875,6 +863,9 @@ pub fn spawn_scan_mode(
     std::thread::spawn(move || {
         let mut scanned = Scanned::default();
         let work = std::panic::AssertUnwindSafe(|| {
+            // An error or a crash drops it, which stops it before the end is
+            // reported.
+            let mut previews = PreviewMaker::new(&events, &worker_control);
             scan_in_turn(
                 &root,
                 &database,
@@ -882,10 +873,12 @@ pub fn spawn_scan_mode(
                 &worker_control,
                 resume,
                 &mut scanned,
+                &mut previews,
             )?;
             // The next scan may start now: previews need no turn.
-            if !scanned.thumbnails.is_empty() && !scanned.stopped {
-                create_thumbnails(&mut scanned, &events, &worker_control);
+            if previews.added() > 0 {
+                scanned.failed += previews.finish();
+                scanned.stopped = worker_control.is_cancelled();
             }
             Ok(())
         });
@@ -926,6 +919,7 @@ fn scan_in_turn(
     control: &ScanControl,
     resume: bool,
     scanned: &mut Scanned,
+    previews: &mut PreviewMaker,
 ) -> Result<()> {
     let _guard = acquire_scan_lock(SCAN_LOCK.get_or_init(|| Mutex::new(())));
     if control.is_cancelled() {
@@ -938,7 +932,15 @@ fn scan_in_turn(
             root: PathBuf::from(root),
         },
     );
-    scan_root(root, database, Some(events), control, resume, scanned)
+    scan_root(
+        root,
+        database,
+        Some(events),
+        control,
+        resume,
+        scanned,
+        Some(previews),
+    )
 }
 
 fn send(events: Option<&Sender<ScanEvent>>, event: ScanEvent) {
@@ -2004,6 +2006,65 @@ mod scan_end_tests {
                 Err(error) => panic!("the scan did not end: {error}"),
             }
         }
+    }
+
+    #[test]
+    fn every_new_photo_gets_one_preview_whenever_it_is_made() {
+        let workspace =
+            std::env::temp_dir().join(format!("pic-scan-previews-{}", std::process::id()));
+        let photos = workspace.join("photos");
+        fs::create_dir_all(&photos).unwrap();
+        // More than three groups of 32.
+        let mut expected: Vec<_> = (0..100)
+            .map(|index| photos.join(format!("{index:03}.png")))
+            .collect();
+        for path in &expected {
+            image::RgbImage::new(8, 6).save(path).unwrap();
+        }
+        let database = workspace.join("catalog.db");
+        drop(db::open(&database).unwrap());
+        let events = scan(photos.to_str().unwrap(), &database, |_| {});
+        let mut made: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                ScanEvent::ThumbnailCreated { path } => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        made.sort();
+        expected.sort();
+        assert_eq!(made, expected);
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, ScanEvent::ThumbnailsStarted { total: 100 })));
+        assert!(matches!(
+            events.last(),
+            Some(ScanEvent::Finished {
+                imported: 100,
+                failed: 0
+            })
+        ));
+        // Each preview follows its photo, so the window knows the photo.
+        for (at, event) in events.iter().enumerate() {
+            if let ScanEvent::ThumbnailCreated { path } = event {
+                assert!(events[..at].iter().any(|event| matches!(event,
+                    ScanEvent::PhotosIndexed { photos, .. }
+                        if photos.iter().any(|indexed| Path::new(&indexed.photo.path) == path))));
+            }
+        }
+        for path in &expected {
+            let info = gio::File::for_path(path)
+                .query_info(
+                    "time::modified,standard::size",
+                    gio::FileQueryInfoFlags::NONE,
+                    gio::Cancellable::NONE,
+                )
+                .unwrap();
+            let (mtime, size) = file_fingerprint(&info);
+            let thumbnail = thumbnail::cache_path(path.to_str().unwrap(), mtime, size).unwrap();
+            fs::remove_file(thumbnail).unwrap();
+        }
+        fs::remove_dir_all(workspace).unwrap();
     }
 
     #[test]

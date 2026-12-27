@@ -173,8 +173,18 @@ fn build(metadata: Option<&exif::Exif>, width: u32, height: u32) -> Vec<u8> {
 /// Read camera/date metadata for a supported local or URI source.
 /// Failure to parse optional EXIF must not stop a valid image export.
 pub fn for_export(reference: &str, width: u32, height: u32) -> Vec<u8> {
-    let source = crate::source::file(reference);
-    let metadata = if let Some(path) = source.path() {
+    // No `gio::File` for a direct share: see `source::filename`. `read` below
+    // uses PIC's own transport for those.
+    #[cfg(target_os = "linux")]
+    let direct_share = crate::network_shares::private(reference);
+    #[cfg(not(target_os = "linux"))]
+    let direct_share = false;
+    let local_path = if direct_share {
+        None
+    } else {
+        crate::source::file(reference).path()
+    };
+    let metadata = if let Some(path) = local_path {
         std::fs::File::open(path)
             .ok()
             .and_then(|file| crate::photo_metadata::read_exif(&mut std::io::BufReader::new(file)))

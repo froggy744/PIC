@@ -346,16 +346,43 @@ pub fn reference(file: &gio::File) -> String {
         .unwrap_or_else(|| file.uri().to_string())
 }
 
+/// The name to show for a stored location. A URI is read as text, never through
+/// a `gio::File`: GVfs corrupts the heap when one thread creates an `nfs://` or
+/// `smb://` file while another releases one (gvfs 1.60.3), and photo lists ask
+/// for every name on several workers at once.
 pub fn filename(reference: &str) -> String {
-    file(reference)
-        .basename()
+    if let Some((_, location)) = reference.split_once("://") {
+        let (_, path) = location.split_once('/').unwrap_or((location, ""));
+        let Some(segment) = path.rsplit('/').find(|segment| !segment.is_empty()) else {
+            return "/".to_string();
+        };
+        return unescape_segment(segment).unwrap_or_else(|| segment.to_string());
+    }
+    Path::new(reference)
+        .file_name()
         .map(|name| name.to_string_lossy().into_owned())
-        .or_else(|| {
-            Path::new(reference)
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        })
         .unwrap_or_else(|| reference.to_string())
+}
+
+/// Percent-decode one URI path segment. `None` for a broken escape, or one that
+/// cannot be part of a file name (`/` or NUL).
+fn unescape_segment(segment: &str) -> Option<String> {
+    let mut decoded = Vec::with_capacity(segment.len());
+    let mut bytes = segment.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte != b'%' {
+            decoded.push(byte);
+            continue;
+        }
+        let high = char::from(bytes.next()?).to_digit(16)?;
+        let low = char::from(bytes.next()?).to_digit(16)?;
+        let byte = (high * 16 + low) as u8;
+        if matches!(byte, 0 | b'/') {
+            return None;
+        }
+        decoded.push(byte);
+    }
+    Some(String::from_utf8_lossy(&decoded).into_owned())
 }
 
 /// Never persist a network original in the thumbnail cache.  A RAW decoder
@@ -589,6 +616,29 @@ pub fn read_for_viewer(reference: &str, context: &ViewerReadContext) -> Result<V
         bytes: bytes.into(),
         cache_hit: false,
     })
+}
+
+#[cfg(test)]
+mod filename_tests {
+    /// The expected names are what `gio::File::basename` gives for the same
+    /// addresses, with the raw segment where GIO refuses the address.
+    #[test]
+    fn a_network_photo_name_is_read_from_its_address() {
+        for (reference, name) in [
+            ("nfs://nas/export/a%20b.jpg", "a b.jpg"),
+            ("nfs://nas/export/a%23b%3F.jpg", "a#b?.jpg"),
+            ("nfs://nas/export/caf%C3%A9.jpg", "café.jpg"),
+            ("nfs://nas/export/2018/", "2018"),
+            ("nfs://nas/", "/"),
+            ("nfs://nas", "/"),
+            ("nfs://nas/export/100%.jpg", "100%.jpg"),
+            ("nfs://nas/export/a%2Fb.jpg", "a%2Fb.jpg"),
+            ("smb://me@nas/share/x/a%2Bb+c.jpg", "a+b+c.jpg"),
+            ("/photos/100%25 a.jpg", "100%25 a.jpg"),
+        ] {
+            assert_eq!(super::filename(reference), name, "{reference}");
+        }
+    }
 }
 
 #[cfg(test)]

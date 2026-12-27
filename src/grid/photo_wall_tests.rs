@@ -261,6 +261,48 @@ fn a_recycled_tile_never_shows_another_photos_picture_while_scrolling() {
     }
 }
 
+/// The camera's own small picture is a stand-in: the thumbnail made from the
+/// photo replaces it also at the same size, and is never replaced by it.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_quick_preview_shows_until_the_real_thumbnail_arrives() {
+    gtk::init().unwrap();
+    let photo = glib::Object::builder::<PhotoObject>()
+        .property("id", 720_i64)
+        .property("path", "nfs://nas/quick.jpg")
+        .property("original-available", false)
+        .build();
+    photo.set_cached_thumbnail_path("/virtual/quick-thumb.jpg");
+    let key = photo_presentation_key(&photo).unwrap();
+    let show = |tile: &SquareTile, target: Option<u32>| -> gtk::gdk::Paintable {
+        let pixels = glib::Bytes::from_owned(vec![200_u8; 40 * 30 * 4]);
+        let format = gtk::gdk::MemoryFormat::R8g8b8a8;
+        let texture: gtk::gdk::Paintable =
+            gtk::gdk::MemoryTexture::new(40, 30, format, &pixels, 40 * 4).upcast();
+        folder_thumbnail_cache_insert_for_target(key.clone(), texture.clone(), target);
+        assert!(tile.apply_presentation_paintable(&key, &texture));
+        texture
+    };
+    let picture = gtk::Picture::new();
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&picture));
+    let tile = SquareTile::new(180, 180, &overlay);
+    tile.bind_photo_folder_fast(&photo, 0);
+    PRESENTATION_TARGET.with(|target| target.set(Some(192)));
+
+    let quick = show(&tile, crate::thumbnail_display::QUICK_PREVIEW_TARGET);
+    assert_eq!(picture.paintable(), Some(quick.clone()));
+    assert!(!tile.presentation_settled(), "still asks for the real one");
+    tile.bind_photo_folder_fast(&photo, 0);
+    assert_eq!(picture.paintable(), Some(quick), "stays across a rebind");
+
+    let real = show(&tile, Some(192));
+    assert_eq!(picture.paintable(), Some(real.clone()));
+    assert!(tile.presentation_settled());
+    show(&tile, Some(192));
+    assert_eq!(picture.paintable(), Some(real), "an equal one redraws nothing");
+}
+
 /// The blank picture gives way to the empty tile when scrolling stops; the
 /// icon must not appear, move or change shade at that moment.
 #[test]

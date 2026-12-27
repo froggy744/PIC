@@ -26,6 +26,7 @@ See also: how tiles request thumbnails in [gallery](gallery.md#gallery-thumbnail
 | `src/thumbnail_trace.rs` | `PICASA_TRACE` thumbnail markers. |
 | `src/window/raw_auto.rs` | RAW Auto selection job, progress, Stop and guarded undo for the last batch. **With:** `photo_actions`, `develop::raw_auto`, `db/history.rs`, `photo_changed` |
 | `src/thumbnail/viewer.rs` | Decode entry points per format (JPEG/HEIC/RAW/SVG dispatch). `decode_for_viewer_retaining`: retained full-size decode (`VIEWER_RETAIN`), one slot per `ViewerPaneId`, ≤ 320 MiB across all panes (a publish over budget is skipped, never evicts another pane), owned by the pane's request in front, taken by its 1:1 decode; `release_viewer_full_decode(pane)`; opaque RGBA resize skips alpha premultiply. Tests `retention_*`, `native_decode_takes_retained_pixels_without_changing_them`, `panes_keep_their_own_pixels_within_one_shared_budget`. |
+| `src/thumbnail/quick_preview.rs` | **Quick preview** of an unedited network JPEG: the largest picture of the photo's shape inside its first 68 KB. Served by the generation workers before any thumbnail; memory only. |
 | `src/thumbnail/color.rs` | Embedded ICC validation + RGB->sRGB conversion (liblcms). |
 | `src/thumbnail/nef.rs` | NEF embedded/uncompressed thumbnail extraction. |
 | `src/thumbnail/raw_quality.rs` | RAW decode quality options. |

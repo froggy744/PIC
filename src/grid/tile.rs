@@ -1357,6 +1357,14 @@ impl SquareTile {
         short_edge(paintable) > short_edge(applied)
     }
 
+    /// The real thumbnail always replaces the camera's own small picture,
+    /// which can differ from the photo even at the same size.
+    fn replaces_quick_preview(&self, key: &str, paintable: &gtk::gdk::Paintable) -> bool {
+        let quick = crate::thumbnail_display::QUICK_PREVIEW_TARGET;
+        self.imp().applied_visual_target.get() == quick
+            && folder_thumbnail_cache_target_of(key, paintable) != quick
+    }
+
     fn apply_presentation_paintable(
         &self,
         expected_key: &str,
@@ -1379,6 +1387,7 @@ impl SquareTile {
         if self.imp().visual_loaded.get()
             && self.imp().applied_visual_key.borrow().as_deref() == Some(expected_key)
             && !self.is_sharper_than_applied(paintable)
+            && !self.replaces_quick_preview(expected_key, paintable)
         {
             // Same picture at no larger size: the best this photo has (its
             // cached thumbnail may simply be small). Adopt its target so the

@@ -753,6 +753,12 @@ impl Gallery {
                 completion_outcome,
             );
             let decoded_for = completion.target_short_edge;
+            if decoded_for == crate::thumbnail_display::QUICK_PREVIEW_TARGET
+                && folder_thumbnail_cache_get_with_backstop(&completion.key).is_some()
+            {
+                // The real thumbnail was faster.
+                continue;
+            }
             if matches!(
                 completion.outcome,
                 crate::thumbnail_display::DisplayOutcome::Loaded { .. }

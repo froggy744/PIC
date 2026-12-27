@@ -600,6 +600,7 @@ include!("thumbnail/viewer.rs");
 include!("thumbnail/nef.rs");
 include!("thumbnail/dng.rs");
 mod color;
+mod quick_preview;
 #[cfg(test)]
 mod raw_quality;
 mod raw_source;
@@ -916,7 +917,11 @@ pub(crate) fn current_generation_priority(path: &str, requested: bool) -> bool {
 
 /// Generation and cache presentation must agree about the current viewport.
 /// Drop queued remote reads from old viewports; local cache work can be demoted.
-pub fn retain_visible_generation_requests(requests: &[crate::thumbnail_display::DisplayRequest]) {
+/// Returns the photos that were not in the viewport before.
+pub fn retain_visible_generation_requests(
+    requests: &[crate::thumbnail_display::DisplayRequest],
+) -> HashSet<String> {
+    let mut arrived = HashSet::new();
     let wanted: HashMap<String, usize> = requests
         .iter()
         .enumerate()
@@ -936,9 +941,15 @@ pub fn retain_visible_generation_requests(requests: &[crate::thumbnail_display::
             .lock()
             .expect("network prefetch lock")
             .clear();
+        arrived = wanted
+            .keys()
+            .filter(|path| !current.as_ref().is_some_and(|old| old.contains_key(*path)))
+            .cloned()
+            .collect();
         *current = Some(wanted);
     }
     queue.1.notify_all();
+    arrived
 }
 
 /// The gallery shows another photo list: the viewport snapshot describes
@@ -967,9 +978,15 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
             let queue = queue.clone();
             std::thread::spawn(move || loop {
                 let (path, mtime, size_bytes, destination, queued_at, visible) = {
-                    let (queue, wake) = &*queue;
-                    let mut queue = queue.lock().expect("priority queue should not be poisoned");
+                    let (jobs, wake) = &*queue;
+                    let mut queue = jobs.lock().expect("priority queue should not be poisoned");
                     let job = loop {
+                        if let Some(request) = next_quick_preview() {
+                            drop(queue);
+                            quick_preview::serve(&request);
+                            queue = jobs.lock().expect("priority queue should not be poisoned");
+                            continue;
+                        }
                         let dispatch = PRIORITY_DISPATCHES.load(Ordering::Relaxed);
                         let next = (!PRIORITY_GENERATION_STOPPED.load(Ordering::Acquire))
                             .then(|| {
@@ -1098,6 +1115,41 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
         }
         queue
     })
+}
+
+/// Show the small picture inside a visible photo while its thumbnail is made.
+/// Ask for it before the thumbnail itself, or idle workers start on that.
+pub(crate) fn request_quick_preview(request: &crate::thumbnail_display::DisplayRequest) {
+    let path = &request.source_path;
+    let unreachable = || {
+        PRIORITY_NETWORK_FAILURES
+            .get()
+            .and_then(|failures| failures.lock().ok())
+            .is_some_and(|failures| failures.contains_key(path))
+            || !crate::source::cached_file_available(path)
+    };
+    if !request.visible_priority || !private_network_preview(path) || unreachable() {
+        return;
+    }
+    let (jobs, wake) = &**priority_queue();
+    // Held while offering, so no worker misses the wake between its look at
+    // the waiting previews and its sleep.
+    let _jobs = jobs.lock().expect("priority queue lock");
+    if current_generation_priority(path, true) && quick_preview::offer(request) {
+        wake.notify_all();
+    }
+}
+
+// Call under the generation queue lock, as viewport updates do.
+fn next_quick_preview() -> Option<crate::thumbnail_display::DisplayRequest> {
+    if PRIORITY_GENERATION_STOPPED.load(Ordering::Acquire) {
+        return None;
+    }
+    let viewport = VISIBLE_GENERATION_WANTED
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .expect("generation viewport lock");
+    quick_preview::next(viewport.as_ref())
 }
 
 fn priority_dispatch_index(

@@ -10,6 +10,8 @@ Domain terms used in code, docs and reviews. Use these names exactly; code paths
 | **Visible tiles** | A surface's visible band plus where each tile is *placed* (not where GTK last allocated it). The seam every surface answers through. Code: `visible_presentation_tiles`. |
 | **Presentation target** | The short-edge size, in device pixels, a gallery thumbnail is decoded at for the current zoom (128/192/256/384 px buckets, or full size). Cached thumbnails remember the target they were decoded for. |
 | **Stand-in** | A cached thumbnail shown while a sharper image loads, so a gallery tile or Home preview stays visible. |
+| **Quick preview** | The small picture a camera stores inside a JPEG, used as a stand-in until the photo's own thumbnail is made. |
+| **Blank picture** | The grey tile with an icon that a recycled gallery tile shows while the gallery moves, until it has a picture of its own photo. |
 | **Home preview** | A photo shown in the Library Home hero or one of the four Explore your library cards. Its size is the area the photo covers on screen, measured in device pixels. |
 | **Settled tile** | A tile showing its thumbnail at a size good enough for the current presentation target. Pumps skip settled tiles. |
 | **Scrub** | A direct scrollbar drag that moves more than about a page per event; it switches the pumps to model-derived targets. Decided by `ScrollMotion::moved` (`window/scroll_motion.rs`). |

@@ -20,6 +20,9 @@ static DISPLAY_QUEUE: OnceLock<Arc<Queue>> = OnceLock::new();
 static DISPLAY_PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static DISPLAY_COMPLETIONS: OnceLock<Mutex<Vec<DisplayCompletion>>> = OnceLock::new();
 
+const RETRY_MISSING: std::time::Duration = std::time::Duration::from_secs(1);
+const RETRY_FAILED: std::time::Duration = std::time::Duration::from_secs(30);
+
 #[derive(Default)]
 struct DisplayRetries(VecDeque<(String, std::time::Instant)>);
 
@@ -44,16 +47,22 @@ impl DisplayRetries {
             .any(|(entry, deadline)| entry == key && *deadline > now)
     }
 
+    /// Let photos ask at once for a thumbnail that was only missing.
+    fn forget_missing(&mut self, keys: &HashSet<&str>, now: std::time::Instant) {
+        self.0
+            .retain(|(key, deadline)| *deadline > now + RETRY_MISSING || !keys.contains(&**key));
+    }
+
     fn record(&mut self, key: &str, outcome: &DisplayOutcome, now: std::time::Instant) {
         self.0.retain(|(entry, _)| entry != key);
-        let seconds = match outcome {
-            DisplayOutcome::Missing => 1,
-            DisplayOutcome::Failed => 30,
+        let wait = match outcome {
+            DisplayOutcome::Missing => RETRY_MISSING,
+            DisplayOutcome::Failed => RETRY_FAILED,
             DisplayOutcome::Loaded { .. } => return,
         };
         self.0.push_back((
             key.to_owned(),
-            now + std::time::Duration::from_secs(seconds),
+            now + wait,
         ));
         while self.0.len() > DISPLAY_QUEUE_CAPACITY {
             self.0.pop_front();
@@ -433,9 +442,19 @@ fn submit_with_policy(request: DisplayRequest, newest_visible_first: bool) -> bo
 /// prefetch, promotes matching background requests, and inserts the current
 /// viewport in caller order.
 pub fn replace_visible_requests(mut requests: Vec<DisplayRequest>) -> usize {
-    crate::thumbnail::retain_visible_generation_requests(&requests);
+    let arrived = crate::thumbnail::retain_visible_generation_requests(&requests);
     if requests.is_empty() {
         return 0;
+    }
+    // Tiles ask as they are bound, before this viewport was known, and were
+    // refused. Now their photos count as visible.
+    if let Some(mut retries) = DISPLAY_RETRIES.get().and_then(|all| all.lock().ok()) {
+        let keys = requests
+            .iter()
+            .filter(|request| arrived.contains(&request.source_path))
+            .map(|request| request.key.as_str())
+            .collect();
+        retries.forget_missing(&keys, std::time::Instant::now());
     }
 
     for request in &mut requests {
@@ -538,6 +557,30 @@ pub fn pending_count() -> usize {
         .lock()
         .map(|pending| pending.len())
         .unwrap_or_default()
+}
+
+/// The `target_short_edge` of a quick preview: smaller than any real one, so
+/// the gallery shows it as a stand-in and keeps asking for the thumbnail.
+pub const QUICK_PREVIEW_TARGET: Option<u32> = Some(1);
+
+pub(crate) fn deliver_quick_preview(request: &DisplayRequest, image: image::RgbaImage) {
+    let completion = DisplayCompletion {
+        key: request.key.clone(),
+        source_path: request.source_path.clone(),
+        outcome: DisplayOutcome::Loaded {
+            width: image.width() as i32,
+            height: image.height() as i32,
+            pixels: image.into_raw(),
+            stand_in: true,
+        },
+        target_short_edge: QUICK_PREVIEW_TARGET,
+    };
+    if let Ok(mut completions) = DISPLAY_COMPLETIONS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+    {
+        completions.push(completion);
+    }
 }
 
 pub fn take_completions() -> Vec<DisplayCompletion> {
@@ -690,6 +733,7 @@ fn load_thumbnail_with_policy(
             }
             return DisplayOutcome::Failed;
         }
+        crate::thumbnail::request_quick_preview(request);
         crate::thumbnail::request_priority(
             request.source_path.clone(),
             Some(request.mtime),
@@ -958,6 +1002,32 @@ mod tests {
             .take_due(now + std::time::Duration::from_secs(1))
             .is_empty());
         assert!(!retries.allowed("other", now));
+    }
+
+    /// A tile asks as it is bound, before its viewport is known, and is
+    /// refused. That must not keep it waiting once the viewport is known.
+    #[test]
+    fn a_photo_new_in_the_viewport_does_not_wait_for_its_retry() {
+        let request = |name: &str| {
+            let (cached, source) = (format!("/absent/{name}-thumb"), format!("/absent/{name}"));
+            request_for(cached, source, 1, 1, 0, String::new(), 40, 30, true)
+        };
+        let refused = |name: &str, outcome: DisplayOutcome| {
+            DISPLAY_RETRIES
+                .get_or_init(|| Mutex::new(DisplayRetries::default()))
+                .lock()
+                .unwrap()
+                .record(&request(name).key, &outcome, std::time::Instant::now());
+        };
+        replace_visible_requests(vec![request("before.jpg")]);
+        refused("coming.jpg", DisplayOutcome::Missing);
+        refused("broken.jpg", DisplayOutcome::Failed);
+        let viewport = || vec![request("coming.jpg"), request("broken.jpg")];
+        assert_eq!(replace_visible_requests(viewport()), 1);
+        assert!(!display_retry_allowed(&request("broken.jpg").key));
+        // Still there: now the wait counts.
+        refused("coming.jpg", DisplayOutcome::Missing);
+        assert_eq!(replace_visible_requests(viewport()), 0);
     }
 
     #[test]

@@ -83,6 +83,10 @@ Verified 2026-11-22. This area has been tuned against live-app measurements; rea
 2. `thumbnail_display.rs` workers (4-8 threads) decode it. With a `target_short_edge`, JPEGs are decoded directly at a reduced libjpeg-turbo DCT scale (`open_display_image` -> `thumbnail::decode_jpeg_turbo_rgba_with_target`). Rotation and `edit::render::apply_recipe` run on that smaller image. A cache miss triggers generation in `thumbnail.rs` (`request_priority`).
 3. Completions go into a mutex-protected `Vec`. The `gallery_scroll_stack` tick in `window/build.rs` calls `Gallery::present_frame()` every frame, which runs `sync_presentation_target` and then `drain_thumbnail_display_completions`. The drain creates `gdk::MemoryTexture`s on the GTK thread, inserts them into the RAM cache and applies them to tiles by presentation key.
 
+**Quick previews:** a visible network JPEG without a thumbnail first shows the camera's own small picture (`thumbnail/quick_preview.rs`), delivered as a completion with `QUICK_PREVIEW_TARGET` (`Some(1)`). It therefore counts as too small at every zoom: the tile keeps asking, and the real thumbnail replaces it even at the same size. More generation workers do not help on a network drive: 4, 8 and 12 readers all gave about 30 MB/s (2026-12-27).
+
+**Retries:** a missing thumbnail is not asked for again for 1 s, except when its photo is new in the viewport (`replace_visible_requests`): tiles ask at bind, before the viewport is known, and are refused.
+
 **Presentation targets (zoom-dependent decode size):** `presentation_target_for_tile(tile_width, scale)` = tile width x scale x 1.5, rounded up to the 128/192/256/384 px short-edge buckets; `None` (full size) above that. It is a thread-local updated per frame by `sync_presentation_target`. Cache entries remember the target they were decoded for:
 - `folder_thumbnail_cache_get` treats a smaller-than-current entry as a miss;
 - `folder_thumbnail_cache_get_with_backstop` returns it as a stand-in, used by the bind paths so a zoom-in never blanks a tile;

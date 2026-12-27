@@ -419,8 +419,10 @@ fn decode_nef_jpeg_thumbnail(
     max_edge: u32,
     reference: &str,
 ) -> Result<DecodedThumbnailSource> {
-    let mut decoded = decode_jpeg_turbo_with_max(bytes, max_edge)
-        .or_else(|_| decode_with_image(bytes))?;
+    let mut decoded = decode_jpeg_turbo_with_scale(bytes, |header| {
+        embedded_scale_for(header.width, header.height, max_edge)
+    })
+    .or_else(|_| decode_with_image(bytes))?;
     decoded.image = color::color_manage_jpeg_rgb(bytes, decoded.image, reference);
     Ok(decoded)
 }
@@ -1549,6 +1551,9 @@ where
 #[cfg(target_os = "linux")]
 fn decode_remote_raw_thumbnail(reference: &str, max_edge: u32) -> Result<(DecodedThumbnailSource, u16)> {
     if is_nikon_raw(reference) {
+        if let Ok(Some(thumbnail)) = remote_nef_thumbnail(reference, max_edge) {
+            return Ok(thumbnail);
+        }
         let bytes = remote_nef_embedded_jpeg(reference, false)?
             .context("Remote NEF has no embedded JPEG thumbnail")?;
         let decoded = decode_nef_jpeg_thumbnail(&bytes, max_edge, reference)?;

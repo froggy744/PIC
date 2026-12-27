@@ -56,9 +56,10 @@ pub fn all_missing_items(
         if size_bytes == Some(0) || decode_failed_before(&path, mtime, size_bytes) { continue; }
         if let Some(existing) = existing_cache_path_untraced(&path, mtime, size_bytes).ok().flatten() {
             let sharp = image::image_dimensions(&existing).is_ok_and(|(width, height)| {
-                !thumbnail_needs_quality_upgrade(width, height)
+                !from_tiny_nef_jpeg(&path, (width, height), None)
+                    && (!thumbnail_needs_quality_upgrade(width, height)
                     // A small photo cannot give a larger thumbnail.
-                    || long_edge.is_some_and(|edge| edge > 0 && i64::from(width.max(height)) >= edge)
+                    || long_edge.is_some_and(|edge| edge > 0 && i64::from(width.max(height)) >= edge))
             });
             if sharp { continue; }
         }

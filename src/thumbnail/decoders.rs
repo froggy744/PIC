@@ -234,6 +234,22 @@ fn native_scale_for_dimensions(
     .unwrap_or((ScalingFactor::ONE, "1/1"))
 }
 
+/// The scale for a camera's embedded JPEG. Some cameras (Nikon D300S) fill the
+/// hidden rest of the last 8×8 blocks with black, and a scale that does not
+/// divide the size evenly mixes it into the last visible column or row.
+fn embedded_scale_for(width: usize, height: usize, target: u32) -> (ScalingFactor, &'static str) {
+    const SMALL: usize = 2_000_000;
+    let nearest = native_scale_for(width.max(height), target);
+    let even = |eighths: usize| width * eighths % 8 == 0 && height * eighths % 8 == 0;
+    (1..=8)
+        .filter(|&eighths| even(eighths) && width.max(height) * eighths >= target as usize * 8)
+        .map(|eighths| native_scale_for(8, eighths as u32))
+        .next()
+        // Unpacking a large one in full costs more than a faint edge.
+        .filter(|(scale, _)| *scale != ScalingFactor::ONE || width * height <= SMALL)
+        .unwrap_or(nearest)
+}
+
 fn native_scale_for(longest_dimension: usize, target: u32) -> (ScalingFactor, &'static str) {
     [
         (ScalingFactor::ONE_EIGHTH, "1/8"),

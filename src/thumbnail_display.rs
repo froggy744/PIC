@@ -775,13 +775,20 @@ fn load_thumbnail_with_policy(
     // library, so a 320 px entry left by a High quality-off library can still
     // be presented here. Keep showing it for now, but rebuild it in place when
     // the original is reachable.
-    if regenerate
-        && request.display_width >= crate::grid::tile_needs_high_quality_width()
-        // Judge the cache file's own size, never the reduced-scale decode:
-        // a shrunk decode always looks low resolution and would rebuild the
-        // thumbnail from the original again and again.
-        && crate::thumbnail::thumbnail_needs_quality_upgrade(cached_width, cached_height)
-    {
+    // Judge the cache file's own size, never the reduced-scale decode: a
+    // shrunk decode always looks low resolution and would rebuild the
+    // thumbnail from the original again and again.
+    let too_small = request.display_width >= crate::grid::tile_needs_high_quality_width()
+        && crate::thumbnail::thumbnail_needs_quality_upgrade(cached_width, cached_height);
+    let blurry = || {
+        request.display_width > 160
+            && crate::thumbnail::from_tiny_nef_jpeg(
+                &request.source_path,
+                (cached_width, cached_height),
+                Some((request.source_width.into(), request.source_height.into())),
+            )
+    };
+    if regenerate && (too_small || blurry()) {
         upgrade_when_settled(QualityUpgrade {
             path: request.source_path.clone(),
             mtime: request.mtime,

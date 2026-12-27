@@ -86,12 +86,20 @@ fn nef_embedded_thumbnail(path: &std::path::Path) -> Result<Option<Vec<u8>>> {
 fn nef_thumbnail_jpeg(path: &std::path::Path, max_edge: u32) -> Result<Option<Vec<u8>>> {
     let mut file = fs::File::open(path)?;
     let file_size = file.metadata()?.len();
+    nef_thumbnail_jpeg_from(&mut file, file_size, max_edge)
+}
+
+fn nef_thumbnail_jpeg_from(
+    file: &mut (impl Read + Seek),
+    file_size: u64,
+    max_edge: u32,
+) -> Result<Option<Vec<u8>>> {
     let mut streams = Vec::new();
-    for (offset, length, _, _) in nef_jpeg_streams(&mut file, file_size, true)? {
+    for (offset, length, _, _) in nef_jpeg_streams(file, file_size, true)? {
         if u64::from(offset) + u64::from(length) > file_size {
             continue;
         }
-        if let Some(header) = nef_jpeg_header_at(&mut file, offset, length)? {
+        if let Some(header) = nef_jpeg_header_at(file, offset, length)? {
             streams.push((offset, length, header));
         }
     }
@@ -189,6 +197,8 @@ struct RemoteNefReader<'a> {
     reference: &'a str,
     position: u64,
     size: u64,
+    /// The start of the file, when it was asked for in one read.
+    head: Vec<u8>,
     cache_offset: u64,
     cache: Vec<u8>,
     metadata_reads: usize,
@@ -202,12 +212,21 @@ impl<'a> RemoteNefReader<'a> {
             reference,
             position: 0,
             size: crate::network_shares::stat(reference)?.size,
+            head: Vec::new(),
             cache_offset: 0,
             cache: Vec::new(),
             metadata_reads: 0,
             metadata_bytes: 0,
             metadata_started: std::time::Instant::now(),
         })
+    }
+    /// With the first 256 KB, which hold a NEF's directories and its 640 px
+    /// JPEG: one read in place of many small ones.
+    fn open_with_head(reference: &'a str) -> Result<Self> {
+        let mut reader = Self::open(reference)?;
+        let length = reader.size.min(256 * 1024) as usize;
+        reader.head = crate::source::read_range(reference, 0, length)?;
+        Ok(reader)
     }
     fn cached(&self) -> bool {
         self.position >= self.cache_offset
@@ -228,6 +247,12 @@ impl std::io::Read for RemoteNefReader<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         if self.position >= self.size || buffer.is_empty() {
             return Ok(0);
+        }
+        if let Some(rest) = self.head.get(self.position as usize..).filter(|rest| !rest.is_empty()) {
+            let received = buffer.len().min(rest.len());
+            buffer[..received].copy_from_slice(&rest[..received]);
+            self.position += received as u64;
+            return Ok(received);
         }
         if buffer.len() > REMOTE_NEF_METADATA_READ_AHEAD {
             let requested = buffer.len().min((self.size - self.position) as usize);
@@ -285,6 +310,34 @@ fn remote_nef_embedded_jpeg(reference: &str, largest: bool) -> Result<Option<Vec
     file.read_exact(&mut bytes)?;
     crate::network_shares::trace("REMOTE_RAW",format!("operation={} extension=nef metadata_reads={} metadata_bytes={} metadata_ms={} preview_offset={offset} preview_length={length} preview_ms={}",if largest{"lightbox"}else{"thumbnail"},file.metadata_reads,file.metadata_bytes,file.metadata_started.elapsed().as_millis(),preview_started.elapsed().as_millis()));
     Ok((bytes.starts_with(&[0xff, 0xd8])).then_some(bytes))
+}
+
+/// What a network NEF's thumbnail is made from, and its orientation.
+#[cfg(target_os = "linux")]
+fn remote_nef_thumbnail(
+    reference: &str,
+    max_edge: u32,
+) -> Result<Option<(DecodedThumbnailSource, u16)>> {
+    let mut file = RemoteNefReader::open_with_head(reference)?;
+    let size = file.size;
+    let Some(bytes) = nef_thumbnail_jpeg_from(&mut file, size, max_edge)? else {
+        return Ok(None);
+    };
+    let decoded = decode_nef_jpeg_thumbnail(&bytes, max_edge, reference)?;
+    Ok(Some((decoded, tiff_root_orientation(&mut file).unwrap_or(1))))
+}
+
+/// Whether a stored thumbnail came from a network NEF's 160×120 JPEG, as they
+/// did until 2026-12-27: blurry, and 4:3 although the photo is not. `photo`
+/// is the photo's own size, where known.
+pub(crate) fn from_tiny_nef_jpeg(path: &str, stored: (u32, u32), photo: Option<(i64, i64)>) -> bool {
+    let four_to_three = |long: f64, short: f64| short > 0.0 && (long / short * 0.75 - 1.0).abs() < 0.02;
+    let (width, height) = stored;
+    remote_nef(path)
+        && width.max(height) * 3 == width.min(height) * 4
+        && photo.is_none_or(|(width, height)| {
+            width > 0 && height > 0 && !four_to_three(width.max(height) as f64, width.min(height) as f64)
+        })
 }
 
 #[cfg(target_os = "linux")]
@@ -637,6 +690,47 @@ mod nef_jpeg_selection_tests {
         bytes.resize(bytes.len() + length - 17, 0);
     }
 
+    #[test]
+    fn black_hidden_in_the_last_blocks_of_a_camera_jpeg_stays_hidden() {
+        // As a D300S writes it: 570×375 shown of 576×376 stored.
+        let stored = image::RgbImage::from_fn(576, 376, |x, y| {
+            image::Rgb(if x < 570 && y < 375 { [200; 3] } else { [0; 3] })
+        });
+        let pixels = TurboImage {
+            pixels: stored.as_raw().as_slice(),
+            width: 576,
+            pitch: 576 * 3,
+            height: 376,
+            format: PixelFormat::RGB,
+        };
+        let mut jpeg = turbojpeg::compress(pixels, 95, turbojpeg::Subsamp::Sub2x1).unwrap().to_vec();
+        let frame = jpeg.windows(2).position(|marker| marker == [0xff, 0xc0]).unwrap();
+        jpeg[frame + 5..frame + 9].copy_from_slice(&[0x01, 0x77, 0x02, 0x3a]);
+        let darkest = |image: &image::RgbImage| image.pixels().map(|pixel| pixel[1]).min().unwrap();
+        let uneven = decode_jpeg_turbo_with_max(&jpeg, 320).unwrap().image;
+        assert!(darkest(&uneven) < 100, "5/8 shows it: this is what must not happen");
+        for max_edge in [100, 200, 320, 400, 570] {
+            let image = decode_nef_jpeg_thumbnail(&jpeg, max_edge, "/d300s.nef").unwrap().image;
+            assert!(image.width() >= max_edge);
+            assert!(darkest(&image) > 180, "{max_edge}: a dark edge of {}", darkest(&image));
+        }
+    }
+
+    #[test]
+    fn an_embedded_jpeg_is_only_scaled_by_what_divides_it_evenly() {
+        for (width, height, target, scale) in [
+            (6048, 4032, 320, "1/8"),
+            (640, 424, 320, "1/2"),
+            (570, 375, 320, "1/1"),
+            (1620, 1080, 320, "1/4"),
+            (1620, 1080, 640, "1/2"),
+            // Large and odd: a faint edge rather than a slow full decode.
+            (6001, 4001, 320, "1/8"),
+        ] {
+            assert_eq!(embedded_scale_for(width, height, target).1, scale, "{width}x{height}");
+        }
+    }
+
     /// A NEF of these JPEGs: width, height, whether it has a colour profile.
     fn nef(jpegs: &[(u16, u16, bool)]) -> std::path::PathBuf {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -682,6 +776,26 @@ mod nef_jpeg_selection_tests {
             let header = nef_jpeg_header_at(&mut Cursor::new(&bytes), 0, bytes.len() as u32);
             assert_eq!(header.unwrap().unwrap().width, chosen, "{why}");
             fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn only_a_network_nef_with_a_4_by_3_thumbnail_of_another_shape_is_blurry() {
+        let nef = "nfs://nas/photos/a.NEF";
+        let photo = Some((6048, 4032));
+        for (path, stored, photo, blurry, why) in [
+            (nef, (320, 240), photo, true, "from the 160x120 JPEG"),
+            (nef, (240, 320), Some((4032, 6048)), true, "upright"),
+            (nef, (160, 120), photo, true, "not enlarged"),
+            (nef, (320, 212), photo, false, "from the 640x424 JPEG"),
+            (nef, (320, 240), Some((4000, 3000)), false, "the photo is 4:3"),
+            (nef, (320, 240), Some((0, 0)), false, "its size is not known yet"),
+            (nef, (320, 240), None, true, "Make all thumbnails asks without a size"),
+            ("/photos/a.NEF", (320, 240), photo, false, "a local file"),
+            ("nfs://nas/photos/a.jpg", (320, 240), photo, false, "not a NEF"),
+        ] {
+            assert_eq!(from_tiny_nef_jpeg(path, stored, photo), blurry, "{why}");
         }
     }
 

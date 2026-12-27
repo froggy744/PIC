@@ -344,4 +344,32 @@ mod raw_benchmark {
         eprintln!("PIC_BENCH worst {worst:.2}");
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
+
+    /// Real network NEFs, only read: the smallest JPEG as before, against now.
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "needs a network share: PIC_BENCH_LIST of NEF addresses; PIC_BENCH_OUT keeps the pictures"]
+    fn network_nef_thumbnails_are_sharp() {
+        let out = std::env::var_os("PIC_BENCH_OUT").map(PathBuf::from);
+        for (index, file) in listed().iter().enumerate() {
+            let path = file.to_str().unwrap();
+            let began = std::time::Instant::now();
+            let small = remote_nef_embedded_jpeg(path, false).unwrap().unwrap();
+            let old = decode_nef_jpeg_thumbnail(&small, 320, path).unwrap();
+            let orientation = exif_orientation(path);
+            let old_time = began.elapsed().as_millis();
+            let began = std::time::Instant::now();
+            let (new, new_orientation) = remote_nef_thumbnail(path, 320).unwrap().unwrap();
+            let new_time = began.elapsed().as_millis();
+            assert_eq!(orientation, new_orientation, "{path}");
+            assert!(new.source_width.max(new.source_height) >= 320, "{path}");
+            eprintln!("PIC_BENCH {old_time} -> {new_time} ms, from {}x{} -> {}x{}",
+                old.source_width, old.source_height, new.source_width, new.source_height);
+            if let Some(out) = &out {
+                for (name, image) in [("old", old.image), ("new", new.image)] {
+                    resize_with_max(image, 320).unwrap().save(out.join(format!("{index:03}-{name}.png"))).unwrap();
+                }
+            }
+        }
+    }
 }

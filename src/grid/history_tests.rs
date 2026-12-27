@@ -636,6 +636,37 @@ fn a_replaced_list_keeps_its_photos_but_never_relabels_the_kept_folder_stream() 
     }
 }
 
+/// A second search shown without any scrolling left network photos without
+/// thumbnails: only photos of the last settled viewport were generated.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_new_photo_list_does_not_wait_for_a_scroll_to_get_its_thumbnails() {
+    gtk::init().unwrap();
+    let photo = |id: i64| Photo {
+        id,
+        path: format!("/new-list/{id}.jpg"),
+        ..Default::default()
+    };
+    let gallery = Gallery::new(
+        &[photo(1)],
+        180,
+        |_| {},
+        |_, _, _| {},
+        |_, _, _, _| {},
+        |_, _| {},
+        |_| {},
+    );
+    let shown = photo_presentation_request(&gallery.photo_objects()[0], true).unwrap();
+    crate::thumbnail_display::replace_visible_requests(vec![shown]);
+    let wanted = |id: i64| {
+        crate::thumbnail::current_generation_priority(&format!("/new-list/{id}.jpg"), true)
+    };
+    assert!(wanted(1) && !wanted(2));
+
+    gallery.replace(&[photo(2)]);
+    assert!(wanted(2));
+}
+
 #[test]
 #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
 fn progressive_gallery_regroups_when_already_published_metadata_changes() {

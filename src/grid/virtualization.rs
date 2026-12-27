@@ -1854,6 +1854,7 @@ impl Gallery {
 
             let first_batch = !initialized.replace(true);
             if first_batch {
+                crate::thumbnail::forget_visible_generation_requests();
                 if !collage_selection_mode.get() {
                     selected(None);
                 }

@@ -906,7 +906,7 @@ fn generation_priority_for(
 }
 
 // Call under the generation queue lock, as viewport updates do.
-fn current_generation_priority(path: &str, requested: bool) -> bool {
+pub(crate) fn current_generation_priority(path: &str, requested: bool) -> bool {
     let wanted = VISIBLE_GENERATION_WANTED
         .get_or_init(|| Mutex::new(None))
         .lock()
@@ -938,6 +938,22 @@ pub fn retain_visible_generation_requests(requests: &[crate::thumbnail_display::
             .clear();
         *current = Some(wanted);
     }
+    queue.1.notify_all();
+}
+
+/// The gallery shows another photo list: the viewport snapshot describes
+/// photos that are gone, and the next one only comes with a scroll. Until
+/// then every photo a tile asks for counts as visible.
+pub fn forget_visible_generation_requests() {
+    let queue = priority_queue();
+    let mut jobs = queue.0.lock().expect("priority queue lock");
+    let mut current = VISIBLE_GENERATION_WANTED
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .expect("generation viewport lock");
+    resume_priority_generation();
+    release_discarded_generation(update_generation_visibility(&mut jobs, &HashMap::new()));
+    *current = None;
     queue.1.notify_all();
 }
 

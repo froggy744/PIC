@@ -757,13 +757,19 @@ mod priority_queue_tests {
     }
 
     #[test]
-    fn two_nef_previews_still_leave_a_worker_for_visible_jpeg() {
-        let mut nef = job(false);
-        nef.0 = "/photo/current.nef".into();
-        let mut jobs = VecDeque::from([nef]);
-        assert_eq!(priority_dispatch_index(&jobs, 0, 1, 2), None);
+    fn three_raws_still_leave_a_worker_for_visible_jpeg() {
+        let raw = |name: &str| {
+            let mut raw = job(false);
+            raw.0 = name.into();
+            raw
+        };
+        let mut jobs = VecDeque::from([raw("/photo/a.nef"), raw("/photo/b.dng")]);
+        assert_eq!(priority_dispatch_index(&jobs, 0, 0, 2), Some(0));
+        for (active_raw, active_nef) in [(0, 3), (1, 2)] {
+            assert_eq!(priority_dispatch_index(&jobs, 0, active_raw, active_nef), None);
+        }
         jobs.push_back(job(false));
-        assert_eq!(priority_dispatch_index(&jobs, 0, 1, 2), Some(1));
+        assert_eq!(priority_dispatch_index(&jobs, 0, 1, 2), Some(2));
     }
 
     #[test]
@@ -1159,13 +1165,14 @@ fn priority_dispatch_index(
     active_nef: usize,
 ) -> Option<usize> {
     // NEF embedded previews must not wait behind DNG sensor recovery.
-    // At most two NEFs and one other RAW occupy the four-worker pool,
-    // reserving at least one worker for visible JPEGs and other formats.
+    // At most three RAWs, one of them not a NEF, occupy the four-worker
+    // pool: one worker stays free for visible JPEGs and other formats.
+    let raw_place = active_raw + active_nef < PRIORITY_WORKERS - 1;
     let eligible = |job: &PriorityRequest| {
         if is_nikon_raw(&job.0) {
-            active_nef < 2
+            raw_place
         } else {
-            !is_raw(&job.0) || active_raw == 0
+            !is_raw(&job.0) || active_raw == 0 && raw_place
         }
     };
     let select = |predicate: &dyn Fn(&PriorityRequest) -> bool| {

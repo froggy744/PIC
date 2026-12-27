@@ -133,6 +133,9 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
     };
 
     give_values(context, &change, &wanted, shown.as_ref(), lightbox_shown);
+    if let Some(gallery) = context.gallery.borrow().upgrade() {
+        gallery.forget_hidden_folder_stream();
+    }
 
     match fan_out.shown {
         Shown::Keep => {}

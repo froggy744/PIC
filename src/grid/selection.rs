@@ -1203,7 +1203,7 @@ impl Gallery {
             let matches = model
                 .item(position)
                 .and_downcast::<PhotoObject>()
-                .is_some_and(|photo| photo.id() == photo_id);
+                .is_some_and(|photo| photo.id_direct() == photo_id);
             if !matches {
                 continue;
             }

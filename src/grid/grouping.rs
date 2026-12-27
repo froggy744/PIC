@@ -255,6 +255,15 @@ impl Gallery {
         );
     }
 
+    /// A photo changed while other photos are shown. The cached Folder stream
+    /// can hold its own objects for them, with the old values: rebuild it on
+    /// the next visit.
+    pub fn forget_hidden_folder_stream(&self) {
+        if self.group_mode.get() != GroupMode::Folder {
+            self.folder_cache.replace(None);
+        }
+    }
+
     /// Discard membership from a previous query before refreshing the grid.
     pub fn invalidate_folder_cache(&self) {
         self.folder_cache.replace(None);

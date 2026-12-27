@@ -126,6 +126,12 @@ glib::wrapper! {
 }
 
 impl PhotoObject {
+    /// `id()` without the GObject property lookup, for walks over a whole
+    /// library.
+    pub(crate) fn id_direct(&self) -> i64 {
+        self.imp().id.get()
+    }
+
     /// Presentation key of this photo, built once and reused.
     ///
     /// Returns `None` when the photo has no thumbnail at all.

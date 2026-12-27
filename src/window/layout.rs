@@ -334,7 +334,7 @@
             let started = std::time::Instant::now();
             let attempts = Rc::new(Cell::new(0u32));
             let attempts_for_timer = attempts.clone();
-            glib::timeout_add_local(Duration::from_millis(25), move || {
+            retry_after_layout(Duration::from_millis(25), move || {
                 let attempt = attempts_for_timer.get() + 1;
                 attempts_for_timer.set(attempt);
                 if exact_target_for_timer.get() != Some(photo_id) {
@@ -2887,7 +2887,7 @@
                 let sort = sort_for_search.clone();
                 let gallery = gallery_for_search.clone();
                 session_for_search.run_later(move |query| {
-                    refresh_grid(&connection, filter.get(), query, sort.get(), &gallery);
+                    refresh_grid_for_search(&connection, filter.get(), query, sort.get(), &gallery);
                 });
             }
             
@@ -2943,7 +2943,7 @@
                 query.is_empty(),
             );
         }
-        refresh_grid(
+        refresh_grid_for_search(
             &connection_for_activate,
             filter_for_activate.get(),
             &query,

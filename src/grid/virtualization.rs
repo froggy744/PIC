@@ -32,8 +32,8 @@ fn make_folder_tile(
     picture.add_css_class("thumbnail");
     frame.set_child(Some(&picture));
 
-    let placeholder = gtk::Image::from_icon_name("image-x-generic-symbolic");
-    placeholder.set_pixel_size(32);
+    let placeholder = gtk::Image::from_icon_name(blank_picture::ICON_NAME);
+    placeholder.set_pixel_size(blank_picture::ICON_SIZE);
     placeholder.add_css_class("dim-label");
     placeholder.set_visible(false);
     frame.add_overlay(&placeholder);

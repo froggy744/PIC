@@ -261,6 +261,72 @@ fn a_recycled_tile_never_shows_another_photos_picture_while_scrolling() {
     }
 }
 
+/// The blank picture gives way to the empty tile when scrolling stops; the
+/// icon must not appear, move or change shade at that moment.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_blank_picture_shows_the_icon_of_an_empty_tile() {
+    libadwaita::init().unwrap();
+    let pixels = glib::Bytes::from_owned(vec![200_u8; 40 * 30 * 4]);
+    let format = gtk::gdk::MemoryFormat::R8g8b8a8;
+    let photo = gtk::gdk::MemoryTexture::new(40, 30, format, &pixels, 40 * 4);
+    let picture = gtk::Picture::for_paintable(&photo);
+    picture.set_content_fit(gtk::ContentFit::Cover);
+    let icon = gtk::Image::from_icon_name(blank_picture::ICON_NAME);
+    icon.set_pixel_size(blank_picture::ICON_SIZE);
+    icon.add_css_class("dim-label");
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    row.set_homogeneous(true);
+    row.append(&picture);
+    row.append(&icon);
+    let window = gtk::Window::builder()
+        .default_width(200)
+        .default_height(100)
+        .decorated(false)
+        .child(&row)
+        .build();
+    window.present();
+    settle();
+    glib::log_set_always_fatal(glib::LogLevels::LEVEL_CRITICAL);
+    // A theme change gives the same size another icon colour.
+    let other_theme = gtk::Picture::for_paintable(&photo);
+    other_theme.add_css_class("accent");
+    blank_picture::blank(&other_theme);
+    blank_picture::blank(&picture);
+    assert_ne!(other_theme.paintable(), picture.paintable());
+    settle();
+
+    let (width, height) = (window.width(), window.height());
+    let snapshot = gtk::Snapshot::new();
+    gtk::WidgetPaintable::new(Some(&window)).snapshot(&snapshot, width.into(), height.into());
+    let texture = window
+        .renderer()
+        .unwrap()
+        .render_texture(snapshot.to_node().unwrap(), None);
+    if let Some(path) = std::env::var_os("PIC_TEST_SHOT") {
+        texture.save_to_png(path).unwrap();
+    }
+    let (width, height) = (texture.width() as usize, texture.height() as usize);
+    let mut shot = vec![0_u8; width * height * 4];
+    texture.download(&mut shot, width * 4);
+    let half = width / 2;
+    // Where a tile differs from its own corner, there is icon.
+    let icon_pixels = |left: usize| -> Vec<bool> {
+        let at = |x: usize, y: usize| i32::from(shot[(y * width + left + x) * 4]);
+        let corner = at(2, 2);
+        (0..height)
+            .flat_map(|y| (0..half).map(move |x| (x, y)))
+            .map(|(x, y)| (at(x, y) - corner).abs() > 40)
+            .collect()
+    };
+    let (blank, empty) = (icon_pixels(0), icon_pixels(half));
+    let drawn = empty.iter().filter(|icon| **icon).count();
+    assert!(drawn > 50, "the empty tile shows no icon: {drawn}");
+    let different = blank.iter().zip(&empty).filter(|(a, b)| a != b).count();
+    assert!(different * 5 < drawn, "{different} of {drawn} icon pixels differ");
+    window.close();
+}
+
 #[test]
 #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
 fn keyboard_open_uses_the_visible_thumbnail_in_all_gallery_layouts() {

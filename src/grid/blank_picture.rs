@@ -5,7 +5,8 @@
 //! the new name. The empty tile (`missing-thumbnail` and its icon) is right
 //! but restyles every recycled tile, which cost a third of the scroll frame
 //! rate. This is only another paintable, of the size of the one it replaces,
-//! so GTK neither restyles nor lays out the tile again.
+//! so GTK neither restyles nor lays out the tile again. It draws the empty
+//! tile's icon itself, so nothing changes when the empty tile takes over.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -17,8 +18,14 @@ use gtk4 as gtk;
 /// Seen on both light and dark themes, close to their empty tiles.
 const GREY: gtk::gdk::RGBA = gtk::gdk::RGBA::new(0.5, 0.5, 0.5, 0.16);
 
+/// The icon of an empty tile, for the real one and for the blank picture.
+pub(super) const ICON_NAME: &str = "image-x-generic-symbolic";
+pub(super) const ICON_SIZE: i32 = 32;
+/// What `dim-label` makes of the real icon.
+const ICON_OPACITY: f32 = 0.55;
+
 /// Thumbnails come in a few sizes; more than this and the cache starts over.
-const SIZES_KEPT: usize = 64;
+const LOOKS_KEPT: usize = 64;
 
 mod imp {
     use super::*;
@@ -26,6 +33,7 @@ mod imp {
     #[derive(Default)]
     pub struct BlankPicture {
         pub size: std::cell::Cell<(i32, i32)>,
+        pub icon: RefCell<Option<(gtk::IconPaintable, gtk::gdk::RGBA)>>,
     }
 
     #[glib::object_subclass]
@@ -54,6 +62,19 @@ mod imp {
             if let Some(snapshot) = snapshot.downcast_ref::<gtk::Snapshot>() {
                 let bounds = gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
                 snapshot.append_color(&GREY, &bounds);
+                if let Some((icon, color)) = self.icon.borrow().as_ref() {
+                    // A cropped picture is drawn larger than its tile, but
+                    // around the same centre.
+                    let size = f64::from(ICON_SIZE);
+                    let corner = gtk::graphene::Point::new(
+                        ((width - size) / 2.0) as f32,
+                        ((height - size) / 2.0) as f32,
+                    );
+                    snapshot.save();
+                    snapshot.translate(&corner);
+                    icon.snapshot_symbolic(snapshot, size, size, &[*color]);
+                    snapshot.restore();
+                }
             }
         }
     }
@@ -64,24 +85,49 @@ glib::wrapper! {
         @implements gtk::gdk::Paintable;
 }
 
+/// Size and icon colour (another theme has another text colour).
+type Look = ((i32, i32), [u32; 4]);
+
 thread_local! {
-    static BY_SIZE: RefCell<HashMap<(i32, i32), BlankPicture>> = RefCell::default();
+    static BY_LOOK: RefCell<HashMap<Look, BlankPicture>> = RefCell::default();
+    static ICON: RefCell<Option<(i32, gtk::IconPaintable)>> = const { RefCell::new(None) };
 }
 
 impl BlankPicture {
-    fn of_size(size: (i32, i32)) -> Self {
-        BY_SIZE.with_borrow_mut(|by_size| {
-            if by_size.len() >= SIZES_KEPT && !by_size.contains_key(&size) {
-                by_size.clear();
+    /// The blank of `size`, with its icon in the text colour of `picture`.
+    /// It never changes once made: GTK may keep what it drew.
+    fn for_picture(picture: &gtk::Picture, size: (i32, i32)) -> Self {
+        let color = picture.color();
+        let color = color.with_alpha(color.alpha() * ICON_OPACITY);
+        let channels = [color.red(), color.green(), color.blue(), color.alpha()];
+        let look = (size, channels.map(f32::to_bits));
+        BY_LOOK.with_borrow_mut(|by_look| {
+            if by_look.len() >= LOOKS_KEPT && !by_look.contains_key(&look) {
+                by_look.clear();
             }
-            let blank = by_size.entry(size).or_insert_with(|| {
+            let blank = by_look.entry(look).or_insert_with(|| {
                 let blank: Self = glib::Object::new();
                 blank.imp().size.set(size);
+                blank.imp().icon.replace(Some((icon(picture), color)));
                 blank
             });
             blank.clone()
         })
     }
+}
+
+fn icon(widget: &gtk::Picture) -> gtk::IconPaintable {
+    let scale = widget.scale_factor();
+    ICON.with_borrow_mut(|cached| {
+        if let Some((_, icon)) = cached.as_ref().filter(|(at, _)| *at == scale) {
+            return icon.clone();
+        }
+        let theme = gtk::IconTheme::for_display(&widget.display());
+        let (direction, flags) = (widget.direction(), gtk::IconLookupFlags::empty());
+        let icon = theme.lookup_icon(ICON_NAME, &[], ICON_SIZE, scale, direction, flags);
+        *cached = Some((scale, icon.clone()));
+        icon
+    })
 }
 
 /// Replace the photo `picture` shows, if any, by a blank of the same size.
@@ -90,7 +136,7 @@ pub(super) fn blank(picture: &gtk::Picture) {
         return;
     };
     let size = (shown.intrinsic_width(), shown.intrinsic_height());
-    picture.set_paintable(Some(&BlankPicture::of_size(size)));
+    picture.set_paintable(Some(&BlankPicture::for_picture(picture, size)));
 }
 
 pub(super) fn is_blank(paintable: &gtk::gdk::Paintable) -> bool {

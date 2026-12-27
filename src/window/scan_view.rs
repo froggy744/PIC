@@ -467,6 +467,13 @@ impl ScanView {
                 // scan must not keep their count hidden.
                 if job.kind() == Some(ScanJobKind::Maintenance) {
                     self.network_scan = false;
+                    // Nor a row in Activity: the preparation row goes as soon
+                    // as another operation begins, such as previews made
+                    // while scrolling.
+                    effects.push(ScanEffect::ActivityBegin {
+                        name: "Creating previews".to_owned(),
+                        operation: super::activity::OperationKind::ThumbnailGeneration,
+                    });
                 }
                 effects.extend([
                     ScanEffect::Status(format!(
@@ -556,6 +563,7 @@ impl ScanView {
                     Some(ScanJobKind::FolderRefresh) => {
                         format!("Folder refresh stopped · {imported} photos updated")
                     }
+                    Some(ScanJobKind::Maintenance) => "Previews stopped".to_owned(),
                     _ => format!("Import stopped · {imported} photos added"),
                 };
                 // Photos catalogued before Stop that the view lacks: rebuild
@@ -2181,6 +2189,28 @@ mod tests {
             now + PROGRESS_INTERVAL,
         );
         assert_eq!(statuses(&effects), ["Creating thumbnails 1 / 2"]);
+    }
+
+    #[test]
+    fn previews_have_their_own_activity_from_start_to_stop() {
+        let now = Instant::now();
+        let begins = |kind| {
+            let started = ScanEvent::ThumbnailsStarted { total: 2 };
+            let (mut view, mut job) = (ScanView::new(now), job(kind));
+            let effects = step(&mut view, &mut job, 7, &started, &Facts::default(), now);
+            let begins = has(&effects, |effect| {
+                matches!(effect, ScanEffect::ActivityBegin { operation, .. }
+                    if *operation == crate::window::activity::OperationKind::ThumbnailGeneration)
+            });
+            let stopped = ScanEvent::Cancelled { imported: 0 };
+            let effects = step(&mut view, &mut job, 7, &stopped, &Facts::default(), now);
+            let ends = has(&effects, |effect| {
+                matches!(effect, ScanEffect::ActivityFinish(text) if text == "Previews stopped")
+            });
+            (begins, ends)
+        };
+        assert_eq!(begins(ScanJobKind::Maintenance), (true, true));
+        assert_eq!(begins(ScanJobKind::Import), (false, false), "part of the import's own row");
     }
 
     #[test]

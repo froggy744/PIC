@@ -403,10 +403,12 @@ impl OperationProgressUi {
         });
     }
 
+    /// The pointer came or went. GTK still uses the row it left once this
+    /// returns, so a redraw that waited for it runs just after.
     fn set_activity_hovered(self: &Rc<Self>, hovered: bool) {
         self.activity_hovered.set(hovered);
         if !hovered && self.activity_refresh_deferred.replace(false) {
-            self.rebuild_activity_popover();
+            self.rebuild_activity_popover_soon();
         }
     }
 
@@ -828,6 +830,10 @@ mod progress_timer_regression_tests {
         assert!(progress.activity_refresh_deferred.get());
         assert_eq!(progress.activity_list.first_child().unwrap(), initial);
         progress.set_activity_hovered(false);
+        assert_eq!(progress.activity_list.first_child().unwrap(), initial);
+        while context.pending() {
+            context.iteration(false);
+        }
         assert!(!progress.activity_refresh_deferred.get());
         assert_ne!(progress.activity_list.first_child().unwrap(), initial);
         operation.finish("Previews created");
@@ -894,6 +900,83 @@ mod progress_timer_regression_tests {
         settle();
         assert!(card().is_some(), "the next release has its own notice");
         window.close();
+    }
+
+    /// Stop is clicked, its operation ends, and the pointer leaves the
+    /// popover: the rows held back while it was there are redrawn.
+    #[test]
+    #[ignore = "moves the pointer: needs xdotool, a private Xvfb display and PIC_PRIVATE_DISPLAY=1"]
+    fn leaving_the_popover_after_stop_redraws_it_without_gtk_warnings() {
+        let mouse = crate::grid::photo_drag_tests::Pointer::private();
+        gtk::init().unwrap();
+        let warnings = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = warnings.clone();
+        glib::log_set_default_handler(move |_, level, message| {
+            if matches!(level, glib::LogLevel::Critical | glib::LogLevel::Warning) {
+                seen.lock().unwrap().push(message.to_owned());
+            }
+        });
+        let progress = OperationProgressUi::new();
+        let window = gtk::Window::new();
+        window.set_default_size(900, 600);
+        window.set_decorated(false);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        progress.slot().set_halign(gtk::Align::Center);
+        content.append(progress.slot());
+        window.set_child(Some(&content));
+        window.present();
+        mouse.run("mousemove 5 590 sleep 0.3");
+
+        for _ in 0..3 {
+            let operation = progress.activity().begin(
+                activity::OperationKind::LibraryRefresh,
+                "Refreshing library",
+                None,
+            );
+            operation.set_stop(Some("Stopping refresh…"), None);
+            progress.button.popup();
+            mouse.run("sleep 0.5");
+            let stop = find_stop(progress.activity_list.upcast_ref()).expect("the Stop button");
+            let surface = progress.activity_popover.surface().unwrap();
+            let popup = surface.downcast_ref::<gtk::gdk::Popup>().unwrap();
+            let centre = stop
+                .compute_point(
+                    &progress.activity_popover,
+                    &gtk::graphene::Point::new(stop.width() as f32 / 2.0, stop.height() as f32 / 2.0),
+                )
+                .unwrap();
+            let (left, top) = progress.activity_popover.surface_transform();
+            let x = f64::from(popup.position_x()) + left + f64::from(centre.x());
+            let y = f64::from(popup.position_y()) + top + f64::from(centre.y());
+            drop(stop);
+            mouse.run(&format!("mousemove {x} {y} sleep 0.3 mousedown 1 sleep 0.1 mouseup 1 sleep 0.3"));
+            // A redraw as the pointer arrived used to lose this click.
+            assert_eq!(progress.activity().stop_offer(operation.id()), Some(false));
+            operation.finish("Library refresh stopped");
+            mouse.run("sleep 0.3");
+            assert!(progress.activity_refresh_deferred.get());
+            mouse.run("mousemove 5 590 sleep 0.4");
+            assert!(!progress.activity_refresh_deferred.get(), "redrawn");
+            progress.activity_popover.popdown();
+            mouse.run("sleep 0.3");
+        }
+        window.close();
+        let warnings = warnings.lock().unwrap();
+        assert!(warnings.is_empty(), "{warnings:#?}");
+    }
+
+    fn find_stop(widget: &gtk::Widget) -> Option<gtk::Button> {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+            return (button.label().as_deref() == Some("Stop")).then(|| button.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(widget) = child {
+            if let Some(found) = find_stop(&widget) {
+                return Some(found);
+            }
+            child = widget.next_sibling();
+        }
+        None
     }
 
     #[test]
@@ -1163,6 +1246,7 @@ mod progress_timer_regression_tests {
 
         let window = gtk::Window::new();
         window.set_default_size(900, 600);
+        window.set_decorated(false);
         if let Ok(path) = std::env::var("PIC_ACTIVITY_THEME") {
             let theme = gtk::CssProvider::new();
             theme.load_from_path(path);

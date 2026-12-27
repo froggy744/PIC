@@ -8,6 +8,13 @@ fn dng_embedded_preview(path: &Path) -> Result<Option<DecodedThumbnailSource>> {
     dng_embedded_preview_from_reader(&mut file, file_size)
 }
 
+/// The same preview, decoded no larger than a `max_edge` thumbnail needs.
+fn dng_thumbnail_preview(path: &Path, max_edge: u32) -> Result<Option<DecodedThumbnailSource>> {
+    let mut file = fs::File::open(path)?;
+    let file_size = file.metadata()?.len();
+    dng_embedded_preview_from_reader_with_max(&mut file, file_size, max_edge)
+}
+
 fn dng_embedded_preview_from_bytes(bytes: &[u8]) -> Result<Option<DecodedThumbnailSource>> {
     let mut reader = Cursor::new(bytes);
     dng_embedded_preview_from_reader(&mut reader, bytes.len() as u64)

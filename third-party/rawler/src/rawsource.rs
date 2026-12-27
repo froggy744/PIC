@@ -53,6 +53,17 @@ impl RawSource {
     })
   }
 
+  /// PIC: a copy of one part, asked of the disk in one go, so that a file
+  /// from `new_on_demand` does not fetch it page by page.
+  pub fn read_range(&self, offset: u64, size: u64) -> std::io::Result<Vec<u8>> {
+    let part = self.subview(offset, size)?;
+    #[cfg(unix)]
+    if let RawSourceImpl::Memmap(map) = &self.inner {
+      let _ = map.advise_range(memmap2::Advice::WillNeed, offset as usize, size as usize);
+    }
+    Ok(part.to_vec())
+  }
+
   pub fn new_from_shared_vec(buf: Arc<Vec<u8>>) -> Self {
     Self {
       path: PathBuf::default(),

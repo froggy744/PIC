@@ -58,13 +58,13 @@ struct BatchPass {
 }
 
 /// Whether a batch makes this photo's thumbnail alone and after the others:
-/// a local RAW without a NEF's camera JPEG, see [`batch_passes`].
+/// a local RAW that may need its sensor data, see [`batch_passes`].
 pub fn made_one_at_a_time(path: &str) -> bool {
     #[cfg(target_os = "linux")]
     if crate::network_shares::private(path) {
         return false;
     }
-    is_raw(path) && !is_nikon_raw(path)
+    is_raw(path) && !thumbnail_from_camera_jpeg(path)
 }
 
 /// Split a batch by what a thumbnail costs. The pools are capped, not the
@@ -78,15 +78,15 @@ fn batch_passes(
     if items.iter().any(|(path,_,_)| crate::network_shares::private(path)) {
         return vec![BatchPass { workers: available.clamp(1, 4), members: (0..items.len()).collect() }];
     }
-    // Other RAW files may need their sensor data developed, which takes
-    // seconds and hundreds of megabytes each: one at a time, and last. A
-    // NEF's thumbnail comes from the camera JPEG inside it.
+    // A DNG may need its sensor data developed, which takes seconds and
+    // hundreds of megabytes: one at a time, and last. The thumbnail of a NEF
+    // and of the other common RAWs comes from the camera's JPEG.
     let (heavy, light): (Vec<usize>, Vec<usize>) = (0..items.len())
         .partition(|&index| made_one_at_a_time(&items[index].0));
-    let nef = light.iter().any(|&index| is_nikon_raw(&items[index].0));
+    let raw = light.iter().any(|&index| is_raw(&items[index].0));
     // Four were four times as fast as one; more leaves too little for the
     // gallery's own workers.
-    let light_workers = if nef { available.clamp(1, 4) } else { available.clamp(2, 8) };
+    let light_workers = if raw { available.clamp(1, 4) } else { available.clamp(2, 8) };
     [(light_workers, light), (1, heavy)]
         .into_iter()
         .filter(|(_, members)| !members.is_empty())
@@ -163,7 +163,7 @@ mod batch_tests {
     }
 
     #[test]
-    fn only_raw_files_without_a_nikon_preview_are_made_one_at_a_time() {
+    fn only_raw_files_that_may_need_their_sensor_data_are_made_one_at_a_time() {
         let passes = |names: &[&str], available| {
             batch_passes(&items(names), available)
                 .into_iter()
@@ -175,8 +175,8 @@ mod batch_tests {
         assert_eq!(passes(&["/a.NEF", "/b.jpg"], 12), [(4, vec![0, 1])]);
         assert_eq!(passes(&["/a.NEF"], 2), [(2, vec![0])]);
         assert_eq!(
-            passes(&["/a.dng", "/b.jpg", "/c.cr2", "/d.nef"], 12),
-            [(4, vec![1, 3]), (1, vec![0, 2])]
+            passes(&["/a.dng", "/b.jpg", "/c.CR2", "/d.nef", "/e.pef"], 12),
+            [(4, vec![1, 2, 3]), (1, vec![0, 4])]
         );
         #[cfg(target_os = "linux")]
         assert_eq!(passes(&["nfs://nas/a.dng", "nfs://nas/b.jpg"], 12), [(4, vec![0, 1])]);
@@ -262,5 +262,86 @@ mod viewer_tests {
         let viewer = decode_for_viewer(path.to_string_lossy().as_ref(), 32, 32).unwrap();
         assert!(viewer.width() <= 32);
         assert!(viewer.height() <= 32);
+    }
+}
+
+#[cfg(test)]
+mod raw_benchmark {
+    use super::*;
+
+    fn ms(work: impl Fn()) -> f64 {
+        let mut times: Vec<_> = (0..5)
+            .map(|_| {
+                let began = std::time::Instant::now();
+                work();
+                began.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        times[2]
+    }
+
+    /// The files named one per line in PIC_BENCH_LIST.
+    fn listed() -> Vec<PathBuf> {
+        let list = std::env::var("PIC_BENCH_LIST").expect("PIC_BENCH_LIST");
+        fs::read_to_string(list).unwrap().lines().map(PathBuf::from).collect()
+    }
+
+    /// The thumbnail as it was before: the camera's largest JPEG.
+    fn from_largest_jpeg(file: &Path) -> image::RgbImage {
+        let path = file.to_str().unwrap();
+        let image = if is_nikon_raw(path) {
+            let bytes = nef_embedded_preview(file).unwrap().unwrap();
+            decode_nef_jpeg_thumbnail(&bytes, 320, path).unwrap().image
+        } else if is_dng(path) {
+            dng_embedded_preview(file).unwrap().unwrap().image
+        } else {
+            let source = rawler::rawsource::RawSource::new(file).unwrap();
+            let decoder = rawler::get_decoder(&source).unwrap();
+            decoder.preview_image(&source, &Default::default()).unwrap().unwrap().to_rgb8()
+        };
+        resize_with_max(image, 320).unwrap()
+    }
+
+    /// Real photos: the same picture as from the largest JPEG, sooner.
+    #[test]
+    #[ignore = "real RAW files: needs PIC_BENCH_LIST; PIC_BENCH_OUT keeps the pictures"]
+    fn raw_thumbnails_match_the_largest_camera_jpeg() {
+        let out = std::env::var_os("PIC_BENCH_OUT").map(PathBuf::from);
+        let mut worst = 0.0_f64;
+        let mut wrong = Vec::new();
+        for (index, file) in listed().iter().enumerate() {
+            let path = file.to_str().unwrap();
+            let old_time = ms(|| drop(from_largest_jpeg(file)));
+            let make = || resize_with_max(decode_raw_thumbnail_with_max(path, 320).unwrap().image, 320).unwrap();
+            let new_time = ms(|| drop(make()));
+            let (old, mut new) = (from_largest_jpeg(file), make());
+            let size = (old.dimensions(), new.dimensions());
+            if size.0 != size.1 {
+                new = image::imageops::resize(&new, old.width(), old.height(), image::imageops::FilterType::Triangle);
+            }
+            let difference: Vec<f64> = (0..3)
+                .map(|channel| {
+                    let sum: f64 = old.pixels().zip(new.pixels())
+                        .map(|(a, b)| f64::from(b[channel]) - f64::from(a[channel])).sum();
+                    sum / f64::from(old.width() * old.height())
+                })
+                .collect();
+            let each: f64 = old.as_raw().iter().zip(new.as_raw())
+                .map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / old.as_raw().len() as f64;
+            worst = worst.max(each);
+            if difference.iter().any(|value| value.abs() > 3.0) || each > 6.0 {
+                wrong.push(path.to_owned());
+            }
+            let scale = decode_raw_thumbnail_with_max(path, 320).unwrap().scale;
+            eprintln!("PIC_BENCH {} {old_time:.1} -> {new_time:.1} ms, sizes {size:?}, colour {difference:.2?}, each pixel {each:.2} ({scale})",
+                file.file_name().unwrap().to_string_lossy());
+            if let Some(out) = &out {
+                old.save(out.join(format!("{index:03}-old.png"))).unwrap();
+                new.save(out.join(format!("{index:03}-new.png"))).unwrap();
+            }
+        }
+        eprintln!("PIC_BENCH worst {worst:.2}");
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

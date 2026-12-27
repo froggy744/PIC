@@ -220,6 +220,17 @@ impl<'a> Decoder for ArwDecoder<'a> {
     Ok(img)
   }
 
+  fn preview_jpeg(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<Vec<u8>>> {
+    if params.image_index != 0 {
+      return Ok(None);
+    }
+    let root = self.tiff.root_ifd();
+    match (root.get_entry(ExifTag::JPEGInterchangeFormat), root.get_entry(ExifTag::JPEGInterchangeFormatLength)) {
+      (Some(offset), Some(length)) => Ok(Some(file.read_range(offset.force_u64(0), length.force_u64(0))?)),
+      _ => Ok(None),
+    }
+  }
+
   /// Return the embedded JPEG preview
   /// Exiftool docs says there is a tag 0x2002 including the image, but this tag
   /// exists in none of the samples?! Instead, we can use the JPEG thumbnail

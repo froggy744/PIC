@@ -464,6 +464,14 @@ impl<'a> Decoder for RafDecoder<'a> {
     }
   }
 
+  fn preview_jpeg(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<Vec<u8>>> {
+    if params.image_index != 0 {
+      return Ok(None);
+    }
+    let position = file.subview(0, 84 + 8)?;
+    Ok(Some(file.read_range(BEu32(position, 84) as u64, BEu32(position, 84 + 4) as u64)?))
+  }
+
   fn preview_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
     if params.image_index != 0 {
       return Ok(None);

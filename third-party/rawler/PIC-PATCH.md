@@ -7,7 +7,8 @@ The upstream test fixture corpus under `data/testdata` is omitted.
 
 The PIC changes are confined to `src/pixarray.rs`, `src/imgop/develop.rs`,
 `apply_linearization` in `src/decoders/mod.rs`,
-`RawSource::new_on_demand` in `src/rawsource.rs`
+`RawSource::new_on_demand` and `read_range` in `src/rawsource.rs`,
+`preview_jpeg` in `src/decoders/{mod,arw,cr2,cr3,raf,rw2}.rs`
 and one line in `src/decoders/nef.rs`.
 The extra entry point lets full-size Nikon scene development consume the
 owned RGB buffer when applying rawler's default crop. Standard rawler
@@ -39,3 +40,9 @@ third-party/rawler/Cargo.toml --lib linearization_tests` with a scratch
 `src/rawsource.rs` adds `RawSource::new_on_demand`, which maps a file without
 loading it. `RawSource::new` reads the whole file, and a scan only wants a
 RAW's size. Reapply on update unless upstream offers the same.
+
+`Decoder::preview_jpeg` (default: none) returns the camera's JPEG that
+`preview_image` decodes, undecoded, so PIC can decode it at thumbnail size;
+`RawSource::read_range` copies it from a file opened with `new_on_demand`.
+Reapply on update unless upstream offers the same, then run PIC's
+`raw_thumbnails_match_the_largest_camera_jpeg` (ignored, real files).

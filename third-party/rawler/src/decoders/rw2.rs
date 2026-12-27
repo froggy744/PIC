@@ -195,6 +195,13 @@ impl<'a> Decoder for Rw2Decoder<'a> {
     Ok(img)
   }
 
+  fn preview_jpeg(&self, _file: &RawSource, params: &RawDecodeParams) -> Result<Option<Vec<u8>>> {
+    if params.image_index != 0 {
+      return Ok(None);
+    }
+    Ok(self.tiff.get_entry(PanasonicTag::JpegData).map(|data| data.get_data().to_vec()))
+  }
+
   fn preview_image(&self, _file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
     if params.image_index != 0 {
       return Ok(None);

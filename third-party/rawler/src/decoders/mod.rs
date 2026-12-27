@@ -353,6 +353,11 @@ pub trait Decoder: Send {
     Ok(None)
   }
 
+  /// PIC: the camera's JPEG that `preview_image` decodes, undecoded.
+  fn preview_jpeg(&self, _file: &RawSource, _params: &RawDecodeParams) -> Result<Option<Vec<u8>>> {
+    Ok(None)
+  }
+
   fn preview_image(&self, _file: &RawSource, _params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
     info!("Decoder has no preview image support");
     Ok(None)

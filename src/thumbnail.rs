@@ -1007,7 +1007,7 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
                         if let Some(index) = next {
                             PRIORITY_DISPATCHES.fetch_add(1, Ordering::Relaxed);
                             let job = queue.remove(index).expect("selected queued request");
-                            if is_nikon_raw(&job.0) {
+                            if thumbnail_from_camera_jpeg(&job.0) {
                                 NEF_ACTIVE.fetch_add(1, Ordering::Relaxed);
                             } else if is_raw(&job.0) {
                                 RAW_ACTIVE.fetch_add(1, Ordering::Relaxed);
@@ -1024,8 +1024,8 @@ fn priority_queue() -> &'static Arc<PriorityQueue> {
                     job
                 };
                 let _raw_guard = RawWorkerGuard(
-                    is_raw(&path) && !is_nikon_raw(&path),
-                    is_nikon_raw(&path),
+                    is_raw(&path) && !thumbnail_from_camera_jpeg(&path),
+                    thumbnail_from_camera_jpeg(&path),
                     queue.clone(),
                 );
                 if std::env::var_os("PICASA_TRACE").is_some() {
@@ -1169,7 +1169,7 @@ fn priority_dispatch_index(
     // pool: one worker stays free for visible JPEGs and other formats.
     let raw_place = active_raw + active_nef < PRIORITY_WORKERS - 1;
     let eligible = |job: &PriorityRequest| {
-        if is_nikon_raw(&job.0) {
+        if thumbnail_from_camera_jpeg(&job.0) {
             raw_place
         } else {
             !is_raw(&job.0) || active_raw == 0 && raw_place
@@ -1186,7 +1186,7 @@ fn priority_dispatch_index(
         select(&|job| job.5 == visible && is_jpeg(&job.0))
             .or_else(|| {
                 select(&|job| {
-                    job.5 == visible && (!is_raw(&job.0) || is_nikon_raw(&job.0)) && eligible(job)
+                    job.5 == visible && (!is_raw(&job.0) || thumbnail_from_camera_jpeg(&job.0)) && eligible(job)
                 })
             })
             .or_else(|| select(&|job| job.5 == visible && eligible(job)))

@@ -301,6 +301,21 @@ impl<'a> Decoder for Cr2Decoder<'a> {
     Ok(self.xpacket.clone())
   }
 
+  fn preview_jpeg(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<Vec<u8>>> {
+    if params.image_index != 0 {
+      return Ok(None);
+    }
+    let root = self.tiff.root_ifd();
+    let single = |tag| root.get_entry(tag).filter(|entry| entry.count() == 1);
+    if single(TiffCommonTag::Compression).is_none_or(|entry| entry.force_usize(0) == 1) {
+      return Ok(None);
+    }
+    match (single(TiffCommonTag::StripOffsets), single(TiffCommonTag::StripByteCounts)) {
+      (Some(offset), Some(length)) => Ok(Some(file.read_range(offset.force_u64(0), length.force_u64(0))?)),
+      _ => Ok(None),
+    }
+  }
+
   fn preview_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
     if params.image_index != 0 {
       return Ok(None);

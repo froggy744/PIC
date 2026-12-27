@@ -79,6 +79,45 @@ fn nef_embedded_thumbnail(path: &std::path::Path) -> Result<Option<Vec<u8>>> {
     read_nef_jpeg(path, false)
 }
 
+/// The smallest camera JPEG that still fills a `max_edge` thumbnail: a NEF
+/// holds several, and unpacking the full-size one takes ten times as long.
+/// It must show the same picture in the same colours as the full-size one,
+/// so a different shape or a missing colour profile rules it out.
+fn nef_thumbnail_jpeg(path: &std::path::Path, max_edge: u32) -> Result<Option<Vec<u8>>> {
+    let mut file = fs::File::open(path)?;
+    let file_size = file.metadata()?.len();
+    let mut streams = Vec::new();
+    for (offset, length, _, _) in nef_jpeg_streams(&mut file, file_size, true)? {
+        if u64::from(offset) + u64::from(length) > file_size {
+            continue;
+        }
+        if let Some(header) = nef_jpeg_header_at(&mut file, offset, length)? {
+            streams.push((offset, length, header));
+        }
+    }
+    let area = |header: &NefJpegHeader| u64::from(header.width) * u64::from(header.height);
+    let Some(&(_, _, full)) = streams.iter().max_by_key(|(_, _, header)| area(header)) else {
+        return Ok(None);
+    };
+    let shape = |header: &NefJpegHeader| f64::from(header.width) / f64::from(header.height);
+    let chosen = streams
+        .iter()
+        .filter(|(_, length, header)| {
+            *length <= 100 * 1024 * 1024
+                && header.width.max(header.height) >= max_edge
+                && (shape(header) / shape(&full) - 1.0).abs() < 0.02
+                && (header.icc || !full.icc)
+        })
+        .min_by_key(|(_, _, header)| area(header));
+    let Some(&(offset, length, _)) = chosen else {
+        return Ok(None);
+    };
+    file.seek(SeekFrom::Start(u64::from(offset)))?;
+    let mut bytes = vec![0; length as usize];
+    file.read_exact(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
 fn nef_embedded_preview(path: &std::path::Path) -> Result<Option<Vec<u8>>> {
     read_nef_jpeg(path, true)
 }
@@ -288,26 +327,31 @@ fn tiff_root_orientation(file: &mut (impl Read + Seek)) -> Option<u16> {
     None
 }
 
+/// Offset, length, and the width and height its directory gives.
+type NefJpegStream = (u32, u32, Option<u32>, Option<u32>);
+
 /// Locate JPEGInterchangeFormat streams in classic TIFF IFDs, including the
-/// Nikon SubIFDs that kamadak-exif deliberately does not expose as IFD1.
-fn nef_jpeg_stream(
+/// Nikon SubIFDs that kamadak-exif deliberately does not expose as IFD1, and
+/// with `maker_note` the 640 px preview in Nikon's own directory.
+fn nef_jpeg_streams(
     file: &mut (impl Read + Seek),
     file_size: u64,
-    largest: bool,
-) -> Result<Option<(u32, u32)>> {
+    maker_note: bool,
+) -> Result<Vec<NefJpegStream>> {
     let mut header = [0; 8];
     file.read_exact(&mut header)?;
     let little_endian = match &header[..2] {
         b"II" => true,
         b"MM" => false,
-        _ => return Ok(None),
+        _ => return Ok(Vec::new()),
     };
     if tiff_u16(&header[2..4], little_endian) != 42 {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let mut pending = vec![tiff_u32(&header[4..8], little_endian)];
     let mut visited = std::collections::HashSet::new();
     let mut candidates = Vec::new();
+    let mut nikon_directory = None;
 
     while let Some(ifd_offset) = pending.pop() {
         if ifd_offset == 0 || !visited.insert(ifd_offset) || visited.len() > 256 {
@@ -354,6 +398,7 @@ fn nef_jpeg_stream(
                         file.seek(SeekFrom::Start(return_position))?;
                     }
                 }
+                0x927c if maker_note && item_count > 18 => nikon_directory = Some(value),
                 // Nikon often stores a preview IFD through this private tag.
                 0x8769 | 0x014a if field_type == 4 && item_count == 1 => pending.push(value),
                 _ => {}
@@ -364,6 +409,73 @@ fn nef_jpeg_stream(
         }
         pending.push(read_tiff_u32(file, little_endian)?);
     }
+    if let Some(offset) = nikon_directory {
+        // Unreadable maker data only means one preview fewer.
+        if let Ok(Some(stream)) = nikon_preview_stream(file, file_size, offset) {
+            candidates.push(stream);
+        }
+    }
+    candidates.retain(|(_, length, _, _)| *length > 0);
+    Ok(candidates)
+}
+
+/// The preview in Nikon's maker note, a TIFF of its own: tag 0x0011 of its
+/// first directory points to the directory of the preview.
+fn nikon_preview_stream(
+    file: &mut (impl Read + Seek),
+    file_size: u64,
+    offset: u32,
+) -> Result<Option<NefJpegStream>> {
+    file.seek(SeekFrom::Start(u64::from(offset)))?;
+    let mut header = [0; 18];
+    file.read_exact(&mut header)?;
+    let little_endian = match &header[10..12] {
+        b"II" => true,
+        b"MM" => false,
+        _ => return Ok(None),
+    };
+    if &header[..6] != b"Nikon\0" || tiff_u16(&header[12..14], little_endian) != 42 {
+        return Ok(None);
+    }
+    let base = u64::from(offset) + 10;
+    let mut values = |directory: u32, tags: [u16; 2]| -> Result<[Option<u32>; 2]> {
+        file.seek(SeekFrom::Start(base + u64::from(directory)))?;
+        let mut found = [None; 2];
+        for _ in 0..read_tiff_u16(file, little_endian)?.min(1024) {
+            let mut entry = [0; 12];
+            file.read_exact(&mut entry)?;
+            let tag = tiff_u16(&entry[..2], little_endian);
+            if tiff_u16(&entry[2..4], little_endian) == 4
+                && tiff_u32(&entry[4..8], little_endian) == 1
+            {
+                for (value, wanted) in found.iter_mut().zip(tags) {
+                    if tag == wanted {
+                        *value = Some(tiff_u32(&entry[8..12], little_endian));
+                    }
+                }
+            }
+        }
+        Ok(found)
+    };
+    let [Some(preview), _] = values(tiff_u32(&header[14..18], little_endian), [0x0011, 0])? else {
+        return Ok(None);
+    };
+    let [Some(start), Some(length)] = values(preview, [0x0201, 0x0202])? else {
+        return Ok(None);
+    };
+    let start = base + u64::from(start);
+    Ok((start + u64::from(length) <= file_size)
+        .then(|| u32::try_from(start).ok())
+        .flatten()
+        .map(|start| (start, length, None, None)))
+}
+
+fn nef_jpeg_stream(
+    file: &mut (impl Read + Seek),
+    file_size: u64,
+    largest: bool,
+) -> Result<Option<(u32, u32)>> {
+    let mut candidates = nef_jpeg_streams(file, file_size, false)?;
     // Nikon's JpgFromRaw stream often has no dimensions in its TIFF IFD. Read
     // only its JPEG header to find the actual pixel size; compressed byte size
     // can rank a lower-resolution OtherImage above the full-size camera frame.
@@ -386,7 +498,7 @@ fn nef_jpeg_stream(
     // The thumbnail path keeps its existing byte-size choice for fast reads.
     // The Lightbox path instead selects by pixel area and uses byte length as
     // a tie-breaker or fallback when dimensions cannot be recovered.
-    let candidates = candidates.into_iter().filter(|(_, length, _, _)| *length > 0);
+    let candidates = candidates.into_iter();
     Ok(if largest {
         candidates
             .max_by_key(|(_, length, width, height)| {
@@ -411,6 +523,24 @@ fn nef_jpeg_dimensions_at(
     offset: u32,
     length: u32,
 ) -> Result<Option<(u32, u32)>> {
+    Ok(nef_jpeg_header_at(file, offset, length)?.map(|header| (header.width, header.height)))
+}
+
+/// What a JPEG's header says, read without its pixels.
+#[derive(Clone, Copy)]
+struct NefJpegHeader {
+    width: u32,
+    height: u32,
+    /// It brings its own colour profile.
+    icc: bool,
+}
+
+fn nef_jpeg_header_at(
+    file: &mut (impl Read + Seek),
+    offset: u32,
+    length: u32,
+) -> Result<Option<NefJpegHeader>> {
+    let mut icc = false;
     if length < 2 {
         return Ok(None);
     }
@@ -473,7 +603,12 @@ fn nef_jpeg_dimensions_at(
             file.read_exact(&mut frame)?;
             let height = u32::from(u16::from_be_bytes([frame[1], frame[2]]));
             let width = u32::from(u16::from_be_bytes([frame[3], frame[4]]));
-            return Ok((width > 0 && height > 0).then_some((width, height)));
+            return Ok((width > 0 && height > 0).then_some(NefJpegHeader { width, height, icc }));
+        }
+        if marker == 0xe2 && segment_length >= 14 {
+            let mut name = [0; 12];
+            file.read_exact(&mut name)?;
+            icc |= &name == b"ICC_PROFILE\0";
         }
         file.seek(SeekFrom::Start(segment_end))?;
     }
@@ -500,6 +635,54 @@ mod nef_jpeg_selection_tests {
         bytes.extend(width.to_be_bytes());
         bytes.extend([1, 1, 0x11, 0, 0xff, 0xd9]);
         bytes.resize(bytes.len() + length - 17, 0);
+    }
+
+    /// A NEF of these JPEGs: width, height, whether it has a colour profile.
+    fn nef(jpegs: &[(u16, u16, bool)]) -> std::path::PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let mut bytes = b"II\x2a\0\x08\0\0\0".to_vec();
+        let first = 8 + jpegs.len() as u32 * 30;
+        for index in 0..jpegs.len() as u32 {
+            let next = if index + 1 < jpegs.len() as u32 { 8 + (index + 1) * 30 } else { 0 };
+            append_ifd(&mut bytes, first + index * 100, 100, next);
+        }
+        for &(width, height, icc) in jpegs {
+            let start = bytes.len();
+            append_jpeg(&mut bytes, width, height, 100);
+            if icc {
+                let mut profile = vec![0xff, 0xe2, 0, 14];
+                profile.extend(b"ICC_PROFILE\0");
+                bytes.splice(start + 2..start + 2, profile);
+                bytes.truncate(start + 100);
+            }
+        }
+        let path = std::env::temp_dir().join(format!(
+            "pic-nef-choice-{}-{}.nef",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_thumbnail_uses_the_smallest_jpeg_that_shows_the_same_picture() {
+        let full = (6048, 4032, false);
+        let small = (640, 424, false);
+        for (jpegs, max_edge, chosen, why) in [
+            (vec![(160, 120, false), full, (1620, 1080, false), small], 320, 640, "large enough"),
+            (vec![full, (1620, 1080, false), small], 1024, 1620, "a larger thumbnail"),
+            (vec![full, small], 1024, 6048, "nothing smaller is enough"),
+            (vec![full, (640, 480, false)], 320, 6048, "another shape: black bars"),
+            (vec![(6048, 4032, true), small], 320, 6048, "the small one lost the colour profile"),
+            (vec![(6048, 4032, true), (640, 424, true)], 320, 640, "both have it"),
+        ] {
+            let path = nef(&jpegs);
+            let bytes = nef_thumbnail_jpeg(&path, max_edge).unwrap().unwrap();
+            let header = nef_jpeg_header_at(&mut Cursor::new(&bytes), 0, bytes.len() as u32);
+            assert_eq!(header.unwrap().unwrap().width, chosen, "{why}");
+            fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]

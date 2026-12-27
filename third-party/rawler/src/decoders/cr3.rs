@@ -416,6 +416,19 @@ impl<'a> Decoder for Cr3Decoder<'a> {
     Ok(img)
   }
 
+  fn preview_jpeg(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<Vec<u8>>> {
+    if params.image_index != 0 {
+      return Ok(None);
+    }
+    let sample = self
+      .moov_trak(self.get_trak_index(Cr3ImageType::PreviewBig).unwrap_or(0))
+      .and_then(|trak| trak.mdia.minf.stbl.get_sample_offset(1));
+    match sample {
+      Some((offset, size)) => Ok(Some(file.read_range(offset as u64, size as u64)?).filter(|jpeg| jpeg.starts_with(&[0xff, 0xd8]))),
+      None => Ok(None),
+    }
+  }
+
   /// Extract preview image embedded in CR3
   fn preview_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
     if rawler_ignore_previews() {

@@ -301,6 +301,21 @@ fn is_nikon_raw(path: &str) -> bool {
     crate::image_format::for_path(path).is_some_and(|format| format.id == "nikon_raw")
 }
 
+/// A RAW whose thumbnail comes from the camera's JPEG at thumbnail size, so
+/// several can be made at once. Network files other than NEF are read whole.
+fn thumbnail_from_camera_jpeg(path: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    if crate::network_shares::private(path) {
+        return is_nikon_raw(path);
+    }
+    is_nikon_raw(path)
+        || Path::new(path).extension().is_some_and(|extension| {
+            ["arw", "cr2", "cr3", "raf", "rw2"]
+                .iter()
+                .any(|camera| extension.eq_ignore_ascii_case(camera))
+        })
+}
+
 fn is_dng(path: &str) -> bool {
     crate::image_format::for_path(path).is_some_and(|format| format.id == "dng")
 }
@@ -671,7 +686,7 @@ fn decode_raw_thumbnail_inner(reference: &str, max_edge: u32) -> Result<DecodedT
 
     if is_dng(reference) {
         match rawler_decode(reference, "thumbnail_dng_embedded", || {
-            dng_embedded_preview(&local_path)
+            dng_thumbnail_preview(&local_path, max_edge)
         }) {
             Ok(Some(preview)) => return Ok(preview),
             Ok(None) => {},
@@ -682,6 +697,12 @@ fn decode_raw_thumbnail_inner(reference: &str, max_edge: u32) -> Result<DecodedT
     // Read Nikon embedded images directly before asking rawler to decode;
     // applying them to DNG/CR2/ARW/etc. can misinterpret unrelated TIFF data.
     if is_nikon_raw(reference) {
+        if let Ok(Some(bytes)) = nef_thumbnail_jpeg(&local_path, max_edge) {
+            if let Ok(mut decoded) = decode_nef_jpeg_thumbnail(&bytes, max_edge, reference) {
+                decoded.scale = "smallest sufficient camera JPEG";
+                return Ok(decoded);
+            }
+        }
         for largest in [true, false] {
             let bytes = if largest {
                 nef_embedded_preview(&local_path)
@@ -713,6 +734,19 @@ fn decode_raw_thumbnail_inner(reference: &str, max_edge: u32) -> Result<DecodedT
             Ok(None) => failures.push("Nikon uncompressed thumbnail: not found".into()),
             Err(error) => failures.push(format!("Nikon uncompressed thumbnail: {error}")),
         }
+    }
+
+    // The camera's JPEG, decoded at thumbnail size like a NEF's. Any problem
+    // here leaves the photo to the slower ways below.
+    if let Ok(Some(mut decoded)) = rawler_decode(reference, "thumbnail_camera_jpeg", || {
+        let source = rawler::rawsource::RawSource::new_on_demand(&local_path)?;
+        rawler::get_decoder(&source)?
+            .preview_jpeg(&source, &rawler::decoders::RawDecodeParams::default())?
+            .map(|bytes| decode_nef_jpeg_thumbnail(&bytes, max_edge, reference))
+            .transpose()
+    }) {
+        decoded.scale = "camera JPEG";
+        return Ok(decoded);
     }
 
     // Call the embedded-image methods directly. The analyze helpers silently
@@ -3011,7 +3045,7 @@ mod embedded_nef_color_profile_tests {
         std::fs::write(&path, &nef).unwrap();
         let reference = path.to_str().unwrap();
         let thumbnail = decode_raw_thumbnail_inner(reference, 64).unwrap();
-        assert_eq!(thumbnail.scale, "embedded JPEG preview");
+        assert_eq!(thumbnail.scale, "smallest sufficient camera JPEG");
         assert_eq!(
             (thumbnail.source_width, thumbnail.source_height),
             (128, 96)

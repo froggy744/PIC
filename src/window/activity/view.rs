@@ -50,6 +50,8 @@ pub(in crate::window) enum ActivityRow {
         text: String,
         stoppable: bool,
     },
+    /// "Make all thumbnails" was stopped on the way: Continue.
+    ContinueThumbnails,
     /// A completed operation; opens its report.
     Result {
         id: ActivityId,
@@ -157,7 +159,11 @@ impl ActivityView {
                 None => ActivityRow::Empty("Preparing activity…"),
             });
         }
-        let idle = !busy && results.is_empty() && records.is_empty();
+        let continues = mode == ActivityMode::Recent && state.offers_continue();
+        if continues {
+            rows.push(ActivityRow::ContinueThumbnails);
+        }
+        let idle = !busy && !continues && results.is_empty() && records.is_empty();
         match mode {
             ActivityMode::Recent => {
                 if idle {
@@ -205,7 +211,7 @@ impl ActivityView {
                 {
                     footer.push(FooterButton::ShowMore);
                 }
-                if !results.is_empty() || unread > 0 {
+                if !results.is_empty() || unread > 0 || continues {
                     footer.push(FooterButton::Clear(ClearScope::Messages));
                 }
             }
@@ -376,6 +382,34 @@ mod tests {
             history.footer,
             [FooterButton::Back, FooterButton::Clear(ClearScope::History)]
         );
+    }
+
+    #[test]
+    fn a_stopped_make_all_thumbnails_offers_to_continue_until_it_runs_again_or_ends() {
+        let state = state();
+        let offered = || {
+            let view = ActivityView::of(&state, ActivityMode::Recent);
+            let offered = view.rows.contains(&ActivityRow::ContinueThumbnails);
+            // Clear must be there to dismiss it, also with nothing else shown.
+            assert!(!offered || view.footer.contains(&FooterButton::Clear(ClearScope::Messages)));
+            offered
+        };
+        assert!(!offered());
+        state.set_thumbnails_unfinished(true);
+        assert!(offered(), "read from the library at start");
+        state.set_preparing(true);
+        assert!(!offered(), "checking previews");
+        let run = state.begin(OperationKind::ThumbnailGeneration, "Creating previews", None);
+        assert!(!offered(), "running");
+        run.finish("Previews stopped");
+        // Previews made while scrolling must not take the offer away.
+        state.begin(OperationKind::ThumbnailGeneration, "Creating previews", None).finish("Previews created");
+        assert!(offered(), "stopped");
+        state.switch_library("/other.db".into());
+        assert!(!offered(), "another library");
+        state.set_thumbnails_unfinished(true);
+        state.set_thumbnails_unfinished(false);
+        assert!(!offered(), "all made");
     }
 
     #[test]

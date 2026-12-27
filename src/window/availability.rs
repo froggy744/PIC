@@ -74,8 +74,27 @@ enum RecoveryScope {
     /// Local photos without a thumbnail, at startup and after a reconnect.
     Missing,
     /// "Make all thumbnails": network photos and too small thumbnails as well.
-    /// Holds the imported roots, whose known state says what is offline.
-    All(Vec<String>),
+    /// Holds the imported roots, whose known state says what is offline, and
+    /// the library, which remembers a run that did not reach its end.
+    All(Vec<String>, std::path::PathBuf),
+}
+
+/// Library setting: "Make all thumbnails" began and has not reached its end.
+const THUMBNAILS_UNFINISHED: &str = "make-all-thumbnails-unfinished";
+
+fn thumbnails_unfinished(connection: &Connection) -> bool {
+    db::setting(connection, THUMBNAILS_UNFINISHED).ok().flatten().is_some()
+}
+
+fn remember_thumbnails_unfinished(connection: &Connection, unfinished: bool) {
+    let saved = if unfinished {
+        db::set_setting(connection, THUMBNAILS_UNFINISHED, "true")
+    } else {
+        db::delete_setting(connection, THUMBNAILS_UNFINISHED)
+    };
+    if let Err(error) = saved {
+        eprintln!("Could not remember whether all thumbnails are made: {error}");
+    }
 }
 
 /// Whether the imported root holding `path` is known to be offline.
@@ -132,7 +151,7 @@ fn spawn_thumbnail_recovery(
                     .collect(),
                 || control.is_cancelled(),
             ),
-            RecoveryScope::All(roots) => crate::thumbnail::all_missing_items(
+            RecoveryScope::All(roots, _) => crate::thumbnail::all_missing_items(
                 photos
                     .into_iter()
                     .map(|photo| crate::thumbnail::CataloguedPhoto {
@@ -160,15 +179,17 @@ fn spawn_thumbnail_recovery(
         }
         let mut failed = 0;
         let mut created = 0usize;
+        let mut disk_full = false;
         let create_started = std::time::Instant::now();
         for chunk in ready.chunks(64) {
             if control.is_cancelled() {
                 break;
             }
-            if let (RecoveryScope::All(_), Some(folder)) =
+            if let (RecoveryScope::All(..), Some(folder)) =
                 (&scope, nearly_full_thumbnail_disk(THUMBNAIL_DISK_RESERVE))
             {
                 failed += 1;
+                disk_full = true;
                 send(scanner::ScanEvent::Failed {
                     path: folder,
                     error: "Stopped making thumbnails: less than 5 GB is free on this disk".into(),
@@ -188,7 +209,7 @@ fn spawn_thumbnail_recovery(
                         finished,
                     ),
                 ),
-                RecoveryScope::All(roots) => {
+                RecoveryScope::All(roots, _) => {
                     // A share that went offline meanwhile is passed over.
                     online = chunk
                         .iter()
@@ -213,7 +234,7 @@ fn spawn_thumbnail_recovery(
                 if let Some(Err(error)) = result {
                     // The drive can disappear during an active thumbnail pass.
                     let known_offline =
-                        matches!(&scope, RecoveryScope::All(roots) if root_is_offline(roots, path));
+                        matches!(&scope, RecoveryScope::All(roots, _) if root_is_offline(roots, path));
                     if known_offline || !crate::source::file_available(path) {
                         offline += 1;
                         continue;
@@ -235,6 +256,12 @@ fn spawn_thumbnail_recovery(
             );
         }
         send(scanner::ScanEvent::ThumbnailsDeferred { total: offline });
+        if let (RecoveryScope::All(_, library), false) = (&scope, disk_full || control.is_cancelled()) {
+            if let Ok(connection) = db::open_existing(library) {
+                remember_thumbnails_unfinished(&connection, false);
+            }
+            send(scanner::ScanEvent::AllThumbnailsMade);
+        }
         send(if control.is_cancelled() {
             scanner::ScanEvent::Cancelled { imported: 0 }
         } else {

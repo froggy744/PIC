@@ -14,7 +14,7 @@
 
 use super::{ActivityId, ActivityManager, FailureKind, OperationKind, ReportFile};
 use crate::operation_outcome::FileOutcome;
-use std::cell::{Ref, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -55,6 +55,9 @@ pub(crate) struct ActivityState {
     controls: RefCell<HashMap<ActivityId, StopControl>>,
     preparing: RefCell<Preparing>,
     preparing_stop: RefCell<Option<Rc<dyn Fn()>>>,
+    /// "Make all thumbnails" began in the open library and has not reached
+    /// its end: running now, or to be continued.
+    thumbnails_unfinished: Cell<bool>,
     listener: RefCell<Option<Rc<dyn Fn(ActivityChange)>>>,
 }
 
@@ -77,6 +80,7 @@ impl ActivityState {
             controls: RefCell::new(HashMap::new()),
             preparing: RefCell::new(Preparing::default()),
             preparing_stop: RefCell::new(None),
+            thumbnails_unfinished: Cell::new(false),
             listener: RefCell::new(None),
         })
     }
@@ -111,6 +115,7 @@ impl ActivityState {
         self.library.replace(library);
         if switched {
             self.preparing.replace(Preparing::default());
+            self.thumbnails_unfinished.set(false);
         }
         self.changed(ActivityChange::Structure);
     }
@@ -272,6 +277,24 @@ impl ActivityState {
             self.changed(ActivityChange::Structure);
         }
         saving
+    }
+
+    pub fn set_thumbnails_unfinished(&self, unfinished: bool) {
+        self.thumbnails_unfinished.set(unfinished);
+        self.changed(ActivityChange::Structure);
+    }
+
+    /// Whether to offer to continue "Make all thumbnails": not while
+    /// thumbnails are being made or a scan prepares.
+    pub fn offers_continue(&self) -> bool {
+        self.thumbnails_unfinished.get()
+            && !self.preparing.borrow().active
+            && !self
+                .manager
+                .borrow()
+                .shown_active(&self.library.borrow())
+                .iter()
+                .any(|operation| operation.kind == OperationKind::ThumbnailGeneration)
     }
 
     pub fn preparing(&self) -> Preparing {

@@ -75,6 +75,8 @@ pub enum ScanEvent {
     ThumbnailCreated {
         path: PathBuf,
     },
+    /// "Make all thumbnails" reached its end, not stopped on the way.
+    AllThumbnailsMade,
     Failed {
         path: PathBuf,
         error: String,

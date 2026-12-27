@@ -924,15 +924,17 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         Rc::new(RefCell::new(None));
     // The library whose thumbnails the user asked to make, until that starts.
     let make_all_thumbnails: Rc<RefCell<Option<std::path::PathBuf>>> = Rc::new(RefCell::new(None));
+    let make_thumbnails: Rc<dyn Fn()> = {
+        let connection = connection.clone();
+        let wanted = make_all_thumbnails.clone();
+        Rc::new(move || {
+            // The next tick without a running scan takes it up.
+            wanted.replace(db::connection_path(&connection.borrow()).ok());
+        })
+    };
+    operation_progress.set_continue_thumbnails(make_thumbnails.clone());
     let settings_maintenance = crate::settings::LibraryMaintenance {
-        make_thumbnails: {
-            let connection = connection.clone();
-            let wanted = make_all_thumbnails.clone();
-            Rc::new(move || {
-                // The next tick without a running scan takes it up.
-                wanted.replace(db::connection_path(&connection.borrow()).ok());
-            })
-        },
+        make_thumbnails,
         show_damaged_photos: {
             let connection = connection.clone();
             let operation_progress = operation_progress.clone();
@@ -5023,12 +5025,14 @@ fn start_photo_export_single(
                     let mut photos = db::photos(&connection, None, false, None)?;
                     retain_enabled_formats(&connection, &mut photos);
                     let scope = if everything {
+                        remember_thumbnails_unfinished(&connection, true);
                         RecoveryScope::All(
                             db::folders(&connection)?
                                 .into_iter()
                                 .filter(|folder| folder.imported_root)
                                 .map(|folder| folder.path)
                                 .collect(),
+                            database,
                         )
                     } else {
                         RecoveryScope::Missing
@@ -5074,6 +5078,9 @@ fn start_photo_export_single(
                     let activity = operation_progress.activity();
                     activity.set_preparing(true);
                     activity.set_preparing_status("Checking previews…");
+                    if everything {
+                        activity.set_thumbnails_unfinished(true);
+                    }
                     activity.set_preparing_stoppable(true);
                     spawn_thumbnail_recovery(photos, scope, startup_paths, generation, sender, control);
                 },

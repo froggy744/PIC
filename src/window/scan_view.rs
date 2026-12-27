@@ -109,6 +109,8 @@ pub(super) enum ScanEffect {
     RebuildFolderStream,
     /// Record whether the thumbnail pass deferred offline sources.
     RecoveryDeferred(bool),
+    /// Nothing of "Make all thumbnails" is left to continue.
+    AllThumbnailsMade,
     /// Start the next queued folder of the job.
     StartNextScan,
     /// Refresh the library availability statistics.
@@ -457,6 +459,7 @@ impl ScanView {
             ScanEvent::ThumbnailsDeferred { total } => {
                 effects.push(ScanEffect::RecoveryDeferred(*total > 0));
             }
+            ScanEvent::AllThumbnailsMade => effects.push(ScanEffect::AllThumbnailsMade),
             ScanEvent::ThumbnailsStarted { total } => {
                 effects.push(ScanEffect::Trace(ScanTrace::ThumbnailsStarted {
                     total: *total,
@@ -893,6 +896,7 @@ fn passes_after_stop(event: &ScanEvent) -> bool {
             | ScanEvent::FoldersRemoved
             | ScanEvent::LibraryCountsChanged { .. }
             | ScanEvent::ThumbnailCreated { .. }
+            | ScanEvent::AllThumbnailsMade
     )
 }
 

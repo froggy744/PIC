@@ -32,6 +32,8 @@ pub struct OperationProgressUi {
     activity_hovered: Cell<bool>,
     activity_refresh_deferred: Cell<bool>,
     history_mode: Cell<bool>,
+    /// Starts "Make all thumbnails" again, for Continue.
+    continue_thumbnails: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 impl OperationProgressUi {
@@ -159,6 +161,7 @@ impl OperationProgressUi {
             activity_hovered: Cell::new(false),
             activity_refresh_deferred: Cell::new(false),
             history_mode: Cell::new(false),
+            continue_thumbnails: RefCell::new(None),
         });
         let weak = Rc::downgrade(&this);
         this.activity.set_listener(Rc::new(move |change| {
@@ -268,12 +271,13 @@ impl OperationProgressUi {
         let (sender, receiver) = std::sync::mpsc::channel();
         let database = library.clone();
         std::thread::spawn(move || {
-            let (records, reports) = crate::db::open_existing(&database)
+            let (records, reports, unfinished) = crate::db::open_existing(&database)
                 .ok().map(|connection| (
                     activity::load_failures(&connection, &database).unwrap_or_default(),
                     activity::load_reports(&connection, &database).unwrap_or_default(),
+                    thumbnails_unfinished(&connection),
                 )).unwrap_or_default();
-            let _ = sender.send((records, reports));
+            let _ = sender.send((records, reports, unfinished));
         });
         let weak = Rc::downgrade(self);
         glib::timeout_add_local(Duration::from_millis(50), move || {
@@ -283,10 +287,13 @@ impl OperationProgressUi {
             if this.activity_load_generation.get() != generation {
                 return glib::ControlFlow::Break;
             }
-            let Ok((records, reports)) = receiver.try_recv() else {
+            let Ok((records, reports, unfinished)) = receiver.try_recv() else {
                 return glib::ControlFlow::Continue;
             };
             this.activity.restore(reports, records);
+            if unfinished {
+                this.activity.set_thumbnails_unfinished(true);
+            }
             glib::ControlFlow::Break
         });
     }
@@ -295,6 +302,10 @@ impl OperationProgressUi {
     pub fn set_retry_handler(self: &Rc<Self>, handler: Rc<dyn Fn(std::path::PathBuf)>) {
         self.failure_actions.set_scan_retry(handler);
         self.rebuild_activity_popover();
+    }
+
+    pub fn set_continue_thumbnails(&self, handler: Rc<dyn Fn()>) {
+        self.continue_thumbnails.replace(Some(handler));
     }
 
     pub fn set_locate_handler(self: &Rc<Self>, handler: Rc<dyn Fn(std::path::PathBuf)>) {
@@ -469,6 +480,7 @@ impl OperationProgressUi {
                 activity::ActivityRow::Preparing { text, stoppable } => {
                     self.append_preparing_status(&text, stoppable)
                 }
+                activity::ActivityRow::ContinueThumbnails => self.append_continue_thumbnails(),
                 activity::ActivityRow::Result { id, title, detail, finished_at } => {
                     self.append_result_row(id, &title, detail.as_deref(), finished_at)
                 }
@@ -525,6 +537,9 @@ impl OperationProgressUi {
                         activity::ClearScope::Messages => {
                             this.activity_load_generation.set(this.activity_load_generation.get().wrapping_add(1));
                             this.history_mode.set(false);
+                            if this.activity.offers_continue() {
+                                this.forget_unfinished_thumbnails();
+                            }
                             this.activity.clear_messages();
                             this.rebuild_activity_popover_later();
                         }
@@ -563,6 +578,40 @@ impl OperationProgressUi {
             dialog.present(Some(parent));
         }
         dialog
+    }
+
+    fn append_continue_thumbnails(self: &Rc<Self>) {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let label = gtk::Label::new(Some("Not all thumbnails are made"));
+        label.set_xalign(0.0);
+        label.set_hexpand(true);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        row.append(&label);
+        let button = gtk::Button::with_label("Continue");
+        button.set_tooltip_text(Some("Make the thumbnails that are still missing"));
+        button.add_css_class("flat");
+        button.set_size_request(-1, 32);
+        let weak = Rc::downgrade(self);
+        button.connect_clicked(move |button| {
+            button.set_sensitive(false);
+            let handler = weak.upgrade().and_then(|this| this.continue_thumbnails.borrow().clone());
+            if let Some(handler) = handler {
+                handler();
+            }
+        });
+        row.append(&button);
+        self.activity_list.append(&row);
+    }
+
+    /// Clear dismissed the offer to continue: for good, not until restart.
+    fn forget_unfinished_thumbnails(&self) {
+        self.activity.set_thumbnails_unfinished(false);
+        let library = self.activity.library();
+        std::thread::spawn(move || {
+            if let Ok(connection) = crate::db::open_existing(&library) {
+                remember_thumbnails_unfinished(&connection, false);
+            }
+        });
     }
 
     fn append_result_row(
@@ -965,6 +1014,55 @@ mod progress_timer_regression_tests {
         assert!(warnings.is_empty(), "{warnings:#?}");
     }
 
+    #[test]
+    #[ignore = "requires a GTK display; run under Xvfb"]
+    fn continue_is_offered_after_a_restart_and_clear_dismisses_it_for_good() {
+        gtk::init().expect("GTK initialization");
+        let folder = std::env::temp_dir().join(format!("pic-continue-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let connection = crate::db::open(&folder.join("library.db")).unwrap();
+        remember_thumbnails_unfinished(&connection, true);
+        let progress = OperationProgressUi::new();
+        let continued = Rc::new(Cell::new(0));
+        let count = continued.clone();
+        progress.set_continue_thumbnails(Rc::new(move || count.set(count.get() + 1)));
+        progress.show_library(&connection);
+        let wait = |done: &dyn Fn() -> bool| {
+            let until = std::time::Instant::now() + Duration::from_secs(5);
+            while !done() {
+                assert!(std::time::Instant::now() < until, "timed out");
+                glib::MainContext::default().iteration(false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        wait(&|| progress.activity.offers_continue());
+        progress.render_activity_popover();
+        find_button(progress.activity_list.upcast_ref(), "Continue").expect("Continue").emit_clicked();
+        assert_eq!(continued.get(), 1);
+        find_button(progress.activity_list.upcast_ref(), "Clear").expect("Clear").emit_clicked();
+        wait(&|| !thumbnails_unfinished(&connection));
+        progress.render_activity_popover();
+        assert!(find_button(progress.activity_list.upcast_ref(), "Continue").is_none());
+        drop(connection);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    fn find_button(widget: &gtk::Widget, text: &str) -> Option<gtk::Button> {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+            if button.label().as_deref() == Some(text) {
+                return Some(button.clone());
+            }
+        }
+        let mut child = widget.first_child();
+        while let Some(next) = child {
+            if let Some(found) = find_button(&next, text) {
+                return Some(found);
+            }
+            child = next.next_sibling();
+        }
+        None
+    }
+
     fn find_stop(widget: &gtk::Widget) -> Option<gtk::Button> {
         if let Some(button) = widget.downcast_ref::<gtk::Button>() {
             return (button.label().as_deref() == Some("Stop")).then(|| button.clone());
@@ -1234,6 +1332,14 @@ mod progress_timer_regression_tests {
                     }
                     child = widget.next_sibling();
                 }
+            }
+            "continue" => {
+                crate::css::install_foundation(&gtk::gdk::Display::default().expect("display"));
+                progress
+                    .activity()
+                    .begin(activity::OperationKind::ThumbnailGeneration, "Creating previews", None)
+                    .finish("Previews stopped");
+                progress.activity().set_thumbnails_unfinished(true);
             }
             "idle" => {}
             // "update-bar" leaves the popover closed, to see the bar itself.

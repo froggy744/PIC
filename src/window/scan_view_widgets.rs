@@ -579,6 +579,7 @@ impl ScanTimer {
                     context.sort.get(),
                     &parts.gallery,
                 ),
+                ScanEffect::AllThumbnailsMade => activity.set_thumbnails_unfinished(false),
                 ScanEffect::RecoveryDeferred(deferred) => {
                     parts.thumbnail_recovery_deferred.set(deferred)
                 }

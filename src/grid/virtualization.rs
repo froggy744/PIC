@@ -9,17 +9,6 @@ struct FolderCatalogEntry {
     photo_count: usize,
 }
 
-/// A fully built Folder stream kept alive between view switches.
-///
-/// Keeping the exact PhotoObjects plus their group ranges lets re-entering
-/// Folder mode show the stream at once instead of building it again.
-#[derive(Clone)]
-struct FolderStreamCache {
-    photos: Vec<PhotoObject>,
-    ranges: Vec<GroupRange>,
-    order: Vec<i64>,
-}
-
 /// Minimum height needed by the Folder section header's contents.
 
 fn make_folder_tile(
@@ -1509,14 +1498,11 @@ impl Gallery {
         // These are model updates only: availability was already determined
         // from registered folders above, with no original-file access.
         if self.group_mode.get() != GroupMode::Folder {
-            if let Some(cache) = self.folder_cache.borrow().as_ref() {
-                photos.extend(cache.photos.iter().filter_map(|photo| {
-                    updates
-                        .get(&photo.folder_id())
-                        .is_some_and(|available| photo.original_available() != *available)
-                        .then(|| photo.clone())
-                }));
-            }
+            photos.extend(self.kept_folder_stream.photos_where(|photo| {
+                updates
+                    .get(&photo.folder_id())
+                    .is_some_and(|available| photo.original_available() != *available)
+            }));
         }
         let trace = std::env::var_os("PICASA_TRACE").is_some();
         if trace {
@@ -1894,8 +1880,7 @@ impl Gallery {
         let current_columns = self.current_columns.clone();
         let tile_height = self.tile_height.clone();
         let show_file_names = self.show_file_names.clone();
-        let folder_order = self.folder_order.clone();
-        let folder_cache = self.folder_cache.clone();
+        let kept_folder_stream = self.kept_folder_stream.clone();
         let replace_generation = self.replace_generation.clone();
         let replace_generation_for_paint = replace_generation.clone();
         let stream_building = self.stream_building.clone();
@@ -1948,12 +1933,7 @@ impl Gallery {
                             &group_date,
                             &group_ranges,
                         );
-                        save_folder_cache_for(
-                            &folder_cache,
-                            &current_photos,
-                            &group_ranges,
-                            &folder_order,
-                        );
+                        kept_folder_stream.keep(&current_photos.borrow(), &group_ranges.borrow());
                         sectioned_folder.refresh_model();
                     }
                     if std::env::var_os("PICASA_TRACE").is_some() {
@@ -2029,12 +2009,7 @@ impl Gallery {
 
             if end >= photos.len() {
                 if group_mode.get() == GroupMode::Folder {
-                    save_folder_cache_for(
-                        &folder_cache,
-                        &current_photos,
-                        &group_ranges,
-                        &folder_order,
-                    );
+                    kept_folder_stream.keep(&current_photos.borrow(), &group_ranges.borrow());
 
                     group_header.set_visible(false);
                     group_title.set_text("");
@@ -2152,20 +2127,6 @@ impl Gallery {
         self.stream_building.set(false);
     }
 }
-fn save_folder_cache_for(
-    cache: &Rc<RefCell<Option<FolderStreamCache>>>,
-    current_photos: &Rc<RefCell<Vec<PhotoObject>>>,
-    group_ranges: &Rc<RefCell<Vec<GroupRange>>>,
-    folder_order: &Rc<RefCell<Vec<i64>>>,
-) {
-    cache.replace(Some(FolderStreamCache {
-        photos: current_photos.borrow().clone(),
-        ranges: group_ranges.borrow().clone(),
-        order: folder_order.borrow().clone(),
-    }));
-}
-
-
 fn visible_thumbnail_candidate(
     visual_loaded: bool,
     thumbnail_available: bool,

@@ -15,12 +15,9 @@ use super::photo_change::{self, ChangeKind, ChangeView, Shown};
 use super::photo_marks::{MarkChange, MarkPlan, Membership};
 use super::{refresh_grid, AlbumChange, Front, PhotoActionContext, PropertiesSurface};
 use crate::db;
+use crate::grid::folder_stream::StreamEvent;
 use crate::photo_object::PhotoObject;
 use crate::sidebar;
-
-/// More changed photos than this are not read again one by one for the hidden
-/// Folder stream; it is rebuilt on the next visit.
-const FOLDER_STREAM_UPDATE_LIMIT: usize = 500;
 
 /// A change already written to the database, with the values it wrote.
 pub(super) enum PhotoChange<'a> {
@@ -138,14 +135,12 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
 
     give_values(context, &change, &wanted, shown.as_ref(), lightbox_shown);
     if let Some(gallery) = context.gallery.borrow().upgrade() {
-        if fan_out.keeps_folder_stream && wanted.len() <= FOLDER_STREAM_UPDATE_LIMIT {
-            let connection = context.connection.borrow();
-            gallery.update_hidden_folder_stream(&wanted, |id| {
-                db::photo(&connection, id).ok().flatten()
-            });
-        } else {
-            gallery.forget_hidden_folder_stream();
-        }
+        let connection = context.connection.borrow();
+        gallery.folder_stream_event(StreamEvent::PhotosChanged {
+            ids: &wanted,
+            moved: !fan_out.keeps_folder_stream,
+            record: &|id| db::photo(&connection, id).ok().flatten(),
+        });
     }
 
     match fan_out.shown {
@@ -553,7 +548,7 @@ mod tests {
             );
         };
         rate(4, Membership::Keep);
-        assert!(gallery.can_restore_folder_cache());
+        assert!(gallery.folder_stream_kept());
         gallery.set_grouping(grid::GroupMode::Folder, grid::GroupDate::Taken);
         let ratings = |gallery: &grid::Gallery| -> Vec<i32> {
             let photos = gallery.photo_objects();
@@ -563,7 +558,7 @@ mod tests {
 
         gallery.set_grouping(grid::GroupMode::None, grid::GroupDate::Taken);
         rate(5, Membership::Rebuild);
-        assert!(!gallery.can_restore_folder_cache());
+        assert!(!gallery.folder_stream_kept());
     }
 
     /// Removing a tag the metadata filter narrows on takes the photo out of

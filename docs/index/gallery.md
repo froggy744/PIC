@@ -51,6 +51,7 @@ See also: decoding in [thumbnails and RAW](thumbnails-raw.md); which photos are 
 | `src/grid/zoom_settle.rs` | **Zoom settle**: `ZoomSettle::{grid, wall}`, `scale(old_px, elapsed)`, `finished`. Pure, table tests; the frame callbacks are in `view.rs` (All Photos) and `sectioned_folder.rs` (grouped Grid, walls). |
 | `src/grid/surface_layout.rs` | **Surface layout**: `SurfaceLayout::{Grid, Wall}` answers `place`, `photo_at`, `visible`, `vertical_neighbor`, `page_target`; `GridLayout::stack` places Grid's sections. Pure, table tests. Asked through `SectionedFolderView::with_layout`. |
 | `src/grid/viewport_restore.rs` | **Viewport restore**: `Requests`/`Ticket` (newest wins), `Restore` (pure: user scroll, tries, hold, building; table tests), `run` (GTK side, per frame or timer). Adapters: `SectionedFolderView::restore_when_ready`, `restore_grid_view_when_ready` (`navigation.rs`), `Gallery::restore_when_built`. |
+| `src/grid/folder_stream.rs` | **Kept Folder stream**: `KeptFolderStream` and the one rule for keeping, updating or dropping it (`StreamEvent`: `Browsed`, `Reloaded`, `PhotosChanged`; table test). Callers use `Gallery::folder_stream_event` (`grouping.rs`). |
 | `src/grid/metadata_index.rs` | Grid-side metadata index view. |
 | `src/grid/masonry_layout.rs` | Masonry layout math. |
 | `src/grid/history_tests.rs` | History view tests. |

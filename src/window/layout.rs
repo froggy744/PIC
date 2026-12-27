@@ -125,7 +125,7 @@
             // grid model is not the Folder stream, so it must be reloaded.
             let reuse_folder_stream = can_reuse_folder_stream_for_destination(
                 folder_target.is_some(),
-                gallery.can_restore_folder_cache(),
+                gallery.folder_stream_kept(),
             );
             crate::nav_transition_trace!(
                 "stage=navigation_plan id={nav_request} destination={new_filter:?} folder_target={:?} reuse_folder_stream={reuse_folder_stream} stream_building={}",
@@ -196,7 +196,7 @@
                         &gallery,
                         None,
                         None,
-                        false, // First Folder load needs fresh, correctly ordered membership.
+                        RefreshCause::Reload, // First Folder load needs fresh, correctly ordered membership.
                     );
                     Some(REFRESH_GENERATION.load(std::sync::atomic::Ordering::Relaxed))
                 }

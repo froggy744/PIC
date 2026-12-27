@@ -46,9 +46,9 @@ pub struct Gallery {
     pub group_header: gtk::Box,
     group_title: gtk::Label,
     group_count: gtk::Label,
-    // Reusable Folder stream. Populated whenever the Folder sections are built
-    // and restored when re-entering Folder mode so Open in Folder is instant.
-    folder_cache: Rc<RefCell<Option<FolderStreamCache>>>,
+    // Kept whenever the Folder sections are built and shown again when
+    // re-entering Folder mode, so Open in Folder is instant.
+    kept_folder_stream: Rc<KeptFolderStream>,
     // Presentation-only Folder section order. This must never reorder the
     // shared Library photo model. Empty means use the natural range order.
     folder_order: Rc<RefCell<Vec<i64>>>,
@@ -586,7 +586,7 @@ impl Gallery {
             group_header,
             group_title,
             group_count,
-            folder_cache: Rc::new(RefCell::new(None)),
+            kept_folder_stream: Rc::default(),
             folder_order: Rc::new(RefCell::new(Vec::new())),
             folder_catalog: Rc::new(RefCell::new(Vec::new())),
             folder_view_changed: Rc::new(RefCell::new(None)),

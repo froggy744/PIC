@@ -68,7 +68,7 @@ impl Gallery {
             self.group_title.set_text("");
             self.group_count.set_text("");
             self.sectioned_folder.refresh_model();
-            if old_mode != GroupMode::Folder && !self.restore_folder_cache() {
+            if old_mode != GroupMode::Folder && !self.show_kept_folder_stream() {
                 // The current model may still contain All Photos/Favourites in
                 // a global date order. Do not briefly render that as hundreds
                 // of false folder sections while the correctly ordered Folder
@@ -238,92 +238,43 @@ impl Gallery {
 
     fn rebuild_folder_rows(&self) {
         self.sectioned_folder.refresh_model();
-        self.save_folder_cache();
+        self.keep_folder_stream();
     }
 
     /// Remember the current Folder stream so re-entering Folder mode can reuse
     /// the already built PhotoObjects.
-    fn save_folder_cache(&self) {
-        if self.group_mode.get() != GroupMode::Folder {
-            return;
-        }
-        save_folder_cache_for(
-            &self.folder_cache,
-            &self.current_photos,
-            &self.group_ranges,
-            &self.folder_order,
-        );
-    }
-
-    /// Photos changed while other photos are shown, and none of them moved in
-    /// the Folder stream: give the cached stream's own objects the new values,
-    /// so returning to it needs no rebuild. `record` reads a photo's saved row.
-    pub fn update_hidden_folder_stream(
-        &self,
-        ids: &HashSet<i64>,
-        record: impl Fn(i64) -> Option<Photo>,
-    ) {
-        if self.group_mode.get() == GroupMode::Folder || ids.is_empty() {
-            return;
-        }
-        let mut current = true;
-        if let Some(cache) = self.folder_cache.borrow().as_ref() {
-            for photo in cache.photos.iter() {
-                if ids.contains(&photo.id_direct()) {
-                    match record(photo.id_direct()) {
-                        Some(record) => photo.set_from_photo(&record),
-                        None => current = false,
-                    }
-                }
-            }
-        }
-        if !current {
-            self.folder_cache.replace(None);
+    fn keep_folder_stream(&self) {
+        if self.group_mode.get() == GroupMode::Folder {
+            self.kept_folder_stream
+                .keep(&self.current_photos.borrow(), &self.group_ranges.borrow());
         }
     }
 
-    /// Photos changed while other photos are shown, and the cached Folder
-    /// stream may hold others or another order now: rebuild it on the next
-    /// visit.
-    pub fn forget_hidden_folder_stream(&self) {
-        if self.group_mode.get() != GroupMode::Folder {
-            self.folder_cache.replace(None);
+    /// Tell the kept Folder stream what happened; it decides whether it can
+    /// still be shown again ([`folder_stream`]).
+    pub(crate) fn folder_stream_event(&self, event: StreamEvent) {
+        self.kept_folder_stream
+            .after(&event, self.group_mode.get() == GroupMode::Folder);
+    }
+
+    /// Whether re-entering Folder mode shows the kept stream, with no rebuild.
+    pub fn folder_stream_kept(&self) -> bool {
+        let kept = self.kept_folder_stream.is_kept();
+        if std::env::var_os("PICASA_TRACE").is_some() {
+            eprintln!("PIC_NAV folder_stream_kept={kept}");
         }
+        kept
     }
 
-    /// Discard membership from a previous query before refreshing the grid.
-    pub fn invalidate_folder_cache(&self) {
-        self.folder_cache.replace(None);
-    }
-
-    /// Restore a previously built Folder stream when re-entering Folder mode.
-    ///
-    /// Returns true when the cached photos can be reused as-is (section order
-    /// unchanged). `selection` reads the photos through `store`, so both are
-    /// replaced together.
-    pub fn can_restore_folder_cache(&self) -> bool {
-        let Some(cache) = self.folder_cache.borrow().as_ref().cloned() else {
-            if std::env::var_os("PICASA_TRACE").is_some() { eprintln!("PIC_NAV folder_cache_restore result=reject reason=no_cached_rows"); }
+    /// Show the kept Folder stream again. `selection` reads the photos
+    /// through `store`, so both are replaced together.
+    fn show_kept_folder_stream(&self) -> bool {
+        let Some((photos, ranges)) = self.kept_folder_stream.stream() else {
             return false;
         };
-        if cache.order != *self.folder_order.borrow() {
-            if std::env::var_os("PICASA_TRACE").is_some() { eprintln!("PIC_NAV folder_cache_restore result=reject reason=folder_order_mismatch"); }
-            return false;
-        }
-        if std::env::var_os("PICASA_TRACE").is_some() { eprintln!("PIC_NAV folder_cache_restore result=hit"); }
-        true
-    }
-
-    fn restore_folder_cache(&self) -> bool {
-        let Some(cache) = self.folder_cache.borrow().clone() else {
-            return false;
-        };
-        if cache.order != *self.folder_order.borrow() {
-            return false;
-        }
-        self.current_photos.replace(cache.photos.clone());
-        self.group_ranges.replace(cache.ranges.clone());
-        self.store.splice(0, self.store.n_items(), &cache.photos);
+        self.current_photos.replace(photos.clone());
+        self.group_ranges.replace(ranges);
+        self.store.splice(0, self.store.n_items(), &photos);
         self.sectioned_folder.refresh_model();
         true
     }
@@ -349,9 +300,7 @@ impl Gallery {
 
         self.folder_catalog.replace(catalog);
         self.folder_order.replace(folder_order.to_vec());
-        // Cached rows encode the previous catalog/order. Force the next Folder
-        // entry to use the new anchors instead of reusing stale rows.
-        self.folder_cache.replace(None);
+        self.folder_stream_event(StreamEvent::Reloaded);
         if self.group_mode.get() == GroupMode::Folder {
             self.rebuild_folder_rows();
         }

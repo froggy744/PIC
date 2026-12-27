@@ -68,6 +68,17 @@ fn no_target_refresh(filter: sidebar::SidebarFilter) -> NoTargetRefresh {
     }
 }
 
+/// Why the grid is refreshed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefreshCause {
+    /// Another destination; no photo, filter or order changed.
+    ViewSwitch,
+    /// Text typed in the search field.
+    Search,
+    /// Photos, filters or the sort may have changed.
+    Reload,
+}
+
 fn refresh_grid(
     connection: &Rc<RefCell<Connection>>,
     filter: sidebar::SidebarFilter,
@@ -96,7 +107,7 @@ fn refresh_grid(
             prepare_started.elapsed().as_millis()
         );
     }
-    refresh_grid_inner(connection, filter, search, sort, gallery, folder_target, None, false);
+    refresh_grid_inner(connection, filter, search, sort, gallery, folder_target, None, RefreshCause::Reload);
 }
 
 /// Show History again after its switch chose another kind, scrolled to
@@ -120,7 +131,7 @@ fn refresh_history_kind(
         gallery,
         None,
         Some(anchor),
-        false,
+        RefreshCause::Reload,
     );
 }
 
@@ -135,7 +146,7 @@ fn refresh_grid_for_navigation(
     gallery: &Rc<grid::Gallery>,
 ) {
     debug_assert!(!matches!(filter, sidebar::SidebarFilter::Folder(_)));
-    refresh_grid_inner(connection, filter, "", sort, gallery, None, None, true);
+    refresh_grid_inner(connection, filter, "", sort, gallery, None, None, RefreshCause::ViewSwitch);
 }
 
 /// Show what was typed in the search field. Searching changes no photo, so the
@@ -152,7 +163,7 @@ fn refresh_grid_for_search(
     if query.is_empty() || crate::similar::queried_photo(query).is_some() {
         refresh_grid(connection, filter, query, sort, gallery);
     } else {
-        refresh_grid_inner(connection, filter, query, sort, gallery, None, None, true);
+        refresh_grid_inner(connection, filter, query, sort, gallery, None, None, RefreshCause::Search);
     }
 }
 
@@ -191,7 +202,7 @@ fn refresh_grid_preserving_folder_viewport(
             anchor.as_ref().map_or(0.0, |anchor| anchor.scroll_y),
         );
     }
-    refresh_grid_inner(connection, filter, search, sort, gallery, None, anchor, false);
+    refresh_grid_inner(connection, filter, search, sort, gallery, None, anchor, RefreshCause::Reload);
 }
 
 fn refresh_grid_to_folder(
@@ -212,7 +223,7 @@ fn refresh_grid_to_folder(
         gallery,
         Some((folder_id, folder_path, center_folder)),
         None,
-        false,
+        RefreshCause::Reload,
     );
 }
 
@@ -224,18 +235,12 @@ fn refresh_grid_inner(
     gallery: &Rc<grid::Gallery>,
     folder_target: Option<(i64, String, bool)>,
     viewport_anchor: Option<FolderViewportAnchor>,
-    retain_folder_cache: bool,
+    cause: RefreshCause,
 ) {
-    // A navigation-only model change must not discard the cached continuous
-    // Folder stream. Any real data/filter/search refresh still invalidates it.
-    if !retain_folder_cache {
-        gallery.invalidate_folder_cache();
-    } else {
-        crate::nav_transition_trace!(
-            "stage=folder_cache_retained destination={filter:?} eligible={}",
-            gallery.can_restore_folder_cache()
-        );
-    }
+    gallery.folder_stream_event(match cause {
+        RefreshCause::ViewSwitch | RefreshCause::Search => StreamEvent::Browsed,
+        RefreshCause::Reload => StreamEvent::Reloaded,
+    });
     // Leaving History (or searching) hides its switch at once; History's
     // own result shows it again with fresh counts.
     if filter != sidebar::SidebarFilter::History || !search.is_empty() {
@@ -272,7 +277,6 @@ fn refresh_grid_inner(
     });
     let (sender, receiver) = std::sync::mpsc::channel();
     let database = db::connection_path(&connection.borrow()).ok();
-    let switched_view = retain_folder_cache && search.is_empty();
 
     std::thread::spawn(move || {
         let Some(database) = database else {
@@ -311,7 +315,7 @@ fn refresh_grid_inner(
                     });
                     // Another destination's photos start at the first one. The
                     // same photos again (Help closed) keep their place.
-                    let from_top = switched_view
+                    let from_top = cause == RefreshCause::ViewSwitch
                         && folder_target.is_none()
                         && viewport_anchor.is_none()
                         && !gallery.shows_photos(&visible_photo_ids);
@@ -1573,7 +1577,7 @@ mod photo_action_tests {
         gallery.set_grouping(grid::GroupMode::Folder, grid::GroupDate::Taken);
         gallery.replace(&photos);
         gallery.set_grouping(grid::GroupMode::None, grid::GroupDate::Taken);
-        assert!(gallery.can_restore_folder_cache());
+        assert!(gallery.folder_stream_kept());
         // A plain view switch must retain the previous Folder stream for
         // Open in Folder, even though the newly displayed view uses another
         // photo model. This is the previously unconditional invalidation.
@@ -1583,7 +1587,7 @@ mod photo_action_tests {
             PhotoSort { field: SortField::Name, direction: SortDirection::Ascending },
             &gallery,
         );
-        assert!(gallery.can_restore_folder_cache());
+        assert!(gallery.folder_stream_kept());
         // Typing a search keeps it too.
         refresh_grid_for_search(
             &connection,
@@ -1592,19 +1596,19 @@ mod photo_action_tests {
             PhotoSort { field: SortField::Name, direction: SortDirection::Ascending },
             &gallery,
         );
-        assert!(gallery.can_restore_folder_cache());
+        assert!(gallery.folder_stream_kept());
         // A photo changed among the results does not come back with old values.
-        gallery.forget_hidden_folder_stream();
-        assert!(!gallery.can_restore_folder_cache());
+        gallery.folder_stream_event(StreamEvent::Reloaded);
+        assert!(!gallery.folder_stream_kept());
         gallery.set_grouping(grid::GroupMode::Folder, grid::GroupDate::Taken);
         gallery.replace(&photos);
         gallery.set_grouping(grid::GroupMode::None, grid::GroupDate::Taken);
-        assert!(gallery.can_restore_folder_cache());
+        assert!(gallery.folder_stream_kept());
         db::set_setting(&connection.borrow(), RATING_FILTER_SETTING_KEY, "unrated").unwrap();
         // Changing the filter on a non-photo page must invalidate the hidden cache too.
         refresh_grid(&connection, sidebar::SidebarFilter::Albums, "",
             PhotoSort { field: SortField::Name, direction: SortDirection::Ascending }, &gallery);
-        assert!(!gallery.can_restore_folder_cache());
+        assert!(!gallery.folder_stream_kept());
         photos.retain(|photo| photo.rating == 0);
         gallery.set_grouping(grid::GroupMode::Folder, grid::GroupDate::Taken);
         gallery.replace(&photos);

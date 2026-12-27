@@ -23,7 +23,7 @@ use super::{
     FrontSurface, PhotoList, PhotoListRequest, PhotoSort,
 };
 use crate::db;
-use crate::grid;
+use crate::grid::{self, folder_stream::StreamEvent};
 use crate::lightbox::Lightbox;
 use crate::sidebar::SidebarFilter;
 
@@ -194,7 +194,9 @@ impl Inner {
                 parts.group_mode.get(),
                 true,
             );
-            parts.gallery.invalidate_folder_cache();
+            parts
+                .gallery
+                .folder_stream_event(StreamEvent::Reloaded);
             show_photo_list_now(&parts.gallery, list);
         }
         if let SidebarFilter::Folder(row) = page {

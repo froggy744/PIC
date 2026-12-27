@@ -10,6 +10,7 @@ use rusqlite::Connection;
 
 use crate::albums_view;
 use crate::{db, grid, infobar::InfoBar, lightbox::Lightbox, scanner, sidebar};
+use crate::grid::folder_stream::StreamEvent;
 use crate::grid::viewport_restore::Attempt;
 
 mod brand_heading;

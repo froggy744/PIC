@@ -515,7 +515,7 @@
             let navigate = library_navigation_slot.clone();
             let browse_changed = browse_changed.clone();
             Rc::new(move || {
-                gallery.invalidate_folder_cache();
+                gallery.folder_stream_event(StreamEvent::Reloaded);
                 if filter.get() == sidebar::SidebarFilter::Library {
                     if let Some(navigate) = navigate.borrow().as_ref() {
                         navigate(sidebar::SidebarFilter::All);

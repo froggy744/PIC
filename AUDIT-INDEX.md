@@ -51,6 +51,7 @@ Source code and `AGENTS.md` override this index. Domain terms are in `GLOSSARY.m
 | Folder import, excluded folders | `window/local_import.rs` | library |
 | Folder watching | `window/folder_watch.rs` | library |
 | Gallery place kept or restored after a change | `grid/viewport_restore.rs`, `grid/surface_layout.rs` | gallery |
+| Folder view kept while other photos are shown | `grid/folder_stream.rs`, `window/photo_change.rs` | gallery |
 | Gallery scrolling | `window/scroll_motion.rs`; wheel: `window/navigation.rs` (`WheelGlide`) | gallery |
 | Gallery thumbnails: blank, blurred, slow | `grid/presentation.rs`, `thumbnail_display.rs` | gallery |
 | Honeycomb, Masonry, Photo Wall | `grid/photo_wall.rs`, `grid/photo_wall_layout.rs`, `grid/honeycomb.rs` | gallery |

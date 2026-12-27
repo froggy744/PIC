@@ -245,7 +245,16 @@ fn exif_from_bytes(bytes: &[u8]) -> Option<exif::Exif> {
 /// Keep every field the reader could parse. Lightroom Classic exports, for
 /// one, carry a stray next-IFD pointer that the strict reader rejects
 /// together with the date, camera and orientation.
+///
+/// The EXIF library loads a TIFF file whole, which most RAW files are, sensor
+/// data included. Their fields normally sit at the start, so that is read
+/// first.
 pub(crate) fn read_exif<R: std::io::BufRead + std::io::Seek>(reader: &mut R) -> Option<exif::Exif> {
+    let start = reader.stream_position().ok()?;
+    if let Some(exif) = tiff_head_exif(reader) {
+        return Some(exif);
+    }
+    reader.seek(std::io::SeekFrom::Start(start)).ok()?;
     match ExifReader::new()
         .continue_on_error(true)
         .read_from_container(reader)
@@ -260,6 +269,23 @@ pub(crate) fn read_exif<R: std::io::BufRead + std::io::Seek>(reader: &mut R) -> 
         }
         Err(_) => None,
     }
+}
+
+/// How much of a TIFF file is read before all of it.
+const TIFF_HEAD: u64 = 1024 * 1024;
+
+/// The fields of a TIFF file whose directories and values all lie in its
+/// first part. The strict reader refuses anything that points beyond it, so
+/// a result is the same as one from the whole file; `None` proves nothing.
+fn tiff_head_exif(reader: &mut impl std::io::Read) -> Option<exif::Exif> {
+    use std::io::Read;
+    let mut head = vec![0; 4];
+    reader.read_exact(&mut head).ok()?;
+    if !matches!(&head[..], b"II\x2a\0" | b"MM\0\x2a") {
+        return None;
+    }
+    reader.take(TIFF_HEAD - 4).read_to_end(&mut head).ok()?;
+    ExifReader::new().read_raw(head).ok()
 }
 
 /// A JPEG whose Exif IFD carries a stray next-IFD pointer, as Lightroom
@@ -460,6 +486,71 @@ mod tests {
 
         let parsed = exif_from_bytes(&jpeg).expect("EXIF should be readable without image pixels");
         assert_eq!(exif_text(&parsed, Tag::Make).as_deref(), Some("Canon"));
+    }
+
+    /// A TIFF with a camera name at `text_at`, then `size` bytes in all.
+    fn tiff_with_make(text_at: u32, size: usize) -> Vec<u8> {
+        let mut tiff = b"II\x2a\0\x08\0\0\0\x01\0\x0f\x01\x02\0\x06\0\0\0".to_vec();
+        tiff.extend(text_at.to_le_bytes());
+        tiff.extend([0; 4]);
+        tiff.resize(size, 0);
+        tiff[text_at as usize..][..6].copy_from_slice(b"NIKON\0");
+        tiff
+    }
+
+    #[test]
+    fn a_raw_files_sensor_data_is_read_only_when_its_fields_lie_beyond_the_start() {
+        let size = 4 * TIFF_HEAD as usize;
+        for (text_at, whole) in [(64, false), (3 * TIFF_HEAD as u32, true)] {
+            let mut file = Cursor::new(tiff_with_make(text_at, size));
+            let exif = read_exif(&mut file).unwrap();
+            assert_eq!(exif_text(&exif, Tag::Make).as_deref(), Some("NIKON"));
+            assert_eq!(file.position() == size as u64, whole, "make at {text_at}");
+        }
+    }
+
+    /// `PIC_TEST_RAW_FOLDERS`: folders of RAW files, separated by `:`.
+    #[test]
+    #[ignore = "needs PIC_TEST_RAW_FOLDERS"]
+    fn real_raw_files_give_the_same_metadata_as_reading_them_whole() {
+        let fields = |exif: Option<exif::Exif>| {
+            exif.map(|exif| {
+                exif.fields()
+                    .map(|field| format!("{} {:?} {:?}", field.ifd_num, field.tag, field.value))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let (mut files, mut from_head) = (0, 0);
+        for folder in std::env::var("PIC_TEST_RAW_FOLDERS").unwrap().split(':') {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.to_str().unwrap();
+                if !crate::image_format::uses(name, crate::image_format::DecoderKind::Raw) {
+                    continue;
+                }
+                let open = || BufReader::new(fs::File::open(&path).unwrap());
+                let whole = match ExifReader::new()
+                    .continue_on_error(true)
+                    .read_from_container(&mut open())
+                {
+                    Ok(exif) => Some(exif),
+                    Err(exif::Error::PartialResult(partial)) => {
+                        Some(partial.into_inner().0).filter(|exif| exif.fields().len() > 0)
+                    }
+                    Err(_) => None,
+                };
+                assert_eq!(fields(read_exif(&mut open())), fields(whole), "{name}");
+                files += 1;
+                if tiff_head_exif(&mut open()).is_some() {
+                    from_head += 1;
+                } else {
+                    eprintln!("read whole: {name}");
+                }
+                eprintln!("{name} {:?}", crate::thumbnail::dimensions(name, &[]).ok());
+            }
+        }
+        eprintln!("{files} files, {from_head} from their start");
+        assert!(files > 0);
     }
 
     #[test]

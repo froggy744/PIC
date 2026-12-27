@@ -40,6 +40,19 @@ impl RawSource {
     })
   }
 
+  /// Map the file without loading it: only the pages that are used get read.
+  /// For reading metadata; decoding pixels is faster with [`Self::new`].
+  pub fn new_on_demand(path: &Path) -> std::io::Result<Self> {
+    let file = File::open(path)?;
+    let mmap = unsafe { MmapOptions::new().map(&file)? };
+    #[cfg(unix)]
+    mmap.advise(memmap2::Advice::Random)?;
+    Ok(Self {
+      path: path.canonicalize().unwrap_or_else(|_| path.to_owned()),
+      inner: RawSourceImpl::Memmap(mmap),
+    })
+  }
+
   pub fn new_from_shared_vec(buf: Arc<Vec<u8>>) -> Self {
     Self {
       path: PathBuf::default(),

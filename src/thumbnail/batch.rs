@@ -8,65 +8,80 @@ pub fn create_many_cancellable(
 ) -> Vec<Option<Result<PathBuf>>> {
     use rayon::prelude::*;
 
-    let workers = thumbnail_worker_threads(items);
-    if std::env::var_os("PICASA_TRACE").is_some() {
-        eprintln!("PIC_THUMBNAIL bulk_start cancellable=true items={} workers={workers}", items.len());
-    }
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(workers)
-        .build()
-        .expect("thumbnail worker pool should be constructible");
-    pool.install(|| {
-        items
-            .par_iter()
-            .map(|(path, mtime, size)| {
-                if cancelled() {
-                    return None;
-                }
-                while priority_pending_count() > 0 {
-                    if cancelled() {
-                        return None;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                let result = create(path, *mtime, *size);
-                completed(path);
-                Some(result)
-            })
-            .collect()
-    })
-}
-
-/// Size the thumbnail worker pool to the machine instead of a flat constant.
-/// A hardcoded `4` leaves most cores idle on anything bigger than a quad-core
-/// laptop, which is a large part of why bulk imports feel slow. The pool is
-/// still capped (not `available_parallelism()` unbounded) because thumbnail
-/// generation also does a fair amount of disk I/O per item; on a slow
-/// spinning disk or network share, lower this cap — more threads won't help
-/// an I/O-bound workload and can even hurt by causing seek contention.
-fn thumbnail_worker_threads(items: &[(String, Option<i64>, Option<i64>)]) -> usize {
     let available = std::thread::available_parallelism()
         .map(std::num::NonZeroUsize::get)
         .unwrap_or(4);
+    let mut results: Vec<Option<Result<PathBuf>>> = items.iter().map(|_| None).collect();
+    for BatchPass { workers, members } in batch_passes(items, available) {
+        if std::env::var_os("PICASA_TRACE").is_some() {
+            eprintln!("PIC_THUMBNAIL bulk_start cancellable=true items={} workers={workers}", members.len());
+        }
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .build()
+            .expect("thumbnail worker pool should be constructible");
+        let made: Vec<_> = pool.install(|| {
+            members
+                .par_iter()
+                .map(|&index| {
+                    let (path, mtime, size) = &items[index];
+                    // Visible tiles go first, and scrolling keeps its cores:
+                    // meanwhile one worker goes on.
+                    while !cancelled()
+                        && (priority_pending_count() > 0
+                            || crate::grid::motion::scrolling()
+                                && rayon::current_thread_index() != Some(0))
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    if cancelled() {
+                        return None;
+                    }
+                    let result = create(path, *mtime, *size);
+                    completed(path);
+                    Some(result)
+                })
+                .collect()
+        });
+        for (index, result) in members.into_iter().zip(made) {
+            results[index] = result;
+        }
+    }
+    results
+}
 
-    // RAW preview decoding is substantially more CPU- and memory-intensive
-    // than JPEG thumbnailing. Keep mixed refreshes responsive while still
-    // allowing ordinary image batches to use the available cores.
+/// Photos of a batch that are made together, by their place in the batch.
+#[derive(Debug, PartialEq, Eq)]
+struct BatchPass {
+    workers: usize,
+    members: Vec<usize>,
+}
+
+/// Split a batch by what a thumbnail costs. The pools are capped, not the
+/// whole machine, because each thumbnail also reads its original.
+fn batch_passes(
+    items: &[(String, Option<i64>, Option<i64>)],
+    available: usize,
+) -> Vec<BatchPass> {
+    // A network drive gives the same however many read at once.
     #[cfg(target_os="linux")]
     if items.iter().any(|(path,_,_)| crate::network_shares::private(path)) {
-        return available.clamp(1,4);
+        return vec![BatchPass { workers: available.clamp(1, 4), members: (0..items.len()).collect() }];
     }
-    let has_raw = items.iter().any(|(path, _, _)| {
-        crate::image_format::uses(path, crate::image_format::DecoderKind::Raw)
-    });
-    if has_raw {
-        // RAW decoding is the dominant CPU/I/O cost. Keep bulk recovery to a
-        // single worker so the dedicated visible-priority workers retain
-        // enough CPU and disk bandwidth during fast scrolling.
-        1
-    } else {
-        available.clamp(2, 8)
-    }
+    // Other RAW files may need their sensor data developed, which takes
+    // seconds and hundreds of megabytes each: one at a time, and last. A
+    // NEF's thumbnail comes from the camera JPEG inside it.
+    let (heavy, light): (Vec<usize>, Vec<usize>) = (0..items.len())
+        .partition(|&index| is_raw(&items[index].0) && !is_nikon_raw(&items[index].0));
+    let nef = light.iter().any(|&index| is_nikon_raw(&items[index].0));
+    // Four were four times as fast as one; more leaves too little for the
+    // gallery's own workers.
+    let light_workers = if nef { available.clamp(1, 4) } else { available.clamp(2, 8) };
+    [(light_workers, light), (1, heavy)]
+        .into_iter()
+        .filter(|(_, members)| !members.is_empty())
+        .map(|(workers, members)| BatchPass { workers, members })
+        .collect()
 }
 
 pub fn clear_cache() -> Result<()> {
@@ -127,6 +142,52 @@ fn resize_with_max(source: image::RgbImage, max_edge: u32) -> Result<image::RgbI
     )
     .context("thumbnail resizer returned an invalid buffer")?;
     Ok(image)
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    fn items(names: &[&str]) -> Vec<(String, Option<i64>, Option<i64>)> {
+        names.iter().map(|name| ((*name).to_owned(), None, None)).collect()
+    }
+
+    #[test]
+    fn only_raw_files_without_a_nikon_preview_are_made_one_at_a_time() {
+        let passes = |names: &[&str], available| {
+            batch_passes(&items(names), available)
+                .into_iter()
+                .map(|pass| (pass.workers, pass.members))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(passes(&[], 12), []);
+        assert_eq!(passes(&["/a.jpg", "/b.heic"], 12), [(8, vec![0, 1])]);
+        assert_eq!(passes(&["/a.NEF", "/b.jpg"], 12), [(4, vec![0, 1])]);
+        assert_eq!(passes(&["/a.NEF"], 2), [(2, vec![0])]);
+        assert_eq!(
+            passes(&["/a.dng", "/b.jpg", "/c.cr2", "/d.nef"], 12),
+            [(4, vec![1, 3]), (1, vec![0, 2])]
+        );
+        #[cfg(target_os = "linux")]
+        assert_eq!(passes(&["nfs://nas/a.dng", "nfs://nas/b.jpg"], 12), [(4, vec![0, 1])]);
+    }
+
+    #[test]
+    fn results_keep_the_order_of_the_batch() {
+        let folder = std::env::temp_dir().join(format!("pic-batch-order-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let photo = folder.join("b.png");
+        image::RgbImage::new(16, 12).save(&photo).unwrap();
+        let photo = photo.to_str().unwrap();
+        // The RAW files, made last, do not exist.
+        let items = items(&["/none/a.dng", photo, "/none/c.cr2"]);
+        let results = create_many_cancellable(&items, || false, |_| {});
+        let made: Vec<_> = results.iter().map(|result| result.as_ref().unwrap().as_ref().ok()).collect();
+        let thumbnail = cache_path(photo, None, None).unwrap();
+        assert_eq!(made, [None, Some(&thumbnail), None]);
+        fs::remove_file(thumbnail).unwrap();
+        fs::remove_dir_all(folder).unwrap();
+    }
 }
 
 #[cfg(test)]

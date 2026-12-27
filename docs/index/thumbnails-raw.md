@@ -36,7 +36,7 @@ See also: how tiles request thumbnails in [gallery](gallery.md#gallery-thumbnail
 | `src/thumbnail/decoders.rs` | TurboJPEG target-size decoders + generic decode. |
 | `src/thumbnail/dng.rs` | DNG embedded preview extraction. |
 | `src/thumbnail/texture.rs` | **Orphan file** (decoded-texture LRU, `PIC_THUMB_TEXTURE_CACHE_MB`) - tracked but referenced by nothing; not compiled. |
-| `src/thumbnail/batch.rs` | Bulk cancellable thumbnail creation. |
+| `src/thumbnail/batch.rs` | Bulk cancellable thumbnail creation. `batch_passes`: NEFs four at a time (from their camera JPEG), other local RAWs last and one at a time; visible tiles go first, and one worker goes on while the gallery scrolls. |
 | `src/thumbnail/recovery.rs` | Missing-cached-preview recovery: at startup local photos only (`recovery_items_cancellable`); **Make all thumbnails** (Settings > Maintenance) also takes network photos and replaces too small thumbnails (`all_missing_items`, `replace_many_cancellable`). Run by `spawn_thumbnail_recovery` in `src/window/availability.rs`. |
 | `src/develop/raw_auto.rs` | **RAW Auto** (#282) checks the tonal range, stores the area tone chosen by `AreaTone::suggest` in a Recipe and skips unsupported sources. Editor and selection share the worker. Diagnostic tests and scoring protocol in `scripts/raw-fixtures/RAW-AUTO.md`. |
 | `src/develop/area_tone.rs` | **Area tone** (RAW Auto): `AreaTone` (stored values, `suggest`), `AreaMap` (one small map per frame, `CameraImage::area_map`), `shade` for CPU and the same functions as GLSL (`glsl`, through `look::shared_with_glsl!`). GPU: `scene2.frag` `area_*` uniforms, uploaded in `edit/live_gpu.rs` `render_raw`. |

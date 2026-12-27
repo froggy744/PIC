@@ -247,7 +247,7 @@ pub(crate) fn retain_network_prefetch_paths(wanted: &HashSet<String>) {
     release_discarded_generation(discarded);
 }
 
-// Visible requests must not queue behind the single bulk RAW worker. Keep a
+// Visible requests must not queue behind the bulk workers. Keep a
 // small dedicated pool so several newly visible tiles can make progress while
 // background generation continues; cache-key deduplication still prevents
 // duplicate generation.

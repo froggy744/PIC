@@ -6,7 +6,8 @@ license. The registry package checksum is
 The upstream test fixture corpus under `data/testdata` is omitted.
 
 The PIC changes are confined to `src/pixarray.rs`, `src/imgop/develop.rs`,
-`apply_linearization` in `src/decoders/mod.rs`
+`apply_linearization` in `src/decoders/mod.rs`,
+`RawSource::new_on_demand` in `src/rawsource.rs`
 and one line in `src/decoders/nef.rs`.
 The extra entry point lets full-size Nikon scene development consume the
 owned RGB buffer when applying rawler's default crop. Standard rawler
@@ -34,3 +35,7 @@ update unless upstream does the same, then run rawler's
 `linearization_tests` (`cargo test --manifest-path
 third-party/rawler/Cargo.toml --lib linearization_tests` with a scratch
 `CARGO_TARGET_DIR`; delete the `Cargo.lock` it creates there).
+
+`src/rawsource.rs` adds `RawSource::new_on_demand`, which maps a file without
+loading it. `RawSource::new` reads the whole file, and a scan only wants a
+RAW's size. Reapply on update unless upstream offers the same.

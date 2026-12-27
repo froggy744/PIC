@@ -7,7 +7,7 @@ pub fn dimensions(reference: &str, bytes: &[u8]) -> Result<(u32, u32)> {
     } else if is_raw(reference) {
         let local = crate::source::materialize(reference)?;
         let sensor = rawler_decode(reference, "dimensions", || {
-            let rawfile = rawler::rawsource::RawSource::new(&local)?;
+            let rawfile = rawler::rawsource::RawSource::new_on_demand(&local)?;
             let decoder = rawler::get_decoder(&rawfile)?;
             if is_dng(reference) {
                 // rawler 0.8's DNG raw_image(dummy=true) still unpacks and

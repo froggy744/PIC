@@ -88,6 +88,21 @@ pub(super) enum PreparedPhoto {
     },
 }
 
+/// Make this photo's thumbnail once the scan has listed everything.
+pub(super) fn schedule_thumbnail(
+    thumbnails: &mut Vec<(String, Option<i64>, Option<i64>)>,
+    photo: (String, Option<i64>, Option<i64>),
+) {
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!(
+            "PIC_THUMBNAIL schedule source=scan raw={} uri={}",
+            is_raw(&photo.0),
+            photo.0
+        );
+    }
+    thumbnails.push(photo);
+}
+
 /// Commit already-prepared rows. This function intentionally performs no
 /// filesystem access or image decoding while the write lock is held.
 pub(super) fn commit_prepared(
@@ -120,13 +135,10 @@ pub(super) fn commit_prepared(
                 let photo = db::photo(&transaction, id)?.context("indexed photo disappeared")?;
                 *imported += 1;
                 if create_thumbnail {
-                    if std::env::var_os("PICASA_TRACE").is_some() {
-                        eprintln!(
-                            "PIC_THUMBNAIL schedule source=scan raw={} uri={path}",
-                            is_raw(&path)
-                        );
-                    }
-                    thumbnails.push((path.clone(), metadata.mtime, metadata.size_bytes));
+                    schedule_thumbnail(
+                        thumbnails,
+                        (path.clone(), metadata.mtime, metadata.size_bytes),
+                    );
                 }
                 indexed_photos.push(IndexedPhoto {
                     photo,

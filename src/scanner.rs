@@ -12,14 +12,18 @@ use rusqlite::Connection;
 use crate::db;
 use crate::photo_metadata::read_metadata;
 use crate::thumbnail;
+use file_work::{file_work, FileWork, Listed};
 use intake::{intake, pair_half, Intake};
-use scan_catalogue::{commit_prepared, PreparedPhoto, RunningCounts};
+use scan_catalogue::{commit_prepared, schedule_thumbnail, PreparedPhoto, RunningCounts};
 
+mod file_work;
 mod intake;
 pub mod leftover_records;
 mod missing_photos;
 #[cfg(target_os = "linux")]
 mod progressive;
+#[cfg(test)]
+mod refresh_benchmark;
 mod scan_catalogue;
 
 #[derive(Debug, Clone)]
@@ -312,67 +316,65 @@ fn scan_root(
         };
         let fingerprint = file_fingerprint(&info);
         let existing = indexed.get(&path);
-        let fingerprint_matches =
-            existing.is_some_and(|(mtime, size, _, _, _, _)| (*mtime, *size) == fingerprint);
         // An unchanged source can still have incomplete catalog geometry from
         // an older scanner. Once repaired, positive axes take the fast path.
-        let missing_dimensions = existing.is_some_and(|(_, _, width, height, _, _)| {
-            width.unwrap_or_default() <= 0 || height.unwrap_or_default() <= 0
-        });
-        // NULL means the row predates aperture indexing. A zero is the stored
-        // "metadata examined but absent" sentinel and must not re-trigger a
+        // NULL aperture or ISO marks a row older than the EXIF index. A zero
+        // is the stored "examined but absent" sentinel and must not cause a
         // source read on every refresh.
-        let missing_aperture_metadata =
-            existing.is_some_and(|(_, _, _, _, aperture, _)| aperture.is_none());
-        // NULL ISO marks rows that predate the expanded EXIF index. Zero means
-        // the source was examined and did not contain an ISO value.
-        let missing_exif_metadata = existing.is_some_and(|(_, _, _, _, _, iso)| iso.is_none());
-        let missing_heif_thumbnail = is_heif(&path)
-            && existing.is_some()
+        let metadata_complete = existing.is_some_and(|(_, _, width, height, aperture, iso)| {
+            width.unwrap_or_default() > 0
+                && height.unwrap_or_default() > 0
+                && aperture.is_some()
+                && iso.is_some()
+        });
+        let thumbnail_possible = !remote_raw_thumbnail_unsupported(&path);
+        let thumbnail_missing = existing.is_some()
+            && thumbnail_possible
+            && (is_heif(&path) || is_raw(&path))
             && thumbnail::existing_cache_path(&path, fingerprint.0, fingerprint.1)
                 .ok()
                 .flatten()
                 .is_none();
-        let missing_raw_thumbnail = is_raw(&path)
-            && !remote_raw_thumbnail_unsupported(&path)
-            && existing.is_some()
-            && thumbnail::existing_cache_path(&path, fingerprint.0, fingerprint.1)
-                .ok()
-                .flatten()
-                .is_none();
-        if fingerprint_matches
-            && !missing_dimensions
-            && !missing_aperture_metadata
-            && !missing_exif_metadata
-            && !missing_heif_thumbnail
-            && !missing_raw_thumbnail
-        {
-            skipped_paths.push(PathBuf::from(&path));
-            prepared.push(PreparedPhoto::Existing { path, folder_id });
-        } else {
-            let newly_discovered = existing.is_none();
-            let create_thumbnail =
-                (!fingerprint_matches || missing_heif_thumbnail || missing_raw_thumbnail)
-                    && !remote_raw_thumbnail_unsupported(&path);
+        let newly_discovered = existing.is_none();
+        let work = file_work(Listed {
+            unchanged: existing
+                .is_some_and(|(mtime, size, _, _, _, _)| (*mtime, *size) == fingerprint),
+            metadata_complete,
+            thumbnail_missing,
+            thumbnail_possible,
+        });
+        match work {
+            FileWork::Nothing | FileWork::Thumbnail => {
+                if work == FileWork::Thumbnail {
+                    schedule_thumbnail(
+                        &mut scanned.thumbnails,
+                        (path.clone(), fingerprint.0, fingerprint.1),
+                    );
+                }
+                skipped_paths.push(PathBuf::from(&path));
+                prepared.push(PreparedPhoto::Existing { path, folder_id });
+            }
             // This may read a remote original and decode EXIF/RAW metadata.
             // It must remain outside the transaction below.
-            match read_metadata(&path, &info) {
-                Ok(metadata) => prepared.push(PreparedPhoto::Upsert {
-                    path,
-                    folder_id,
-                    metadata,
-                    newly_discovered,
-                    create_thumbnail,
-                }),
-                Err(error) => {
-                    scanned.failed += 1;
-                    send(
-                        events,
-                        ScanEvent::Failed {
-                            path: PathBuf::from(path),
-                            error: error.to_string(),
-                        },
-                    );
+            FileWork::Metadata | FileWork::MetadataAndThumbnail => {
+                match read_metadata(&path, &info) {
+                    Ok(metadata) => prepared.push(PreparedPhoto::Upsert {
+                        path,
+                        folder_id,
+                        metadata,
+                        newly_discovered,
+                        create_thumbnail: work == FileWork::MetadataAndThumbnail,
+                    }),
+                    Err(error) => {
+                        scanned.failed += 1;
+                        send(
+                            events,
+                            ScanEvent::Failed {
+                                path: PathBuf::from(path),
+                                error: error.to_string(),
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -1278,6 +1280,57 @@ mod tests {
         }
         drop(connection);
         fs::remove_dir_all(workspace).unwrap();
+    }
+
+    #[test]
+    fn a_photo_that_only_lost_its_thumbnail_is_not_read_again() {
+        let workspace = std::env::temp_dir().join(format!(
+            "pic-scan-thumbnail-only-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let root = workspace.join("photos");
+        fs::create_dir_all(&root).unwrap();
+        let photo = root.join("a.nef");
+        fs::write(&photo, b"not read").unwrap();
+        let database = workspace.join("catalog.db");
+        let connection = db::open(&database).unwrap();
+        let info = gio::File::for_path(&photo)
+            .query_info(
+                "time::modified,standard::size",
+                gio::FileQueryInfoFlags::NONE,
+                gio::Cancellable::NONE,
+            )
+            .unwrap();
+        let (mtime, size_bytes) = file_fingerprint(&info);
+        let known = db::PhotoMetadata {
+            camera: Some("kept".into()),
+            aperture: Some(2.8),
+            iso: Some(100),
+            width: Some(60),
+            height: Some(40),
+            mtime,
+            size_bytes,
+            ..Default::default()
+        };
+        db::upsert_photo(&connection, &photo, None, &known).unwrap();
+        let scanned = scan_with_control(
+            root.to_str().unwrap(),
+            &database,
+            None,
+            &ScanControl::default(),
+        )
+        .unwrap();
+        let path = photo.to_str().unwrap().to_owned();
+        assert_eq!(scanned.imported, 0);
+        assert_eq!(scanned.thumbnails, [(path, mtime, size_bytes)]);
+        let photos = db::photos(&connection, None, false, None).unwrap();
+        assert_eq!(photos[0].camera.as_deref(), Some("kept"));
+        drop(connection);
+        fs::remove_dir_all(workspace).ok();
     }
 
     #[test]

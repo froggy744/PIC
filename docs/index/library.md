@@ -27,6 +27,7 @@ Network path: `network_picker` (UI) -> `network_shares` -> `smb_transport` / `pr
 |---|---|
 | `src/metadata_index.rs` | Cancellable metadata-only backfill (off GTK thread). **With:** `db`, `photo_metadata` |
 | `src/photo_metadata.rs` | **Photo metadata** (candidate 125): `read_metadata` (date, camera, lens, exposure, display size; bounded header reads on network shares) and `read_exif`. `photo_metadata/network_raw.rs` finds RAW dimensions in a few small reads. Tests inline. **With:** `db::PhotoMetadata`, `network_shares`; used by `scanner`, `metadata_index`, `window/open_files`, `edit/export_metadata`, `thumbnail` |
+| `src/scanner/file_work.rs` | **File work** (candidate 148, pure): whether a listed local file needs nothing, only a thumbnail, or its metadata read. Speed: `scanner/refresh_benchmark.rs` (ignored test; `PIC_BENCH_PHOTOS`, `PIC_BENCH_COUNT`, a temporary `XDG_CACHE_HOME`). |
 | `src/network_picker.rs` | Direct-share import picker UI (Linux-only, `#[cfg(target_os = "linux")]`). **With:** `network_shares` |
 | `src/network_shares.rs` | Userspace SMB+NFS facade (`visit_scan`, `Entry`); no kernel/GIO mounts. (Linux-only.) **With:** `smb_transport`, `private_smb`, `private_nfs` |
 | `src/private_nfs.rs` | Rust side of the userspace NFS client (dlopen libnfs). (Linux-only.) **With:** `native/private_nfs.c`, `network_shares` |

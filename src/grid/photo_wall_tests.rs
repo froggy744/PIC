@@ -144,8 +144,8 @@ fn grid_scrub_settle_preserves_loaded_thumbnail_after_ram_eviction() {
     );
     assert_eq!(picture.paintable().as_ref(), Some(&paintable));
 
-    // An old image retained by a recycled tile must still be removed when
-    // scrubbing ends if it belongs to a different photo.
+    // The blank picture of a recycled tile must be removed when scrubbing
+    // ends without a thumbnail for its new photo.
     let next = glib::Object::builder::<PhotoObject>()
         .property("id", 92_i64)
         .property("path", "/virtual/scrub-next.jpg")
@@ -159,12 +159,12 @@ fn grid_scrub_settle_preserves_loaded_thumbnail_after_ram_eviction() {
     assert!(gallery.refresh_visible_grid_tiles() > 0);
     assert!(
         picture.paintable().is_none(),
-        "settle retained a different photo's thumbnail"
+        "settle kept the blank picture"
     );
 
-    // Wheel scrolling rebinds tiles like a scrub does: the previous picture
-    // stays as a stand-in (blanking and restoring every tile restyled it and
-    // cost a third of the frame rate), and the settle removes it.
+    // Wheel scrolling rebinds tiles like a scrub does: with a blank picture
+    // (the placeholder restyled every tile and cost a third of the frame
+    // rate), and the settle removes it.
     let next_paintable: gtk::gdk::Paintable = gtk::gdk::MemoryTexture::new(
         40,
         30,
@@ -187,19 +187,78 @@ fn grid_scrub_settle_preserves_loaded_thumbnail_after_ram_eviction() {
     wheel.set_cached_thumbnail_path("/virtual/wheel-next-thumb.jpg");
     motion::scroll_moved(false);
     tile.bind_photo(&wheel);
-    assert_eq!(
-        picture.paintable().as_ref(),
-        Some(&next_paintable),
-        "wheel scrolling blanked a rebound tile"
+    assert!(
+        picture.paintable().is_some(),
+        "wheel scrolling emptied a rebound tile"
     );
     assert!(!picture.has_css_class("missing-thumbnail"));
     motion::scroll_settled();
     assert!(gallery.refresh_visible_grid_tiles() > 0);
     assert!(
         picture.paintable().is_none(),
-        "settle retained a different photo's thumbnail after wheel scrolling"
+        "settle kept the blank picture after wheel scrolling"
     );
     window.close();
+}
+
+/// A fast scroll showed photos the user had scrolled past under the names of
+/// the photos coming in, a whole screen of them, until it settled.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_recycled_tile_never_shows_another_photos_picture_while_scrolling() {
+    gtk::init().unwrap();
+    let photo = |id: i64| {
+        let photo = glib::Object::builder::<PhotoObject>()
+            .property("id", id)
+            .property("path", format!("/virtual/recycled-{id}.jpg"))
+            .property("original-available", false)
+            .build();
+        photo.set_cached_thumbnail_path(format!("/virtual/recycled-{id}-thumb.jpg"));
+        photo
+    };
+    let thumbnail = |photo: &PhotoObject| -> gtk::gdk::Paintable {
+        let pixels = glib::Bytes::from_owned(vec![200_u8; 40 * 30 * 4]);
+        let format = gtk::gdk::MemoryFormat::R8g8b8a8;
+        let texture = gtk::gdk::MemoryTexture::new(40, 30, format, &pixels, 40 * 4).upcast();
+        folder_thumbnail_cache_insert(photo_presentation_key(photo).unwrap(), texture);
+        folder_thumbnail_cache_get(&photo_presentation_key(photo).unwrap()).unwrap()
+    };
+    type Bind = fn(&SquareTile, &PhotoObject);
+    let surfaces: [(&str, Bind); 2] = [
+        ("Grid", |tile, photo| tile.bind_photo(photo)),
+        ("sections", |tile, photo| tile.bind_photo_folder_fast(photo, 0)),
+    ];
+    for (id, (surface, bind)) in [(700, surfaces[0]), (710, surfaces[1])] {
+        let picture = gtk::Picture::new();
+        let placeholder = gtk::Image::new();
+        placeholder.set_visible(false);
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&picture));
+        overlay.add_overlay(&placeholder);
+        let tile = SquareTile::new(180, 180, &overlay);
+        let (passed, coming) = (photo(id), photo(id + 1));
+        let passed_picture = thumbnail(&passed);
+        motion::scroll_moved(false);
+        bind(&tile, &passed);
+        assert_eq!(picture.paintable().as_ref(), Some(&passed_picture), "{surface}");
+
+        bind(&tile, &coming);
+        assert_ne!(picture.paintable().as_ref(), Some(&passed_picture), "{surface}: wrong photo");
+        // Restyling every recycled tile cost a third of the frame rate.
+        assert!(picture.paintable().is_some(), "{surface}");
+        assert!(!picture.has_css_class("missing-thumbnail"), "{surface}");
+        assert!(!placeholder.is_visible(), "{surface}");
+        assert!(tile.transition_paintable().is_none(), "{surface}: not a photo to open from");
+
+        let coming_picture = thumbnail(&coming);
+        bind(&tile, &coming);
+        assert_eq!(picture.paintable().as_ref(), Some(&coming_picture), "{surface}");
+        // Its own picture stays when only the memory cache lost it.
+        folder_thumbnail_cache_remove(&photo_presentation_key(&coming).unwrap());
+        bind(&tile, &coming);
+        assert_eq!(picture.paintable().as_ref(), Some(&coming_picture), "{surface}");
+        motion::scroll_settled();
+    }
 }
 
 #[test]

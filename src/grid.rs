@@ -49,6 +49,7 @@ fn trace_first_visible_thumbnail_after_paint(widget: &gtk::Widget) {
     });
 }
 
+mod blank_picture;
 pub(crate) mod folder_stream;
 mod honeycomb;
 mod honeycomb_raster;

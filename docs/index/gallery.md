@@ -47,7 +47,8 @@ See also: decoding in [thumbnails and RAW](thumbnails-raw.md); which photos are 
 | `src/grid/honeycomb_surface.rs` | `PicHoneycombClip` widget: width-constrained clip around the native `GtkFixed` photo surface. |
 | `src/grid/grouping.rs` | `GroupMode`/`GroupDate` - date grouping ranges + group headers. |
 | `src/grid/navigation.rs` | Scroll restore, row heights, realized-row tracking. |
-| `src/grid/motion.rs` | **Gallery motion**: scrolling, scrubbing, zooming; `keeps_stand_ins`, `scrolling` (read by worker threads too). |
+| `src/grid/motion.rs` | **Gallery motion**: scrolling, scrubbing, zooming; `blanks_recycled_tiles`, `scrolling` (read by worker threads too). |
+| `src/grid/blank_picture.rs` | **Blank picture**: the plain grey a recycled tile shows while the gallery moves, until its own thumbnail arrives. Never the previous photo (wrong photo under the new name), nor the placeholder (restyles every tile: a third of the frame rate). |
 | `src/grid/zoom_settle.rs` | **Zoom settle**: `ZoomSettle::{grid, wall}`, `scale(old_px, elapsed)`, `finished`. Pure, table tests; the frame callbacks are in `view.rs` (All Photos) and `sectioned_folder.rs` (grouped Grid, walls). |
 | `src/grid/surface_layout.rs` | **Surface layout**: `SurfaceLayout::{Grid, Wall}` answers `place`, `photo_at`, `visible`, `vertical_neighbor`, `page_target`; `GridLayout::stack` places Grid's sections. Pure, table tests. Asked through `SectionedFolderView::with_layout`. |
 | `src/grid/viewport_restore.rs` | **Viewport restore**: `Requests`/`Ticket` (newest wins), `Restore` (pure: user scroll, tries, hold, building; table tests), `run` (GTK side, per frame or timer), `retry` (the same tries for callers in `src/window/`: Open in Folder, collection navigation, date browser). Timed tries run below GTK's layout and drawing. Adapters: `SectionedFolderView::restore_when_ready`, `restore_grid_view_when_ready` (`navigation.rs`), `Gallery::restore_when_built`. |

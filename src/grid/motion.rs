@@ -2,7 +2,7 @@
 //!
 //! The scroll adapter (`window/scroll_motion_widgets.rs`) reports the first
 //! move and the settle; each zoom animation reports its start and end. The
-//! GTK thread asks whether recycled tiles keep a stand-in. Background
+//! GTK thread asks how to clear recycled tiles. Background
 //! workers ask whether to hold back work that only improves what is already
 //! on screen, so the state must not be thread-local: a worker would read its
 //! own copy, which is never set.
@@ -52,15 +52,15 @@ pub(super) fn zooming() -> bool {
     MOTION.zooming.load(Ordering::Acquire)
 }
 
-/// Whether a recycled tile keeps its previous picture as a stand-in until its
-/// own thumbnail arrives, instead of blanking to the placeholder.
+/// Whether a recycled tile shows a blank picture (`blank_picture`) until its
+/// own thumbnail arrives, instead of the placeholder.
 ///
-/// Wheel scrolling counts as motion too: blanking every rebound All Photos
-/// tile and restoring it a moment later toggled CSS on each one, and the
-/// style revalidation held a zoomed-out grid to ~79 fps on a 120 Hz display
-/// (~115 fps with stand-ins). The settle clears any stand-in that did not
-/// receive its own thumbnail (`refresh_visible_grid_tiles`).
-pub(super) fn keeps_stand_ins() -> bool {
+/// Wheel scrolling counts as motion too: showing the placeholder on every
+/// rebound All Photos tile and hiding it a moment later toggled CSS on each
+/// one, and the style revalidation held a zoomed-out grid to ~79 fps on a
+/// 120 Hz display (~115 fps without). The settle gives the placeholder to any
+/// tile still without its own thumbnail (`refresh_visible_grid_tiles`).
+pub(super) fn blanks_recycled_tiles() -> bool {
     scrolling() || MOTION.scrubbing.load(Ordering::Acquire) || zooming()
 }
 

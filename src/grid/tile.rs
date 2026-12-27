@@ -1017,7 +1017,9 @@ impl SquareTile {
     pub(crate) fn transition_paintable(&self) -> Option<gtk::gdk::Paintable> {
         let frame = self.first_child().and_downcast::<gtk::Overlay>()?;
         let picture = frame.child().and_downcast::<gtk::Picture>()?;
-        picture.paintable()
+        picture
+            .paintable()
+            .filter(|paintable| !blank_picture::is_blank(paintable))
     }
 
     pub(crate) fn lightbox_transition_source(
@@ -1510,13 +1512,12 @@ impl SquareTile {
         }
 
         // During scrolling (wheel or a direct scrollbar scrub) GTK can recycle
-        // the same handful of GridView cells hundreds of times per second. Keep the previous
-        // paintable as a transient visual backstop instead of flashing the
-        // empty template on every rebind. The correct thumbnail replaces it
-        // atomically when the worker completion arrives. Once scrubbing
-        // settles, refresh_visible_grid_tiles() clears any unresolved stale
-        // image and restores the normal placeholder behavior.
-        if !motion::keeps_stand_ins() {
+        // the same handful of GridView cells hundreds of times per second. Keep
+        // the blank picture (`unload_visual`) instead of restyling the tile as
+        // empty on every rebind. The correct thumbnail replaces it when the
+        // worker completion arrives. Once scrubbing settles,
+        // refresh_visible_grid_tiles() restores the normal placeholder.
+        if !motion::blanks_recycled_tiles() {
             if let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() {
                 if let Some(picture) = frame.child().and_downcast::<gtk::Picture>() {
                     picture.set_paintable(gtk::gdk::Paintable::NONE);
@@ -1566,9 +1567,11 @@ impl SquareTile {
         self.imp().visual_loaded.set(false);
         self.imp().applied_visual_key.borrow_mut().take();
         self.clear_honeycomb_mask_cached();
-        if !motion::keeps_stand_ins() {
-            if let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() {
-                if let Some(picture) = frame.child().and_downcast::<gtk::Picture>() {
+        if let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() {
+            if let Some(picture) = frame.child().and_downcast::<gtk::Picture>() {
+                if motion::blanks_recycled_tiles() {
+                    blank_picture::blank(&picture);
+                } else {
                     picture.set_paintable(gtk::gdk::Paintable::NONE);
                 }
             }
@@ -1681,15 +1684,17 @@ impl SquareTile {
                 }
             }
         } else {
-            // A retained image from a recycled tile belongs to the *previous*
-            // photo. It is a temporary visual backstop, not a loaded image.
             self.imp().applied_visual_key.borrow_mut().take();
-            // Do not blank a recycled Folder tile just because the destination
-            // thumbnail is not in RAM yet. Keep the previous paintable as a
-            // temporary visual backstop and immediately submit the *current*
-            // photo to the async presentation queue. The completion drain
-            // validates the presentation key before replacing the paintable, so
-            // a tile that gets recycled again cannot receive the wrong image.
+            // The picture of a recycled tile belongs to the *previous* photo:
+            // show a blank of the same size, never another photo under this
+            // name. The same photo keeps its own picture. Immediately submit
+            // the *current* photo to the async presentation queue. The
+            // completion drain validates the presentation key before replacing
+            // the paintable, so a tile that gets recycled again cannot receive
+            // the wrong image.
+            if !same_photo {
+                blank_picture::blank(&picture);
+            }
             //
             // This is intentionally different from the old Folder design,
             // which displayed an empty template here and waited for a later
@@ -1709,8 +1714,8 @@ impl SquareTile {
         self.refresh_status_bar();
         if let Some(placeholder) = picture.next_sibling().and_downcast::<gtk::Image>() {
             // Only show the empty template when there is genuinely no paintable
-            // to keep on screen. A recycled tile with an old paintable stays
-            // visually populated until its correct async result arrives.
+            // to keep on screen. A recycled tile shows a blank picture until
+            // its correct async result arrives.
             let visible = memory_hit.is_none() && picture.paintable().is_none();
             if placeholder.is_visible() != visible {
                 placeholder.set_visible(visible);

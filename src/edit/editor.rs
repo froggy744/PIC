@@ -3158,9 +3158,13 @@ pub fn build(
         let placeholder_active = placeholder_active.clone();
         let preview_ready = preview_ready.clone();
         let first_frame_shown = first_frame_shown.clone();
+        let proxy = proxy.clone();
         Rc::new(move |paintable| {
             if preview_ready.get() || first_frame_shown.get() {
                 return;
+            }
+            if let Some(picture) = paintable.downcast_ref::<gtk::gdk::Texture>() {
+                proxy.stand_in(picture);
             }
             standin.set_paintable(Some(paintable));
             standin.set_opacity(1.0);

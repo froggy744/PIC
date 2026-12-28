@@ -320,6 +320,16 @@ struct Feed {
     polling: Cell<bool>,
 }
 
+impl Feed {
+    fn show(&self, frame: Option<ProxyFrame>) {
+        self.frame.replace(frame.map(Rc::new));
+        let viewers = self.viewers.borrow().clone();
+        for viewer in viewers {
+            (viewer.changed)();
+        }
+    }
+}
+
 impl ProxyFeed {
     pub fn new(current: impl Fn() -> Option<ProxyRequest> + 'static) -> Self {
         Self(Rc::new(Feed {
@@ -339,6 +349,25 @@ impl ProxyFeed {
             looking: Box::new(looking),
             changed: Box::new(changed),
         }));
+    }
+
+    /// The photo is still opening and `picture` stands in for it: show that,
+    /// small, until the first real frame. A RAW takes about a second.
+    pub fn stand_in(&self, picture: &gtk4::gdk::Texture) {
+        let (reply, answer) = channel();
+        let picture = picture.clone();
+        std::thread::spawn(move || {
+            let _ = reply.send(small_copy(&picture));
+        });
+        let feed = Rc::downgrade(&self.0);
+        when_answered(answer, move |frame| {
+            let (Some(feed), Some(frame)) = (feed.upgrade(), frame) else {
+                return;
+            };
+            if feed.frame.borrow().is_none() && feed.worker.borrow().is_some() {
+                feed.show(Some(frame));
+            }
+        });
     }
 
     pub fn frame(&self) -> Option<Rc<ProxyFrame>> {
@@ -514,11 +543,7 @@ impl ProxyFeed {
                 (worker.poll(), worker.busy())
             };
             if let Some(frame) = result {
-                feed.frame.replace(frame.map(Rc::new));
-                let viewers = feed.viewers.borrow().clone();
-                for viewer in viewers {
-                    (viewer.changed)();
-                }
+                feed.show(frame);
             }
             if busy || !std::mem::replace(&mut asked, true) {
                 return glib::ControlFlow::Continue;
@@ -535,6 +560,36 @@ impl ProxyFeed {
         self.0.frame.borrow_mut().take();
         self.0.pick.take();
     }
+}
+
+/// `picture` at the proxy's size, counted.
+fn small_copy(picture: &gtk4::gdk::Texture) -> Option<ProxyFrame> {
+    use gtk4::prelude::TextureExt;
+    let started = std::time::Instant::now();
+    let mut downloader = gtk4::gdk::TextureDownloader::new(picture);
+    downloader.set_format(gtk4::gdk::MemoryFormat::R8g8b8a8);
+    let (bytes, stride) = downloader.download_bytes();
+    let (width, height) = (picture.width() as u32, picture.height() as u32);
+    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+    for row in bytes.chunks(stride).take(height as usize) {
+        pixels.extend_from_slice(&row[..width as usize * 4]);
+    }
+    let image = image::RgbaImage::from_raw(width, height, pixels)?;
+    let image = if width.max(height) > PROXY_EDGE {
+        image::DynamicImage::ImageRgba8(image)
+            .thumbnail(PROXY_EDGE, PROXY_EDGE)
+            .into_rgba8()
+    } else {
+        image
+    };
+    let histogram = Histogram::of(&image);
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!(
+            "PIC_EDIT proxy_stand_in from={width}x{height} elapsed_ms={:.1}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    Some(ProxyFrame { image, histogram })
 }
 
 struct Base {
@@ -623,6 +678,70 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("no frame");
+    }
+
+    /// Owner, 2026-12-28: the histogram of a RAW came half a second and more
+    /// after its picture.
+    #[test]
+    fn the_picture_on_screen_is_counted_until_the_photo_is_open() {
+        let path = std::env::temp_dir().join(format!("pic-opening-{}.png", std::process::id()));
+        image::RgbImage::from_pixel(40, 20, image::Rgb([200, 200, 200]))
+            .save(&path)
+            .unwrap();
+        let open = Rc::new(Cell::new(false));
+        let feed = ProxyFeed::new({
+            let (open, path) = (open.clone(), path.to_string_lossy().into_owned());
+            move || {
+                open.get().then(|| ProxyRequest {
+                    path: path.clone(),
+                    rotation: 0,
+                    recipe: EditRecipe::default(),
+                    raw: None,
+                    source_long_edge: 40,
+                })
+            }
+        });
+        let told = Rc::new(Cell::new(0));
+        feed.add_viewer(|| true, {
+            let told = told.clone();
+            move || told.set(told.get() + 1)
+        });
+        let pump = |milliseconds: u64| {
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(milliseconds);
+            while std::time::Instant::now() < until {
+                glib::MainContext::default().iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        let level = || feed.frame().map(|frame| frame.image.get_pixel(5, 5).0);
+        let (width, height) = (1200, 600);
+        let picture: gtk4::gdk::Texture = gtk4::gdk::MemoryTexture::new(
+            width,
+            height,
+            gtk4::gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_owned([90, 60, 30, 255].repeat((width * height) as usize)),
+            width as usize * 4,
+        )
+        .into();
+        feed.refresh();
+        pump(50);
+        assert!(level().is_none(), "nothing to show yet");
+        feed.stand_in(&picture);
+        pump(300);
+        assert_eq!(level(), Some([90, 60, 30, 255]));
+        assert_eq!(feed.frame().unwrap().image.dimensions(), (512, 256));
+        assert_eq!(told.get(), 1);
+
+        open.set(true);
+        pump(300);
+        assert_eq!(level(), Some([200, 200, 200, 255]), "the photo itself");
+        // One that comes too late changes nothing.
+        feed.stand_in(&picture);
+        pump(300);
+        assert_eq!(level(), Some([200, 200, 200, 255]));
+        assert_eq!(told.get(), 2);
+        feed.close();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

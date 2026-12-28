@@ -88,7 +88,7 @@ Ideas and open checks after Find Similar Photos and Duplicates. None is started;
 - **Native package dependencies (2026-12-24):** `scripts/build-native-packages.sh` now adds `gsettings-desktop-schemas`, `libegl1` and `libgles2` (and their Fedora and Arch equivalents); the published v1.0.9 packages lack them. Mention it in the next release notes. Without the schemas, on Wayland, `gtk-xft-dpi` is -1, libadwaita's `sp` widths become 0 and restoring the compact sidebar divides 0 by 0 (`attempt to allocate AdwBin ... with width -2147482283`). With `libegl1` but no `libgles2`, PIC stops at startup (`Couldn't open libGLESv2.so.2`). Not tested: a full Ubuntu desktop.
 - **RAW Auto:** only fix reported problems. Drag smoothness, a 50-photo batch and night photos checked by the owner (2026-12-22): good. Known: some indoor faces slightly too bright, noise in lifted very dark photos. Later, on request: richer skin, brighter greens. Details in [`RAW-AUTO.md`](../../scripts/raw-fixtures/RAW-AUTO.md).
 - **RAW (#282), open limitations** (debug build, 24 MP Z 5 NEF unless noted):
-  - *Edited RAW at first Fit* develops (~0.8-1.1 s; 728 ms for a D800) where an unedited one shows the camera JPEG (~20 ms).
+  - *Fit without a large camera JPEG:* the Canon 6D and RP, Fuji X-T3, Panasonic G9 and Ricoh GR III samples still develop at Fit, edited or not (2-5 s on a busy computer), and the wheel waits for it. Not looked into: whether those files hold a larger JPEG that PIC does not find. Edited NEFs no longer develop at Fit since 2026-12-28 (`22aa6fb0`).
   - *Print* is still slow for large batches (53 NEFs ~37 s): the Scene2 "half" develop still demosaics the full sensor (`develop_sensor` ~970 ms). Open: a true half-size Scene2 develop (2×2 Bayer binning), or printing unedited RAWs from the camera JPEG (owner declined for now). Tried 2026-12-26, no gain, not kept: six workers instead of three (16.4 to 14.8 s for 11 RAWs, +1.9 GB), and colour noise removal in cache-sized strips (bit-identical and 25 % faster alone, nothing in a print: all cores are already busy). Colour noise is about half of each develop.
   - *Editor memory:* ~740 MiB RSS while open, up to ~1.1 GiB during slider drags, returned on close. Unexplained 4.5-9 MiB kept per editor session (possibly a GL context per filter tile).
   - *Parked photographic investigations* (owner, 2026-12-12; start only on request):
@@ -159,7 +159,7 @@ Display tests that fail on `main`:
 | `photo_wall_view_toggle_keeps_selection_and_grid_scroll_context` | `photo_wall_tests.rs` | 2026-12-20, `a2e5bab6` | |
 | `print_dialog_options_drive_the_extras_and_preview` | | `cded0632` | "Page Size row missing": the dialog has no row of that title |
 | `full_window_can_resize_narrow_and_restore_sidebar` | `responsive_tests.rs` | 2026-12-22, `6bda4c73` | varies per run: the window stops at about 1060 or 1208 px when 960 is asked for, or at about 835 px for 600 |
-| `windowed_sidebar_slides_for_pin_hover_peek_and_breakpoint` | `immersive_tests.rs` | 2026-12-22, `6bda4c73` | "narrow hides the drawer": the last part asks for a 960 px window; the slides before it pass |
+| `windowed_sidebar_slides_for_pin_hover_peek_and_breakpoint` | `immersive_tests.rs` | 2026-12-28, `0aeb2e30` | was "narrow hides the drawer"; now stops earlier, at "unpin must slide out", with and without `0aeb2e30`; cause not looked into |
 | `editor_toolbar_has_tool_tabs_and_sidebar_keeps_crop_workspace` | `editor.rs` | 2026-12-24, `d539c617` | the filter tiles sit in four columns at the default width, three expected |
 | `standard_index_controls_preserve_size_and_sort_after_refresh`, `metadata_panel_theme_layout_and_close_reopen` | | before Smart Albums | |
 | `framed_album_photo_uses_its_skin_opening` | `albums_view.rs` | 2026-12-26, `3856fc3a` | names `frame-light/frame-white-panel-frame.png`, which is not in `images/theme/album-covers` |
@@ -173,5 +173,6 @@ Display tests that fail on `main`:
 Other checks:
 
 - `PIC_GUI_SUITE=browse-navigation scripts/test-gui.sh`: 5 of 16 checks fail (2026-12-10): Browse folder Home/End and Ctrl+Up/Down, Page Up/Down across folders, Photo Wall and Masonry folder Page Up/Down, Grid folder view switch (`saved=missing`). The owner checked this browsing by hand and it works; closed.
+- `scripts/check-presentation-owners.sh` reports one write, a window key controller in `src/edit/grading_ui.rs:390` (2026-12-28, `22aa6fb0`). Not looked into.
 - `cargo fmt --all -- --check` reports differences in 17 older files (2026-12-22). Keep new code formatted; do not reformat those files in passing.
 - Runtime noise, not bugs: transient `canvas=0x0` during collage init; obsolete lightbox decodes cancelled during fast scroll; RADV "not conformant" Vulkan warning on Fedora/AMD; build warnings from deprecated GTK APIs; `grep: libpcre2-8.so.0: no version information available` when the AppImage is started from a terminal.

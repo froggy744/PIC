@@ -10,6 +10,22 @@ Contact sheet (owner feature request): a photographer's contact sheet of the sel
 
 State: saved for later (owner, 2026-12-14), not started. Open decisions: (1) entry point: a "Contact Sheet…" Info bar button beside Print (proposed), a layout inside the Print dialog, or another menu; (2) output: Print/PDF only, or also save pages as JPEG/PNG through the collage export encoder; (3) the caption fields. About half a day to a day.
 
+### Edited RAWs in the viewer: scrolling no longer waits (2026-12-28, owner report, `22aa6fb0`)
+
+Reported: open a photo, scroll, and the viewer stops on an edited NEF. Since candidate 46 an edited RAW developed its whole sensor at Fit (1.9-2.4 s measured, about 3 s at worst), and the wheel and arrow keys wait for the photo. Area tone and automatic colour noise removal had made that develop heavier.
+
+Fit now takes the camera JPEG and gives it the colours of the small develop the gallery already stores (`src/thumbnail/recolour.rs`, 20-40 ms): a colour matrix per picture area and brightness level, fitted between the two, then the leftover hue and saturation error, softened. Only the RAW stage comes from there; the display stages run on top as before. While the small develop is missing, the photo shows without its RAW sliders and is shown again when it is stored. 1:1, Edit and export still develop.
+
+Tried and rejected:
+
+- The stored thumbnail first, the develop after a rest: 214x320 pixels stretched to the window, "soft then snap" (owner).
+- The whole edit on the camera JPEG: blown out (owner).
+- Larger stored pictures: "a lot of edits and photos again" (owner). Do not propose them again.
+- A cheaper develop: reading the sensor and removing colour noise alone take about 1.1 s.
+- A guided filter, or the JPEG's fine detail added to the thumbnail: waxy skin, white outlines.
+
+Checked: 23 local edited NEFs, a D800, a D850 and an A7 III against the full develop; the owner compared thumbnail, viewer and Edit on `DSC_5719`. Not pixel-identical to Edit: fine grain and hair differ, and edges can carry a faint tint. Tests: `recolour::tests`, `the_wheel_does_not_wait_for_an_edited_raw`, `an_edited_raw_gets_its_colours_by_itself`.
+
 ### RAW Auto shown in Tools (2026-12-23, owner request)
 
 RAW Auto leaves the sliders at zero, so Tools gave no sign that it was on, while Reset adjustments removed it. LIGHT now starts with its strength (the same value as Auto strength in Filters) and a read-only line with what it chose (`controls.rs`, `ToolsRawAuto`); both show only while the edit has an area tone. The chosen values are not slider values: they act by area.
